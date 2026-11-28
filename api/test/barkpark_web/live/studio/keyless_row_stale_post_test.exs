@@ -1,0 +1,265 @@
+defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
+  @moduledoc """
+  task-0cd4d5e4c1985a3e (#29349 r2 review, N2). A keyless row goes by its
+  index. After A's own move, or A's own removal and undo, B removed a
+  keyless row, so another row came to sit at that index. A post A's page
+  built before it took B's save named the old rows by index: A's note
+  typed in Q was written over P, with no banner.
+
+  Such a row's leaves are not written into the row now there, and A's
+  words are shown in the lost banner (`Handlers.KeylessRowDraw`). Each post
+  is the page's own: the inputs the editor form draws, with A's edit put
+  in.
+  """
+  use BarkparkWeb.ConnCase, async: false
+  import Phoenix.LiveViewTest
+  import BarkparkWeb.ObjectRichText
+  alias Barkpark.Content
+  alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
+
+  @moduletag :studio_live
+
+  setup %{conn: conn} do
+    c = setup_doc(conn)
+
+    row = %{
+      "type" => "composite",
+      "name" => "row",
+      "title" => "Row",
+      "fields" => [
+        %{"name" => "rt", "title" => "rt", "type" => "richText"},
+        %{"name" => "note", "title" => "Note", "type" => "string"},
+        %{"name" => "done", "title" => "Done", "type" => "boolean"}
+      ]
+    }
+
+    fields = [
+      %{"name" => "title", "title" => "Title", "type" => "string"},
+      %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => [row]}
+    ]
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => c.type, "title" => "G1", "visibility" => "public", "fields" => fields},
+        "production"
+      )
+
+    c
+  end
+
+  defp row(key, texts, note) do
+    blocks = for {t, j} <- Enum.with_index(texts), do: block("b#{key}#{j}", t)
+    r = %{"_type" => "row", "rt" => blocks, "note" => note}
+    if key, do: Map.put(r, "_key", key), else: r
+  end
+
+  defp store(c, content) do
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => content},
+        "production"
+      )
+  end
+
+  # On error :warn: an array of localized text draws one id per language for
+  # every row (task-0619faf87a2a931e), which LiveViewTest refuses.
+  defp tab(c, surface) do
+    path =
+      case surface do
+        :desk -> "#{c.root}/_desk/#{c.type};#{c.id}"
+        :studio -> "#{c.root}/#{c.type}/#{c.id}"
+      end
+
+    {:ok, view, _html} = live(c.conn, path, on_error: :warn)
+    render_async(view, 5_000)
+    assert eventually(fn -> has_element?(view, "#editor-form") end)
+    view
+  end
+
+  defp rows(content),
+    do: Enum.map(content["rows"] || [], &{&1["_key"], words(&1["rt"]), &1["note"], &1["done"]})
+
+  # B's save, and A's socket taking it (A's page keeps its first draw).
+  defp b_saves(c, a, content) do
+    store(c, content)
+
+    assert eventually(fn -> rows(form(a)) == rows(content) end),
+           "A's socket did not take B's save"
+  end
+
+  # The editor form's inputs as the page draws them, by name.
+  defp drawn(view) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(
+      ~s(#editor-form input[name^="doc["], #editor-form textarea[name^="doc["], #editor-form select[name^="doc["])
+    )
+    |> Enum.reject(fn node ->
+      LazyHTML.attribute(node, "type") in [["checkbox"], ["radio"]] and
+        LazyHTML.attribute(node, "checked") == []
+    end)
+    |> Enum.map(fn node ->
+      [name] = LazyHTML.attribute(node, "name")
+
+      value =
+        case LazyHTML.tag(node) do
+          ["textarea"] ->
+            LazyHTML.text(node)
+
+          ["select"] ->
+            node
+            |> LazyHTML.query("option[selected]")
+            |> Enum.flat_map(&LazyHTML.attribute(&1, "value"))
+            |> List.first() || ""
+
+          _ ->
+            List.first(LazyHTML.attribute(node, "value")) || ""
+        end
+
+      {name, value}
+    end)
+    |> Map.new()
+  end
+
+  defp owners(view) do
+    ~r/name="_bp_rt_owner\[\]" value="([^"]*)"/
+    |> Regex.scan(render(view))
+    |> Enum.map(fn [_, v] -> String.replace(v, "&quot;", "\"") end)
+  end
+
+  # A's post of a draw (`drawn/1`, `owners/1`), with A's edits
+  # (`[{name, value}]`).
+  defp a_posts(view, {inputs, owners}, edits, how \\ "autosave", seen \\ []) do
+    # The first edit is the input the change came from.
+    [{target, _} | _] = edits
+
+    params =
+      inputs
+      |> Map.merge(Map.new(edits))
+      |> URI.encode_query()
+      |> Plug.Conn.Query.decode()
+      |> Map.merge(%{"_target" => [target], "_bp_rt_owner" => owners})
+      |> then(&if(seen == [], do: &1, else: Map.put(&1, "_bp_rt_seen", seen)))
+
+    EditorPost.hook(view, how, params)
+  end
+
+  defp draw(view), do: {drawn(view), owners(view)}
+
+  defp lost(a),
+    do:
+      for(
+        {{:lost, name}, _} <- :sys.get_state(a.pid).socket.assigns[:editor_rt_clash] || %{},
+        do: name
+      )
+
+  defp rown(key, text, note, done), do: Map.put(row(key, [text], note), "done", done)
+
+  defp removes(a, index) do
+    EditorPost.press(a, "array_op", %{
+      "action" => "remove_row",
+      "field" => "rows",
+      "path" => "doc[rows]",
+      "index" => to_string(index)
+    })
+  end
+
+  # every bp:rt-remote push A got so far: the last seq per name
+  defp seqs(a, acc \\ %{}) do
+    %{proxy: {ref, _topic, _}} = a
+
+    receive do
+      {^ref, {:push_event, "bp:rt-remote", %{values: vals}}} ->
+        seqs(a, Enum.reduce(vals, acc, fn {n, v}, m -> Map.put(m, n, v.seq) end))
+    after
+      700 -> acc
+    end
+  end
+
+  defp seenl(m), do: for({n, s} <- m, do: "#{n}|#{s}")
+
+  defp undo(c, a) do
+    mark = %{
+      PostIdentity.key() => PostIdentity.value("production", c.type, c.id)
+    }
+
+    render_hook(a, "desk-undo", Map.put(mark, "redo", false))
+  end
+
+  defp move_up(a, index) do
+    EditorPost.press(a, "array_op", %{
+      "action" => "move_up",
+      "field" => "rows",
+      "path" => "doc[rows]",
+      "index" => to_string(index)
+    })
+  end
+
+  for surface <- [:desk, :studio], how <- ["autosave", "save"] do
+    @surface surface
+    @how how
+
+    test "#{surface} #{how}: after A's own move, a stale post of Q is not written over P", c do
+      p = rown(nil, "pee", "p", true)
+      store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      move_up(a, 1)
+      assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
+      m = seqs(a, m)
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
+      a_posts(a, d, [{"doc[rows][0].note", "q A"}], @how, seenl(m))
+
+      assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
+      assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {"r2", ["three"], "n3", true}]
+    end
+  end
+
+  # The desk's undo (`desk-undo`).
+  for {what, edit, name} <- [
+        {"note", {"doc[rows][0].note", "p A"}, "doc[rows][0].note"},
+        {"rich text", {"doc[rows][0].rt", "<p>pee A</p>"}, "doc[rows][0].rt"}
+      ],
+      how <- ["autosave", "save"] do
+    @edit edit
+    @name name
+    @how how
+
+    test "desk #{how}: after A's own removal and undo, a stale post of P's #{what} is not written over Q",
+         c do
+      q = rown(nil, "queue", "q", true)
+      store(c, %{"rows" => [rown(nil, "pee", "p", true), q, rown("r2", "three", "n3", true)]})
+      a = tab(c, :desk)
+      m = seqs(a)
+      removes(a, 0)
+      assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
+      undo(c, a)
+      assert eventually(fn -> length(stored(c)["rows"]) == 3 end)
+      m = seqs(a, m)
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [q, rown("r2", "three", "n3", true)]})
+      a_posts(a, d, [@edit], @how, seenl(m))
+
+      assert eventually(fn -> lost(a) == [@name] end), "lost #{inspect(lost(a))}"
+      assert rows(stored(c)) == [{nil, ["queue"], "q", true}, {"r2", ["three"], "n3", true}]
+    end
+  end
+
+  test "a keyless row's note still writes by index when no row moved (desk, autosave)", c do
+    store(c, %{"rows" => [rown(nil, "pee", "p", true), rown(nil, "queue", "q", true)]})
+    a = tab(c, :desk)
+    d = draw(a)
+    a_posts(a, d, [{"doc[rows][1].note", "q A"}])
+
+    assert eventually(fn ->
+             rows(stored(c)) == [{nil, ["pee"], "p", true}, {nil, ["queue"], "q A", true}]
+           end),
+           "stored #{inspect(rows(stored(c)))}"
+
+    assert lost(a) == []
+  end
+end
