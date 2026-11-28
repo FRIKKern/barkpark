@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   alias BarkparkWeb.Components.Fields.{ArrayField, CodelistField, LocalizedTextField, Visibility}
   alias BarkparkWeb.Studio.Desk.Fieldsets
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
@@ -242,8 +243,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
     if (Barkpark.Content.PortableText.value?(value) or value in [nil, "", []]) and
          Barkpark.Content.RichTextFormat.format(Map.get(sub, :raw) || %{}) != :portable_doc do
-      input_id = sub_id(assigns, sub.name)
       owner_key = get_value(assigns.value, "_key", nil)
+      input_id = rt_input_id(assigns, sub.name, owner_key)
       outer = outer_keys(assigns, sub.name)
 
       rich_text_subfield_input(%{
@@ -943,6 +944,34 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # `f-…` id built from the form path.
   defp sub_id(%{id_base: base}, child) when is_binary(base), do: base <> "." <> to_string(child)
   defp sub_id(assigns, child), do: input_id(assigns.path, assigns.field.name, child)
+
+  # A keyed row's rich text keeps its ids wherever the row goes
+  # (task-3b4ece996f6d66fe). With the row's index in them, another editor's
+  # move gave the moved row's editor a new id, so the page drew a new editor
+  # with the form's text: A's words the form had not taken yet were gone
+  # from A's page, and A's next keystroke saved over them. A row another
+  # comes to sit under still gets a new id (another key), and a key two rows
+  # share (a Duplicate's copy) keeps the index. The desk's dialog names its
+  # inputs by key already (`id_base`).
+  defp rt_input_id(%{id_base: base} = assigns, child, _key) when is_binary(base),
+    do: sub_id(assigns, child)
+
+  defp rt_input_id(%{root: %{} = root, path: path} = assigns, child, key)
+       when is_binary(path) and is_binary(key) and key != "" do
+    at = FieldPath.parse_path(path)
+
+    with [_ | _] <- at,
+         i when is_integer(i) <- List.last(at),
+         rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
+         1 <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) do
+      keyed = String.replace(path, ~r/\[#{i}\]$/, "[k#{:erlang.phash2(key)}]")
+      input_id(keyed, assigns.field.name, child)
+    else
+      _ -> sub_id(assigns, child)
+    end
+  end
+
+  defp rt_input_id(assigns, child, _key), do: sub_id(assigns, child)
 
   defp child_id_base(%{id_base: base}, child) when is_binary(base),
     do: base <> "." <> to_string(child)
