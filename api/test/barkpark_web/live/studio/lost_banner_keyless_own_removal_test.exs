@@ -13,6 +13,7 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText
   alias Barkpark.Content
+  alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.EditorPost
 
   @moduletag :studio_live
@@ -129,7 +130,7 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
 
   # A's post of a draw (`drawn/1`, `owners/1`), with A's edits
   # (`[{name, value}]`).
-  defp a_posts(view, {inputs, owners}, edits, how \\ "autosave") do
+  defp a_posts(view, {inputs, owners}, edits, how \\ "autosave", seen \\ []) do
     # The first edit is the input the change came from.
     [{target, _} | _] = edits
 
@@ -139,6 +140,7 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
       |> URI.encode_query()
       |> Plug.Conn.Query.decode()
       |> Map.merge(%{"_target" => [target], "_bp_rt_owner" => owners})
+      |> then(&if(seen == [], do: &1, else: Map.put(&1, "_bp_rt_seen", seen)))
 
     EditorPost.hook(view, how, params)
   end
@@ -153,18 +155,6 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
       )
 
   defp rown(key, text, note, done), do: Map.put(row(key, [text], note), "done", done)
-
-  # The owner entry `entry` for `name`, naming the draw of `text`.
-  defp drew(entry, name, text) do
-    case Jason.decode!(entry) do
-      [^name, key, _digest | rest] ->
-        draw = BarkparkWeb.Components.Fields.CompositeField.drawn_digest([block("bq0", text)])
-        Jason.encode!([name, key, draw | rest])
-
-      _ ->
-        entry
-    end
-  end
 
   defp removes(a, index) do
     EditorPost.press(a, "array_op", %{
@@ -223,6 +213,30 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
       assert lost(a) == [], "A's own removal is in the lost banner: #{inspect(lost(a))}"
     end
 
+    test "#{surface} #{how} A removes keyless P, then Q; a stale post of each: not shown", c do
+      store(c, %{
+        "rows" => [
+          rown(nil, "pee", "p", true),
+          rown(nil, "queue", "q", true),
+          rown("r2", "three", "n3", true)
+        ]
+      })
+
+      a = tab(c, @surface)
+      first = draw(a)
+      removes(a, 0)
+      assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
+      second = draw(a)
+      removes(a, 0)
+      assert eventually(fn -> length(stored(c)["rows"]) == 1 end)
+
+      a_posts(a, first, [{"doc[rows][0].rt", "<p>pee A</p>"}], @how)
+      a_posts(a, second, [{"doc[rows][0].rt", "<p>queue A</p>"}], @how)
+
+      assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
+      assert lost(a) == [], "A's own removals are in the lost banner: #{inspect(lost(a))}"
+    end
+
     # Controls: another editor's removal of a keyless row is shown. The
     # page's post targets the input A typed in (a note posted beside it is
     # not A's change).
@@ -255,17 +269,17 @@ defmodule BarkparkWeb.Studio.LostBannerKeylessOwnRemovalTest do
         a = tab(c, @surface)
         removes(a, 0)
         assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
-        # The page's editor at index 0 drew Q (its owner entry names Q's
-        # draw). One kept in its ignored wrapper names P's, and can't be
-        # told from a stale post of P.
-        {inputs, owners} = draw(a)
-        second = {inputs, Enum.map(owners, &drew(&1, "doc[rows][0].rt", "queue"))}
+        # The page as drawn after A's removal: the editor at index 0 is
+        # remounted on Q (#29355), so its input and owner entry are Q's, and
+        # it posts the number of the push it showed.
+        assert_push_event(a, "bp:rt-remote", %{values: %{"doc[rows][0].rt" => shown}}, 3_000)
+        {inputs, owners} = second = draw(a)
+        assert inputs["doc[rows][0].rt"] =~ "queue"
+        assert Enum.any?(owners, &(&1 =~ CompositeField.drawn_digest([block("bq0", "queue")])))
         b_saves(c, a, %{"rows" => [rown("r2", "three", "n3", true)]})
 
-        # Q's editor shows Q's words: the rt input posts them.
         edits = [{"doc[rows][0].#{@leaf}", String.replace(@html, "pee", "queue")}]
-        edits = if @leaf == "rt", do: edits, else: edits ++ [{"doc[rows][0].rt", "<p>queue</p>"}]
-        a_posts(a, second, edits, @how)
+        a_posts(a, second, edits, @how, ["doc[rows][0].rt|#{shown.seq}"])
 
         assert rows(stored(c)) == [{"r2", ["three"], "n3", true}]
         assert lost(a) == ["doc[rows][0].#{@leaf}"]
