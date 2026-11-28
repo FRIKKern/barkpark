@@ -64,6 +64,16 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
       |> element(~s([data-pane-index="1"] a[data-desk-row][href="#{href}"]))
       |> render_click()
 
+  # The title `bp-desk.js`'s frame gives the pane the row opens.
+  defp desk_title(view, href) do
+    view
+    |> render()
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-pane-index="1"] a[data-desk-row][href="#{href}"]))
+    |> LazyHTML.attribute("data-desk-title")
+    |> hd()
+  end
+
   defp doc_pane(html) do
     html
     |> LazyHTML.from_fragment()
@@ -115,7 +125,7 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
            "the frame's six bones"
 
     assert LazyHTML.text(LazyHTML.query(pane, ".pane-header-title")) |> String.trim() == title,
-           "the row's title, as the frame's"
+           "the title the frame takes from the row (`data-desk-title`)"
 
     assert header(pane) == ["pane-header-title" | frame_head(html)],
            "the frame head's controls, and nothing else"
@@ -134,8 +144,10 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
     view |> element("#desk-panes") |> render_hook("warm", %{"href" => beta})
     render_async(view, 5_000)
 
+    title = desk_title(view, beta)
+    assert title == "Beta note"
     patch = click_row(view, beta)
-    held_like_the_frame(doc_pane(patch), patch, "Beta note")
+    held_like_the_frame(doc_pane(patch), patch, title)
 
     assert view |> render() |> doc_pane() |> LazyHTML.attribute("data-pane-editing") == [""],
            "the editor lands after the patch"
@@ -145,8 +157,10 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
     {:ok, view, _html} = live(c.conn, "#{c.base}/#{@type_name};#{c.a}")
     render_async(view, 5_000)
 
-    patch = click_row(view, "#{c.base}/#{@type_name};#{c.b}")
-    held_like_the_frame(doc_pane(patch), patch, "Beta note")
+    beta = "#{c.base}/#{@type_name};#{c.b}"
+    title = desk_title(view, beta)
+    patch = click_row(view, beta)
+    held_like_the_frame(doc_pane(patch), patch, title)
 
     assert view |> render() |> doc_pane() |> LazyHTML.attribute("data-pane-editing") == [""],
            "the editor lands after the patch"
