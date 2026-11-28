@@ -1,10 +1,15 @@
 defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
   @moduledoc """
-  A click on a document row draws its editor in the patch that answers it
-  (task-32a5956065c81200). The patch used to draw the document pane first and
-  the editor one message later: a read-only copy of the form when the row had
-  been hovered (its read kept), else an empty frame. In a browser that was a
-  different pane for a moment, then the editor.
+  A click on a document row shows one look from the frame `bp-desk.js`
+  draws at the click until the editor lands (task-32a5956065c81200).
+
+  The click's own patch draws the pane on hold for the editor, and the
+  editor follows a message later (`{:desk_edit, _}`): the reply, and so the
+  URL the browser pushes, does not wait for the load (Back and a rejoin act
+  on the new URL). The held pane draws what the frame draws: bones under the
+  row's title and the frame head's controls (`Desk.FrameHead`), and never a
+  read-only copy of the form, not even for a hovered row whose read the
+  page already holds.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -65,31 +70,85 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
     |> LazyHTML.query(~s(#desk-panes > [data-pane-index="2"]))
   end
 
-  test "a hovered row opens its editor, not a read-only copy of the form first", c do
-    {:ok, view, _html} = live(c.conn, "#{c.base}/#{@type_name};#{c.a}")
+  # What the frame `bp-desk.js` draws at the click holds: the title, then
+  # the frame head's controls, by class.
+  # (A template's content is not in the tree LazyHTML queries: its HTML is
+  # read again on its own.)
+  defp frame_head(html) do
+    template =
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("template#desk-frame-head")
+      |> LazyHTML.to_html()
+
+    ~r{\A<template[^>]*>(.*)</template>\z}s
+    |> Regex.run(template, capture: :all_but_first)
+    |> case do
+      [inner] -> inner |> String.trim() |> LazyHTML.from_fragment() |> Enum.to_list()
+      nil -> []
+    end
+    |> Enum.flat_map(&LazyHTML.attribute(&1, "class"))
+  end
+
+  # The template's focus button's icon, as HTML.
+  defp frame_icon(html) do
+    [_, inner] =
+      Regex.run(~r{<template id="desk-frame-head">\s*<button[^>]*>(.*?)</button>}s, html)
+
+    inner |> LazyHTML.from_fragment() |> LazyHTML.to_html()
+  end
+
+  defp header(pane) do
+    pane
+    |> LazyHTML.query(".pane-header > *")
+    |> Enum.map(&(LazyHTML.attribute(&1, "class") |> hd()))
+  end
+
+  defp held_like_the_frame(pane, html, title) do
+    refute LazyHTML.query(pane, "[data-desk-read-only]") |> Enum.any?(),
+           "no read-only copy of the form"
+
+    assert LazyHTML.attribute(pane, "data-pane-editing") == [],
+           "the click's patch does not wait for the editor's load"
+
+    assert LazyHTML.query(pane, ".dk-skeleton .dk-bone") |> Enum.count() == 6,
+           "the frame's six bones"
+
+    assert LazyHTML.text(LazyHTML.query(pane, ".pane-header-title")) |> String.trim() == title,
+           "the row's title, as the frame's"
+
+    assert header(pane) == ["pane-header-title" | frame_head(html)],
+           "the frame head's controls, and nothing else"
+
+    held_icon = pane |> LazyHTML.query(".pane-header .dk-focus > *") |> LazyHTML.to_html()
+    assert held_icon =~ "<", "the held pane's focus button draws an icon"
+    assert held_icon == frame_icon(html), "the focus button's own icon"
+  end
+
+  test "a hovered row's held pane looks as the frame does, not a read-only copy of the form", c do
+    {:ok, view, html} = live(c.conn, "#{c.base}/#{@type_name};#{c.a}")
     render_async(view, 5_000)
+    assert frame_head(html) == ["dk-split dk-focus icon-btn", "dk-close icon-btn"]
 
     beta = "#{c.base}/#{@type_name};#{c.b}"
     view |> element("#desk-panes") |> render_hook("warm", %{"href" => beta})
     render_async(view, 5_000)
 
-    pane = doc_pane(click_row(view, beta))
+    patch = click_row(view, beta)
+    held_like_the_frame(doc_pane(patch), patch, "Beta note")
 
-    assert LazyHTML.query(pane, "[data-desk-read-only]") |> Enum.empty?(),
-           "no read-only copy of the form"
-
-    assert LazyHTML.attribute(pane, "data-pane-editing") == [""], "the patch draws the editor"
-    assert LazyHTML.query(pane, ".dk-skeleton") |> Enum.empty?()
+    assert view |> render() |> doc_pane() |> LazyHTML.attribute("data-pane-editing") == [""],
+           "the editor lands after the patch"
   end
 
-  test "a row not hovered opens its editor, not an empty frame first", c do
+  test "a row not hovered: its held pane looks as the frame does until the editor lands", c do
     {:ok, view, _html} = live(c.conn, "#{c.base}/#{@type_name};#{c.a}")
     render_async(view, 5_000)
 
-    pane = doc_pane(click_row(view, "#{c.base}/#{@type_name};#{c.b}"))
+    patch = click_row(view, "#{c.base}/#{@type_name};#{c.b}")
+    held_like_the_frame(doc_pane(patch), patch, "Beta note")
 
-    assert LazyHTML.query(pane, ".dk-skeleton") |> Enum.empty?(), "no empty frame"
-    assert LazyHTML.attribute(pane, "data-pane-editing") == [""], "the patch draws the editor"
-    assert LazyHTML.text(LazyHTML.query(pane, ".pane-header-title")) =~ "Beta note"
+    assert view |> render() |> doc_pane() |> LazyHTML.attribute("data-pane-editing") == [""],
+           "the editor lands after the patch"
   end
 end

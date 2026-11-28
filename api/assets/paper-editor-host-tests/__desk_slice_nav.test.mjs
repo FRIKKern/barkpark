@@ -249,6 +249,42 @@ const shown = (el) => [...el.children].filter((p) => p.hasAttribute("data-pane-i
   }
 }
 
+// ── A document's frame holds the held pane's header controls, inert ─────────
+// The pane the server holds for the editor has the focus button and the close
+// "×"; the frame copies them from `Desk.FrameHead`'s template, so nothing pops
+// in a frame later (task-32a5956065c81200). A list's frame copies nothing.
+{
+  const { hook } = mount();
+  const template = window.document.createElement("template");
+  template.id = "desk-frame-head";
+  template.innerHTML =
+    `<button type="button" id="desk-frame-head-focus" class="dk-split dk-focus icon-btn" phx-click="desk-focus"><svg></svg></button>` +
+    `<a class="dk-close icon-btn"><span aria-hidden="true">×</span></a>`;
+  window.document.body.prepend(template);
+
+  click(rowTo("post;post-b"));
+  const head = q("[data-desk-skeleton] .pane-header");
+  assert.deepEqual([...head.children].map((c) => c.className), ["pane-header-title", "dk-split dk-focus icon-btn", "dk-close icon-btn"]);
+  assert.equal(head.children[0].tagName, "DIV", "a document's title is a div, as the held pane's");
+  assert.equal(head.children[0].getAttribute("role"), "heading");
+  for (const control of [...head.children].slice(1)) {
+    assert.ok(control.hasAttribute("inert"), "a copy cannot be pressed");
+    assert.equal(control.getAttribute("aria-hidden"), "true");
+    assert.equal(control.getAttribute("tabindex"), "-1");
+    assert.equal(control.id, "", "no second element by the template's id");
+    assert.equal(control.getAttribute("phx-click"), null);
+  }
+  assert.ok(head.querySelector("svg"), "the server's icon, copied");
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+
+  click(rowTo("author"));
+  const list = q("[data-desk-skeleton] .pane-header");
+  assert.deepEqual([...list.children].map((c) => c.tagName + "." + c.className), ["SPAN.pane-header-title"]);
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+  hook.destroyed();
+  template.remove();
+}
+
 // ── Intent: focusing a row asks the server to read ahead, once ──────────────
 {
   const { hook, pushed } = mount();
