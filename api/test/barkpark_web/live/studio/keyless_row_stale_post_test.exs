@@ -156,6 +156,8 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
         do: name
       )
 
+  defp held(a), do: Map.keys(:sys.get_state(a.pid).socket.assigns[:editor_rt_held] || %{})
+
   defp rown(key, text, note, done), do: Map.put(row(key, [text], note), "done", done)
 
   defp removes(a, index) do
@@ -219,14 +221,17 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     end
   end
 
-  # The desk's undo (`desk-undo`).
-  for {what, edit, name} <- [
-        {"note", {"doc[rows][0].note", "p A"}, "doc[rows][0].note"},
-        {"rich text", {"doc[rows][0].rt", "<p>pee A</p>"}, "doc[rows][0].rt"}
+  # The desk's undo (`desk-undo`). P's rich text the post carries is held,
+  # the store kept, as a moved list's rich text is (`KeylessShift`), even
+  # when A did not type in it.
+  for {what, edit, lost, held} <- [
+        {"note", {"doc[rows][0].note", "p A"}, ["doc[rows][0].note"], ["doc[rows][0].rt"]},
+        {"rich text", {"doc[rows][0].rt", "<p>pee A</p>"}, [], ["doc[rows][0].rt"]}
       ],
       how <- ["autosave", "save"] do
     @edit edit
-    @name name
+    @lost lost
+    @held held
     @how how
 
     test "desk #{how}: after A's own removal and undo, a stale post of P's #{what} is not written over Q",
@@ -244,7 +249,9 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
       b_saves(c, a, %{"rows" => [q, rown("r2", "three", "n3", true)]})
       a_posts(a, d, [@edit], @how, seenl(m))
 
-      assert eventually(fn -> lost(a) == [@name] end), "lost #{inspect(lost(a))}"
+      assert eventually(fn -> {lost(a), held(a)} == {@lost, @held} end),
+             "lost #{inspect(lost(a))}, held #{inspect(held(a))}"
+
       assert rows(stored(c)) == [{nil, ["queue"], "q", true}, {"r2", ["three"], "n3", true}]
     end
   end

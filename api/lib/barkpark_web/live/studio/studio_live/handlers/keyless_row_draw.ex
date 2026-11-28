@@ -13,8 +13,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   page (`KeylessShift.by_index/2`: the keyless indexes A's page drew are
   not those the form holds) and the row's rich text the page drew (its
   owner entry's digest) is not the form's rich text at that index. Its
-  leaves are dropped, never written into that row, and A's words typed in
-  it are shown in the banner (`RichTextRemote.DroppedRows`).
+  plain leaves are dropped, never written into that row, and A's words
+  typed in one are shown in the banner (`RichTextRemote.DroppedRows`). Its
+  rich text is read as before: a moved list's rich text is held, the store
+  kept (`KeylessShift`).
 
   A row with no rich text posts no owner entry, and is folded by index as
   before.
@@ -28,24 +30,40 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   @doc """
   The posted keyless rows (row paths by the post's indexes, `["rows", 0]`)
   drawn as another row than the form's row there, by the post's owner
-  entries (`_bp_rt_owner[]`) and the socket's form.
+  entries (`_bp_rt_owner[]`) and the socket's form: each with the paths in
+  the row of its rich text (`[["rt"]]`).
   """
   def over_other(socket, owners) do
     form = socket.assigns[:editor_form] || %{}
     moved = MapSet.new(KeylessShift.by_index(form, owners))
 
     if MapSet.size(moved) == 0 do
-      MapSet.new()
+      %{}
     else
-      for entry <- List.wrap(owners),
-          {name, digest} <- [keyless_draw(entry)],
-          path = Path.parse_path(name),
-          length(path) >= 2,
-          is_integer(Enum.at(path, -2)),
-          MapSet.member?(moved, KeylessShift.list_of(path)),
-          CompositeField.drawn_digest(FormPath.get(form, path)) != digest,
-          into: MapSet.new(),
-          do: Enum.drop(path, -1)
+      entries =
+        for entry <- List.wrap(owners),
+            {name, digest} <- [keyless_draw(entry)],
+            path = Path.parse_path(name),
+            length(path) >= 2,
+            is_integer(Enum.at(path, -2)),
+            MapSet.member?(moved, KeylessShift.list_of(path)),
+            do: {Enum.drop(path, -1), [List.last(path)], drawn(form, path) != digest}
+
+      over = for {row, _leaf, true} <- entries, into: MapSet.new(), do: row
+
+      for {row, leaf, _} <- entries, MapSet.member?(over, row), reduce: %{} do
+        acc -> Map.update(acc, row, [leaf], &[leaf | &1])
+      end
+    end
+  end
+
+  defp drawn(form, path), do: CompositeField.drawn_digest(FormPath.get(form, path))
+
+  @doc "True when the leaf at `leaf` (its path in the row) of posted row `row` is not folded."
+  def dropped?(over, row, leaf) do
+    case Map.fetch(over, row) do
+      {:ok, rich} -> leaf not in rich
+      :error -> false
     end
   end
 

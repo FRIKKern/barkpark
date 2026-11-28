@@ -912,7 +912,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     do: row_walk(path, [], [], {keys, form, schema, over})
 
   defp row_path(path, keys, form, schema),
-    do: row_walk(path, [], [], {keys, form, schema, MapSet.new()})
+    do: row_walk(path, [], [], {keys, form, schema, %{}})
 
   defp row_walk([], _posted, now, _ctx), do: {:ok, Enum.reverse(now)}
 
@@ -931,7 +931,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
         if rest != [] and
              (KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
-                MapSet.member?(over, Enum.reverse(posted))),
+                KeylessRowDraw.dropped?(over, Enum.reverse(posted), rest)),
            do: :drop,
            else: row_walk(rest, posted, [i | now], ctx)
     end
