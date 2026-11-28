@@ -117,8 +117,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     cond do
       # What a hover already read: the pane opens with its data. A pane that
       # shows rows and reads again (a search, a sort) keeps its newer read:
-      # any hover re-draws the page and hands the old page back.
-      warm && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
+      # any hover re-draws the page and hands the old page back. Not a pane
+      # held for the editor: it keeps the frame `bp-desk.js` drew at the
+      # click until the editor lands, with no read-only copy of the form in
+      # between (task-32a5956065c81200).
+      warm && !assigns[:hold] && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
         socket = socket |> assign(:data_key, key) |> cancel_async(:load) |> adopt(warm)
         {:ok, assign(socket, in_flight: false, again: false)}
 
