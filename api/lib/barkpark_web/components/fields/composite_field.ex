@@ -956,6 +956,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   defp rt_input_id(%{id_base: base} = assigns, child, _key) when is_binary(base),
     do: sub_id(assigns, child)
 
+  # A page drawn before this, rejoined after a deploy (`RejoinForm.loaded/1`).
+  defp rt_input_id(%{row_mounts: %{index_ids: true}} = assigns, child, _key),
+    do: sub_id(assigns, child)
+
   defp rt_input_id(%{root: %{} = root, path: path} = assigns, child, key)
        when is_binary(path) and is_binary(key) and key != "" do
     at = FieldPath.parse_path(path)
