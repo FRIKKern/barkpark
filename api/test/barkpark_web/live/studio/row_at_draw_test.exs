@@ -99,13 +99,14 @@ defmodule BarkparkWeb.Studio.RowAtDrawTest do
     render_hook(a, "desk-undo", Map.put(mark, "redo", false))
   end
 
+  # The count drawn for `prefix`; none drawn fails (nil > 0 holds in Erlang).
   defp count(view, prefix) do
     Enum.find_value(row_at(view), fn v ->
       case String.split(v, "|") do
         [^prefix, n] -> String.to_integer(n)
         _ -> nil
       end
-    end)
+    end) || flunk("no place count drawn for #{prefix}: #{inspect(row_at(view))}")
   end
 
   for surface <- [:desk, :studio] do
@@ -135,7 +136,8 @@ defmodule BarkparkWeb.Studio.RowAtDrawTest do
       removes(a, 0)
       assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
 
-      assert count(a, "doc[rows][0]") > 0
+      # The row now at 0 holds the very values P held: only the removal counts.
+      assert count(a, "doc[rows][0]") == 1
     end
 
     test "#{surface}: A's own post moves no count", c do
