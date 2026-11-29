@@ -7,29 +7,81 @@ defmodule Barkpark.Content.Forms.RowOrder do
   removed rows carries them as its form was drawn. A post moves, inserts and
   removes no rows: each is its own press (`array_op`). So when the post's
   keys are the base's, in the base's order, and the store holds other keys
-  or another order, the store's rows stand, in its order (`theirs/3`). A
-  changed set of rows or order in the post (the editor's own press, written
-  as a post) is written as posted, as before.
+  or another order, the store's rows stand, in its order (`theirs/3`).
+
+  A press A made before A's page heard B's insert or removal changed the
+  set or order too, and it wrote A's whole list: B's removed row came
+  back, or B's inserted row was dropped (task-6547318e3684303f). The two
+  are now woven: A's adds, removals and order onto the store's
+  (`weave/3`). When both sides reordered the rows they share, A's press is
+  written as posted, as before.
 
   A value read for a post's row is then read from the row of its `_key`
   (`as_posted/2`), not from the row the store holds at the post's index.
   """
 
   @doc """
-  `{:ok, keys}`, the store's keys in its order, when the post (`mine`) kept
-  the base's rows in the base's order and the store (`theirs`) moved,
-  inserted or removed rows; else `:posted`.
+  `{:ok, keys}` when the store (`theirs`) moved, inserted or removed rows
+  since the base: the store's keys in its order when the post (`mine`)
+  kept the base's rows in the base's order, else both sides' changes
+  woven (`weave/3`). `:posted` when the store changed none, or both
+  reordered the rows they share.
   """
   @spec theirs(list(), list(), list()) :: {:ok, [String.t()]} | :posted
   def theirs(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
     {m, b, t} = {keys(mine), keys(base), keys(theirs)}
 
-    if m == b and t != b and Enum.all?(m ++ t, &is_binary/1) and unique?(b) and unique?(t),
-      do: {:ok, t},
-      else: :posted
+    cond do
+      t == b or not Enum.all?(m ++ b ++ t, &is_binary/1) -> :posted
+      not (unique?(m) and unique?(b) and unique?(t)) -> :posted
+      m == b -> {:ok, t}
+      true -> weave(m, b, t)
+    end
   end
 
   def theirs(_mine, _base, _theirs), do: :posted
+
+  # Both sides changed the rows. Each side's removals and adds are kept;
+  # the order of the rows both hold is the side's that reordered them (the
+  # store's when neither did). An added row goes after the row before it on
+  # its own side, or first.
+  defp weave(m, b, t) do
+    {m_moved?, t_moved?} = {moved?(m, b), moved?(t, b)}
+
+    cond do
+      m_moved? and t_moved? -> :posted
+      m_moved? -> {:ok, put_after(m -- (b -- t), t -- b, t)}
+      true -> {:ok, put_after(t -- (b -- m), m -- b, m)}
+    end
+  end
+
+  # Whether `side` holds the rows it shares with `base` in another order.
+  defp moved?(side, base) do
+    shared = MapSet.new(side) |> MapSet.intersection(MapSet.new(base))
+
+    Enum.filter(side, &MapSet.member?(shared, &1)) !=
+      Enum.filter(base, &MapSet.member?(shared, &1))
+  end
+
+  # `into` with each of `added` put after the row before it in `from`.
+  defp put_after(into, added, from) do
+    added = MapSet.new(added)
+
+    from
+    |> Enum.reduce({into, nil}, fn key, {acc, prev} ->
+      cond do
+        not MapSet.member?(added, key) -> {acc, if(key in acc, do: key, else: prev)}
+        is_nil(prev) -> {[key | acc], key}
+        true -> {insert_after(acc, prev, key), key}
+      end
+    end)
+    |> elem(0)
+  end
+
+  defp insert_after(list, prev, key) do
+    {head, tail} = Enum.split_while(list, &(&1 != prev))
+    head ++ Enum.take(tail, 1) ++ [key] ++ Enum.drop(tail, 1)
+  end
 
   @doc """
   `content` with each array of keyed rows put in the order `posted` holds
