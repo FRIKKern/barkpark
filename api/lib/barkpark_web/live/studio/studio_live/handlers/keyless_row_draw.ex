@@ -11,8 +11,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
 
   A posted keyless row is over another row when its list moved under A's
   page (`KeylessShift.by_index/2`: the keyless indexes A's page drew are
-  not those the form holds) and the row's rich text the page drew (its
-  owner entry's digest) is not the form's rich text at that index. Its
+  not those the form holds), the row's rich text the page drew (its owner
+  entry's digest) is not the form's rich text at that index, and a row
+  did move there: the form's row at that index is a draw the page drew at
+  another index, or the page's draw is the form's keyless row at another
+  index. A digest that differs alone is not a move: another editor's edit
+  of the row's rich text, with a row removed elsewhere in the list, is
+  that too, and A's edit of it was dropped (#29386 review, F5). Its
   plain leaves are dropped, never written into that row, and A's words
   typed in one are shown in the banner (`RichTextRemote.DroppedRows`). Its
   rich text is read as before: a moved list's rich text is held, the store
@@ -40,14 +45,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
     if MapSet.size(moved) == 0 do
       %{}
     else
-      entries =
+      draws =
         for entry <- List.wrap(owners),
             {name, digest} <- [keyless_draw(entry)],
             path = Path.parse_path(name),
             length(path) >= 2,
             is_integer(Enum.at(path, -2)),
             MapSet.member?(moved, KeylessShift.list_of(path)),
-            do: {Enum.drop(path, -1), [List.last(path)], drawn(form, path) != digest}
+            do: {path, digest}
+
+      entries =
+        for {path, digest} <- draws,
+            do: {Enum.drop(path, -1), [List.last(path)], moved_here?(form, draws, path, digest)}
 
       over = for {row, _leaf, true} <- entries, into: MapSet.new(), do: row
 
@@ -58,6 +67,33 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   end
 
   defp drawn(form, path), do: CompositeField.drawn_digest(FormPath.get(form, path))
+
+  # The form's rich text at `path` is not the page's draw there, and a row
+  # moved: the page drew the form's one at another index, or the form holds
+  # the page's at another keyless index.
+  defp moved_here?(form, draws, path, digest) do
+    now = drawn(form, path)
+    {list, i, leaf} = {KeylessShift.list_of(path), Enum.at(path, -2), List.last(path)}
+
+    now != digest and
+      (Enum.any?(draws, fn {at, d} ->
+         d == now and KeylessShift.list_of(at) == list and List.last(at) == leaf and
+           Enum.at(at, -2) != i
+       end) or
+         Enum.any?(keyless_at(form, list), fn j ->
+           j != i and drawn(form, list ++ [j, leaf]) == digest
+         end))
+  end
+
+  defp keyless_at(form, list) do
+    case FormPath.get(form, list) do
+      rows when is_list(rows) ->
+        for {%{} = row, j} <- Enum.with_index(rows), row["_key"] in [nil, ""], do: j
+
+      _ ->
+        []
+    end
+  end
 
   @doc "True when the leaf at `leaf` (its path in the row) of posted row `row` is not folded."
   def dropped?(over, row, leaf) do

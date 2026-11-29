@@ -221,6 +221,65 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     end
   end
 
+  # A row only edited by B is not a row moved there (#29386 review, F5):
+  # P stays row 0, its rich text B's; A's note in P is written. A row that
+  # did move there (F5b: R now at Q's index) is still not written over.
+  for surface <- [:desk, :studio], how <- ["autosave", "save"] do
+    @surface surface
+    @how how
+
+    for {tag, b_rows, stored} <- [
+          {"B edits P's rich text and removes R", [{"pee B", "p"}, {"queue", "q"}],
+           [{nil, ["pee B"], "p A", true}, {nil, ["queue"], "q", true}]},
+          {"B edits P's rich text and removes Q, so R comes to Q's index",
+           [{"pee B", "p"}, {"zed", "z"}],
+           [{nil, ["pee B"], "p A", true}, {nil, ["zed"], "z", true}]}
+        ] do
+      @b_rows b_rows
+      @stored stored
+
+      test "#{surface} #{how}: F5 #{tag}; A's stale note in P, still row 0: written, nothing lost",
+           c do
+        store(c, %{
+          "rows" => [
+            rown(nil, "pee", "p", true),
+            rown(nil, "queue", "q", true),
+            rown(nil, "zed", "z", true)
+          ]
+        })
+
+        a = tab(c, @surface)
+        m = seqs(a)
+        d = draw(a)
+        b_saves(c, a, %{"rows" => for({rt, note} <- @b_rows, do: rown(nil, rt, note, true))})
+        a_posts(a, d, [{"doc[rows][0].note", "p A"}], @how, seenl(m))
+
+        assert eventually(fn -> rows(stored(c)) == @stored end), inspect(rows(stored(c)))
+        assert lost(a) == []
+      end
+    end
+
+    test "#{surface} #{how}: F5b B removes Q, so R comes to Q's index; A's stale note in Q: not written over R",
+         c do
+      store(c, %{
+        "rows" => [
+          rown(nil, "pee", "p", true),
+          rown(nil, "queue", "q", true),
+          rown(nil, "zed", "z", true)
+        ]
+      })
+
+      a = tab(c, @surface)
+      m = seqs(a)
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [rown(nil, "pee", "p", true), rown(nil, "zed", "z", true)]})
+      a_posts(a, d, [{"doc[rows][1].note", "q A"}], @how, seenl(m))
+
+      assert eventually(fn -> lost(a) == ["doc[rows][1].note"] end), "lost #{inspect(lost(a))}"
+      assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {nil, ["zed"], "z", true}]
+    end
+  end
+
   # The desk's undo (`desk-undo`). P's rich text the post carries is held,
   # the store kept, as a moved list's rich text is (`KeylessShift`), even
   # when A did not type in it.
