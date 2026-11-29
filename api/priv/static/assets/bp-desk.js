@@ -481,8 +481,13 @@
 
     var body = doc.createElement("div");
     body.className = "pane-body";
-    if (form) body.appendChild(form.content.cloneNode(true));
-    else {
+    if (form) {
+      body.appendChild(form.content.cloneNode(true));
+      Array.prototype.forEach.call(body.querySelectorAll("[data-frame-title]"), function (el) {
+        el.textContent = title;
+        el.className = "";
+      });
+    } else {
       var bones = doc.createElement("div");
       bones.className = "dk-skeleton";
       bones.setAttribute("aria-hidden", "true");

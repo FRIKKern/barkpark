@@ -13,17 +13,26 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
       (`Editor.title_input?/1`, labelled as `Editor.title_label/1`);
     * then every field the editor's All fields tab shows (the desk opens a
       document there: `nav_group` nil), in schema order, inside its fieldset
-      where it names one (`Desk.Fieldsets`);
-    * a fieldset or a v2 composite is its title, then its first fields, one
-      level in: the editor draws both as a fieldset with an input per field;
-    * a v1 object is one block: the editor draws it as read-only JSON, with
-      no inputs inside.
+      where it names one (`Desk.Fieldsets`): a set is its legend over all
+      its fields;
+    * a v1 object is one block: the editor draws it as read-only JSON in a
+      box, with no inputs inside.
 
-  Left out: a field with `hidden: true`, and one with a `visibleWhen`. Its
-  condition reads the document, which is not read yet; the editor may add
-  it below, which grows the form and never moves the rows above it. The rows
-  stop at `@max_rows`. The tab strip is the schema's groups that hold a field
-  this shape shows, as `Desk.FieldGroups.shown/2` draws them.
+  Left out: a field with `hidden: true`, and one with a `visibleWhen` (its
+  condition reads the document, which is not read yet). The rows stop at
+  `@max_rows`, and before what the frame cannot place where the editor will:
+  a field whose type has no bone (`kind/1` is nil: its input's height is not
+  known, as a composite's, an `arrayOf`'s or a colour's), a fieldset that
+  folds, sets its fields in columns or holds such a field. Each bone is as
+  tall as the editor's input for that type when empty.
+  The tab strip is the schema's groups that hold a field this shape shows,
+  as `Desk.FieldGroups.shown/2` draws them.
+
+  `frame/1` draws the shape with the editor's own markup and classes: the
+  title bar, `.editor-body`, `.editor-meta`, `.bp-tab-bar`, `.editor-field`,
+  `fieldset.fieldset-group`. The editor's rules (`Desk.DocStyle`,
+  `Desk.Fieldsets.css/0`) size the frame too, so each label sits where the
+  editor's will (task-701530cce0789b8f piece 3; the probe's `form` check).
   """
 
   use Phoenix.Component
@@ -37,13 +46,13 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   alias BarkparkWeb.StudioComponents.Editor
 
   # Enough to fill a pane; a long schema's rest is below the fold anyway.
+  # A set's legend counts as a row.
   @max_rows 12
-  # A composite's or a fieldset's first fields.
-  @max_inner 2
 
-  @type kind :: :line | :text | :rich | :box | :rows | :chip | :switch | :block | :group
-  @type row :: %{label: String.t(), kind: kind(), depth: 0 | 1}
-  @type t :: %{tabs: [String.t()], rows: [row()]}
+  @type kind :: :line | :date | :text | :rich | :box | :rows | :chip | :switch | :block
+  @type field_row :: %{label: String.t(), kind: kind()}
+  @type set_row :: %{label: String.t(), kind: :set, rows: [field_row()]}
+  @type t :: %{title: String.t(), tabs: [String.t()], rows: [field_row() | set_row()]}
 
   @doc """
   The form a document of `schema` loads in. `nil` for no schema, and for a
@@ -72,18 +81,24 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
       |> Enum.filter(&known?/1)
 
     title =
-      if Editor.title_input?(schema), do: [row(Editor.title_label(schema), :line, 0)], else: []
+      if Editor.title_input?(schema), do: [row(Editor.title_label(schema), :line)], else: []
 
     rows =
       fields
       |> Fieldsets.entries(Fieldsets.of(schema, true))
-      |> Enum.flat_map(&entry_rows/1)
+      |> Enum.take_while(&placed?/1)
+      |> Enum.map(&entry_row/1)
 
     %{
+      title: to_string(schema_title(schema) || schema_name(schema) || ""),
       tabs: tabs(schema, fields),
-      rows: Enum.take(title ++ rows, @max_rows)
+      rows: cap(title ++ rows, @max_rows)
     }
   end
+
+  defp schema_title(%{title: title}), do: title
+  defp schema_title(%{"title" => title}), do: title
+  defp schema_title(_schema), do: nil
 
   @doc """
   Every type's shape, by type name, from the dataset's schemas in `scope`:
@@ -97,29 +112,58 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   end
 
   @doc """
-  The frame a document pane loads in: the tab strip and each row's label over
-  its bone, drawn with the editor's own classes (`bp-tab-bar`, `editor-field`)
-  so it sits where the form will. The server's held pane draws it
-  (`PaneComponent`); the list pane keeps it in a `<template>` for the frame
-  `bp-desk.js` draws at the click, so the two are the same markup.
+  The frame a document pane loads in, in the editor's own markup: the title
+  bar (the document's title and the Editor and JSON views), the type's name
+  over the big title, the tab strip, and each row's label over its bone. The
+  server's held pane draws it with the document's title (`PaneComponent`);
+  the list pane keeps it, titles as bones, in a `<template>` for the frame
+  `bp-desk.js` draws at the click, which writes the row's title in
+  (`data-frame-title`), so the two are the same markup.
   """
   attr :shape, :map, required: true
+  attr :title, :string, default: nil
 
   def frame(assigns) do
     ~H"""
     <div class="dk-skeleton dk-docframe" aria-hidden="true">
-      <div :if={@shape.tabs != []} class="bp-tab-bar dk-docframe-tabs">
-        <span class="bp-tab is-active"><span class="bp-tab-label">{gettext("All fields")}</span></span>
-        <span :for={tab <- @shape.tabs} class="bp-tab"><span class="bp-tab-label">{tab}</span></span>
+      <div class="doc-title-bar dk-title-bar">
+        <div class="title-row">
+          <span class="title"><span class={!@title && "dk-bone"} data-frame-title>{@title}</span></span>
+        </div>
+        <div class="view-tabs">
+          <span class="is-on">{gettext("Editor")}</span><span>{gettext("JSON")}</span>
+        </div>
       </div>
-      <div
-        :for={row <- @shape.rows}
-        class={["editor-field", "dk-docframe-row", row.depth == 1 && "dk-docframe-in"]}
-        data-kind={row.kind}
-      >
-        <span class="editor-field-label">{row.label}</span>
-        <span :if={row.kind != :group} class={["dk-bone", "dk-docframe-#{row.kind}"]}></span>
+      <div class="editor-body editor-panel-main">
+        <div class="editor-meta dk-form-head">
+          <div class="dk-kind">{@shape.title}</div>
+          <div class="dk-big-title">
+            <span class={!@title && "dk-bone"} data-frame-title>{@title}</span>
+          </div>
+        </div>
+        <div :if={@shape.tabs != []} class="bp-tab-bar">
+          <span class="bp-tab is-active"><span class="bp-tab-label">{gettext("All fields")}</span></span>
+          <span :for={tab <- @shape.tabs} class="bp-tab"><span class="bp-tab-label">{tab}</span></span>
+        </div>
+        <%= for row <- @shape.rows do %>
+          <fieldset :if={row.kind == :set} class="fieldset-group" data-kind="set">
+            <legend><span>{row.label}</span></legend>
+            <div class="fieldset"><.field :for={inner <- row.rows} row={inner} /></div>
+          </fieldset>
+          <.field :if={row.kind != :set} row={row} />
+        <% end %>
       </div>
+    </div>
+    """
+  end
+
+  attr :row, :map, required: true
+
+  defp field(assigns) do
+    ~H"""
+    <div class="editor-field dk-docframe-row" data-kind={@row.kind}>
+      <span class="editor-field-label">{@row.label}</span>
+      <span class={["dk-bone", "dk-docframe-#{@row.kind}"]}></span>
     </div>
     """
   end
@@ -137,26 +181,41 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   end
 
   @doc """
-  The bone a field draws, by its type, as the editor draws that type's input.
-  A `portableDocument` has no input of its own: the editor gives it the plain
-  text input, so it is a `:line`, the fallback.
+  The bone a field draws, by its type; `nil` for a type whose empty input's
+  height the frame does not know (measured in the desk's editor).
   """
-  @spec kind(map()) :: kind()
+  @spec kind(map()) :: kind() | nil
+  # A portableDocument has no input of its own: the editor gives it the
+  # plain text input.
+  def kind(%{"type" => type})
+      when type in ~w(string slug number url email select geopoint file portableDocument),
+      do: :line
+
+  def kind(%{"type" => type}) when type in ~w(date datetime), do: :date
   def kind(%{"type" => "text"}), do: :text
   def kind(%{"type" => type}) when type in ~w(richText portableText), do: :rich
 
-  def kind(%{"type" => "array", "of" => of}) when is_list(of),
-    do: if(block?(of), do: :rich, else: :rows)
+  # An array with a layout of its own (tags, a grid) is not the plain list.
+  def kind(%{"type" => "array", "options" => %{"layout" => _}}), do: nil
 
-  def kind(%{"type" => type}) when type in ~w(array arrayOf), do: :rows
-  def kind(%{"type" => type}) when type in ~w(image file), do: :box
-  def kind(%{"type" => type}) when type in ~w(reference crossDatasetReference), do: :chip
+  def kind(%{"type" => "array"} = field) do
+    of = List.wrap(field["of"])
+    blocks = Enum.count(of, &match?(%{"type" => "block"}, &1))
+
+    cond do
+      blocks == 0 -> :rows
+      blocks == length(of) -> :rich
+      # Blocks with other members: not measured.
+      true -> nil
+    end
+  end
+
+  def kind(%{"type" => "image"}), do: :box
+  def kind(%{"type" => "reference"}), do: :chip
   def kind(%{"type" => "boolean"}), do: :switch
-  # A v2 composite is a fieldset of its sub-fields' inputs (`CompositeField`).
-  def kind(%{"type" => "composite"}), do: :group
   # A v1 object is read-only JSON in a box (`FieldInputs.input/1`).
   def kind(%{"type" => "object"}), do: :block
-  def kind(_field), do: :line
+  def kind(_field), do: nil
 
   # A field whose showing is known without the document.
   defp known?(field),
@@ -165,26 +224,35 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   defp visible_when(field),
     do: field["visibleWhen"] || (is_map(field[:raw]) && field[:raw]["visibleWhen"]) || nil
 
-  defp entry_rows({:field, field}) do
-    case kind(field) do
-      :group -> [row(label(field), :group, 0) | inner(field["fields"])]
-      kind -> [row(label(field), kind, 0)]
-    end
+  # What the frame can draw where the editor will: a field with a bone, a set
+  # open, in one column, of such fields.
+  defp placed?({:set, set, members}) do
+    options = if is_map(set["options"]), do: set["options"], else: %{}
+
+    not Fieldsets.folds?(options) and not Map.has_key?(options, "columns") and
+      Enum.all?(members, &kind/1)
   end
 
-  defp entry_rows({:set, set, members}),
-    do: [row(set["title"] || set["name"], :group, 0) | inner(members)]
+  defp placed?({:field, field}), do: kind(field) != nil
 
-  defp inner(fields) do
-    fields
-    |> List.wrap()
-    |> Enum.filter(&(is_map(&1) and known?(&1)))
-    |> Enum.take(@max_inner)
-    |> Enum.map(fn field ->
-      kind = kind(field)
-      row(label(field), if(kind == :group, do: :line, else: kind), 1)
-    end)
+  defp entry_row({:field, field}), do: row(label(field), kind(field))
+
+  defp entry_row({:set, set, members}) do
+    %{
+      label: to_string(set["title"] || set["name"] || ""),
+      kind: :set,
+      rows: for(field <- members, do: row(label(field), kind(field)))
+    }
   end
+
+  # The first `max` rows, a set's legend and each of its fields counted.
+  defp cap([], _max), do: []
+  defp cap(_rows, max) when max <= 0, do: []
+
+  defp cap([%{kind: :set, rows: inner} = set | rest], max),
+    do: [%{set | rows: Enum.take(inner, max - 1)} | cap(rest, max - 1 - length(inner))]
+
+  defp cap([row | rest], max), do: [row | cap(rest, max - 1)]
 
   # The groups the editor draws a tab for: those that hold a shown field.
   defp tabs(schema, fields) do
@@ -193,11 +261,9 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
         do: group["title"] || group["name"]
   end
 
-  defp block?(of), do: Enum.any?(of, &match?(%{"type" => "block"}, &1))
-
   defp label(field), do: field["title"] || field["name"]
 
-  defp row(label, kind, depth), do: %{label: to_string(label || ""), kind: kind, depth: depth}
+  defp row(label, kind), do: %{label: to_string(label || ""), kind: kind}
 
   defp fields(%{fields: fields}) when is_list(fields), do: fields
   defp fields(%{"fields" => fields}) when is_list(fields), do: fields

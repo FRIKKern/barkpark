@@ -384,11 +384,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         <%!-- A document loads in its type's form (`DocFrame`), the frame
               `bp-desk.js` drew at the click from the list's template. --%>
         <DocFrame.frame
-          :if={@data.loading && !@data.ok? && @pane.kind == :doc && @frames[@pane[:type]]}
+          :if={@data.loading && !@data.ok? && framed?(@pane, @frames)}
           shape={@frames[@pane[:type]]}
+          title={title(assigns)}
         />
         <div
-          :if={@data.loading && !@data.ok? && !(@pane.kind == :doc && @frames[@pane[:type]])}
+          :if={@data.loading && !@data.ok? && !framed?(@pane, @frames)}
           class="dk-skeleton"
           aria-hidden="true"
         >
@@ -451,7 +452,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                   data-desk-row
                   data-desk-title={entry[:header]}
               data-desk-opens={entry.next.kind}
-              data-desk-type={entry.next.kind == :doc && entry.next[:type]}
+              data-desk-type={framed?(entry.next, @frames) && entry.next.type}
               data-testid={@pane.kind == :list && entry.next.kind == :doc && "pane-item"}
             >
               <%!-- The title is an element of its own, as the TanStack row's
@@ -565,7 +566,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       </div>
       <%!-- The form each document row opens in, for the frame `bp-desk.js`
             draws at the click, before the server answers. --%>
-      <DocFrame.template :for={type <- row_types(@data)} type={type} shape={@frames[type]} />
+      <DocFrame.template :for={type <- row_types(@data, @frames)} type={type} shape={@frames[type]} />
       <BulkBar.bar
         :if={@bulk && @bulk.ids != []}
         pane={@id}
@@ -678,11 +679,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp row_title(entry, _held), do: entry.title
 
   # Where the document `id` (published) sits among the rows drawn, 0-based,
-  # The types this list's document rows open.
-  defp row_types(%{ok?: true, result: %{entries: entries}}) when is_list(entries),
-    do: Enum.uniq(for %{next: %{kind: :doc, type: type}} <- entries, is_binary(type), do: type)
+  # The types this list's document rows open in a frame.
+  defp row_types(%{ok?: true, result: %{entries: entries}}, frames) when is_list(entries),
+    do: Enum.uniq(for %{next: next} <- entries, framed?(next, frames), do: next.type)
 
-  defp row_types(_data), do: []
+  defp row_types(_data, _frames), do: []
+
+  # A document pane that loads in its type's form (`DocFrame`). Not a desk
+  # node's document (a singleton): its editor has no views and no type line.
+  defp framed?(%{kind: :doc, type: type} = pane, frames) when is_binary(type),
+    do: not is_binary(pane[:node]) and frames[type] != nil
+
+  defp framed?(_pane, _frames), do: false
 
   # dividers not counted (the script counts `a[data-desk-row]`).
   defp row_at(%{assigns: %{data: %{ok?: true, result: %{entries: entries}}}}, id)

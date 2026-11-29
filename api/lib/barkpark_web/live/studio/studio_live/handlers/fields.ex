@@ -311,7 +311,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A Save from a page that rejoined a new socket is read as its
         # autosave is (`TextRejoin`, #28830 r1 review, B2).
         units = RemoteValues.text_units(socket.assigns[:editor_schema], doc)
-        {doc, typed} = TextRejoin.split(socket, units, params["_bp_seen"], doc)
+        rows = TextRejoin.rows(socket, params, doc)
+        {doc, typed} = TextRejoin.split(socket, units ++ rows, params["_bp_seen"], doc)
         {socket, text} = text_bases(socket, doc, params["_bp_seen"])
 
         socket =
@@ -708,6 +709,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A page that rejoined a new socket, typed on a value it never took
         # (`TextRejoin`, task-4fc7383b936f606a).
         {targets, units} = TextRejoin.units(socket.assigns[:editor_schema], keys, path, doc)
+        units = units ++ TextRejoin.rows(socket, params, doc)
 
         {doc, typed} =
           TextRejoin.split(socket, units, params["_bp_seen"], doc, targets, :autosave)

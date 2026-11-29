@@ -67,6 +67,12 @@ defmodule BarkparkWeb.Studio.TopRichTextHtmlBodyExactTest do
     })
   end
 
+  defp theirs(view) do
+    ~r|class="bp-doc-conflict-theirs" data-version="theirs">([^<]*)<|
+    |> Regex.scan(render(view))
+    |> Enum.map(&List.last/1)
+  end
+
   defp legacy!(c) do
     {:ok, schema} = Content.get_schema(c.type, "production")
     field = Enum.find(schema.fields, &(&1["name"] == "body"))
@@ -106,6 +112,12 @@ defmodule BarkparkWeb.Studio.TopRichTextHtmlBodyExactTest do
         assert body(c) == @b_val, "A's post was written over B's string: #{inspect(body(c))}"
         assert html =~ "doc-conflict-banner", "A was not held"
         assert has_element?(a, @banner)
+
+        # task-68b01a3cae09cef6: this hold's base is known (A's page drew
+        # body0). B's change is markup the editor drops, so the banner has
+        # no words of B's to show; on #29472's head it listed A's base line
+        # "body0" as theirs.
+        refute "body0" in theirs(a), "the banner lists A's base line as theirs"
       end
 
       test "#{surface} race, #{label}: under A's title key the body is left as B wrote it, no banner",

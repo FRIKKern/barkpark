@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
   alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
+  alias BarkparkWeb.Studio.StudioLive.MergedRows
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
 
   @doc false
@@ -669,7 +670,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # params: a grouped editor posts only the visible group, so a rule
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
-          form = PostedEdits.into_form(socket, params, raw_params)
+          # An untouched row subfield follows what the save kept (`MergedRows`).
+          posted_form = PostedEdits.into_form(socket, params, raw_params)
+          form = MergedRows.follow(posted_form, doc, saved_doc, schema)
 
           assign(socket,
             panes: panes,
@@ -683,6 +686,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             validation_warnings: findings.warnings,
             cross_violations: compute_cross_violations(schema, form)
           )
+          |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
 
