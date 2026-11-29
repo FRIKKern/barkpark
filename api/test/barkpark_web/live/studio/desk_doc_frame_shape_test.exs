@@ -161,4 +161,14 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
   test "no schema, no shape" do
     assert DocFrame.shape(nil) == nil
   end
+
+  test "a type with its own editor has no form shape: it loads in the bones" do
+    fields = [%{"name" => "title", "title" => "Title", "type" => "string"}]
+
+    for name <- ~w(paper session sheet graph mediaAsset) do
+      assert DocFrame.shape(%{name: name, fields: fields}) == nil, name
+    end
+
+    assert DocFrame.shape(%{name: "frame_any", fields: fields}).rows != []
+  end
 end

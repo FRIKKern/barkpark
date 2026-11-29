@@ -43,11 +43,26 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   @type row :: %{label: String.t(), kind: kind(), depth: 0 | 1}
   @type t :: %{tabs: [String.t()], rows: [row()]}
 
-  @doc "The form a document of `schema` loads in; `nil` for no schema."
+  @doc """
+  The form a document of `schema` loads in. `nil` for no schema, and for a
+  type that opens its own editor in place of the form
+  (`PaneBuilder.build_editor/6`): a paper or a session, a sheet, a graph, the
+  media explorer. Those load in the generic bones.
+  """
   @spec shape(map() | nil) :: t() | nil
   def shape(nil), do: nil
 
   def shape(schema) do
+    if own_editor?(schema_name(schema)), do: nil, else: form_shape(schema)
+  end
+
+  defp own_editor?(name), do: Content.blocks_type?(name) or name in ~w(sheet graph mediaAsset)
+
+  defp schema_name(%{name: name}), do: name
+  defp schema_name(%{"name" => name}), do: name
+  defp schema_name(_schema), do: nil
+
+  defp form_shape(schema) do
     fields =
       schema
       |> fields()
