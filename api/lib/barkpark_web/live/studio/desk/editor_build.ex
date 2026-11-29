@@ -28,9 +28,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   S2), to the one load a click on it started and to no other: that editor
   reads no document of its own. The hover's read ran under the same scope,
   with owner scoping; the page drops it when it hears that document changed.
+  The same goes for a document the editor opened and left unchanged
+  (`KeptOpens`, S3).
   """
 
   alias BarkparkWeb.Studio.Desk.HoverRead
+  alias BarkparkWeb.Studio.Desk.KeptOpens
 
   @typedoc "The desk's tree and the key it was built for."
   @type kept :: %{key: term(), tree: map()}
@@ -49,7 +52,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
     with base when is_binary(base) <- assigns[:desk_base],
          %{gated: %{key: key, tree: tree}} <- assigns[:desk],
          ^key <- key(dataset, Keyword.get(build_opts, :scope, []), assigns) do
-      [gated: tree, editor_only: true, kept_docs: HoverRead.for_load(assigns, key)]
+      # A hover's read is newer than one the editor opened before.
+      kept = Map.merge(KeptOpens.for_load(assigns, key), HoverRead.for_load(assigns, key))
+      [gated: tree, editor_only: true, kept_docs: kept]
     else
       _ -> []
     end
