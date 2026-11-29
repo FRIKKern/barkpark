@@ -952,7 +952,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         at = Enum.reverse([i | now])
 
         if rest != [] and
-             (KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
+             (past_end?(form_at(form, Enum.reverse(now)), i) or
+                KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
                 KeylessRowDraw.dropped?(over, Enum.reverse(posted), rest)),
            do: :drop,
            else: row_walk(rest, posted, [i | now], ctx)
@@ -961,6 +962,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   defp row_walk([seg | rest], posted, now, ctx),
     do: row_walk(rest, [seg | posted], [seg | now], ctx)
+
+  # A row leaf at an index the form's list has no row at: the write would
+  # leave the list as it is (`put_value_at/3`), and A's words went nowhere,
+  # with no word. Another editor's change took the row away from that
+  # index: B added two empty sections in front, and A's post of its
+  # section's item names `sections[0].items[0]`, now an empty section
+  # (task-8a1ee1309fe11ad0). Dropped, so `DroppedRows` shows what A typed.
+  defp past_end?(rows, i) when is_list(rows), do: i >= length(rows)
+  defp past_end?(_rows, _i), do: false
 
   # The one row that has the key now; none: dropped. A key two rows share,
   # in the form or in the post (written past the API's own checks), names
