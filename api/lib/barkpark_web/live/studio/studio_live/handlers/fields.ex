@@ -1324,14 +1324,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     end
   end
 
-  # A Remove names its row by `_key` too (task-76af545f9570d19e): a press
+  # A Remove or a move names its row by `_key` too (task-76af545f9570d19e,
+  # task-d6daa074e9d0c257): a press
   # sent before the page drew another editor's insert carried the old index,
   # and the row now there was removed in its place; after another editor's
   # removal, nothing was. The row with that key now; none (another editor
   # removed it): nothing. A key two rows share, or none (a keyless row, a
   # page drawn before), goes by the index.
-  defp press_idx("remove_row", rows, idx, key)
-       when is_list(rows) and is_binary(key) and key != "" do
+  defp press_idx(action, rows, idx, key)
+       when action in ~w(remove_row move_up move_down) and is_list(rows) and is_binary(key) and
+              key != "" do
     case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
       [j] -> j
       [] -> nil

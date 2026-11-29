@@ -84,11 +84,13 @@ defmodule BarkparkWeb.Studio.RemoveRowByKeyTest do
 
   # The page's Remove controls for `doc[rows]`, in row order: the params
   # each sends.
-  defp removes(a) do
+  defp removes(a), do: controls(a, "remove_row")
+
+  defp controls(a, action) do
     a
     |> render()
     |> LazyHTML.from_fragment()
-    |> LazyHTML.query(~s([phx-value-action="remove_row"][phx-value-path="doc[rows]"]))
+    |> LazyHTML.query(~s([phx-value-action="#{action}"][phx-value-path="doc[rows]"]))
     |> Enum.map(fn node ->
       for attr <- ~w(action field path index key),
           [v] <- [LazyHTML.attribute(node, "phx-value-" <> attr)],
@@ -154,6 +156,45 @@ defmodule BarkparkWeb.Studio.RemoveRowByKeyTest do
       _ = render(a)
       assert keys(c) == ~w(r1 r2)
       assert form_keys(a) == ~w(r1 r2)
+    end
+  end
+
+  # task-d6daa074e9d0c257: a move goes by the click's index the same way.
+  # The ▲/▼ controls are drawn for a list of members; one member as a map
+  # reorders by drag.
+  for surface <- [:desk, :studio] do
+    @surface surface
+    @tag shape: :list
+    test "list-of #{surface}: B inserts r4 at the top; A's move up on r3 moves r3", c do
+      store(c, ~w(r1 r2 r3))
+      a = tab(c, @surface)
+      clicked = Enum.at(controls(a, "move_up"), 2)
+      assert clicked["key"] == "r3", "the move control names its row: #{inspect(clicked)}"
+      store(c, ~w(r4 r1 r2 r3))
+      assert eventually(fn -> form_keys(a) == ~w(r4 r1 r2 r3) end)
+      press(a, clicked)
+      # Before: r4 r2 r1 r3, r2 moved up in r3's place.
+      assert eventually(fn -> keys(c) == ~w(r4 r1 r3 r2) end), inspect(keys(c))
+    end
+
+    @tag shape: :list
+    test "list-of #{surface}: B removes r1; A's move down on r1's neighbour r2 moves r2", c do
+      store(c, ~w(r1 r2 r3))
+      a = tab(c, @surface)
+      clicked = Enum.at(controls(a, "move_down"), 1)
+      store(c, ~w(r2 r3))
+      assert eventually(fn -> form_keys(a) == ~w(r2 r3) end)
+      press(a, clicked)
+      # Before: r2 r3, nothing moved (index 1 is the last row now).
+      assert eventually(fn -> keys(c) == ~w(r3 r2) end), inspect(keys(c))
+    end
+
+    @tag shape: :list
+    test "list-of #{surface} control: nobody else saves; A's move up on r2 moves r2", c do
+      store(c, ~w(r1 r2 r3))
+      a = tab(c, @surface)
+      press(a, Enum.at(controls(a, "move_up"), 1))
+      assert eventually(fn -> keys(c) == ~w(r2 r1 r3) end), inspect(keys(c))
     end
   end
 end

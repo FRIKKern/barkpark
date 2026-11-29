@@ -149,11 +149,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           <div class="bp-array-row-actions">
             <button type="button" class="bp-array-btn bp-array-btn-up" phx-click={@on_reorder}
               phx-target={@target} phx-value-action="move_up" phx-value-field={@field.name}
-              phx-value-path={@path} phx-value-index={row.idx}
+              phx-value-path={@path} phx-value-index={row.idx} phx-value-key={row.key}
               disabled={@readonly or row.idx == 0} aria-label={gettext("Move up")}>▲</button>
             <button type="button" class="bp-array-btn bp-array-btn-down" phx-click={@on_reorder}
               phx-target={@target} phx-value-action="move_down" phx-value-field={@field.name}
-              phx-value-path={@path} phx-value-index={row.idx}
+              phx-value-path={@path} phx-value-index={row.idx} phx-value-key={row.key}
               disabled={@readonly or row.idx == length(@rows) - 1} aria-label={gettext("Move down")}>▼</button>
             <button type="button" class="bp-array-btn bp-array-btn-remove" phx-click={@on_reorder}
               phx-target={@target} phx-value-action="remove_row" phx-value-field={@field.name}
@@ -433,6 +433,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   phx-value-field={@field.name}
                   phx-value-path={@path}
                   phx-value-index={idx}
+                  phx-value-key={row_key(row_value)}
                   disabled={@readonly or idx == 0}
                   aria-label={gettext("Move up")}
                 >▲</button>
@@ -445,6 +446,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   phx-value-field={@field.name}
                   phx-value-path={@path}
                   phx-value-index={idx}
+                  phx-value-key={row_key(row_value)}
                   disabled={@readonly or idx == length(@rows) - 1}
                   aria-label={gettext("Move down")}
                 >▼</button>
