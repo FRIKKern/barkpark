@@ -92,7 +92,7 @@ defmodule BarkparkWeb.Studio.RejoinApiWriteTest do
     }
 
     conn =
-      build_conn()
+      scoped_conn()
       |> put_req_header("authorization", "Bearer " <> raw)
       |> put_req_header("content-type", "application/json")
       |> post("/w/default/p/default/v1/data/mutate/production", Jason.encode!(body))
