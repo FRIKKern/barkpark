@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @doc """
@@ -38,8 +39,37 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   entries (`_bp_rt_owner[]`) and the socket's form: each with the paths in
   the row of its rich text (`[["rt"]]`).
   """
-  def over_other(socket, owners) do
-    form = socket.assigns[:editor_form] || %{}
+  def over_other(socket, owners, drew \\ nil) do
+    # Held rich text as the store holds it (#29414, T4as).
+    form = unheld(socket)
+
+    socket
+    |> by_rich_text(form, owners)
+    |> by_row(form, owners, drew)
+  end
+
+  # A row the page drew as another row by its whole value (`RowDrew`):
+  # the rows of one rich text, or rows with none, that the owner entries
+  # cannot tell apart (task-0a49ab89a2f9b949). Its rich text keeps the
+  # held path.
+  defp by_row(over, form, owners, drew) do
+    rows = RowDrew.over(form, RowDrew.posted(drew))
+
+    rich =
+      for entry <- List.wrap(owners),
+          {name, _digest} <- [keyless_draw(entry)],
+          path = Path.parse_path(name),
+          length(path) >= 2,
+          is_integer(Enum.at(path, -2)),
+          do: {Enum.drop(path, -1), [List.last(path)]}
+
+    Enum.reduce(rows, over, fn row, acc ->
+      leaves = for {^row, leaf} <- rich, do: leaf
+      Map.put_new(acc, row, leaves)
+    end)
+  end
+
+  defp by_rich_text(_socket, form, owners) do
     moved = MapSet.new(KeylessShift.by_index(form, owners))
 
     if MapSet.size(moved) == 0 do
@@ -67,6 +97,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   end
 
   defp drawn(form, path), do: CompositeField.drawn_digest(FormPath.get(form, path))
+
+  # The form with each held rich text as the store holds it, not A's view.
+  # A stale post's rich text is held, and the hold puts A's words in the
+  # form; the next post of the same stale draw then matched the form there
+  # and wrote its note by index over the row now at that index. In a
+  # browser a Save always follows the flushed autosave, so the Save wrote
+  # what the autosave had dropped (#29386 r2 review, T4as;
+  # task-ae0d404a69599b8f).
+  defp unheld(socket) do
+    form = socket.assigns[:editor_form] || %{}
+
+    for {name, %{theirs: theirs}} <- socket.assigns[:editor_rt_held] || %{},
+        is_binary(name),
+        [_ | _] = path <- [Path.parse_path(name)],
+        reduce: form,
+        do: (acc -> FormPath.put(acc, path, theirs))
+  end
 
   # The form's rich text at `path` is not the page's draw there, and a row
   # moved: the page drew the form's one at another index, or the form holds

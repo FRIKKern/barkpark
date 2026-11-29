@@ -324,6 +324,55 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     end
   end
 
+  # A Save after typing follows the flushed autosave: the same stale draw
+  # goes out twice (#29386 r2 review, T4as; task-ae0d404a69599b8f). The
+  # autosave is dropped to the banner; the Save must not then write it.
+  for surface <- [:desk, :studio], seen <- [:pushed, :browser] do
+    @surface surface
+    @seen seen
+
+    test "#{surface}: after A's own move, the stale Q autosaved then Saved is not written over P (seen: #{seen})",
+         c do
+      p = rown(nil, "pee", "p", true)
+      store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      move_up(a, 1)
+      assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
+      m = seqs(a, m)
+      m = if @seen == :browser, do: Map.take(m, ["doc[rows][2].rt"]), else: m
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
+      a_posts(a, d, [{"doc[rows][0].note", "q A"}], "autosave", seenl(m))
+      assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
+      a_posts(a, d, [{"doc[rows][0].note", "q A"}], "save", seenl(m))
+
+      assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {"r2", ["three"], "n3", true}]
+      assert lost(a) == ["doc[rows][0].note"]
+    end
+  end
+
+  test "desk: after A's own removal and undo, the stale P autosaved then Saved is not written over Q (T3)",
+       c do
+    q = rown(nil, "queue", "q", true)
+    store(c, %{"rows" => [rown(nil, "pee", "p", true), q, rown("r2", "three", "n3", true)]})
+    a = tab(c, :desk)
+    m = seqs(a)
+    removes(a, 0)
+    assert eventually(fn -> length(stored(c)["rows"]) == 2 end)
+    undo(c, a)
+    assert eventually(fn -> length(stored(c)["rows"]) == 3 end)
+    m = seqs(a, m)
+    d = draw(a)
+    b_saves(c, a, %{"rows" => [q, rown("r2", "three", "n3", true)]})
+    a_posts(a, d, [{"doc[rows][0].note", "p A"}], "autosave", seenl(m))
+    assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
+    a_posts(a, d, [{"doc[rows][0].note", "p A"}], "save", seenl(m))
+
+    assert rows(stored(c)) == [{nil, ["queue"], "q", true}, {"r2", ["three"], "n3", true}]
+    assert lost(a) == ["doc[rows][0].note"]
+  end
+
   test "a keyless row's note still writes by index when no row moved (desk, autosave)", c do
     store(c, %{"rows" => [rown(nil, "pee", "p", true), rown(nil, "queue", "q", true)]})
     a = tab(c, :desk)

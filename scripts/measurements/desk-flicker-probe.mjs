@@ -14,6 +14,10 @@
 //            most one time per click (a document opening beside two lists
 //            narrows them to their 321 px minimum, as TanStack's and
 //            Sanity's do); a second change is a bounce.
+//   frame    a document pane looks the same from the frame bp-desk.js draws
+//            at the click until its editor lands: the same header (title and
+//            what else it shows, by tag, class, size and colour), the same bones, no
+//            read-only copy of the form, one pane at its place.
 //
 // It prints the frames and one line per broken check, and exits 1 when a
 // check in --checks fails. A MANUAL MEASUREMENT, NOT a CI gate: it needs a
@@ -103,6 +107,27 @@ export function judge(label, frames, checks) {
       }
   for (const [index, s] of titles) if (s.length > 1) bad("title", `doc pane ${index} header reads ${s.map((t) => JSON.stringify(t)).join(" -> ")}`);
 
+  // A document pane before its editor: one look from the click's frame on.
+  const looks = new Map();
+  for (const f of frames.slice(1)) {
+    const shown = f.panes.filter((p) => p.kind === "doc" && !p.leaving && p.w > 0);
+    for (const index of new Set(shown.map((p) => p.index))) {
+      const here = shown.filter((p) => p.index === index);
+      const s = looks.get(index) || { done: false, seq: [] };
+      if (s.done) continue;
+      if (here.some((p) => p.editor)) {
+        s.done = true;
+        looks.set(index, s);
+        continue;
+      }
+      if (here.length > 1) bad("frame", `t=${f.t} doc pane ${index} drawn ${here.length} times side by side`);
+      const look = JSON.stringify({ title: here[0].title, head: here[0].head, bones: here[0].bones, ro: here[0].ro, w: here[0].w });
+      if (s.seq[s.seq.length - 1] !== look) s.seq.push(look);
+      looks.set(index, s);
+    }
+  }
+  for (const [index, s] of looks) if (s.seq.length > 1) bad("frame", `doc pane ${index} changes before its editor: ${s.seq.join(" -> ")}`);
+
   return out;
 }
 
@@ -111,7 +136,7 @@ async function main() {
   const desk = arg("desk");
   const tokenFile = arg("token-file");
   const steps = arg("steps", "0:Sheets,1:Budget,1:Rota,0:Papers,0:Sheets,1:Budget,close").split(",");
-  const checks = arg("checks", "leaving,rows,title,width").split(",");
+  const checks = arg("checks", "leaving,rows,title,width,frame").split(",");
   const outFile = arg("out");
   if (!desk || !tokenFile) {
     console.error("usage: --desk <desk path> --token-file <file> [--base] [--steps] [--checks] [--out]");
@@ -155,6 +180,17 @@ async function main() {
           w: Math.round(r.width),
           title: (el.querySelector(".pane-header-title")?.textContent || "").replace(/\s+/g, " ").trim(),
           bones: !!el.querySelector(".dk-skeleton"),
+          ro: !!el.querySelector("[data-desk-read-only]"),
+          // What the header shows: each visible child by tag, class and size.
+          head: [...(el.querySelector(".pane-header")?.children || [])]
+            .filter((c) => c.getClientRects().length && getComputedStyle(c).visibility !== "hidden")
+            .map((c) => {
+              const b = c.getBoundingClientRect();
+              const s = getComputedStyle(c);
+              const ink = `${s.color}/${s.backgroundColor}/${s.opacity}`.replace(/rgba?\(|\)| /g, "");
+              return `${c.tagName.toLowerCase()}.${[...c.classList].join(".")}@${Math.round(b.x - r.x)}:${Math.round(b.width)}x${Math.round(b.height)}:${ink}`;
+            })
+            .join(" "),
           editor: el.hasAttribute("data-pane-editing"),
           rows: [...el.querySelectorAll("a[data-desk-row]")].map((a) => ({
             text: (a.querySelector(".dk-row-title, .pane-item-label")?.textContent || a.textContent).replace(/\s+/g, " ").trim().slice(0, 24),
@@ -211,8 +247,8 @@ async function main() {
       lines.push(`t=${f.t}ms`);
       for (const p of f.panes) {
         const rows = p.rows.map((r) => `${r.text}{${r.op === 1 ? "" : "op" + r.op + " "}${r.bg}}`).join(" ");
-        const marks = [p.leaving && "LEAVING", p.bones && "bones", p.editor && "editor"].filter(Boolean).join(" ");
-        lines.push(`  ${p.index} ${p.kind} ${p.id} ${p.x}+${p.w} ${marks} [${p.title}] ${rows}`);
+        const marks = [p.leaving && "LEAVING", p.bones && "bones", p.ro && "READONLY", p.editor && "editor"].filter(Boolean).join(" ");
+        lines.push(`  ${p.index} ${p.kind} ${p.id} ${p.x}+${p.w} ${marks} [${p.title}] {${p.head}} ${rows}`);
       }
     }
     broken.push(...judge(a.label, a.frames, checks));

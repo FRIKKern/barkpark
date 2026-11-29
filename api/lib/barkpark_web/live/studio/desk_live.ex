@@ -41,6 +41,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
   alias BarkparkWeb.Studio.Desk.FocusMode
+  alias BarkparkWeb.Studio.Desk.FrameHead
   alias BarkparkWeb.Studio.Desk.LeaveGuard
   alias BarkparkWeb.Studio.Desk.ListMenu
   alias BarkparkWeb.Studio.Desk.LiveRefresh
@@ -782,6 +783,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
           page's main landmark until the Studio's editor, which brings its
           own, is hosted in it. The two labels are `bp-desk.js`'s: it names
           the strips and the dividers it draws, and fills in the title. --%>
+    <%!-- What a document frame's header holds before the editor lands
+          (`FrameHead`), outside the panes so their walk never meets it. --%>
+    <FrameHead.template />
     <div
       class="pane-layout panes dk"
       id="desk-panes"

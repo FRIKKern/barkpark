@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
@@ -287,7 +288,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # and is read again under the lock (`RichTextRemote.UnderLock`,
         # task-8f15f5c9c15ce748).
         {doc, held} =
-          RichTextRemote.split(socket, posted, params["_bp_rt_seen"], params["_bp_rt_owner"])
+          RichTextRemote.split(
+            socket,
+            posted,
+            params["_bp_rt_seen"],
+            params["_bp_rt_owner"],
+            params["_bp_rt_drew"]
+          )
 
         rich =
           Map.merge(
@@ -345,7 +352,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     # And a row the save did not write back over another editor's removal.
     leaves = folded_out ++ RichTextRemote.SaveDropped.leaves(socket, params, folded_out)
     owners = params["_bp_rt_owner"]
-    removed = socket.assigns[:editor_rt_removed] || MapSet.new()
+    # A keyless row A removed, posted from before the page redrew (`RowAt`).
+    removed =
+      MapSet.union(
+        socket.assigns[:editor_rt_removed] || MapSet.new(),
+        MapSet.new(RowAt.stale(socket, params), &{:row, &1})
+      )
 
     wrote = wrote || %{}
 
@@ -667,7 +679,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A rich text in an object written over another editor's change is
         # not written over it (`RichTextRemote`, task-47be2cdf59d0acd5).
         {doc, held} =
-          RichTextRemote.split(socket, posted, params["_bp_rt_seen"], params["_bp_rt_owner"])
+          RichTextRemote.split(
+            socket,
+            posted,
+            params["_bp_rt_seen"],
+            params["_bp_rt_owner"],
+            params["_bp_rt_drew"]
+          )
 
         # Read again under the document's lock: the store may have moved
         # since (`RichTextRemote.UnderLock`, task-00c56c6a88ed0b8f).
@@ -848,7 +866,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     targets = params |> Map.get("_target") |> List.wrap()
     row_keys = params |> Enum.filter(fn {k, _} -> doc_key?(k) end) |> posted_row_keys()
     # Keyless rows the page drew as another row than the form's there.
-    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"])
+    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"], params["_bp_row_drew"])
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
