@@ -31,6 +31,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
 
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.Components.Fields.CompositeField
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @doc """
@@ -150,14 +151,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
       else: socket
   end
 
-  @doc "A row A removed with its own remove_row (`row`, the form's row)."
-  def removed(socket, %{"_key" => key}) when is_binary(key) and key != "" do
+  @doc """
+  A row A removed with its own remove_row (`row`, the form's row at
+  `path`): by its `_key`, or a keyless row by its place (`RowAt.mark/3`).
+  """
+  def removed(socket, row, path)
+
+  def removed(socket, %{"_key" => key}, _path) when is_binary(key) and key != "" do
     assign(socket,
       editor_rt_removed: MapSet.put(socket.assigns[:editor_rt_removed] || MapSet.new(), key)
     )
   end
 
-  def removed(socket, _row), do: socket
+  def removed(socket, %{} = row, path) when is_list(path), do: RowAt.mark(socket, row, path)
+
+  def removed(socket, _row, _path), do: socket
 
   @doc """
   The rows A removed, less `keys`: rows the form holds again (`RowDraws`

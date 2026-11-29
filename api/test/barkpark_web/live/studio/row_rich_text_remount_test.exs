@@ -369,7 +369,9 @@ defmodule BarkparkWeb.Studio.RowRichTextRemountTest do
           undo(c, a)
           assert eventually(fn -> rows(stored(c)) |> Enum.at(1) |> elem(2) == "q" end)
           assert wrapper_ids(a) == ids
-          assert :sys.get_state(a.pid).socket.assigns[:editor_row_mounts] in [nil, %{}]
+          # No remount count (`RowAt`'s place counts, `{:at, path}`, ride along).
+          mounts = :sys.get_state(a.pid).socket.assigns[:editor_row_mounts] || %{}
+          assert Map.filter(mounts, fn {path, _n} -> is_binary(path) end) == %{}
         end
       end
 

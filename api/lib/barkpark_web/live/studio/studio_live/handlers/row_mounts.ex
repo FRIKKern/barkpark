@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
   import Phoenix.Component, only: [assign: 2]
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
 
   @doc """
@@ -38,7 +39,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
   Another editor's save is not either: its values reach the page's editors
   by the remote push (`RichTextRemote`).
   """
-  def replaced(socket, old_form) do
+  def replaced(socket, old_form),
+    do: socket |> remounts(old_form) |> RowAt.replaced(old_form)
+
+  defp remounts(socket, old_form) do
     new_form = socket.assigns[:editor_form]
 
     if is_map(old_form) and is_map(new_form) and old_form != new_form do
@@ -87,11 +91,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
   @max_rows 500
   @max_count 100_000
 
-  @doc "The counts as the editor form carries them for the next join: JSON, or nil for none."
+  @doc """
+  The counts as the editor form carries them for the next join: JSON, or
+  nil for none. `RowAt`'s counts (`{:at, path}`) stay on the socket.
+  """
   def attr(assigns) do
     case assigns[:editor_row_mounts] do
-      %{} = counts when map_size(counts) > 0 -> Jason.encode!(counts)
-      _ -> nil
+      %{} = counts ->
+        case Map.filter(counts, fn {path, _n} -> is_binary(path) end) do
+          sent when map_size(sent) > 0 -> Jason.encode!(sent)
+          _ -> nil
+        end
+
+      _ ->
+        nil
     end
   end
 
