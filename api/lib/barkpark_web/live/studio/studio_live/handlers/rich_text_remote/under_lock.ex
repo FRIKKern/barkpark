@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Content.Forms.HtmlBody
+  alias Barkpark.Content.Forms.RowOrder
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Components.Fields.CompositeField
@@ -28,6 +29,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
@@ -78,7 +80,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   flight while the remount went out, names the old one and is read against
   the old value (#28951 r1 review, B1).
   """
-  def values(socket, seen, _posted, _owners) when is_list(seen), do: values(socket, seen)
+  def values(socket, seen, posted, owners) when is_list(seen) do
+    for {name, path, _html} <- unseen(socket, seen, posted, owners),
+        into: values(socket, seen),
+        do: {name, {path, :unknown, nil}}
+  end
 
   def values(socket, nil, posted, owners) when is_map(posted) do
     shown = shown(socket, owners)
@@ -91,6 +97,33 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   end
 
   def values(_socket, _seen, _posted, _owners), do: %{}
+
+  @doc """
+  The posted row rich texts of a list whose keyless rows moved under A's
+  page that the post's `_bp_rt_seen` does not name: a remounted editor
+  (A's own move, `RowMounts`) has no number until a value is pushed to it,
+  so a browser's post named only the rows it did not remount, and the
+  moved rows' rich text was written by index over the row now there, with
+  no word (#29386 review, T4 rt). Each is read as a draw not known: the
+  store kept, A held.
+  """
+  def unseen(socket, seen, posted, owners) when is_list(seen) and is_map(posted) do
+    case KeylessShift.lists(socket, owners, posted, seen) do
+      [] ->
+        []
+
+      shifted ->
+        names = for e <- seen, {n, _} <- [RichTextRemote.parse_seen(e)], into: MapSet.new(), do: n
+
+        for {name, path, html} <- posted_texts(socket, posted, owners),
+            row?(path),
+            list_of(path) in shifted,
+            not MapSet.member?(names, name),
+            do: {name, path, html}
+    end
+  end
+
+  def unseen(_socket, _seen, _posted, _owners), do: []
 
   # The lists whose keyless rows moved under A's page (`KeylessShift`):
   # each rich text of such a list is read as a draw not known, the store
@@ -453,8 +486,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
         {:unknown, _} ->
           {name, {[key], :unknown, nil}}
 
+        # A Save on a rejoin hold of a field A typed nothing in: read
+        # against what the page drew, so the store's value stands and the
+        # hold ends (`RejoinUntyped`).
         {_, %{^name => %{theirs: theirs}}} ->
-          {name, {[key], Map.get(holds[name], :raw, theirs), :resolve}}
+          case mode == :save && RejoinUntyped.base(socket, key, name, posted[key], seen) do
+            base when base not in [false, :typed] -> {name, {[key], base, :resolve}}
+            _ -> {name, {[key], Map.get(holds[name], :raw, theirs), :resolve}}
+          end
 
         # Sent before the redraw of another's save reached the page: read
         # against the value the page still showed (`TextConfirmed.took/3`).
@@ -494,8 +533,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   # erased the save that landed.
   def acts(saved, acts, values, {doc, posted_doc}) when map_size(values) > 0 do
     written = saved.assigns[:editor_doc]
-    over = (is_map(written) && Map.get(written, :saved_over)) || %{}
-    now = (is_map(written) && Map.get(written, :content)) || %{}
+    # Read in the post's row order: the save keeps the store's order over a
+    # post that moved no rows (`ObjectRebase`, task-e60262c0548ddcce), and a
+    # row's text is the post's row's, by its `_key`, not the row now at its
+    # index.
+    over = RowOrder.as_posted((is_map(written) && Map.get(written, :saved_over)) || %{}, doc)
+    now = RowOrder.as_posted((is_map(written) && Map.get(written, :content)) || %{}, doc)
 
     Enum.reduce(values, {saved, acts}, fn {name, {path, was, page}}, {s, acts} ->
       act =
