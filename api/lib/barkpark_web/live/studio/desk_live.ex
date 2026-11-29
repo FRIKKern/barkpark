@@ -37,6 +37,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.DocClip
+  alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
@@ -853,6 +854,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         bulk={Bulk.of(assigns, view.id)}
         bulk_confirm={@desk_bulk_confirm && @desk_bulk_confirm.pane == view.id && @desk_bulk_confirm}
         held={BarkparkWeb.Studio.StudioLive.PageTitle.held(assigns, view.pane[:type])}
+        frames={@desk.frames}
       />
       <% end %>
     </div>
@@ -885,7 +887,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
       nodes: Tree.index(root),
       menus: ListMenu.menus(dataset, scope),
       new: NewDocMenu.all(dataset, scope),
-      targets: LiveRefresh.targets(dataset, scope)
+      targets: LiveRefresh.targets(dataset, scope),
+      # The form each type's document loads in (`DocFrame`).
+      frames: DocFrame.shapes(dataset, scope)
     }
   end
 

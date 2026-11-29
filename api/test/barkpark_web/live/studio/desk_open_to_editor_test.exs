@@ -6,10 +6,10 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
   The click's own patch draws the pane on hold for the editor, and the
   editor follows a message later (`{:desk_edit, _}`): the reply, and so the
   URL the browser pushes, does not wait for the load (Back and a rejoin act
-  on the new URL). The held pane draws what the frame draws: bones under the
-  row's title and the frame head's controls (`Desk.FrameHead`), and never a
-  read-only copy of the form, not even for a hovered row whose read the
-  page already holds.
+  on the new URL). The held pane draws what the frame draws: the row's title
+  and the frame head's controls (`Desk.FrameHead`) over the type's form in
+  bones (`Desk.DocFrame`), and never a read-only copy of the form, not even
+  for a hovered row whose read the page already holds.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -121,8 +121,11 @@ defmodule BarkparkWeb.Studio.DeskOpenToEditorTest do
     assert LazyHTML.attribute(pane, "data-pane-editing") == [],
            "the click's patch does not wait for the editor's load"
 
-    assert LazyHTML.query(pane, ".dk-skeleton .dk-bone") |> Enum.count() == 6,
-           "the frame's six bones"
+    assert pane
+           |> LazyHTML.query(".dk-docframe .editor-field-label")
+           |> Enum.map(&String.trim(LazyHTML.text(&1))) ==
+             ["Title", "Summary"],
+           "the frame's form: the type's labels (`Desk.DocFrame`)"
 
     assert LazyHTML.text(LazyHTML.query(pane, ".pane-header-title")) |> String.trim() == title,
            "the title the frame takes from the row (`data-desk-title`)"
