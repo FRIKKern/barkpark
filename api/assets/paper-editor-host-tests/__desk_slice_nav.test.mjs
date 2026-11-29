@@ -300,6 +300,38 @@ const shown = (el) => [...el.children].filter((p) => p.hasAttribute("data-pane-i
   template.remove();
 }
 
+// ── A document's frame is its type's form, from the list's template ─────────
+// The list pane holds each row type's form (`Desk.DocFrame`, task-
+// 701530cce0789b8f); the frame of a row naming that type clones it, so it
+// draws what the held pane will. A row with no template keeps the bones.
+{
+  const { hook } = mount();
+  const list = q('[data-pane-index="1"]');
+  const form = (type, label) =>
+    `<template data-desk-doc-frame="${type}"><div class="dk-skeleton dk-docframe" aria-hidden="true">` +
+    `<div class="editor-field dk-docframe-row" data-kind="line"><span class="editor-field-label">${label}</span><span class="dk-bone dk-docframe-line"></span></div></div></template>`;
+  list.insertAdjacentHTML("beforeend", form("page", "Page title") + form("post", "Headline"));
+  rowTo("post;post-b").setAttribute("data-desk-type", "post");
+
+  click(rowTo("post;post-b"));
+  const body = q("[data-desk-skeleton] .pane-body");
+  assert.deepEqual([...body.children].map((c) => c.className), ["dk-skeleton dk-docframe"], "the type's form, not the bones");
+  assert.equal(body.querySelector(".editor-field-label").textContent, "Headline", "the row type's template, not another's");
+  assert.equal(list.querySelectorAll("template").length, 2, "the template stays for the next click");
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+  hook.destroyed();
+}
+{
+  const { hook } = mount();
+  q('[data-pane-index="1"]').insertAdjacentHTML("beforeend", `<template data-desk-doc-frame="page"><div class="dk-docframe"></div></template>`);
+  rowTo("post;post-b").setAttribute("data-desk-type", "post");
+  click(rowTo("post;post-b"));
+  assert.equal(q("[data-desk-skeleton] .dk-docframe"), null, "no template for the row's type: no form");
+  assert.equal(q("[data-desk-skeleton] .dk-skeleton").querySelectorAll(".dk-bone").length, 6, "the bones");
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+  hook.destroyed();
+}
+
 // ── Intent: focusing a row asks the server to read ahead, once ──────────────
 {
   const { hook, pushed } = mount();
