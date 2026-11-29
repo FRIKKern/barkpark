@@ -90,7 +90,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
       end
 
     {Enum.reduce(typed, doc, fn {key, _mine, stored}, d -> RemoteValues.put_at(d, key, stored) end),
-     stale(socket, typed, targets)}
+     stale(socket, typed, targets, doc)}
   end
 
   def split(_socket, _units, _seen, doc, _targets, _on), do: {doc, []}
@@ -102,12 +102,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   posted it at. `split/6` reads them with its `units`.
   """
   def rows(socket, params, doc) when is_map(params) and is_map(doc) do
+    # A `_key` the post names twice is left out, as a keyless row is.
     posted =
       for {name, k} <- params,
           is_binary(name) and String.starts_with?(name, "doc[") and is_binary(k) and k != "",
           [key, i, "_key"] when is_binary(key) and is_integer(i) <- [Path.parse_path(name)],
-          into: %{},
           do: {{key, k}, i}
+
+    posted =
+      for {at, [i]} <- Enum.group_by(posted, &elem(&1, 0), &elem(&1, 1)), into: %{}, do: {at, i}
 
     for [key, j, sub] = at <- RemoteValues.row_units(socket.assigns[:editor_schema], doc),
         {:ok, i} <- [Map.fetch(posted, {key, row_key(doc, key, j)})],
@@ -119,20 +122,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   defp at({at, _posted}), do: at
   defp at(key), do: key
 
-  # A row string's stored value is its row's, found by `_key`.
+  # A row string's stored value is its row's, found by `_key`: none when
+  # the store holds that `_key` twice (#29476 review).
   defp stored(text, {[key, j, sub], _posted}, doc) do
     k = row_key(doc, key, j)
 
-    case Map.get(text, key) do
-      rows when is_list(rows) ->
-        Enum.find_value(rows, fn
-          %{"_key" => ^k} = row -> Map.get(row, sub)
-          _ -> nil
-        end)
-
-      _ ->
-        nil
-    end
+    with rows when is_list(rows) <- Map.get(text, key),
+         [%{} = row] <- Enum.filter(rows, &match?(%{"_key" => ^k}, &1)),
+         do: Map.get(row, sub),
+         else: (_ -> nil)
   end
 
   defp stored(text, key, _doc), do: RemoteValues.value_at(text, key)
@@ -142,13 +140,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     same_row? = row_key(text, key, Enum.at(posted, 1)) == k
 
     held_row?(socket, [key, {:key, k}, sub]) or
-      (RemoteValues.row_untaken?(socket, posted, seen, same_row?) and
-         not (same_row? and TextConfirmed.known?(seen, posted, stored)))
+      if(same_row?,
+        do:
+          RemoteValues.row_untaken?(socket, posted, seen, true) and
+            not TextConfirmed.known?(seen, posted, stored),
+        else: moved_untaken?(socket, posted, seen, stored)
+      )
   end
 
   defp untaken?(socket, {schema, seen, _text, _doc}, key, stored) do
     RemoteValues.free_text_at?(schema, key) and RemoteValues.born_untaken?(socket, key, seen) and
       not TextConfirmed.known?(seen, key, stored)
+  end
+
+  # The store holds another row where the page posted A's: B put a row in
+  # front of it or took one out, on a live socket while the post was on its
+  # way, or while the page was away (#29476 review, P6). A's row is the
+  # store's by its `_key` (`stored/3`). Held when what this socket sent the
+  # page there, under the number it reports, is not what the store holds:
+  # B wrote A's row. A number this socket cannot read (a rejoin's, or 0) is
+  # held as the page numbers it (`RemoteValues.row_untaken?/4`): nothing says
+  # what the page showed (task-cdaec859d77b6f38).
+  defp moved_untaken?(socket, posted, seen, stored) do
+    case RemoteValues.row_drew(socket, posted, seen) do
+      {:ok, drew} -> drew != stored
+      :error -> RemoteValues.row_untaken?(socket, posted, seen, false)
+    end
   end
 
   # The row string a rejoin hold paused and still names, by its row's `_key`.
@@ -168,9 +185,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
 
   # Each field other than the target whose posted value a stored version
   # held is tagged `:stale`. The store is asked only for such a field.
-  defp stale(socket, typed, targets) do
+  defp stale(socket, typed, targets, doc) do
     Enum.map(typed, fn {key, mine, stored} = entry ->
-      if key not in targets and held_before?(socket, key, mine),
+      if key not in targets and held_before?(socket, revision_path(key, doc), mine),
         do: {key, mine, stored, :stale},
         else: entry
     end)
@@ -187,13 +204,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
            id,
            type,
            socket.assigns.dataset,
-           # A row's index is a step of the JSON path (`rows/3`).
-           key |> List.wrap() |> Enum.map(&to_string/1),
+           key,
            mine,
            ScopeHelpers.scope_opts(socket)
          )
 
   defp held_before?(_socket, _key, _mine), do: false
+
+  # A row string is asked of each revision by its row's `_key`: B may have
+  # moved the rows since, and the row at its index was another (#29476
+  # review, P2d).
+  defp revision_path([key, j, sub], doc) when is_integer(j),
+    do: {:row, key, row_key(doc, key, j), sub}
+
+  defp revision_path(key, _doc), do: key
 
   @doc """
   `{targets, units}` of an autosave: its target (and the text subfield it

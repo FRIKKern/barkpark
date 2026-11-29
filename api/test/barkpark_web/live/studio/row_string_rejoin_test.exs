@@ -329,4 +329,86 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
              )
     end
   end
+
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    # #29476 review: the first row of a `_key` held twice was read for both.
+    # A row whose `_key` is not unique is left out, as a keyless row is.
+    for typed <- [0, 1] do
+      @typed typed
+      test "#{surface}: two rows share a _key, A types in row #{typed}: no row takes the other's note",
+           c do
+        {a, inputs, join} = a_page(c, @surface, [row("r1", "a"), row("r1", "b")])
+        b_writes(c, a, @surface, :api, [row("r1", "aB"), row("r1", "bB")])
+
+        a2 = rejoined(c, @surface, join)
+        at = "doc[rows][#{@typed}].note"
+        words = Enum.at(["a A", "b A"], @typed)
+        seen = seen(a2, Map.put(inputs, at, words))
+        a_posts(a2, inputs, seen, "autosave", words, at)
+
+        other = Enum.at(notes(c), 1 - @typed)
+        refute other == Enum.at([{"r1", "aB"}, {"r1", "bB"}], @typed)
+        refute held?(a2)
+      end
+    end
+
+    # #29476 review P6/P6c/P6d: a live socket, no rejoin. B puts a row in
+    # front of A's, or takes one out, while A's post is on its way.
+    test "#{surface} live: B puts a row in front while A's post is on its way: A's words in A's row, no hold",
+         c do
+      {a, inputs, _join} = a_page(c, @surface, [row("r1", "n1")])
+      seen = seen(a, inputs)
+      api_store(c, [row("r0", "n0"), row("r1", "n1")])
+      assert eventually(fn -> render(a) && length(assigns(a).editor_form["rows"]) == 2 end)
+
+      a_posts(a, inputs, seen, "autosave", "n1 A")
+
+      assert eventually(fn -> notes(c) == [{"r0", "n0"}, {"r1", "n1 A"}] end)
+      refute held?(a)
+    end
+
+    test "#{surface} live: B takes out the row in front while A's post is on its way: no hold",
+         c do
+      {a, inputs, _join} = a_page(c, @surface, [row("r0", "n0"), row("r1", "n1")])
+      seen = seen(a, inputs)
+      api_store(c, [row("r1", "n1")])
+      assert eventually(fn -> render(a) && length(assigns(a).editor_form["rows"]) == 1 end)
+
+      a_posts(a, inputs, seen, "autosave", "n1 A", "doc[rows][1].note")
+
+      assert eventually(fn -> {"r1", "n1 A"} in notes(c) end)
+      refute {"r0", "n1 A"} in notes(c)
+      refute held?(a)
+    end
+
+    test "#{surface} live: B puts a row in front and writes A's row: held, B's note kept", c do
+      {a, inputs, _join} = a_page(c, @surface, [row("r1", "n1")])
+      seen = seen(a, inputs)
+      api_store(c, [row("r0", "n0"), row("r1", "nB")])
+      assert eventually(fn -> render(a) && length(assigns(a).editor_form["rows"]) == 2 end)
+
+      a_posts(a, inputs, seen, "autosave", "n1 A")
+
+      assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
+      assert held?(a)
+    end
+
+    # #29476 review P2d: B moves the rows and writes r2. The revision store
+    # is asked for A's stale r2 note by r2's `_key`, not its index.
+    test "#{surface}: B moves the rows and writes both; A types in r1, then Saves: B's r2 kept",
+         c do
+      {a, inputs, join} = a_page(c, @surface, [row("r1", "n1"), row("r2", "n2")])
+      b_writes(c, a, @surface, :api, [row("r2", "n2B"), row("r1", "nB")])
+
+      a2 = rejoined(c, @surface, join)
+      seen = seen(a2, Map.put(inputs, @note, "n1 A"))
+      a_posts(a2, inputs, seen, "autosave", "n1 A")
+      assert notes(c) == [{"r2", "n2B"}, {"r1", "nB"}]
+
+      a_posts(a2, drawn(a2), seen, "save", "n1 AA", "doc[rows][1].note")
+      assert eventually(fn -> notes(c) == [{"r2", "n2B"}, {"r1", "n1 AA"}] end)
+    end
+  end
 end
