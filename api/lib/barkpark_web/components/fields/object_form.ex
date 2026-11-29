@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias BarkparkWeb.Components.Fields.CompositeField
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
 
   attr :member, :map, required: true
   attr :value, :map, default: %{}
@@ -65,11 +66,13 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
       |> Map.put_new(:scope_prefix, "")
       |> Map.put_new(:api_token_raw, "")
       |> Map.put_new(:root, nil)
+      |> then(&Map.put(&1, :at, row_at(&1)))
 
     ~H"""
     <div class="bp-object-form" data-object-type={@type} data-object-key={@key}>
       <input :if={@type} type="hidden" name={@path <> "._type"} value={@type} />
       <input :if={@key} type="hidden" name={@path <> "._key"} value={@key} />
+      <input :if={!@key and @at} type="hidden" name="_bp_row_at[]" value={@at} />
       <%= if @editable? do %>
         <CompositeField.composite_field
           field={@member}
@@ -173,4 +176,13 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
 
   defp string_or_nil(v) when is_binary(v) and v != "", do: v
   defp string_or_nil(_), do: nil
+
+  # A keyless row's place count (`RowAt`, task-a9d2941b9310bf0b): a row of
+  # a document's list (`doc[rows][0]`), outside the editor wrappers.
+  defp row_at(%{path: path} = assigns) when is_binary(path) do
+    if String.starts_with?(path, "doc[") and Regex.match?(~r/\[\d+\]\z/, path),
+      do: RowAt.value(assigns[:row_mounts] || %{}, path)
+  end
+
+  defp row_at(_assigns), do: nil
 end
