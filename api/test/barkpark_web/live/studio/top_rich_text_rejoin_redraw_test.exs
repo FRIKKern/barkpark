@@ -166,6 +166,19 @@ defmodule BarkparkWeb.Studio.TopRichTextRejoinRedrawTest do
   for surface <- [:desk, :studio] do
     @surface surface
 
+    # task-5be42ee99b57d5d1: the rejoin hold named no clash, so the banner
+    # showed none of B's body; it shows it as a clash hold does.
+    test "#{surface}: held body: the banner shows B's body", c do
+      {a2, _seen} = held(c, @surface)
+
+      theirs =
+        ~r|class="bp-doc-conflict-theirs" data-version="theirs">([^<]*)<|
+        |> Regex.scan(render(a2))
+        |> Enum.map(&List.last/1)
+
+      assert theirs == ["body0 A1 B5"]
+    end
+
     test "#{surface}: held body, then B saves another rich text: A's next key stays held", c do
       {a2, seen} = held(c, @surface)
       gen = :sys.get_state(a2.pid).socket.assigns.editor_form_gen
