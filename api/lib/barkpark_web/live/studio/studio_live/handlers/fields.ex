@@ -1280,9 +1280,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     if is_nil(field) or key_path == [] do
       {:noreply, socket}
     else
-      idx = Shared.parse_idx(params["index"])
       form = socket.assigns[:editor_form] || %{}
       current = StudioLive.list_value_at(form, key_path)
+      idx = press_idx(action, current, Shared.parse_idx(params["index"]), params["key"])
 
       new_list =
         case action do
@@ -1323,6 +1323,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
        |> RichTextRemote.DroppedRows.settled()}
     end
   end
+
+  # A Remove names its row by `_key` too (task-76af545f9570d19e): a press
+  # sent before the page drew another editor's insert carried the old index,
+  # and the row now there was removed in its place; after another editor's
+  # removal, nothing was. The row with that key now; none (another editor
+  # removed it): nothing. A key two rows share, or none (a keyless row, a
+  # page drawn before), goes by the index.
+  defp press_idx("remove_row", rows, idx, key)
+       when is_list(rows) and is_binary(key) and key != "" do
+    case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
+      [j] -> j
+      [] -> nil
+      _ -> idx
+    end
+  end
+
+  defp press_idx(_action, _rows, idx, _key), do: idx
 
   defp row_at(list, idx) when is_list(list) and is_integer(idx), do: Enum.at(list, idx)
   defp row_at(_list, _idx), do: nil
