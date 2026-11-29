@@ -309,6 +309,7 @@ const shown = (el) => [...el.children].filter((p) => p.hasAttribute("data-pane-i
   const list = q('[data-pane-index="1"]');
   const form = (type, label) =>
     `<template data-desk-doc-frame="${type}"><div class="dk-skeleton dk-docframe" aria-hidden="true">` +
+    `<span class="title"><span class="dk-bone" data-frame-title></span></span>` +
     `<div class="editor-field dk-docframe-row" data-kind="line"><span class="editor-field-label">${label}</span><span class="dk-bone dk-docframe-line"></span></div></div></template>`;
   list.insertAdjacentHTML("beforeend", form("page", "Page title") + form("post", "Headline"));
   rowTo("post;post-b").setAttribute("data-desk-type", "post");
@@ -317,6 +318,10 @@ const shown = (el) => [...el.children].filter((p) => p.hasAttribute("data-pane-i
   const body = q("[data-desk-skeleton] .pane-body");
   assert.deepEqual([...body.children].map((c) => c.className), ["dk-skeleton dk-docframe"], "the type's form, not the bones");
   assert.equal(body.querySelector(".editor-field-label").textContent, "Headline", "the row type's template, not another's");
+  const titled = body.querySelector("[data-frame-title]");
+  assert.equal(titled.textContent, "Beta", "the row's title written into the title bone");
+  assert.equal(titled.getAttribute("class"), "", "a title, no longer a bone (as the server writes it)");
+  assert.equal(titled.parentElement.className, "title");
   assert.equal(list.querySelectorAll("template").length, 2, "the template stays for the next click");
   window.dispatchEvent(new window.Event("phx:page-loading-stop"));
   hook.destroyed();
