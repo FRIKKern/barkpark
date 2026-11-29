@@ -83,30 +83,11 @@ defmodule BarkparkWeb.Studio.RowRichTextRemountTest do
     do: Enum.map(content["rows"] || [], &{&1["_key"], words(&1["rt"]), &1["note"]})
 
   # The editor form's inputs as the page draws them, by name.
-  defp drawn(view) do
-    view
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query(~s(#editor-form input[name^="doc["], #editor-form textarea[name^="doc["]))
-    |> Enum.map(fn node ->
-      [name] = LazyHTML.attribute(node, "name")
+  # The page's inputs as it posts them: a moved editor's under its row's
+  # place (`bp-rt-rename.js`, `PageRename`).
+  defp drawn(view), do: BarkparkWeb.PageRename.inputs(view)
 
-      value =
-        case LazyHTML.tag(node) do
-          ["textarea"] -> LazyHTML.text(node)
-          _ -> List.first(LazyHTML.attribute(node, "value")) || ""
-        end
-
-      {name, value}
-    end)
-    |> Map.new()
-  end
-
-  defp owners(view) do
-    ~r/name="_bp_rt_owner\[\]" value="([^"]*)"/
-    |> Regex.scan(render(view))
-    |> Enum.map(fn [_, v] -> String.replace(v, "&quot;", "\"") end)
-  end
+  defp owners(view), do: BarkparkWeb.PageRename.owners(view)
 
   # The digest the owner entry of `name` names.
   defp owner_draw(view, name) do
@@ -193,6 +174,13 @@ defmodule BarkparkWeb.Studio.RowRichTextRemountTest do
       case LazyHTML.attribute(form, "data-bp-row-mounts") do
         [rows] -> %{"doc" => doc, "gen" => gen, "rows" => rows}
         [] -> %{"doc" => doc, "gen" => gen}
+      end
+
+    # Drawn with key ids (task-3b4ece996f6d66fe): the page says so.
+    page =
+      case LazyHTML.attribute(form, "data-bp-rt-ids") do
+        [ids] -> Map.put(page, "ids", ids)
+        [] -> page
       end
 
     %{"_mounts" => 1, "_bp_form" => page}

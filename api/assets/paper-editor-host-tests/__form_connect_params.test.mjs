@@ -42,6 +42,13 @@ const rows = JSON.stringify({ "doc[rows][0]": 1 });
 document.body.innerHTML = `<form id="editor-form" phx-value-_bp_doc='${doc}' data-bp-form-gen="0" data-bp-row-mounts='${rows}'></form>`;
 assert.deepEqual(params(), { _bp_form: { doc, gen: "0", rows } });
 
+// task-3b4ece996f6d66fe: a form whose row rich text editors were drawn
+// under their rows' keys says so; a page drawn before that sends no `ids`.
+document.body.innerHTML = `<form id="editor-form" phx-value-_bp_doc='${doc}' data-bp-form-gen="1" data-bp-rt-ids="key"></form>`;
+assert.deepEqual(params(), { _bp_form: { doc, gen: "1", ids: "key" } });
+document.body.innerHTML = `<form id="editor-form" phx-value-_bp_doc='${doc}' data-bp-form-gen="1" data-bp-row-mounts='${rows}' data-bp-rt-ids="key"></form>`;
+assert.deepEqual(params(), { _bp_form: { doc, gen: "1", rows, ids: "key" } });
+
 // A form with no document (or no generation) sends nothing.
 document.body.innerHTML = `<form id="editor-form" data-bp-form-gen="2"></form>`;
 assert.deepEqual(params(), {});
