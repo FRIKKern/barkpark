@@ -452,10 +452,31 @@
 
     var header = doc.createElement("div");
     header.className = "pane-header";
-    var name = doc.createElement("span");
+    // A document's title is a div with the heading role, as the pane the
+    // server holds for the editor draws it (`PaneComponent`).
+    var name = doc.createElement(kind === "doc" ? "div" : "span");
     name.className = "pane-header-title";
+    if (kind === "doc") {
+      name.setAttribute("role", "heading");
+      name.setAttribute("aria-level", "2");
+    }
     name.textContent = title;
     header.appendChild(name);
+    // The held pane's focus button and close "×" (`Desk.FrameHead`), inert:
+    // the frame looks as that pane will, a frame later, and nothing here
+    // can be pressed before the server's own controls replace it.
+    var head = kind === "doc" && doc.getElementById("desk-frame-head");
+    if (head && head.content) {
+      Array.prototype.forEach.call(head.content.children, function (control) {
+        var copy = control.cloneNode(true);
+        copy.removeAttribute("id");
+        copy.removeAttribute("phx-click");
+        copy.setAttribute("inert", "");
+        copy.setAttribute("tabindex", "-1");
+        copy.setAttribute("aria-hidden", "true");
+        header.appendChild(copy);
+      });
+    }
 
     var body = doc.createElement("div");
     body.className = "pane-body";
