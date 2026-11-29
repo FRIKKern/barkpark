@@ -13,11 +13,17 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
   row goes, as the desk's map-of dialog already did: the page moves the
   editor with what A typed in it. Another row under that place still gets a
   new editor (another key), and two rows that share a key keep the index.
+
+  A page drawn before this has its editors under the index ids. Its rejoin
+  after the deploy sends no `ids`, so that socket draws them by index as
+  the page has them, and the editors keep what was typed while the socket
+  was down.
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.StudioLive.RejoinForm
 
   @moduletag :studio_live
 
@@ -130,5 +136,78 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
     ids = Enum.flat_map(mounts(a), fn {_k, w, h} -> [w, h] end)
     assert length(ids) == 4
     assert ids == Enum.uniq(ids)
+  end
+
+  defp list_path(c, :desk), do: "#{c.root}/_desk/#{c.type}"
+  defp list_path(c, :studio), do: "#{c.root}/#{c.type}"
+
+  defp doc_path(c, :desk), do: "#{c.root}/_desk/#{c.type};#{c.id}"
+  defp doc_path(c, :studio), do: "#{c.root}/#{c.type}/#{c.id}"
+
+  # The page's join params as `BarkparkFormConnectParams` sends them; `ids`
+  # false: as a page drawn before key ids sends them (no `data-bp-rt-ids`).
+  defp join_params(a, ids?) do
+    form = a |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#editor-form")
+    one = fn name -> List.first(LazyHTML.attribute(form, name)) end
+    page = %{"doc" => one.("phx-value-_bp_doc"), "gen" => one.("data-bp-form-gen")}
+    page = if r = one.("data-bp-row-mounts"), do: Map.put(page, "rows", r), else: page
+    page = if ids?, do: Map.put(page, "ids", one.("data-bp-rt-ids")), else: page
+    %{"_mounts" => 1, "_bp_form" => page}
+  end
+
+  # A new socket as a rejoin's first patch reads it (`RejoinFormGenTest`).
+  defp rejoined(c, surface, params) do
+    {:ok, view, _} = live(c.conn, list_path(c, surface), on_error: :warn)
+
+    flags =
+      %{editor_rejoined?: true, editor_rejoin_form: RejoinForm.from_params(params)}
+      |> Map.merge(if surface == :desk, do: %{desk_rejoin?: true}, else: %{})
+
+    :sys.replace_state(view.pid, fn state ->
+      update_in(state.socket.assigns, &Map.merge(&1, flags))
+    end)
+
+    render_patch(view, doc_path(c, surface))
+    render_async(view, 5_000)
+    assert eventually(fn -> has_element?(view, "#editor-form") end)
+    view
+  end
+
+  defp ids_attr(view),
+    do:
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#editor-form")
+      |> LazyHTML.attribute("data-bp-rt-ids")
+
+  for {shape, surface} <- [map: :studio, list: :studio, list: :desk] do
+    @shape shape
+    @surface surface
+
+    test "#{shape}-of #{surface}: a page drawn by index rejoins after the deploy: its ids are drawn by index",
+         c do
+      schema(c, if(@shape == :map, do: @row, else: [@row]))
+      store(c, [row("r1", "one"), row("r2", "three")])
+      a = tab(c, @surface)
+      assert ids_attr(a) == ["key"]
+
+      old = rejoined(c, @surface, join_params(a, false))
+      [{"r1", w1, h1}, {"r2", w2, h2}] = mounts(old)
+      # The ids `CompositeField` drew before key ids: the row's index.
+      assert w1 =~ ~r/rows-0-row-rt-\d+$/ and w2 =~ ~r/rows-1-row-rt-\d+$/
+      assert h1 =~ ~r/rows-0-row-rt$/ and h2 =~ ~r/rows-1-row-rt$/
+      # The page keeps drawing by index, so its next rejoin does too.
+      assert ids_attr(old) == []
+    end
+
+    test "#{shape}-of #{surface}: a page drawn by key rejoins: its ids are kept", c do
+      schema(c, if(@shape == :map, do: @row, else: [@row]))
+      store(c, [row("r1", "one"), row("r2", "three")])
+      a = tab(c, @surface)
+      again = rejoined(c, @surface, join_params(a, true))
+      assert mounts(again) == mounts(a)
+      assert ids_attr(again) == ["key"]
+    end
   end
 end
