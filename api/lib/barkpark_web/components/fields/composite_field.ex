@@ -250,9 +250,9 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       rich_text_subfield_input(%{
         input_name: child_path(assigns.path, sub.name),
         input_id: input_id,
-        # Keyed by the item's `_key` too: a moved item or another document
-        # remounts the ignored editor instead of keeping the old text. The
-        # same id as main's: an open page's editors do not remount at a deploy.
+        # Keyed by the item's `_key` too: another row or another document
+        # remounts the ignored editor instead of keeping the old text, and a
+        # keyed row's editor goes with the row when it moves (`rt_input_id/3`).
         # And by how many times another row came under this one's place
         # (`RowMounts`): a keyless row has no `_key`, and after A removed the
         # row above, the editor kept that row's text and owner entry.
