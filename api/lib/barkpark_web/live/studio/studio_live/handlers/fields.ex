@@ -17,6 +17,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
+  alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
@@ -322,6 +323,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
          saved
          |> TextConfirmed.confirm(units, posted)
          |> RichTextRemote.hold(held)
+         |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
          |> TextConfirmed.paused(rich)
          |> row_draws()
@@ -340,7 +342,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # there: read before a Save clears them. A Save records nothing: it
   # cleared both (#29332 review, A1).
   defp dropped(socket, folded, params, {touched, wrote, how}) do
-    leaves = Map.get(folded, @dropped, [])
+    folded_out = Map.get(folded, @dropped, [])
+    # And a row the save did not write back over another editor's removal.
+    leaves = folded_out ++ RichTextRemote.SaveDropped.leaves(socket, params, folded_out)
     owners = params["_bp_rt_owner"]
     # A keyless row A removed, posted from before the page redrew (`RowAt`).
     removed =
@@ -744,6 +748,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply,
          saved
          |> RichTextRemote.hold(held)
+         |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
          |> TextConfirmed.paused(rich)
          |> row_draws()
@@ -848,6 +853,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     base_form = base_form(socket)
     targets = params |> Map.get("_target") |> List.wrap()
     row_keys = params |> Enum.filter(fn {k, _} -> doc_key?(k) end) |> posted_row_keys()
+    # Keyless rows the page drew as another row than the form's there.
+    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"])
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
@@ -866,7 +873,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       {doc, dropped} =
         Enum.reduce(dotted, {doc, []}, fn {key, value}, {acc, dropped} ->
           with [_ | _] = posted <- StudioLive.parse_path(key),
-               {:ok, path} <- row_path(posted, row_keys, seed, socket.assigns[:editor_schema]),
+               {:ok, path} <-
+                 row_path(posted, {row_keys, over}, seed, socket.assigns[:editor_schema]),
                false <- HeldSeed.moved_hold?(socket, posted, path) do
             {acc |> seed_root(path, seed) |> write_leaf(socket, path, value), dropped}
           else
@@ -909,11 +917,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   end
 
   defp row_path(path, _keys, form, _schema) when not is_map(form), do: {:ok, path}
-  defp row_path(path, keys, form, schema), do: row_walk(path, [], [], {keys, form, schema})
+
+  defp row_path(path, {keys, over}, form, schema),
+    do: row_walk(path, [], [], {keys, form, schema, over})
+
+  defp row_path(path, keys, form, schema),
+    do: row_walk(path, [], [], {keys, form, schema, %{}})
 
   defp row_walk([], _posted, now, _ctx), do: {:ok, Enum.reverse(now)}
 
-  defp row_walk([i | rest], posted, now, {keys, form, schema} = ctx) when is_integer(i) do
+  defp row_walk([i | rest], posted, now, {keys, form, schema, over} = ctx) when is_integer(i) do
     posted = [i | posted]
 
     with {:ok, key} <- Map.fetch(keys, Enum.reverse(posted)),
@@ -926,9 +939,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       _ ->
         at = Enum.reverse([i | now])
 
-        if rest != [] and KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)),
-          do: :drop,
-          else: row_walk(rest, posted, [i | now], ctx)
+        if rest != [] and
+             (KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
+                KeylessRowDraw.dropped?(over, Enum.reverse(posted), rest)),
+           do: :drop,
+           else: row_walk(rest, posted, [i | now], ctx)
     end
   end
 
