@@ -30,6 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @doc """
@@ -38,8 +39,36 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   entries (`_bp_rt_owner[]`) and the socket's form: each with the paths in
   the row of its rich text (`[["rt"]]`).
   """
-  def over_other(socket, owners) do
+  def over_other(socket, owners, drew \\ nil) do
     form = socket.assigns[:editor_form] || %{}
+
+    socket
+    |> by_rich_text(form, owners)
+    |> by_row(form, owners, drew)
+  end
+
+  # A row the page drew as another row by its whole value (`RowDrew`):
+  # the rows of one rich text, or rows with none, that the owner entries
+  # cannot tell apart (task-0a49ab89a2f9b949). Its rich text keeps the
+  # held path.
+  defp by_row(over, form, owners, drew) do
+    rows = RowDrew.over(form, RowDrew.posted(drew))
+
+    rich =
+      for entry <- List.wrap(owners),
+          {name, _digest} <- [keyless_draw(entry)],
+          path = Path.parse_path(name),
+          length(path) >= 2,
+          is_integer(Enum.at(path, -2)),
+          do: {Enum.drop(path, -1), [List.last(path)]}
+
+    Enum.reduce(rows, over, fn row, acc ->
+      leaves = for {^row, leaf} <- rich, do: leaf
+      Map.put_new(acc, row, leaves)
+    end)
+  end
+
+  defp by_rich_text(_socket, form, owners) do
     moved = MapSet.new(KeylessShift.by_index(form, owners))
 
     if MapSet.size(moved) == 0 do

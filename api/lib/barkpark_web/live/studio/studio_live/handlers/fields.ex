@@ -854,7 +854,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     targets = params |> Map.get("_target") |> List.wrap()
     row_keys = params |> Enum.filter(fn {k, _} -> doc_key?(k) end) |> posted_row_keys()
     # Keyless rows the page drew as another row than the form's there.
-    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"])
+    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"], params["_bp_row_drew"])
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
