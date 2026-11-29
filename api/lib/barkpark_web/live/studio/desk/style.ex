@@ -284,6 +284,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .dk-docframe .dk-docframe-rich { height: 120px; }
       .dk .dk-docframe .dk-docframe-box { width: 160px; height: 120px; }
       .dk .dk-docframe .dk-docframe-rows { height: 64px; }
+      .dk .dk-docframe .dk-docframe-block { height: 56px; }
       .dk .dk-docframe .dk-docframe-chip { width: 40%; }
       .dk .dk-docframe .dk-docframe-switch { width: 32px; height: 18px; border-radius: 9px; }
       .dk .dk-docframe-in { padding-left: 16px; }

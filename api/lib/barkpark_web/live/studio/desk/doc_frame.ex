@@ -14,8 +14,10 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
     * then every field the editor's All fields tab shows (the desk opens a
       document there: `nav_group` nil), in schema order, inside its fieldset
       where it names one (`Desk.Fieldsets`);
-    * an object or a fieldset is its title, then its first fields, one level
-      in.
+    * a fieldset or a v2 composite is its title, then its first fields, one
+      level in: the editor draws both as a fieldset with an input per field;
+    * a v1 object is one block: the editor draws it as read-only JSON, with
+      no inputs inside.
 
   Left out: a field with `hidden: true`, and one with a `visibleWhen`. Its
   condition reads the document, which is not read yet; the editor may add
@@ -36,10 +38,10 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
 
   # Enough to fill a pane; a long schema's rest is below the fold anyway.
   @max_rows 12
-  # An object's or a fieldset's first fields.
+  # A composite's or a fieldset's first fields.
   @max_inner 2
 
-  @type kind :: :line | :text | :rich | :box | :rows | :chip | :switch | :group
+  @type kind :: :line | :text | :rich | :box | :rows | :chip | :switch | :block | :group
   @type row :: %{label: String.t(), kind: kind(), depth: 0 | 1}
   @type t :: %{tabs: [String.t()], rows: [row()]}
 
@@ -134,10 +136,14 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
     """
   end
 
-  @doc "The bone a field draws, by its type."
+  @doc """
+  The bone a field draws, by its type, as the editor draws that type's input.
+  A `portableDocument` has no input of its own: the editor gives it the plain
+  text input, so it is a `:line`, the fallback.
+  """
   @spec kind(map()) :: kind()
   def kind(%{"type" => "text"}), do: :text
-  def kind(%{"type" => type}) when type in ~w(richText portableText portableDoc), do: :rich
+  def kind(%{"type" => type}) when type in ~w(richText portableText), do: :rich
 
   def kind(%{"type" => "array", "of" => of}) when is_list(of),
     do: if(block?(of), do: :rich, else: :rows)
@@ -146,7 +152,10 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   def kind(%{"type" => type}) when type in ~w(image file), do: :box
   def kind(%{"type" => type}) when type in ~w(reference crossDatasetReference), do: :chip
   def kind(%{"type" => "boolean"}), do: :switch
-  def kind(%{"type" => "object"}), do: :group
+  # A v2 composite is a fieldset of its sub-fields' inputs (`CompositeField`).
+  def kind(%{"type" => "composite"}), do: :group
+  # A v1 object is read-only JSON in a box (`FieldInputs.input/1`).
+  def kind(%{"type" => "object"}), do: :block
   def kind(_field), do: :line
 
   # A field whose showing is known without the document.

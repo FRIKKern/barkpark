@@ -105,14 +105,14 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
              {"Meta", :group, 0},
              {"Kicker", :line, 1},
              {"Byline", :line, 1},
-             {"Search", :group, 0}
+             {"Search", :block, 0}
            ]
 
     # A group whose only field is hidden has no tab, as the editor draws it.
     assert shape.tabs == ["Content", "SEO"]
   end
 
-  test "an object's first fields; hidden and conditional fields left out" do
+  test "a composite's first fields; hidden and conditional fields left out" do
     schema =
       stored("frame_note", %{
         "title" => "Frame notes",
@@ -120,7 +120,7 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
           %{
             "name" => "seo",
             "title" => "Search",
-            "type" => "object",
+            "type" => "composite",
             "fields" => [
               %{"name" => "gone", "title" => "Gone", "type" => "string", "hidden" => true},
               %{"name" => "metaTitle", "title" => "Meta title", "type" => "string"},
@@ -139,6 +139,8 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
       })
 
     # No title field and no list preview title: the editor's synthetic Title.
+    # The editor draws a v2 composite as a fieldset, one input per sub-field
+    # (`CompositeField`), so the frame shows its legend over its first fields.
     assert rows(DocFrame.shape(schema)) == [
              {"Title", :line, 0},
              {"Search", :group, 0},
@@ -147,6 +149,31 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
            ]
 
     assert DocFrame.shape(schema).tabs == []
+  end
+
+  test "a v1 object is one block, and a portableDocument one line, as the editor draws them" do
+    schema =
+      stored("frame_raw", %{
+        "title" => "Frame raws",
+        "fields" => [
+          %{
+            "name" => "claim",
+            "title" => "Claim",
+            "type" => "object",
+            "fields" => [%{"name" => "worker", "title" => "Worker", "type" => "string"}]
+          },
+          %{"name" => "body", "title" => "Body", "type" => "portableDocument"}
+        ]
+      })
+
+    # A v1 object is a read-only JSON <pre> with no inputs inside
+    # (`FieldInputs.input/1`, the "array"/"object" clause); a portableDocument
+    # has no input of its own and takes the plain text input.
+    assert rows(DocFrame.shape(schema)) == [
+             {"Title", :line, 0},
+             {"Claim", :block, 0},
+             {"Body", :line, 0}
+           ]
   end
 
   test "a long schema stops at twelve rows" do
