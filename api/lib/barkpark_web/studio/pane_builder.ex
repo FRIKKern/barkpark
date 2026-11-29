@@ -1445,17 +1445,16 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   @doc false
   def desk_page, do: @desk_page
 
-  # A row reads only what `doc_items/4` shows, so the page reads only the
-  # content keys the row can name (`row_content_keys/1`), not each document's
-  # whole content.
-  # `:editor_only`: a list with a document open after it is not read; the desk
-  # draws that list itself (`Desk.EditorBuild`).
+  # `:editor_only` (`Desk.EditorBuild`): the desk draws a list a document follows.
   defp list_page_for(rest, type_name, dataset, list_opts, opts, schema) do
     if rest != [] and opts[:editor_only],
       do: {[], false, nil},
       else: list_page_preflighted(type_name, dataset, list_opts, opts, schema)
   end
 
+  # A row reads only what `doc_items/4` shows, so the page reads only the
+  # content keys the row can name (`row_content_keys/1`), not each document's
+  # whole content.
   defp list_page_preflighted(type_name, dataset, list_opts, opts, schema) do
     limit = opts |> Keyword.get(:list_limits, %{}) |> Map.get(type_name, @desk_page)
     offset = opts |> Keyword.get(:list_offsets, %{}) |> Map.get(type_name, 0)
