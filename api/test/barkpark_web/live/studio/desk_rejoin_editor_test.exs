@@ -15,24 +15,41 @@ defmodule BarkparkWeb.Studio.DeskRejoinEditorTest do
 
   defp desk(c, id), do: "#{c.root}/_desk/#{c.type};#{id}"
 
+  # The receive trace pattern is the node's, not this test's. Left set, every
+  # later receive trace in the run saw `{:desk_edit, _}` only: the write-storm
+  # test (`DeskLiveUpdatesWriteStormTest`) never saw its `:desk_refresh` and
+  # failed whenever it ran after this file (task-7dc1460c6ba676ff). Set for
+  # one read, put back after it, even when the read raises.
+  defp desk_edit_only(fun) do
+    :erlang.trace_pattern(:receive, [{[:_, :_, {:desk_edit, :_}], [], []}], [])
+
+    try do
+      fun.()
+    after
+      :erlang.trace_pattern(:receive, true, [])
+    end
+  end
+
   # The join, and whether the page sent itself the deferred load
   # (`{:desk_edit, target}`): traced on receive, so no read of the page can
   # race the message it is about.
   defp joined(c, path, mounts) do
-    :erlang.trace_pattern(:receive, [{[:_, :_, {:desk_edit, :_}], [], []}], [])
-    :erlang.trace(:new_processes, true, [:receive])
+    desk_edit_only(fn ->
+      :erlang.trace(:new_processes, true, [:receive])
 
-    {:ok, view, html} =
-      try do
-        c.conn |> put_connect_params(%{"_mounts" => mounts}) |> live(path)
-      after
-        :erlang.trace(:new_processes, false, [:receive])
-      end
+      {:ok, view, html} =
+        try do
+          c.conn |> put_connect_params(%{"_mounts" => mounts}) |> live(path)
+        after
+          :erlang.trace(:new_processes, false, [:receive])
+        end
 
-    _ = :sys.get_state(view.pid)
-    pid = view.pid
-    deferred? = Enum.any?(drain(), &match?({:trace, ^pid, :receive, {:desk_edit, _}}, &1))
-    {view, LazyHTML.from_document(html), deferred?}
+      _ = :sys.get_state(view.pid)
+      pid = view.pid
+      deferred? = Enum.any?(drain(), &match?({:trace, ^pid, :receive, {:desk_edit, _}}, &1))
+      :erlang.trace(pid, false, [:receive])
+      {view, LazyHTML.from_document(html), deferred?}
+    end)
   end
 
   defp drain do
@@ -55,12 +72,13 @@ defmodule BarkparkWeb.Studio.DeskRejoinEditorTest do
       update_in(state.socket.assigns, &Map.put(&1, :desk_rejoin?, true))
     end)
 
-    :erlang.trace_pattern(:receive, [{[:_, :_, {:desk_edit, :_}], [], []}], [])
-    :erlang.trace(view.pid, true, [:receive])
-    html = render_patch(view, path)
-    :erlang.trace(view.pid, false, [:receive])
-    pid = view.pid
-    {view, html, Enum.any?(drain(), &match?({:trace, ^pid, :receive, {:desk_edit, _}}, &1))}
+    desk_edit_only(fn ->
+      :erlang.trace(view.pid, true, [:receive])
+      html = render_patch(view, path)
+      :erlang.trace(view.pid, false, [:receive])
+      pid = view.pid
+      {view, html, Enum.any?(drain(), &match?({:trace, ^pid, :receive, {:desk_edit, _}}, &1))}
+    end)
   end
 
   test "rejoin?/1 reads LiveView's `_mounts`: above 0 is a rejoin" do

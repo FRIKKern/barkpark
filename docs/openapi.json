@@ -204,6 +204,7 @@
                   "session_start_failed",
                   "share_expired",
                   "slug_mismatch",
+                  "slug_taken",
                   "source_not_found",
                   "storage_unavailable",
                   "structure",

@@ -440,8 +440,9 @@
     else row.removeAttribute("aria-current");
   }
 
-  // An empty pane, shaped like the one the server draws while its read runs.
-  function skeleton(doc, index, kind, title) {
+  // An empty pane, shaped like the one the server draws while its read runs:
+  // a document in its type's form (`form`, the list's `Desk.DocFrame`).
+  function skeleton(doc, index, kind, title, form) {
     var pane = doc.createElement("section");
     pane.className = "pane-column dk-pane pane " + (kind || "list") + (kind === "doc" ? " dk-doc" : "");
     pane.setAttribute("data-desk-skeleton", "");
@@ -452,25 +453,49 @@
 
     var header = doc.createElement("div");
     header.className = "pane-header";
-    var name = doc.createElement("span");
+    // A document's title is a div with the heading role, as the pane the
+    // server holds for the editor draws it (`PaneComponent`).
+    var name = doc.createElement(kind === "doc" ? "div" : "span");
     name.className = "pane-header-title";
+    if (kind === "doc") {
+      name.setAttribute("role", "heading");
+      name.setAttribute("aria-level", "2");
+    }
     name.textContent = title;
     header.appendChild(name);
+    // The held pane's focus button and close "×" (`Desk.FrameHead`), inert:
+    // the frame looks as that pane will, a frame later, and nothing here
+    // can be pressed before the server's own controls replace it.
+    var head = kind === "doc" && doc.getElementById("desk-frame-head");
+    if (head && head.content) {
+      Array.prototype.forEach.call(head.content.children, function (control) {
+        var copy = control.cloneNode(true);
+        copy.removeAttribute("id");
+        copy.removeAttribute("phx-click");
+        copy.setAttribute("inert", "");
+        copy.setAttribute("tabindex", "-1");
+        copy.setAttribute("aria-hidden", "true");
+        header.appendChild(copy);
+      });
+    }
 
     var body = doc.createElement("div");
     body.className = "pane-body";
-    var bones = doc.createElement("div");
-    bones.className = "dk-skeleton";
-    bones.setAttribute("aria-hidden", "true");
-    for (var i = 0; i < 6; i++) {
-      var item = doc.createElement("div");
-      item.className = "pane-item";
-      var bone = doc.createElement("span");
-      bone.className = "dk-bone";
-      item.appendChild(bone);
-      bones.appendChild(item);
+    if (form) body.appendChild(form.content.cloneNode(true));
+    else {
+      var bones = doc.createElement("div");
+      bones.className = "dk-skeleton";
+      bones.setAttribute("aria-hidden", "true");
+      for (var i = 0; i < 6; i++) {
+        var item = doc.createElement("div");
+        item.className = "pane-item";
+        var bone = doc.createElement("span");
+        bone.className = "dk-bone";
+        item.appendChild(bone);
+        bones.appendChild(item);
+      }
+      body.appendChild(bones);
     }
-    body.appendChild(bones);
 
     pane.appendChild(header);
     pane.appendChild(body);
@@ -506,7 +531,11 @@
       var kind = row.getAttribute("data-desk-opens") || "doc";
       // Titled as the pane's header will be (`data-desk-title`, the editor's
       // name for the document), else as the row reads.
-      frames.push(skeleton(root.ownerDocument, index + 1, kind, row.getAttribute("data-desk-title") || label(row)));
+      var type = row.getAttribute("data-desk-type");
+      var form = Array.prototype.find.call(pane.querySelectorAll("template[data-desk-doc-frame]"), function (t) {
+        return type && t.getAttribute("data-desk-doc-frame") === type;
+      });
+      frames.push(skeleton(root.ownerDocument, index + 1, kind, row.getAttribute("data-desk-title") || label(row), form));
       root.insertBefore(frames[0], pane.nextSibling);
     }
 

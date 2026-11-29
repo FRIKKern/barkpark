@@ -54,7 +54,7 @@ defmodule Barkpark.Content.PublicPaperOnePickerTest do
 
     defp paper!(c, p, text) do
       {:ok, doc} =
-        Content.upsert_paper(
+        Barkpark.PaperSlugFixtures.upsert_paper(
           Barkpark.LabelFixtures.paper_attrs(%{
             "slug" => c.slug,
             "title" => "T",

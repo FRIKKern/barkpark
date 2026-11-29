@@ -19,9 +19,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
   opens, and when a later post or Save ends the conflict (`settled/1`): a
   later, unrelated clash showed the old line again (#29223 r2 review, B6).
 
-  A row A removed itself (`removed/2`) is not another editor's doing: a
+  A row A removed itself (`removed/3`) is not another editor's doing: a
   post the page sent before it redrew carries it, and it is not shown
-  (#29223 r2 review, B3).
+  (#29223 r2 review, B3). A keyed row goes by its `_key`. A keyless row
+  has only its index: a post of it is A's removal when the count it
+  carries for that place is from before the redraw (`RowAt`, #29319
+  review, G2; #29349 review, T5), given as `{:row, prefix}` in `removed`.
 
   A plain subfield (a string, a number) has no owner entry, so its words
   reached no banner (task-41218d31b9a913c4): `plain/5` reads them.
@@ -31,13 +34,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
 
   alias Barkpark.Content.PortableText
   alias BarkparkWeb.Components.Fields.CompositeField
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @doc """
   Of the dropped leaves (`{input name, value}`), A's words in each rich
   text A typed in, `{name, texts}`: one text per block. A leaf with no
   owner entry (a page that draws none) is not read, nor one of a row A
-  removed itself (`removed`, its row keys).
+  removed itself (`removed`, its row keys, and `{:row, prefix}` for a
+  keyless row).
   """
   def typed(dropped, owners, removed \\ MapSet.new()) do
     drawn = drawn(owners)
@@ -46,6 +51,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
         is_binary(html),
         {:ok, {key, digest}} <- [Map.fetch(drawn, name)],
         not MapSet.member?(removed, key),
+        not keyless_removed?(removed, name),
         blocks <- [PortableText.from_html(html, [])],
         not drawn?(blocks, digest),
         texts <- [texts(blocks)],
@@ -80,6 +86,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
         {:ok, row, leaf} <- [row_leaf(name)],
         leaf not in [["_key"], ["_type"]],
         not MapSet.member?(removed, keys[row <> "._key"]),
+        not keyless_removed?(removed, name),
         not wrote?(wrote, slot(row, keys[row <> "._key"], name), value),
         do: {name, [text]}
   end
@@ -150,14 +157,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
       else: socket
   end
 
-  @doc "A row A removed with its own remove_row (`row`, the form's row)."
-  def removed(socket, %{"_key" => key}) when is_binary(key) and key != "" do
+  @doc "Whether the banner holds A's words of a dropped row (`keep/2`)."
+  def pending?(socket), do: Enum.any?(Map.keys(socket.assigns[:editor_rt_clash] || %{}), &lost?/1)
+
+  @doc """
+  A row A removed with its own remove_row (`row`, the form's row at
+  `path`): by its `_key`, or a keyless row by its place (`RowAt.mark/3`).
+  """
+  def removed(socket, row, path)
+
+  def removed(socket, %{"_key" => key}, _path) when is_binary(key) and key != "" do
     assign(socket,
       editor_rt_removed: MapSet.put(socket.assigns[:editor_rt_removed] || MapSet.new(), key)
     )
   end
 
-  def removed(socket, _row), do: socket
+  def removed(socket, %{} = row, path) when is_list(path), do: RowAt.mark(socket, row, path)
+
+  def removed(socket, _row, _path), do: socket
 
   @doc """
   The rows A removed, less `keys`: rows the form holds again (`RowDraws`
@@ -178,6 +195,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
       [row, leaf] -> {:ok, row, Path.parse_path(leaf)}
       _ -> :error
     end
+  end
+
+  # A leaf of a keyless row A removed, posted from before the redraw.
+  # A leaf in a keyless row A removed, or in a row inside one: A's own
+  # removal of a section takes its items with it (task-8a1ee1309fe11ad0).
+  defp keyless_removed?(removed, name) do
+    Enum.any?(removed, fn
+      {:row, row} when is_binary(row) -> String.starts_with?(name, row <> ".")
+      _ -> false
+    end)
   end
 
   defp lost?({:lost, _name}), do: true

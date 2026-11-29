@@ -45,6 +45,14 @@
 // over it, and that holds for a commit of a composition begun earlier too.
 // A page without this file reports nothing, and its posts are read as
 // before.
+//
+// Each editor also reports the digest of the value it last drew, in a
+// hidden `_bp_rt_drew[]` input beside the number (`name|digest`): the
+// `digest` of the push it drew, or, before any, its owner entry's (the
+// value the server drew it on). A value still waiting is not drawn, so it
+// is not reported. After a rejoin the number is the old socket's, and the
+// server cannot tell what the page typed on; the digest says it
+// (task-016c8bbb86652a74). A push with no digest reports none.
 
 (() => {
   if (window.__bpRtRemote) return;
@@ -61,6 +69,8 @@
   // editor -> time of its last input, and of its last draw from here.
   const typedAt = new WeakMap();
   const shownAt = new WeakMap();
+  // editor -> the digest of the value it last drew from here (null: none known).
+  const drewAt = new WeakMap();
   const composing = new WeakSet();
   let timer = null;
 
@@ -124,6 +134,38 @@
       w.appendChild(input);
     }
     input.value = w.dataset.ptSubfield + "|" + seenOf(w.dataset.ptSubfield);
+    markDrew(w);
+  };
+
+  // The digest of the value this wrapper's editor last drew: a push's, else
+  // the owner entry's, which the server drew with the editor.
+  const drewOf = (w) => {
+    const editor = editorIn(w);
+    if (editor && drewAt.has(editor)) return drewAt.get(editor);
+    const owner = w.querySelector('input[name="_bp_rt_owner[]"]');
+    try {
+      const entry = owner ? JSON.parse(owner.value) : null;
+      return Array.isArray(entry) && typeof entry[2] === "string" ? entry[2] : null;
+    } catch (_e) {
+      return null;
+    }
+  };
+
+  const markDrew = (w) => {
+    let input = w.querySelector("input[data-bp-rt-drew]");
+    const digest = drewOf(w);
+    if (!digest) {
+      if (input) input.remove();
+      return;
+    }
+    if (!input) {
+      input = document.createElement("input");
+      input.type = "hidden";
+      input.name = "_bp_rt_drew[]";
+      input.setAttribute("data-bp-rt-drew", "");
+      w.appendChild(input);
+    }
+    input.value = w.dataset.ptSubfield + "|" + digest;
   };
 
   const markAll = () => {
@@ -250,11 +292,12 @@
 
   // Through the editor's first-paint path, and into the hidden input the
   // form posts, so a later post of another field carries what is shown.
-  const show = (w, editor, html) => {
+  const show = (w, editor, html, digest) => {
     const body = editor.querySelector(".bp-rte-body");
     const caret = caretIn(body);
     editor.value = html;
     shownAt.set(editor, Date.now());
+    drewAt.set(editor, typeof digest === "string" ? digest : null);
     if (caret && body) caretBack(body, caret);
     const id = editor.dataset.bridgeTarget;
     const input = id ? document.getElementById(id) : null;
@@ -276,7 +319,7 @@
     // since the last draw: A's next post is held against it instead
     // (task-eeda66fac5af065f).
     if (theirs.born && typedSince(editor)) return;
-    show(w, editor, theirs.html);
+    show(w, editor, theirs.html, theirs.digest);
     waiting.delete(name);
     mark(w);
   };
@@ -316,13 +359,15 @@
             same(editor.getAttribute("value") || "", v.html)));
         if (shows && (!theirs || theirs.seq < v.seq)) {
           waiting.delete(name);
+          // What it shows is this value: the one it is typed on from here.
+          drewAt.set(editor, typeof v.digest === "string" ? v.digest : null);
         } else if (!theirs || theirs.seq < v.seq) {
           const seen = theirs && !v.own ? theirs.seen : v.born ? before : v.seq - 1;
           // Another save over a waiting stored one keeps it from words typed
           // offline: the page still reports the old number. The hold's own
           // view (`held`) is drawn as a hold's is (#28779 r2 review).
           const born = !!v.born || (!!theirs && theirs.born && !v.own && !v.held);
-          waiting.set(name, {seq: v.seq, html: v.html, reload: !!v.reload, seen, born, doc});
+          waiting.set(name, {seq: v.seq, html: v.html, digest: v.digest, reload: !!v.reload, seen, born, doc});
         }
         tryShow(name);
       }

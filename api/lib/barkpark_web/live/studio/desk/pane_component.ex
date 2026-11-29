@@ -22,6 +22,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.BulkBar
   alias BarkparkWeb.Studio.Desk.DocFooter
+  alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.FieldText
   alias BarkparkWeb.Studio.Desk.FocusMode
@@ -87,7 +88,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held)a
+          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -96,6 +97,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign_new(:sharers, fn -> [] end)
       |> assign_new(:hint, fn -> nil end)
       |> assign_new(:held, fn -> nil end)
+      |> assign_new(:frames, fn -> %{} end)
       |> assign_new(:focus, fn -> nil end)
       |> assign_new(:orderings, fn -> [] end)
       |> assign_new(:choices, fn -> [] end)
@@ -118,8 +120,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     cond do
       # What a hover already read: the pane opens with its data. A pane that
       # shows rows and reads again (a search, a sort) keeps its newer read:
-      # any hover re-draws the page and hands the old page back.
-      warm && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
+      # any hover re-draws the page and hands the old page back. Not a pane
+      # held for the editor: it keeps the frame `bp-desk.js` drew at the
+      # click until the editor lands, with no read-only copy of the form in
+      # between (task-32a5956065c81200).
+      warm && !assigns[:hold] && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
         socket = socket |> assign(:data_key, key) |> cancel_async(:load) |> adopt(warm)
         {:ok, assign(socket, in_flight: false, again: false)}
 
@@ -376,7 +381,17 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         class={["pane-body", @pane.kind == :list && "list-rows"]}
         data-selecting={Bulk.active?(@bulk)}
       >
-        <div :if={@data.loading && !@data.ok?} class="dk-skeleton" aria-hidden="true">
+        <%!-- A document loads in its type's form (`DocFrame`), the frame
+              `bp-desk.js` drew at the click from the list's template. --%>
+        <DocFrame.frame
+          :if={@data.loading && !@data.ok? && @pane.kind == :doc && @frames[@pane[:type]]}
+          shape={@frames[@pane[:type]]}
+        />
+        <div
+          :if={@data.loading && !@data.ok? && !(@pane.kind == :doc && @frames[@pane[:type]])}
+          class="dk-skeleton"
+          aria-hidden="true"
+        >
           <div :for={_ <- 1..6} class="pane-item"><span class="dk-bone"></span></div>
         </div>
         <div :if={@data.failed} class="dk-note" role="alert">
@@ -436,6 +451,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                   data-desk-row
                   data-desk-title={entry[:header]}
               data-desk-opens={entry.next.kind}
+              data-desk-type={entry.next.kind == :doc && entry.next[:type]}
               data-testid={@pane.kind == :list && entry.next.kind == :doc && "pane-item"}
             >
               <%!-- The title is an element of its own, as the TanStack row's
@@ -547,6 +563,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           </div>
         <% end %>
       </div>
+      <%!-- The form each document row opens in, for the frame `bp-desk.js`
+            draws at the click, before the server answers. --%>
+      <DocFrame.template :for={type <- row_types(@data)} type={type} shape={@frames[type]} />
       <BulkBar.bar
         :if={@bulk && @bulk.ids != []}
         pane={@id}
@@ -659,6 +678,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp row_title(entry, _held), do: entry.title
 
   # Where the document `id` (published) sits among the rows drawn, 0-based,
+  # The types this list's document rows open.
+  defp row_types(%{ok?: true, result: %{entries: entries}}) when is_list(entries),
+    do: Enum.uniq(for %{next: %{kind: :doc, type: type}} <- entries, is_binary(type), do: type)
+
+  defp row_types(_data), do: []
+
   # dividers not counted (the script counts `a[data-desk-row]`).
   defp row_at(%{assigns: %{data: %{ok?: true, result: %{entries: entries}}}}, id)
        when is_list(entries) do

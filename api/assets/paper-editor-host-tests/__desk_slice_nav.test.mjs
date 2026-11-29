@@ -264,6 +264,74 @@ const shown = (el) => [...el.children].filter((p) => p.hasAttribute("data-pane-i
   }
 }
 
+// ── A document's frame holds the held pane's header controls, inert ─────────
+// The pane the server holds for the editor has the focus button and the close
+// "×"; the frame copies them from `Desk.FrameHead`'s template, so nothing pops
+// in a frame later (task-32a5956065c81200). A list's frame copies nothing.
+{
+  const { hook } = mount();
+  const template = window.document.createElement("template");
+  template.id = "desk-frame-head";
+  template.innerHTML =
+    `<button type="button" id="desk-frame-head-focus" class="dk-split dk-focus icon-btn" phx-click="desk-focus"><svg></svg></button>` +
+    `<a class="dk-close icon-btn"><span aria-hidden="true">×</span></a>`;
+  window.document.body.prepend(template);
+
+  click(rowTo("post;post-b"));
+  const head = q("[data-desk-skeleton] .pane-header");
+  assert.deepEqual([...head.children].map((c) => c.className), ["pane-header-title", "dk-split dk-focus icon-btn", "dk-close icon-btn"]);
+  assert.equal(head.children[0].tagName, "DIV", "a document's title is a div, as the held pane's");
+  assert.equal(head.children[0].getAttribute("role"), "heading");
+  for (const control of [...head.children].slice(1)) {
+    assert.ok(control.hasAttribute("inert"), "a copy cannot be pressed");
+    assert.equal(control.getAttribute("aria-hidden"), "true");
+    assert.equal(control.getAttribute("tabindex"), "-1");
+    assert.equal(control.id, "", "no second element by the template's id");
+    assert.equal(control.getAttribute("phx-click"), null);
+  }
+  assert.ok(head.querySelector("svg"), "the server's icon, copied");
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+
+  click(rowTo("author"));
+  const list = q("[data-desk-skeleton] .pane-header");
+  assert.deepEqual([...list.children].map((c) => c.tagName + "." + c.className), ["SPAN.pane-header-title"]);
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+  hook.destroyed();
+  template.remove();
+}
+
+// ── A document's frame is its type's form, from the list's template ─────────
+// The list pane holds each row type's form (`Desk.DocFrame`, task-
+// 701530cce0789b8f); the frame of a row naming that type clones it, so it
+// draws what the held pane will. A row with no template keeps the bones.
+{
+  const { hook } = mount();
+  const list = q('[data-pane-index="1"]');
+  const form = (type, label) =>
+    `<template data-desk-doc-frame="${type}"><div class="dk-skeleton dk-docframe" aria-hidden="true">` +
+    `<div class="editor-field dk-docframe-row" data-kind="line"><span class="editor-field-label">${label}</span><span class="dk-bone dk-docframe-line"></span></div></div></template>`;
+  list.insertAdjacentHTML("beforeend", form("page", "Page title") + form("post", "Headline"));
+  rowTo("post;post-b").setAttribute("data-desk-type", "post");
+
+  click(rowTo("post;post-b"));
+  const body = q("[data-desk-skeleton] .pane-body");
+  assert.deepEqual([...body.children].map((c) => c.className), ["dk-skeleton dk-docframe"], "the type's form, not the bones");
+  assert.equal(body.querySelector(".editor-field-label").textContent, "Headline", "the row type's template, not another's");
+  assert.equal(list.querySelectorAll("template").length, 2, "the template stays for the next click");
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+  hook.destroyed();
+}
+{
+  const { hook } = mount();
+  q('[data-pane-index="1"]').insertAdjacentHTML("beforeend", `<template data-desk-doc-frame="page"><div class="dk-docframe"></div></template>`);
+  rowTo("post;post-b").setAttribute("data-desk-type", "post");
+  click(rowTo("post;post-b"));
+  assert.equal(q("[data-desk-skeleton] .dk-docframe"), null, "no template for the row's type: no form");
+  assert.equal(q("[data-desk-skeleton] .dk-skeleton").querySelectorAll(".dk-bone").length, 6, "the bones");
+  window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+  hook.destroyed();
+}
+
 // ── Intent: focusing a row asks the server to read ahead, once ──────────────
 {
   const { hook, pushed } = mount();

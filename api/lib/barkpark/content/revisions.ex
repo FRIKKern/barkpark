@@ -136,7 +136,8 @@ defmodule Barkpark.Content.Revisions do
   @doc """
   Whether any revision of the document, in the same scope as
   `list_revisions/4`, holds `value` at `key` (a field name, or a path into a
-  `composite`; `"title"` is the title column). One `EXISTS` over the
+  `composite`; `"title"` is the title column; `{:row, field, _key, sub}` a
+  row's subfield by the row's `_key`). One `EXISTS` over the
   document's revisions (index `doc_id, type, dataset`), never capped by a
   count: a rejoin's stale field may be many saves old
   (task-727f65fc259d0c7b, #28850 r1 review).
@@ -156,7 +157,60 @@ defmodule Barkpark.Content.Revisions do
       |> Repo.exists?()
   end
 
+  @revision_values_max 200
+
+  @doc """
+  Each distinct value the document's newest #{@revision_values_max}
+  revisions held at the top-level content field `key`, in the scope of
+  `revision_holds?/6`: a rejoin's rich text is matched by its drawing,
+  which SQL cannot compare (task-07fd5760c3512580). Bounded, as it runs on
+  a Save (#29392 review).
+  """
+  def revision_values(doc_id, type, dataset, key, opts \\ []) when is_binary(key) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    if owner_may_read?(doc_id, type, dataset, opts) do
+      Revision
+      |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.type == ^type)
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as revision_holds?/6; the values of one field of one document the caller has open
+      |> scope_to_workspace_or_global(workspace_id, project_id)
+      |> maybe_scope_to_grants(opts)
+      |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+      |> order_by([r], desc: r.inserted_at, desc: r.id)
+      |> limit(@revision_values_max)
+      |> select([r], fragment("? -> ?", r.content, ^key))
+      |> Repo.all()
+      |> Enum.uniq()
+    else
+      []
+    end
+  end
+
   defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)
+
+  # A row's subfield, by the row's `_key` (`{:row, field, key, sub}`): rows
+  # move, so the index a row has now names another row in an older revision.
+  defp holds(query, [{:row, field, k, sub}], value)
+       when is_binary(field) and is_binary(k) and is_binary(sub),
+       do:
+         where(
+           query,
+           [r],
+           fragment(
+             "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(? -> ?) = 'array' THEN ? -> ? ELSE '[]'::jsonb END) AS e WHERE e ->> '_key' = ? AND e ->> ? = ?)",
+             r.content,
+             ^field,
+             r.content,
+             ^field,
+             ^k,
+             ^sub,
+             ^value
+           )
+         )
+
+  defp holds(query, [{:row, _field, _k, _sub}], _value), do: where(query, false)
 
   defp holds(query, path, value),
     do:

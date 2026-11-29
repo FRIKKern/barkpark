@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
   alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
+  alias BarkparkWeb.Studio.StudioLive.MergedRows
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
 
   @doc false
@@ -669,7 +670,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # params: a grouped editor posts only the visible group, so a rule
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
-          form = PostedEdits.into_form(socket, params, raw_params)
+          # An untouched row subfield follows what the save kept (`MergedRows`).
+          form =
+            socket
+            |> PostedEdits.into_form(params, raw_params)
+            |> MergedRows.follow(doc, saved_doc, schema)
 
           assign(socket,
             panes: panes,
@@ -1019,6 +1024,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              :error,
              gettext("Publish blocked: %{detail}", detail: format_wall_details(payload))
            )}
+
+        # Another project owns this public /papers/<slug> (`Papers.SlugOwner`).
+        {:error, {:slug_taken, %{message: message}}} ->
+          {:noreply,
+           put_flash(socket, :error, gettext("Publish blocked: %{reason}", reason: message))}
 
         # ── the four NON-WALL rejection shapes (ae-nonwall-rejection-render) ──
         #

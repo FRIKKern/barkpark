@@ -17,9 +17,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
+  alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
@@ -286,7 +288,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # and is read again under the lock (`RichTextRemote.UnderLock`,
         # task-8f15f5c9c15ce748).
         {doc, held} =
-          RichTextRemote.split(socket, posted, params["_bp_rt_seen"], params["_bp_rt_owner"])
+          RichTextRemote.split(
+            socket,
+            posted,
+            params["_bp_rt_seen"],
+            params["_bp_rt_owner"],
+            params["_bp_rt_drew"]
+          )
 
         rich =
           Map.merge(
@@ -303,7 +311,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A Save from a page that rejoined a new socket is read as its
         # autosave is (`TextRejoin`, #28830 r1 review, B2).
         units = RemoteValues.text_units(socket.assigns[:editor_schema], doc)
-        {doc, typed} = TextRejoin.split(socket, units, params["_bp_seen"], doc)
+        rows = TextRejoin.rows(socket, params, doc)
+        {doc, typed} = TextRejoin.split(socket, units ++ rows, params["_bp_seen"], doc)
         {socket, text} = text_bases(socket, doc, params["_bp_seen"])
 
         socket =
@@ -321,6 +330,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
          saved
          |> TextConfirmed.confirm(units, posted)
          |> RichTextRemote.hold(held)
+         |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
          |> TextConfirmed.paused(rich)
          |> row_draws()
@@ -339,9 +349,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # there: read before a Save clears them. A Save records nothing: it
   # cleared both (#29332 review, A1).
   defp dropped(socket, folded, params, {touched, wrote, how}) do
-    leaves = Map.get(folded, @dropped, [])
+    folded_out = Map.get(folded, @dropped, [])
+    # And a row the save did not write back over another editor's removal.
+    leaves = folded_out ++ RichTextRemote.SaveDropped.leaves(socket, params, folded_out)
     owners = params["_bp_rt_owner"]
-    removed = socket.assigns[:editor_rt_removed] || MapSet.new()
+    # A keyless row A removed, posted from before the page redrew (`RowAt`).
+    removed =
+      MapSet.union(
+        socket.assigns[:editor_rt_removed] || MapSet.new(),
+        MapSet.new(RowAt.stale(socket, params), &{:row, &1})
+      )
 
     wrote = wrote || %{}
 
@@ -663,7 +680,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A rich text in an object written over another editor's change is
         # not written over it (`RichTextRemote`, task-47be2cdf59d0acd5).
         {doc, held} =
-          RichTextRemote.split(socket, posted, params["_bp_rt_seen"], params["_bp_rt_owner"])
+          RichTextRemote.split(
+            socket,
+            posted,
+            params["_bp_rt_seen"],
+            params["_bp_rt_owner"],
+            params["_bp_rt_drew"]
+          )
 
         # Read again under the document's lock: the store may have moved
         # since (`RichTextRemote.UnderLock`, task-00c56c6a88ed0b8f).
@@ -686,6 +709,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A page that rejoined a new socket, typed on a value it never took
         # (`TextRejoin`, task-4fc7383b936f606a).
         {targets, units} = TextRejoin.units(socket.assigns[:editor_schema], keys, path, doc)
+        units = units ++ TextRejoin.rows(socket, params, doc)
 
         {doc, typed} =
           TextRejoin.split(socket, units, params["_bp_seen"], doc, targets, :autosave)
@@ -738,6 +762,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply,
          saved
          |> RichTextRemote.hold(held)
+         |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
          |> TextConfirmed.paused(rich)
          |> row_draws()
@@ -842,6 +867,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     base_form = base_form(socket)
     targets = params |> Map.get("_target") |> List.wrap()
     row_keys = params |> Enum.filter(fn {k, _} -> doc_key?(k) end) |> posted_row_keys()
+    # Keyless rows the page drew as another row than the form's there.
+    over = KeylessRowDraw.over_other(socket, params["_bp_rt_owner"], params["_bp_row_drew"])
 
     {dotted, rest} =
       Enum.split_with(params, fn {k, v} ->
@@ -860,7 +887,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       {doc, dropped} =
         Enum.reduce(dotted, {doc, []}, fn {key, value}, {acc, dropped} ->
           with [_ | _] = posted <- StudioLive.parse_path(key),
-               {:ok, path} <- row_path(posted, row_keys, seed, socket.assigns[:editor_schema]),
+               {:ok, path} <-
+                 row_path(posted, {row_keys, over}, seed, socket.assigns[:editor_schema]),
                false <- HeldSeed.moved_hold?(socket, posted, path) do
             {acc |> seed_root(path, seed) |> write_leaf(socket, path, value), dropped}
           else
@@ -903,11 +931,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   end
 
   defp row_path(path, _keys, form, _schema) when not is_map(form), do: {:ok, path}
-  defp row_path(path, keys, form, schema), do: row_walk(path, [], [], {keys, form, schema})
+
+  defp row_path(path, {keys, over}, form, schema),
+    do: row_walk(path, [], [], {keys, form, schema, over})
+
+  defp row_path(path, keys, form, schema),
+    do: row_walk(path, [], [], {keys, form, schema, %{}})
 
   defp row_walk([], _posted, now, _ctx), do: {:ok, Enum.reverse(now)}
 
-  defp row_walk([i | rest], posted, now, {keys, form, schema} = ctx) when is_integer(i) do
+  defp row_walk([i | rest], posted, now, {keys, form, schema, over} = ctx) when is_integer(i) do
     posted = [i | posted]
 
     with {:ok, key} <- Map.fetch(keys, Enum.reverse(posted)),
@@ -920,14 +953,29 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       _ ->
         at = Enum.reverse([i | now])
 
-        if rest != [] and KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)),
-          do: :drop,
-          else: row_walk(rest, posted, [i | now], ctx)
+        if rest != [] and
+             (past_end?(form_at(form, Enum.reverse(now)), i) or
+                KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
+                KeylessRowDraw.dropped?(over, Enum.reverse(posted), rest)),
+           do: :drop,
+           else: row_walk(rest, posted, [i | now], ctx)
     end
   end
 
   defp row_walk([seg | rest], posted, now, ctx),
     do: row_walk(rest, [seg | posted], [seg | now], ctx)
+
+  # A row leaf at an index the form's list has no row at: the write would
+  # leave the list as it is (`put_value_at/3`), and A's words went nowhere,
+  # with no word. Another editor's change took the row away from that
+  # index: B added two empty sections in front, and A's post of its
+  # section's item names `sections[0].items[0]`, now an empty section
+  # (task-8a1ee1309fe11ad0). Dropped, so `DroppedRows` shows what A typed.
+  # No list there at all (a row the Studio's Add stored bare, with no
+  # `items` key): no row at any index (#29429 review, r1).
+  defp past_end?(nil, _i), do: true
+  defp past_end?(rows, i) when is_list(rows), do: i >= length(rows)
+  defp past_end?(_rows, _i), do: false
 
   # The one row that has the key now; none: dropped. A key two rows share,
   # in the form or in the post (written past the API's own checks), names
@@ -1247,9 +1295,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     if is_nil(field) or key_path == [] do
       {:noreply, socket}
     else
-      idx = Shared.parse_idx(params["index"])
       form = socket.assigns[:editor_form] || %{}
       current = StudioLive.list_value_at(form, key_path)
+      idx = press_idx(action, current, Shared.parse_idx(params["index"]), params["key"])
 
       new_list =
         case action do
@@ -1277,7 +1325,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
       # carries it is not shown as lost (`DroppedRows`).
       socket =
         if action == "remove_row",
-          do: RichTextRemote.DroppedRows.removed(socket, row_at(current, idx)),
+          do: RichTextRemote.DroppedRows.removed(socket, row_at(current, idx), key_path ++ [idx]),
           else: socket
 
       saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)
@@ -1290,6 +1338,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
        |> RichTextRemote.DroppedRows.settled()}
     end
   end
+
+  # A Remove or a move names its row by `_key` too (task-76af545f9570d19e,
+  # task-d6daa074e9d0c257): a press
+  # sent before the page drew another editor's insert carried the old index,
+  # and the row now there was removed in its place; after another editor's
+  # removal, nothing was. The row with that key now; none (another editor
+  # removed it): nothing. A key two rows share, or none (a keyless row, a
+  # page drawn before), goes by the index.
+  defp press_idx(action, rows, idx, key)
+       when action in ~w(remove_row move_up move_down) and is_list(rows) and is_binary(key) and
+              key != "" do
+    case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
+      [j] -> j
+      [] -> nil
+      _ -> idx
+    end
+  end
+
+  defp press_idx(_action, _rows, idx, _key), do: idx
 
   defp row_at(list, idx) when is_list(list) and is_integer(idx), do: Enum.at(list, idx)
   defp row_at(_list, _idx), do: nil
