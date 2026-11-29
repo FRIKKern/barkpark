@@ -871,8 +871,10 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       true ->
         case rest do
           [doc_id | _] ->
+            # `:kept_docs` (`Desk.HoverRead`): the desk read it at the hover.
             {doc, is_draft, has_pub} =
-              Content.fetch_doc_with_draft(type_name, doc_id, dataset, scope_kw)
+              opts[:kept_docs][{type_name, doc_id}] ||
+                Content.fetch_doc_with_draft(type_name, doc_id, dataset, scope_kw)
 
             if doc && schema do
               %{

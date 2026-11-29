@@ -161,7 +161,7 @@ defmodule BarkparkWeb.Studio.DeskEditorBuildTest do
 
     test "the same dataset, scope, locale and rows take it", ctx do
       assert EditorBuild.opts(socket(ctx.assigns), @dataset, scope: ctx.scope) ==
-               [gated: ctx.tree, editor_only: true]
+               [gated: ctx.tree, editor_only: true, kept_docs: %{}]
     end
 
     test "another dataset, scope, caller or workspace row walks in full", ctx do
