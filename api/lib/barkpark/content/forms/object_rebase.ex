@@ -157,11 +157,21 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   # index, so its plain subfields stay as posted.
   defp untouched_theirs(%{"_key" => k} = row, rich, base, theirs)
        when is_binary(k) and k != "" do
-    Enum.reduce(row, row, fn {name, value}, acc ->
-      if name not in ["_key", "_type"] and name not in rich and Map.has_key?(base, name) and
-           value === Map.fetch!(base, name),
-         do: put_theirs(acc, name, theirs),
-         else: acc
+    kept =
+      Enum.reduce(row, row, fn {name, value}, acc ->
+        if name not in ["_key", "_type"] and name not in rich and Map.has_key?(base, name) and
+             value === Map.fetch!(base, name),
+           do: put_theirs(acc, name, theirs),
+           else: acc
+      end)
+
+    # A subfield the row was drawn without, which the store's row holds now:
+    # another editor added it, and the post does not carry it
+    # (task-72cac7feaa8d1da5). It stays theirs, as `object/5` keeps it.
+    Enum.reduce(theirs, kept, fn {name, value}, acc ->
+      if Map.has_key?(row, name) or Map.has_key?(base, name),
+        do: acc,
+        else: Map.put(acc, name, value)
     end)
   end
 

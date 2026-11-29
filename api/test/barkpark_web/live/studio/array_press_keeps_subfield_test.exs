@@ -95,9 +95,12 @@ defmodule BarkparkWeb.Studio.ArrayPressKeepsSubfieldTest do
         do: {if(r["_key"] in known, do: r["_key"], else: :new), r["note"]}
   end
 
-  defp run(c, surface, of, b_rows, press) do
+  defp run(c, surface, of, b_rows, press),
+    do: run(c, surface, of, [row("r1"), row("r2"), row("r3")], b_rows, press)
+
+  defp run(c, surface, of, a_rows, b_rows, press) do
     schema(c, of)
-    store(c, [row("r1"), row("r2"), row("r3")])
+    store(c, a_rows)
     a = tab(c, surface)
     b_saves_unheard(c, b_rows)
     press.(a)
@@ -129,6 +132,22 @@ defmodule BarkparkWeb.Studio.ArrayPressKeepsSubfieldTest do
         run(c, @surface, @of, [row("r1"), row("r2"), row("r3", "B3")], &op(&1, "add_row", %{}))
 
       assert [{"r1", "nr1"}, {"r2", "nr2"}, {"r3", "B3"}, {:new, _}] = got
+    end
+
+    # task-72cac7feaa8d1da5: A's draw of r1 has no note, so A's press
+    # carries none; B's note on r1 was dropped.
+    test "#{surface} #{of_name}: B adds a note to r1 unheard; A removes r2: B's note kept", c do
+      got =
+        run(
+          c,
+          @surface,
+          @of,
+          [Map.delete(row("r1"), "note"), row("r2"), row("r3")],
+          [row("r1", "B1"), row("r2"), row("r3")],
+          &op(&1, "remove_row", %{"index" => "1"})
+        )
+
+      assert got == [{"r1", "B1"}, {"r3", "nr3"}]
     end
 
     test "#{surface} #{of_name} control: nobody else saves; A removes r2", c do
