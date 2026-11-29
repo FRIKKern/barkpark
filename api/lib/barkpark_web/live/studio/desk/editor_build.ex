@@ -15,7 +15,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
       list pane shows its rows; the Studio's panes are dropped after every
       call the desk hands it (`EditorHost`: `assign(:panes, [])`).
 
-  `opts/2` hands the walk the desk's tree, and asks it not to read that list
+  `opts/3` hands the walk the desk's tree, and asks it not to read that list
   page, only when the tree was built for the same dataset, the same scope
   (workspace, project, caller and grants: `ScopeHelpers.scope_opts/1`), the
   same locale, and the same workspace and project rows (their `updated_at`).
@@ -23,7 +23,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   walk, as before. Every check the walk makes still runs: the dataset
   redirect, enablement gating and the stale-link reveal on the handed tree,
   owner scoping on the editor's own reads, and the caps.
+
+  It also hands the documents a hover read under the same key (`HoverRead`,
+  S2): the editor of one of them reads no document of its own. The hover's
+  read ran under the same scope, with owner scoping; the page drops it when
+  it hears that document changed.
   """
+
+  alias BarkparkWeb.Studio.Desk.HoverRead
 
   @typedoc "The desk's tree and the key it was built for."
   @type kept :: %{key: term(), tree: map()}
@@ -34,21 +41,23 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
 
   @doc """
   The extra `PaneBuilder.build/3` options for this socket's walk over
-  `dataset` with `build_opts`: `[gated: tree, editor_only: true]` on a match,
-  else `[]`.
+  `dataset` with `build_opts`: `[gated: tree, editor_only: true, kept_docs: docs]`
+  on a match, else `[]`.
   """
   @spec opts(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: keyword()
   def opts(%{assigns: assigns}, dataset, build_opts) do
     with base when is_binary(base) <- assigns[:desk_base],
          %{gated: %{key: key, tree: tree}} <- assigns[:desk],
          ^key <- key(dataset, Keyword.get(build_opts, :scope, []), assigns) do
-      [gated: tree, editor_only: true]
+      [gated: tree, editor_only: true, kept_docs: HoverRead.docs(assigns[:warm] || %{}, key)]
     else
       _ -> []
     end
   end
 
-  defp key(dataset, scope, assigns),
+  @doc "What the desk's tree, and a hover's document read, were read under."
+  @spec key(String.t(), keyword(), map()) :: term()
+  def key(dataset, scope, assigns),
     do:
       {dataset, scope, Gettext.get_locale(BarkparkWeb.Gettext),
        updated_at(assigns[:current_workspace]), updated_at(assigns[:current_project])}

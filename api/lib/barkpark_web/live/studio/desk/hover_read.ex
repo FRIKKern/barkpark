@@ -1,0 +1,104 @@
+defmodule BarkparkWeb.Studio.Desk.HoverRead do
+  @moduledoc """
+  The reads a hovered row runs ahead of its click (`DeskLive`'s `warm`), and
+  the document a hovered document row hands the editor (task-9ab81c8272e0aa6b,
+  `/papers/desk-schema-skeleton` S2).
+
+  `warm` maps a pane's data key (`PaneComponent.data_key/3`) to
+  `{:reading, hovered_at}` while its read is out, then to `{data, hovered_at}`.
+  A read is kept 30 s from the hover, for 8 panes at most. The page runs one
+  at a time: `DeskLive` holds the latest hover behind the read that is out.
+
+  A document row's read also carries the document and its draft as the
+  editor reads them (`:editor_doc`, `{key, {type, id}, fetched}`, where `key`
+  is the desk's `EditorBuild.key/3` at the hover). The click hands it to the
+  Studio's walk (`EditorBuild.opts/3` → `PaneBuilder`'s `:kept_docs`) when
+  the key still matches, so the editor load runs no document read of its own.
+  It is dropped the moment the page hears its document changed (`drop_doc/2`,
+  a read still out then is dropped when it lands), and once an editor load
+  has used it (`used/2`).
+  """
+
+  @ttl_ms 30_000
+  @cap 8
+
+  @doc "A kept entry the panes may still take: a read still out always is."
+  def fresh?({:reading, _hovered}, _now), do: true
+  def fresh?({_data, at}, now), do: now - at < @ttl_ms
+
+  @doc "The read for this entry is still out."
+  def reading?(entry), do: match?({:reading, _hovered}, entry)
+
+  @doc "The read kept for `key`, as a pane takes it (no editor document), or nil."
+  def pane_data(warm, key) do
+    case warm[key] do
+      {%{} = data, at} ->
+        if fresh?({data, at}, now()), do: Map.delete(data, :editor_doc)
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  The read for `key` landed, with the desk's key at its hover. Kept only if
+  it is still marked out: dropped while out (a save), it may predate the save.
+  """
+  def landed(warm, key, build_key, data) do
+    now = now()
+
+    case warm[key] do
+      {:reading, hovered} ->
+        warm
+        |> Map.put(key, {stamp(data, build_key), hovered})
+        |> Enum.filter(fn {_key, entry} -> fresh?(entry, now) end)
+        |> Enum.sort_by(
+          fn {_key, entry} -> if reading?(entry), do: now, else: elem(entry, 1) end,
+          :desc
+        )
+        |> Enum.take(@cap)
+        |> Map.new()
+
+      _ ->
+        warm
+    end
+  end
+
+  @doc "The document `doc_id` changed: every read kept of it goes, one still out too."
+  def drop_doc(warm, doc_id) when is_binary(doc_id) do
+    pane = "doc:" <> Barkpark.Content.published_id(doc_id)
+    Map.reject(warm, fn {key, _entry} -> match?({^pane, _type, _dataset, _filter}, key) end)
+  end
+
+  def drop_doc(warm, _doc_id), do: warm
+
+  @doc "An editor load used the document `{type, id}`: its kept read serves no second one."
+  def used(warm, {_dataset, type, id}) do
+    Map.new(warm, fn
+      {key, {%{editor_doc: {_key, {^type, ^id}, _fetched}} = data, at}} ->
+        {key, {Map.delete(data, :editor_doc), at}}
+
+      entry ->
+        entry
+    end)
+  end
+
+  def used(warm, _target), do: warm
+
+  @doc "The kept documents read under `build_key`, by `{type, id}`, as `PaneBuilder` takes them."
+  def docs(warm, build_key) do
+    now = now()
+
+    for {_key, {%{editor_doc: {^build_key, doc_key, fetched}}, _at} = entry} <- warm,
+        fresh?(entry, now),
+        into: %{},
+        do: {doc_key, fetched}
+  end
+
+  defp stamp(%{editor_doc: {doc_key, fetched}} = data, build_key),
+    do: %{data | editor_doc: {build_key, doc_key, fetched}}
+
+  defp stamp(data, _build_key), do: Map.delete(data, :editor_doc)
+
+  defp now, do: System.monotonic_time(:millisecond)
+end
