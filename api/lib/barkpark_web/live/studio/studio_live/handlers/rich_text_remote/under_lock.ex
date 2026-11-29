@@ -29,6 +29,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
@@ -454,8 +455,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
         {:unknown, _} ->
           {name, {[key], :unknown, nil}}
 
+        # A Save on a rejoin hold of a field A typed nothing in: read
+        # against what the page drew, so the store's value stands and the
+        # hold ends (`RejoinUntyped`).
         {_, %{^name => %{theirs: theirs}}} ->
-          {name, {[key], Map.get(holds[name], :raw, theirs), :resolve}}
+          case mode == :save && RejoinUntyped.base(socket, key, name, posted[key], seen) do
+            base when base not in [false, :typed] -> {name, {[key], base, :resolve}}
+            _ -> {name, {[key], Map.get(holds[name], :raw, theirs), :resolve}}
+          end
 
         # Sent before the redraw of another's save reached the page: read
         # against the value the page still showed (`TextConfirmed.took/3`).
