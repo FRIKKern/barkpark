@@ -1,0 +1,126 @@
+defmodule BarkparkWeb.Studio.Desk.DocFrame do
+  @moduledoc """
+  The shape of a document type's form, for the frame a desk document pane
+  loads in (task-701530cce0789b8f, `/papers/desk-schema-skeleton`).
+
+  The schema is known before the document is read, so the pane can show the
+  form's own field labels, in the order the editor draws them, each over a
+  bone shaped like its input, in place of generic list-row bones.
+
+  `shape/1` is that form, read from the schema alone:
+
+    * the synthetic Title row, when the editor draws one
+      (`Editor.title_input?/1`, labelled as `Editor.title_label/1`);
+    * then every field the editor's All fields tab shows (the desk opens a
+      document there: `nav_group` nil), in schema order, inside its fieldset
+      where it names one (`Desk.Fieldsets`);
+    * an object or a fieldset is its title, then its first fields, one level
+      in.
+
+  Left out: a field with `hidden: true`, and one with a `visibleWhen`. Its
+  condition reads the document, which is not read yet; the editor may add
+  it below, which grows the form and never moves the rows above it. The rows
+  stop at `@max_rows`. The tab strip is the schema's groups that hold a field
+  this shape shows, as `Desk.FieldGroups.shown/2` draws them.
+  """
+
+  alias Barkpark.Content.FieldVisibility
+  alias BarkparkWeb.Studio.Desk.FieldGroups
+  alias BarkparkWeb.Studio.Desk.Fieldsets
+  alias BarkparkWeb.StudioComponents
+  alias BarkparkWeb.StudioComponents.Editor
+
+  # Enough to fill a pane; a long schema's rest is below the fold anyway.
+  @max_rows 12
+  # An object's or a fieldset's first fields.
+  @max_inner 2
+
+  @type kind :: :line | :text | :rich | :box | :rows | :chip | :switch | :group
+  @type row :: %{label: String.t(), kind: kind(), depth: 0 | 1}
+  @type t :: %{tabs: [String.t()], rows: [row()]}
+
+  @doc "The form a document of `schema` loads in; `nil` for no schema."
+  @spec shape(map() | nil) :: t() | nil
+  def shape(nil), do: nil
+
+  def shape(schema) do
+    fields =
+      schema
+      |> fields()
+      |> Enum.reject(&(&1["name"] == "title"))
+      |> Enum.filter(&known?/1)
+
+    title =
+      if Editor.title_input?(schema), do: [row(Editor.title_label(schema), :line, 0)], else: []
+
+    rows =
+      fields
+      |> Fieldsets.entries(Fieldsets.of(schema, true))
+      |> Enum.flat_map(&entry_rows/1)
+
+    %{
+      tabs: tabs(schema, fields),
+      rows: Enum.take(title ++ rows, @max_rows)
+    }
+  end
+
+  @doc "The bone a field draws, by its type."
+  @spec kind(map()) :: kind()
+  def kind(%{"type" => "text"}), do: :text
+  def kind(%{"type" => type}) when type in ~w(richText portableText portableDoc), do: :rich
+
+  def kind(%{"type" => "array", "of" => of}) when is_list(of),
+    do: if(block?(of), do: :rich, else: :rows)
+
+  def kind(%{"type" => type}) when type in ~w(array arrayOf), do: :rows
+  def kind(%{"type" => type}) when type in ~w(image file), do: :box
+  def kind(%{"type" => type}) when type in ~w(reference crossDatasetReference), do: :chip
+  def kind(%{"type" => "boolean"}), do: :switch
+  def kind(%{"type" => "object"}), do: :group
+  def kind(_field), do: :line
+
+  # A field whose showing is known without the document.
+  defp known?(field),
+    do: not FieldVisibility.hidden?(field) and visible_when(field) == nil
+
+  defp visible_when(field),
+    do: field["visibleWhen"] || (is_map(field[:raw]) && field[:raw]["visibleWhen"]) || nil
+
+  defp entry_rows({:field, field}) do
+    case kind(field) do
+      :group -> [row(label(field), :group, 0) | inner(field["fields"])]
+      kind -> [row(label(field), kind, 0)]
+    end
+  end
+
+  defp entry_rows({:set, set, members}),
+    do: [row(set["title"] || set["name"], :group, 0) | inner(members)]
+
+  defp inner(fields) do
+    fields
+    |> List.wrap()
+    |> Enum.filter(&(is_map(&1) and known?(&1)))
+    |> Enum.take(@max_inner)
+    |> Enum.map(fn field ->
+      kind = kind(field)
+      row(label(field), if(kind == :group, do: :line, else: kind), 1)
+    end)
+  end
+
+  # The groups the editor draws a tab for: those that hold a shown field.
+  defp tabs(schema, fields) do
+    for group <- StudioComponents.schema_groups(schema),
+        Enum.any?(fields, &FieldGroups.in_group?(&1, group["name"])),
+        do: group["title"] || group["name"]
+  end
+
+  defp block?(of), do: Enum.any?(of, &match?(%{"type" => "block"}, &1))
+
+  defp label(field), do: field["title"] || field["name"]
+
+  defp row(label, kind, depth), do: %{label: to_string(label || ""), kind: kind, depth: depth}
+
+  defp fields(%{fields: fields}) when is_list(fields), do: fields
+  defp fields(%{"fields" => fields}) when is_list(fields), do: fields
+  defp fields(_schema), do: []
+end
