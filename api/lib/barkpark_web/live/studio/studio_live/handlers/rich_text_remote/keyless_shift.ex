@@ -99,15 +99,33 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift do
         at = List.replace_at(path, -2, j),
         drawn(form, at) == digest,
         words?(FormPath.get(form, at)),
-        one_save?(RowDraws.first(socket, at, digest), RowDraws.firsts(socket, path)),
+        moved_here?(socket, {keyless_rows(rows), path}, at, digest, nil),
         typed?(FormPath.get(posted, path), digest),
         not on_now?(socket, {name, path}, FormPath.get(posted, path), {digest, seen}),
         uniq: true,
         do: list
   end
 
-  defp one_save?({_n, :theirs} = at_j, at_i), do: at_j in at_i
-  defp one_save?(_at_j, _at_i), do: false
+  # The draw at row `at` came from row i (`path`) by other editors' saves:
+  # the save that first gave row `at` the draw gave row i a value, or gave
+  # one to a row k the draw was at before, which came from row i the same
+  # way. Two adds in front, in two saves, move A's row 0 to row 2 by way of
+  # row 1 (#29336 review, DB). Each step is an earlier save (`below`).
+  defp moved_here?(socket, {rows, path} = list, at, digest, below) do
+    case RowDraws.first(socket, at, digest) do
+      {n, :theirs} = at_first when is_nil(below) or n < below ->
+        at_first in RowDraws.firsts(socket, path) or
+          Enum.any?(rows, fn k ->
+            from = List.replace_at(path, -2, k)
+
+            from not in [at, path] and at_first in RowDraws.firsts(socket, from) and
+              moved_here?(socket, list, from, digest, n)
+          end)
+
+      _ ->
+        false
+    end
+  end
 
   # A's post at row i is built on the form's row i now, not on A's old
   # draw. With `_bp_rt_seen`: the page's number for row i is past every
