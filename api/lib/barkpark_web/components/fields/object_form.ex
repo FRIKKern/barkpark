@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
 
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
 
   attr :member, :map, required: true
   attr :value, :map, default: %{}
@@ -67,12 +68,14 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
       |> Map.put_new(:api_token_raw, "")
       |> Map.put_new(:root, nil)
       |> then(&Map.put(&1, :at, row_at(&1)))
+      |> then(&Map.put(&1, :drew, row_drew(&1)))
 
     ~H"""
     <div class="bp-object-form" data-object-type={@type} data-object-key={@key}>
       <input :if={@type} type="hidden" name={@path <> "._type"} value={@type} />
       <input :if={@key} type="hidden" name={@path <> "._key"} value={@key} />
       <input :if={!@key and @at} type="hidden" name="_bp_row_at[]" value={@at} />
+      <input :if={!@key and @drew} type="hidden" name="_bp_row_drew[]" value={@drew} />
       <%= if @editable? do %>
         <CompositeField.composite_field
           field={@member}
@@ -185,4 +188,12 @@ defmodule BarkparkWeb.Components.Fields.ObjectForm do
   end
 
   defp row_at(_assigns), do: nil
+
+  # The digest of a keyless row's value as drawn (`RowDrew`).
+  defp row_drew(%{path: path, value: value}) when is_binary(path) do
+    if String.starts_with?(path, "doc[") and Regex.match?(~r/\[\d+\]\z/, path),
+      do: RowDrew.value(path, value)
+  end
+
+  defp row_drew(_assigns), do: nil
 end
