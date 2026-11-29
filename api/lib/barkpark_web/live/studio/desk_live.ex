@@ -870,7 +870,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   defp active_doc_id(_active, _doc), do: nil
 
   # The tree is the same for every click in a dataset: build it once.
-  defp desk(%{dataset: dataset} = desk, dataset, _scope, _assigns), do: desk
+  # Kept while the dataset AND the scope (workspace, project) match: a live
+  # patch to another workspace's desk URL with the same dataset slug kept the
+  # old workspace's tree, menus and forms (task-15bd2128c7dbcd2a).
+  # Keyed on the workspace and project only (`Bulk` keys the same): the
+  # caller context in `scope` is rebuilt per call.
+  defp desk(%{dataset: dataset, scope: key} = desk, dataset, scope, assigns) do
+    if key == tree_scope(scope), do: desk, else: desk(nil, dataset, scope, assigns)
+  end
 
   defp desk(_stale, dataset, scope, assigns) do
     # The Studio's pane walk builds this same tree for the editor; it takes
@@ -884,6 +891,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # panes show through a reference (`LiveRefresh`), read with the tree: once.
     %{
       dataset: dataset,
+      scope: tree_scope(scope),
       root: root,
       gated: EditorBuild.keep(gated, dataset, scope, assigns),
       nodes: Tree.index(root),
@@ -894,6 +902,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       frames: DocFrame.shapes(dataset, scope)
     }
   end
+
+  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id])
 
   defp menu(desk, view),
     do: desk.menus[view.pane[:type]] || %{orderings: [], sorts: [], default: "updated"}
