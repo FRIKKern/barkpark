@@ -445,14 +445,19 @@
   // page's ids and the editor keeps what was typed while the socket was
   // down (`RejoinForm`, task-b656db94cc1dbd17). With them the row mounts
   // its row rich text editors were drawn at (`RowMounts`,
-  // task-dd336795aff64006), when there are any.
+  // task-dd336795aff64006), when there are any, and whether its row rich
+  // text editors were drawn under their rows' keys (`ids`, task-3b4ece996f6d66fe).
   window.BarkparkFormConnectParams = function () {
     var form = document.getElementById("editor-form");
     var doc = form && form.getAttribute("phx-value-_bp_doc");
     var gen = form && form.getAttribute("data-bp-form-gen");
     var rows = form && form.getAttribute("data-bp-row-mounts");
+    var ids = form && form.getAttribute("data-bp-rt-ids");
     if (!(doc && gen)) return {};
-    return { _bp_form: rows ? { doc: doc, gen: gen, rows: rows } : { doc: doc, gen: gen } };
+    var page = { doc: doc, gen: gen };
+    if (rows) page.rows = rows;
+    if (ids) page.ids = ids;
+    return { _bp_form: page };
   };
 })();
 

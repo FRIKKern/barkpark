@@ -175,6 +175,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         changed? =
           Shared.widget_values_changed?(schema, socket.assigns[:editor_form], updated_form)
 
+        # A's words in a row this save removed stay in the banner
+        # (`DroppedRows`, task-1ced2d751f4038fb): A's post can be read before
+        # this tab hears of the save that removed it.
+        lost? = RichTextRemote.DroppedRows.pending?(socket)
+
         {:noreply,
          socket
          |> RemoteValues.push(socket.assigns[:editor_form] || %{}, updated_form)
@@ -184,12 +189,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
          |> assign(
            editor_form: updated_form,
            editor_form_gen: Shared.next_form_gen(socket, changed?),
-           doc_conflict: false,
+           doc_conflict: lost?,
            # Taken in over a form with nothing unsaved, it says nothing, on
            # the Studio as on the desk (`EditorHost.quiet_remote/1`): a clean
            # merge read like a conflict (task-3bb95fc2c7113518). TanStack's
            # footer has no words for it.
-           save_status: ""
+           save_status: if(lost?, do: "Updated by another user", else: "")
          )
          |> TextConfirmed.redrawn(socket)
          |> named_as_seen()}
