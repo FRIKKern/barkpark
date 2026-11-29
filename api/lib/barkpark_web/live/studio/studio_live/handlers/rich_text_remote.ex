@@ -434,7 +434,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   end
 
   # A hold on a draw not known (a rejoin: `unknown/4`, `UnderLock`'s
-  # `:unknown`; marked by `unknown_hold/1`) is read with theirs as its
+  # `:unknown`; marked by `unknown_hold/2`) is read with theirs as its
   # base, so the merge keeps A's text whole and names no clash: the banner
   # showed none of B's words, and A's next key on the view wrote over them
   # (task-5be42ee99b57d5d1). Theirs' blocks the view does not draw, as a

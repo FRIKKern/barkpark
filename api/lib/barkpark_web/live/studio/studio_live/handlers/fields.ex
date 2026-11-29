@@ -20,6 +20,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
@@ -312,6 +313,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # autosave is (`TextRejoin`, #28830 r1 review, B2).
         units = RemoteValues.text_units(socket.assigns[:editor_schema], doc)
         rows = TextRejoin.rows(socket, params, doc)
+        sent = doc
         {doc, typed} = TextRejoin.split(socket, units ++ rows, params["_bp_seen"], doc)
         {socket, text} = text_bases(socket, doc, params["_bp_seen"])
 
@@ -329,6 +331,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply,
          saved
          |> TextConfirmed.confirm(units, posted)
+         |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
          |> RichTextRemote.hold(held)
          |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
@@ -709,7 +712,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # A page that rejoined a new socket, typed on a value it never took
         # (`TextRejoin`, task-4fc7383b936f606a).
         {targets, units} = TextRejoin.units(socket.assigns[:editor_schema], keys, path, doc)
-        units = units ++ TextRejoin.rows(socket, params, doc)
+        rows = TextRejoin.rows(socket, params, doc)
+        units = units ++ rows
+        sent = doc
 
         {doc, typed} =
           TextRejoin.split(socket, units, params["_bp_seen"], doc, targets, :autosave)
@@ -756,6 +761,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           |> TextUnderLock.hold(text_held, doc)
           |> TextRejoin.hold(typed)
           |> TextConfirmed.confirm(targets, posted)
+          |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
 
         {saved, held} = RichTextRemote.UnderLock.acts(saved, held, rich, {doc, posted})
 

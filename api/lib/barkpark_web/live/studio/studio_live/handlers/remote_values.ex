@@ -59,6 +59,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
   @event "bp:form-remote-values"
@@ -143,7 +144,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
           {s, Map.put(values, name, %{value: new, was: old}), Map.put(seqs, name, pair)}
         end)
 
-      push_event(socket, @event, %{values: values, seqs: seqs, oks: oks(values, seqs)})
+      # Each digest bound to its row (`RowConfirmed`), as the birth push's.
+      oks = RowConfirmed.oks(new_form, Enum.map(changed, &elem(&1, 0)))
+      push_event(socket, @event, %{values: values, seqs: seqs, oks: oks})
     end
   end
 
@@ -282,10 +285,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
       schema = socket.assigns[:editor_schema]
 
+      rows = row_units(schema, form)
+
       {socket, values, seqs} =
         schema
         |> born_units(form)
-        |> Kernel.++(for p <- row_units(schema, form), do: {p, value_at(form, p)})
+        |> Kernel.++(for p <- rows, do: {p, value_at(form, p)})
         |> Enum.reduce({socket, %{}, %{}}, fn {key, value}, {s, values, seqs} ->
           {s, seq} = next_seq(s)
           name = input_name(key)
@@ -304,7 +309,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
           push_event(socket, @born_event, %{
             values: values,
             seqs: seqs,
-            oks: TextConfirmed.oks(values)
+            # A row string's digest is bound to its row (`RowConfirmed`).
+            oks: Map.merge(TextConfirmed.oks(values), RowConfirmed.oks(form, rows))
           })
     end
   end
