@@ -18,10 +18,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowAt do
   put another row: at the same door as `RowMounts.replaced/2` (an array
   op, an undo or redo, a paste, a revert, a restore), and at A's removal
   itself (`mark/3`), so two rows that hold the same values count too. A
-  removal is marked with the count before it (in `editor_rt_removed`, as
-  `{:keyless, prefix, n, path, digest}`): a post naming that count or
-  less is from before the redraw. A row the form holds again (an undo)
-  ends its mark. `posted/1` reads a post's counts, bounded.
+  removal is marked with the count before it: a post naming that count
+  or less is from before the redraw. A row the form holds again (an undo)
+  ends its mark. A post with no count for the row (a page drawn before
+  this) is read as before: shown.
 
   The counts ride `editor_row_mounts` under `{:at, path}` keys, so they
   reach every row the remount counts reach. They are not sent at a join
@@ -79,6 +79,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowAt do
     socket
     |> assign(editor_rt_removed: MapSet.put(marks, {:keyless, prefix, n, path, digest(row)}))
     |> bump([prefix])
+  end
+
+  @doc """
+  The row prefixes whose posted count (`params["_bp_row_at"]`) is at or
+  below a mark of A's removal there: the post is from before the redraw.
+  """
+  def stale(socket, params) do
+    posted = posted(params)
+
+    for {:keyless, prefix, n, _path, _digest} <-
+          socket.assigns[:editor_rt_removed] || MapSet.new(),
+        is_integer(Map.get(posted, prefix)),
+        Map.fetch!(posted, prefix) <= n,
+        into: MapSet.new(),
+        do: prefix
   end
 
   @doc """

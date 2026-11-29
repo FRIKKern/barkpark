@@ -19,9 +19,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
   opens, and when a later post or Save ends the conflict (`settled/1`): a
   later, unrelated clash showed the old line again (#29223 r2 review, B6).
 
-  A row A removed itself (`removed/2`) is not another editor's doing: a
+  A row A removed itself (`removed/3`) is not another editor's doing: a
   post the page sent before it redrew carries it, and it is not shown
-  (#29223 r2 review, B3).
+  (#29223 r2 review, B3). A keyed row goes by its `_key`. A keyless row
+  has only its index: a post of it is A's removal when the count it
+  carries for that place is from before the redraw (`RowAt`, #29319
+  review, G2; #29349 review, T5), given as `{:row, prefix}` in `removed`.
 
   A plain subfield (a string, a number) has no owner entry, so its words
   reached no banner (task-41218d31b9a913c4): `plain/5` reads them.
@@ -38,7 +41,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
   Of the dropped leaves (`{input name, value}`), A's words in each rich
   text A typed in, `{name, texts}`: one text per block. A leaf with no
   owner entry (a page that draws none) is not read, nor one of a row A
-  removed itself (`removed`, its row keys).
+  removed itself (`removed`, its row keys, and `{:row, prefix}` for a
+  keyless row).
   """
   def typed(dropped, owners, removed \\ MapSet.new()) do
     drawn = drawn(owners)
@@ -47,6 +51,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
         is_binary(html),
         {:ok, {key, digest}} <- [Map.fetch(drawn, name)],
         not MapSet.member?(removed, key),
+        not keyless_removed?(removed, name),
         blocks <- [PortableText.from_html(html, [])],
         not drawn?(blocks, digest),
         texts <- [texts(blocks)],
@@ -81,6 +86,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
         {:ok, row, leaf} <- [row_leaf(name)],
         leaf not in [["_key"], ["_type"]],
         not MapSet.member?(removed, keys[row <> "._key"]),
+        not keyless_removed?(removed, name),
         not wrote?(wrote, slot(row, keys[row <> "._key"], name), value),
         do: {name, [text]}
   end
@@ -185,6 +191,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
     case Regex.run(~r/^(.*\[\d+\])\.(.+)$/, name, capture: :all_but_first) do
       [row, leaf] -> {:ok, row, Path.parse_path(leaf)}
       _ -> :error
+    end
+  end
+
+  # A leaf of a keyless row A removed, posted from before the redraw.
+  defp keyless_removed?(removed, name) do
+    case row_leaf(name) do
+      {:ok, row, _leaf} -> MapSet.member?(removed, {:row, row})
+      _ -> false
     end
   end
 

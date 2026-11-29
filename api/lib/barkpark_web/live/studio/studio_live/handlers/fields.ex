@@ -20,6 +20,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
@@ -341,7 +342,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   defp dropped(socket, folded, params, {touched, wrote, how}) do
     leaves = Map.get(folded, @dropped, [])
     owners = params["_bp_rt_owner"]
-    removed = socket.assigns[:editor_rt_removed] || MapSet.new()
+    # A keyless row A removed, posted from before the page redrew (`RowAt`).
+    removed =
+      MapSet.union(
+        socket.assigns[:editor_rt_removed] || MapSet.new(),
+        MapSet.new(RowAt.stale(socket, params), &{:row, &1})
+      )
 
     wrote = wrote || %{}
 
