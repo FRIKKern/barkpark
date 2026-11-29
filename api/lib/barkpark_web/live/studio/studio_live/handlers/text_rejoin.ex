@@ -33,9 +33,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   A string in a keyed row is read so too (task-3c61d26a746ae8ab, `rows/3`).
   Its row is found by its `_key`, and the page's number counts only while
   the store holds that row at the index the page posted it at
-  (`RemoteValues.row_untaken?/4`). Its hold stays on autosave while the
-  banner pauses the row's field and the hold's path names the row
-  (`HeldFields.hold_paths/2`): after B put a row in front, the page draws
+  (`RemoteValues.row_untaken?/4`). So when B only puts a row in front,
+  A's next key in its row is held though B left that row alone: nothing
+  says what the page showed there. A spare banner, never A's words in B's
+  row; a digest of each row string would tell (task-cdaec859d77b6f38).
+
+  The hold stays on autosave while the banner pauses the row's field and
+  the hold's path names the row (`HeldFields.hold_paths/2`): after B put a row in front, the page draws
   A's row at an index whose number it took with no input there. A keyless
   row is not read, as before: B can swap keyless rows and keep their
   count, so A's words could be held in B's row.
