@@ -88,9 +88,9 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   # and its object and array subfields rebased as anywhere else (a rich text
   # in an array in a row, or in an object in a row: task-19452fe7c3af65d4,
   # written as posted over another editor's saves before). The row's other
-  # subfields and the rows themselves are written as posted, as before. Its
-  # order is the store's when the post kept the order its form was drawn
-  # with (`their_order/4`).
+  # subfields are written as posted, as before. The rows and their order
+  # are the store's when the post kept the rows its form was drawn with
+  # (`their_order/4`).
   #
   # Only when every row's `_key` is unique in all three (as `Forms`'
   # `keyed_rows?`): two rows of one key matched the first for both, and the
@@ -112,15 +112,17 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     |> their_order(mine, base, theirs)
   end
 
-  # A post that left the page before another editor moved the rows carries
-  # them in the order its form was drawn with, and the save wrote that order
-  # back over the move with no word (task-e60262c0548ddcce): the rows go in
-  # the store's order when the post moved none (`RowOrder.theirs/3`).
+  # A post that left the page before another editor moved, inserted or
+  # removed rows carries them as its form was drawn, and the save wrote them
+  # back over that editor's save with no word (task-e60262c0548ddcce,
+  # task-1ced2d751f4038fb): when the post changed none (`RowOrder.theirs/3`),
+  # the store's rows stand, in its order, each of A's by its `_key`.
   defp their_order(rows, mine, base, theirs) do
     case RowOrder.theirs(mine, base, theirs) do
       {:ok, keys} ->
         by_key = Map.new(rows, &{&1["_key"], &1})
-        Enum.map(keys, &Map.fetch!(by_key, &1))
+        stored = Map.new(theirs, &{&1["_key"], &1})
+        Enum.map(keys, &Map.get_lazy(by_key, &1, fn -> Map.fetch!(stored, &1) end))
 
       :posted ->
         rows

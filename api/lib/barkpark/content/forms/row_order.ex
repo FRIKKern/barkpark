@@ -1,15 +1,15 @@
 defmodule Barkpark.Content.Forms.RowOrder do
   @moduledoc """
-  The order of an array's keyed rows when a post meets another editor's
-  move (task-e60262c0548ddcce).
+  The rows of an array of keyed rows when a post meets another editor's
+  save of them (task-e60262c0548ddcce, task-1ced2d751f4038fb).
 
-  A post that left the page before another editor moved the rows carries
-  them in the order its form was drawn with. A post moves no rows: a move is
-  its own press (`array_op`). So when the post's keys are the base's, in the
-  base's order, and the store holds the same keys in another order, the
-  store's order stands (`theirs/3`). A changed set of rows, or a post whose
-  order is not the base's (the editor's own move, written as a post), keeps
-  the post's order, as before.
+  A post that left the page before another editor moved, inserted or
+  removed rows carries them as its form was drawn. A post moves, inserts and
+  removes no rows: each is its own press (`array_op`). So when the post's
+  keys are the base's, in the base's order, and the store holds other keys
+  or another order, the store's rows stand, in its order (`theirs/3`). A
+  changed set of rows or order in the post (the editor's own press, written
+  as a post) is written as posted, as before.
 
   A value read for a post's row is then read from the row of its `_key`
   (`as_posted/2`), not from the row the store holds at the post's index.
@@ -17,26 +17,27 @@ defmodule Barkpark.Content.Forms.RowOrder do
 
   @doc """
   `{:ok, keys}`, the store's keys in its order, when the post (`mine`) kept
-  the base's rows in the base's order and the store (`theirs`) moved them;
-  else `:posted`.
+  the base's rows in the base's order and the store (`theirs`) moved,
+  inserted or removed rows; else `:posted`.
   """
   @spec theirs(list(), list(), list()) :: {:ok, [String.t()]} | :posted
   def theirs(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
     {m, b, t} = {keys(mine), keys(base), keys(theirs)}
 
-    if m == b and t != b and Enum.all?(m, &is_binary/1) and Enum.sort(t) == Enum.sort(b) and
-         unique?(b),
-       do: {:ok, t},
-       else: :posted
+    if m == b and t != b and Enum.all?(m ++ t, &is_binary/1) and unique?(b) and unique?(t),
+      do: {:ok, t},
+      else: :posted
   end
 
   def theirs(_mine, _base, _theirs), do: :posted
 
   @doc """
-  `content` with each array of keyed rows put in the order `posted` holds the
-  same rows in: a value read at a posted row's index is then the store's
-  value of that row. An array whose rows are not the posted ones is left as
-  it is. A rich text's blocks are not rows.
+  `content` with each array of keyed rows put in the order `posted` holds
+  its rows in: a value read at a posted row's index is then the store's
+  value of that row. A posted row the store does not hold (another editor
+  removed it) is read as posted, and a row only the store holds is left
+  out. An array whose rows are not keyed is left as it is. A rich text's
+  blocks are not rows.
   """
   @spec as_posted(term(), term()) :: term()
   def as_posted(%{} = content, %{} = posted)
@@ -52,9 +53,9 @@ defmodule Barkpark.Content.Forms.RowOrder do
   def as_posted(content, posted) when is_list(content) and is_list(posted) do
     {c, p} = {keys(content), keys(posted)}
 
-    if rows?(content) and rows?(posted) and unique?(c) and Enum.sort(c) == Enum.sort(p) do
+    if rows?(content) and rows?(posted) and unique?(c) and unique?(p) do
       by_key = Map.new(content, &{&1["_key"], &1})
-      Enum.map(posted, fn row -> as_posted(Map.fetch!(by_key, row["_key"]), row) end)
+      Enum.map(posted, fn row -> as_posted(Map.get(by_key, row["_key"], row), row) end)
     else
       content
     end

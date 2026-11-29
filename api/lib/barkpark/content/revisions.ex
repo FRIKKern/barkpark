@@ -156,6 +156,37 @@ defmodule Barkpark.Content.Revisions do
       |> Repo.exists?()
   end
 
+  @revision_values_max 200
+
+  @doc """
+  Each distinct value the document's newest #{@revision_values_max}
+  revisions held at the top-level content field `key`, in the scope of
+  `revision_holds?/6`: a rejoin's rich text is matched by its drawing,
+  which SQL cannot compare (task-07fd5760c3512580). Bounded, as it runs on
+  a Save (#29392 review).
+  """
+  def revision_values(doc_id, type, dataset, key, opts \\ []) when is_binary(key) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    if owner_may_read?(doc_id, type, dataset, opts) do
+      Revision
+      |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.type == ^type)
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as revision_holds?/6; the values of one field of one document the caller has open
+      |> scope_to_workspace_or_global(workspace_id, project_id)
+      |> maybe_scope_to_grants(opts)
+      |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+      |> order_by([r], desc: r.inserted_at, desc: r.id)
+      |> limit(@revision_values_max)
+      |> select([r], fragment("? -> ?", r.content, ^key))
+      |> Repo.all()
+      |> Enum.uniq()
+    else
+      []
+    end
+  end
+
   defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)
 
   defp holds(query, path, value),

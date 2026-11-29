@@ -151,6 +151,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
       else: socket
   end
 
+  @doc "Whether the banner holds A's words of a dropped row (`keep/2`)."
+  def pending?(socket), do: Enum.any?(Map.keys(socket.assigns[:editor_rt_clash] || %{}), &lost?/1)
+
   @doc """
   A row A removed with its own remove_row (`row`, the form's row at
   `path`): by its `_key`, or a keyless row by its place (`RowAt.mark/3`).
