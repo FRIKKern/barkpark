@@ -341,7 +341,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # there: read before a Save clears them. A Save records nothing: it
   # cleared both (#29332 review, A1).
   defp dropped(socket, folded, params, {touched, wrote, how}) do
-    leaves = Map.get(folded, @dropped, [])
+    folded_out = Map.get(folded, @dropped, [])
+    # And a row the save did not write back over another editor's removal.
+    leaves = folded_out ++ RichTextRemote.SaveDropped.leaves(socket, params, folded_out)
     owners = params["_bp_rt_owner"]
     removed = socket.assigns[:editor_rt_removed] || MapSet.new()
 

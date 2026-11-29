@@ -223,24 +223,24 @@ defmodule BarkparkWeb.Studio.RowOrderStalePostTest do
            "stored #{inspect(rows(stored(c)))}"
   end
 
-  # B's save changed more than the order. Two moves: the store's order
-  # stands. A move with an insert or a removal: the post's rows are not the
-  # store's, so they are written as posted, as on main: B's new row is
-  # dropped and B's removed row comes back, and the order is the post's. This
-  # pins that until task-1ced2d751f4038fb keeps B's insert and removal.
-  for {label, theirs, expect} <- [
-        {"moved two rows: the store's order", ["r3", "r2", "r1"], ["r3", "r2", "r1"]},
-        {"moved and removed a row: written as posted (task-1ced2d751f4038fb)", ["r3", "r1"],
-         ["r1", "r2", "r3"]},
-        {"moved and inserted a row: written as posted (task-1ced2d751f4038fb)",
-         ["r4", "r2", "r1", "r3"], ["r1", "r2", "r3"]}
+  # B's save changed the rows, not only their order (task-1ced2d751f4038fb).
+  # A's post kept the rows its form was drawn with, so it removed and
+  # inserted none: the store's rows stand, in the store's order, and A's
+  # words go into A's row by its `_key`. Before, the post's rows were written
+  # as posted: B's new row was dropped and B's removed row came back, with
+  # no banner.
+  for {label, theirs} <- [
+        {"moved two rows", ["r3", "r2", "r1"]},
+        {"inserted a row in front", ["r4", "r1", "r2", "r3"]},
+        {"removed a row", ["r1", "r3"]},
+        {"moved and removed a row", ["r3", "r1"]},
+        {"moved and inserted a row", ["r4", "r2", "r1", "r3"]}
       ],
       surface <- [:desk, :studio] do
     @theirs theirs
-    @expect expect
     @surface surface
 
-    test "#{surface}: a stale post when B #{label}", c do
+    test "#{surface}: a stale post when B #{label}: B's rows stand, A's words in r1", c do
       schema(c, @row)
       text = %{"r1" => "one", "r2" => "two", "r3" => "three", "r4" => "four"}
       store(c, for(k <- ["r1", "r2", "r3"], do: row(k, text[k], "n" <> k)))
@@ -251,10 +251,63 @@ defmodule BarkparkWeb.Studio.RowOrderStalePostTest do
       a_posts(a, "autosave", params)
       release()
 
-      want = for k <- @expect, do: {k, [if(k == "r1", do: "one A", else: text[k])], "n" <> k}
+      want = for k <- @theirs, do: {k, [if(k == "r1", do: "one A", else: text[k])], "n" <> k}
 
       assert eventually(fn -> rows(stored(c)) == want end),
              "stored #{inspect(rows(stored(c)))}"
+
+      # Nothing of A's was lost, so no banner.
+      assert eventually(fn -> rows(form(a)) |> Enum.map(&elem(&1, 0)) == @theirs end)
+      refute render(a) =~ "another editor moved or removed"
+      assert (:sys.get_state(a.pid).socket.assigns[:editor_rt_held] || %{}) == %{}
+    end
+  end
+
+  # B removed the row A typed in: B's removal stands, and A's words go to
+  # the banner (`DroppedRows`, #29223), never back into the store.
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    test "#{surface}: a stale post when B removed the row whose note A changed: removed, A's note in the banner",
+         c do
+      schema(c, @row)
+      text = %{"r1" => "one", "r2" => "two", "r3" => "three"}
+      store(c, for(k <- ["r1", "r2", "r3"], do: row(k, text[k], "n" <> k)))
+      a = tab(c, @surface)
+      params = page_post(a, newest(a), {"doc[rows][0].note", "nr1 A"})
+
+      b_saves_unheard(c, for(k <- ["r2", "r3"], do: row(k, text[k], "n" <> k)))
+      a_posts(a, "autosave", params)
+      release()
+
+      assert eventually(fn ->
+               rows(stored(c)) == [{"r2", ["two"], "nr2"}, {"r3", ["three"], "nr3"}]
+             end),
+             "stored #{inspect(rows(stored(c)))}"
+
+      assert eventually(fn -> render(a) =~ "nr1 A" and render(a) =~ "moved or removed" end),
+             "A's note not in the banner"
+    end
+
+    test "#{surface}: a stale post when B removed the row A typed in: removed, A's words in the banner",
+         c do
+      schema(c, @row)
+      text = %{"r1" => "one", "r2" => "two", "r3" => "three"}
+      store(c, for(k <- ["r1", "r2", "r3"], do: row(k, text[k], "n" <> k)))
+      a = tab(c, @surface)
+      params = page_post(a, newest(a), {"doc[rows][0].rt", "<p>one A</p>"})
+
+      b_saves_unheard(c, for(k <- ["r2", "r3"], do: row(k, text[k], "n" <> k)))
+      a_posts(a, "autosave", params)
+      release()
+
+      assert eventually(fn ->
+               rows(stored(c)) == [{"r2", ["two"], "nr2"}, {"r3", ["three"], "nr3"}]
+             end),
+             "stored #{inspect(rows(stored(c)))}"
+
+      assert eventually(fn -> render(a) =~ "one A" and render(a) =~ "moved or removed" end),
+             "A's words not in the banner"
     end
   end
 end
