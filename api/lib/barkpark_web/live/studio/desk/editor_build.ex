@@ -1,0 +1,58 @@
+defmodule BarkparkWeb.Studio.Desk.EditorBuild do
+  @moduledoc """
+  What the desk hands the Studio's pane walk when it loads a document's
+  editor (task-9ab81c8272e0aa6b, `/papers/desk-schema-skeleton` S1).
+
+  The desk loads its editor through the Studio (`EditorHost.edit/2` →
+  `StudioLive.handle_params/3` → `PaneBuilder.build/3`), and the walk reads
+  two things the desk already holds and never draws from the Studio:
+
+    * the Studio's tree (`Structure.build/2`: the schema list, the type
+      census, the desk document). The desk built the same tree, with the same
+      options, when it built `@desk` (`DeskLive`), and keeps it with the key
+      it was built for (`keep/3`);
+    * the first page of the list pane in front of the editor. The desk's own
+      list pane shows its rows; the Studio's panes are dropped after every
+      call the desk hands it (`EditorHost`: `assign(:panes, [])`).
+
+  `opts/2` hands the walk the desk's tree, and asks it not to read that list
+  page, only when the tree was built for the same dataset, the same scope
+  (workspace, project, caller and grants: `ScopeHelpers.scope_opts/1`), the
+  same locale, and the same workspace and project rows (their `updated_at`).
+  Anything else, and every caller that is not the desk, gets `[]`: the full
+  walk, as before. Every check the walk makes still runs: the dataset
+  redirect, enablement gating and the stale-link reveal on the handed tree,
+  owner scoping on the editor's own reads, and the caps.
+  """
+
+  @typedoc "The desk's tree and the key it was built for."
+  @type kept :: %{key: term(), tree: map()}
+
+  @doc "The desk's built tree (before the desk's own titles and normalising), with its key."
+  @spec keep(map(), String.t(), keyword(), map()) :: kept()
+  def keep(tree, dataset, scope, assigns), do: %{key: key(dataset, scope, assigns), tree: tree}
+
+  @doc """
+  The extra `PaneBuilder.build/3` options for this socket's walk over
+  `dataset` with `build_opts`: `[gated: tree, editor_only: true]` on a match,
+  else `[]`.
+  """
+  @spec opts(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: keyword()
+  def opts(%{assigns: assigns}, dataset, build_opts) do
+    with base when is_binary(base) <- assigns[:desk_base],
+         %{gated: %{key: key, tree: tree}} <- assigns[:desk],
+         ^key <- key(dataset, Keyword.get(build_opts, :scope, []), assigns) do
+      [gated: tree, editor_only: true]
+    else
+      _ -> []
+    end
+  end
+
+  defp key(dataset, scope, assigns),
+    do:
+      {dataset, scope, Gettext.get_locale(BarkparkWeb.Gettext),
+       updated_at(assigns[:current_workspace]), updated_at(assigns[:current_project])}
+
+  defp updated_at(%{id: id, updated_at: at}), do: {id, at}
+  defp updated_at(_row), do: nil
+end
