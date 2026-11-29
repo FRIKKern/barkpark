@@ -231,6 +231,59 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
       assert eventually(fn -> notes(c) == [{"r0", "n1"}, {"r1", "n1 A"}] end)
       refute held?(a2)
     end
+
+    # #29501 r1 review, Z2: a held post confirmed nothing to the page. On
+    # da1c3f04fe the split had put B's "nB" back in the post, the page took
+    # its digest, and after a second rejoin "n1 AA" was written over "nB".
+    @tag shape: shape
+    test "#{shape}-of #{surface} rejoin: B wrote A's row, A's post is held; after a second rejoin still held, B's kept",
+         c do
+      a3 =
+        rejoin_twice(c, @surface, [row("r1", "n1"), row("r2", "n2")], [
+          row("r1", "nB"),
+          row("r2", "n2")
+        ])
+
+      assert notes(c) == [{"r1", "nB"}, {"r2", "n2"}]
+      assert held?(a3)
+    end
+
+    # Z3: the same, with B's row put in front of A's (a moved hold).
+    @tag shape: shape
+    test "#{shape}-of #{surface} rejoin: B puts a row in front and writes A's row, held; after a second rejoin still held",
+         c do
+      a3 = rejoin_twice(c, @surface, [row("r1", "n1")], [row("r0", "n0"), row("r1", "nB")])
+
+      assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
+      assert held?(a3)
+    end
+  end
+
+  # A's page born on `before` (A's row r1 at index 0); the socket drops,
+  # B's `rows` land, the page rejoins and posts "n1 A" (held: B wrote r1).
+  # It takes every digest pushed, drops again, rejoins and posts "n1 AA".
+  defp rejoin_twice(c, surface, before, rows) do
+    store(c, before)
+    a = tab(c, surface)
+    inputs = drawn(a)
+    join = join_params(a)
+    seen = born(a, drawn_seen(a), inputs)
+    GenServer.stop(a.pid, :normal)
+    store(c, rows)
+
+    inputs = Map.put(inputs, @n0, "n1 A")
+    a2 = rejoined(c, surface, join)
+    join2 = join_params(a2)
+    seen = born(a2, seen, inputs)
+    a_posts(a2, inputs, seen, "n1 A", @n0)
+    assert held?(a2), "the first rejoin post was not held: no test"
+    seen = confirmed(a2, seen)
+    GenServer.stop(a2.pid, :normal)
+
+    inputs = Map.put(inputs, @n0, "n1 AA")
+    a3 = rejoined(c, surface, join2)
+    a_posts(a3, inputs, born(a3, seen, inputs), "n1 AA", @n0)
+    a3
   end
 
   # A's page born on [r1 "n1"]; the socket drops, B's `rows` land, and the

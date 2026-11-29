@@ -76,11 +76,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed do
 
   @doc """
   After the write: each row string of the post (`rows`, `TextRejoin.rows/3`'s
-  `{at, posted}`, `at` its path in `doc`) the store now holds as posted, in
+  `{at, posted}`, `at` its path in `sent`) the store now holds as posted, in
   the row of the same `_key`, is confirmed to the page under its posted
   name. One the page already holds that digest for is not sent again.
+
+  `sent` is the folded post as the page sent it, before `TextRejoin.split`
+  put each held row string back to the store's value: a held string is
+  never confirmed, nor any value the page did not send (#29501 r1 review:
+  confirming the put-back value let a second rejoin read B's string as
+  one the page was shown, and A's words went over it with no banner).
   """
-  def confirm(socket, rows, doc, seen) when is_list(rows) and is_map(doc) do
+  def confirm(socket, rows, sent, seen) when is_list(rows) and is_map(sent) do
     content =
       case socket.assigns[:editor_doc] do
         %{content: %{} = content} -> content
@@ -91,8 +97,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed do
 
     oks =
       for {[key, j, sub] = at, posted} <- rows,
-          k = row_key(doc, key, j),
-          mine = RemoteValues.value_at(doc, at),
+          k = row_key(sent, key, j),
+          mine = RemoteValues.value_at(sent, at),
           is_binary(k) and is_binary(mine),
           stored_sub(content, key, k, sub) == mine,
           name = RemoteValues.input_name(posted),
