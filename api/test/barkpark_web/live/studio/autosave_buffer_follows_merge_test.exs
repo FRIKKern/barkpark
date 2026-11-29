@@ -210,16 +210,23 @@ defmodule BarkparkWeb.Studio.AutosaveBufferFollowsMergeTest do
   for surface <- [:desk, :studio] do
     @surface surface
 
-    test "#{surface}: A types on B3 once the page shows it: written, no banner", c do
+    # Ruled (a): the page reports no number for a row string, so typing on
+    # B3 cannot be told from typing on nr3. A spare banner, showing B's
+    # text, never a loss; a Save writes A's. Page-side numbers would tell
+    # (task-9e72690c5d653446).
+    test "#{surface}: A types on B3 once the page shows it: held all the same, a Save writes it",
+         c do
       a = tab(c, @surface)
       b_saves_unheard(c, [row("r1"), row("r2"), row("r3", "B3")])
       a_posts(a, %{"doc[rows][0].note" => "A1"})
 
       a_posts(a, %{"doc[rows][2].note" => "B3X"})
       settle(a)
-      assert notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3X"}]
-      refute held?(a)
-      refute render(a) =~ "doc-conflict-banner"
+      assert notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3"}]
+      assert held?(a)
+
+      a_posts(a, %{"doc[rows][2].note" => "B3X"}, "save")
+      assert eventually(fn -> notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3X"}] end)
     end
 
     test "#{surface}: a note A changed in the same post keeps A's in the buffer", c do
