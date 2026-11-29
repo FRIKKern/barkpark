@@ -418,10 +418,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
       {:held, name, path, {base, theirs, view, texts}}, s ->
         s
-        |> keep_held(name, path, view, texts)
+        |> keep_held(name, path, view, texts || unknown_texts(base, theirs, view))
         |> send_view(name, {base, theirs, view}, held_string(strings, name, theirs))
     end)
   end
+
+  # A hold on a draw not known (a rejoin: `unknown/4`, `UnderLock`'s
+  # `:unknown` and HTML bodies) is read with theirs as its base, so the
+  # merge keeps A's text whole and names no clash: the banner showed none
+  # of B's words, and A's next key on the view wrote over them
+  # (task-5be42ee99b57d5d1). Theirs' blocks the view does not draw, as a
+  # clash shows them.
+  defp unknown_texts(base, theirs, view) when base === theirs,
+    do: PortableTextMerge.banner(list(view), list(theirs))
+
+  defp unknown_texts(_base, _theirs, _view), do: nil
 
   # The HTML string a hold's `theirs` (its blocks) was read from
   # (`UnderLock.html_act`), kept with the hold: a resolve reads A's post
