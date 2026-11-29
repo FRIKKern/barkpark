@@ -198,11 +198,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.DroppedRows do
   end
 
   # A leaf of a keyless row A removed, posted from before the redraw.
+  # A leaf in a keyless row A removed, or in a row inside one: A's own
+  # removal of a section takes its items with it (task-8a1ee1309fe11ad0).
   defp keyless_removed?(removed, name) do
-    case row_leaf(name) do
-      {:ok, row, _leaf} -> MapSet.member?(removed, {:row, row})
+    Enum.any?(removed, fn
+      {:row, row} when is_binary(row) -> String.starts_with?(name, row <> ".")
       _ -> false
-    end
+    end)
   end
 
   defp lost?({:lost, _name}), do: true
