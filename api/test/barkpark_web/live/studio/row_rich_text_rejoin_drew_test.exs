@@ -1,24 +1,27 @@
-defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
+defmodule BarkparkWeb.Studio.RowRichTextRejoinDrewTest do
   @moduledoc """
-  task-016c8bbb86652a74: after a socket rejoin (a deploy, a network drop),
-  A's post of a row rich text typed while the socket was down carries the
-  old socket's seen number, below this socket's born number, so it was read
-  as typed on a value not known (`RichTextRemote.split/4`) and held under
-  "Updated by another user", though no one else saved.
+  task-016c8bbb86652a74: after a socket rejoin (every deploy), A's post of
+  a row rich text typed while the socket was down carries the old socket's
+  number, below this socket's born number, and was held under "Updated by
+  another user", though no one else saved.
 
-  The post's owner entry carries the digest of the value its editor was
-  drawn on. When that is the value the store holds now, the base is known:
-  the post is saved as typed. A post drawn on a value the store no longer
-  holds, or with no owner entry, is still held.
+  The page now reports the digest of the value each editor last DREW
+  (`_bp_rt_drew[]`, bp-rt-remote.js): a drawn push's, or the owner
+  entry's before any. When it is the value this socket holds, the post is
+  read as typed on it. A change pushed and drawn, then put back, or one
+  still waiting undrawn, names another draw: held. A post without the
+  field, or with one that is not one, is read as main reads it: held.
 
-  Each post is the old page's own: its drawn inputs, its owner entries and
-  the seen number the old socket gave it at mount.
+  Each post is the old page's own: its drawn inputs, its owner entries,
+  the number bp-rt-remote.js reports and the digest it last drew.
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText
   alias Barkpark.Content
   alias BarkparkWeb.EditorPost
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
+  alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.RejoinForm
 
   @moduletag :studio_live
@@ -140,8 +143,9 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
   end
 
   # The old page's post through the new socket: its drawn inputs with A's
-  # rich text, its owner entries (unless `owners: false`) and the old seen number.
-  defp a_posts(view, {inputs, owners}, seq, html, how) do
+  # rich text, its owner entries, the number it reports and, unless nil,
+  # the digest its editor last drew.
+  defp a_posts(view, inputs, owners, {seq, drew}, html, how) do
     params =
       inputs
       |> Map.put("doc[rows][0].rt", html)
@@ -149,9 +153,10 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
       |> Plug.Conn.Query.decode()
       |> Map.merge(%{
         "_target" => ["doc[rows][0].rt"],
+        "_bp_rt_owner" => owners,
         "_bp_rt_seen" => ["doc[rows][0].rt|#{seq}"]
       })
-      |> then(&if owners, do: Map.put(&1, "_bp_rt_owner", owners), else: &1)
+      |> then(&if drew, do: Map.put(&1, "_bp_rt_drew", ["doc[rows][0].rt|#{drew}"]), else: &1)
 
     EditorPost.hook(view, how, params)
   end
@@ -167,9 +172,32 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
     EditorPost.hook(b, "autosave", params)
   end
 
+  # The digest row 0's owner entry names: the value the server drew it on.
+  defp owner_drew(view) do
+    Enum.find_value(owners(view), fn o ->
+      case Jason.decode!(o) do
+        ["doc[rows][0].rt", _key, digest | _] -> digest
+        _ -> nil
+      end
+    end)
+  end
+
+  defp row_push(view) do
+    assert_push_event(view, "bp:rt-remote", %{values: %{"doc[rows][0].rt" => v}}, 3_000)
+    v
+  end
+
   defp held?(view) do
     assigns = :sys.get_state(view.pid).socket.assigns
     Map.has_key?(assigns[:editor_rt_held] || %{}, "doc[rows][0].rt") or assigns[:doc_conflict]
+  end
+
+  # A's page at mount: its inputs, owner entries and {number, drawn digest}.
+  defp a_page(c, surface) do
+    store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
+    a = tab(c, surface)
+    seq = mount_seq(a)
+    {a, drawn(a), owners(a), {seq, owner_drew(a)}}
   end
 
   for shape <- [:list, :map], surface <- [:desk, :studio], how <- ["autosave", "save"] do
@@ -177,75 +205,88 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
     @how how
 
     @tag shape: shape
-    test "#{shape}-of #{surface} #{how}: typed while the socket was down on the value the store holds: saved, no banner",
+    test "#{shape}-of #{surface} #{how}: typed offline on the value the store holds: saved; a second post too",
          c do
-      store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
-      a = tab(c, @surface)
-      seq = mount_seq(a)
-      page = {drawn(a), owners(a)}
+      {a, inputs, owners, at} = a_page(c, @surface)
 
       a2 = rejoined(c, @surface, join_params(a))
-      a_posts(a2, page, seq, "<p>one A</p>", @how)
+      a_posts(a2, inputs, owners, at, "<p>one A</p>", @how)
 
       assert eventually(fn -> first_rt(c) == ["one A"] end), inspect(first_rt(c))
+      refute held?(a2)
+
+      # The page is sent its own post on this socket's number, and draws it.
+      assert_push_event(
+        a2,
+        "bp:rt-remote",
+        %{values: %{"doc[rows][0].rt" => %{own: true} = own}},
+        3_000
+      )
+
+      assert own.digest == TextConfirmed.digest(own.html) and own.html =~ "one A"
+      a_posts(a2, inputs, owners, {own.seq, own.digest}, "<p>one A Z</p>", @how)
+
+      assert eventually(fn -> first_rt(c) == ["one A Z"] end), inspect(first_rt(c))
       refute held?(a2)
     end
 
     @tag shape: shape
-    test "#{shape}-of #{surface} #{how}: B saved while A's socket was down; A's post drawn on the old value: held",
+    test "#{shape}-of #{surface} #{how}: B's change pushed and drawn, then put back by B; A typed on it: held",
          c do
-      store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
-      a = tab(c, @surface)
-      seq = mount_seq(a)
-      page = {drawn(a), owners(a)}
-      store(c, [row("r1", "one B", "n1"), row("r2", "two", "n2")])
-
-      a2 = rejoined(c, @surface, join_params(a))
-      a_posts(a2, page, seq, "<p>one A</p>", @how)
-
-      assert eventually(fn -> held?(a2) end)
-      assert first_rt(c) == ["one B"]
-    end
-
-    @tag shape: shape
-    test "#{shape}-of #{surface} #{how}: A typed on B's change pushed before the drop; B put the drawn value back: held",
-         c do
-      store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
-      a = tab(c, @surface)
-      _ = mount_seq(a)
-      page = {drawn(a), owners(a)}
+      {a, inputs, owners, _at} = a_page(c, @surface)
       b = tab(c, @surface)
       b_saves(b, "<p>one X</p>")
-
-      assert_push_event(
-        a,
-        "bp:rt-remote",
-        %{values: %{"doc[rows][0].rt" => %{seq: pushed}}},
-        3_000
-      )
-
+      x = row_push(a)
       store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
 
       a2 = rejoined(c, @surface, join_params(a))
-      a_posts(a2, page, pushed, "<p>one X A</p>", @how)
+      a_posts(a2, inputs, owners, {x.seq, x.digest}, "<p>one X A</p>", @how)
 
       assert eventually(fn -> held?(a2) end)
       assert first_rt(c) == ["one"]
     end
 
     @tag shape: shape
-    test "#{shape}-of #{surface} #{how}: a post with no owner entry, on the old number: held as before",
+    test "#{shape}-of #{surface} #{how}: B's change pushed, waiting undrawn (A typing); A's post: held",
          c do
-      store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
-      a = tab(c, @surface)
-      seq = mount_seq(a)
-      {inputs, _owners} = {drawn(a), owners(a)}
+      {a, inputs, owners, {_seq, drew}} = a_page(c, @surface)
+      b = tab(c, @surface)
+      b_saves(b, "<p>one X</p>")
+      x = row_push(a)
 
       a2 = rejoined(c, @surface, join_params(a))
-      a_posts(a2, {inputs, false}, seq, "<p>one A</p>", @how)
+      a_posts(a2, inputs, owners, {x.seq - 1, drew}, "<p>one A</p>", @how)
 
       assert eventually(fn -> held?(a2) end)
-      assert first_rt(c) == ["one"]
+      assert first_rt(c) == ["one X"]
     end
+
+    @tag shape: shape
+    test "#{shape}-of #{surface} #{how}: a post without the drawn digest, or with a bad one: held, as main",
+         c do
+      {a, inputs, owners, {seq, drew}} = a_page(c, @surface)
+      a2 = rejoined(c, @surface, join_params(a))
+
+      for bad <- [nil, String.upcase(drew), drew <> "0"] do
+        a_posts(a2, inputs, owners, {seq, bad}, "<p>one A</p>", @how)
+        assert eventually(fn -> held?(a2) end), inspect(bad)
+        assert first_rt(c) == ["one"]
+      end
+    end
+  end
+
+  test "the drawn digests are read bounded" do
+    d = "0123456789abcdef"
+    assert RichTextRemote.drew(["doc[rows][0].rt|#{d}"]) == %{"doc[rows][0].rt" => d}
+    assert RichTextRemote.drew(nil) == %{}
+    assert RichTextRemote.drew("doc[rows][0].rt|#{d}") == %{}
+
+    for bad <- ["rows[0].rt|#{d}", "doc[a]|#{d}0", "doc[a]|ABCDEF0123456789", "doc[a|b]|#{d}", 7] do
+      assert RichTextRemote.drew(["doc[x]|#{d}", bad]) == %{}, inspect(bad)
+    end
+
+    entries = for i <- 0..500, do: "doc[rows][#{i}].rt|#{d}"
+    assert RichTextRemote.drew(entries) == %{}
+    assert map_size(RichTextRemote.drew(Enum.take(entries, 500))) == 500
   end
 end
