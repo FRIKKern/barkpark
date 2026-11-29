@@ -240,7 +240,7 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinDrewTest do
       store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
 
       a2 = rejoined(c, @surface, join_params(a))
-      a_posts(a2, inputs, owners, {x.seq, x.digest}, "<p>one X A</p>", @how)
+      a_posts(a2, inputs, owners, {x.seq, TextConfirmed.digest(x.html)}, "<p>one X A</p>", @how)
 
       assert eventually(fn -> held?(a2) end)
       assert first_rt(c) == ["one"]
