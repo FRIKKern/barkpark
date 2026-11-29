@@ -21,109 +21,17 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText
-  alias Barkpark.Content
+  import BarkparkWeb.RowRejoinPage
   alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
-  alias BarkparkWeb.Studio.StudioLive.RejoinForm
 
   @moduletag :studio_live
   @n0 "doc[rows][0].note"
   @n1 "doc[rows][1].note"
 
-  setup %{conn: conn} = ctx do
-    c = setup_doc(conn)
-
-    row = %{
-      "type" => "composite",
-      "name" => "row",
-      "title" => "Row",
-      "fields" => [%{"name" => "note", "title" => "Note", "type" => "string"}]
-    }
-
-    fields = [
-      %{"name" => "title", "title" => "Title", "type" => "string"},
-      %{
-        "name" => "rows",
-        "title" => "Rows",
-        "type" => "arrayOf",
-        "of" => if(ctx[:shape] == :map, do: row, else: [row])
-      }
-    ]
-
-    {:ok, _} =
-      Content.upsert_schema(
-        %{"name" => c.type, "title" => "Rows", "visibility" => "public", "fields" => fields},
-        "production"
-      )
-
-    c
-  end
-
-  defp row(key, note), do: %{"_type" => "row", "_key" => key, "note" => note}
-
-  defp store(c, rows) do
-    {:ok, _} =
-      Content.upsert_document(
-        c.type,
-        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => %{"rows" => rows}},
-        "production"
-      )
-  end
-
-  defp notes(c) do
-    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
-    Enum.map(doc.content["rows"], &{&1["_key"], &1["note"]})
-  end
-
-  defp doc_path(c, :desk), do: "#{c.root}/_desk/#{c.type};#{c.id}"
-  defp doc_path(c, :studio), do: "#{c.root}/#{c.type}/#{c.id}"
-  defp list_path(c, :desk), do: "#{c.root}/_desk/#{c.type}"
-  defp list_path(c, :studio), do: "#{c.root}/#{c.type}"
-
-  defp tab(c, surface) do
-    {:ok, view, _html} = live(c.conn, doc_path(c, surface), on_error: :warn)
-    render_async(view, 5_000)
-    assert eventually(fn -> has_element?(view, "#editor-form") end)
-    view
-  end
+  setup %{conn: conn} = ctx, do: setup_rows(conn, ctx[:shape])
 
   defp form_node(view), do: view |> render() |> LazyHTML.from_fragment()
-
-  # The editor form's inputs as the page draws them, by name.
-  defp drawn(view) do
-    view
-    |> form_node()
-    |> LazyHTML.query(~s(#editor-form input[name^="doc["], #editor-form textarea[name^="doc["]))
-    |> Map.new(fn node ->
-      [name] = LazyHTML.attribute(node, "name")
-      {name, List.first(LazyHTML.attribute(node, "value")) || LazyHTML.text(node)}
-    end)
-  end
-
-  defp join_params(a) do
-    form = a |> form_node() |> LazyHTML.query("#editor-form")
-    [doc] = LazyHTML.attribute(form, "phx-value-_bp_doc")
-    [gen] = LazyHTML.attribute(form, "data-bp-form-gen")
-    %{"_mounts" => 1, "_bp_form" => %{"doc" => doc, "gen" => gen}}
-  end
-
-  # A new socket as a rejoin's first patch reads it (`RejoinFormGenTest`).
-  defp rejoined(c, surface, params) do
-    {:ok, view, _} = live(c.conn, list_path(c, surface), on_error: :warn)
-
-    flags =
-      %{editor_rejoined?: true, editor_rejoin_form: RejoinForm.from_params(params)}
-      |> Map.merge(if surface == :desk, do: %{desk_rejoin?: true}, else: %{})
-
-    :sys.replace_state(view.pid, fn state ->
-      update_in(state.socket.assigns, &Map.merge(&1, flags))
-    end)
-
-    render_patch(view, doc_path(c, surface))
-    render_async(view, 5_000)
-    assert eventually(fn -> has_element?(view, "#editor-form") end)
-    view
-  end
 
   # `_bp_seen` as the form draws it (`RemoteValues.seen_value/1`).
   defp drawn_seen(view) do
@@ -184,9 +92,6 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
 
     EditorPost.hook(view, "autosave", params)
   end
-
-  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
-  defp held?(view), do: assigns(view)[:editor_text_paused] == ["rows"]
 
   # A's live page, born, after A autosaved `words` in the row at `at`.
   defp autosaved(c, surface, rows, at, words) do

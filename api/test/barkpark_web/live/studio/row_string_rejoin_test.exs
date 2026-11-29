@@ -22,59 +22,15 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import BarkparkWeb.ObjectRichText
-  alias Barkpark.Content
+  import BarkparkWeb.RowRejoinPage
   alias BarkparkWeb.EditorPost
-  alias BarkparkWeb.Studio.StudioLive.RejoinForm
 
   @moduletag :studio_live
   @note "doc[rows][0].note"
 
-  setup %{conn: conn} = ctx do
-    c = setup_doc(conn)
+  setup %{conn: conn} = ctx, do: setup_rows(conn, ctx[:shape])
 
-    row = %{
-      "type" => "composite",
-      "name" => "row",
-      "title" => "Row",
-      "fields" => [%{"name" => "note", "title" => "Note", "type" => "string"}]
-    }
-
-    fields = [
-      %{"name" => "title", "title" => "Title", "type" => "string"},
-      # `of` as a list of members, or as the one member (`SchemaDefinition`).
-      %{
-        "name" => "rows",
-        "title" => "Rows",
-        "type" => "arrayOf",
-        "of" => if(ctx[:shape] == :map, do: row, else: [row])
-      }
-    ]
-
-    {:ok, _} =
-      Content.upsert_schema(
-        %{"name" => c.type, "title" => "Rows", "visibility" => "public", "fields" => fields},
-        "production"
-      )
-
-    c
-  end
-
-  defp row(key, note), do: %{"_type" => "row", "_key" => key, "note" => note}
   defp keyless(note), do: %{"_type" => "row", "note" => note}
-
-  defp store(c, rows) do
-    {:ok, _} =
-      Content.upsert_document(
-        c.type,
-        %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => %{"rows" => rows}},
-        "production"
-      )
-  end
-
-  defp notes(c) do
-    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
-    Enum.map(doc.content["rows"], &{&1["_key"], &1["note"]})
-  end
 
   # B's write through the HTTP API: createOrReplace of the draft, with the
   # session's token.
@@ -103,55 +59,6 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
     assert conn.status == 200, conn.resp_body
   end
 
-  defp doc_path(c, :desk), do: "#{c.root}/_desk/#{c.type};#{c.id}"
-  defp doc_path(c, :studio), do: "#{c.root}/#{c.type}/#{c.id}"
-  defp list_path(c, :desk), do: "#{c.root}/_desk/#{c.type}"
-  defp list_path(c, :studio), do: "#{c.root}/#{c.type}"
-
-  defp tab(c, surface) do
-    {:ok, view, _html} = live(c.conn, doc_path(c, surface), on_error: :warn)
-    render_async(view, 5_000)
-    assert eventually(fn -> has_element?(view, "#editor-form") end)
-    view
-  end
-
-  # The editor form's inputs as the page draws them, by name.
-  defp drawn(view) do
-    view
-    |> render()
-    |> LazyHTML.from_fragment()
-    |> LazyHTML.query(~s(#editor-form input[name^="doc["], #editor-form textarea[name^="doc["]))
-    |> Map.new(fn node ->
-      [name] = LazyHTML.attribute(node, "name")
-      {name, List.first(LazyHTML.attribute(node, "value")) || LazyHTML.text(node)}
-    end)
-  end
-
-  defp join_params(a) do
-    form = a |> render() |> LazyHTML.from_fragment() |> LazyHTML.query("#editor-form")
-    [doc] = LazyHTML.attribute(form, "phx-value-_bp_doc")
-    [gen] = LazyHTML.attribute(form, "data-bp-form-gen")
-    %{"_mounts" => 1, "_bp_form" => %{"doc" => doc, "gen" => gen}}
-  end
-
-  # A new socket as a rejoin's first patch reads it (`RejoinFormGenTest`).
-  defp rejoined(c, surface, params) do
-    {:ok, view, _} = live(c.conn, list_path(c, surface), on_error: :warn)
-
-    flags =
-      %{editor_rejoined?: true, editor_rejoin_form: RejoinForm.from_params(params)}
-      |> Map.merge(if surface == :desk, do: %{desk_rejoin?: true}, else: %{})
-
-    :sys.replace_state(view.pid, fn state ->
-      update_in(state.socket.assigns, &Map.merge(&1, flags))
-    end)
-
-    render_patch(view, doc_path(c, surface))
-    render_async(view, 5_000)
-    assert eventually(fn -> has_element?(view, "#editor-form") end)
-    view
-  end
-
   # `_bp_seen` as `onBorn` leaves it: an input showing the pushed value, or
   # none drawn at that name, takes the number; one showing other text 0.
   defp seen(view, inputs) do
@@ -174,9 +81,6 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
 
     EditorPost.hook(view, how, params)
   end
-
-  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
-  defp held?(view), do: assigns(view)[:editor_text_paused] == ["rows"]
 
   # B's write while A is away: through the API, or from a Studio page.
   defp b_writes(c, a, surface, who, rows) do
