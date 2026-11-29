@@ -18,7 +18,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   `opts/3` hands the walk the desk's tree, and asks it not to read that list
   page, only when the tree was built for the same dataset, the same scope
   (workspace, project, caller and grants: `ScopeHelpers.scope_opts/1`), the
-  same locale, and the same workspace and project rows (their `updated_at`).
+  same locale, the same workspace and project rows (their `updated_at`), and
+  the same schema table (`schema_version/1`: a schema saved since moves it).
   Anything else, and every caller that is not the desk, gets `[]`: the full
   walk, as before. Every check the walk makes still runs: the dataset
   redirect, enablement gating and the stale-link reveal on the handed tree,
@@ -30,6 +31,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   with owner scoping; the page drops it when it hears that document changed.
   """
 
+  alias Barkpark.Content.SchemaCatalogCache
+  alias Barkpark.Content.WriteScope
   alias BarkparkWeb.Studio.Desk.HoverRead
 
   @typedoc "The desk's tree and the key it was built for."
@@ -60,7 +63,17 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   def key(dataset, scope, assigns),
     do:
       {dataset, scope, Gettext.get_locale(BarkparkWeb.Gettext),
-       updated_at(assigns[:current_workspace]), updated_at(assigns[:current_project])}
+       updated_at(assigns[:current_workspace]), updated_at(assigns[:current_project]),
+       schema_version(scope)}
+
+  @doc """
+  The schema table's version (`SchemaCatalogCache.version/0`): a schema write
+  anywhere moves it, so a tree built before one is not handed on. It rides the
+  per-callback memo the schema catalog reads it through.
+  """
+  @spec schema_version(keyword()) :: term()
+  def schema_version(scope),
+    do: WriteScope.request_memo(scope, {:schema_catalog_version}, &SchemaCatalogCache.version/0)
 
   defp updated_at(%{id: id, updated_at: at}), do: {id, at}
   defp updated_at(_row), do: nil

@@ -7,11 +7,14 @@ defmodule BarkparkWeb.Studio.DeskEditorBuildTest do
   the editor, both of which the desk already has. On main a click on a
   document row here ran 15 queries, 5 of them on `documents`; now 9, and the
   editor's own two (the document and its draft) are the only `documents`
-  reads. (A `pulse_events` write from the page's heartbeat can land in the
-  window; the bound allows one.)
+  reads. Since task-048d164f3ecb4edd a click also reads the schema table's
+  version, one aggregate in each of its two callbacks (the patch and the
+  editor load): 11. (A `pulse_events` write from the page's heartbeat can
+  land in the window; the bound allows one.)
 
   The desk's tree is handed in only when it was built for the same dataset,
-  scope, locale and workspace and project rows; anything else walks in full.
+  scope, locale, workspace and project rows and schema table; anything else
+  walks in full.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -135,7 +138,7 @@ defmodule BarkparkWeb.Studio.DeskEditorBuildTest do
       assert Enum.count(tables, &(&1 == "documents")) == 2,
              "only the document and its draft: #{inspect(Enum.frequencies(tables))}"
 
-      assert length(tables) <= 10,
+      assert length(tables) <= 12,
              "#{length(tables)} queries per click (15 on main): #{inspect(Enum.frequencies(tables))}"
     end
   end

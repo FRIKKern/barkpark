@@ -119,7 +119,10 @@ defmodule BarkparkWeb.Studio.DeskScopeSwitchTreeTest do
       id,
       [:barkpark, :repo, :query],
       fn _, _, meta, _ ->
-        if meta[:source] == "schema_definitions", do: send(me, :schema_read)
+        # Not the schema table's version check (`EditorBuild.schema_version/1`):
+        # one aggregate per click, that rebuilds nothing.
+        if meta[:source] == "schema_definitions" and not (meta[:query] =~ "xmin"),
+          do: send(me, :schema_read)
       end,
       nil
     )
