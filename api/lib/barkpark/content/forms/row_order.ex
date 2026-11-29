@@ -50,8 +50,11 @@ defmodule Barkpark.Content.Forms.RowOrder do
 
     cond do
       m_moved? and t_moved? -> :posted
-      m_moved? -> {:ok, put_after(m -- (b -- t), t -- b, t)}
-      true -> {:ok, put_after(t -- (b -- m), m -- b, m)}
+      # A row both sides hold that the base did not (the post carries the
+      # store's insert: a desk Save posts the form the socket took it in)
+      # is one row, put in once (#29412 regression, retarget INS+EDIT).
+      m_moved? -> {:ok, put_after(m -- (b -- t), (t -- b) -- m, t)}
+      true -> {:ok, put_after(t -- (b -- m), (m -- b) -- t, m)}
     end
   end
 
