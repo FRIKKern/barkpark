@@ -595,6 +595,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # the next render walks a map where it expects a list.
     raw_params = params
     params = Barkpark.Content.Forms.coerce_params(params, schema)
+    # A row subfield an earlier save followed, still shown old (`MergedRows`).
+    {params, followed} = MergedRows.posted(params, socket)
 
     # Denormalised image metadata (Gyldendal parity E1.7): a freshly picked
     # asset arrives as {url, assetId, alt, focal…}; the site needs width /
@@ -671,16 +673,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
           # An untouched row subfield follows what the save kept (`MergedRows`).
-          form =
+          {form, followed} =
             socket
             |> PostedEdits.into_form(params, raw_params)
-            |> MergedRows.follow(doc, saved_doc, schema)
+            |> MergedRows.follow(doc, saved_doc, schema, followed)
 
           assign(socket,
             panes: panes,
             editor_doc: saved_doc,
             editor_is_draft: Content.draft?(saved_doc.doc_id),
             editor_form: form,
+            editor_rows_followed: followed,
             save_status: "Saved",
             # Kept when a hold puts its own status over "Saved" (`DocUndo`).
             editor_write_landed: true,

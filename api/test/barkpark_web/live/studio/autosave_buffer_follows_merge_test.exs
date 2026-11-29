@@ -189,6 +189,31 @@ defmodule BarkparkWeb.Studio.AutosaveBufferFollowsMergeTest do
       assert notes(c) == [{"r1", "A12"}, {"r2", "nr2"}, {"r3", "A3"}]
     end
 
+    # LiveView leaves a focused input alone: with the caret in r3's note,
+    # the page never draws B3 and posts nr3 again.
+    test "#{surface}: the caret sits in r3's note, so the page still posts nr3: B's note kept",
+         c do
+      a = tab(c, @surface)
+      b_saves_unheard(c, [row("r1"), row("r2"), row("r3", "B3")])
+
+      a_posts(a, %{"doc[rows][0].note" => "A1"})
+      a_posts(a, %{"doc[rows][0].note" => "A12", "doc[rows][2].note" => "nr3"})
+      a_posts(a, %{"doc[rows][0].note" => "A123", "doc[rows][2].note" => "nr3"})
+      settle(a)
+      assert notes(c) == [{"r1", "A123"}, {"r2", "nr2"}, {"r3", "B3"}]
+    end
+
+    test "#{surface}: once the page posts B3, A's later nr3 there is A's edit", c do
+      a = tab(c, @surface)
+      b_saves_unheard(c, [row("r1"), row("r2"), row("r3", "B3")])
+
+      a_posts(a, %{"doc[rows][0].note" => "A1"})
+      a_posts(a, %{"doc[rows][0].note" => "A12"})
+      a_posts(a, %{"doc[rows][2].note" => "nr3"})
+      settle(a)
+      assert notes(c) == [{"r1", "A12"}, {"r2", "nr2"}, {"r3", "nr3"}]
+    end
+
     test "#{surface}: with no write from B, autosaves leave the other rows as drawn", c do
       a = tab(c, @surface)
 
