@@ -276,17 +276,20 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .dk-bone { display: block; height: 10px; width: 60%; border-radius: 5px; background: var(--border); }
       .dk .dk-skeleton .pane-item { cursor: default; }
       .dk .dk-skeleton .pane-item:nth-child(even) .dk-bone { width: 42%; }
-      /* A document's loading form (`Desk.DocFrame`): its labels over a bone per input kind. */
-      .dk .dk-docframe { padding: 16px 20px; }
-      .dk .dk-docframe-tabs { pointer-events: none; }
-      .dk .dk-docframe .dk-bone { width: 100%; height: 32px; border-radius: 4px; }
-      .dk .dk-docframe .dk-docframe-text { height: 80px; }
-      .dk .dk-docframe .dk-docframe-rich { height: 120px; }
-      .dk .dk-docframe .dk-docframe-box { width: 160px; height: 120px; }
-      .dk .dk-docframe .dk-docframe-rows { height: 64px; }
+      /* A document's loading form (`Desk.DocFrame`): the editor's markup and rules (`Desk.DocStyle`), with a bone where each input will be, as tall as that input when empty. */
+      .dk .dk-docframe { container: panel / inline-size; }
+      .dk .dk-docframe .dk-bone { width: 100%; height: 35px; border-radius: 3px; }
+      .dk .dk-docframe .doc-title-bar .title .dk-bone { width: 160px; height: 19px; }
+      .dk .dk-docframe .dk-big-title .dk-bone { width: 60%; height: 1lh; }
+      .dk .dk-docframe .dk-docframe-date { height: 37px; }
+      .dk .dk-docframe .dk-docframe-text { height: 87px; }
+      .dk .dk-docframe .dk-docframe-rich { height: 95px; }
+      .dk .dk-docframe .dk-docframe-box { height: 45px; }
+      .dk .dk-docframe :is(.dk-docframe-rows, .dk-docframe-object) { height: 59px; }
       .dk .dk-docframe .dk-docframe-chip { width: 40%; }
-      .dk .dk-docframe .dk-docframe-switch { width: 32px; height: 18px; border-radius: 9px; }
-      .dk .dk-docframe-in { padding-left: 16px; }
+      .dk .dk-docframe .dk-docframe-switch { width: 60px; height: 20px; border-radius: 10px; }
+      /* The switch's line box is 6px taller than the switch: the field's padding, as the bone's margin would fold into the field's. */
+      .dk .dk-docframe .editor-field:has(> .dk-docframe-switch) { padding-bottom: 6px; }
       /* A pane a click closes, before the server answers (`bp-desk.js`). The id outranks every pane's own display, as `.dk .dk-edit`'s flex: the closing editor stayed drawn beside the new pane's frame. */
       .dk [data-desk-leaving], #desk-panes > [data-desk-leaving] { display: none; }
       .dk .dk-pane:not(.dk-doc) > .pane-header { box-sizing: border-box; height: 49px; min-height: 49px; padding: 0 12px 0 20px; gap: 4px; border-bottom: 0; }

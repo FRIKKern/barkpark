@@ -140,7 +140,22 @@ defmodule BarkparkWeb.Studio.DeskDocFrameTest do
              0,
            "not the list's generic bones"
 
-    assert LazyHTML.to_html(frame) == template |> LazyHTML.from_fragment() |> LazyHTML.to_html(),
+    assert frame |> LazyHTML.query("[data-frame-title]") |> Enum.map(&LazyHTML.text/1) ==
+             ["Beta post", "Beta post"],
+           "the document's title in the title bar and the big title"
+
+    # What `bp-desk.js` makes of the template: the row's title written into
+    # each title bone, the bone's class gone.
+    clicked =
+      Regex.replace(
+        ~r{<span class="dk-bone" data-frame-title(="")?>\s*</span>},
+        template,
+        ~s(<span class="" data-frame-title="">Beta post</span>)
+      )
+
+    assert clicked != template, "the template has title bones"
+
+    assert LazyHTML.to_html(frame) == clicked |> LazyHTML.from_fragment() |> LazyHTML.to_html(),
            "the held pane and the click frame are the same markup"
 
     assert view
