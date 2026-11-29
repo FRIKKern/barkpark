@@ -83,6 +83,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
 
   def count(_counts, _path), do: 0
 
+  @doc """
+  The counts as the fields draw them. A socket that rejoined a page drawn
+  before row rich text ids took the row's key (`RejoinForm.loaded/1`) also
+  carries `index_ids: true`, and `CompositeField` draws those ids by index.
+  """
+  def drawn(assigns) do
+    counts = assigns[:editor_row_mounts] || %{}
+    if assigns[:editor_rt_index_ids] == true, do: Map.put(counts, :index_ids, true), else: counts
+  end
+
+  @doc "`data-bp-rt-ids` on the editor form: \"key\" when row rich text ids name the row's key."
+  def ids_attr(assigns), do: if(assigns[:editor_rt_index_ids] == true, do: nil, else: "key")
+
   @max_bytes 16_384
   @max_rows 500
   @max_count 100_000
