@@ -274,8 +274,11 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
       seen = seen(a2, Map.put(inputs, @note, "n1 A"))
       a_posts(a2, inputs, seen, "autosave", "n1 A")
 
-      # Held: the page's number at 0 is B's row's, so nothing says A was
-      # shown its row's note. A spare banner, never A's words in r0.
+      # Held: this page holds no digest for the row (`seen/2` models none),
+      # and its number at 0 is B's row's, so nothing says A was shown its
+      # row's note. A spare banner, never A's words in r0. A page with the
+      # row's digest is written (`RowConfirmedDigestTest`,
+      # task-cdaec859d77b6f38).
       assert notes(c) == [{"r0", "n0"}, {"r1", "n1"}]
       assert held?(a2)
       assert Enum.map(assigns(a2).editor_form["rows"], & &1["note"]) == ["n0", "n1 A"]

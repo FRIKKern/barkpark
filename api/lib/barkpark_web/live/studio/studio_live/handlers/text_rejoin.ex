@@ -33,10 +33,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   A string in a keyed row is read so too (task-3c61d26a746ae8ab, `rows/3`).
   Its row is found by its `_key`, and the page's number counts only while
   the store holds that row at the index the page posted it at
-  (`RemoteValues.row_untaken?/4`). So when B only puts a row in front,
-  A's next key in its row is held though B left that row alone: nothing
-  says what the page showed there. A spare banner, never A's words in B's
-  row; a digest of each row string would tell (task-cdaec859d77b6f38).
+  (`RemoteValues.row_untaken?/4`). When the store holds the row elsewhere
+  (B put a row in front, or took one out), the row's `ok` digest, bound to
+  its `_key`, says what the page was shown (`RowConfirmed`,
+  task-cdaec859d77b6f38): A's row as the store holds it is written, B's
+  write there is held. A page with no digest for the row is held, as a
+  spare banner, never A's words in B's row.
 
   The hold stays on autosave while the banner pauses the row's field and
   the hold's path names the row (`HeldFields.hold_paths/2`): after B put a row in front, the page draws
