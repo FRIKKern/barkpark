@@ -204,20 +204,29 @@ defmodule BarkparkWeb.Studio.KeylessRowStalePostTest do
     @surface surface
     @how how
 
-    test "#{surface} #{how}: after A's own move, a stale post of Q is not written over P", c do
-      p = rown(nil, "pee", "p", true)
-      store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
-      a = tab(c, @surface)
-      m = seqs(a)
-      move_up(a, 1)
-      assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
-      m = seqs(a, m)
-      d = draw(a)
-      b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
-      a_posts(a, d, [{"doc[rows][0].note", "q A"}], @how, seenl(m))
+    # The browser's post (#29386 review, T4 rt): A's move remounts the
+    # moved rows' editors, and a remounted wrapper has no `_bp_rt_seen[]`
+    # until a value is pushed to it, so the post names only the keyed row's.
+    for seen <- [:pushed, :browser] do
+      @seen seen
 
-      assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
-      assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {"r2", ["three"], "n3", true}]
+      test "#{surface} #{how}: after A's own move, a stale post of Q is not written over P (seen: #{seen})",
+           c do
+        p = rown(nil, "pee", "p", true)
+        store(c, %{"rows" => [p, rown(nil, "queue", "q", true), rown("r2", "three", "n3", true)]})
+        a = tab(c, @surface)
+        m = seqs(a)
+        move_up(a, 1)
+        assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
+        m = seqs(a, m)
+        m = if @seen == :browser, do: Map.take(m, ["doc[rows][2].rt"]), else: m
+        d = draw(a)
+        b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
+        a_posts(a, d, [{"doc[rows][0].note", "q A"}], @how, seenl(m))
+
+        assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
+        assert rows(stored(c)) == [{nil, ["pee"], "p", true}, {"r2", ["three"], "n3", true}]
+      end
     end
   end
 
