@@ -15,6 +15,27 @@ defmodule Barkpark.PaperSlugFixtures do
   alias Barkpark.Content.Document
   alias Barkpark.Repo
 
+  @doc """
+  `Content.upsert_paper/1` that, when the slug is owned by another project
+  (`{:slug_taken, _}`), births the paper under a slug of its own and moves it
+  onto the shared slug: the legacy pair. Every later write from that project
+  updates its own row through the real door. Note that the birth broadcasts on
+  the other slug's topic, so a test that needs the shared topic to see the
+  birth must not lean on this.
+  """
+  def upsert_paper(attrs) when is_map(attrs) do
+    case Barkpark.Content.upsert_paper(attrs) do
+      {:error, {:slug_taken, %{slug: slug}}} ->
+        {:ok, born} =
+          Barkpark.Content.upsert_paper(Map.put(attrs, "slug", slug <> "-legacy-twin"))
+
+        {:ok, legacy_twin!(born, slug)}
+
+      other ->
+        other
+    end
+  end
+
   @doc "Move the published paper `doc` onto `slug`. Returns the moved row."
   def legacy_twin!(%Document{id: id, type: "paper"}, slug) when is_binary(slug) do
     {1, _} = Repo.update_all(from(d in Document, where: d.id == ^id), set: [doc_id: slug])
