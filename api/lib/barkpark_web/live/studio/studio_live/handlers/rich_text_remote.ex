@@ -206,7 +206,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
            socket.assigns[:editor_rt_folded] || %{}, socket.assigns[:editor_rt_born] || %{}},
         else: {%{}, %{}, %{}, %{}}
 
-    Enum.reduce(seen, {doc, []}, fn entry, {doc, acts} ->
+    seen
+    |> Enum.reduce({doc, []}, fn entry, {doc, acts} ->
       with {name, n} <- parse_seen(entry),
            path when path != [] <- Path.parse_path(name),
            posted when is_binary(posted) <- FormPath.get(doc, path) do
@@ -231,9 +232,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         _ -> {doc, acts}
       end
     end)
+    |> unseen(socket, {seen, owners, holds})
   end
 
   def split(_socket, doc, _seen, _owners), do: {doc, []}
+
+  # A moved list's row rich text the post has no number for (`UnderLock.unseen/4`):
+  # read as a draw not known, against the store's row at its index.
+  defp unseen({doc, acts}, socket, {seen, owners, holds}) do
+    socket
+    |> __MODULE__.UnderLock.unseen(seen, doc, owners)
+    |> Enum.reduce({doc, acts}, fn {name, path, posted}, {doc, acts} ->
+      if Map.has_key?(holds, name),
+        do: {doc, acts},
+        else: unknown(doc, acts, {name, path, posted}, stored_at(socket, path))
+    end)
+  end
 
   defp stored_at(socket, path) do
     case Lifecycle.base_doc(socket) do

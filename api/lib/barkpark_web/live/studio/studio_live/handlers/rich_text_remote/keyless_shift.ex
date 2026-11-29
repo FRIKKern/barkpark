@@ -53,7 +53,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift do
     Enum.uniq(by_index(form, owners) ++ by_history(socket, form, owners, {posted, seen}))
   end
 
-  defp by_index(form, owners) do
+  @doc """
+  The lists whose keyless indexes the post's owner entries name are not the
+  keyless rows `form` holds there.
+  """
+  def by_index(form, owners) do
     drawn =
       for entry <- List.wrap(owners),
           name <- [keyless(entry)],
