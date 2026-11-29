@@ -165,7 +165,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   def read_pane(pane, node, dataset, scope, source \\ :pane) do
     meta = %{kind: pane.kind, key: data_key(pane, dataset, node), source: source}
     :telemetry.execute([:barkpark, :desk, :pane_load], %{count: 1}, meta)
-    reader().(pane, node, dataset, scope, provisional_title(pane, node))
+    data = reader().(pane, node, dataset, scope, provisional_title(pane, node))
+    # The editor's document goes with a hover's read only (`HoverRead`).
+    if source == :warm, do: data, else: Map.delete(data, :editor_doc)
   end
 
   @impl true
@@ -895,7 +897,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     type = (pane[:untyped] && Refs.type_of(id, dataset, scope)) || type
 
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         {%{} = doc, draft?, published?} <-
+         {%{} = doc, draft?, published?} = fetched <-
            Content.fetch_doc_with_draft(type, id, dataset, scope) do
       # The state is the header's pills, as the edit pane's, not a row.
       %{
@@ -907,7 +909,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         published?: published?,
         # What the footer says: "Edited 5m ago" or "Last published 2h ago".
         edited: %{updated_at: doc.updated_at, status: Map.get(doc, :status)},
-        fields: fields(doc, schema, dataset, scope)
+        fields: fields(doc, schema, dataset, scope),
+        # The editor reads the same (`PaneBuilder`): a hover hands it on.
+        editor_doc: {{type, id}, fetched}
       }
     else
       _ ->
