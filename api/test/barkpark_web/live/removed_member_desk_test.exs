@@ -92,7 +92,7 @@ defmodule BarkparkWeb.Live.RemovedMemberDeskTest do
   # B's removal through the product's door.
   defp b_removes(ctx, ref, type) do
     conn =
-      build_conn()
+      scoped_conn()
       |> put_req_header("authorization", "Bearer " <> ctx.b_raw)
       |> delete("/w/#{ctx.ws.slug}/p/default/v1/members/#{ref}?principal_type=#{type}")
 
@@ -100,7 +100,7 @@ defmodule BarkparkWeb.Live.RemovedMemberDeskTest do
   end
 
   defp api_read(ctx, raw) do
-    build_conn()
+    scoped_conn()
     |> put_req_header("authorization", "Bearer " <> raw)
     |> get("/w/#{ctx.ws.slug}/p/default/v1/data/query/production/post?perspective=drafts")
   end
@@ -119,11 +119,11 @@ defmodule BarkparkWeb.Live.RemovedMemberDeskTest do
       assert_redirect(view, "/login", 2_000)
       # The next click: the socket is gone, so nothing is drawn for it.
       refute Process.alive?(view.pid)
-      # The page load after the redirect is refused by the plug, no content.
+      # The page load after the redirect is refused by the plug. The same
+      # conn mounted the desk above, so a 403 here is the removal's doing.
+      # (The document text loads async, so a body refute could not fail.)
       page = get(conn, doc_path(ctx, ctx.two))
-      assert page.status in [302, 403], "#{page.status}: the reload was served"
-      refute page.resp_body =~ @two
-      refute page.resp_body =~ @one
+      assert page.status == 403, "#{page.status}: the reload was served"
     end
 
     test "#{principal}: control: another member's removal leaves the admin's desk reading",
