@@ -53,6 +53,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextUnderLock
 
@@ -139,12 +140,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     k = row_key(doc, key, j)
     same_row? = row_key(text, key, Enum.at(posted, 1)) == k
 
+    known = RowConfirmed.known(seen, posted, k, stored)
+
     held_row?(socket, [key, {:key, k}, sub]) or
       if(same_row?,
-        do:
-          RemoteValues.row_untaken?(socket, posted, seen, true) and
-            not TextConfirmed.known?(seen, posted, stored),
-        else: moved_untaken?(socket, posted, seen, stored)
+        do: RemoteValues.row_untaken?(socket, posted, seen, true) and known != :same,
+        else: moved_untaken?(socket, posted, seen, stored, known)
       )
   end
 
@@ -160,8 +161,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   # page there, under the number it reports, is not what the store holds:
   # B wrote A's row. A number this socket cannot read (a rejoin's, or 0) is
   # held as the page numbers it (`RemoteValues.row_untaken?/4`): nothing says
-  # what the page showed (task-cdaec859d77b6f38).
-  defp moved_untaken?(socket, posted, seen, stored) do
+  # what the page showed. The row's `ok` digest says it, and survives a
+  # rejoin and A's own autosaves (`RowConfirmed`, task-cdaec859d77b6f38,
+  # task-56414a7170c86c14): when the page holds one, it decides.
+  defp moved_untaken?(_socket, _posted, _seen, _stored, :same), do: false
+  defp moved_untaken?(_socket, _posted, _seen, _stored, :other), do: true
+
+  defp moved_untaken?(socket, posted, seen, stored, :none) do
     case RemoteValues.row_drew(socket, posted, seen) do
       {:ok, drew} -> drew != stored
       :error -> RemoteValues.row_untaken?(socket, posted, seen, false)

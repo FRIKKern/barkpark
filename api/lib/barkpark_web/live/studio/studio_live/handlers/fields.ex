@@ -20,6 +20,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
@@ -329,6 +330,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply,
          saved
          |> TextConfirmed.confirm(units, posted)
+         |> RowConfirmed.confirm(rows, doc, params["_bp_seen"])
          |> RichTextRemote.hold(held)
          |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
@@ -756,6 +758,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           |> TextUnderLock.hold(text_held, doc)
           |> TextRejoin.hold(typed)
           |> TextConfirmed.confirm(targets, posted)
+          |> RowConfirmed.confirm(TextRejoin.rows(socket, params, doc), doc, params["_bp_seen"])
 
         {saved, held} = RichTextRemote.UnderLock.acts(saved, held, rich, {doc, posted})
 
