@@ -145,6 +145,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     known = RowConfirmed.known(seen, posted, k, stored)
 
     held_row?(socket, [key, {:key, k}, sub]) or
+      RemoteValues.row_lagging?(socket, posted, seen, stored) or
       if(same_row?,
         do: RemoteValues.row_untaken?(socket, posted, seen, true) and known != :same,
         else: moved_untaken?(socket, posted, seen, stored, known)
