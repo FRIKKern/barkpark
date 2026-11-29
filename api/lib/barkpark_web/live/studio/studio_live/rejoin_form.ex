@@ -33,15 +33,18 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   @doc """
   The page's form from the connect params of a rejoin: `{doc, gen}`, with
   the page's row mounts as a third element when it sent any, or nil (a
-  first join, no form, or a value that is not one).
+  first join, no form, or a value that is not one). A page whose row rich
+  text editors were drawn under their rows' keys (`ids: "key"`,
+  `RowMounts.ids_attr/1`) gives `{doc, gen, rows, :key_ids}`.
   """
   def from_params(%{@key => %{"doc" => doc, "gen" => gen}} = params)
       when is_binary(doc) and byte_size(doc) <= 2048 and (is_binary(gen) or is_integer(gen)) do
     with true <- BarkparkWeb.Studio.DeskLive.rejoin?(params),
          {n, ""} when n >= 0 and n <= @max_gen <- Integer.parse(to_string(gen)) do
       # The row mounts its editors were drawn at (`RowMounts`), when sent.
-      case RowMounts.parse(params[@key]["rows"]) do
-        rows when map_size(rows) > 0 -> {doc, n, rows}
+      case {RowMounts.parse(params[@key]["rows"]), params[@key]["ids"]} do
+        {rows, "key"} -> {doc, n, rows, :key_ids}
+        {rows, _} when map_size(rows) > 0 -> {doc, n, rows}
         _ -> {doc, n}
       end
     else
@@ -54,16 +57,34 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   @doc """
   At the rejoin's load: the page's generation, when the page's form was
   drawn for the document the socket loaded. Taken once.
+
+  A page drawn before its row rich text editors took their rows' keys for
+  ids (task-3b4ece996f6d66fe) sends no `ids`: this socket draws them by
+  index as that page did (`editor_rt_index_ids`), so a deploy keeps the
+  editors and what was typed while the socket was down. A load of the page
+  anew draws them by key.
   """
   def loaded(socket) do
     page = socket.assigns[:editor_rejoin_form]
-    socket = assign(socket, editor_rejoin_form: nil)
+    socket = assign(socket, editor_rejoin_form: nil, editor_rt_index_ids: false)
 
     case page do
       {doc, gen} when is_binary(doc) ->
-        if doc == PostIdentity.of(socket), do: assign(socket, editor_form_gen: gen), else: socket
+        if doc == PostIdentity.of(socket),
+          do: assign(socket, editor_form_gen: gen, editor_rt_index_ids: true),
+          else: socket
 
       {doc, gen, rows} when is_binary(doc) ->
+        if doc == PostIdentity.of(socket),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_row_mounts: rows,
+              editor_rt_index_ids: true
+            ),
+          else: socket
+
+      {doc, gen, rows, :key_ids} when is_binary(doc) ->
         if doc == PostIdentity.of(socket),
           do: assign(socket, editor_form_gen: gen, editor_row_mounts: rows),
           else: socket
@@ -74,5 +95,5 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   end
 
   @doc "Dropped without being taken (a load that is not the rejoin's)."
-  def forget(socket), do: assign(socket, editor_rejoin_form: nil)
+  def forget(socket), do: assign(socket, editor_rejoin_form: nil, editor_rt_index_ids: false)
 end

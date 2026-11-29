@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Content.Forms.HtmlBody
+  alias Barkpark.Content.Forms.RowOrder
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Components.Fields.CompositeField
@@ -501,8 +502,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   # erased the save that landed.
   def acts(saved, acts, values, {doc, posted_doc}) when map_size(values) > 0 do
     written = saved.assigns[:editor_doc]
-    over = (is_map(written) && Map.get(written, :saved_over)) || %{}
-    now = (is_map(written) && Map.get(written, :content)) || %{}
+    # Read in the post's row order: the save keeps the store's order over a
+    # post that moved no rows (`ObjectRebase`, task-e60262c0548ddcce), and a
+    # row's text is the post's row's, by its `_key`, not the row now at its
+    # index.
+    over = RowOrder.as_posted((is_map(written) && Map.get(written, :saved_over)) || %{}, doc)
+    now = RowOrder.as_posted((is_map(written) && Map.get(written, :content)) || %{}, doc)
 
     Enum.reduce(values, {saved, acts}, fn {name, {path, was, page}}, {s, acts} ->
       act =
