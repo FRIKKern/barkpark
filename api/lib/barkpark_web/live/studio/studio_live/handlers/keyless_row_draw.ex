@@ -39,7 +39,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   the row of its rich text (`[["rt"]]`).
   """
   def over_other(socket, owners) do
-    form = socket.assigns[:editor_form] || %{}
+    form = unheld(socket)
     moved = MapSet.new(KeylessShift.by_index(form, owners))
 
     if MapSet.size(moved) == 0 do
@@ -67,6 +67,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw do
   end
 
   defp drawn(form, path), do: CompositeField.drawn_digest(FormPath.get(form, path))
+
+  # The form with each held rich text as the store holds it, not A's view.
+  # A stale post's rich text is held, and the hold puts A's words in the
+  # form; the next post of the same stale draw then matched the form there
+  # and wrote its note by index over the row now at that index. In a
+  # browser a Save always follows the flushed autosave, so the Save wrote
+  # what the autosave had dropped (#29386 r2 review, T4as;
+  # task-ae0d404a69599b8f).
+  defp unheld(socket) do
+    form = socket.assigns[:editor_form] || %{}
+
+    for {name, %{theirs: theirs}} <- socket.assigns[:editor_rt_held] || %{},
+        is_binary(name),
+        [_ | _] = path <- [Path.parse_path(name)],
+        reduce: form,
+        do: (acc -> FormPath.put(acc, path, theirs))
+  end
 
   # The form's rich text at `path` is not the page's draw there, and a row
   # moved: the page drew the form's one at another index, or the form holds
