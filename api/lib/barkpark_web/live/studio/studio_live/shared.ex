@@ -1778,7 +1778,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
     {panes, editor} =
       BarkparkWeb.Studio.ConnectHandoff.build(socket, scope_opts, handoff_args, fn ->
-        PaneBuilder.build(socket.assigns.dataset, socket.assigns.nav_path, build_opts)
+        # The desk hands in its own tree and skips the list page it draws itself.
+        desk =
+          BarkparkWeb.Studio.Desk.EditorBuild.opts(socket, socket.assigns.dataset, build_opts)
+
+        PaneBuilder.build(socket.assigns.dataset, socket.assigns.nav_path, build_opts ++ desk)
       end)
 
     editor = editor |> NewDoc.editor(socket) |> redact_editor_for_viewer(socket)
