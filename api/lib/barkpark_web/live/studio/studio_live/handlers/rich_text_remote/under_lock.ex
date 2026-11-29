@@ -761,7 +761,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       # The view A types on is the two merged (drawn as HTML,
       # `RichTextRemote.keep_held`): a Save or the next key keeps B's
       # change (task-077fbe951d7c338e). A draw not known is marked for
-      # the banner (`RichTextRemote.unknown_hold/1`).
+      # the banner (`RichTextRemote.unknown_hold/2`).
       {:ok, merged} -> {base, theirs, merged, if(was == :unknown, do: :unknown)}
     end
   end
