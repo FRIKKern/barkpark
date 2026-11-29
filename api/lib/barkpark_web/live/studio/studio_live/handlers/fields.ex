@@ -952,7 +952,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         at = Enum.reverse([i | now])
 
         if rest != [] and
-             (KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
+             (past_end?(form_at(form, Enum.reverse(now)), i) or
+                KeylessRowPost.over_keyed?(schema, form, at, form_at(form, at)) or
                 KeylessRowDraw.dropped?(over, Enum.reverse(posted), rest)),
            do: :drop,
            else: row_walk(rest, posted, [i | now], ctx)
@@ -961,6 +962,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
   defp row_walk([seg | rest], posted, now, ctx),
     do: row_walk(rest, [seg | posted], [seg | now], ctx)
+
+  # A row leaf at an index the form's list has no row at: the write would
+  # leave the list as it is (`put_value_at/3`), and A's words went nowhere,
+  # with no word. Another editor's change took the row away from that
+  # index: B added two empty sections in front, and A's post of its
+  # section's item names `sections[0].items[0]`, now an empty section
+  # (task-8a1ee1309fe11ad0). Dropped, so `DroppedRows` shows what A typed.
+  # No list there at all (a row the Studio's Add stored bare, with no
+  # `items` key): no row at any index (#29429 review, r1).
+  defp past_end?(nil, _i), do: true
+  defp past_end?(rows, i) when is_list(rows), do: i >= length(rows)
+  defp past_end?(_rows, _i), do: false
 
   # The one row that has the key now; none: dropped. A key two rows share,
   # in the form or in the post (written past the API's own checks), names
@@ -1280,9 +1293,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     if is_nil(field) or key_path == [] do
       {:noreply, socket}
     else
-      idx = Shared.parse_idx(params["index"])
       form = socket.assigns[:editor_form] || %{}
       current = StudioLive.list_value_at(form, key_path)
+      idx = press_idx(action, current, Shared.parse_idx(params["index"]), params["key"])
 
       new_list =
         case action do
@@ -1323,6 +1336,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
        |> RichTextRemote.DroppedRows.settled()}
     end
   end
+
+  # A Remove or a move names its row by `_key` too (task-76af545f9570d19e,
+  # task-d6daa074e9d0c257): a press
+  # sent before the page drew another editor's insert carried the old index,
+  # and the row now there was removed in its place; after another editor's
+  # removal, nothing was. The row with that key now; none (another editor
+  # removed it): nothing. A key two rows share, or none (a keyless row, a
+  # page drawn before), goes by the index.
+  defp press_idx(action, rows, idx, key)
+       when action in ~w(remove_row move_up move_down) and is_list(rows) and is_binary(key) and
+              key != "" do
+    case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
+      [j] -> j
+      [] -> nil
+      _ -> idx
+    end
+  end
+
+  defp press_idx(_action, _rows, idx, _key), do: idx
 
   defp row_at(list, idx) when is_list(list) and is_integer(idx), do: Enum.at(list, idx)
   defp row_at(_list, _idx), do: nil

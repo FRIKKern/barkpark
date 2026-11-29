@@ -287,6 +287,8 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
        "ambiguous_dataset", 409, [:details]},
       {"dataset_twin", {:error, {:dataset_twin, %{doc_id: "task-1", datasets: ["production"]}}},
        "dataset_twin", 409, [:details]},
+      {"slug_taken", {:error, {:slug_taken, %{slug: "s", message: "taken"}}}, "slug_taken", 409,
+       [:details]},
       {"duplicate_of", {:error, {:duplicate_of, %{duplicate_of: "doc-1"}}}, "duplicate_of", 409,
        [:details]},
       {"unknown_tag", {:error, {:unknown_tag, %{unknown: ["nope"], suggestions: []}}},

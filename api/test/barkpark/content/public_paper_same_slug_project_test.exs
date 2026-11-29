@@ -37,7 +37,7 @@ defmodule Barkpark.Content.PublicPaperSameSlugProjectTest do
 
   defp paper!(c, p, text, title \\ "T") do
     {:ok, doc} =
-      Content.upsert_paper(
+      Barkpark.PaperSlugFixtures.upsert_paper(
         Barkpark.LabelFixtures.paper_attrs(%{
           "slug" => c.slug,
           "title" => title,

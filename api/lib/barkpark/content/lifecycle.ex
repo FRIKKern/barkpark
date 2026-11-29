@@ -50,7 +50,7 @@ defmodule Barkpark.Content.Lifecycle do
     WriteScope
   }
 
-  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
   alias Barkpark.PortableDoc.Projection
 
   # TIMED: the publish/lifecycle hot path had ZERO telemetry, so "what is p95 of
@@ -481,6 +481,20 @@ defmodule Barkpark.Content.Lifecycle do
                          pid,
                          dataset,
                          opts
+                       ) do
+                    :ok -> :ok
+                    {:error, reason} -> Repo.rollback(reason)
+                  end
+
+                  # One project owns a public /papers/<slug> (task-cac83d1d04df31c4):
+                  # a first publish of a slug another project publishes is refused
+                  # here, under the publish-scope lock, before any row is written.
+                  case SlugOwner.check(
+                         type,
+                         pid,
+                         dataset,
+                         scope_attrs["workspace_id"] || draft.workspace_id,
+                         scope_attrs["project_id"] || draft.project_id
                        ) do
                     :ok -> :ok
                     {:error, reason} -> Repo.rollback(reason)

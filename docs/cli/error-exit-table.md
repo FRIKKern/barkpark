@@ -92,10 +92,11 @@ the API actually returns for that code.
 | `block_not_found` | 422 | `5` | Patch target block id absent (dynamic). | `block not found: <block_id>`. |
 | `type_mismatch` | 422 | `5` | Patch op type mismatch (dynamic). | `type mismatch in op`. |
 | `duplicate_id` | 422 | `5` | Patch would create a duplicate block id (dynamic). | `duplicate id: <id>`. |
-| `invalid_path` | 422 | `5` | Blob push rejected: the relative path failed the server-blob allowlist (traversal / absolute / malformed segment), before any disk write. | `invalid blob path: <path>` — the sidecar path must be the server-generated `YYYY/MM/<slug>-<hex8>.<ext>` shape. |
+| `invalid_path` | 422 | `5` | Blob push rejected: the path failed the server-blob allowlist (traversal, absolute, malformed segment) before any disk write. | `invalid blob path: <path>` — use the server-generated `YYYY/MM/<slug>-<hex8>.<ext>` sidecar path. |
 | `empty_body` | 422 | `5` | Blob push rejected: zero-byte body (usually a mislabeled content-type `Plug.Parsers` consumed). | `empty blob body` — send raw bytes as `application/octet-stream`. |
 | `rev_mismatch` | 409 | `6` | Optimistic-concurrency revision mismatch. | `conflict: document changed; re-fetch and retry`. |
 | `paper_exists` | 409 | `6` | Create-only slug is occupied. | Choose a new slug; existing content is preserved. |
+| `slug_taken` | 409 | `6` | Another project owns this `/papers/<slug>`; nothing published. | Use another slug. |
 | `paper_not_in_scope` | 409 | `6` | Anchored push for a Paper this token may not write; nothing written. | Pull with a token seated in its workspace, or push from rev 0. |
 | `precondition_failed` | 412 | `6` | `ifRev` precondition failed (carries `expected`/`actual`). | `precondition failed: expected rev <e>, got <a>`. |
 | `conflict` | 409 | `6` | Generic write conflict. | `conflict: <message>` — retry or re-fetch. |
@@ -116,7 +117,7 @@ the API actually returns for that code.
 | `label_spine` | 422 | `5` | Publish wall: description/weighted tags break the spine; `details` is `{field, rule, fix, index}`. `bp task create --publish` pre-empts it client-side, same code and shape. | Fix the named field. NOT retryable. |
 | `unknown_tag` | 422 | `5` | Publish wall: a weighted tag is not a published `type:tag` doc; `details` is `{unknown, suggestions}` (+`registry_size` on the client pre-empt). | `bp doc ls tag --all`, use a registered name. NOT retryable. |
 | `duplicate_of` · `duplicate_task` | 409 | `6` | Publish wall: near-duplicates a published doc; `details.duplicate_of` names the incumbent. | Extend it, or declare `content.supersedes`/`distinct_from` with that id. |
-| `tag_registry_unreadable` | *(client-only)* | `2` | CLIENT-ONLY: `bp task create --publish` could not read the tag registry authoritatively, so tags went unchecked. No server emits it; `details.unchecked_tags` lists them. | Retry when the read works, or file as a draft. Nothing was created. |
+| `tag_registry_unreadable` | *(client-only)* | `2` | `bp task create --publish` could not read the tag registry authoritatively, so tags went unchecked. No server emits it; `details.unchecked_tags` lists them. | Retry when the read works, or file as a draft. Nothing was created. |
 
 ## Which STREAM the refusal goes to
 
@@ -144,11 +145,11 @@ The CLI must still produce a deterministic exit code for them:
 | Real shape | HTTP | Where | Proposed exit | Rationale |
 |---|---|---|---|---|
 | `{"error":"halted","reason":…}` | 409 | mutate / legacy / history lifecycle-veto | `6` (conflict) | `error` is a bare string, so there is no `error.code`; the CLI special-cases the literal `"halted"`. A veto is a refused write, i.e. a conflict → **6**. |
-| `{"ok":false,"reason":"invalid_edge",…}` | (tasks) | `tasks_controller` add-edge | `2` (usage) | A different schema (`ok`/`reason`), and `invalid_edge` is absent from `codeExit`, so the table MISS falls to `exitUsage` — **2** (usage), NOT validation (`5`). A reason the table DOES know keys normally (`not_found` → `4`). |
+| `{"ok":false,"reason":"invalid_edge",…}` | (tasks) | `tasks_controller` add-edge | `2` (usage) | A different schema (`ok`/`reason`); `invalid_edge` is not in `codeExit`, so the miss falls to `exitUsage` (**2**), not `5`. A known reason keys normally (`not_found` → `4`). |
 | `{"ok":false,"error":"not_found","id":…}` | (intents) | `bulldocs_intents_controller` | `4` (not-found) | `error` is a string `"not_found"`, not `error.code`. Map the string value to the same bucket as the canonical `not_found` → **4**. |
 | plugin-settings bare strings: `"not_found"` | — | `plugin_settings_controller` | `4` | String-valued `error`; map `"not_found"` → **4**. |
 | plugin-settings bare strings: `"invalid"`, `"settings_object_required"` | — | `plugin_settings_controller` | `2` | String-valued `error`; both are client-side validation → **2**. |
-| `{"error":{"message":…}}` with **no `code`** | — | `search_controller`, `v1/media_controller` ("from and to are required", "synonym not found", "validation failed") | `2` (or `4` if the message is a not-found) | Nothing to key on: default **2**, and the CLI MAY downgrade to **4** on a recognizable not-found message. A server inconsistency to normalize into the coded envelope later. |
+| `{"error":{"message":…}}` with **no `code`** | — | `search_controller`, `v1/media_controller` ("from and to are required", "synonym not found", "validation failed") | `2` (or `4` if the message is a not-found) | Nothing to key on: default **2**; the CLI MAY downgrade to **4** on a recognizable not-found message. The server should move it to the coded envelope. |
 
 > **Internal-only codes — NOT exit-mapped.** `"legacy"` and `"unknown"` appear as
 > the `code` *inside* a v2 validation violation object (the

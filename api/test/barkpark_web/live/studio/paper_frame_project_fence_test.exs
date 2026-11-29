@@ -50,7 +50,7 @@ defmodule BarkparkWeb.Studio.PaperFrameProjectFenceTest do
 
   defp html_paper!(c, p, body) do
     {:ok, doc} =
-      Content.upsert_paper(
+      Barkpark.PaperSlugFixtures.upsert_paper(
         Barkpark.LabelFixtures.paper_attrs(%{
           "slug" => c.slug,
           "title" => "T",
@@ -67,7 +67,7 @@ defmodule BarkparkWeb.Studio.PaperFrameProjectFenceTest do
 
   defp blocks_paper!(c, p, text) do
     {:ok, doc} =
-      Content.upsert_paper(
+      Barkpark.PaperSlugFixtures.upsert_paper(
         Barkpark.LabelFixtures.paper_attrs(%{
           "slug" => c.slug,
           "title" => "T",
@@ -176,7 +176,7 @@ defmodule BarkparkWeb.Studio.PaperFrameProjectFenceTest do
 
     defp reader_paper!(c, p, text) do
       {:ok, doc} =
-        Content.upsert_paper(
+        Barkpark.PaperSlugFixtures.upsert_paper(
           Barkpark.LabelFixtures.paper_attrs(%{
             "slug" => c.slug,
             "title" => "T",
