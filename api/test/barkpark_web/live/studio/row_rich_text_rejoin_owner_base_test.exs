@@ -23,7 +23,7 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
 
   @moduletag :studio_live
 
-  setup %{conn: conn} do
+  setup %{conn: conn} = ctx do
     c = setup_doc(conn)
 
     row = %{
@@ -38,7 +38,13 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
 
     fields = [
       %{"name" => "title", "title" => "Title", "type" => "string"},
-      %{"name" => "rows", "title" => "Rows", "type" => "arrayOf", "of" => [row]}
+      # `of` as a list of members, or as the one member (`SchemaDefinition`).
+      %{
+        "name" => "rows",
+        "title" => "Rows",
+        "type" => "arrayOf",
+        "of" => if(ctx[:shape] == :map, do: row, else: [row])
+      }
     ]
 
     {:ok, _} =
@@ -166,11 +172,12 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
     Map.has_key?(assigns[:editor_rt_held] || %{}, "doc[rows][0].rt") or assigns[:doc_conflict]
   end
 
-  for surface <- [:desk, :studio], how <- ["autosave", "save"] do
+  for shape <- [:list, :map], surface <- [:desk, :studio], how <- ["autosave", "save"] do
     @surface surface
     @how how
 
-    test "#{surface} #{how}: typed while the socket was down on the value the store holds: saved, no banner",
+    @tag shape: shape
+    test "#{shape}-of #{surface} #{how}: typed while the socket was down on the value the store holds: saved, no banner",
          c do
       store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
       a = tab(c, @surface)
@@ -184,7 +191,8 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
       refute held?(a2)
     end
 
-    test "#{surface} #{how}: B saved while A's socket was down; A's post drawn on the old value: held",
+    @tag shape: shape
+    test "#{shape}-of #{surface} #{how}: B saved while A's socket was down; A's post drawn on the old value: held",
          c do
       store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
       a = tab(c, @surface)
@@ -199,7 +207,8 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
       assert first_rt(c) == ["one B"]
     end
 
-    test "#{surface} #{how}: A typed on B's change pushed before the drop; B put the drawn value back: held",
+    @tag shape: shape
+    test "#{shape}-of #{surface} #{how}: A typed on B's change pushed before the drop; B put the drawn value back: held",
          c do
       store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
       a = tab(c, @surface)
@@ -224,7 +233,9 @@ defmodule BarkparkWeb.Studio.RowRichTextRejoinOwnerBaseTest do
       assert first_rt(c) == ["one"]
     end
 
-    test "#{surface} #{how}: a post with no owner entry, on the old number: held as before", c do
+    @tag shape: shape
+    test "#{shape}-of #{surface} #{how}: a post with no owner entry, on the old number: held as before",
+         c do
       store(c, [row("r1", "one", "n1"), row("r2", "two", "n2")])
       a = tab(c, @surface)
       seq = mount_seq(a)
