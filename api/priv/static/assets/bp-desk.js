@@ -440,8 +440,9 @@
     else row.removeAttribute("aria-current");
   }
 
-  // An empty pane, shaped like the one the server draws while its read runs.
-  function skeleton(doc, index, kind, title) {
+  // An empty pane, shaped like the one the server draws while its read runs:
+  // a document in its type's form (`form`, the list's `Desk.DocFrame`).
+  function skeleton(doc, index, kind, title, form) {
     var pane = doc.createElement("section");
     pane.className = "pane-column dk-pane pane " + (kind || "list") + (kind === "doc" ? " dk-doc" : "");
     pane.setAttribute("data-desk-skeleton", "");
@@ -480,18 +481,21 @@
 
     var body = doc.createElement("div");
     body.className = "pane-body";
-    var bones = doc.createElement("div");
-    bones.className = "dk-skeleton";
-    bones.setAttribute("aria-hidden", "true");
-    for (var i = 0; i < 6; i++) {
-      var item = doc.createElement("div");
-      item.className = "pane-item";
-      var bone = doc.createElement("span");
-      bone.className = "dk-bone";
-      item.appendChild(bone);
-      bones.appendChild(item);
+    if (form) body.appendChild(form.content.cloneNode(true));
+    else {
+      var bones = doc.createElement("div");
+      bones.className = "dk-skeleton";
+      bones.setAttribute("aria-hidden", "true");
+      for (var i = 0; i < 6; i++) {
+        var item = doc.createElement("div");
+        item.className = "pane-item";
+        var bone = doc.createElement("span");
+        bone.className = "dk-bone";
+        item.appendChild(bone);
+        bones.appendChild(item);
+      }
+      body.appendChild(bones);
     }
-    body.appendChild(bones);
 
     pane.appendChild(header);
     pane.appendChild(body);
@@ -527,7 +531,11 @@
       var kind = row.getAttribute("data-desk-opens") || "doc";
       // Titled as the pane's header will be (`data-desk-title`, the editor's
       // name for the document), else as the row reads.
-      frames.push(skeleton(root.ownerDocument, index + 1, kind, row.getAttribute("data-desk-title") || label(row)));
+      var type = row.getAttribute("data-desk-type");
+      var form = Array.prototype.find.call(pane.querySelectorAll("template[data-desk-doc-frame]"), function (t) {
+        return type && t.getAttribute("data-desk-doc-frame") === type;
+      });
+      frames.push(skeleton(root.ownerDocument, index + 1, kind, row.getAttribute("data-desk-title") || label(row), form));
       root.insertBefore(frames[0], pane.nextSibling);
     }
 

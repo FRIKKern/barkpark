@@ -24,6 +24,10 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   this shape shows, as `Desk.FieldGroups.shown/2` draws them.
   """
 
+  use Phoenix.Component
+  use Gettext, backend: BarkparkWeb.Gettext
+
+  alias Barkpark.Content
   alias Barkpark.Content.FieldVisibility
   alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.Fieldsets
@@ -62,6 +66,57 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
       tabs: tabs(schema, fields),
       rows: Enum.take(title ++ rows, @max_rows)
     }
+  end
+
+  @doc """
+  Every type's shape, by type name, from the dataset's schemas in `scope`:
+  the read `ListMenu.menus/2` makes when the desk is built.
+  """
+  @spec shapes(String.t(), keyword()) :: %{String.t() => t()}
+  def shapes(dataset, scope) do
+    for schema <- Content.list_schemas(dataset, scope),
+        into: %{},
+        do: {schema.name, shape(schema)}
+  end
+
+  @doc """
+  The frame a document pane loads in: the tab strip and each row's label over
+  its bone, drawn with the editor's own classes (`bp-tab-bar`, `editor-field`)
+  so it sits where the form will. The server's held pane draws it
+  (`PaneComponent`); the list pane keeps it in a `<template>` for the frame
+  `bp-desk.js` draws at the click, so the two are the same markup.
+  """
+  attr :shape, :map, required: true
+
+  def frame(assigns) do
+    ~H"""
+    <div class="dk-skeleton dk-docframe" aria-hidden="true">
+      <div :if={@shape.tabs != []} class="bp-tab-bar dk-docframe-tabs">
+        <span class="bp-tab is-active"><span class="bp-tab-label">{gettext("All fields")}</span></span>
+        <span :for={tab <- @shape.tabs} class="bp-tab"><span class="bp-tab-label">{tab}</span></span>
+      </div>
+      <div
+        :for={row <- @shape.rows}
+        class={["editor-field", "dk-docframe-row", row.depth == 1 && "dk-docframe-in"]}
+        data-kind={row.kind}
+      >
+        <span class="editor-field-label">{row.label}</span>
+        <span :if={row.kind != :group} class={["dk-bone", "dk-docframe-#{row.kind}"]}></span>
+      </div>
+    </div>
+    """
+  end
+
+  @doc "A list pane's copy of a row type's frame, for `bp-desk.js`."
+  attr :type, :string, required: true
+  attr :shape, :map, default: nil
+
+  def template(assigns) do
+    ~H"""
+    <template :if={@shape} data-desk-doc-frame={@type}>
+      <.frame shape={@shape} />
+    </template>
+    """
   end
 
   @doc "The bone a field draws, by its type."
