@@ -39,6 +39,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
+  alias BarkparkWeb.Studio.Desk.EditorBuild
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
   alias BarkparkWeb.Studio.Desk.FocusMode
@@ -203,7 +204,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
     scope = ScopeHelpers.scope_opts(socket)
-    desk = desk(socket.assigns.desk, dataset, scope)
+    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
     panes = Tree.parse(splat, desk.root)
     desk = expand_open(desk, panes, dataset, scope)
 
@@ -869,21 +870,22 @@ defmodule BarkparkWeb.Studio.DeskLive do
   defp active_doc_id(_active, _doc), do: nil
 
   # The tree is the same for every click in a dataset: build it once.
-  defp desk(%{dataset: dataset} = desk, dataset, _scope), do: desk
+  defp desk(%{dataset: dataset} = desk, dataset, _scope, _assigns), do: desk
 
-  defp desk(_stale, dataset, scope) do
-    root =
-      dataset
-      |> Structure.build([defer_group_by: true] ++ scope)
-      |> StructureCopy.localize()
-      |> root_title()
-      |> Tree.normalize()
+  defp desk(_stale, dataset, scope, assigns) do
+    # The Studio's pane walk builds this same tree for the editor; it takes
+    # this one when the key matches (`EditorBuild`).
+    gated =
+      dataset |> Structure.build([defer_group_by: true] ++ scope) |> StructureCopy.localize()
+
+    root = gated |> root_title() |> Tree.normalize()
 
     # The list menus' sorts per type (`ListMenu`) and the types each type's
     # panes show through a reference (`LiveRefresh`), read with the tree: once.
     %{
       dataset: dataset,
       root: root,
+      gated: EditorBuild.keep(gated, dataset, scope, assigns),
       nodes: Tree.index(root),
       menus: ListMenu.menus(dataset, scope),
       new: NewDocMenu.all(dataset, scope),
