@@ -31,7 +31,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
   @doc "The digest of a row's value as the server holds it."
   def digest(%{} = row) when not is_struct(row) do
     row
-    |> Map.delete("_key")
+    |> unkeyed()
     |> :erlang.term_to_binary([:deterministic])
     |> then(&:crypto.hash(:sha256, &1))
     |> binary_part(0, 8)
@@ -39,6 +39,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
   end
 
   def digest(_row), do: nil
+
+  # Every `_key` aside, the row's and its blocks' and spans': a post of a
+  # rich text gives its blocks new keys, and the row's value is the same
+  # (#29425 review, R2, Z1same).
+  defp unkeyed(%{} = map) when not is_struct(map),
+    do: for({k, v} <- map, k != "_key", into: %{}, do: {k, unkeyed(v)})
+
+  defp unkeyed(list) when is_list(list), do: Enum.map(list, &unkeyed/1)
+  defp unkeyed(value), do: value
 
   @doc "The hidden input's value for the keyless row `row` at input path `prefix`."
   def value(prefix, row) do
@@ -97,16 +106,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowDrew do
 
   def over(_form, _draws), do: MapSet.new()
 
+  # A digest proves a move only when it names one row on each side: the
+  # page drew it at one index of the list, and the form holds it at one.
+  # Two rows alike (blank rows nobody wrote in), or A's edit that made row
+  # i equal row j, prove nothing (#29425 review, R1: Z1, Z2).
   defp moved_here?(form, draws, path, {now, d}) do
     {list, i} = {Enum.drop(path, -1), List.last(path)}
+    drew = for {at, other} <- draws, Enum.drop(at, -1) == list, do: {List.last(at), other}
+    holds = for j <- keyless_at(form, list), do: {j, digest(FormPath.get(form, list ++ [j]))}
 
-    Enum.any?(draws, fn {at, other} ->
-      other == now and Enum.drop(at, -1) == list and List.last(at) != i
-    end) or
-      Enum.any?(keyless_at(form, list), fn j ->
-        j != i and digest(FormPath.get(form, list ++ [j])) == d
-      end)
+    (once?(drew, now) and once?(holds, now) and
+       Enum.any?(drew, fn {j, other} -> j != i and other == now end)) or
+      (once?(drew, d) and once?(holds, d) and
+         Enum.any?(holds, fn {j, other} -> j != i and other == d end))
   end
+
+  defp once?(pairs, digest), do: Enum.count(pairs, fn {_j, d} -> d == digest end) == 1
 
   defp keyless?(%{} = row), do: Map.get(row, "_key") in [nil, ""]
   defp keyless?(_row), do: false

@@ -57,4 +57,33 @@ defmodule BarkparkWeb.Studio.RowDrewTest do
     # Row 0 changed, with no sign of another row there (F5): not over.
     assert RowDrew.over(form, %{["rows", 0] => dq}) == MapSet.new()
   end
+
+  test "a post's new block keys do not change a row's digest" do
+    blocks = fn k ->
+      [
+        %{
+          "_key" => k,
+          "_type" => "block",
+          "children" => [%{"_key" => k <> "s", "text" => "same"}]
+        }
+      ]
+    end
+
+    a = Map.put(@p, "rt", blocks.("a1"))
+    assert RowDrew.digest(a) == RowDrew.digest(Map.put(@p, "rt", blocks.("zz")))
+    refute RowDrew.digest(a) == RowDrew.digest(@p)
+  end
+
+  test "a digest drawn or held at two indexes proves no move" do
+    {dp, dq} = {RowDrew.digest(@p), RowDrew.digest(@q)}
+    x = Map.put(@p, "note", "x")
+
+    # The page drew P twice; A typed in row 0: its draw at 0 is the form's row 1.
+    assert RowDrew.over(%{"rows" => [x, @p]}, %{["rows", 0] => dp, ["rows", 1] => dp}) ==
+             MapSet.new()
+
+    # A's edit made row 0 equal row 1 (Q): the form holds Q twice.
+    assert RowDrew.over(%{"rows" => [@q, @q]}, %{["rows", 0] => dp, ["rows", 1] => dq}) ==
+             MapSet.new()
+  end
 end

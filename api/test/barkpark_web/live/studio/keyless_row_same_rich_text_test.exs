@@ -211,6 +211,60 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
     end
 
     # Controls: no false drop.
+    # The real Save: LiveView flushes the autosave, then the Save goes out,
+    # both on the stale draw (#29425 review, R2).
+    test "#{surface} #{how}: rows of #{tx} rich text; after A's own move, the stale note autosaved then Saved is not written over P",
+         c do
+      p = r(@rt, "p")
+      store(c, %{"rows" => [p, r(@rt, "q"), rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      move_up(a, 1)
+      assert eventually(fn -> rows(stored(c)) |> hd() |> elem(2) == "q" end)
+      m = seqs(a, m)
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [p, rown("r2", "three", "n3", true)]})
+      a_posts(a, d, [{"doc[rows][0].note", "q A"}], "autosave", seenl(m))
+      a_posts(a, d, [{"doc[rows][0].note", "q A"}], "save", seenl(m))
+
+      assert eventually(fn -> lost(a) == ["doc[rows][0].note"] end), "lost #{inspect(lost(a))}"
+      assert [{nil, _, "p", true}, {"r2", ["three"], "n3", true}] = rows(stored(c))
+    end
+
+    # Two rows alike; A types twice in row 0, the second post sent before the
+    # first one's patch reached the page: its draw at 0 is row 1's now
+    # (#29425 review, R1, Z1).
+    test "#{surface} #{how}: two rows of #{tx} rich text alike; A's second keystroke post on the first draw is written",
+         c do
+      store(c, %{"rows" => [r(@rt, ""), r(@rt, ""), rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      d = draw(a)
+      a_posts(a, d, [{"doc[rows][0].note", "x"}], "autosave", seenl(m))
+      a_posts(a, d, [{"doc[rows][0].note", "xy"}], @how, seenl(m))
+
+      assert eventually(fn -> match?([{nil, _, "xy", true} | _], rows(stored(c))) end),
+             "stored #{inspect(rows(stored(c)))}"
+
+      assert lost(a) == []
+    end
+
+    # A's edit makes P equal Q; the next post carries the old draw (Z2).
+    test "#{surface} #{how}: rows of #{tx} rich text; A's edit makes P equal Q, its next post on the old draw is written",
+         c do
+      store(c, %{"rows" => [r(@rt, "a"), r(@rt, "ab"), rown("r2", "three", "n3", true)]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      d = draw(a)
+      a_posts(a, d, [{"doc[rows][0].note", "ab"}], "autosave", seenl(m))
+      a_posts(a, d, [{"doc[rows][0].note", "abc"}], @how, seenl(m))
+
+      assert eventually(fn -> match?([{nil, _, "abc", true} | _], rows(stored(c))) end),
+             "stored #{inspect(rows(stored(c)))}"
+
+      assert lost(a) == []
+    end
+
     test "#{surface} #{how}: rows of #{tx} rich text; A's own move, nobody else saves: A's note is written",
          c do
       store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), rown("r2", "three", "n3", true)]})
