@@ -99,13 +99,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowAt do
   @doc """
   The counts a post carries, by row prefix. Bounded: it comes from the
   page. A list over `#{@max_entries}` entries, or any entry that is not
-  `doc[…]|n`, gives none.
+  valid UTF-8 `doc[…]|n`, gives none. A prefix named twice is read at its
+  lowest count, so a post cannot raise a count past A's mark.
   """
   def posted(%{"_bp_row_at" => entries})
       when is_list(entries) and length(entries) <= @max_entries do
     Enum.reduce_while(entries, %{}, fn entry, acc ->
       case entry(entry) do
-        {prefix, n} -> {:cont, Map.put(acc, prefix, n)}
+        {prefix, n} -> {:cont, Map.update(acc, prefix, n, &min(&1, n))}
         nil -> {:halt, %{}}
       end
     end)
@@ -114,7 +115,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowAt do
   def posted(_params), do: %{}
 
   defp entry(entry) when is_binary(entry) and byte_size(entry) <= @max_bytes do
-    with [prefix, digits] <-
+    with true <- String.valid?(entry),
+         [prefix, digits] <-
            Regex.run(~r/\A(doc\[[^|]*)\|(\d{1,6})\z/, entry, capture: :all_but_first),
          n when n <= @max_count <- String.to_integer(digits) do
       {prefix, n}
@@ -168,23 +170,31 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowAt do
     if Enum.all?(new, &block?/1) do
       acc
     else
+      # Walked beside the old list, not `Enum.at/2` per row: one pass on a
+      # long list (#29396 review; 5000 rows took 59 ms for one edit).
       new
       |> Enum.with_index()
-      |> Enum.reduce(acc, fn
-        {%{} = row, i}, acc ->
-          was = Enum.at(old, i)
+      |> Enum.reduce({old, acc}, fn
+        {%{} = row, i}, {old, acc} ->
+          {was, rest} = next(old)
 
           if was == row,
-            do: acc,
-            else: changed(was, row, path ++ [i], [RichTextRemote.input_name(path ++ [i]) | acc])
+            do: {rest, acc},
+            else:
+              {rest,
+               changed(was, row, path ++ [i], [RichTextRemote.input_name(path ++ [i]) | acc])}
 
-        _, acc ->
-          acc
+        _, {old, acc} ->
+          {elem(next(old), 1), acc}
       end)
+      |> elem(1)
     end
   end
 
   defp changed(_old, _new, _path, acc), do: acc
+
+  defp next([was | rest]), do: {was, rest}
+  defp next([]), do: {nil, []}
 
   defp block?(%{"_type" => type}) when type in ["block", "span"], do: true
   defp block?(%{"children" => _}), do: true

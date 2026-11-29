@@ -31,11 +31,24 @@ defmodule BarkparkWeb.Studio.RowAtTest do
           "doc[rows][0]|100001",
           "doc[a|b]|1",
           String.duplicate("doc[", 200) <> "|1",
+          # Not valid UTF-8 (#29396 review): never drawn or logged raw.
+          "doc[rows][" <> <<0xFF, 0xFE>> <> "]|1",
+          "doc[" <> <<0xC3>> <> "]|1",
           7,
           nil
         ] do
       assert RowAt.posted(%{"_bp_row_at" => ["doc[rows][0]|1", bad]}) == %{}, inspect(bad)
     end
+  end
+
+  # A page draws each prefix once; a post that names one twice is read at
+  # its lowest count, so it cannot raise a count past A's mark (#29396 review).
+  test "a prefix named twice is read at its lowest count, in either order" do
+    assert RowAt.posted(%{"_bp_row_at" => ["doc[rows][0]|1", "doc[rows][0]|9"]}) ==
+             %{"doc[rows][0]" => 1}
+
+    assert RowAt.posted(%{"_bp_row_at" => ["doc[rows][0]|9", "doc[rows][0]|1"]}) ==
+             %{"doc[rows][0]" => 1}
   end
 
   test "more than 500 entries give none" do
