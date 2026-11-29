@@ -54,6 +54,13 @@ defmodule BarkparkWeb.Studio.DeskLiveUpdatesWriteStormTest do
     render_async(view, 5_000)
     assert has_element?(view, "a", "Storm note"), "the list pane never showed its row"
 
+    # The receive trace pattern is the node's: one an earlier test left set
+    # hides `:desk_refresh` from this trace, and every count below reads as
+    # "no read" (task-7dc1460c6ba676ff). Say which it is.
+    assert :erlang.trace_info(:receive, :match_spec) == {:match_spec, true},
+           "an earlier test left a receive trace pattern set " <>
+             "(#{inspect(:erlang.trace_info(:receive, :match_spec))}): this trace would see no :desk_refresh"
+
     :erlang.trace(view.pid, true, [:receive])
     on_exit(fn -> Process.alive?(view.pid) && :erlang.trace(view.pid, false, [:receive]) end)
 
