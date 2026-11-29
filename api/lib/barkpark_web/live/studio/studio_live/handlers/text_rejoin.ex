@@ -140,6 +140,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     same_row? = row_key(text, key, Enum.at(posted, 1)) == k
 
     held_row?(socket, [key, {:key, k}, sub]) or
+      RemoteValues.row_lagging?(socket, posted, seen, stored) or
       if(same_row?,
         do:
           RemoteValues.row_untaken?(socket, posted, seen, true) and

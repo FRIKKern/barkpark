@@ -302,6 +302,40 @@ check("IME: a composing input keeps the number of the value it was typed from", 
   title.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true, data: "か" }));
 });
 
+// task-fce4b6031c92c857: an autosave's buffer took another editor's row
+// string (`RemoteValues.push_rows/3`). The row input is named by its index
+// and read as any other: the focused one takes the value only while it
+// shows exactly `was`, and typing in it is never touched.
+function mountRow(note) {
+  document.body.innerHTML =
+    `<form id="editor-form"><input type="hidden" name="_bp_seen" value='{"doc[rows][2].note":1,"v":2}'>` +
+    `<input type="hidden" name="doc[rows][2]._key" value="r3">` +
+    `<input type="text" name="doc[rows][2].note" value="${note}"></form>`;
+  return document.querySelector('#editor-form [name="doc[rows][2].note"]');
+}
+
+check("row string: the focused input still showing was takes the value, the caret kept", () => {
+  const note = mountRow("nr3 tail");
+  note.focus();
+  note.setSelectionRange(3, 3);
+  push({ "doc[rows][2].note": { value: "B3 tail", was: "nr3 tail" } }, { "doc[rows][2].note": [1, 2] });
+  assert.equal(note.value, "B3 tail");
+  assert.equal(document.activeElement, note, "focus stays");
+  assert.equal(note.selectionStart, 2, "the caret stays at the end of the changed word");
+  assert.deepEqual(seen(), { "doc[rows][2].note": 2, v: 2 });
+});
+
+check("row string: a focused input with typing is never touched, and keeps the number it was typed from", () => {
+  const note = mountRow("nr3");
+  note.focus();
+  note.value = "nr3X";
+  note.setSelectionRange(4, 4);
+  push({ "doc[rows][2].note": { value: "B3", was: "nr3" } }, { "doc[rows][2].note": [1, 2] });
+  assert.equal(note.value, "nr3X", "the typing stays");
+  assert.equal(note.selectionStart, 4);
+  assert.deepEqual(seen(), { "doc[rows][2].note": 1, v: 2 });
+});
+
 window.close();
 if (failures) {
   console.log(`\n${failures} check(s) failed`);

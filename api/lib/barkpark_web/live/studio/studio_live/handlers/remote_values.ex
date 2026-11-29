@@ -117,6 +117,57 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   end
 
   @doc """
+  `push/4` for the row strings an autosave's buffer took from the save
+  (`MergedRows.follow/4`, task-fce4b6031c92c857): each one that differs
+  between `old_form` (the buffer as posted) and `new_form`, named by its
+  input and numbered. The page sets a focused input that still shows the
+  old value (bp-array-focus.js `takeFocused`), and reports the new number
+  only from an input that shows it, so a post typed on the old value is
+  told from one typed on the new (`row_lagging?/4`). To this socket only.
+  """
+  def push_rows(socket, old_form, new_form) when is_map(old_form) and is_map(new_form) do
+    changed =
+      for path <- row_units(socket.assigns[:editor_schema], new_form),
+          old = value_at(old_form, path),
+          new = value_at(new_form, path),
+          is_binary(old) and is_binary(new) and old != new,
+          do: {path, old, new}
+
+    if changed == [] do
+      socket
+    else
+      {socket, values, seqs} =
+        Enum.reduce(changed, {socket, %{}, %{}}, fn {path, old, new}, {s, values, seqs} ->
+          {s, pair} = remember(s, path, old, new)
+          name = input_name(path)
+          {s, Map.put(values, name, %{value: new, was: old}), Map.put(seqs, name, pair)}
+        end)
+
+      push_event(socket, @event, %{values: values, seqs: seqs, oks: oks(values, seqs)})
+    end
+  end
+
+  def push_rows(socket, _old_form, _new_form), do: socket
+
+  @doc """
+  Whether the post of a row string (`posted`, its path as the page posted
+  it) was typed on an older value than the one this socket last pushed
+  there (`push_rows/3`), while the store still holds that one (`stored`):
+  the page reports another number for it (`seen`, the raw `_bp_seen`).
+  """
+  def row_lagging?(socket, posted, seen, stored) when is_binary(seen) do
+    seen = decode_seen(seen)
+    n = Map.get(seen, input_name(posted))
+
+    case latest(Map.get(history(socket), posted, [])) do
+      {seq, ^stored, :push} -> Map.get(seen, "v") == @seen_version and is_integer(n) and n != seq
+      _ -> false
+    end
+  end
+
+  def row_lagging?(_socket, _posted, _seen, _stored), do: false
+
+  @doc """
   Stores, for the post about to be saved, the base of each free-text field in
   `keys` that the page reported a number for (`seen`, the raw `_bp_seen`
   value). `Forms.upsert_draft/6` merges the post onto the stored value from
