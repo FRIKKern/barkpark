@@ -69,7 +69,9 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     # The DISPLAYED desk is the default-gated tree (charter Decisions 1/3): a
     # disabled plugin's tree and top-menu Media are absent, so panes[0] tells
     # the enablement truth. `gated` renders the root pane in EVERY case.
-    gated = dataset |> Structure.build(desk_opts(opts)) |> StructureCopy.localize()
+    # `:gated`: the desk's own build of this tree (`Desk.EditorBuild`).
+    gated =
+      opts[:gated] || dataset |> Structure.build(desk_opts(opts)) |> StructureCopy.localize()
 
     # Resolution walks gated-first. A raw nav_path whose head no longer sits at
     # the gated root (a stale pre-tiering deep link — e.g. the router's legacy
@@ -460,7 +462,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         list_opts = [perspective: :drafts, filter_map: plugin_filter] ++ scope(opts)
 
         {docs, has_more, filter_error} =
-          list_page_preflighted(type_name, dataset, list_opts, opts, schema)
+          list_page_for(rest, type_name, dataset, list_opts, opts, schema)
 
         doc_pane = %{
           title: node.title || (schema && schema.title) || type_name,
@@ -554,7 +556,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
           end
 
         {docs, has_more, filter_error} =
-          list_page_preflighted(type_name, dataset, list_opts, opts, schema)
+          list_page_for(rest, type_name, dataset, list_opts, opts, schema)
 
         doc_pane = %{
           title:
@@ -1442,6 +1444,13 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   @desk_page 100
   @doc false
   def desk_page, do: @desk_page
+
+  # `:editor_only` (`Desk.EditorBuild`): the desk draws a list a document follows.
+  defp list_page_for(rest, type_name, dataset, list_opts, opts, schema) do
+    if rest != [] and opts[:editor_only],
+      do: {[], false, nil},
+      else: list_page_preflighted(type_name, dataset, list_opts, opts, schema)
+  end
 
   # A row reads only what `doc_items/4` shows, so the page reads only the
   # content keys the row can name (`row_content_keys/1`), not each document's
