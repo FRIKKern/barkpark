@@ -969,6 +969,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # index: B added two empty sections in front, and A's post of its
   # section's item names `sections[0].items[0]`, now an empty section
   # (task-8a1ee1309fe11ad0). Dropped, so `DroppedRows` shows what A typed.
+  # No list there at all (a row the Studio's Add stored bare, with no
+  # `items` key): no row at any index (#29429 review, r1).
+  defp past_end?(nil, _i), do: true
   defp past_end?(rows, i) when is_list(rows), do: i >= length(rows)
   defp past_end?(_rows, _i), do: false
 

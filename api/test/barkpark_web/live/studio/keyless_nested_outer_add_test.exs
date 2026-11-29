@@ -50,6 +50,10 @@ defmodule BarkparkWeb.Studio.KeylessNestedOuterAddTest do
   defp it(text), do: %{"_type" => "item", "rt" => [block("k" <> text, text)]}
   defp sec(items), do: %{"_type" => "section", "items" => items}
 
+  # A section as the Studio's Add stores it: no `items` key; keyless or keyed.
+  defp bare(nil), do: %{"_type" => "section"}
+  defp bare(key), do: %{"_type" => "section", "_key" => key}
+
   defp put_sections(c, sections) do
     {:ok, _} =
       Content.upsert_document(
@@ -165,6 +169,29 @@ defmodule BarkparkWeb.Studio.KeylessNestedOuterAddTest do
              "lost with no word: stored #{inspect(secs_words(stored(c)))} held #{inspect(held(a))} lost #{inspect(lost(a))}"
 
       assert secs_words(stored(c)) == [[], [], [["alpha"]]]
+    end
+
+    for {shape, keys} <- [{"keyless", [nil, nil]}, {"keyed", ["s1", "s2"]}] do
+      @keys keys
+      test "#{surface} #{how}: B adds two #{shape} sections with no items key in front; A's stale item rich text is shown as lost",
+           c do
+        [k1, k2] = @keys
+        put_sections(c, [sec([it("alpha")])])
+        a = tab(c, @surface)
+        d = draw(a)
+        put_sections(c, [bare(k1), sec([it("alpha")])])
+        assert eventually(fn -> length(form(a)["sections"] || []) == 2 end)
+        put_sections(c, [bare(k2), bare(k1), sec([it("alpha")])])
+        assert eventually(fn -> length(form(a)["sections"] || []) == 3 end)
+
+        a_posts(a, d, @how)
+
+        # Before: stored as B left it, nothing held, nothing shown.
+        assert eventually(fn -> lost(a) == [@item] end),
+               "lost with no word: stored #{inspect(secs_words(stored(c)))} held #{inspect(held(a))} lost #{inspect(lost(a))}"
+
+        assert secs_words(stored(c)) == [[], [], [["alpha"]]]
+      end
     end
 
     test "#{surface} #{how} control: nobody else saves; A's item rich text is written", c do
