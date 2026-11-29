@@ -96,6 +96,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
         field={@field}
         path={@path}
         index={@idx}
+        key={@key}
         readonly={@readonly}
         on_reorder={@on_reorder}
         target={@target}

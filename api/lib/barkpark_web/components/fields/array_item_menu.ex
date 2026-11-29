@@ -37,6 +37,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
   attr :field, :string, required: true, doc: "the array field's name"
   attr :path, :string, required: true, doc: "the array's input path, `doc[links]`"
   attr :index, :integer, required: true
+
+  attr :key, :string,
+    default: nil,
+    doc: "the row's `_key`: Remove names the row by it (task-76af545f9570d19e)"
+
   attr :readonly, :boolean, default: false
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
@@ -92,6 +97,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-value-field={@field}
           phx-value-path={@path}
           phx-value-index={@index}
+          phx-value-key={@key}
           data-desk-item-action="remove"
         >{gettext("Remove")}</Menu.item>
         <Menu.item

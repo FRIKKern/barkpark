@@ -21,6 +21,14 @@ defmodule Barkpark.Content.Forms.RowOrderTest do
     assert theirs(~w(a b x1 x2), ~w(a b), ~w(a y b)) == {:ok, ~w(a y b x1 x2)}
   end
 
+  # A desk Save posts the form the socket took B's insert in: the post
+  # holds B's row too, and it is one row (retarget INS+EDIT, EDIT-INS).
+  test "a row both sides hold that the base did not: put in once" do
+    assert theirs(~w(r0 r1 r2), ~w(r1 r2), ~w(r0 r1 r2)) == {:ok, ~w(r0 r1 r2)}
+    assert theirs(~w(r0 r1 r2 x), ~w(r1 r2), ~w(r0 r1 r2)) == {:ok, ~w(r0 r1 r2 x)}
+    assert theirs(~w(r2 r0 r1), ~w(r1 r2), ~w(r0 r1 r2)) == {:ok, ~w(r2 r0 r1)}
+  end
+
   test "both removed: both stay removed" do
     assert theirs(~w(b c), ~w(a b c), ~w(a b)) == {:ok, ~w(b)}
   end
