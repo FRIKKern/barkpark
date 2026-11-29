@@ -239,6 +239,25 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
 
       assert lost(a) == []
     end
+
+    # B's note edit in P, beside A's note in Q: A's note is written and
+    # nothing is read as lost. P's note is not pinned: A's stale post carries
+    # P's untouched "p" and it is written over B's "p B", on main as well
+    # (task-8b04763e8a5a4696).
+    test "#{surface} #{how}: rows of #{tx} rich text; B edits P's note and removes R; A's note in Q is written",
+         c do
+      store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), r(@rt, "z")]})
+      a = tab(c, @surface)
+      m = seqs(a)
+      d = draw(a)
+      b_saves(c, a, %{"rows" => [r(@rt, "p B"), r(@rt, "q")]})
+      a_posts(a, d, [{"doc[rows][1].note", "q A"}], @how, seenl(m))
+
+      assert eventually(fn -> match?([_, {nil, _, "q A", true}], rows(stored(c))) end),
+             "stored #{inspect(rows(stored(c)))}"
+
+      assert lost(a) == []
+    end
   end
 
   defp r(nil, note), do: Map.put(row(nil, [], note), "done", true)
