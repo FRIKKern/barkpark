@@ -14,6 +14,10 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
   is the desk's `EditorBuild.key/3` at the hover). The click hands it to the
   Studio's walk (`EditorBuild.opts/3` → `PaneBuilder`'s `:kept_docs`) when
   the key still matches, so the editor load runs no document read of its own.
+  Only the one load a click starts takes it (`for_load/2`: `DeskLive` names
+  that load's document in `desk_kept_for` while it runs, and clears it), never
+  a rebuild after a write of the page's own (publish, discard). No document
+  is kept for the document the editor has open (`landed/5`).
   It is dropped the moment the page hears its document changed (`drop_doc/2`,
   a read still out then is dropped when it lands), and once an editor load
   has used it (`used/2`).
@@ -43,14 +47,16 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
   @doc """
   The read for `key` landed, with the desk's key at its hover. Kept only if
   it is still marked out: dropped while out (a save), it may predate the save.
+  The document `editing` (the open editor's `{dataset, type, id}`) keeps no
+  editor read: the editor's own writes are not heard as changes in time.
   """
-  def landed(warm, key, build_key, data) do
+  def landed(warm, key, build_key, data, editing) do
     now = now()
 
     case warm[key] do
       {:reading, hovered} ->
         warm
-        |> Map.put(key, {stamp(data, build_key), hovered})
+        |> Map.put(key, {stamp(data, build_key, editing), hovered})
         |> Enum.filter(fn {_key, entry} -> fresh?(entry, now) end)
         |> Enum.sort_by(
           fn {_key, entry} -> if reading?(entry), do: now, else: elem(entry, 1) end,
@@ -85,7 +91,16 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
 
   def used(warm, _target), do: warm
 
-  @doc "The kept documents read under `build_key`, by `{type, id}`, as `PaneBuilder` takes them."
+  @doc """
+  The kept document for the load a click started (`desk_kept_for`), under
+  `build_key`, as `PaneBuilder` takes it; `%{}` for every other load.
+  """
+  def for_load(%{desk_kept_for: {_dataset, type, id}, warm: warm}, build_key),
+    do: Map.take(docs(warm, build_key), [{type, id}])
+
+  def for_load(_assigns, _build_key), do: %{}
+
+  @doc "The kept documents read under `build_key`, by `{type, id}`."
   def docs(warm, build_key) do
     now = now()
 
@@ -95,10 +110,13 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
         do: {doc_key, fetched}
   end
 
-  defp stamp(%{editor_doc: {doc_key, fetched}} = data, build_key),
+  defp stamp(%{editor_doc: {{type, id}, _fetched}} = data, _build_key, {_dataset, type, id}),
+    do: Map.delete(data, :editor_doc)
+
+  defp stamp(%{editor_doc: {doc_key, fetched}} = data, build_key, _editing),
     do: %{data | editor_doc: {build_key, doc_key, fetched}}
 
-  defp stamp(data, _build_key), do: Map.delete(data, :editor_doc)
+  defp stamp(data, _build_key, _editing), do: Map.delete(data, :editor_doc)
 
   defp now, do: System.monotonic_time(:millisecond)
 end

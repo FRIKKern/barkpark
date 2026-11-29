@@ -7,8 +7,11 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
   and its draft again: two `documents` queries per click. Now none.
 
   The kept read goes the moment the page hears its document changed, so a
-  save between the hover and the click is what the click shows. And one
-  hover's read is out at a time: the latest hover waits for it.
+  save between the hover and the click is what the click shows. Only the
+  load the click starts takes it: a rebuild after the page's own publish or
+  discard reads the store (review round 1 of #29500), and the open document
+  keeps no read. And one hover's read is out at a time: the latest hover
+  waits for it.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -18,6 +21,7 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.Desk.HoverRead
   alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
 
   @dataset "production"
   @type_name "desk_hover_note"
@@ -139,6 +143,9 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
 
       assert Enum.count(tables, &(&1 == "documents")) == 0,
              "the hover read the document and its draft: #{inspect(Enum.frequencies(tables))}"
+
+      # The one load it was for is over: no later rebuild names it.
+      assert assigns(view).desk_kept_for == nil
     end
 
     # A kept read serves one editor load: opened again, the editor reads.
@@ -165,6 +172,52 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
     assert html =~ ~s(data-pane-editing)
     assert html =~ "Saved by B after the hover"
     refute html =~ "About 2"
+  end
+
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+
+  # An editor action, as the editor's button posts it.
+  defp press(view, event) do
+    key = PostIdentity.of(:sys.get_state(view.pid).socket)
+    render_click(view, event, %{PostIdentity.key() => key})
+    render(view)
+  end
+
+  test "a publish of the open document, hovered, shows it published", %{
+    conn: conn,
+    base: base,
+    ids: [a, b, _c]
+  } do
+    view = open_list(conn, base)
+    click(view, base, a)
+    click(view, base, b)
+    hover(view, base, b)
+    render_async(view, 5_000)
+
+    press(view, "publish")
+
+    assert assigns(view).editor_has_published == true, "the editor knows it is published"
+    assert assigns(view).editor_is_draft == false
+  end
+
+  test "a discard of the open document's draft, hovered, shows the published version", %{
+    conn: conn,
+    base: base,
+    ids: [a, b, _c]
+  } do
+    {:ok, _} = Content.publish_document(b, @type_name, @dataset)
+    write(b, 2, "A draft edit to discard")
+
+    view = open_list(conn, base)
+    click(view, base, a)
+    assert click(view, base, b) =~ "A draft edit to discard"
+    hover(view, base, b)
+    render_async(view, 5_000)
+
+    html = press(view, "confirm-discard")
+
+    refute html =~ "A draft edit to discard", "the discarded draft is not shown"
+    assert assigns(view).editor_is_draft == false
   end
 
   test "one hover's read is out at a time; the latest hover is read when it lands", %{
@@ -226,6 +279,34 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
 
       old = %{{"doc:x", "note", "production", nil} => ctx.entry.(:key, ctx.now - 31_000)}
       assert HoverRead.docs(old, :key) == %{}
+    end
+
+    test "only the load a click started takes it; every other load gets none", ctx do
+      warm = %{{"doc:x", "note", "production", nil} => ctx.entry.(:key, ctx.now)}
+
+      assert HoverRead.for_load(%{warm: warm, desk_kept_for: {"production", "note", "x"}}, :key) ==
+               %{{"note", "x"} => ctx.fetched}
+
+      assert HoverRead.for_load(%{warm: warm, desk_kept_for: nil}, :key) == %{}
+
+      assert HoverRead.for_load(%{warm: warm, desk_kept_for: {"production", "note", "y"}}, :key) ==
+               %{}
+
+      assert HoverRead.for_load(%{warm: warm}, :key) == %{}
+    end
+
+    test "the open document keeps no editor read", ctx do
+      key = {"doc:x", "note", "production", nil}
+      warm = %{key => {:reading, ctx.now}}
+      data = %{title: "X", editor_doc: {{"note", "x"}, ctx.fetched}}
+
+      assert %{^key => {kept, _at}} =
+               HoverRead.landed(warm, key, :key, data, {"production", "note", "x"})
+
+      refute Map.has_key?(kept, :editor_doc)
+
+      assert %{^key => {kept, _at}} = HoverRead.landed(warm, key, :key, data, nil)
+      assert kept.editor_doc == {:key, {"note", "x"}, ctx.fetched}
     end
 
     test "its document's change drops it, a read still out too", ctx do

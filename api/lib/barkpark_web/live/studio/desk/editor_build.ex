@@ -24,10 +24,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   redirect, enablement gating and the stale-link reveal on the handed tree,
   owner scoping on the editor's own reads, and the caps.
 
-  It also hands the documents a hover read under the same key (`HoverRead`,
-  S2): the editor of one of them reads no document of its own. The hover's
-  read ran under the same scope, with owner scoping; the page drops it when
-  it hears that document changed.
+  It also hands the document a hover read under the same key (`HoverRead`,
+  S2), to the one load a click on it started and to no other: that editor
+  reads no document of its own. The hover's read ran under the same scope,
+  with owner scoping; the page drops it when it hears that document changed.
   """
 
   alias BarkparkWeb.Studio.Desk.HoverRead
@@ -49,7 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
     with base when is_binary(base) <- assigns[:desk_base],
          %{gated: %{key: key, tree: tree}} <- assigns[:desk],
          ^key <- key(dataset, Keyword.get(build_opts, :scope, []), assigns) do
-      [gated: tree, editor_only: true, kept_docs: HoverRead.docs(assigns[:warm] || %{}, key)]
+      [gated: tree, editor_only: true, kept_docs: HoverRead.for_load(assigns, key)]
     else
       _ -> []
     end

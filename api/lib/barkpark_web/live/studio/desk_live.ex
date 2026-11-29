@@ -106,7 +106,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # The tab reads "X | Barkpark", as the TanStack Studio's (J01 J02, R23).
       |> assign(:title_suffix, " | Barkpark")
       # A hover's reads (`HoverRead`): the one out, and the latest hover behind it.
-      |> assign(warm: %{}, warm_out: nil, warm_next: nil, desk_focus: nil)
+      |> assign(warm: %{}, warm_out: nil, warm_next: nil, desk_kept_for: nil, desk_focus: nil)
       |> assign(:titles, %{})
       # Each document's title as a list or a pane has read it, by id: a pane
       # drawn before its own read (a click, Back) is named by it, not its id.
@@ -588,7 +588,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   @impl true
   # Dropped while it was out (someone saved), it is not kept (`HoverRead.landed/4`).
   def handle_async({:warm, key}, {:ok, {build, data}}, socket),
-    do: socket |> update(:warm, &HoverRead.landed(&1, key, build, data)) |> warm_next()
+    do:
+      socket
+      |> update(:warm, &HoverRead.landed(&1, key, build, data, socket.assigns.editing))
+      |> warm_next()
 
   def handle_async({:warm, key}, {:exit, _reason}, socket),
     do: socket |> assign(:warm, Map.delete(socket.assigns.warm, key)) |> warm_next()
@@ -611,10 +614,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
     if next, do: handle_event("warm", %{"href" => next}, socket), else: {:noreply, socket}
   end
 
-  # A document a hover read is handed to one editor load only (`HoverRead`).
+  # A document a hover read is handed to this one editor load only
+  # (`HoverRead.for_load/2`): named while it runs, cleared after it.
   @impl true
   def handle_info({:desk_edit, target}, socket) do
-    {:noreply, socket} = EditorHost.edit(socket, target)
+    {:noreply, socket} = socket |> assign(:desk_kept_for, target) |> EditorHost.edit(target)
+    socket = assign(socket, :desk_kept_for, nil)
     {:noreply, update(socket, :warm, &HoverRead.used(&1, target))}
   end
 
