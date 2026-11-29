@@ -136,7 +136,8 @@ defmodule Barkpark.Content.Revisions do
   @doc """
   Whether any revision of the document, in the same scope as
   `list_revisions/4`, holds `value` at `key` (a field name, or a path into a
-  `composite`; `"title"` is the title column). One `EXISTS` over the
+  `composite`; `"title"` is the title column; `{:row, field, _key, sub}` a
+  row's subfield by the row's `_key`). One `EXISTS` over the
   document's revisions (index `doc_id, type, dataset`), never capped by a
   count: a rejoin's stale field may be many saves old
   (task-727f65fc259d0c7b, #28850 r1 review).
@@ -188,6 +189,28 @@ defmodule Barkpark.Content.Revisions do
   end
 
   defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)
+
+  # A row's subfield, by the row's `_key` (`{:row, field, key, sub}`): rows
+  # move, so the index a row has now names another row in an older revision.
+  defp holds(query, [{:row, field, k, sub}], value)
+       when is_binary(field) and is_binary(k) and is_binary(sub),
+       do:
+         where(
+           query,
+           [r],
+           fragment(
+             "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(? -> ?) = 'array' THEN ? -> ? ELSE '[]'::jsonb END) AS e WHERE e ->> '_key' = ? AND e ->> ? = ?)",
+             r.content,
+             ^field,
+             r.content,
+             ^field,
+             ^k,
+             ^sub,
+             ^value
+           )
+         )
+
+  defp holds(query, [{:row, _field, _k, _sub}], _value), do: where(query, false)
 
   defp holds(query, path, value),
     do:

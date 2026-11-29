@@ -300,6 +300,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
   def row_untaken?(_socket, _posted, _seen, _same_row?), do: false
 
+  @doc """
+  `{:ok, value}`: what this socket sent the input `posted` (a row string's
+  path, as the page posted it) under the number the page reports for it
+  (`seen`, the raw `_bp_seen`): the value the page took, so showed, there.
+  `:error` when the page reports none, 0, or a number this socket's
+  history no longer holds (another socket's, or one dropped by a reload).
+  """
+  def row_drew(socket, posted, seen) when is_binary(seen) do
+    seen = decode_seen(seen)
+    name = input_name(posted)
+    n = Map.get(seen, name) || Map.get(drawn_numbers(seen), name)
+
+    case Enum.find(Map.get(history(socket), posted, []), &match?({^n, _, _}, &1)) do
+      {_n, value, _kind} when is_integer(n) and n > 0 and is_binary(value) -> {:ok, value}
+      _ -> :error
+    end
+  end
+
+  def row_drew(_socket, _posted, _seen), do: :error
+
   # Each free-text value of the form, by key or path into a `composite`.
   defp born_units(schema, form, at \\ []) do
     Enum.flat_map(form, fn
@@ -329,13 +349,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
   A keyless row is left out, as before: B can swap or replace keyless rows
   and keep their count, so nothing tells A's row from B's, and A's words
-  must never land in B's row to be kept.
+  must never land in B's row to be kept. So is a row whose `_key` another
+  row of the list has too (#29476 review).
   """
   def row_units(%{fields: fields}, form) when is_list(fields) and is_map(form) do
     for %{"name" => key, "type" => "arrayOf", "of" => of} when is_binary(key) <- fields,
         rows when is_list(rows) <- [Map.get(form, key)],
+        keys = Enum.frequencies(for %{"_key" => k} <- rows, do: k),
         {%{"_key" => k} = row, i} <- Enum.with_index(rows),
-        is_binary(k) and k != "",
+        is_binary(k) and k != "" and keys[k] == 1,
         %{"fields" => subs} when is_list(subs) <- [member(of, row)],
         {sub, value} <- row,
         is_binary(value),
@@ -591,6 +613,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   def put_at(map, [key], value), do: Map.put(map, key, value)
 
   # A row of a list, by its index: only a row that is there, as an object.
+  # No index counts from the end (`value_at/2`).
+  def put_at(map, [_key, i | _sub], _value) when is_integer(i) and i < 0, do: map
+
   def put_at(map, [key, i | sub], value) when is_integer(i) and sub != [] do
     with rows when is_list(rows) <- Map.get(map, key),
          %{} = row when not is_struct(row) <- Enum.at(rows, i) do
