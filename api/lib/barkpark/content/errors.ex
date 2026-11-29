@@ -41,6 +41,8 @@ defmodule Barkpark.Content.Errors do
       "The document already exists — use a createOrReplace/patch mutation instead of create.",
     "versions_id_not_supported" =>
       "This server has no release/version-set entity to resolve a versions.<release>.<id> address against — write the document under its plain id instead (drop the versions.<release>. prefix).",
+    "slug_taken" =>
+      "Another project in this workspace owns this public /papers/<slug>. Nothing was published. Use a different slug, or ask that project to unpublish its paper.",
     "duplicate_of" =>
       "This publish near-duplicates an already-published document; the details.duplicate_of id names it. Extend that document — or, if this publish REPLACES it, declare content.supersedes with that id and republish.",
     "validation_failed" => "Fix the listed validation errors to match the schema, then resubmit.",
@@ -1382,6 +1384,10 @@ defmodule Barkpark.Content.Errors do
   # above, this code carries a registered `@hints` entry (so it is a member of
   # `known_codes/0` and truthful in the served OpenAPI enum) — the drift-guard is
   # a tautology, so a DELIBERATE membership test pins it (see errors_test.exs).
+  # One project owns a public /papers/<slug> (`Papers.SlugOwner`): 409, nothing published.
+  defp build({:error, {:slug_taken, %{slug: slug, message: message}}}),
+    do: %{code: "slug_taken", message: message, status: 409, details: %{slug: slug}}
+
   defp build({:error, {:duplicate_of, payload}}) when is_map(payload),
     do: %{
       code: "duplicate_of",

@@ -149,6 +149,7 @@ var codeExit = map[string]int{
 	"invalid_pref":        exitValidation,
 	"rev_mismatch":        exitConflict,
 	"paper_exists":        exitConflict,
+	"slug_taken":          exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
 	"paper_not_in_scope":  exitConflict,
 	"fixed_document":      exitConflict, // 409, content/fixed_documents.ex (task-f4c80d82cc25b19b)
 	"precondition_failed": exitConflict,
