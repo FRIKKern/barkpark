@@ -352,8 +352,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   defp unknown(doc, acts, {_name, path, posted} = at, theirs) do
     if unchanged?(PortableText.from_html(posted, list(theirs)), theirs),
       do: {FormPath.put(doc, path, html(theirs)), acts},
-      else: over(doc, acts, at, theirs, theirs, true)
+      else: doc |> over(acts, at, theirs, theirs, true) |> unknown_hold(elem(at, 0))
   end
+
+  @doc """
+  Marks the hold of `name` that `over/6` (or `UnderLock`) just made, at
+  the head of the acts, as one on a draw not known: `hold/2` reads its
+  banner from theirs. Any other head is left as it is.
+  """
+  def unknown_hold({doc, [{:held, name, path, {base, theirs, view, nil}} | acts]}, name),
+    do: {doc, [{:held, name, path, {base, theirs, view, :unknown}} | acts]}
+
+  def unknown_hold(result, _name), do: result
 
   @doc "Whether a post draws as `base`; past the merge's object cap, by `PortableTextMerge.same_drawn?/2`."
   def unchanged?(mine, base) do
@@ -418,21 +428,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
       {:held, name, path, {base, theirs, view, texts}}, s ->
         s
-        |> keep_held(name, path, view, texts || unknown_texts(base, theirs, view))
+        |> keep_held(name, path, view, banner_texts(texts, theirs, view))
         |> send_view(name, {base, theirs, view}, held_string(strings, name, theirs))
     end)
   end
 
   # A hold on a draw not known (a rejoin: `unknown/4`, `UnderLock`'s
-  # `:unknown` and HTML bodies) is read with theirs as its base, so the
-  # merge keeps A's text whole and names no clash: the banner showed none
-  # of B's words, and A's next key on the view wrote over them
+  # `:unknown`; marked by `unknown_hold/1`) is read with theirs as its
+  # base, so the merge keeps A's text whole and names no clash: the banner
+  # showed none of B's words, and A's next key on the view wrote over them
   # (task-5be42ee99b57d5d1). Theirs' blocks the view does not draw, as a
-  # clash shows them.
-  defp unknown_texts(base, theirs, view) when base === theirs,
+  # clash shows them. Keyed on the mark, not on `base === theirs`: a known
+  # base B changed only in markup the editor drops (an iframe) reads the
+  # same, and the banner listed A's base line as theirs
+  # (task-68b01a3cae09cef6).
+  defp banner_texts(:unknown, theirs, view),
     do: PortableTextMerge.banner(list(view), list(theirs))
 
-  defp unknown_texts(_base, _theirs, _view), do: nil
+  defp banner_texts(texts, _theirs, _view), do: texts
 
   # The HTML string a hold's `theirs` (its blocks) was read from
   # (`UnderLock.html_act`), kept with the hold: a resolve reads A's post

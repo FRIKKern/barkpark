@@ -635,13 +635,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
 
     if Map.has_key?(over, hd(path)) and is_binary(posted),
       do:
-        moved(
-          s,
+        s
+        |> moved(
           acts,
           {name, path},
           {list(before), list(before), list(FormPath.get(now, path))},
           {posted, page}
-        ),
+        )
+        |> RichTextRemote.unknown_hold(name),
       else: {s, acts}
   end
 
@@ -759,8 +760,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       {:clash, texts, view} -> {base, theirs, view, texts}
       # The view A types on is the two merged (drawn as HTML,
       # `RichTextRemote.keep_held`): a Save or the next key keeps B's
-      # change (task-077fbe951d7c338e).
-      {:ok, merged} -> {base, theirs, merged, nil}
+      # change (task-077fbe951d7c338e). A draw not known is marked for
+      # the banner (`RichTextRemote.unknown_hold/1`).
+      {:ok, merged} -> {base, theirs, merged, if(was == :unknown, do: :unknown)}
     end
   end
 
