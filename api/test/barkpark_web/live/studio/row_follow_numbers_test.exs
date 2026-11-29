@@ -102,18 +102,22 @@ defmodule BarkparkWeb.Studio.RowFollowNumbersTest do
     end)
   end
 
-  # The page at mount: its inputs and `_bp_seen` after `onBorn`.
+  # The page at mount: its inputs and `_bp_seen` after `onBorn`, with the
+  # `ok` digest of each input showing its pushed value.
   defp page(a) do
     inputs = drawn(a)
-    assert_push_event(a, "bp:form-born", %{values: values, seqs: seqs}, 3_000)
+    assert_push_event(a, "bp:form-born", %{values: values, seqs: seqs, oks: oks}, 3_000)
+    shown = for {name, _} <- seqs, Map.get(inputs, name) == values[name], do: name
 
     seen =
-      for {name, seq} <- seqs,
-          Map.get(inputs, name) == values[name],
-          into: %{"v" => 2},
-          do: {name, seq}
+      for name <- shown, into: %{"v" => 2}, do: {name, seqs[name]}
 
-    %{inputs: inputs, seen: seen, caret: nil}
+    %{inputs: inputs, seen: take_oks(seen, shown, oks), caret: nil}
+  end
+
+  defp take_oks(seen, names, oks) do
+    oks = for name <- names, is_binary(oks[name]), into: %{}, do: {name, oks[name]}
+    if oks == %{}, do: seen, else: Map.update(seen, "ok", oks, &Map.merge(&1, oks))
   end
 
   # A key in an input; the input with the caret is `caret`.
@@ -134,13 +138,13 @@ defmodule BarkparkWeb.Studio.RowFollowNumbersTest do
   defp remote(page, %{proxy: {ref, _topic, _}} = a) do
     receive do
       {^ref, {:push_event, "bp:form-remote-values", %{values: values} = payload}} ->
-        remote(take(page, values, payload[:seqs] || %{}), a)
+        remote(take(page, values, payload[:seqs] || %{}, payload[:oks] || %{}), a)
     after
       0 -> page
     end
   end
 
-  defp take(page, values, seqs) do
+  defp take(page, values, seqs, oks) do
     inputs =
       case page.caret && values[page.caret] do
         %{value: value, was: was} when is_binary(value) ->
@@ -161,7 +165,9 @@ defmodule BarkparkWeb.Studio.RowFollowNumbersTest do
         end
       end)
 
-    %{page | inputs: inputs, seen: seen}
+    # `recordSeen` takes a digest only with the value it was sent beside.
+    taken = for {name, _} <- seqs, inputs[name] == values[name].value, do: name
+    %{page | inputs: inputs, seen: take_oks(seen, taken, oks)}
   end
 
   # The post as the page sends it; `meanwhile` is what A does on the page
@@ -244,6 +250,31 @@ defmodule BarkparkWeb.Studio.RowFollowNumbersTest do
       p |> type(@r3, "B3X") |> sends(a)
       settle(a)
       assert notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3X"}]
+      refute held?(a)
+    end
+
+    # task-56414a7170c86c14 beside #29490: the follow's digest is bound to
+    # r3 (`RowConfirmed`), so a post in r3 after B put a row in front reads
+    # it: B3 is what the page took there.
+    test "#{surface}: the page took B3, then B puts a row in front: A's key in r3 is written there",
+         c do
+      a = tab(c, @surface)
+      p = page(a)
+      b_saves_unheard(c, [row("r1"), row("r2"), row("r3", "B3")])
+
+      p = p |> type("doc[rows][0].note", "A1") |> sends(a, "autosave", &to_r3/1)
+      assert p.inputs[@r3] == "B3"
+      settle(a)
+
+      # A's socket hears B's row in front; A's key is on its way from the
+      # page as drawn before it.
+      store(c, [row("r0"), row("r1", "A1"), row("r2"), row("r3", "B3")])
+      settle(a)
+      assert eventually(fn -> render(a) && length(assigns(a).editor_form["rows"]) == 4 end)
+      p |> type(@r3, "B3X") |> sends(a)
+      settle(a)
+
+      assert notes(c) == [{"r0", "nr0"}, {"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3X"}]
       refute held?(a)
     end
 

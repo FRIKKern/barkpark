@@ -144,7 +144,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
           {s, Map.put(values, name, %{value: new, was: old}), Map.put(seqs, name, pair)}
         end)
 
-      push_event(socket, @event, %{values: values, seqs: seqs, oks: oks(values, seqs)})
+      # Each digest bound to its row (`RowConfirmed`), as the birth push's.
+      oks = RowConfirmed.oks(new_form, Enum.map(changed, &elem(&1, 0)))
+      push_event(socket, @event, %{values: values, seqs: seqs, oks: oks})
     end
   end
 
