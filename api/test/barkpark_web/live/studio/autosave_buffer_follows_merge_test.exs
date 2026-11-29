@@ -110,7 +110,7 @@ defmodule BarkparkWeb.Studio.AutosaveBufferFollowsMergeTest do
     {inputs, marks}
   end
 
-  defp a_posts(a, set) do
+  defp a_posts(a, set, how \\ "autosave") do
     {inputs, marks} = drawn(a)
 
     params =
@@ -120,8 +120,10 @@ defmodule BarkparkWeb.Studio.AutosaveBufferFollowsMergeTest do
       |> Plug.Conn.Query.decode()
       |> Map.merge(marks)
       |> Map.put("_target", [hd(Map.keys(set))])
+      # As the page posts it: it numbers every value it shows.
+      |> Map.put("_bp_seen", Jason.encode!(%{"v" => 2}))
 
-    EditorPost.hook(a, "autosave", params)
+    EditorPost.hook(a, how, params)
   end
 
   defp remove(a, index) do
@@ -135,6 +137,9 @@ defmodule BarkparkWeb.Studio.AutosaveBufferFollowsMergeTest do
   end
 
   defp shown(a, name), do: a |> drawn() |> elem(0) |> Map.get(name)
+
+  defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
+  defp held?(view), do: assigns(view)[:editor_text_paused] == ["rows"]
 
   defp settle(a) do
     Broadcast.flush_deferred_broadcasts()
@@ -173,8 +178,49 @@ defmodule BarkparkWeb.Studio.AutosaveBufferFollowsMergeTest do
     end
   end
 
+  for shape <- [:list, :map], surface <- [:desk, :studio] do
+    @surface surface
+
+    # task-848d80ae74a5661b. The caret sits in r3's note, so the page still
+    # shows nr3, and A types there: A's words typed on nr3.
+    @tag shape: shape
+    test "#{shape}-of #{surface}: A types in r3's note, which still shows nr3 after the follow: held, B's note kept; a Save writes A's",
+         c do
+      a = tab(c, @surface)
+      b_saves_unheard(c, [row("r1"), row("r2"), row("r3", "B3")])
+      a_posts(a, %{"doc[rows][0].note" => "A1"})
+
+      a_posts(a, %{"doc[rows][2].note" => "nr3X"})
+      settle(a)
+      # On main and before this: nr3X written over B3, no banner.
+      assert notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3"}]
+      assert held?(a)
+      assert render(a) =~ "doc-conflict-banner"
+      assert Enum.at(assigns(a).editor_form["rows"], 2)["note"] == "nr3X"
+
+      a_posts(a, %{"doc[rows][2].note" => "nr3XY"})
+      assert notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3"}]
+      assert held?(a)
+
+      a_posts(a, %{"doc[rows][2].note" => "nr3XY"}, "save")
+      assert eventually(fn -> notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "nr3XY"}] end)
+    end
+  end
+
   for surface <- [:desk, :studio] do
     @surface surface
+
+    test "#{surface}: A types on B3 once the page shows it: written, no banner", c do
+      a = tab(c, @surface)
+      b_saves_unheard(c, [row("r1"), row("r2"), row("r3", "B3")])
+      a_posts(a, %{"doc[rows][0].note" => "A1"})
+
+      a_posts(a, %{"doc[rows][2].note" => "B3X"})
+      settle(a)
+      assert notes(c) == [{"r1", "A1"}, {"r2", "nr2"}, {"r3", "B3X"}]
+      refute held?(a)
+      refute render(a) =~ "doc-conflict-banner"
+    end
 
     test "#{surface}: a note A changed in the same post keeps A's in the buffer", c do
       a = tab(c, @surface)

@@ -19,8 +19,9 @@ defmodule BarkparkWeb.Studio.StudioLive.MergedRows do
   Each followed subfield is kept as `{old, new}` until the page posts
   something else there (`posted/2`): a post that still carries `old` is the
   page that was never drawn `new`, and reads as `new`, never as A's edit.
-  A post of other words there is A's, typed on `old`; it is written as
-  before (the gap task-6358266bc9c536fd names: no hold for a row string).
+  A post of other words there is A's, typed on `old`: `TextRejoin` holds
+  it under the banner (`stale?/3`, task-848d80ae74a5661b), and a Save
+  writes it.
 
   As `ObjectRebase` reads rows: only a field whose `_key`s are unique in the
   post, the base and the save, only a row whose `_type` is the saved row's,
@@ -54,6 +55,23 @@ defmodule BarkparkWeb.Studio.StudioLive.MergedRows do
   end
 
   def posted(params, _socket), do: {params, %{}}
+
+  @doc """
+  Whether `mine`, posted at a followed subfield (`{field, _key, sub}`), is
+  A's words typed on `old`: neither `old` nor `new`, while the buffer still
+  holds `new` (task-848d80ae74a5661b). The page never showed `new` there,
+  so `TextRejoin` holds it, as it holds a row string typed on a value the
+  page was never sent.
+  """
+  def stale?(socket, {key, k, sub} = path, mine) do
+    with {id, %{} = followed} <- socket.assigns[:editor_rows_followed],
+         true <- id == doc_id(socket.assigns[:editor_doc]),
+         {old, new} <- Map.get(followed, {key, k, sub}) do
+      mine not in [old, new] and at(socket.assigns[:editor_form] || %{}, path) == new
+    else
+      _ -> false
+    end
+  end
 
   defp posted_one({{key, k, sub} = path, {old, new}}, {params, kept}, form) do
     with {:ok, i} <- index(Map.get(params, key), k),

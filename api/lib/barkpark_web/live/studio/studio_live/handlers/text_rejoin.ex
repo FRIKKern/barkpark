@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
 
   alias Barkpark.Content.Revisions
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.StudioLive.MergedRows
   alias BarkparkWeb.Studio.StudioLive.Path
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
@@ -142,6 +143,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     same_row? = row_key(text, key, Enum.at(posted, 1)) == k
 
     held_row?(socket, [key, {:key, k}, sub]) or
+      MergedRows.stale?(socket, {key, k, sub}, RemoteValues.value_at(doc, [key, j, sub])) or
       (RemoteValues.row_untaken?(socket, posted, seen, same_row?) and
          not (same_row? and TextConfirmed.known?(seen, posted, stored)))
   end
