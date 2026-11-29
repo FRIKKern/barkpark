@@ -321,6 +321,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
          saved
          |> TextConfirmed.confirm(units, posted)
          |> RichTextRemote.hold(held)
+         |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
          |> TextConfirmed.paused(rich)
          |> row_draws()
@@ -738,6 +739,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         {:noreply,
          saved
          |> RichTextRemote.hold(held)
+         |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
          |> TextConfirmed.paused(rich)
          |> row_draws()

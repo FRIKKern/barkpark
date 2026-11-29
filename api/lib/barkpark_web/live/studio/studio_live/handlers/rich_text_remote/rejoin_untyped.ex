@@ -15,7 +15,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped do
   Read against it, the post changes nothing, the store's value stands, and
   the hold ends. A digest alone is not enough: the page also takes the
   digest of a held view drawn anew, A's unsaved words, which a Save writes.
+  So the digest must be the one the page reported in the post that began
+  the hold (`began/2`): one pushed since, the held view's, is A's words,
+  and when the store once held those words too, the Save read the post
+  against them and B's value stood over A's (#29392 review, ABA, Z5/Z1h).
+
+  The values read are the field's in the document's newest 200 revisions
+  (`Revisions.revision_values/5`).
   """
+
+  import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.Revisions
@@ -32,6 +41,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped do
   def base(socket, key, name, html, seen) when is_binary(html) and is_binary(seen) do
     with true <- MapSet.member?(socket.assigns[:editor_rt_rejoin] || MapSet.new(), name),
          ok when is_binary(ok) <- page_ok(seen, name),
+         ^ok <- Map.get(socket.assigns[:editor_rt_rejoin_ok] || %{}, name),
          %{doc_id: id} when is_binary(id) <- socket.assigns[:editor_doc],
          type when is_binary(type) <- socket.assigns[:editor_type],
          value when not is_nil(value) <-
@@ -45,6 +55,30 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped do
   end
 
   def base(_socket, _key, _name, _html, _seen), do: :typed
+
+  @doc """
+  After a post's holds are put on: for each rejoin hold, the digest the
+  page reported in the post that began it (`seen`, the raw `_bp_seen`).
+  A hold that ended drops its digest.
+  """
+  def began(socket, seen) do
+    held = socket.assigns[:editor_rt_held] || %{}
+    rejoin = socket.assigns[:editor_rt_rejoin] || MapSet.new()
+    was = Map.take(socket.assigns[:editor_rt_rejoin_ok] || %{}, Map.keys(held))
+
+    now =
+      for name <- Map.keys(held),
+          MapSet.member?(rejoin, name),
+          not Map.has_key?(was, name),
+          ok = is_binary(seen) && page_ok(seen, name),
+          is_binary(ok),
+          into: was,
+          do: {name, ok}
+
+    if now == socket.assigns[:editor_rt_rejoin_ok],
+      do: socket,
+      else: assign(socket, editor_rt_rejoin_ok: now)
+  end
 
   defp stored(socket, id, type, key),
     do:

@@ -156,11 +156,14 @@ defmodule Barkpark.Content.Revisions do
       |> Repo.exists?()
   end
 
+  @revision_values_max 200
+
   @doc """
-  Each distinct value any revision of the document held at the top-level
-  content field `key`, in the scope of `revision_holds?/6`: a rejoin's
-  rich text is matched by its drawing, which SQL cannot compare
-  (task-07fd5760c3512580).
+  Each distinct value the document's newest #{@revision_values_max}
+  revisions held at the top-level content field `key`, in the scope of
+  `revision_holds?/6`: a rejoin's rich text is matched by its drawing,
+  which SQL cannot compare (task-07fd5760c3512580). Bounded, as it runs on
+  a Save (#29392 review).
   """
   def revision_values(doc_id, type, dataset, key, opts \\ []) when is_binary(key) do
     workspace_id = Keyword.get(opts, :workspace_id)
@@ -174,9 +177,11 @@ defmodule Barkpark.Content.Revisions do
       |> scope_to_workspace_or_global(workspace_id, project_id)
       |> maybe_scope_to_grants(opts)
       |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+      |> order_by([r], desc: r.inserted_at, desc: r.id)
+      |> limit(@revision_values_max)
       |> select([r], fragment("? -> ?", r.content, ^key))
-      |> distinct(true)
       |> Repo.all()
+      |> Enum.uniq()
     else
       []
     end
