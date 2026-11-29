@@ -1493,14 +1493,17 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   end
 
   # Gyldendal parity E1.5 — see the Title input comment in the shell.
-  defp title_input?(nil), do: true
+  # Public for the desk's loading frame (`Desk.DocFrame`), which draws the
+  # same Title row before the editor lands.
+  @doc false
+  def title_input?(nil), do: true
 
   # Gyldendal parity E1.8: a type with no `title` field renders no synthetic
   # Title input when something else backs the list rows — a singleton (the
   # header shows the schema title) OR a `list_preview.title` field (the title
   # column is derived from it on write). A titleless type with neither keeps
   # the input: it is the only thing that can name its rows.
-  defp title_input?(schema) do
+  def title_input?(schema) do
     has_title_field = not is_nil(Barkpark.Content.TitleDerivation.title_field(schema))
 
     has_title_field or
@@ -1555,7 +1558,8 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   # schema's OWN `title` field when there is one, so it wears that field's
   # declared title («Tittel»), not a hard-coded «Title». A schema with no title
   # field (or none loaded) keeps the localised chrome word.
-  defp title_label(schema) do
+  @doc false
+  def title_label(schema) do
     case schema && Barkpark.Content.TitleDerivation.title_field(schema) do
       %{"title" => t} when is_binary(t) and t != "" -> t
       _ -> gettext("Title")
