@@ -11,16 +11,15 @@ defmodule BarkparkWeb.Studio.StudioLive.MergedRows do
   second autosave, or by a press such as removing a row.
 
   So a subfield of a keyed row that the post left as the base had it takes
-  what the save wrote (`follow/5`). A subfield A changed keeps A's. All
+  what the save wrote (`follow/4`). A subfield A changed keeps A's. All
   three are read in form shape (`Forms.doc_to_form/2`).
 
   The redraw does not reach an input that has the caret: LiveView leaves a
-  focused input alone, so A's page can still show, and post, the old note.
-  Each followed subfield is kept as `{old, new}` until the page posts
-  something else there (`posted/2`): a post that still carries `old` is the
-  page that was never drawn `new`, and reads as `new`, never as A's edit.
-  A post of other words there is A's, typed on `old`; it is written as
-  before (the gap task-6358266bc9c536fd names: no hold for a row string).
+  focused input alone, so A's page can still show, and post, the old note,
+  and it is written over B's as before. The server alone cannot tell that
+  page from A setting the note back on purpose (#29478 review, X2b): the
+  page has to say what it shows (task-fce4b6031c92c857). Nothing is kept
+  between posts.
 
   As `ObjectRebase` reads rows: only a field whose `_key`s are unique in the
   post, the base and the save, only a row whose `_type` is the saved row's,
@@ -34,96 +33,56 @@ defmodule BarkparkWeb.Studio.StudioLive.MergedRows do
   @not_scalar ~w(richText arrayOf composite)
 
   @doc """
-  `{params, followed}`: the post with each followed subfield (the socket's
-  `:editor_rows_followed`) that the page still shows as `old` read as `new`,
-  and the entries still followed. One the page posted otherwise, or whose
-  buffer no longer holds `new`, is dropped.
+  `form` (the buffer after the post) with each untouched scalar subfield of
+  a keyed row set to `saved_doc`'s, where `base_doc` (what the post was read
+  against) held another value.
   """
-  def posted(params, socket) when is_map(params) do
-    form = socket.assigns[:editor_form] || %{}
-
-    case socket.assigns[:editor_rows_followed] do
-      {id, %{} = followed} when map_size(followed) > 0 ->
-        if id == doc_id(socket.assigns[:editor_doc]),
-          do: Enum.reduce(followed, {params, %{}}, &posted_one(&1, &2, form)),
-          else: {params, %{}}
-
-      _ ->
-        {params, %{}}
-    end
-  end
-
-  def posted(params, _socket), do: {params, %{}}
-
-  defp posted_one({{key, k, sub} = path, {old, new}}, {params, kept}, form) do
-    with {:ok, i} <- index(Map.get(params, key), k),
-         ^new <- at(form, path),
-         %{} = row <- params |> Map.fetch!(key) |> Enum.at(i),
-         ^old <- Map.get(row, sub) do
-      rows = List.replace_at(Map.fetch!(params, key), i, Map.put(row, sub, new))
-      {Map.put(params, key, rows), Map.put(kept, path, {old, new})}
-    else
-      _ -> {params, kept}
-    end
-  end
-
-  @doc """
-  `{form, followed}`: `form` (the buffer after the post) with each untouched
-  scalar subfield of a keyed row set to `saved_doc`'s where `base_doc` (what
-  the post was read against) held another value, and `followed` (from
-  `posted/2`) with those added, under the saved document's id.
-  """
-  def follow(form, base_doc, saved_doc, %{fields: fields} = schema, followed)
+  def follow(form, base_doc, saved_doc, %{fields: fields} = schema)
       when is_map(form) and is_map(base_doc) and is_map(saved_doc) and is_list(fields) do
     base = Forms.doc_to_form(base_doc, schema)
     saved = Forms.doc_to_form(saved_doc, schema)
 
-    {form, followed} =
-      Enum.reduce(fields, {form, followed}, fn
-        %{"name" => key, "type" => "arrayOf", "of" => of}, {f, acc} when is_binary(key) ->
-          with rows when is_list(rows) <- Map.get(f, key),
-               b when is_list(b) <- Map.get(base, key),
-               s when is_list(s) <- Map.get(saved, key),
-               true <- Enum.all?([rows, b, s], &unique_keys?/1) do
-            {rows, acc} = rows(rows, by_key(b), by_key(s), List.wrap(of), {key, acc})
-            {Map.put(f, key, rows), acc}
-          else
-            _ -> {f, acc}
-          end
+    Enum.reduce(fields, form, fn
+      %{"name" => key, "type" => "arrayOf", "of" => of}, f when is_binary(key) ->
+        with rows when is_list(rows) <- Map.get(f, key),
+             b when is_list(b) <- Map.get(base, key),
+             s when is_list(s) <- Map.get(saved, key),
+             true <- Enum.all?([rows, b, s], &unique_keys?/1) do
+          Map.put(f, key, rows(rows, by_key(b), by_key(s), List.wrap(of)))
+        else
+          _ -> f
+        end
 
-        _, f_acc ->
-          f_acc
-      end)
-
-    {form, {doc_id(saved_doc), followed}}
+      _, f ->
+        f
+    end)
   rescue
     # A document the form cannot project: the buffer stays as posted.
-    _ -> {form, {doc_id(saved_doc), %{}}}
+    _ -> form
   end
 
-  def follow(form, _base_doc, saved_doc, _schema, _followed),
-    do: {form, {doc_id(saved_doc), %{}}}
+  def follow(form, _base_doc, _saved_doc, _schema), do: form
 
-  defp rows(rows, base, saved, of, {key, followed}) do
-    Enum.map_reduce(rows, followed, fn
-      %{"_key" => k} = row, acc when is_binary(k) and k != "" ->
+  defp rows(rows, base, saved, of) do
+    Enum.map(rows, fn
+      %{"_key" => k} = row when is_binary(k) and k != "" ->
         with %{} = b <- Map.get(base, k),
              %{} = s <- Map.get(saved, k),
              true <- Map.get(row, "_type") == Map.get(s, "_type") do
           scalars = scalars(of, row)
 
-          Enum.reduce(row, {row, acc}, fn {sub, value}, {r, a} ->
+          Enum.reduce(row, row, fn {sub, value}, r ->
             if sub in scalars and Map.has_key?(b, sub) and Map.has_key?(s, sub) and
                  value == b[sub] and s[sub] != b[sub],
-               do: {Map.put(r, sub, s[sub]), Map.put(a, {key, k, sub}, {value, s[sub]})},
-               else: {r, a}
+               do: Map.put(r, sub, s[sub]),
+               else: r
           end)
         else
-          _ -> {row, acc}
+          _ -> row
         end
 
-      row, acc ->
-        {row, acc}
+      row ->
+        row
     end)
   end
 
@@ -135,24 +94,6 @@ defmodule BarkparkWeb.Studio.StudioLive.MergedRows do
   defp by_key(rows) do
     for %{"_key" => k} = row <- rows, is_binary(k) and k != "", into: %{}, do: {k, row}
   end
-
-  defp index(rows, k) when is_list(rows) do
-    case Enum.find_index(rows, &match?(%{"_key" => ^k}, &1)) do
-      nil -> :error
-      i -> {:ok, i}
-    end
-  end
-
-  defp index(_rows, _k), do: :error
-
-  defp at(form, {key, k, sub}) do
-    with {:ok, i} <- index(Map.get(form, key), k),
-         %{} = row <- form |> Map.fetch!(key) |> Enum.at(i),
-         do: Map.get(row, sub)
-  end
-
-  defp doc_id(%{doc_id: id}), do: id
-  defp doc_id(_doc), do: nil
 
   # The scalar subfields the row's member type declares, by its `_type`
   # (the one member when the row names none).
