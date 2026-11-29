@@ -112,11 +112,16 @@ defmodule BarkparkWeb.Studio.KeylessNestedOuterAddTest do
   @item "doc[sections][0].items[0].rt"
 
   # A's post of a draw, with A's words in its section's item rich text.
-  defp a_posts(a, {inputs, owners, at}, how) do
+  # `extra` is what the browser adds over that draw: the `_key` input of the
+  # row the DOM now holds at index 0 (#29429 r2 review).
+  defp a_posts(a, d, how), do: a_posts(a, d, how, %{})
+
+  defp a_posts(a, {inputs, owners, at}, how, extra) do
     %{editor_doc: d, dataset: ds} = :sys.get_state(a.pid).socket.assigns
 
     params =
       inputs
+      |> Map.merge(extra)
       |> Map.put(@item, "<p>alpha</p><p>new A</p>")
       |> URI.encode_query()
       |> Plug.Conn.Query.decode()
@@ -184,7 +189,9 @@ defmodule BarkparkWeb.Studio.KeylessNestedOuterAddTest do
         put_sections(c, [bare(k2), bare(k1), sec([it("alpha")])])
         assert eventually(fn -> length(form(a)["sections"] || []) == 3 end)
 
-        a_posts(a, d, @how)
+        # The browser posts B's first section's `_key` under index 0, over
+        # A's stale section (task-cb4bbbf74bbfa377).
+        a_posts(a, d, @how, if(k1, do: %{"doc[sections][0]._key" => k1}, else: %{}))
 
         # Before: stored as B left it, nothing held, nothing shown.
         assert eventually(fn -> lost(a) == [@item] end),
