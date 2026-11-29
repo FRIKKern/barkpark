@@ -96,6 +96,7 @@ the API actually returns for that code.
 | `empty_body` | 422 | `5` | Blob push rejected: zero-byte body (usually a mislabeled content-type `Plug.Parsers` consumed). | `empty blob body` — send raw bytes as `application/octet-stream`. |
 | `rev_mismatch` | 409 | `6` | Optimistic-concurrency revision mismatch. | `conflict: document changed; re-fetch and retry`. |
 | `paper_exists` | 409 | `6` | Create-only slug is occupied. | Choose a new slug; existing content is preserved. |
+| `slug_taken` | 409 | `6` | Another project in the Default workspace publishes this public `/papers/<slug>`; nothing was published. | Use a different slug, or ask that project to unpublish its paper. |
 | `paper_not_in_scope` | 409 | `6` | Anchored push for a Paper this token may not write; nothing written. | Pull with a token seated in its workspace, or push from rev 0. |
 | `precondition_failed` | 412 | `6` | `ifRev` precondition failed (carries `expected`/`actual`). | `precondition failed: expected rev <e>, got <a>`. |
 | `conflict` | 409 | `6` | Generic write conflict. | `conflict: <message>` — retry or re-fetch. |

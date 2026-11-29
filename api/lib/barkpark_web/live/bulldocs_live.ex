@@ -1497,12 +1497,12 @@ defmodule BarkparkWeb.BulldocsLive do
 
   def handle_info({:paper_updated, _msg}, socket), do: {:noreply, refetch(socket)}
 
-  # THE DELETE FRAME (pd-ee-reader-stale-cache). Delete reaches this reader only
-  # as `{:doc_updated, …}` (`Content.delete_document/4`), never `{:paper_updated,
-  # …}`. `refetch/1` re-reads the slug and on nil clears the stream, the html and
-  # `:found`: the not-found transition. Other `{:doc_updated, …}` frames fall
-  # through, since an edit already arrives as `{:paper_updated, …}`.
-  def handle_info({:doc_updated, %{mutation: "delete"}}, socket),
+  # Delete, publish and unpublish reach this reader only as `{:doc_updated, …}`,
+  # never `{:paper_updated, …}` (pd-ee-reader-stale-cache, task-cac83d1d04df31c4).
+  # `refetch/1` re-reads the slug, so an open reader shows what a fresh load
+  # does; on nil it takes the not-found transition. Draft edits fall through:
+  # they change no public row, and an in-place edit arrives as `:paper_updated`.
+  def handle_info({:doc_updated, %{mutation: m}}, socket) when m in ~w(delete publish unpublish),
     do: {:noreply, refetch(socket)}
 
   # Emitted only after the edge projector has reconciled the materialised

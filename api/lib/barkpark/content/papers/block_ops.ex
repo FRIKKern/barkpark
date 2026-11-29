@@ -650,12 +650,10 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # a lifecycle publish serialize against EACH OTHER, not merely within their
   # own door.
   #
-  # `bypass_wall: true` (audited call sites only) skips the re-check exactly as
-  # it skips `enforce_blocks_wall/8` — an unwalled write must stay byte-identical
-  # to the pre-mount behaviour, and it must not pay for a lock it never needed.
-  # The transaction still opens: `persist_blocks_doc/10`'s single Repo write is
-  # the only thing inside it, so an unwalled write is one extra BEGIN/COMMIT and
-  # no lock at all.
+  # `bypass_wall: true` (audited call sites only) skips the dedup re-check, as it
+  # skips `enforce_blocks_wall/8`. It does not skip `Papers.SlugOwner.check_doc/2`
+  # (one project owns a public /papers/<slug>), which takes the same scope lock,
+  # so a Default-workspace paper write takes that lock even when unwalled.
   defp persist_blocks_doc_serialized(
          type,
          content,
@@ -710,6 +708,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # so this is a live write: a draft-only seat is refused before it.
         with :ok <- Barkpark.Content.LiveWriteGate.check(slug, opts),
              :ok <- recheck_dedup(ref, type, slug, dataset, lock_opts, opts),
+             :ok <- Papers.SlugOwner.check_doc(ref, dataset),
              :ok <- require_new_paper(type, slug, dataset, attrs, opts) do
           row = if Keyword.get(opts, :create_only, false), do: nil, else: existing
 
