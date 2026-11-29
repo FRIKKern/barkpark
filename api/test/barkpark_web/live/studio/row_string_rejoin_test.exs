@@ -263,6 +263,27 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
       assert eventually(fn -> notes(c) == [{"r0", "n0"}, {"r1", "n1 AA"}] end)
     end
 
+    # Control: B's new row in front leaves A's row's note as it was. A's
+    # words never land in B's row, and B's row is kept.
+    test "#{surface}: B only puts a row in front: B's row keeps its note, A's words reach only A's row",
+         c do
+      {a, inputs, join} = a_page(c, @surface, [row("r1", "n1")])
+      b_writes(c, a, @surface, :api, [row("r0", "n0"), row("r1", "n1")])
+
+      a2 = rejoined(c, @surface, join)
+      seen = seen(a2, Map.put(inputs, @note, "n1 A"))
+      a_posts(a2, inputs, seen, "autosave", "n1 A")
+
+      # Held: the page's number at 0 is B's row's, so nothing says A was
+      # shown its row's note. A spare banner, never A's words in r0.
+      assert notes(c) == [{"r0", "n0"}, {"r1", "n1"}]
+      assert held?(a2)
+      assert Enum.map(assigns(a2).editor_form["rows"], & &1["note"]) == ["n0", "n1 A"]
+
+      a_posts(a2, drawn(a2), seen, "save", "n1 A", "doc[rows][1].note")
+      assert eventually(fn -> notes(c) == [{"r0", "n0"}, {"r1", "n1 A"}] end)
+    end
+
     test "#{surface}: a plain reconnect, the row shows B's note: typing saves, no banner", c do
       {a, _inputs, join} = a_page(c, @surface, [row("r1", "n1"), row("r2", "n2")])
       b_writes(c, a, @surface, :api, [row("r1", "nB"), row("r2", "n2")])
