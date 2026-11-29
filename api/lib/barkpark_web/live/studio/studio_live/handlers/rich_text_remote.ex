@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   alias Barkpark.Content.Forms.HtmlBody
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
+  alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
@@ -197,6 +198,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   """
   def split(socket, doc, seen, owners) when is_list(seen) and is_map(doc) do
     moved = KeylessShift.lists(socket, owners, doc, seen)
+    draws = draws(owners)
 
     # A log of another document is none of this one's (a forget lost).
     {log, holds, folded, born} =
@@ -221,8 +223,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
               else: read(doc, acts, {name, path, posted}, {n, gap?}, nil, later)
 
           # A number of a socket gone (`born/1`; 0 is a page that never had a value).
+          # Its editor drawn on the value the store holds, and the store
+          # not written since the page's number: typed on it.
           {{seq, value}, nil} when n > 0 and n < seq ->
-            unknown(doc, acts, {name, path, posted}, newest(later, value))
+            theirs = newest(later, value)
+
+            if drawn_on?(draws, name, theirs) and still_since?(socket, n),
+              do: {doc, [{:current, name} | acts]},
+              else: unknown(doc, acts, {name, path, posted}, theirs)
 
           {_born, held} ->
             read(doc, acts, {name, path, posted}, {n, gap?}, held, later)
@@ -279,6 +287,38 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
     {_seq, _was, theirs} = hd(later)
 
     over(doc, acts, at, was, theirs, gap?)
+  end
+
+  # Each owner entry's input name and the digest of the HTML its editor was
+  # drawn on (`[name, key, digest | outer keys]`, `CompositeField`). After a
+  # rejoin a post's number is the old socket's, but the entry still names
+  # the draw it was typed on (task-016c8bbb86652a74).
+  defp draws(owners) do
+    for entry <- List.wrap(owners),
+        is_binary(entry) and byte_size(entry) <= 4_096,
+        {:ok, [name, _key, digest | _]} when is_binary(name) and is_binary(digest) <- [
+          Jason.decode(entry)
+        ],
+        into: %{},
+        do: {name, digest}
+  end
+
+  # The store not written since `n` (a number is the server's clock in
+  # microseconds, `next_seq/1`): the value the page was given at `n` is
+  # the one it holds now. A change pushed to the old socket and then put
+  # back to the drawn value is not the draw the page typed on.
+  defp still_since?(socket, n) do
+    case Lifecycle.base_doc(socket) do
+      %{updated_at: %DateTime{} = at} -> DateTime.to_unix(at, :microsecond) <= n
+      _ -> false
+    end
+  end
+
+  defp drawn_on?(draws, name, value) do
+    case Map.fetch(draws, name) do
+      {:ok, digest} -> digest == CompositeField.drawn_digest(value)
+      :error -> false
+    end
   end
 
   defp newest([], value), do: value
