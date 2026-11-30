@@ -1,0 +1,42 @@
+<div data-demo-row inert>
+  <span data-demo-label>Triggers: hover, focus, open (File and Edit below are at rest)</span>
+  <span id="menubar-plant-down-pin-bar" data-slot="menubar" role="menubar" aria-label="Pinned triggers" aria-orientation="horizontal" data-orientation="horizontal">
+    <button id="menubar-plant-down-pin-hover" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="" data-pin="hover">Hover</button>
+    <button id="menubar-plant-down-pin-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="" data-pin="focus-visible">Focus</button>
+    <button id="menubar-plant-down-pin-open" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="true" data-open="">Open</button>
+  </span>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A disabled trigger with focus (Share below is one at rest)</span>
+  <span id="menubar-plant-down-pin-off-bar" data-slot="menubar" role="menubar" aria-label="Pinned disabled triggers" aria-orientation="horizontal" data-orientation="horizontal">
+    <button id="menubar-plant-down-pin-disabled-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" aria-disabled="true" data-closed="" data-disabled="" data-pin="focus-visible">Disabled focus</button>
+  </span>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Inside an open menu: an item under the pointer, one reached by the keys, a disabled one reached by the keys (the menus below hold items at rest and disabled)</span>
+  <ui-menu-item id="menubar-plant-down-pin-item-hover" data-slot="menu-item" role="menuitem" tabindex="-1" data-highlighted="">Duplicate</ui-menu-item>
+  <ui-menu-item id="menubar-plant-down-pin-item-focus" data-slot="menu-item" role="menuitem" tabindex="-1" data-highlighted="" data-pin="focus-visible">Archive</ui-menu-item>
+  <ui-menu-item id="menubar-plant-down-pin-off-focus" data-slot="menu-item" role="menuitem" tabindex="-1" aria-disabled="true" data-disabled="" data-highlighted="" data-pin="focus-visible">Delete</ui-menu-item>
+</div>
+<div data-demo-row>
+  <span data-demo-label>The app's menus, one Tab stop</span>
+  <ui-menubar id="menubar-plant-down-app" aria-label="Application" data-slot="menubar" role="menubar" aria-orientation="horizontal" data-orientation="horizontal">
+    <ui-menu id="menubar-plant-down-file" role="none">
+      <ui-menu-trigger role="none"><button id="menubar-plant-down-file-trigger" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="0" data-closed="">File</button></ui-menu-trigger>
+      <ui-menu-content id="menubar-plant-down-file-content" data-slot="menu-content">
+        <ui-menu-item id="menubar-plant-down-file-new" value="new" data-slot="menu-item" role="menuitem" tabindex="-1">New</ui-menu-item>
+        <ui-menu-item id="menubar-plant-down-file-export" value="export" disabled="" data-slot="menu-item" role="menuitem" tabindex="-1" aria-disabled="true" data-disabled="">Export</ui-menu-item>
+      </ui-menu-content>
+    </ui-menu>
+    <ui-menu id="menubar-plant-down-edit" role="none">
+      <ui-menu-trigger role="none"><button id="menubar-plant-down-edit-trigger" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1" data-closed="">Edit</button></ui-menu-trigger>
+      <ui-menu-content id="menubar-plant-down-edit-content" data-slot="menu-content">
+        <ui-menu-item id="menubar-plant-down-edit-undo" value="undo" data-slot="menu-item" role="menuitem" tabindex="-1">Undo</ui-menu-item>
+        <ui-menu-item id="menubar-plant-down-edit-paste" value="paste" data-slot="menu-item" role="menuitem" tabindex="-1">Paste</ui-menu-item>
+      </ui-menu-content>
+    </ui-menu>
+    <ui-menu id="menubar-plant-down-share" role="none">
+      <ui-menu-trigger disabled="" role="none"><button id="menubar-plant-down-share-trigger" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="-1" aria-disabled="true" data-closed="" data-disabled="">Share</button></ui-menu-trigger>
+    </ui-menu>
+  </ui-menubar>
+</div>

@@ -1,0 +1,33 @@
+/* Menubar: UI SDK's <ui-menubar>, an app's top row of menus, named by its aria-label. Each <ui-menu> in it joins the
+   bar: its trigger (a native button, an item of the menubar) opens its list of actions over the page in the top
+   layer. The bar is one Tab stop; Left and Right move between the triggers and stop on a disabled one, which says it
+   is disabled and opens nothing, as UI SDK's menubar pattern asks. Down or Enter opens a menu at its first item, Right
+   in an open menu opens the next one, and Escape closes it with focus back on its trigger. The lists and their items
+   wear the menu part's look, which its sheet gives every menu on the page; this sheet styles the triggers alone.
+   At rest a trigger draws no fill and no edge, so its words are its label. Under the pointer it takes the sheet's
+   hover fill (--ui-muted-hover). A press opens its menu and moves the bar's one Tab stop there, so a trigger has no
+   pressed look of its own. A trigger whose menu is open keeps a faint --ui-muted fill inside a --ui-foreground edge,
+   the toolbar's look for a toggle that is on, and keeps it under the pointer. The edge is there on every trigger,
+   transparent at rest, so nothing moves when a menu opens. Disabled is UI SDK's, faded, with no hover fill. The look
+   keys only on what UI SDK writes: data-open and data-disabled on a trigger, and on :hover. The focus ring is
+   base.css's, drawn once for every part. */
+
+[data-slot="menubar"] [data-slot="menu-trigger"] {
+  --bark-menubar-text: 0.875rem;
+
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ui-foreground);
+  font-size: var(--bark-menubar-text);
+  line-height: 1.25;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+
+  &:hover:not([data-disabled]):not([data-open]) {
+    background-color: var(--ui-muted-hover);
+  }
+}
+
+[data-slot="menubar"] [data-slot="menu-trigger"][data-open] {
+  border-color: var(--ui-foreground);
+  background-color: var(--ui-muted);
+}

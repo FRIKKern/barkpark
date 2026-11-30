@@ -1,0 +1,25 @@
+{
+  "name": "menubar-plant-escape",
+  "family": "overlay",
+  "element": "ui-menubar",
+  "imports": ["@ui-sdk/web/menubar", "@ui-sdk/web/menu"],
+  "summary": "An app's top row of menus at one Tab stop: Left and Right move between the File, Edit and disabled Share triggers, Down or Enter opens a menu over the page at its first item, Right in an open menu opens the next one, and Escape closes it with focus back on its trigger; the disabled Share takes focus, says it is disabled and opens nothing.",
+  "layers": [
+    { "box": "#menubar-plant-escape-file-content", "open": { "click": "#menubar-plant-escape-file-trigger" }, "close": { "leave": true, "keys": ["Escape"] } },
+    { "box": "#menubar-plant-escape-edit-content", "open": { "click": "#menubar-plant-escape-edit-trigger" }, "close": { "leave": true, "keys": ["Escape"] } }
+  ],
+  "textOnly": [
+    "[data-slot=\"menubar\"] [data-slot=\"menu-trigger\"]:not([data-open])",
+    "[data-slot=\"menu-item\"]:not([data-highlighted])",
+    "[data-slot=\"menu-item\"][data-disabled]"
+  ],
+  "notCovered": [
+    { "name": "submenus", "why": "A ui-menu-sub opens a second list from an item, and Right on its trigger enters it rather than the next menu. The menus here hold one level, so no second list is drawn." },
+    { "name": "checkbox and radio items", "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The menus here hold none." },
+    { "name": "groups, separators, shortcuts and item icons", "why": "Their looks are UI SDK's own; the menus here hold none, so no light reads them." },
+    { "name": "vertical", "why": "UI SDK's menubar can run down a column (orientation vertical, moved by Up and Down, its menus opening to the side); the stage holds only the row an app's menus are, so no light reads the column." },
+    { "name": "a disabled menubar", "why": "UI SDK can disable the whole bar, every trigger focusable and opening nothing. The stage shows one disabled trigger, Share, and its rows; a whole disabled bar would put boxes on the page that never open, which no layer can read." },
+    { "name": "a modal menubar", "why": "With modal true UI SDK makes the page inert and locks its scroll while a menu is open; the check allows that lock only under a dialog box, and the default here, modal pointer, writes none." },
+    { "name": "switching menus by pointing", "why": "While a menu is open, resting the pointer on another trigger opens its menu. The rows press keys only and the layers open each menu by a click on its own trigger, so no row proves the switch by the pointer." }
+  ]
+}
