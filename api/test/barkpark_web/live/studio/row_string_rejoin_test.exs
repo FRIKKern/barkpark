@@ -217,10 +217,11 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
       refute held?(a2)
     end
 
-    # Keyless rows are not read: B can swap them and keep their count, and
-    # a hold by index would keep A's words in B's row.
-    test "#{surface}: B swaps two keyless rows while A types in one: no rejoin hold, as before",
-         c do
+    # B can swap keyless rows and keep their count, so nothing tells A's
+    # row from B's: the post is held by its index (`PlainRowText`,
+    # task-42658760bbb1641b), never written over B's row with no banner.
+    # A Save after the banner writes it there: A was told.
+    test "#{surface}: B swaps two keyless rows while A types in one: held, B's rows kept", c do
       {a, inputs, join} = a_page(c, @surface, [keyless("n1"), keyless("n2")])
       b_writes(c, a, @surface, :api, [keyless("n2"), keyless("n1")])
 
@@ -228,12 +229,8 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
       seen = seen(a2, Map.put(inputs, @note, "n1 A"))
       a_posts(a2, inputs, seen, "autosave", "n1 A")
 
-      refute held?(a2)
-
-      refute Enum.any?(
-               Map.values(assigns(a2)[:editor_held_paths] || %{}),
-               &match?(["rows" | _], &1)
-             )
+      assert held?(a2)
+      assert Enum.map(notes(c), &elem(&1, 1)) == ["n2", "n1"]
     end
   end
 
@@ -241,10 +238,11 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
     @surface surface
 
     # #29476 review: the first row of a `_key` held twice was read for both.
-    # A row whose `_key` is not unique is left out, as a keyless row is.
+    # A row whose `_key` is not unique is read by its index, as a keyless
+    # row is (`PlainRowText`, task-42658760bbb1641b): held, B's notes kept.
     for typed <- [0, 1] do
       @typed typed
-      test "#{surface}: two rows share a _key, A types in row #{typed}: no row takes the other's note",
+      test "#{surface}: two rows share a _key, A types in row #{typed}: held, no row takes the other's note",
            c do
         {a, inputs, join} = a_page(c, @surface, [row("r1", "a"), row("r1", "b")])
         b_writes(c, a, @surface, :api, [row("r1", "aB"), row("r1", "bB")])
@@ -257,7 +255,8 @@ defmodule BarkparkWeb.Studio.RowStringRejoinTest do
 
         other = Enum.at(notes(c), 1 - @typed)
         refute other == Enum.at([{"r1", "aB"}, {"r1", "bB"}], @typed)
-        refute held?(a2)
+        assert held?(a2)
+        assert notes(c) == [{"r1", "aB"}, {"r1", "bB"}]
       end
     end
 
