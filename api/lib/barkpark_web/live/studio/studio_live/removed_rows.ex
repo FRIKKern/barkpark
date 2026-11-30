@@ -128,12 +128,26 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   # list is (task-8174ce427cd803b3), so a move inside a section stands.
   defp inner_order(row, %{} = b, %{} = t) do
     Map.new(row, fn
-      {k, v} when is_list(v) -> {k, order(v, Map.get(b, k), Map.get(t, k))}
-      kv -> kv
+      {k, v} when is_list(v) ->
+        if rows?(v, b[k], t[k]), do: {k, order(v, b[k], t[k])}, else: {k, v}
+
+      kv ->
+        kv
     end)
   end
 
   defp inner_order(row, _b, _t), do: row
+
+  # A list of rows the walk reads inside a row: in all three, and not a rich
+  # text's Portable Text, whose blocks and spans `RichTextRemote` reads. Its
+  # spans are re-keyed as they are typed; moving them in A's form would
+  # change A's text in A's open editor.
+  defp rows?(mine, base, theirs) do
+    lists = [mine, base, theirs]
+
+    Enum.all?(lists, &is_list/1) and
+      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+  end
 
   # The rows `mine` and `base` both hold come in the same order in each.
   defp same_order?(mine, base) do
