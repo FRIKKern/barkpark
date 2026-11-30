@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   alias Barkpark.{Content, Tenancy}
   alias Barkpark.Content.Forms
+  alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias Barkpark.Content.Warnings
   alias Barkpark.Media.SanityImageAssetDoc
   alias Barkpark.Media.Storage.Access, as: MediaAccess
@@ -166,32 +167,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   end
 
   @doc false
-  def subscribe_to_doc(socket) do
-    old_sub = socket.assigns[:subscribed_doc]
-
-    if old_sub do
-      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, old_sub)
-    end
-
-    case socket.assigns do
-      %{editor_type: type, editor_doc: %{doc_id: doc_id}} when not is_nil(type) ->
-        ws_id = socket.assigns[:current_workspace] && socket.assigns.current_workspace.id
-
-        topic =
-          Content.doc_topic(
-            Content.published_id(doc_id),
-            type,
-            ws_id,
-            socket.assigns.dataset
-          )
-
-        Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
-        assign(socket, subscribed_doc: topic)
-
-      _ ->
-        assign(socket, subscribed_doc: nil)
-    end
-  end
+  def subscribe_to_doc(socket), do: DocTopic.hold(socket, DocTopic.of(socket.assigns))
 
   @doc false
   def track_presence(socket) do
