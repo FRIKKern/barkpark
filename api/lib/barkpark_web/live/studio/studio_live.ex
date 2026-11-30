@@ -945,12 +945,17 @@ defmodule BarkparkWeb.Studio.StudioLive do
   # The word each type in scope reads as in Studio copy — its plugin word or
   # schema title (task-a3bedc86f8a6a517, the task-7b0c9b8ae4ac6f79 ruling).
   # Stamped once on the shell for the client pickers; recomputed only when
-  # the scope or dataset (and so the language) changes, not per navigation.
+  # the scope or dataset (and so the language) changes, or a schema is saved
+  # or deleted (the schema table's version, the per-callback memo the desk's
+  # tree key reads: task-eb3f076a4940da65), not per navigation.
   defp assign_type_labels(socket, dataset) do
     key = {
       socket.assigns[:current_workspace] && socket.assigns.current_workspace.id,
       socket.assigns[:current_project] && socket.assigns.current_project.id,
-      dataset
+      dataset,
+      BarkparkWeb.Studio.Desk.EditorBuild.schema_version(
+        BarkparkWeb.ScopeHelpers.scope_opts(socket)
+      )
     }
 
     if socket.assigns[:type_labels_key] == key do
