@@ -163,6 +163,28 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
       assert held?(a)
     end
 
+    # task-31ff92f48c200868 (Z4): B writes A's row at the same index while A
+    # types, no move. Seen in a two-tab browser on a1373bee82: A's focused
+    # input kept "n1 A" (the diff's value="nB" is not put in a focused
+    # input, and no remote-values push came), A's `_bp_seen` kept its
+    # numbers and the digest of "n1 A", and A's next key wrote "n1 AX" over
+    # B's "nB" with no hold and no banner.
+    @tag shape: shape
+    test "#{shape}-of #{surface} live: A autosaved, B writes A's row at the same index: held, B's note kept",
+         c do
+      {a, inputs, seen} = autosaved(c, @surface, [row("r1", "n1")], @n0, "n1 A")
+      store(c, [row("r1", "nB")])
+
+      assert eventually(fn ->
+               render(a) && Enum.map(assigns(a).editor_form["rows"], & &1["note"]) == ["nB"]
+             end)
+
+      a_posts(a, inputs, seen, "n1 AX", @n0)
+
+      assert notes(c) == [{"r1", "nB"}]
+      assert held?(a)
+    end
+
     # ABA: B writes A's row back to "n1", the value A's page was confirmed
     # at birth, before A's own "n1 A". The page's digest is of "n1 A", the
     # newest it was confirmed: held. On main the birth number read "n1" as
