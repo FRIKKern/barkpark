@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.Shared.BulkTally
 
   # A running action says how far it is this often, at most.
   @tell_ms 250
@@ -119,6 +120,8 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   defp outcome(_action, _other), do: {:failed, reason(nil)}
 
   defp reason({:halted, why}) when is_binary(why), do: why
+  # Another project owns the paper's public URL (`Papers.SlugOwner`).
+  defp reason({:slug_taken, %{slug: slug}}) when is_binary(slug), do: BulkTally.taken_reason(slug)
   defp reason(:publish_not_permitted), do: gettext("Your role cannot publish here")
   defp reason(why) when is_binary(why), do: why
   defp reason(_why), do: gettext("Barkpark refused the change")
