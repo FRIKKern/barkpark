@@ -11,8 +11,9 @@
    edge at rest, in its ground, so nothing moves when the highlight lands. Group labels and the empty line are
    --ui-foreground. At phone width a command keeps UI SDK's touch height whatever the pointer, and the typed text is
    1rem, the size UI SDK gives a coarse pointer.
-   The pinned samples (a filtered list, a list with nothing matching, the command states) are narrower boxes, the
-   states laid in a row, so they sit side by side at phone width.
+   The palette fills its row up to its own width, never a fixed width, so a narrow window never sizes the page to
+   it. The two pinned samples (a filtered list, a list with nothing matching) are narrower boxes, so they sit side by
+   side at phone width; the pinned command states are laid in a row.
    With no script, UI SDK's elements are not defined yet and lay out inline; the list, its groups, labels,
    separator and empty line stand as blocks.
    The look keys only on what UI SDK writes: data-highlighted and data-disabled. The focus ring is base.css's,
@@ -20,18 +21,18 @@
 
 [data-slot="command"] {
   --bark-command-width: calc(var(--ui-spacing) * 88);
-  --bark-command-sample-width: calc(var(--ui-spacing) * 42);
+  --bark-command-sample-width: calc(var(--ui-spacing) * 38);
   --bark-command-text: 0.875rem;
 
-  width: var(--bark-command-width);
-  max-width: 100%;
+  width: 100%;
+  max-width: var(--bark-command-width);
   border-color: var(--ui-input);
   font-size: var(--bark-command-text);
   line-height: 1.25;
 }
 
 [data-slot="command"][data-command-sample] {
-  width: var(--bark-command-sample-width);
+  max-width: var(--bark-command-sample-width);
 }
 
 ui-command-list:not(:defined),
