@@ -135,13 +135,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     # is held as a keyed row's is.
     plain = PlainRowText.units(schema, new_form)
 
-    # A top-level row's strings only: a string in a row inside a row has no
-    # row `key` to name here (`with_row_key/3`), so the page would set it in
-    # whatever input sits at its place (#31279 review, task-7248f171e93b95db).
-    top = Enum.filter(row_units(schema, new_form), &match?([_, _, _], &1))
-
     changed =
-      for path <- top ++ plain,
+      for path <- row_units(schema, new_form) ++ plain,
           old = value_at(old_form, path),
           new = value_at(new_form, path),
           is_binary(old) and is_binary(new) and old != new,
@@ -181,6 +176,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     case row_key(form, key, i) do
       k when is_binary(k) -> Map.put(value, :key, k)
       _ -> value
+    end
+  end
+
+  # A string in a row inside a row names its innermost row, the one the
+  # page's `rowKey/1` finds (`closest("[data-row-key]")`): with no key the
+  # page set B's words in A's focused input one level down (#31279 review,
+  # task-7248f171e93b95db).
+  defp with_row_key(value, form, [_key, i | _] = path) when is_integer(i) do
+    case form |> RowPath.keyed(path) |> List.wrap() |> Enum.filter(&match?({:key, _}, &1)) do
+      [_ | _] = keys ->
+        {:key, k} = List.last(keys)
+        Map.put(value, :key, k)
+
+      [] ->
+        value
     end
   end
 

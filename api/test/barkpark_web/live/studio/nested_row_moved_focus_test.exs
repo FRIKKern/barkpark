@@ -2,10 +2,10 @@ defmodule BarkparkWeb.Studio.NestedRowMovedFocusTest do
   @moduledoc """
   `RowMovedFocusTest` one level down (#31279 review, task-7248f171e93b95db).
   Sections hold items. A's caret rests in item i1's label; B puts item i0
-  in front of i1. A string in a row inside a row has no row `key` for the
-  push to name (`RemoteValues.with_row_key/3`), so no push is sent for it:
-  the page's `takeFocused` would otherwise set B's i0 label in A's focused
-  input, and A's next key would save it into i1, with no banner.
+  in front of i1. The push of the label at items[0] names its innermost
+  row, i0 (`RemoteValues.with_row_key/3`), so the page's `takeFocused`
+  leaves A's i1 input alone. With no key it set B's i0 label in A's
+  focused input, and A's next key saved it into i1, with no banner.
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -174,8 +174,10 @@ defmodule BarkparkWeb.Studio.NestedRowMovedFocusTest do
       b_inserts(c, a)
       focus = pushes(a, focus)
 
-      refute Enum.any?(focus.pushes, &Map.has_key?(&1, focus.name)),
-             "a push named A's nested input: #{inspect(focus.pushes)}"
+      mine = for p <- focus.pushes, Map.has_key?(p, focus.name), do: p[focus.name]
+
+      assert Enum.map(mine, & &1[:key]) == ["i0"],
+             "the push of A's nested input names its row: #{inspect(focus.pushes)}"
 
       before = focus.value
       focus = patched(a, focus)
