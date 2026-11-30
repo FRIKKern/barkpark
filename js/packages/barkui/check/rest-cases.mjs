@@ -656,6 +656,69 @@ const focusMoves = async () => {
   }
 }
 
+const focusProbe = async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    appendFileSync(join(dir, 'button', 'example.html'), `
+<div data-demo-row>
+  <span data-demo-label>Note</span>
+  <input id="button-focus-note" data-slot="input" placeholder="Add a note">
+</div>
+<div data-demo-row><span id="button-focus-pin" data-demo-label>Pinned</span></div>
+`)
+    const css = '.sr-stage[data-part="button"] { padding-bottom: 1200px; } html[data-pin] #button-focus-pin { position: fixed; top: 200px; left: 20px; }'
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { ...PHONE, motion: 'reduce' })
+    const W = (f, a) => page.barkCheck(f, a)
+    const where = () => W(() => [scrollY, visualViewport.pageTop, visualViewport.offsetTop, innerHeight, visualViewport.height].map((n) => Math.round(n * 100) / 100).join('/'))
+    await page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width: 8, height: 900 }, scale: 'device', caret: 'initial' })
+    const geo = await W(() => {
+      const t = document.getElementById('button-focus-note').getBoundingClientRect()
+      return { top: t.top + scrollY, foot: t.bottom + scrollY, h: innerHeight, most: document.documentElement.scrollHeight - innerHeight }
+    })
+    console.log(`    probe geo ${JSON.stringify(geo)}`)
+    const go = (top, focus) => W(async ([top, focus]) => {
+      const f = document.getElementById('button-focus-note')
+      if (focus) f.focus({ preventScroll: true })
+      else f.blur()
+      scrollTo({ left: 0, top, behavior: 'instant' })
+      await window.__barkCheck.still('the page scrolled for the row')
+    }, [top, focus])
+    const places = [1022, 1424, 656, 1500, 300, Math.round(geo.top - 300), Math.round(geo.top - 300) + 0.5]
+    for (const focus of [false, true]) for (const y of places) {
+      await go(y, focus)
+      const seq = [await where()]
+      for (let i = 0; i < 5; i++) {
+        await page.screenshot({ fullPage: true, clip: { x: 0, y: 0, width: 390, height: 1200 }, scale: 'device', caret: 'initial' })
+        seq.push(await where())
+      }
+      const v0 = await where()
+      await page.screenshot({ fullPage: false, clip: { x: 0, y: 0, width: 390, height: 400 }, scale: 'device', caret: 'initial' })
+      console.log(`    probe focus=${focus} from ${y}: full-page shots ${seq.join(' > ')}; a view shot ${v0} > ${await where()}`)
+    }
+    // A fixed box in a full-page clip: drawn the same from two scrolls?
+    await W(() => window.__barkCheck.restyle('pins set or taken off', () => document.documentElement.setAttribute('data-pin', '')))
+    for (const focus of [false, true]) {
+      const pngs = []
+      for (const y of [600, 900, 900]) {
+        await go(y, focus)
+        const png = (await page.screenshot({ fullPage: true, clip: { x: 0, y: 500, width: 390, height: 900 }, scale: 'device', caret: 'initial' })).toString('base64')
+        const box = await W(() => { const r = document.getElementById('button-focus-pin').getBoundingClientRect(); return `${r.top + scrollY}` })
+        pngs.push({ y, after: await where(), box, n: png.length, h: png })
+      }
+      console.log(`    probe pinned focus=${focus}: ${pngs.map((p) => `from ${p.y} to ${p.after}, box at page ${p.box}, ${p.n} bytes`).join('; ')}; 600 vs 900 same: ${pngs[0].h === pngs[1].h && pngs[0].n === pngs[1].n}; 900 vs 900 same: ${pngs[1].h === pngs[2].h && pngs[1].n === pngs[2].n}`)
+    }
+    return true
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 export const REST_CASES = [
   {
     name: 'at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation',
@@ -692,4 +755,5 @@ export const REST_CASES = [
     name: 'at rest: a stage that does not fit the phone view, read with focus in a text box inside it, is captured without the page moving',
     direct: focusMoves,
   },
+  { name: 'probe: how a full-page shot moves a phone page', direct: focusProbe },
 ]
