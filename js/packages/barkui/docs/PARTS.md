@@ -242,7 +242,9 @@ matches; a rule or a pair nobody judges fails the part by name.
   a selector for each popup that wakes. These pass when their rules read back exactly as `@ui-sdk/core` writes
   them (`UI_SDK_SHEETS` in `check/guard.mjs`, held to UI SDK's source by `tests/guard.test.mjs`), known by that
   text and never by an id a page could also give; a reset must still hold every selector the baseline's had. Any
-  other rule in them, and a sheet of the page's own, fails as before.
+  other rule, in those sheets or in a sheet of the page's own, fails as before. A page that writes UI SDK's
+  exact text itself passes too, since it reads the same; that text only resets a popover's look, and part.css
+  wins over it.
 
 ## Surfaces
 
