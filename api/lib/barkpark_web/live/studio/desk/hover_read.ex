@@ -102,27 +102,34 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
 
   @doc "When the read `for_load/2` hands this load was taken (its hover); nil when none."
   def served_at(%{desk_kept_for: {_dataset, type, id}, warm: warm}, build_key) do
-    now = now()
-
-    Enum.find_value(warm, fn
-      {_key, {%{editor_doc: {^build_key, {^type, ^id}, _fetched}}, at} = entry} ->
-        if fresh?(entry, now), do: at
-
-      _other ->
-        nil
-    end)
+    case kept(warm, build_key) do
+      %{{^type, ^id} => {_fetched, at}} -> at
+      _none -> nil
+    end
   end
 
   def served_at(_assigns, _build_key), do: nil
 
-  @doc "The kept documents read under `build_key`, by `{type, id}`."
-  def docs(warm, build_key) do
+  @doc """
+  The kept documents read under `build_key`, by `{type, id}`. A document
+  hovered in more than one list hands its latest read, the one
+  `served_at/2` dates (task-9a702282b674013d).
+  """
+  def docs(warm, build_key),
+    do: Map.new(kept(warm, build_key), fn {doc_key, {fetched, _at}} -> {doc_key, fetched} end)
+
+  defp kept(warm, build_key) do
     now = now()
 
-    for {_key, {%{editor_doc: {^build_key, doc_key, fetched}}, _at} = entry} <- warm,
+    for {_key, {%{editor_doc: {^build_key, doc_key, fetched}}, at} = entry} <- warm,
         fresh?(entry, now),
-        into: %{},
-        do: {doc_key, fetched}
+        reduce: %{} do
+      acc ->
+        case acc do
+          %{^doc_key => {_other, later}} when later >= at -> acc
+          _ -> Map.put(acc, doc_key, {fetched, at})
+        end
+    end
   end
 
   defp stamp(%{editor_doc: {{type, id}, _fetched}} = data, _build_key, {_dataset, type, id}),
