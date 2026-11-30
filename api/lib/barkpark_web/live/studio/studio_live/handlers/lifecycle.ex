@@ -308,6 +308,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       socket =
         socket
         |> RemoteValues.push(local, form, bases)
+        # Row strings: the ones the form took, as on a clean form; the ones
+        # it kept as A's, numbered past A's post (task-976a2908795ae677).
+        |> RemoteValues.push_rows(local, form)
+        |> RemoteValues.note_rows(base, theirs, form)
         |> RichTextRemote.push(local, form)
         |> PostedEdits.remote(local, form)
         |> assign(
