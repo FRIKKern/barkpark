@@ -16001,3 +16001,183 @@ msgid "%{n} skipped: still referenced by other documents — open it to review t
 msgid_plural "%{n} skipped: still referenced by other documents — open each to review the references before unpublishing."
 msgstr[0] "%{n} hoppet over: andre dokumenter viser fortsatt til det. Åpne det for å se gjennom referansene før du avpubliserer."
 msgstr[1] "%{n} hoppet over: andre dokumenter viser fortsatt til dem. Åpne hvert av dem for å se gjennom referansene før du avpubliserer."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "unknown tag '%{name}'"
+msgstr "ukjent tagg '%{name}'"
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "unknown tag '%{name}' — did you mean %{names}?"
+msgstr "ukjent tagg '%{name}' — mente du %{names}?"
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "duplicate of %{id} — extend that document, or declare content.supersedes: \"%{id}\" if this one replaces it"
+msgstr "duplikat av %{id} — utvid det dokumentet, eller oppgi content.supersedes: \"%{id}\" hvis dette dokumentet erstatter det"
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Content must be a map."
+msgstr "Innholdet må være et objekt."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Publish a document with a content object."
+msgstr "Publiser et dokument med et innholdsobjekt."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "`tags` must be an array of {tag, strength, rationale} objects."
+msgstr "`tags` må være en liste med {tag, strength, rationale}-objekter."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Provide tags as a JSON array of objects, not a scalar."
+msgstr "Oppgi tags som en JSON-liste med objekter, ikke som én enkelt verdi."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A description must be non-trivial (at least %{n} characters)."
+msgstr "En beskrivelse må ha innhold (minst %{n} tegn)."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Write a description that summarizes the document in a sentence or two."
+msgstr "Skriv en beskrivelse som oppsummerer dokumentet i en setning eller to."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A published document requires a description."
+msgstr "Et publisert dokument må ha en beskrivelse."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add a `description` string of at least %{n} characters."
+msgstr "Legg til en `description`-tekst på minst %{n} tegn."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A published document requires a `tags` array."
+msgstr "Et publisert dokument må ha en `tags`-liste."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add %{min}–%{max} weighted tags: [{tag, strength, rationale}]."
+msgstr "Legg til %{min}–%{max} vektede tagger: [{tag, strength, rationale}]."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A published document needs at least %{n} tag."
+msgstr "Et publisert dokument trenger minst %{n} tagg."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add at least %{n} weighted tag before publishing."
+msgstr "Legg til minst %{n} vektet tagg før du publiserer."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A document may carry at most %{max} tags (got %{got})."
+msgstr "Et dokument kan ha høyst %{max} tagger (fikk %{got})."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Keep the %{max} strongest tags; drop the rest."
+msgstr "Behold de %{max} sterkeste taggene, og fjern resten."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Each tag must be a {tag, strength, rationale} object."
+msgstr "Hver tagg må være et {tag, strength, rationale}-objekt."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Replace entry #%{i} with an object carrying tag, strength and rationale."
+msgstr "Erstatt oppføring #%{i} med et objekt som har tag, strength og rationale."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A tag must match ^[a-z0-9-]+$ (lowercase letters, digits, hyphens)."
+msgstr "En tagg må samsvare med ^[a-z0-9-]+$ (små bokstaver, sifre og bindestreker)."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Rewrite tag #%{i} %{tag} using only a-z, 0-9 and hyphens."
+msgstr "Skriv om tagg #%{i} %{tag} med bare a-z, 0-9 og bindestreker."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Each tag entry requires a `tag` string."
+msgstr "Hver taggoppføring må ha en `tag`-tekst."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add a `tag` string to entry #%{i}."
+msgstr "Legg til en `tag`-tekst i oppføring #%{i}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Strength must be an integer %{min}–%{max} (got %{got})."
+msgstr "Styrken må være et heltall %{min}–%{max} (fikk %{got})."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Set entry #%{i} strength within %{min}–%{max}."
+msgstr "Sett styrken i oppføring #%{i} innenfor %{min}–%{max}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Strength must be an integer %{min}–%{max}."
+msgstr "Styrken må være et heltall %{min}–%{max}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Set entry #%{i} strength to a whole number between %{min} and %{max}."
+msgstr "Sett styrken i oppføring #%{i} til et heltall mellom %{min} og %{max}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A rationale must be at least %{n} characters — it calibrates the strength."
+msgstr "En begrunnelse må ha minst %{n} tegn — den kalibrerer styrken."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Explain in entry #%{i} why this tag earns its strength (≥%{n} chars)."
+msgstr "Forklar i oppføring #%{i} hvorfor taggen fortjener styrken sin (≥%{n} tegn)."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Each tag entry requires a `rationale` string."
+msgstr "Hver taggoppføring må ha en `rationale`-tekst."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add a `rationale` (≥%{n} chars) to entry #%{i}."
+msgstr "Legg til en `rationale` (≥%{n} tegn) i oppføring #%{i}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Every tag must carry a distinct strength (ties are ambiguous — the main tag is the unique maximum)."
+msgstr "Hver tagg må ha sin egen styrke (like styrker er tvetydige — hovedtaggen er det ene maksimumet)."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Nudge tied strengths apart so each tag has its own weight and one tag is clearly primary."
+msgstr "Skyv like styrker fra hverandre, så hver tagg får sin egen vekt og én tagg tydelig er hovedtaggen."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A document may not carry the same tag twice."
+msgstr "Et dokument kan ikke ha samme tagg to ganger."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Remove the duplicate tag; keep the single entry with the strength you mean."
+msgstr "Fjern den doble taggen, og behold den ene oppføringen med styrken du mener."
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/paper.ex
+#, elixir-autogen, elixir-format
+msgid "Publish blocked — %{detail}"
+msgstr "Publisering blokkert — %{detail}"
