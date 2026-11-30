@@ -39,6 +39,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.IncomingRefs
   alias BarkparkWeb.Studio.Desk.InspectDialog
   alias BarkparkWeb.Studio.Desk.ItemRefs
+  alias BarkparkWeb.Studio.Desk.JustSaved
   alias BarkparkWeb.Studio.Desk.LeaveGuard
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.NewDoc
@@ -420,6 +421,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # message. It meets the same ones: nothing is written while an old revision
   # or the published version is shown, into a document deleted elsewhere, or
   # from the form of a draft discarded elsewhere.
+  # The footer's "Saved" window of a save is over (`JustSaved`).
+  def handle_info({:desk_saved_over, row}, socket), do: {:noreply, JustSaved.over(socket, row)}
+
   def handle_info({:tree_codelist_pick, _msg} = message, socket) do
     cond do
       shut?(socket.assigns) -> {:noreply, socket}
@@ -448,6 +452,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> PublishedView.follow()
       |> NewDoc.settle()
       |> SlugInUse.refresh()
+      |> JustSaved.follow()
       |> assign(:panes, [])
 
   # A document the desk opens from a document node of its own (an
