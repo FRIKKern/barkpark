@@ -75,34 +75,44 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
         RemoteValues.free_text?(%{fields: subs}, sub)
 
   @doc """
-  How many rows at the head of the list at `key` sit at the same index in
-  `base`, `theirs` and `form` (task-8527909c476dd3ef). A side with as many
-  rows as `base` shifts none. One that added or dropped rows did so at one
-  place (`shift_at/2`): rows before it stay where they were, rows from it on
-  are paired by index with another row on some side, so B's change there is
-  noted nowhere (task-f8b0e61c798e9f49).
+  The indexes of the list at `key` where B's change in `theirs` is noted
+  against A's row in `form` (task-8527909c476dd3ef): rows at the same index
+  in `base`, `theirs` and `form`. A side with as many rows as `base` shifts
+  none. One that added or dropped rows did so at one place (`places/2`):
+  rows before it stay where they were, rows from it on are paired by index
+  with another row on some side, so B's change there is noted nowhere
+  (task-f8b0e61c798e9f49), with one exception on a tie (`clash?/4`).
   """
-  def aligned(base, theirs, form, key) do
+  def noted_rows(base, theirs, form, key) do
     rows = List.wrap(Map.get(base, key))
+    mine = List.wrap(Map.get(form, key))
+    side = List.wrap(Map.get(theirs, key))
 
-    min(
-      shift_at(rows, List.wrap(Map.get(theirs, key))),
-      shift_at(rows, List.wrap(Map.get(form, key)))
-    )
+    upto =
+      case places(rows, mine) do
+        :same -> length(mine)
+        [p | _] -> p
+      end
+
+    case places(rows, side) do
+      :same ->
+        MapSet.new(0..(upto - 1)//1)
+
+      [p | _] = tied ->
+        MapSet.new(for i <- 0..(upto - 1)//1, i < p or clash?(rows, side, tied, i), do: i)
+    end
   end
 
-  # Where `side` added or dropped its rows: the place `p` that leaves the
+  # Where `side` added or dropped its rows: each place `p` that leaves the
   # fewest rows changed when its rows before `p` are paired with the base's
   # by index and those after the added (or dropped) rows by index from
-  # there (task-83c93b7f1abd27eb). A row put in front and the row it pushed
-  # down edited in one save is a shift at 0, not an edit of r0. When two
-  # places change as many rows, nothing says which one it was: the first,
-  # as rows before it sit at the same index under each, and none from it on
-  # is noted against another row. A's page still shows the clash banner for
-  # B's frame.
-  defp shift_at(base, side) when length(base) == length(side), do: length(side)
+  # there (task-83c93b7f1abd27eb), smallest first. A row put in front and
+  # the row it pushed down edited in one save is a shift at 0, not an edit
+  # of r0. When places tie, nothing says which one it was: rows before the
+  # smallest sit at the same index under each.
+  defp places(base, side) when length(base) == length(side), do: :same
 
-  defp shift_at(base, side) do
+  defp places(base, side) do
     {long, short} = if length(side) > length(base), do: {side, base}, else: {base, side}
     d = length(long) - length(short)
 
@@ -113,13 +123,44 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
       end
 
     least = costs |> Enum.map(&elem(&1, 1)) |> Enum.min()
-
-    # The smallest place of those tied.
-    hd(for {p, ^least} <- costs, do: p)
+    for {p, ^least} <- costs, do: p
   end
 
   defp changed(rows, others),
     do: rows |> Enum.zip(others) |> Enum.count(fn {a, b} -> a != b end)
+
+  # On a tie (#31242 review, Q12): a row from the smallest place on is
+  # noted when B changed or dropped it under every tied place, so it clashes
+  # with A's words whichever place it was. It is noted against what `side`
+  # holds at its index, the string a post there is held on
+  # (`RemoteValues.row_lagging?/4`), unless that is B's added row under
+  # some tied place (Q11's nX) or a base row B left as it was at another
+  # index: a note naming another row (task-f8b0e61c798e9f49).
+  defp clash?(base, side, tied, i) do
+    at = Enum.at(side, i)
+
+    i < length(side) and Enum.all?(tied, &(fate(base, side, &1, i) != {:kept, Enum.at(base, i)})) and
+      not Enum.any?(tied, &added?(base, side, &1, i)) and
+      not Enum.any?(Enum.with_index(base), fn {row, j} -> j != i and row == at end)
+  end
+
+  # What `side` made of base row `i` under place `p`.
+  defp fate(base, side, p, i) do
+    d = length(side) - length(base)
+
+    cond do
+      i < p -> {:kept, Enum.at(side, i)}
+      d > 0 -> {:kept, Enum.at(side, i + d)}
+      i < p - d -> :dropped
+      true -> {:kept, Enum.at(side, i + d)}
+    end
+  end
+
+  # Whether row `i` of `side` is one `side` added under place `p`.
+  defp added?(base, side, p, i) do
+    d = length(side) - length(base)
+    d > 0 and i >= p and i < p + d
+  end
 
   @doc "The digest of `value`, the string `sub` of a row that names no one row."
   def digest(sub, value) when is_binary(sub) and is_binary(value),

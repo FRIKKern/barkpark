@@ -296,6 +296,34 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       assert noted(a) == []
     end
 
+    # #31242 review, Q12 and Q10b: B edits r0 and drops a row in one save.
+    # Places 0 and 1 tie, and under each B changed or dropped A's r0: r0 is
+    # noted against B's r0, and A's post is held, as on main.
+    for {name, base, theirs} <- [
+          {"Q12: B edits r0 and drops the last row", ["n1", "n2"], ["nB"]},
+          {"Q10b: B edits r0 and drops the middle row", ["n1", "n2", "n3"], ["nB", "n3"]}
+        ] do
+      @base base
+      @theirs theirs
+
+      test "#{surface} dirty: A typed in r0, #{name}: r0 is noted, A's post is held, B's r0 kept",
+           c do
+        {a, inputs, seen} = live_page(c, @surface, Enum.map(@base, &keyless/1))
+        dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+        store(c, Enum.map(@theirs, &keyless/1))
+        assert eventually(fn -> told?(a) end), "B's frame raised no clash banner"
+        assert noted(a) == [["rows", 0, "note"]]
+
+        {_, seen} = remote_taken(a, inputs, seen, nil)
+        a_posts(a, Map.put(drawn(a), @n0, "n1 A"), seen, "n1 AX", @n0)
+
+        # On f34fd00d92: nothing noted, A's post saved "n1 AX" over B's nB.
+        assert hd(doc_notes(c)) == "nB", inspect(doc_notes(c))
+        assert told?(a)
+      end
+    end
+
     # Two places change as many rows: B edited r0 and added a copy of the
     # last row, at r2 or at r3. Both pair r0 by index, so r0 is noted; no
     # row from r2 on is. A is told.

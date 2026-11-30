@@ -211,18 +211,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   # front, the index names another row on each side, and B's change would
   # be noted against a row of A's that B never touched
   # (task-f8b0e61c798e9f49). Rows before it, or before rows added at the
-  # end, are noted (`PlainRowText.aligned/4`, task-8527909c476dd3ef).
+  # end, are noted (`PlainRowText.noted_rows/4`, task-8527909c476dd3ef).
   defp note_plain(socket, base, theirs, form) do
     units = PlainRowText.units(socket.assigns[:editor_schema], form)
 
-    aligned =
+    noted =
       Map.new(
         Enum.uniq(for [key, _, _] <- units, do: key),
-        &{&1, PlainRowText.aligned(base, theirs, form, &1)}
+        &{&1, PlainRowText.noted_rows(base, theirs, form, &1)}
       )
 
     for [key, i, _sub] = at <- units,
-        i < aligned[key],
+        i in noted[key],
         old = value_at(base, at),
         new = value_at(theirs, at),
         is_binary(old) and is_binary(new) and old != new and value_at(form, at) != new,
