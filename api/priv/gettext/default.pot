@@ -15974,3 +15974,183 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Another project in this workspace already publishes a paper at /papers/%{slug}. Nothing was published. Use a different slug, or ask that project to unpublish its paper."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "unknown tag '%{name}'"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "unknown tag '%{name}' — did you mean %{names}?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "duplicate of %{id} — extend that document, or declare content.supersedes: \"%{id}\" if this one replaces it"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Content must be a map."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Publish a document with a content object."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "`tags` must be an array of {tag, strength, rationale} objects."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Provide tags as a JSON array of objects, not a scalar."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A description must be non-trivial (at least %{n} characters)."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Write a description that summarizes the document in a sentence or two."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A published document requires a description."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add a `description` string of at least %{n} characters."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A published document requires a `tags` array."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add %{min}–%{max} weighted tags: [{tag, strength, rationale}]."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A published document needs at least %{n} tag."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add at least %{n} weighted tag before publishing."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A document may carry at most %{max} tags (got %{got})."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Keep the %{max} strongest tags; drop the rest."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Each tag must be a {tag, strength, rationale} object."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Replace entry #%{i} with an object carrying tag, strength and rationale."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A tag must match ^[a-z0-9-]+$ (lowercase letters, digits, hyphens)."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Rewrite tag #%{i} %{tag} using only a-z, 0-9 and hyphens."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Each tag entry requires a `tag` string."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add a `tag` string to entry #%{i}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Strength must be an integer %{min}–%{max} (got %{got})."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Set entry #%{i} strength within %{min}–%{max}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Strength must be an integer %{min}–%{max}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Set entry #%{i} strength to a whole number between %{min} and %{max}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A rationale must be at least %{n} characters — it calibrates the strength."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Explain in entry #%{i} why this tag earns its strength (≥%{n} chars)."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Each tag entry requires a `rationale` string."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Add a `rationale` (≥%{n} chars) to entry #%{i}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Every tag must carry a distinct strength (ties are ambiguous — the main tag is the unique maximum)."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Nudge tied strengths apart so each tag has its own weight and one tag is clearly primary."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "A document may not carry the same tag twice."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
+#, elixir-autogen, elixir-format
+msgid "Remove the duplicate tag; keep the single entry with the strength you mean."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/handlers/paper.ex
+#, elixir-autogen, elixir-format
+msgid "Publish blocked — %{detail}"
+msgstr ""
