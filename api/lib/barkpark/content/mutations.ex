@@ -2066,7 +2066,7 @@ defmodule Barkpark.Content.Mutations do
   # different one (a declaring type's `content["title"]` shadowing the column)
   # with a different remedy, and it is not this row.
   defp patch_protected_keys(patch, type, dataset, opts) do
-    base = ~w(title status _id _type _rev)
+    base = ~w(title status _id _type _rev _draft _publishedId _createdAt _updatedAt)
 
     if patch_mentions_status?(patch) and is_binary(type) and
          Writer.schema_declares_status?(type, dataset, opts) do
