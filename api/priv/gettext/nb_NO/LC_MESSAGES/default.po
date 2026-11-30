@@ -15980,6 +15980,28 @@ msgstr "et annet prosjekt i dette arbeidsområdet publiserer allerede %{url}, s�
 msgid "Another project in this workspace already publishes a paper at /papers/%{slug}. Nothing was published. Use a different slug, or ask that project to unpublish its paper."
 msgstr "Et annet prosjekt i dette arbeidsområdet publiserer allerede en artikkel på /papers/%{slug}. Ingenting ble publisert. Bruk en annen slug, eller be det prosjektet om å avpublisere artikkelen sin."
 
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} cancelled by plugin rules"
+msgstr "%{n} avbrutt av utvidelsesregler"
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} failed"
+msgstr "%{n} mislyktes"
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} had no draft changes to publish."
+msgstr "%{n} hadde ingen utkastendringer å publisere."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} skipped: still referenced by other documents — open it to review the references before unpublishing."
+msgid_plural "%{n} skipped: still referenced by other documents — open each to review the references before unpublishing."
+msgstr[0] "%{n} hoppet over: andre dokumenter viser fortsatt til det. Åpne det for å se gjennom referansene før du avpubliserer."
+msgstr[1] "%{n} hoppet over: andre dokumenter viser fortsatt til dem. Åpne hvert av dem for å se gjennom referansene før du avpubliserer."
+
 #: lib/barkpark_web/live/studio/studio_live/shared/wall_text.ex
 #, elixir-autogen, elixir-format
 msgid "unknown tag '%{name}'"
