@@ -139,6 +139,9 @@ defmodule BarkparkWeb.Studio.RowKeylessRejoinTest do
 
       assert eventually(fn -> Enum.map(doc_rows(c), & &1["note"]) == ["n1 A"] end)
       refute assigns(a2)[:doc_conflict]
+      # The page is told the store holds its words: a later rejoin reads it.
+      ok = BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText.digest("note", "n1 A")
+      assert_push_event(a2, "bp:form-confirmed", %{oks: %{@n0 => ^ok}}, 3_000)
     end
   end
 end
