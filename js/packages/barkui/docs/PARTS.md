@@ -237,7 +237,14 @@ matches; a rule or a pair nobody judges fails the part by name.
   after the demo has run, after every press step and at the end of each light's run, every value a
   `style` attribute in a stage has held holds placement only (see "Placement"), the stylesheets, their
   rules and the adopted sheets must be the build's own, and no animation may run from script. A failure
-  names what changed.
+  names what changed, a `<style>` by its id. UI SDK writes two sheets of its own when a popup is prepared or
+  first wakes, which may come after the baseline was read: its hidden sheet and its popover reset, which grows
+  a selector for each popup that wakes. These pass when their rules read back exactly as `@ui-sdk/core` writes
+  them (`UI_SDK_SHEETS` in `check/guard.mjs`, held to UI SDK's source by `tests/guard.test.mjs`), known by that
+  text and never by an id a page could also give; a reset must still hold every selector the baseline's had. Any
+  other rule, in those sheets or in a sheet of the page's own, fails as before. A page that writes UI SDK's
+  exact text itself passes too, since it reads the same: the reset only clears a popover's look, which part.css
+  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`.
 
 ## Surfaces
 
