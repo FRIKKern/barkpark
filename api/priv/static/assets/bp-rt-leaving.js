@@ -21,7 +21,8 @@
 // server reads it as a post of the page before the patch, as it reads one
 // that was on its way: the words are kept, written or shown in the banner.
 // An input that stayed posts as before, and one whose debounce has run, or
-// that blurred (LiveView posts it then), is not pending.
+// that blurred (LiveView posts it then, and Chrome blurs a focused editor as
+// a patch removes it; Firefox does not), is not pending.
 
 (() => {
   if (window.BarkparkRtLeaving) return;
@@ -107,7 +108,9 @@
     const was = read;
     read = null;
     if (!was) return;
-    const left = was.inputs.filter((el) => !document.body.contains(el));
+    // An input that blurred during the patch was posted by LiveView while it
+    // was still on the page (Chrome blurs a focused element it removes).
+    const left = was.inputs.filter((el) => pending.has(el) && !document.body.contains(el));
     if (!left.length) return;
     for (const el of left) forget(el);
     // The whole form is in one post; it names the first input that left.

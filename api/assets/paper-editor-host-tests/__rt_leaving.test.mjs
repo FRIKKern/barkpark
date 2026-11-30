@@ -161,6 +161,19 @@ await check("words LiveView posted on the input's blur: nothing is pushed", asyn
   assert.equal(ran.length, 0);
 });
 
+await check("an editor blurred as the patch removes it (Chrome) was posted by LiveView then: nothing is pushed", async () => {
+  const { window, document, ran, patch, type } = setup();
+  type("bp-rt-hidden-w1", "<p>copy</p><p>new A</p>");
+  patch((doc) => {
+    // Chrome's focusout on the removed editor: the field bridge blurs its
+    // input while it is still on the page, and LiveView posts it.
+    doc.getElementById("bp-rt-hidden-w1").dispatchEvent(new window.Event("blur"));
+    dropFirst(doc);
+  });
+  await tick();
+  assert.equal(ran.length, 0);
+});
+
 await check("a removed editor is pushed once; the next patch pushes nothing more", async () => {
   const { ran, patch, type } = setup();
   type("bp-rt-hidden-w1", "<p>copy</p><p>new A</p>");
