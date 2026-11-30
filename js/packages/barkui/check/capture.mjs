@@ -48,6 +48,8 @@ export async function capture(page, world, clip) {
     : { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h }, fullPage: true }
   shots.taken++
   let follow = !inView
+  // Where the page goes back to after a move: where it was, or where the browser put it once that move is followed.
+  let at = [left, top]
   for (let n = 1; ; n++) {
     const png = await page.screenshot({ ...shot, scale: 'device', caret: 'initial' })
     if (!inView && !drawn) await world(() => (window.__barkFullShot = true))
@@ -70,11 +72,11 @@ export async function capture(page, world, clip) {
       for (let y = t; y < b; y += 8) for (let x = l; x < r; x += 8) for (const n of document.elementsFromPoint(x - scrollX, y - scrollY)) hit.add(n)
       const placed = (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement))
       return { was, pinned: [...hit].some(placed) }
-    }, [left, top, clip, follow])
+    }, [...at, clip, follow])
     if (!moved) return png.toString('base64')
     follow = false
     if (moved.followed) {
-      ;[left, top] = moved.was
+      at = moved.was
       shots.followed++
       continue
     }
@@ -82,7 +84,7 @@ export async function capture(page, world, clip) {
       shots.moved++
       return png.toString('base64')
     }
-    if (n === TRIES) throw new Error(`the check could not read (not a fault of the part): the page moved during the capture ${TRIES} times, from scroll ${left}, ${top} to ${moved.was.join(', ')}`)
+    if (n === TRIES) throw new Error(`the check could not read (not a fault of the part): the page moved during the capture ${TRIES} times, from scroll ${at.join(', ')} to ${moved.was.join(', ')}`)
     shots.again++
   }
 }
