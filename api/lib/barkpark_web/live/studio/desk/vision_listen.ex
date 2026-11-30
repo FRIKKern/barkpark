@@ -24,7 +24,9 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
   Each change goes to the page as the `desk-vision-listen` event (`kind:
   "mutation"`), with the listen stream's fields. The Listen ends on Stop, on a
   new Listen, when the page's dataset changes or Vision is left, and when the
-  LiveView ends.
+  LiveView ends. A stream that dies without a word (killed, or crashed before
+  it could say so) is watched: the page is told `closed`, as a dropped
+  connection is.
   """
 
   use Gettext, backend: BarkparkWeb.Gettext
@@ -59,7 +61,13 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
             filter: filter
           )
 
-        listening = %{pid: pid, ref: ref, id: id, page_dataset: socket.assigns.dataset}
+        listening = %{
+          pid: pid,
+          ref: ref,
+          monitor: Process.monitor(pid),
+          id: id,
+          page_dataset: socket.assigns.dataset
+        }
 
         {:noreply,
          socket
@@ -82,6 +90,14 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
   def handle_info({:vision_listen, ref, message}, socket) do
     case socket.assigns[:vision_listen] do
       %{ref: ^ref, id: id} -> {:noreply, tell(socket, id, message)}
+      _ -> {:noreply, socket}
+    end
+  end
+
+  # The stream died before it said anything: the page shows the Listen closed.
+  def handle_info({:DOWN, monitor, :process, _pid, _reason}, socket) do
+    case socket.assigns[:vision_listen] do
+      %{monitor: ^monitor, id: id} -> {:noreply, tell(socket, id, :closed)}
       _ -> {:noreply, socket}
     end
   end
@@ -134,7 +150,15 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
     end
   end
 
-  defp ended(socket), do: assign(socket, :vision_listen, nil)
+  # The stream's end is no longer news: its :DOWN, sent or still to come, is dropped.
+  defp ended(socket) do
+    case socket.assigns[:vision_listen] do
+      %{monitor: monitor} -> Process.demonitor(monitor, [:flush])
+      _ -> :ok
+    end
+
+    assign(socket, :vision_listen, nil)
+  end
 
   defp listen_id(%{"id" => id}) when is_integer(id), do: id
   defp listen_id(_), do: 0
