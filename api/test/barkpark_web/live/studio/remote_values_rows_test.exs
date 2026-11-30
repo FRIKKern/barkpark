@@ -82,8 +82,13 @@ defmodule BarkparkWeb.Studio.RemoteValuesRowsTest do
     # Another row at that index: untaken whatever the number.
     assert RemoteValues.row_untaken?(s, ["rows", 0, "note"], seen(%{name => 100}), false)
 
-    # No number, an old page, or a socket that sent none: as before.
-    refute RemoteValues.row_untaken?(s, ["rows", 0, "note"], seen(%{}), false)
+    # No number for another row at that index: nothing says what the page
+    # was shown there, so untaken (task-6682fbe815b55cfc). For the same row,
+    # no number is taken, as before.
+    assert RemoteValues.row_untaken?(s, ["rows", 0, "note"], seen(%{}), false)
+    refute RemoteValues.row_untaken?(s, ["rows", 0, "note"], seen(%{}), true)
+
+    # An old page, or a socket that sent none: as before.
     refute RemoteValues.row_untaken?(s, ["rows", 0, "note"], Jason.encode!(%{name => 0}), false)
     refute RemoteValues.row_untaken?(socket(%{}), ["rows", 0, "note"], seen(%{name => 0}), false)
     refute RemoteValues.row_untaken?(s, ["rows", 0, "note"], nil, false)
