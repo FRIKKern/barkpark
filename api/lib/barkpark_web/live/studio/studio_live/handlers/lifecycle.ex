@@ -135,6 +135,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # (`fresher/2`): the save was written over it, so the store already holds
   # what it carried.
   #
+  # A frame older than another editor's frame already taken is dropped
+  # (`older_than_taken?/2`, task-5c066a1b55cba8bf): each writer broadcasts
+  # from its own process, so two writers' frames can come in either order,
+  # and the older one put its text back over the newer one the store holds.
+  #
   # A frame of another document is dropped (`open_doc?/2`,
   # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
   # frame already in the mailbox when the editor moved to another document,
@@ -148,6 +153,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply, socket}
 
       not open_doc?(frame, socket.assigns.editor_doc) ->
+        {:noreply, socket}
+
+      older_than_taken?(frame, socket) ->
         {:noreply, socket}
 
       other_project?(msg, socket.assigns) ->
@@ -253,6 +261,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     do: if(DateTime.compare(sent, own) == :lt, do: doc, else: frame)
 
   defp fresher(frame, _doc), do: frame
+
+  # The frame is stamped before another editor's frame this tab already took
+  # in (`editor_store_doc`), over the row it still holds: the same rule as
+  # `base_doc/1`, so a read, a write, a Discard or a Publish of this tab's
+  # since then lets any frame in again.
+  defp older_than_taken?(%{updated_at: %DateTime{} = sent}, socket) do
+    case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
+      {%{doc_id: id, updated_at: %DateTime{} = seen}, %{doc_id: own_id} = own} ->
+        Content.published_id(id) == Content.published_id(own_id) and
+          socket.assigns[:editor_store_over] == row_key(own) and
+          DateTime.compare(sent, seen) == :lt
+
+      _ ->
+        false
+    end
+  end
+
+  defp older_than_taken?(_frame, _socket), do: false
 
   # The frame is of the document the editor holds: the same published id, a
   # draft's or the published version's.
