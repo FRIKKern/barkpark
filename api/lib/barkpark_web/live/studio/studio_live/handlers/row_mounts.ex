@@ -95,16 +95,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
   def drawn(assigns) do
     counts = assigns[:editor_row_mounts] || %{}
 
-    cond do
-      assigns[:editor_rt_index_ids] == true -> Map.put(counts, :index_ids, true)
-      assigns[:editor_row_index_ids] == true -> Map.put(counts, :row_index_ids, true)
-      true -> counts
-    end
+    counts =
+      cond do
+        assigns[:editor_rt_index_ids] == true -> Map.put(counts, :index_ids, true)
+        assigns[:editor_row_index_ids] == true -> Map.put(counts, :row_index_ids, true)
+        true -> counts
+      end
+
+    # A page drawn before outer rows took their keys too
+    # (task-7955122ee0f2522c): its inner ids keep the outer indexes.
+    if assigns[:editor_outer_index_ids] == true,
+      do: Map.put(counts, :outer_index_ids, true),
+      else: counts
   end
 
   @doc """
-  `data-bp-rt-ids` on the editor form: \"rows\" when a row's rich text and
-  its text inputs are drawn under the row's key (task-7fbf731712a3ab96),
+  `data-bp-rt-ids` on the editor form: \"paths\" when a row's rich text
+  and its text inputs are drawn under the keys of the row and of each row
+  it sits in (task-7955122ee0f2522c), \"rows\" when under the row's key only
+  and the outer rows' indexes (task-7fbf731712a3ab96),
   \"key\" when only its rich text is (a page drawn before), nil when
   neither is.
   """
@@ -112,7 +121,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
     cond do
       assigns[:editor_rt_index_ids] == true -> nil
       assigns[:editor_row_index_ids] == true -> "key"
-      true -> "rows"
+      assigns[:editor_outer_index_ids] == true -> "rows"
+      true -> "paths"
     end
   end
 

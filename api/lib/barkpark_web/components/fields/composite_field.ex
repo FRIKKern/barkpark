@@ -981,6 +981,14 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   defp rt_input_id(%{row_mounts: %{index_ids: true}} = assigns, child, _key),
     do: sub_id(assigns, child)
 
+  #
+  # Each row the path goes through is named by its key too, where the key is
+  # that row's alone (task-7955122ee0f2522c): with the outer row's index in
+  # it, another editor's move of the outer rows gave an inner row's editor a
+  # new id, and A's words in it went the same way. An outer row with no key,
+  # or one it shares, keeps its index. A page drawn before this, rejoined
+  # after a deploy (`outer_index_ids`, `RejoinForm.loaded/1`), keeps the
+  # outer indexes it drew.
   defp rt_input_id(%{root: %{} = root, path: path} = assigns, child, key)
        when is_binary(path) and is_binary(key) and key != "" do
     at = FieldPath.parse_path(path)
@@ -989,7 +997,11 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
          i when is_integer(i) <- List.last(at),
          rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
          1 <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) do
-      keyed = String.replace(path, ~r/\[#{i}\]$/, "[k#{:erlang.phash2(key)}]")
+      keyed =
+        if match?(%{outer_index_ids: true}, Map.get(assigns, :row_mounts)),
+          do: String.replace(path, ~r/\[#{i}\]$/, "[k#{:erlang.phash2(key)}]"),
+          else: keyed_path(path, at, root, key)
+
       input_id(keyed, assigns.field.name, child)
     else
       _ -> sub_id(assigns, child)
@@ -997,6 +1009,35 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   end
 
   defp rt_input_id(assigns, child, _key), do: sub_id(assigns, child)
+
+  # `path` with each row index it holds put as its row's key (`k<hash>`),
+  # where that row's key is unique among its rows; else the index. Each
+  # `[n]` of the path is one integer of `at`, in order.
+  defp keyed_path(path, at, root, key) do
+    tokens =
+      for {i, n} <- Enum.with_index(at), is_integer(i) do
+        rows = FormPath.get(root, Enum.take(at, n))
+        rk = is_list(rows) && match?(%{}, Enum.at(rows, i)) && Enum.at(rows, i)["_key"]
+
+        if is_binary(rk) and rk != "" and Enum.count(rows, &match?(%{"_key" => ^rk}, &1)) == 1,
+          do: "[k#{:erlang.phash2(rk)}]",
+          else: "[#{i}]"
+      end
+
+    parts = Regex.split(~r/\[\d+\]/, path, include_captures: true)
+    slots = Enum.count(parts, &Regex.match?(~r/^\[\d+\]$/, &1))
+
+    if slots == length(tokens) do
+      parts
+      |> Enum.map_reduce(tokens, fn part, left ->
+        if Regex.match?(~r/^\[\d+\]$/, part), do: {hd(left), tl(left)}, else: {part, left}
+      end)
+      |> elem(0)
+      |> Enum.join()
+    else
+      String.replace(path, ~r/\[#{List.last(at)}\]$/, "[k#{:erlang.phash2(key)}]")
+    end
+  end
 
   defp child_id_base(%{id_base: base}, child) when is_binary(base),
     do: base <> "." <> to_string(child)
