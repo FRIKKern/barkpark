@@ -175,7 +175,7 @@ defmodule BarkparkWeb.Studio.NestedRowRichTextMovedMountTest do
          c do
       store(c, [section("s1", [item("i1", "one")]), section("s2", [item("i2", "two")])])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["paths"]
+      assert ids_attr(a) == ["copies"]
 
       old = rejoined(c, @surface, join_params(a, "rows"))
       [{_, w1, h1}, {_, w2, h2}] = mounts(old)
@@ -187,9 +187,9 @@ defmodule BarkparkWeb.Studio.NestedRowRichTextMovedMountTest do
 
       assert ids_attr(old) == ["rows"]
 
-      again = rejoined(c, @surface, join_params(a, "paths"))
+      again = rejoined(c, @surface, join_params(a, "copies"))
       assert mounts(again) == mounts(a)
-      assert ids_attr(again) == ["paths"]
+      assert ids_attr(again) == ["copies"]
     end
 
     # Control: an outer row with no `_key` names no one row: its index, as

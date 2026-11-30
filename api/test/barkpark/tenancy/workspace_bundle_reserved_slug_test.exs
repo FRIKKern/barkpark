@@ -252,7 +252,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleReservedSlugTest do
       # The seat is no longer a string, so `assert_root_slug_not_vacant_reserved!/2`
       # — which polices reserved SLUGS — sees nothing wrong with this bundle: its
       # root slug is ordinary. The claim rides in the COLUMN instead, through the
-      # raw COPY that reaches no changeset. If `settle_default_seat!/2` did not
+      # raw COPY that reaches no changeset. If `DefaultSeat.settle!/2` did not
       # clear it, moving the seat off the slug would have RELOCATED the capture
       # rather than closed it.
       {src, bundle, src_manifest} = exported_source_with_slug!(unique("ordinary"))
@@ -289,7 +289,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleReservedSlugTest do
       {manifest, dumps} = Archive.unpack(bundle)
       crafted = repack(manifest, Map.put(dumps, "workspaces", claim_seat(manifest, dumps)))
 
-      # WHICH WALL CATCHES IT, and why it is the coarser one. `settle_default_seat!/2`
+      # WHICH WALL CATCHES IT, and why it is the coarser one. `DefaultSeat.settle!/2`
       # runs after the members land, so with the seat OCCUPIED the partial unique
       # index gets there first and aborts the COPY — a Postgrex 23505, which the
       # HTTP edge renders as a logged 500 rather than the 422 invalid_bundle a

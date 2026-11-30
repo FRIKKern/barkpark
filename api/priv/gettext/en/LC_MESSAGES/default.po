@@ -15977,3 +15977,25 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Another project in this workspace already publishes a paper at /papers/%{slug}. Nothing was published. Use a different slug, or ask that project to unpublish its paper."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} cancelled by plugin rules"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} failed"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} had no draft changes to publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{n} skipped: still referenced by other documents — open it to review the references before unpublishing."
+msgid_plural "%{n} skipped: still referenced by other documents — open each to review the references before unpublishing."
+msgstr[0] ""
+msgstr[1] ""

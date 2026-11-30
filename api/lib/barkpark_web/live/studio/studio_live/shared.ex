@@ -1269,12 +1269,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           BulkTally.add(tally, result)
         end)
 
-      verb = if kind == :publish, do: "Published", else: "Unpublished"
       advisories = Warnings.drain()
-      flash = BulkTally.flash(tally, verb, length(ids))
+      flash = BulkTally.flash(tally, kind, length(ids))
 
       flash =
-        case bulk_skip_note(kind, tally.unchanged, length(referenced)) do
+        case BulkTally.skip_note(kind, tally.unchanged, length(referenced)) do
           "" -> flash
           note -> String.trim_trailing(flash, ".") <> "." <> note
         end
@@ -1285,26 +1284,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       |> rebuild_panes()
       |> TextConfirmed.redrawn(socket)
     end
-  end
-
-  # The sentences a bulk flash adds for documents it did not act on — never
-  # counted as failures, always saying why.
-  defp bulk_skip_note(kind, unchanged, referenced) do
-    nothing =
-      cond do
-        unchanged == 0 -> ""
-        kind == :publish -> " #{unchanged} had no draft changes to publish."
-        true -> " #{unchanged} #{if unchanged == 1, do: "was", else: "were"} not published."
-      end
-
-    refs =
-      if referenced == 0,
-        do: "",
-        else:
-          " #{referenced} skipped: still referenced by other documents — open " <>
-            "#{if referenced == 1, do: "it", else: "each"} to review the references before unpublishing."
-
-    nothing <> refs
   end
 
   @doc false
