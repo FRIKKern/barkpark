@@ -45,6 +45,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.FrameHead
   alias BarkparkWeb.Studio.Desk.HoverRead
+  alias BarkparkWeb.Studio.Desk.KeptOpens
   alias BarkparkWeb.Studio.Desk.LeaveGuard
   alias BarkparkWeb.Studio.Desk.ListMenu
   alias BarkparkWeb.Studio.Desk.LiveRefresh
@@ -107,6 +108,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(:title_suffix, " | Barkpark")
       # A hover's reads (`HoverRead`): the one out, and the latest hover behind it.
       |> assign(warm: %{}, warm_out: nil, warm_next: nil, desk_kept_for: nil, desk_focus: nil)
+      # The last documents the editor opened (`KeptOpens`).
+      |> assign(:desk_opened, %{})
       |> assign(:titles, %{})
       # Each document's title as a list or a pane has read it, by id: a pane
       # drawn before its own read (a click, Back) is named by it, not its id.
@@ -267,7 +270,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The lists' first pages: read in the first render, handed to the
     # connected mount (ruling R12).
     socket = ListFirst.warm(socket, views)
-    socket = EditorHost.follow(socket, panes, dataset)
+    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
@@ -614,18 +617,64 @@ defmodule BarkparkWeb.Studio.DeskLive do
     if next, do: handle_event("warm", %{"href" => next}, socket), else: {:noreply, socket}
   end
 
-  # A document a hover read is handed to this one editor load only
-  # (`HoverRead.for_load/2`): named while it runs, cleared after it.
+  # The editor left the document it had open: its read is kept on only if
+  # the editor still holds it as it was opened (`KeptOpens.left/3`).
+  defp left(socket, %{editing: target} = before) when target != nil do
+    if socket.assigns.editing == target do
+      socket
+    else
+      held = {before[:editor_doc], before[:editor_is_draft], before[:editor_has_published]}
+      update(socket, :desk_opened, &KeptOpens.left(&1, target, held))
+    end
+  end
+
+  defp left(socket, _before), do: socket
+
+  # When the store was read for the load about to run: the oldest kept read
+  # it may be handed (a hover's, an earlier open's), else now. Never younger
+  # than the read the editor shows.
+  defp served_at(assigns, {dataset, _type, _id}) do
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+
+    [KeptOpens.served_at(assigns, build), HoverRead.served_at(assigns, build)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(fn -> KeptOpens.now() end)
+  end
+
+  # The click's editor load landed: what it read is kept (`KeptOpens.opened/5`).
+  defp opened(
+         %{assigns: %{editing: target, editor_type: type} = assigns} = socket,
+         target,
+         read_at
+       )
+       when is_map(assigns.editor_doc) do
+    {dataset, ^type, _id} = target
+    fetched = {assigns.editor_doc, assigns.editor_is_draft, assigns.editor_has_published}
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+    update(socket, :desk_opened, &KeptOpens.opened(&1, target, fetched, build, read_at))
+  end
+
+  defp opened(socket, _target, _read_at), do: socket
+
+  # A document a hover read, or the editor opened before, is handed to this
+  # one editor load only (`HoverRead.for_load/2`, `KeptOpens.for_load/2`):
+  # named while it runs, cleared after it. The read it lands with is kept.
   @impl true
   def handle_info({:desk_edit, target}, socket) do
-    {:noreply, socket} = socket |> assign(:desk_kept_for, target) |> EditorHost.edit(target)
-    socket = assign(socket, :desk_kept_for, nil)
+    socket = assign(socket, :desk_kept_for, target)
+    read_at = served_at(socket.assigns, target)
+    {:noreply, socket} = EditorHost.edit(socket, target)
+    socket = socket |> assign(:desk_kept_for, nil) |> opened(target, read_at)
     {:noreply, update(socket, :warm, &HoverRead.used(&1, target))}
   end
 
   # A read kept of the changed document goes now, not at the refresh after.
   def handle_info({:document_changed, %{type: _, doc_id: doc_id} = msg}, socket) do
-    socket = update(socket, :warm, &HoverRead.drop_doc(&1, doc_id))
+    socket =
+      socket
+      |> update(:warm, &HoverRead.drop_doc(&1, doc_id))
+      |> update(:desk_opened, &KeptOpens.drop_doc(&1, doc_id))
+
     {:noreply, LiveRefresh.changed(socket, msg)}
   end
 

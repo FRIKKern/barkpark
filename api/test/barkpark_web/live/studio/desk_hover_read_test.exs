@@ -148,10 +148,9 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
       assert assigns(view).desk_kept_for == nil
     end
 
-    # A kept read serves one editor load: opened again, the editor reads.
-    click(view, base, b)
-    tables = queries(fn -> click(view, base, c) end)
-    assert Enum.count(tables, &(&1 == "documents")) == 2
+    # A kept hover read serves one editor load: none is left after it. (A
+    # re-open then takes what the editor opened with, `KeptOpens`, S3.)
+    refute Enum.any?(assigns(view).warm, &match?({_key, {%{editor_doc: _}, _at}}, &1))
   end
 
   test "a save between the hover and the click is what the click shows", %{
