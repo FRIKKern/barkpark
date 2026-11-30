@@ -122,6 +122,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
 
   def rows(_socket, _params, _doc), do: []
 
+  @doc """
+  The row string a post is a change of, at its path in the folded form
+  (`rows/3`), when the post's target (`path`) is one: a target for the stale
+  rule (`split/6`) as a top-level field is. The array field the post names
+  is the only target `units/4` gives it, so A's own row words were read as
+  stale whenever a revision once held them, and the page was drawn B's value
+  over them (task-816d114eeff198ad).
+  """
+  def row_targets(rows, path) when is_list(path),
+    do: for({at, ^path} <- rows, do: at)
+
+  def row_targets(_rows, _path), do: []
+
   defp at({at, _posted}), do: at
   defp at(key), do: key
 
