@@ -239,5 +239,27 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
       {rows, []} = RemovedRows.drop("rows", mine, base, theirs)
       assert RemovedRows.add(rows, base, theirs) == mine
     end
+
+    # A row's rich text is Portable Text: its spans are re-keyed as they are
+    # typed, so the walk leaves it to `RichTextRemote`, as before.
+    test "a row's Portable Text is not walked" do
+      sp = fn k, t -> %{"_type" => "span", "_key" => k, "text" => t, "marks" => []} end
+
+      blk = fn kids ->
+        %{"_type" => "block", "_key" => "k1", "markDefs" => [], "children" => kids}
+      end
+
+      row = fn note, body -> %{"_key" => "r1", "note" => note, "body" => body} end
+
+      base = [row.("n", [blk.([sp.("s1", "hello")])])]
+      mine = [row.("n A", [blk.([sp.("s1", "hello A")])])]
+
+      theirs = [
+        row.("n", [blk.([sp.("s1", "hel"), sp.("s2", "lo B")]), %{blk.([]) | "_key" => "k2"}])
+      ]
+
+      {rows, []} = RemovedRows.drop("rows", mine, base, theirs)
+      assert rows |> RemovedRows.add(base, theirs) |> RemovedRows.order(base, theirs) == mine
+    end
   end
 end

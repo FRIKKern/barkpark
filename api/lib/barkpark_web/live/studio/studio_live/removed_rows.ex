@@ -87,8 +87,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     |> Enum.sort()
     |> Enum.map_reduce([], fn
       {k, v}, lost when is_list(v) ->
-        {v, words} = drop_at("#{at}.#{k}", v, Map.get(b, k), Map.get(t, k))
-        {{k, v}, lost ++ words}
+        if rows?(v, b[k], t[k]) do
+          {v, words} = drop_at("#{at}.#{k}", v, b[k], t[k])
+          {{k, v}, lost ++ words}
+        else
+          {{k, v}, lost}
+        end
 
       kv, lost ->
         {kv, lost}
@@ -165,12 +169,26 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   # or removal inside a section stands.
   defp inner(row, %{} = b, %{} = t, fun) do
     Map.new(row, fn
-      {k, v} when is_list(v) -> {k, fun.(v, Map.get(b, k), Map.get(t, k))}
-      kv -> kv
+      {k, v} when is_list(v) ->
+        if rows?(v, b[k], t[k]), do: {k, fun.(v, b[k], t[k])}, else: {k, v}
+
+      kv ->
+        kv
     end)
   end
 
   defp inner(row, _b, _t, _fun), do: row
+
+  # A list of rows the walk reads inside a row: in all three, and not a rich
+  # text's Portable Text, whose blocks and spans `RichTextRemote` reads. Its
+  # spans are re-keyed as they are typed, so taking B's and dropping A's
+  # would splice two editors' words into one sentence.
+  defp rows?(mine, base, theirs) do
+    lists = [mine, base, theirs]
+
+    Enum.all?(lists, &is_list/1) and
+      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+  end
 
   # The rows `mine` and `base` both hold come in the same order in each.
   defp same_order?(mine, base) do
