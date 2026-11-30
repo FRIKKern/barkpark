@@ -146,8 +146,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundleReservedSlugTest do
     test "a manifest that UNDER-DECLARES its root slug is caught by the rows it landed" do
       # The pre-flight reads `manifest["workspace_slug"]` — a CLAIM. The
       # workspaces COPY member carries the truth. A bundle that declares an
-      # innocuous slug while shipping a "default" row walks past the pre-flight
-      # and is caught by the post-COPY re-read.
+      # innocuous slug while shipping a "default" row is now refused by
+      # `RootRow` before any write (task-b642dffa1c3b313f); the post-COPY
+      # re-read stays behind it.
       {src, bundle, src_manifest} = exported_source_with_slug!(@singleton_slug)
       purge!(src, src_manifest)
 
@@ -166,7 +167,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundleReservedSlugTest do
                "Outcome: #{inspect(outcome)}"
 
       assert {:refused, %InvalidBundleError{code: "invalid_bundle"} = err} = outcome
-      assert err.message =~ "CLAIMED reserved workspace slug"
+      assert err.message =~ "the bundle's workspaces member"
+      assert err.message =~ ~s(under the slug "#{@singleton_slug}")
     end
   end
 
