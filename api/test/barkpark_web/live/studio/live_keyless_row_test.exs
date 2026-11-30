@@ -278,6 +278,21 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       assert told?(a)
     end
 
+    # task-83c93b7f1abd27eb (#30935 review, Q11). One save of B's puts a row
+    # in front and edits the row it pushed down: neither row is found again
+    # unchanged, yet the shift starts at r0.
+    test "#{surface} dirty: A typed in r0, one B save puts a row in front and edits the row it pushed down: noted at no index",
+         c do
+      {a, _inputs, _seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, [keyless("nX"), keyless("n1 B"), keyless("n2")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      # On #30935: r0 noted n1 -> nX, B's new row against A's r0.
+      assert noted(a) == []
+    end
+
     # The shift starts at B's row in front, though B also changed a row
     # after it: no index is noted.
     test "#{surface} dirty: A typed in r1, B adds a row in front and edits the last: noted at no index",

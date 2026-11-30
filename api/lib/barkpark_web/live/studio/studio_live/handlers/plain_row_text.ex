@@ -77,36 +77,42 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
   @doc """
   How many rows at the head of the list at `key` sit at the same index in
   `base`, `theirs` and `form` (task-8527909c476dd3ef). A side with as many
-  rows as `base` shifts none. One that added or dropped rows shifts from
-  the first index whose row differs from `base` and is found at another
-  index of the other list (a row put in front, or one dropped); with no
-  such row, rows were only added or dropped at the end, so every row both
-  hold stays where it was. Rows from there on are paired by index with
-  another row on some side, so B's change there is noted nowhere
-  (task-f8b0e61c798e9f49).
+  rows as `base` shifts none. One that added or dropped rows did so at one
+  place (`shift_at/2`): rows before it stay where they were, rows from it on
+  are paired by index with another row on some side, so B's change there is
+  noted nowhere (task-f8b0e61c798e9f49).
   """
   def aligned(base, theirs, form, key) do
     rows = List.wrap(Map.get(base, key))
 
     min(
-      unshifted(rows, List.wrap(Map.get(theirs, key))),
-      unshifted(rows, List.wrap(Map.get(form, key)))
+      shift_at(rows, List.wrap(Map.get(theirs, key))),
+      shift_at(rows, List.wrap(Map.get(form, key)))
     )
   end
 
-  defp unshifted(base, side) when length(base) == length(side), do: length(side)
+  # Where `side` added or dropped its rows: the place `p` that leaves the
+  # fewest rows changed when its rows before `p` are paired with the base's
+  # by index and those after the added (or dropped) rows by index from
+  # there (task-83c93b7f1abd27eb). A row put in front and the row it pushed
+  # down edited in one save is a shift at 0, not an edit of r0. Between two
+  # places that change as many rows, the first: a row noted nowhere, as
+  # before #30935, never a row noted against another.
+  defp shift_at(base, side) when length(base) == length(side), do: length(side)
 
-  defp unshifted(base, side) do
-    base
-    |> Enum.zip(side)
-    |> Enum.with_index()
-    |> Enum.find_value(min(length(base), length(side)), fn {{b, s}, i} ->
-      if b != s and (elsewhere?(b, side, i) or elsewhere?(s, base, i)), do: i
+  defp shift_at(base, side) do
+    {long, short} = if length(side) > length(base), do: {side, base}, else: {base, side}
+    d = length(long) - length(short)
+
+    0..length(short)
+    |> Enum.min_by(fn p ->
+      {before, rest} = Enum.split(short, p)
+      changed(before, long) + changed(rest, Enum.drop(long, p + d))
     end)
   end
 
-  defp elsewhere?(row, rows, i),
-    do: rows |> Enum.with_index() |> Enum.any?(fn {r, j} -> j != i and r == row end)
+  defp changed(rows, others),
+    do: rows |> Enum.zip(others) |> Enum.count(fn {a, b} -> a != b end)
 
   @doc "The digest of `value`, the string `sub` of a row that names no one row."
   def digest(sub, value) when is_binary(sub) and is_binary(value),
