@@ -320,6 +320,27 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
       end
     end
 
+    # task-e7b0c74b2431720f: of two fresh reads of one document, the newer is
+    # handed and dated, in both orders of the lists' keys. The older one has
+    # less of its 30 s left, and may predate a write the page did not hear.
+    test "a doc hovered in two lists hands its newer read", ctx do
+      old = {%{doc_id: "drafts.x", rev: "old"}, true, false}
+      new = {%{doc_id: "drafts.x", rev: "new"}, true, false}
+      row = fn fetched, at -> {%{title: "X", editor_doc: {:key, {"note", "x"}, fetched}}, at} end
+      load = %{desk_kept_for: {"production", "note", "x"}}
+
+      for keys <- [["a", "b"], ["b", "a"]] do
+        warm =
+          Map.new(Enum.zip(keys, [row.(old, ctx.now - 20_000), row.(new, ctx.now)]), fn {k, r} ->
+            {{"doc:x", "note", "production", k}, r}
+          end)
+
+        assigns = Map.put(load, :warm, warm)
+        assert HoverRead.for_load(assigns, :key) == %{{"note", "x"} => new}
+        assert HoverRead.served_at(assigns, :key) == ctx.now
+      end
+    end
+
     test "the open document keeps no editor read", ctx do
       key = {"doc:x", "note", "production", nil}
       warm = %{key => {:reading, ctx.now}}
