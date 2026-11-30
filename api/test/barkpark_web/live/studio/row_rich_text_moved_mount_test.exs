@@ -191,7 +191,7 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
       schema(c, if(@shape == :map, do: @row, else: [@row]))
       store(c, [row("r1", "one"), row("r2", "three")])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["dialogs"]
+      assert ids_attr(a) == ["items"]
 
       old = rejoined(c, @surface, join_params(a, false))
       [{"r1", w1, h1}, {"r2", w2, h2}] = mounts(old)
@@ -208,7 +208,7 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
       a = tab(c, @surface)
       again = rejoined(c, @surface, join_params(a, true))
       assert mounts(again) == mounts(a)
-      assert ids_attr(again) == ["dialogs"]
+      assert ids_attr(again) == ["items"]
     end
   end
 end
