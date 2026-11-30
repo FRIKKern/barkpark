@@ -100,6 +100,21 @@ defmodule BarkparkWeb.Studio.Desk.HoverRead do
 
   def for_load(_assigns, _build_key), do: %{}
 
+  @doc "When the read `for_load/2` hands this load was taken (its hover); nil when none."
+  def served_at(%{desk_kept_for: {_dataset, type, id}, warm: warm}, build_key) do
+    now = now()
+
+    Enum.find_value(warm, fn
+      {_key, {%{editor_doc: {^build_key, {^type, ^id}, _fetched}}, at} = entry} ->
+        if fresh?(entry, now), do: at
+
+      _other ->
+        nil
+    end)
+  end
+
+  def served_at(_assigns, _build_key), do: nil
+
   @doc "The kept documents read under `build_key`, by `{type, id}`."
   def docs(warm, build_key) do
     now = now()

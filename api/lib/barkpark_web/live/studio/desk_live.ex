@@ -630,24 +630,41 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   defp left(socket, _before), do: socket
 
-  # The click's editor load landed: what it read is kept (`KeptOpens.opened/4`).
-  defp opened(%{assigns: %{editing: target, editor_type: type} = assigns} = socket, target)
+  # When the store was read for the load about to run: the oldest kept read
+  # it may be handed (a hover's, an earlier open's), else now. Never younger
+  # than the read the editor shows.
+  defp served_at(assigns, {dataset, _type, _id}) do
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+
+    [KeptOpens.served_at(assigns, build), HoverRead.served_at(assigns, build)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(fn -> KeptOpens.now() end)
+  end
+
+  # The click's editor load landed: what it read is kept (`KeptOpens.opened/5`).
+  defp opened(
+         %{assigns: %{editing: target, editor_type: type} = assigns} = socket,
+         target,
+         read_at
+       )
        when is_map(assigns.editor_doc) do
     {dataset, ^type, _id} = target
     fetched = {assigns.editor_doc, assigns.editor_is_draft, assigns.editor_has_published}
     build = EditorBuild.key(dataset, assigns.scope, assigns)
-    update(socket, :desk_opened, &KeptOpens.opened(&1, target, fetched, build))
+    update(socket, :desk_opened, &KeptOpens.opened(&1, target, fetched, build, read_at))
   end
 
-  defp opened(socket, _target), do: socket
+  defp opened(socket, _target, _read_at), do: socket
 
   # A document a hover read, or the editor opened before, is handed to this
   # one editor load only (`HoverRead.for_load/2`, `KeptOpens.for_load/2`):
   # named while it runs, cleared after it. The read it lands with is kept.
   @impl true
   def handle_info({:desk_edit, target}, socket) do
-    {:noreply, socket} = socket |> assign(:desk_kept_for, target) |> EditorHost.edit(target)
-    socket = socket |> assign(:desk_kept_for, nil) |> opened(target)
+    socket = assign(socket, :desk_kept_for, target)
+    read_at = served_at(socket.assigns, target)
+    {:noreply, socket} = EditorHost.edit(socket, target)
+    socket = socket |> assign(:desk_kept_for, nil) |> opened(target, read_at)
     {:noreply, update(socket, :warm, &HoverRead.used(&1, target))}
   end
 

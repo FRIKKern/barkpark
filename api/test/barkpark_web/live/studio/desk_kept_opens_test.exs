@@ -203,7 +203,32 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     assert assigns(view).editor_is_draft == false
   end
 
-  test "a document left more than 30 s ago is read again", %{
+  # `ms` pass: every time a kept read carries moves back by it.
+  defp age(view, ms) do
+    back = fn
+      at when is_integer(at) -> at - ms
+      other -> other
+    end
+
+    :sys.replace_state(view.pid, fn state ->
+      update_in(state.socket.assigns.desk_opened, fn kept ->
+        Map.new(kept, fn {key, entry} ->
+          {key, entry |> Map.update(:read_at, nil, back) |> Map.update(:left_at, nil, back)}
+        end)
+      end)
+    end)
+  end
+
+  # The store moves with no broadcast: the stand-in for a writer that skips
+  # `Broadcast` (an unowned transaction, a reseal).
+  defp unheard_write(id, text) do
+    Barkpark.Repo.query!(
+      "UPDATE documents SET content = jsonb_set(content, '{summary}', to_jsonb($1::text)), rev = $2 WHERE doc_id = ANY($3)",
+      [text, "unheard-#{System.unique_integer([:positive])}", [id, "drafts." <> id]]
+    )
+  end
+
+  test "a document read more than 30 s ago is read again", %{
     conn: conn,
     base: base,
     ids: [a, b, _c]
@@ -211,20 +236,31 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     view = open_list(conn, base)
     click(view, base, a)
     click(view, base, b)
-
-    :sys.replace_state(view.pid, fn state ->
-      update_in(state.socket.assigns.desk_opened, fn kept ->
-        Map.new(kept, fn
-          {key, %{left_at: at} = entry} when is_integer(at) ->
-            {key, %{entry | left_at: at - 31_000}}
-
-          other ->
-            other
-        end)
-      end)
-    end)
+    age(view, 31_000)
 
     assert doc_reads(fn -> click(view, base, a) end) == 2
+  end
+
+  test "re-opens within 30 s never make an old read young again", %{
+    conn: conn,
+    base: base,
+    ids: [a, b, _c]
+  } do
+    view = open_list(conn, base)
+    click(view, base, a)
+    click(view, base, b)
+    unheard_write(a, "Written with no broadcast")
+
+    # 20 s after the read: served from it, and kept with its own time.
+    age(view, 20_000)
+    click(view, base, a)
+    click(view, base, b)
+
+    # 20 s more: the read is 40 s old, from before the write.
+    age(view, 20_000)
+
+    assert click(view, base, a) =~ "Written with no broadcast",
+           "a read older than 30 s is not served"
   end
 
   describe "KeptOpens" do
@@ -234,7 +270,7 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     end
 
     test "only the load a click started takes it, under its key, once left", ctx do
-      kept = KeptOpens.opened(%{}, ctx.target, {ctx.doc, true, false}, :key)
+      kept = KeptOpens.opened(%{}, ctx.target, {ctx.doc, true, false}, :key, KeptOpens.now())
       load = %{desk_kept_for: ctx.target, desk_opened: kept}
 
       # Still open: never handed (the open document is not a click's load).
@@ -249,7 +285,7 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     end
 
     test "left with another read than it opened with, it goes", ctx do
-      kept = KeptOpens.opened(%{}, ctx.target, {ctx.doc, true, false}, :key)
+      kept = KeptOpens.opened(%{}, ctx.target, {ctx.doc, true, false}, :key, KeptOpens.now())
 
       assert KeptOpens.left(kept, ctx.target, {%{ctx.doc | rev: "r2"}, true, false}) == %{}
       assert KeptOpens.left(kept, ctx.target, {ctx.doc, false, true}) == %{}
@@ -257,7 +293,7 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     end
 
     test "its document's change drops it, open or left", ctx do
-      kept = KeptOpens.opened(%{}, ctx.target, {ctx.doc, true, false}, :key)
+      kept = KeptOpens.opened(%{}, ctx.target, {ctx.doc, true, false}, :key, KeptOpens.now())
       assert KeptOpens.drop_doc(kept, "drafts.x") == %{}
       assert KeptOpens.drop_doc(kept, "y") == kept
 
@@ -268,7 +304,13 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     test "at most 8: the oldest opened goes", ctx do
       kept =
         Enum.reduce(1..9, %{}, fn i, kept ->
-          KeptOpens.opened(kept, {"production", "note", "d#{i}"}, {ctx.doc, true, false}, :key)
+          KeptOpens.opened(
+            kept,
+            {"production", "note", "d#{i}"},
+            {ctx.doc, true, false},
+            :key,
+            KeptOpens.now()
+          )
         end)
 
       assert map_size(kept) == 8
