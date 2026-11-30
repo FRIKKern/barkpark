@@ -285,7 +285,11 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .dk-docframe .dk-docframe-text { height: 87px; }
       .dk .dk-docframe .dk-docframe-rich { height: 95px; }
       .dk .dk-docframe .dk-docframe-box { height: 45px; }
-      .dk .dk-docframe :is(.dk-docframe-rows, .dk-docframe-block) { height: 59px; }
+      .dk .dk-docframe .dk-docframe-block { height: 59px; }
+      .dk .dk-docframe .dk-docframe-media { height: 140px; }
+      .dk .dk-docframe .dk-docframe-codelist { height: 58px; }
+      .dk .dk-docframe .dk-docframe-localized { height: 104px; }
+      .dk .dk-docframe .dk-docframe-sub { height: 32px; }
       .dk .dk-docframe .dk-docframe-chip { width: 40%; }
       .dk .dk-docframe .dk-docframe-switch { width: 60px; height: 20px; border-radius: 10px; }
       /* The switch's line box is 6px taller than the switch: the field's padding, as the bone's margin would fold into the field's. */

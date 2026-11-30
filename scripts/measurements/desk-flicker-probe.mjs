@@ -206,8 +206,8 @@ async function main() {
     window.__frames = [];
     // The frame's labels (`Desk.DocFrame`) and the editor's.
     const LABELS =
-      ".dk-docframe :is(.editor-field-label, fieldset > legend), " +
-      "#editor-form :is(.editor-field-label, .editor-field > legend, .bp-field > legend, fieldset.fieldset-group > legend)";
+      ".dk-docframe :is(.editor-field-label, fieldset > legend, .bp-subfield > .bp-field-label), " +
+      "#editor-form :is(.editor-field-label, .editor-field > legend, .bp-field > legend, fieldset.fieldset-group > legend, .bp-subfield > .bp-field-label)";
     window.__hover = hover;
     const t0 = performance.now();
     let last = "";

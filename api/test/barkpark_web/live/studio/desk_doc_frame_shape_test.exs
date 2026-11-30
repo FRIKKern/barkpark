@@ -29,8 +29,11 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
 
   defp rows(shape) do
     Enum.map(shape.rows, fn
-      %{kind: :set, rows: inner} = set -> {set.label, :set, Enum.map(inner, &{&1.label, &1.kind})}
-      row -> {row.label, row.kind}
+      %{kind: kind, rows: inner} = set when kind in [:set, :composite] ->
+        {set.label, kind, Enum.map(inner, &{&1.label, &1.kind})}
+
+      row ->
+        {row.label, row.kind}
     end)
   end
 
@@ -105,7 +108,7 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
              {"Summary", :text},
              {"Body", :rich},
              {"Cover", :box},
-             {"Tags", :rows},
+             {"Tags", :block},
              {"Author", :chip},
              {"Featured", :switch},
              {"Meta", :set, [{"Kicker", :line}, {"Byline", :line}]},
@@ -193,7 +196,7 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
           f.("upload", "file", %{}),
           f.("doc", "portableDocument", %{}),
           f.("story", "portableText", %{}),
-          f.("callout", "composite", %{"fields" => [f.("x", "string", %{})]}),
+          f.("tint", "color", %{}),
           f.("after", "string", %{})
         ]
       })
@@ -207,8 +210,7 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
            ]
 
     mixed = %{"type" => "array", "of" => [%{"type" => "block"}, %{"type" => "image"}]}
-    assert DocFrame.kind(mixed) == nil, "blocks with other members: not measured"
-    assert DocFrame.kind(%{"type" => "array", "options" => %{"layout" => "tags"}}) == nil
+    assert DocFrame.kind(mixed) == :rich, "stored as richText, as an array of blocks only"
     assert DocFrame.kind(%{"type" => "arrayOf"}) == nil
 
     set =
@@ -240,6 +242,140 @@ defmodule BarkparkWeb.Studio.DeskDocFrameShapeTest do
       )
 
     [{"Title", :line}, {"All", :set, inner}] = rows(shape)
+    assert length(inner) == 10
+  end
+
+  test "each kind the desk editor draws: the media picker, a v1 array, a codelist, a localizedText" do
+    f = fn name, type, extra ->
+      Map.merge(%{"name" => name, "title" => name, "type" => type}, extra)
+    end
+
+    schema =
+      stored("frame_kinds", %{
+        "title" => "Frame kinds",
+        "fields" => [
+          f.("Picture", "reference", %{"refType" => "mediaAsset"}),
+          f.("Owner", "reference", %{"to" => [%{"type" => "mediaAsset"}]}),
+          f.("Keywords", "array", %{"of" => [%{"type" => "string"}]}),
+          f.("Layout", "array", %{
+            "of" => [%{"type" => "string"}],
+            "options" => %{"layout" => "tags"}
+          }),
+          f.("Story", "array", %{"of" => [%{"type" => "block"}]}),
+          f.("Subject", "codelist", %{"codelistId" => "frame:none"}),
+          f.("Blurb", "localizedText", %{"languages" => ["nob", "eng"]}),
+          f.("After", "string", %{})
+        ]
+      })
+
+    assert rows(DocFrame.shape(schema)) == [
+             {"Title", :line},
+             # bp-media-picker, not the reference picker's chip.
+             {"Picture", :media},
+             {"Owner", :chip},
+             # A v1 array is read-only JSON in a box, its layout or not.
+             {"Keywords", :block},
+             {"Layout", :block},
+             {"Story", :rich},
+             {"Subject", :codelist},
+             {"Blurb", :localized},
+             {"After", :line}
+           ]
+  end
+
+  test "a portableText the editor is handed as is draws the plain text input" do
+    assert DocFrame.kind(%{"type" => "portableText"}) == :line
+  end
+
+  test "a localizedText the frame cannot size ends the rows: no language, or rich text" do
+    for extra <- [%{"languages" => []}, %{"languages" => ["nob"], "format" => "rich"}] do
+      schema =
+        stored("frame_loc", %{
+          "title" => "Frame locs",
+          "fields" => [
+            Map.merge(%{"name" => "blurb", "title" => "Blurb", "type" => "localizedText"}, extra),
+            %{"name" => "after", "title" => "After", "type" => "string"}
+          ]
+        })
+
+      assert rows(DocFrame.shape(schema)) == [{"Title", :line}], inspect(extra)
+    end
+  end
+
+  defp sub(name, extra \\ %{}), do: Map.merge(%{"name" => name, "type" => "string"}, extra)
+
+  defp composite(extra, subs) do
+    Map.merge(
+      %{"name" => "contact", "title" => "Contact", "type" => "composite", "fields" => subs},
+      extra
+    )
+  end
+
+  test "a composite with three string sub-fields gives a composite row with three line rows" do
+    schema =
+      stored("frame_comp", %{
+        "title" => "Frame comps",
+        "fields" => [
+          composite(%{}, [sub("name", %{"title" => "Name"}), sub("email_address"), sub("phone")]),
+          %{"name" => "after", "title" => "Afterword", "type" => "string"}
+        ]
+      })
+
+    shape = DocFrame.shape(schema)
+
+    # A sub-field with no title is named as the editor names it.
+    assert rows(shape) == [
+             {"Title", :line},
+             {"Contact", :composite,
+              [{"Name", :line}, {"Email Address", :line}, {"Phone", :line}]},
+             {"Afterword", :line}
+           ]
+
+    html = Phoenix.LiveViewTest.rendered_to_string(DocFrame.frame(%{shape: shape}))
+    doc = LazyHTML.from_fragment(html)
+
+    legend = LazyHTML.query(doc, ".editor-field > fieldset.bp-field.bp-field-composite > legend")
+    assert LazyHTML.text(legend) == "Contact"
+
+    labels =
+      LazyHTML.query(doc, ".bp-field-composite > .bp-field-body > .bp-subfield > .bp-field-label")
+
+    assert Enum.map(labels, &LazyHTML.text/1) == ["Name", "Email Address", "Phone"]
+  end
+
+  test "a composite the frame cannot place ends the rows" do
+    cases = [
+      composite(%{"options" => %{"collapsible" => true}}, [sub("a")]),
+      composite(%{"description" => "Who"}, [sub("a")]),
+      composite(%{"readOnly" => true}, [sub("a")]),
+      composite(%{"groups" => [%{"name" => "g", "title" => "G"}]}, [sub("a", %{"group" => "g"})]),
+      composite(%{}, []),
+      composite(%{}, [sub("a"), sub("n", %{"type" => "number"})]),
+      composite(%{}, [sub("a", %{"description" => "Hint"})]),
+      composite(%{}, [sub("a", %{"onix" => %{"element" => "x"}})]),
+      composite(%{}, [sub("a", %{"visibleWhen" => %{"field" => "b", "operator" => "non_empty"}})])
+    ]
+
+    for field <- cases do
+      schema =
+        stored("frame_compstop", %{
+          "title" => "Frame compstops",
+          "fields" => [field, %{"name" => "after", "title" => "After", "type" => "string"}]
+        })
+
+      assert rows(DocFrame.shape(schema)) == [{"Title", :line}], inspect(field)
+    end
+  end
+
+  test "a composite's legend and sub-fields count toward the twelve" do
+    subs = for i <- 1..20, do: sub("s#{i}", %{"title" => "S#{i}"})
+
+    shape =
+      DocFrame.shape(
+        stored("frame_bigcomp", %{"title" => "Frame bigcomps", "fields" => [composite(%{}, subs)]})
+      )
+
+    [{"Title", :line}, {"Contact", :composite, inner}] = rows(shape)
     assert length(inner) == 10
   end
 
