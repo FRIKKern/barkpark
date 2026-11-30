@@ -18,7 +18,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
     * on a rejoin, a post the page typed on a value this socket never sent
       (`RemoteValues.born_untaken?/3`) is held unless the page's digest is
       the stored string's (`untaken?/4`): B swapped, replaced or wrote the
-      row while the page was away.
+      row while the page was away;
+    * on a live socket, B's save that changes it is pushed and numbered
+      (`RemoteValues.push_rows/3`, or remembered under A's kept words on a
+      dirty form, `note_rows/4`), and a post still numbered from before is
+      held (`RemoteValues.row_lagging?/4`, task-f05ca7af500ceee6).
 
   The digest of one family never matches another's: a keyed row's
   (`RowConfirmed.digest/3`) or a top-level string's.
@@ -94,8 +98,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
   not the stored string's.
   """
   def untaken?(socket, seen, [_key, _i, sub] = path, stored) when is_binary(stored) do
-    RemoteValues.born_untaken?(socket, path, seen) and
-      Map.get(seen_oks(seen), RemoteValues.input_name(path)) != digest(sub, stored)
+    RemoteValues.row_lagging?(socket, path, seen, stored) or
+      (RemoteValues.born_untaken?(socket, path, seen) and
+         Map.get(seen_oks(seen), RemoteValues.input_name(path)) != digest(sub, stored))
   end
 
   def untaken?(_socket, _seen, _path, _stored), do: false
