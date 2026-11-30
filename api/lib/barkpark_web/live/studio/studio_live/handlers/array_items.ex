@@ -121,10 +121,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
 
   defp opened(_params, _before, _now, _socket), do: nil
 
+  # The press's row, by `_key` as the write found it (`Fields.press_idx/5`).
   defp place("add_row", _params, before), do: length(before)
-  defp place("duplicate_row", params, _before), do: Shared.parse_idx(params["index"]) + 1
-  defp place("insert_row", params, _before), do: Shared.parse_idx(params["index"])
+  defp place("duplicate_row", params, before), do: (i = at(params, before)) && i + 1
+  defp place("insert_row", params, before), do: at(params, before)
   defp place(_action, _params, _before), do: nil
+
+  defp at(%{"action" => action} = params, before),
+    do: Fields.press_idx(action, before, Shared.parse_idx(params["index"]), params["key"], params)
 
   # The list the press names, as the editor's buffer holds it; nil when the
   # path names no array of the open document.
