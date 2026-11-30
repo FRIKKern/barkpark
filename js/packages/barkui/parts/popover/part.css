@@ -16,8 +16,11 @@
   position: relative;
 }
 
+/* The title's line is as tall as the close button and leaves room beside it, so the focus ring drawn round the
+   button, its gap and halo, falls on the panel's ground and never on the title or the description. */
 [data-slot="popover-title"] {
-  padding-inline-end: calc(var(--ui-spacing) * 8);
+  min-height: calc(var(--ui-spacing) * 8);
+  padding-inline-end: calc(var(--ui-spacing) * 10);
 }
 
 [data-slot="popover-content"] [data-slot="field"] {
@@ -26,6 +29,6 @@
 
 [data-popover-corner] {
   position: absolute;
-  top: calc(var(--ui-spacing) * 2);
-  right: calc(var(--ui-spacing) * 2);
+  top: calc(var(--ui-spacing) * 3);
+  right: calc(var(--ui-spacing) * 3);
 }
