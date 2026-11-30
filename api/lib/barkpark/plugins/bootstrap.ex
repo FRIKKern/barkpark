@@ -354,6 +354,8 @@ defmodule Barkpark.Plugins.Bootstrap do
     (shared_row(attrs["name"], dataset) || %SchemaDefinition{})
     |> SchemaDefinition.changeset(attrs)
     |> Repo.insert_or_update()
+    # Open Studio sockets in every workspace read this row (`SchemaWatch`).
+    |> Barkpark.Content.SchemaChanges.changed()
     |> case do
       {:ok, _} ->
         :ok
