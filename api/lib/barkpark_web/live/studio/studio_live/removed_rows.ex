@@ -1,7 +1,8 @@
 defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   @moduledoc """
   A row another editor removed stays removed on a dirty form
-  (task-4e5a5f644b7c38cc).
+  (task-4e5a5f644b7c38cc), and a row it added stays added
+  (task-12aac8153ae09b62).
 
   A's save of a change in a list did not land, so the list is one of A's
   unsaved fields. B removes a row of it and saves. The list clashes
@@ -16,6 +17,20 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   by the input name A's page draws them under, for the banner
   (`DroppedRows.keep/2`); a later post of the row is dropped by the fold
   and its words go to the banner as well (`DroppedRows.plain/5`).
+
+  The mirror: B adds a row and saves. A's form kept A's list without it,
+  and A's next post deleted it, with no banner. So the list A keeps takes
+  each keyed row theirs holds and the base did not (`add/3`), placed after
+  the row in front of it in theirs, or first.
+
+  And a move (task-f9073c4c560099a3): B moves a row and saves. A's form kept
+  A's list in the old order, and A's next post wrote it back, with no banner.
+  So when A's list holds the rows it shares with the base in the base's
+  order (A moved none), the rows it shares with theirs take theirs' order
+  (`order/3`). A's words stay in A's rows; a row only A holds keeps its
+  place. A list A reordered itself keeps A's order. A list inside a row A,
+  the base and theirs all hold is read the same way, as its own list
+  (task-8174ce427cd803b3): B's move of the items in a section stands.
 
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
@@ -49,6 +64,108 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   end
 
   def drop(_key, mine, _base, _theirs), do: {mine, []}
+
+  @doc """
+  `mine` with each keyed row `theirs` holds and `base` and `mine` do not,
+  after the row in front of it in `theirs` that `mine` holds, or first.
+  """
+  def add(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
+    if Enum.all?([mine, base, theirs], &keyed?/1) do
+      was = by_key(base)
+
+      {rows, _} =
+        Enum.reduce(theirs, {mine, nil}, fn %{"_key" => k} = row, {rows, prev} ->
+          cond do
+            Enum.any?(rows, &(&1["_key"] == k)) -> {rows, k}
+            Map.has_key?(was, k) -> {rows, prev}
+            true -> {insert_after(rows, prev, row), k}
+          end
+        end)
+
+      rows
+    else
+      mine
+    end
+  end
+
+  def add(mine, _base, _theirs), do: mine
+
+  @doc """
+  `mine` with the rows it shares with `theirs` in theirs' order, when `mine`
+  holds the rows it shares with `base` in base's order. Each such row keeps
+  A's version; the places of rows `theirs` does not hold do not move. Each
+  list inside a row all three hold is ordered so too, by itself.
+  """
+  def order(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
+    if Enum.all?([mine, base, theirs], &keyed?/1) do
+      rows = if same_order?(mine, base), do: theirs_order(mine, theirs), else: mine
+      {was, now} = {by_key(base), by_key(theirs)}
+      Enum.map(rows, &inner_order(&1, was[&1["_key"]], now[&1["_key"]]))
+    else
+      mine
+    end
+  end
+
+  def order(mine, _base, _theirs), do: mine
+
+  defp theirs_order(mine, theirs) do
+    theirs_keys = MapSet.new(theirs, & &1["_key"])
+    {shared, _} = Enum.split_with(mine, &MapSet.member?(theirs_keys, &1["_key"]))
+    mine_by_key = by_key(shared)
+    queue = for %{"_key" => k} <- theirs, Map.has_key?(mine_by_key, k), do: mine_by_key[k]
+
+    {rows, []} =
+      Enum.map_reduce(mine, queue, fn row, queue ->
+        if MapSet.member?(theirs_keys, row["_key"]),
+          do: {hd(queue), tl(queue)},
+          else: {row, queue}
+      end)
+
+    rows
+  end
+
+  # A row base and theirs hold too: each list in it is ordered as its own
+  # list is (task-8174ce427cd803b3), so a move inside a section stands.
+  defp inner_order(row, %{} = b, %{} = t) do
+    Map.new(row, fn
+      {k, v} when is_list(v) ->
+        if rows?(v, b[k], t[k]), do: {k, order(v, b[k], t[k])}, else: {k, v}
+
+      kv ->
+        kv
+    end)
+  end
+
+  defp inner_order(row, _b, _t), do: row
+
+  # A list of rows the walk reads inside a row: in all three, and not a rich
+  # text's Portable Text, whose blocks and spans `RichTextRemote` reads. Its
+  # spans are re-keyed as they are typed; moving them in A's form would
+  # change A's text in A's open editor.
+  defp rows?(mine, base, theirs) do
+    lists = [mine, base, theirs]
+
+    Enum.all?(lists, &is_list/1) and
+      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+  end
+
+  # The rows `mine` and `base` both hold come in the same order in each.
+  defp same_order?(mine, base) do
+    in_base = MapSet.new(base, & &1["_key"])
+    in_mine = MapSet.new(mine, & &1["_key"])
+
+    for(%{"_key" => k} <- mine, MapSet.member?(in_base, k), do: k) ==
+      for(%{"_key" => k} <- base, MapSet.member?(in_mine, k), do: k)
+  end
+
+  defp insert_after(rows, nil, row), do: [row | rows]
+
+  defp insert_after(rows, prev, row) do
+    case Enum.find_index(rows, &(&1["_key"] == prev)) do
+      nil -> [row | rows]
+      i -> List.insert_at(rows, i + 1, row)
+    end
+  end
 
   defp keyed?(rows) do
     keys = for %{"_key" => k} when is_binary(k) and k != "" <- rows, do: k

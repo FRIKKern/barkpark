@@ -146,7 +146,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
 
   alias Barkpark.Repo
   alias Barkpark.Tenancy.{Dataset, Project}
-  alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, CopyText, DatasetRemapError}
+  alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, CopyText, DatasetRemapError, PaperSlugCheck}
   alias Ecto.Adapters.SQL
 
   @spine ~w(workspaces projects datasets)
@@ -276,6 +276,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DatasetRemap do
     dropped = count_out_of_dataset!(members, maps)
 
     dataset = create_dataset!(project, target.slug, source)
+    # The import's COPY passes the publish door's one-owner rule for papers.
+    PaperSlugCheck.remap!(members["documents"], project, dataset.slug)
 
     ctx = %{
       dest: %{
