@@ -87,6 +87,31 @@ defmodule BarkparkWeb.Studio.ReorderedRowsDirtyTest do
       refute held?(a)
     end
 
+    # A move and an add in one save, through A's stale post (rev-29478's leg,
+    # task-8174ce427cd803b3).
+    @tag shape: shape
+    test "P8c #{shape} #{surface}: B moves r1 to the end and adds r9, A types in r3: B's order",
+         c do
+      store(c, [row("r1", "n1"), row("r2", "n2"), row("r3", "n3")])
+      a = tab(c, @surface)
+      inputs = drawn(a) |> Map.put("doc[rows][2].note", "n3 A")
+      s = seen(a)
+      dirty_rows(a, [row("r1", "n1"), row("r2", "n2"), row("r3", "n3 A")])
+
+      store(c, [row("r2", "n2"), row("r9", "n9 B"), row("r3", "n3"), row("r1", "n1")])
+
+      assert eventually(fn -> render(a) && form_keys(a) == ["r2", "r9", "r3", "r1"] end),
+             "A's form #{inspect(form_rows(a))}"
+
+      post(a, inputs, s, "doc[rows][2].note", "n3 AX")
+      render(a)
+
+      assert eventually(fn ->
+               notes(c) == [{"r2", "n2"}, {"r9", "n9 B"}, {"r3", "n3 AX"}, {"r1", "n1"}]
+             end),
+             "stored #{inspect(notes(c))}"
+    end
+
     @tag shape: shape
     test "P8b #{shape} #{surface}: B reverses the list and edits r3, A dirty in r1", c do
       store(c, [row("r1", "n1"), row("r2", "n2"), row("r3", "n3")])

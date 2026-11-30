@@ -28,7 +28,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   So when A's list holds the rows it shares with the base in the base's
   order (A moved none), the rows it shares with theirs take theirs' order
   (`order/3`). A's words stay in A's rows; a row only A holds keeps its
-  place. A list A reordered itself keeps A's order.
+  place. A list A reordered itself keeps A's order. A list inside a row A,
+  the base and theirs all hold is read the same way, as its own list
+  (task-8174ce427cd803b3): B's move of the items in a section stands.
 
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
@@ -91,29 +93,61 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   @doc """
   `mine` with the rows it shares with `theirs` in theirs' order, when `mine`
   holds the rows it shares with `base` in base's order. Each such row keeps
-  A's version; the places of rows `theirs` does not hold do not move.
+  A's version; the places of rows `theirs` does not hold do not move. Each
+  list inside a row all three hold is ordered so too, by itself.
   """
   def order(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
-    if Enum.all?([mine, base, theirs], &keyed?/1) and same_order?(mine, base) do
-      theirs_keys = MapSet.new(theirs, & &1["_key"])
-      {shared, _} = Enum.split_with(mine, &MapSet.member?(theirs_keys, &1["_key"]))
-      mine_by_key = by_key(shared)
-      queue = for %{"_key" => k} <- theirs, Map.has_key?(mine_by_key, k), do: mine_by_key[k]
-
-      {rows, []} =
-        Enum.map_reduce(mine, queue, fn row, queue ->
-          if MapSet.member?(theirs_keys, row["_key"]),
-            do: {hd(queue), tl(queue)},
-            else: {row, queue}
-        end)
-
-      rows
+    if Enum.all?([mine, base, theirs], &keyed?/1) do
+      rows = if same_order?(mine, base), do: theirs_order(mine, theirs), else: mine
+      {was, now} = {by_key(base), by_key(theirs)}
+      Enum.map(rows, &inner_order(&1, was[&1["_key"]], now[&1["_key"]]))
     else
       mine
     end
   end
 
   def order(mine, _base, _theirs), do: mine
+
+  defp theirs_order(mine, theirs) do
+    theirs_keys = MapSet.new(theirs, & &1["_key"])
+    {shared, _} = Enum.split_with(mine, &MapSet.member?(theirs_keys, &1["_key"]))
+    mine_by_key = by_key(shared)
+    queue = for %{"_key" => k} <- theirs, Map.has_key?(mine_by_key, k), do: mine_by_key[k]
+
+    {rows, []} =
+      Enum.map_reduce(mine, queue, fn row, queue ->
+        if MapSet.member?(theirs_keys, row["_key"]),
+          do: {hd(queue), tl(queue)},
+          else: {row, queue}
+      end)
+
+    rows
+  end
+
+  # A row base and theirs hold too: each list in it is ordered as its own
+  # list is (task-8174ce427cd803b3), so a move inside a section stands.
+  defp inner_order(row, %{} = b, %{} = t) do
+    Map.new(row, fn
+      {k, v} when is_list(v) ->
+        if rows?(v, b[k], t[k]), do: {k, order(v, b[k], t[k])}, else: {k, v}
+
+      kv ->
+        kv
+    end)
+  end
+
+  defp inner_order(row, _b, _t), do: row
+
+  # A list of rows the walk reads inside a row: in all three, and not a rich
+  # text's Portable Text, whose blocks and spans `RichTextRemote` reads. Its
+  # spans are re-keyed as they are typed; moving them in A's form would
+  # change A's text in A's open editor.
+  defp rows?(mine, base, theirs) do
+    lists = [mine, base, theirs]
+
+    Enum.all?(lists, &is_list/1) and
+      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+  end
 
   # The rows `mine` and `base` both hold come in the same order in each.
   defp same_order?(mine, base) do
