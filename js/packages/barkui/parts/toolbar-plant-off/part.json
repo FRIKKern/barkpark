@@ -1,0 +1,34 @@
+{
+  "name": "toolbar-plant-off",
+  "family": "action",
+  "element": "ui-toolbar",
+  "imports": ["@ui-sdk/web/toolbar", "@ui-sdk/web/toggle"],
+  "summary": "The editor's format bar: toggles, buttons and a link in groups split by a separator, one Tab stop, the arrow keys, Home and End moving between its controls and stopping on a disabled one, Space turning a toggle on and off; with a disabled toolbar.",
+  "textOnly": [
+    "[data-slot=\"toggle\"]:not([data-pressed])",
+    "[data-slot=\"toolbar-button\"]",
+    "[data-slot=\"toolbar-link\"]"
+  ],
+  "notCovered": [
+    {
+      "name": "vertical",
+      "why": "UI SDK's toolbar can run down a column (orientation vertical, moved by Up and Down); the stage holds only the row an editor's format bar is, so no light reads the column or its separator running across."
+    },
+    {
+      "name": "ui-toolbar-input",
+      "why": "A text field in the toolbar keeps its caret keys; the format bar holds none, so no light reads one."
+    },
+    {
+      "name": "menus and selects in the toolbar",
+      "why": "A menu or select trigger can join the toolbar through ui-toolbar-button and open over the page; the format bar holds none, so the stage opens nothing in the top layer."
+    },
+    {
+      "name": "the link's underline",
+      "why": "UI SDK underlines a toolbar link; the check reads the line under its words as ink that is not the label's own (\"label is not drawn as itself\", 0.76), so the part takes the underline off and the link shows by its words and its role alone."
+    },
+    {
+      "name": "toggle groups",
+      "why": "A ui-toggle-group can join the toolbar and share one value; the format bar's toggles each keep their own, so no light reads a group's joined edges."
+    }
+  ]
+}

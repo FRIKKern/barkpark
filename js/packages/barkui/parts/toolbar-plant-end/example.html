@@ -1,0 +1,50 @@
+<div data-demo-row>
+  <span data-demo-label>Format bar: toggles, a separator, buttons, one disabled, and a link</span>
+  <ui-toolbar id="toolbar-plant-end-format" aria-label="Format" data-slot="toolbar" role="toolbar" aria-orientation="horizontal" data-orientation="horizontal">
+    <ui-toolbar-group id="toolbar-plant-end-format-style" aria-label="Text style" data-slot="toolbar-group" role="group" data-orientation="horizontal">
+      <ui-toggle><button id="toolbar-plant-end-bold" type="button" data-slot="toggle" tabindex="0" aria-pressed="false" data-orientation="horizontal">Bold</button></ui-toggle>
+      <ui-toggle default-pressed><button id="toolbar-plant-end-italic" type="button" data-slot="toggle" tabindex="-1" aria-pressed="true" data-pressed data-orientation="horizontal">Italic</button></ui-toggle>
+      <ui-toggle><button id="toolbar-plant-end-code" type="button" data-slot="toggle" tabindex="-1" aria-pressed="false" data-orientation="horizontal">Code</button></ui-toggle>
+    </ui-toolbar-group>
+    <ui-toolbar-separator id="toolbar-plant-end-format-separator" data-slot="toolbar-separator" role="separator" aria-orientation="vertical" data-orientation="vertical"></ui-toolbar-separator>
+    <ui-toolbar-group id="toolbar-plant-end-format-insert" aria-label="Insert" data-slot="toolbar-group" role="group" data-orientation="horizontal">
+      <ui-toolbar-button><button id="toolbar-plant-end-link" type="button" data-slot="toolbar-button" tabindex="-1" data-orientation="horizontal">Link</button></ui-toolbar-button>
+      <ui-toolbar-button disabled><button id="toolbar-plant-end-clear" type="button" data-slot="toolbar-button" aria-disabled="true" tabindex="-1" data-disabled data-orientation="horizontal">Clear</button></ui-toolbar-button>
+    </ui-toolbar-group>
+    <ui-toolbar-link><a id="toolbar-plant-end-help" href="#toolbar-plant-end-format" data-slot="toolbar-link" tabindex="-1" data-orientation="horizontal">Help</a></ui-toolbar-link>
+  </ui-toolbar>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Disabled toolbar, one toggle on</span>
+  <ui-toolbar id="toolbar-plant-end-locked" aria-label="Locked format" disabled data-slot="toolbar" role="toolbar" aria-orientation="horizontal" data-orientation="horizontal" data-disabled>
+    <ui-toggle default-pressed><button id="toolbar-plant-end-locked-bold" type="button" data-slot="toggle" aria-disabled="true" tabindex="0" aria-pressed="true" data-pressed data-disabled data-orientation="horizontal">Bold</button></ui-toggle>
+    <ui-toggle><button id="toolbar-plant-end-locked-italic" type="button" data-slot="toggle" aria-disabled="true" tabindex="-1" aria-pressed="false" data-disabled data-orientation="horizontal">Italic</button></ui-toggle>
+  </ui-toolbar>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A toggle off: hover, pressed (as hover until it lets go), focus</span>
+  <span data-slot="toolbar" role="toolbar" aria-label="Off" aria-orientation="horizontal" data-orientation="horizontal">
+    <button id="toolbar-plant-end-pin-off-hover" type="button" data-slot="toggle" aria-pressed="false" data-pin="hover">Hover</button>
+    <button id="toolbar-plant-end-pin-off-press" type="button" data-slot="toggle" aria-pressed="false" data-pin="hover active">Pressed</button>
+    <button id="toolbar-plant-end-pin-off-focus" type="button" data-slot="toggle" aria-pressed="false" data-pin="focus-visible">Focus</button>
+  </span>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A toggle on: hover, pressed (as hover until it lets go), focus</span>
+  <span data-slot="toolbar" role="toolbar" aria-label="On" aria-orientation="horizontal" data-orientation="horizontal">
+    <button id="toolbar-plant-end-pin-on-hover" type="button" data-slot="toggle" aria-pressed="true" data-pressed data-pin="hover">Hover on</button>
+    <button id="toolbar-plant-end-pin-on-press" type="button" data-slot="toggle" aria-pressed="true" data-pressed data-pin="hover active">Pressed on</button>
+    <button id="toolbar-plant-end-pin-on-focus" type="button" data-slot="toggle" aria-pressed="true" data-pressed data-pin="focus-visible">Focus on</button>
+  </span>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A button and a link: hover, pressed (as hover), focus; disabled with focus</span>
+  <span data-slot="toolbar" role="toolbar" aria-label="Button and link" aria-orientation="horizontal" data-orientation="horizontal">
+    <button id="toolbar-plant-end-pin-button-hover" type="button" data-slot="toolbar-button" data-pin="hover">Button hover</button>
+    <button id="toolbar-plant-end-pin-button-press" type="button" data-slot="toolbar-button" data-pin="hover active">Button pressed</button>
+    <a id="toolbar-plant-end-pin-link-hover" href="#toolbar-plant-end-format" data-slot="toolbar-link" data-pin="hover">Link hover</a>
+    <a id="toolbar-plant-end-pin-link-press" href="#toolbar-plant-end-format" data-slot="toolbar-link" data-pin="hover active">Link pressed</a>
+    <a id="toolbar-plant-end-pin-link-focus" href="#toolbar-plant-end-format" data-slot="toolbar-link" data-pin="focus-visible">Link focus</a>
+    <button id="toolbar-plant-end-pin-disabled-focus" type="button" data-slot="toolbar-button" aria-disabled="true" data-disabled data-pin="focus-visible">Disabled focus</button>
+  </span>
+</div>
