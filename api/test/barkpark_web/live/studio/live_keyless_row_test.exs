@@ -287,10 +287,29 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
 
       store(c, [keyless("nX"), keyless("n1 B"), keyless("n2")])
-      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      # Noted nowhere, but not silent: A is told of B's frame.
+      assert eventually(fn -> told?(a) end), "B's frame raised no clash banner"
+      assert render(a) =~ "Updated by another user"
 
       # On #30935: r0 noted n1 -> nX, B's new row against A's r0.
       assert noted(a) == []
+    end
+
+    # Two places change as many rows: B edited r0 and added a copy of the
+    # last row, at r2 or at r3. Both pair r0 by index, so r0 is noted; no
+    # row from r2 on is. A is told.
+    test "#{surface} dirty: A typed in r0, B edits r0 and adds a copy of the last row: a tie after r0, r0 noted, banner shown",
+         c do
+      {a, _inputs, _seen} =
+        live_page(c, @surface, [keyless("n1"), keyless("n2"), keyless("n3")])
+
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, [keyless("nB"), keyless("n2"), keyless("n3"), keyless("n3")])
+
+      assert eventually(fn -> told?(a) end), "B's frame raised no clash banner"
+      assert noted(a) == [["rows", 0, "note"]]
     end
 
     # The shift starts at B's row in front, though B also changed a row

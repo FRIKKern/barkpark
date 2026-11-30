@@ -95,20 +95,27 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
   # fewest rows changed when its rows before `p` are paired with the base's
   # by index and those after the added (or dropped) rows by index from
   # there (task-83c93b7f1abd27eb). A row put in front and the row it pushed
-  # down edited in one save is a shift at 0, not an edit of r0. Between two
-  # places that change as many rows, the first: a row noted nowhere, as
-  # before #30935, never a row noted against another.
+  # down edited in one save is a shift at 0, not an edit of r0. When two
+  # places change as many rows, nothing says which one it was: the first,
+  # as rows before it sit at the same index under each, and none from it on
+  # is noted against another row. A's page still shows the clash banner for
+  # B's frame.
   defp shift_at(base, side) when length(base) == length(side), do: length(side)
 
   defp shift_at(base, side) do
     {long, short} = if length(side) > length(base), do: {side, base}, else: {base, side}
     d = length(long) - length(short)
 
-    0..length(short)
-    |> Enum.min_by(fn p ->
-      {before, rest} = Enum.split(short, p)
-      changed(before, long) + changed(rest, Enum.drop(long, p + d))
-    end)
+    costs =
+      for p <- 0..length(short) do
+        {before, rest} = Enum.split(short, p)
+        {p, changed(before, long) + changed(rest, Enum.drop(long, p + d))}
+      end
+
+    least = costs |> Enum.map(&elem(&1, 1)) |> Enum.min()
+
+    # The smallest place of those tied.
+    hd(for {p, ^least} <- costs, do: p)
   end
 
   defp changed(rows, others),
