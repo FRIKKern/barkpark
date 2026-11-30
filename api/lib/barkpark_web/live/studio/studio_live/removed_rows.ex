@@ -32,6 +32,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   the base and theirs all hold is read the same way, as its own list
   (task-8174ce427cd803b3): B's move of the items in a section stands.
 
+  Each list inside a row A, the base and theirs all hold loses the rows
+  theirs dropped and takes the ones it added, as the outer list does
+  (task-31ae84365977189e): A's words in an item B removed go to the banner
+  under the item's input.
+
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
   """
@@ -41,8 +46,13 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   `theirs` dropped, and A's words in the ones A changed, `{name, [text]}`
   with `name` the row's input under `key` at its index in `mine`.
   """
-  def drop(key, mine, base, theirs)
-      when is_list(mine) and is_list(base) and is_list(theirs) do
+  def drop(key, mine, base, theirs), do: drop_at("doc[#{key}]", mine, base, theirs)
+
+  # `drop/4` of the list A's page names `at`: each row it keeps that base and
+  # theirs hold too loses, in each list inside it, the rows theirs dropped
+  # (task-31ae84365977189e), A's words named under the row's input.
+  defp drop_at(at, mine, base, theirs)
+       when is_list(mine) and is_list(base) and is_list(theirs) do
     if Enum.all?([mine, base, theirs], &keyed?/1) do
       was = by_key(base)
       now = by_key(theirs)
@@ -51,9 +61,16 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
         mine
         |> Enum.with_index()
         |> Enum.reduce({[], []}, fn {%{"_key" => k} = row, i}, {rows, lost} ->
-          case {Map.fetch(was, k), Map.has_key?(now, k)} do
-            {{:ok, b}, false} -> {rows, lost ++ words(key, i, row, b)}
-            _ -> {[row | rows], lost}
+          case {Map.fetch(was, k), Map.fetch(now, k)} do
+            {{:ok, b}, :error} ->
+              {rows, lost ++ words("#{at}[#{i}]", row, b)}
+
+            {{:ok, b}, {:ok, t}} ->
+              {row, words} = inner_drop("#{at}[#{i}]", row, b, t)
+              {[row | rows], lost ++ words}
+
+            _ ->
+              {[row | rows], lost}
           end
         end)
 
@@ -63,7 +80,21 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     end
   end
 
-  def drop(_key, mine, _base, _theirs), do: {mine, []}
+  defp drop_at(_at, mine, _base, _theirs), do: {mine, []}
+
+  defp inner_drop(at, row, b, t) do
+    row
+    |> Enum.sort()
+    |> Enum.map_reduce([], fn
+      {k, v}, lost when is_list(v) ->
+        {v, words} = drop_at("#{at}.#{k}", v, Map.get(b, k), Map.get(t, k))
+        {{k, v}, lost ++ words}
+
+      kv, lost ->
+        {kv, lost}
+    end)
+    |> then(fn {kvs, lost} -> {Map.new(kvs), lost} end)
+  end
 
   @doc """
   `mine` with each keyed row `theirs` holds and `base` and `mine` do not,
@@ -82,7 +113,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
           end
         end)
 
-      rows
+      now = by_key(theirs)
+      Enum.map(rows, &inner(&1, was[&1["_key"]], now[&1["_key"]], fn v, b, t -> add(v, b, t) end))
     else
       mine
     end
@@ -100,7 +132,11 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     if Enum.all?([mine, base, theirs], &keyed?/1) do
       rows = if same_order?(mine, base), do: theirs_order(mine, theirs), else: mine
       {was, now} = {by_key(base), by_key(theirs)}
-      Enum.map(rows, &inner_order(&1, was[&1["_key"]], now[&1["_key"]]))
+
+      Enum.map(
+        rows,
+        &inner(&1, was[&1["_key"]], now[&1["_key"]], fn v, b, t -> order(v, b, t) end)
+      )
     else
       mine
     end
@@ -124,16 +160,17 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     rows
   end
 
-  # A row base and theirs hold too: each list in it is ordered as its own
-  # list is (task-8174ce427cd803b3), so a move inside a section stands.
-  defp inner_order(row, %{} = b, %{} = t) do
+  # A row base and theirs hold too: each list in it is read as its own list
+  # (`fun`, task-8174ce427cd803b3, task-31ae84365977189e), so B's move, add
+  # or removal inside a section stands.
+  defp inner(row, %{} = b, %{} = t, fun) do
     Map.new(row, fn
-      {k, v} when is_list(v) -> {k, order(v, Map.get(b, k), Map.get(t, k))}
+      {k, v} when is_list(v) -> {k, fun.(v, Map.get(b, k), Map.get(t, k))}
       kv -> kv
     end)
   end
 
-  defp inner_order(row, _b, _t), do: row
+  defp inner(row, _b, _t, _fun), do: row
 
   # The rows `mine` and `base` both hold come in the same order in each.
   defp same_order?(mine, base) do
@@ -162,12 +199,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
 
   # The string subfields of `row` A changed from `base`'s, as A's page
   # names their inputs.
-  defp words(key, i, row, base) do
+  defp words(at, row, base) do
     for {sub, value} <- Enum.sort(row),
         sub not in ["_key", "_type"],
         is_binary(value),
         value != Map.get(base, sub),
         (text = String.trim(value)) != "",
-        do: {"doc[#{key}][#{i}].#{sub}", [text]}
+        do: {"#{at}.#{sub}", [text]}
   end
 end
