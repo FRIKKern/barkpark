@@ -32,8 +32,14 @@ defmodule Barkpark.Content.SchemaChanges do
   """
   @spec changed(term()) :: term()
   def changed({:ok, %SchemaDefinition{workspace_id: workspace_id}} = result) do
-    topic = if is_binary(workspace_id), do: @prefix <> workspace_id, else: @shared
-    Broadcast.broadcast_after_commit(topic, :schema_catalog_changed)
+    # `SchemaBootstrap` writes schemas at boot, before PubSub starts (see
+    # `Barkpark.Application.child_specs/5`): no socket is open to hear it,
+    # and a broadcast there would raise and stop the boot.
+    if Process.whereis(Barkpark.PubSub) do
+      topic = if is_binary(workspace_id), do: @prefix <> workspace_id, else: @shared
+      Broadcast.broadcast_after_commit(topic, :schema_catalog_changed)
+    end
+
     result
   end
 
