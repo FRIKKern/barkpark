@@ -46,8 +46,9 @@
 }
 
 /* With no script UI SDK's elements are not defined yet and lay out inline; the list stands as a block under the
-   text box, and so do its list and groups, so no group is cut off by it. */
+   text box, and so do its empty line, list and groups, so nothing in it is cut off by it. */
 ui-trigger-menu-content:not(:defined),
+ui-trigger-menu-empty:not(:defined),
 ui-trigger-menu-list:not(:defined),
 ui-trigger-menu-group:not(:defined) {
   display: block;
