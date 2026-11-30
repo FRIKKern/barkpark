@@ -12,7 +12,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
   a concrete field, rule and fix, not just a count. `taken` holds each paper
   whose public `/papers/<slug>` another project owns (`Papers.SlugOwner`):
   the flash names them, as the single publish does (task-68f4d06aaf347ded).
+
+  The slug-owner sentences live here, in the page's locale (`gettext`), for
+  the Studio and desk bulk runs and the single publish (task-dde11dc316d0267b).
+  The API keeps `SlugOwner.message/1`, in English.
   """
+
+  use Gettext, backend: BarkparkWeb.Gettext
 
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -83,7 +89,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
 
   defp taken_note(base, slugs) do
     String.trim_trailing(base, ".") <>
-      ". #{length(slugs)} not published: #{owned(Enum.map_join(slugs, ", ", &"/papers/#{&1}"))}."
+      ". " <>
+      gettext(
+        "%{count} not published: another project in this workspace already publishes %{urls}.",
+        count: length(slugs),
+        urls: Enum.map_join(slugs, ", ", &"/papers/#{&1}")
+      )
   end
 
   @doc """
@@ -91,7 +102,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
   URL. The desk's bulk summary says it (`Desk.BulkRun`).
   """
   @spec taken_reason(String.t()) :: String.t()
-  def taken_reason(slug), do: owned("/papers/#{slug}") <> ", so it was not published"
+  def taken_reason(slug),
+    do:
+      gettext(
+        "another project in this workspace already publishes %{url}, so it was not published",
+        url: "/papers/#{slug}"
+      )
 
-  defp owned(urls), do: "another project in this workspace already publishes #{urls}"
+  @doc """
+  The single publish's flash (`Shared.do_action/3`, `Shared.Paper`): the words
+  of `SlugOwner.message/1`, in the page's locale.
+  """
+  @spec publish_blocked(String.t()) :: String.t()
+  def publish_blocked(slug),
+    do: gettext("Publish blocked: %{reason}", reason: taken_message(slug))
+
+  defp taken_message(slug),
+    do:
+      gettext(
+        "Another project in this workspace already publishes a paper at /papers/%{slug}. " <>
+          "Nothing was published. Use a different slug, or ask that project to unpublish its paper.",
+        slug: slug
+      )
 end

@@ -1001,9 +1001,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
            )}
 
         # Another project owns this public /papers/<slug> (`Papers.SlugOwner`).
-        {:error, {:slug_taken, %{message: message}}} ->
-          {:noreply,
-           put_flash(socket, :error, gettext("Publish blocked: %{reason}", reason: message))}
+        {:error, {:slug_taken, %{slug: slug}}} ->
+          {:noreply, put_flash(socket, :error, BulkTally.publish_blocked(slug))}
 
         # ── the four NON-WALL rejection shapes (ae-nonwall-rejection-render) ──
         #

@@ -15959,3 +15959,18 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Your text was in a row another editor moved or removed. Copy it before you reload."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} not published: another project in this workspace already publishes %{urls}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "another project in this workspace already publishes %{url}, so it was not published"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "Another project in this workspace already publishes a paper at /papers/%{slug}. Nothing was published. Use a different slug, or ask that project to unpublish its paper."
+msgstr ""

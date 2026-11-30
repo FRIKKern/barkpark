@@ -15964,3 +15964,18 @@ msgstr "Autolagring er satt på pause for %{fields} til du trykker Lagre eller L
 #, elixir-autogen, elixir-format
 msgid "Your text was in a row another editor moved or removed. Copy it before you reload."
 msgstr "Teksten din lå i en rad en annen redaktør flyttet eller fjernet. Kopier den før du laster inn på nytt."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "%{count} not published: another project in this workspace already publishes %{urls}."
+msgstr "%{count} ikke publisert: et annet prosjekt i dette arbeidsområdet publiserer allerede %{urls}."
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "another project in this workspace already publishes %{url}, so it was not published"
+msgstr "et annet prosjekt i dette arbeidsområdet publiserer allerede %{url}, så den ble ikke publisert"
+
+#: lib/barkpark_web/live/studio/studio_live/shared/bulk_tally.ex
+#, elixir-autogen, elixir-format
+msgid "Another project in this workspace already publishes a paper at /papers/%{slug}. Nothing was published. Use a different slug, or ask that project to unpublish its paper."
+msgstr "Et annet prosjekt i dette arbeidsområdet publiserer allerede en artikkel på /papers/%{slug}. Ingenting ble publisert. Bruk en annen slug, eller be det prosjektet om å avpublisere artikkelen sin."
