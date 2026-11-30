@@ -294,6 +294,32 @@ defmodule BarkparkWeb.Studio.DeskHoverReadTest do
       assert HoverRead.for_load(%{warm: warm}, :key) == %{}
     end
 
+    # task-9a702282b674013d: one document in two filtered lists, hovered 20 s
+    # apart. `for_load/2` handed one read and `served_at/2` dated another, so
+    # a kept re-open (`KeptOpens`, aged from that date) could serve a read
+    # past 30 s. Both orders of the two lists' keys, as a map orders them.
+    test "a doc hovered in two lists is dated by the read it is handed", ctx do
+      old = {%{doc_id: "drafts.x", rev: "old"}, true, false}
+      new = {%{doc_id: "drafts.x", rev: "new"}, true, false}
+      row = fn fetched, at -> {%{title: "X", editor_doc: {:key, {"note", "x"}, fetched}}, at} end
+      load = %{desk_kept_for: {"production", "note", "x"}}
+
+      for {first, second} <- [{old, new}, {new, old}] do
+        at = %{old => ctx.now - 20_000, new => ctx.now}
+
+        warm = %{
+          {"doc:x", "note", "production", "a"} => row.(first, at[first]),
+          {"doc:x", "note", "production", "b"} => row.(second, at[second])
+        }
+
+        assigns = Map.put(load, :warm, warm)
+        assert %{{"note", "x"} => handed} = HoverRead.for_load(assigns, :key)
+
+        assert HoverRead.served_at(assigns, :key) == at[handed],
+               "dated #{HoverRead.served_at(assigns, :key) - at[handed]} ms off the read it hands"
+      end
+    end
+
     test "the open document keeps no editor read", ctx do
       key = {"doc:x", "note", "production", nil}
       warm = %{key => {:reading, ctx.now}}
