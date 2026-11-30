@@ -3,7 +3,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleDefaultRestoreSeatTest do
   task-bbb670b769b4d676: a merge import of the Default workspace's own export
   left the instance with no Default. The export writes `is_default` as `false`
   (`select_expr/3`), the merge writes that row over the seated one, and
-  `settle_default_seat!/2` gave the seat back only to an adopted shell. So
+  `DefaultSeat.settle!/2` gave the seat back only to an adopted shell. So
   `Tenancy.get_default_workspace/0` read nil after an operator restored the
   Default from its own backup.
 

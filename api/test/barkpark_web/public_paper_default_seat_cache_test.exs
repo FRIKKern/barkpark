@@ -7,7 +7,7 @@ defmodule BarkparkWeb.PublicPaperDefaultSeatCacheTest do
   the old seat, the body and the revision header name different papers.
 
   The cache can hold the old seat after a move: the bundle import's
-  `settle_default_seat!/2` invalidates INSIDE its transaction, so a concurrent
+  `DefaultSeat.settle!/2` invalidates INSIDE its transaction, so a concurrent
   read repopulates the cache from the still-committed old seat (the hazard the
   cache's moduledoc names for `delete_workspace/1`); and writes outside
   `Tenancy` are bounded only by the TTL. This test arms the cache, warms it,
