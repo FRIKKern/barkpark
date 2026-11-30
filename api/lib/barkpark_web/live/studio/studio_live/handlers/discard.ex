@@ -78,8 +78,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
   # last save, or another editor's frame it took in, with the frame's rev. A
   # shown version with no draft rev deletes nothing: it is refused as a newer
   # draft is, and the page reads the store.
+  #
+  # Under the banner the form kept A's edits over a frame it took in, so the
+  # frame's words are not on the screen (task-de64c0aaa54ed835): the draft
+  # shown is the one A's form was drawn from, this tab's own row.
   defp discard(socket, pub_id, type) do
-    case Lifecycle.base_doc(socket) do
+    case shown_doc(socket) do
       %{doc_id: id, rev: rev} when is_binary(rev) and rev != "" ->
         if DraftId.draft?(id),
           do:
@@ -95,4 +99,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
         {:error, {:rev_mismatch, :no_rev}}
     end
   end
+
+  defp shown_doc(%{assigns: %{doc_conflict: true, editor_doc: own}}), do: own
+  defp shown_doc(socket), do: Lifecycle.base_doc(socket)
 end
