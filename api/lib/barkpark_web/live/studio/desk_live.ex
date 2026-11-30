@@ -47,6 +47,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.HoverRead
   alias BarkparkWeb.Studio.Desk.KeptOpens
   alias BarkparkWeb.Studio.Desk.LeaveGuard
+  alias BarkparkWeb.Studio.Desk.ListFrame
   alias BarkparkWeb.Studio.Desk.ListMenu
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.ListFirst
@@ -672,14 +673,21 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   # A read kept of the changed document goes now, not at the refresh after.
+  # Another editor's save of the open document goes into the editor, which
+  # may have opened on a read kept from before it (`ListFrame`).
   def handle_info({:document_changed, %{type: _, doc_id: doc_id} = msg}, socket) do
     socket =
       socket
       |> update(:warm, &HoverRead.drop_doc(&1, doc_id))
       |> update(:desk_opened, &KeptOpens.drop_doc(&1, doc_id))
+      |> ListFrame.take(msg)
 
     {:noreply, LiveRefresh.changed(socket, msg)}
   end
+
+  # The editor may have taken this save from its list frame (`ListFrame`).
+  def handle_info({:doc_updated, _msg} = message, socket),
+    do: ListFrame.doc_frame(message, socket)
 
   # A read kept from a hover may be older than the save: drop them all.
   def handle_info(:desk_refresh, socket),
