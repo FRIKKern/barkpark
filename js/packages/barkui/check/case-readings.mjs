@@ -156,6 +156,7 @@ export const CASE_READINGS = {
       "a job still builds the page of every folder: a folder it does not read that does not build refuses the job": 0.0,
       "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage": 6.2,
       "at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot": 1.3,
+      "at rest: a stage that does not fit the phone view, read with focus in a text box inside it, is captured without the page moving": 20.0,
     },
   },
   open: {
