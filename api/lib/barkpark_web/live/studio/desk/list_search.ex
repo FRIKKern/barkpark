@@ -55,9 +55,38 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   def term(_q), do: nil
 
-  @doc "The id of row `i` of a pane (0-based): what `aria-activedescendant` names."
-  @spec item_id(String.t(), non_neg_integer()) :: String.t()
-  def item_id(pane_id, i), do: "#{pane_id}-item-#{i}"
+  @doc """
+  The id of a list row: what `aria-activedescendant` names. Keyed by the
+  row's document, not its place, so when the list is sorted again the
+  element LiveView patches still holds the same document's row.
+  """
+  @spec item_id(String.t(), map()) :: String.t() | nil
+  def item_id(pane_id, %{next: %{kind: :doc, id: id}}) when is_binary(id),
+    do: "#{pane_id}-doc-#{dom_safe(id)}"
+
+  def item_id(_pane_id, _entry), do: nil
+
+  # Letters, digits and `-` stay; every other byte (`_` too) is `_` and its
+  # two hex digits, so two document ids never share a row id.
+  defp dom_safe(id) do
+    for <<b <- id>>, into: "" do
+      if b in ?a..?z or b in ?A..?Z or b in ?0..?9 or b == ?-,
+        do: <<b>>,
+        else: "_" <> Base.encode16(<<b>>, case: :lower)
+    end
+  end
+
+  @doc "The id of the lit row, or nil when no row is lit."
+  @spec lit_id(map()) :: String.t() | nil
+  def lit_id(assigns) do
+    with true <- searching?(assigns),
+         %{} = entry <-
+           assigns.data.result.entries |> Enum.filter(&is_map/1) |> Enum.at(assigns.lit) do
+      item_id(assigns.id, entry)
+    else
+      _ -> nil
+    end
+  end
 
   @doc "The id of a pane's rows: what the box `aria-controls`."
   @spec rows_id(String.t()) :: String.t()
@@ -81,7 +110,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   attr :id, :string, required: true, doc: "the pane's id"
   attr :q, :string, required: true
-  attr :lit, :integer, required: true
+  attr :lit_id, :string, required: true, doc: "the lit row's id (`lit_id/1`), or nil"
   attr :searching, :boolean, required: true
   attr :myself, :any, required: true
 
@@ -119,7 +148,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           aria-autocomplete="list"
           aria-expanded={to_string(@searching)}
           aria-controls={rows_id(@id)}
-          aria-activedescendant={@searching && item_id(@id, @lit)}
+          aria-activedescendant={@searching && @lit_id}
           phx-keydown="list-search-key"
           phx-target={@myself}
         />

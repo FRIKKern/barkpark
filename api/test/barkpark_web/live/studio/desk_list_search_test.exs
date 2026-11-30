@@ -8,7 +8,7 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
 
   The names are the spec's: a combobox named "Search list" (also its
   placeholder) whose `aria-activedescendant` names the lit row's element
-  (`…-item-<n>`, the element around the row's link), "No results found", and a
+  (`…-doc-<id>`, the element around the row's link), "No results found", and a
   button named "Clear search".
   """
   use BarkparkWeb.ConnCase, async: false
@@ -124,6 +124,10 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     |> LazyHTML.query(@rows <> " .pane-item-label .dk-row-title")
     |> Enum.map(&(&1 |> LazyHTML.text() |> String.trim()))
   end
+
+  # The row elements' ids, top to bottom.
+  defp row_ids(view),
+    do: view |> doc() |> LazyHTML.query(@list <> " .dk-row[id]") |> LazyHTML.attribute("id")
 
   defp box_attr(view, name) do
     case view |> doc() |> LazyHTML.query(@box) |> LazyHTML.attribute(name) do
@@ -317,8 +321,10 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     assert wait_for(fn -> Enum.sort(rows_become(view, [])) == ["Alpha note", "Beta note"] end)
     pane = box_attr(view, "aria-controls") |> String.replace_suffix("-rows", "")
 
-    lit = box_attr(view, "aria-activedescendant")
-    assert lit == pane <> "-item-0", "J24: typing lights the first result"
+    first = box_attr(view, "aria-activedescendant")
+    lit = first
+    assert String.starts_with?(lit, pane <> "-doc-"), "J24: typing lights a row by its document"
+    assert [lit] == row_ids(view) |> Enum.take(1), "J24: typing lights the first result"
     # The id is on the row element around the row's link, and that row is lit.
     assert has_element?(view, ~s([id="#{lit}"].dk-row.dk-lit > a[data-desk-row]))
 
@@ -330,24 +336,25 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     refute has_element?(view, @box <> "[phx-debounce]")
 
     key(view, "ArrowDown")
-    lit = box_attr(view, "aria-activedescendant")
-    assert lit == pane <> "-item-1", "ArrowDown lights the next result"
+    second = box_attr(view, "aria-activedescendant")
+    lit = second
+    assert [first, lit] == row_ids(view), "ArrowDown lights the next result"
     assert has_element?(view, ~s([id="#{lit}"].dk-lit a[data-desk-row]))
     assert view |> doc() |> LazyHTML.query(@list <> " .dk-lit") |> Enum.count() == 1
 
     key(view, "ArrowDown")
 
-    assert box_attr(view, "aria-activedescendant") == pane <> "-item-1",
+    assert box_attr(view, "aria-activedescendant") == second,
            "the light stops at the last row"
 
     key(view, "ArrowUp")
-    assert box_attr(view, "aria-activedescendant") == pane <> "-item-0"
+    assert box_attr(view, "aria-activedescendant") == first
     key(view, "ArrowDown")
 
     [href] =
       view
       |> doc()
-      |> LazyHTML.query(~s([id="#{pane}-item-1"] a[data-desk-row]))
+      |> LazyHTML.query(~s([id="#{second}"] a[data-desk-row]))
       |> LazyHTML.attribute("href")
 
     view |> element(@form) |> render_submit(%{"q" => "note"})
