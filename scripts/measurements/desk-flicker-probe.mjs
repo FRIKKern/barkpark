@@ -16,9 +16,10 @@
 //            Sanity's do); a second change is a bounce.
 //   frame    a document pane looks the same from the frame bp-desk.js draws
 //            at the click until its editor lands: the same header (title and
-//            what else it shows, by tag, class, size and colour), the same bones
+//            what else it shows, by tag, class and colour), the same bones
 //            and form labels, no read-only copy of the form, one pane at its
-//            place.
+//            place; and, at any one width it passes while it slides open, the
+//            header's sizes and the labels' places hold too.
 //   form     a document's frame is shaped like its form (`Desk.DocFrame`,
 //            task-701530cce0789b8f): each field label the frame draws is where
 //            the editor's same label settles, within 2 px across and down.
@@ -115,12 +116,16 @@ export function judge(label, frames, checks) {
   for (const [index, s] of titles) if (s.length > 1) bad("title", `doc pane ${index} header reads ${s.map((t) => JSON.stringify(t)).join(" -> ")}`);
 
   // A document pane before its editor: one look from the click's frame on.
+  // A pane still sliding open lays it out again at each width it passes (its
+  // header's buttons, the labels' x, a container-query step in their y), so
+  // WHAT it shows is held across widths and WHERE only at one width
+  // (task-5497f61fc1524407).
   const looks = new Map();
   for (const f of frames.slice(1)) {
     const shown = f.panes.filter((p) => p.kind === "doc" && !p.leaving && p.w > 0);
     for (const index of new Set(shown.map((p) => p.index))) {
       const here = shown.filter((p) => p.index === index);
-      const s = looks.get(index) || { done: false, seq: [] };
+      const s = looks.get(index) || { done: false, what: [], where: new Map() };
       if (s.done) continue;
       if (here.some((p) => p.editor)) {
         s.done = true;
@@ -128,12 +133,21 @@ export function judge(label, frames, checks) {
         continue;
       }
       if (here.length > 1) bad("frame", `t=${f.t} doc pane ${index} drawn ${here.length} times side by side`);
-      const look = JSON.stringify({ title: here[0].title, head: here[0].head, bones: here[0].bones, ro: here[0].ro, w: here[0].w, form: here[0].form });
-      if (s.seq[s.seq.length - 1] !== look) s.seq.push(look);
+      const p = here[0];
+      const what = JSON.stringify({ title: p.title, head: p.head.replace(/@\d+:\d+x\d+:/g, "@"), bones: p.bones, ro: p.ro, form: p.form.map((l) => l.text) });
+      if (s.what[s.what.length - 1] !== what) s.what.push(what);
+      const where = JSON.stringify({ head: p.head, form: p.form });
+      const at = s.where.get(p.w) || [];
+      if (at[at.length - 1] !== where) at.push(where);
+      s.where.set(p.w, at);
       looks.set(index, s);
     }
   }
-  for (const [index, s] of looks) if (s.seq.length > 1) bad("frame", `doc pane ${index} changes before its editor: ${s.seq.join(" -> ")}`);
+  for (const [index, s] of looks) {
+    if (s.what.length > 1) bad("frame", `doc pane ${index} changes before its editor: ${s.what.join(" -> ")}`);
+    for (const [w, at] of s.where)
+      if (at.length > 1) bad("frame", `doc pane ${index} moves at width ${w} before its editor: ${at.join(" -> ")}`);
+  }
 
   // Each look of a document's frame (its labels, before the editor) against
   // where the editor's labels settle (its last frame), at the same pane
