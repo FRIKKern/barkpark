@@ -476,6 +476,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             doc_type={@doc_type}
             document_rev={@document_rev}
             form_gen={@form_gen}
+            pick_gens={Map.get(@parent_assigns, :editor_pick_gens) || %{}}
             schema_admin={BarkparkWeb.Studio.Caps.admin_affordance?(Map.get(@parent_assigns, :caps))}
           />
         <% end %>
@@ -544,6 +545,7 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             doc_type={@doc_type}
             document_rev={@document_rev}
             form_gen={@form_gen}
+            pick_gens={Map.get(@parent_assigns, :editor_pick_gens) || %{}}
             id_prefix={label_prefix}
             schema_admin={BarkparkWeb.Studio.Caps.admin_affordance?(Map.get(@parent_assigns, :caps))}
           />
@@ -830,10 +832,20 @@ defmodule BarkparkWeb.StudioComponents.Editor do
           <% end %>
 
           <.cross_violations_banner violations={@cross_violations} />
-          <.doc_conflict_banner
-            conflict={@doc_conflict}
-            disabled={BarkparkWeb.Studio.Desk.ReadonlyFields.refused?("reload-remote-doc", @parent_assigns)}
-          />
+          <%!-- An always-drawn slot (no box of its own): a banner that came
+                and went changed the children here, and morphdom moved the
+                fields below to put it in, which blurred the editor and ended
+                an IME composition (#28349 r3 review, K6). --%>
+          <div id="doc-conflict-slot" style="display: contents;">
+            <.doc_conflict_banner
+              id={"doc-conflict-" <> Barkpark.Content.published_id(@editor_doc.doc_id)}
+              conflict={@doc_conflict}
+              disabled={BarkparkWeb.Studio.Desk.ReadonlyFields.refused?("reload-remote-doc", @parent_assigns)}
+              theirs={for({name, texts} <- @parent_assigns[:editor_rt_clash] || %{}, not match?({:lost, _}, name), text <- texts, do: text)}
+              lost={for({{:lost, _}, texts} <- @parent_assigns[:editor_rt_clash] || %{}, text <- texts, do: text)}
+              paused={paused_titles(@editor_schema, @parent_assigns[:editor_text_paused])}
+            />
+          </div>
           <.paper_halt_banner reason={@paper_halt} />
 
           <%= if @show_diff do %>
@@ -967,12 +979,20 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               role={if schema_groups(@editor_schema) != [], do: "tabpanel"}
               aria-labelledby={if schema_groups(@editor_schema) != [], do: "bp-group-tab-" <> tab_stop(@editor_schema, @nav_group, @parent_assigns)}
             >
+            <%!-- `data-studio-held`: what Studio asks before a link leaves or
+                  the tab closes while a field is held (bp-studio-leave.js,
+                  task-c4b59891f88686e0). The desk asks from its pane
+                  (`Desk.LeaveGuard`). Not drawn while nothing is held. --%>
             <form
               phx-submit="save"
               phx-change="autosave"
               phx-auto-recover="ignore"
               id="editor-form"
+              data-bp-form-gen={@editor_form_gen}
+              data-bp-row-mounts={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.attr(@parent_assigns)}
+              data-bp-rt-ids={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.ids_attr(@parent_assigns)}
               data-desk-undo-keys={desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.DocUndo.names(@editor_schema)}
+              data-studio-held={not desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.LeaveGuard.message(@parent_assigns)}
               phx-value-_bp_doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
             >
               <%!-- Per field, the number of the last remote value this page
@@ -1375,13 +1395,35 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   form when another user saved the open document while the local buffer held
   unsaved edits. Offers a Reload action ("reload-remote-doc") that discards the
   buffer and reloads from the DB. `conflict == false` → nothing renders.
+  Theirs' blocks past five fold under an "N more" line, still in the page
+  (task-66200f2c6a01ab57): no block of theirs is hidden, and a whole clash
+  does not draw a banner taller than the form.
   """
   attr :conflict, :boolean, default: false
+
+  attr :id, :string,
+    default: "doc-conflict",
+    doc: "per document, so two panes draw no id twice; the fold is `<id>-more`"
 
   attr :disabled, :boolean,
     default: false,
     doc:
       "a read-only view (`Desk.ReadonlyFields`): Reload is refused there, so it is drawn disabled"
+
+  attr :theirs, :list,
+    default: [],
+    doc:
+      "the words of each rich text block another editor rewrote where this one's text is held (`RichTextRemote`), as TanStack's clash card shows theirs"
+
+  attr :paused, :list,
+    default: [],
+    doc:
+      "the titles of the fields whose autosave a rejoin hold paused until a Save or Reload (`TextRejoin.hold/3`)"
+
+  attr :lost, :list,
+    default: [],
+    doc:
+      "A's words in a row another editor moved or removed, which the save had no row for (`RichTextRemote.DroppedRows`)"
 
   def doc_conflict_banner(assigns) do
     ~H"""
@@ -1393,6 +1435,27 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             <%= gettext("Updated by another user — your unsaved edits are kept.") %>
           </span>
         </div>
+        <p :if={@paused != []} class="bp-doc-conflict-paused" data-test-id="doc-conflict-paused">
+          <%= gettext("Autosave is paused for %{fields} until you Save or Reload.",
+            fields: Enum.join(@paused, ", ")
+          ) %>
+        </p>
+        <p :if={@lost != []} class="bp-doc-conflict-lost" data-test-id="doc-conflict-lost">
+          <%= gettext("Your text was in a row another editor moved or removed. Copy it before you reload.") %>
+        </p>
+        <blockquote :for={text <- @lost} class="bp-doc-conflict-theirs" data-version="mine">{text}</blockquote>
+        <blockquote :for={text <- Enum.take(@theirs, 5)} class="bp-doc-conflict-theirs" data-version="theirs">{text}</blockquote>
+        <%!-- A patch would close the fold under the reader: `open` is the page's (#28891 review). --%>
+        <details
+          :if={length(@theirs) > 5}
+          id={@id <> "-more"}
+          class="bp-doc-conflict-more"
+          data-test-id="doc-conflict-more"
+          phx-mounted={JS.ignore_attributes(["open"])}
+        >
+          <summary><%= gettext("%{count} more", count: length(@theirs) - 5) %></summary>
+          <blockquote :for={text <- Enum.drop(@theirs, 5)} class="bp-doc-conflict-theirs" data-version="theirs">{text}</blockquote>
+        </details>
         <button
           type="button"
           class="btn btn-sm"
@@ -1430,14 +1493,17 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   end
 
   # Gyldendal parity E1.5 — see the Title input comment in the shell.
-  defp title_input?(nil), do: true
+  # Public for the desk's loading frame (`Desk.DocFrame`), which draws the
+  # same Title row before the editor lands.
+  @doc false
+  def title_input?(nil), do: true
 
   # Gyldendal parity E1.8: a type with no `title` field renders no synthetic
   # Title input when something else backs the list rows — a singleton (the
   # header shows the schema title) OR a `list_preview.title` field (the title
   # column is derived from it on write). A titleless type with neither keeps
   # the input: it is the only thing that can name its rows.
-  defp title_input?(schema) do
+  def title_input?(schema) do
     has_title_field = not is_nil(Barkpark.Content.TitleDerivation.title_field(schema))
 
     has_title_field or
@@ -1492,7 +1558,8 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   # schema's OWN `title` field when there is one, so it wears that field's
   # declared title («Tittel»), not a hard-coded «Title». A schema with no title
   # field (or none loaded) keeps the localised chrome word.
-  defp title_label(schema) do
+  @doc false
+  def title_label(schema) do
     case schema && Barkpark.Content.TitleDerivation.title_field(schema) do
       %{"title" => t} when is_binary(t) and t != "" -> t
       _ -> gettext("Title")
@@ -1570,6 +1637,20 @@ defmodule BarkparkWeb.StudioComponents.Editor do
     do: drawable_icon(icon) || "circle"
 
   defp tab_icon(_), do: "circle"
+
+  # The banner names each paused field by its title (`TextRejoin.hold/3`).
+  defp paused_titles(schema, [_ | _] = keys) do
+    fields = (is_map(schema) && Map.get(schema, :fields)) || []
+
+    Enum.map(keys, fn key ->
+      case Enum.find(fields, &(is_map(&1) and &1["name"] == key)) do
+        %{"title" => title} when is_binary(title) and title != "" -> title
+        _ -> key
+      end
+    end)
+  end
+
+  defp paused_titles(_schema, _keys), do: []
 
   # The fields the form draws, in order: on the chosen tab and not hidden by
   # `visibleWhen`, gathered into the schema's fieldsets in the desk.

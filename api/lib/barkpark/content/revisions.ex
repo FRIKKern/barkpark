@@ -84,6 +84,7 @@ defmodule Barkpark.Content.Revisions do
   alias Barkpark.Repo
   alias Barkpark.Content
   alias Barkpark.Content.{InsertOnly, Revision}
+  alias Barkpark.Content.Papers.PushRevision
 
   import Barkpark.Content.Scope,
     only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2]
@@ -131,6 +132,93 @@ defmodule Barkpark.Content.Revisions do
       []
     end
   end
+
+  @doc """
+  Whether any revision of the document, in the same scope as
+  `list_revisions/4`, holds `value` at `key` (a field name, or a path into a
+  `composite`; `"title"` is the title column; `{:row, field, _key, sub}` a
+  row's subfield by the row's `_key`). One `EXISTS` over the
+  document's revisions (index `doc_id, type, dataset`), never capped by a
+  count: a rejoin's stale field may be many saves old
+  (task-727f65fc259d0c7b, #28850 r1 review).
+  """
+  def revision_holds?(doc_id, type, dataset, key, value, opts \\ []) when is_binary(value) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    owner_may_read?(doc_id, type, dataset, opts) and
+      Revision
+      |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.type == ^type)
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as list_revisions/4 (owner check, dataset, grants); answers only a yes/no for one document the caller has open
+      |> scope_to_workspace_or_global(workspace_id, project_id)
+      |> maybe_scope_to_grants(opts)
+      |> holds(List.wrap(key), value)
+      |> Repo.exists?()
+  end
+
+  @revision_values_max 200
+
+  @doc """
+  Each distinct value the document's newest #{@revision_values_max}
+  revisions held at the top-level content field `key`, in the scope of
+  `revision_holds?/6`: a rejoin's rich text is matched by its drawing,
+  which SQL cannot compare (task-07fd5760c3512580). Bounded, as it runs on
+  a Save (#29392 review).
+  """
+  def revision_values(doc_id, type, dataset, key, opts \\ []) when is_binary(key) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    if owner_may_read?(doc_id, type, dataset, opts) do
+      Revision
+      |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.type == ^type)
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as revision_holds?/6; the values of one field of one document the caller has open
+      |> scope_to_workspace_or_global(workspace_id, project_id)
+      |> maybe_scope_to_grants(opts)
+      |> where([r], fragment("(? -> ?) IS NOT NULL", r.content, ^key))
+      |> order_by([r], desc: r.inserted_at, desc: r.id)
+      |> limit(@revision_values_max)
+      |> select([r], fragment("? -> ?", r.content, ^key))
+      |> Repo.all()
+      |> Enum.uniq()
+    else
+      []
+    end
+  end
+
+  defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)
+
+  # A row's subfield, by the row's `_key` (`{:row, field, key, sub}`): rows
+  # move, so the index a row has now names another row in an older revision.
+  defp holds(query, [{:row, field, k, sub}], value)
+       when is_binary(field) and is_binary(k) and is_binary(sub),
+       do:
+         where(
+           query,
+           [r],
+           fragment(
+             "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(? -> ?) = 'array' THEN ? -> ? ELSE '[]'::jsonb END) AS e WHERE e ->> '_key' = ? AND e ->> ? = ?)",
+             r.content,
+             ^field,
+             r.content,
+             ^field,
+             ^k,
+             ^sub,
+             ^value
+           )
+         )
+
+  defp holds(query, [{:row, _field, _k, _sub}], _value), do: where(query, false)
+
+  defp holds(query, path, value),
+    do:
+      where(
+        query,
+        [r],
+        fragment("(? #>> ?) = ?", r.content, type(^path, {:array, :string}), ^value)
+      )
 
   @doc """
   Get a single revision by ID, scoped to a dataset and (optionally)
@@ -190,6 +278,12 @@ defmodule Barkpark.Content.Revisions do
   LIMIT: history written before the `rev` column existed carries a NULL `rev`
   and cannot be resolved this way — the hash was never recorded, so it cannot be
   recovered. Those rows stay readable by UUID exactly as before.
+
+  A BPML push's rows (`Papers.PushRevision.actions/0`: before and after) are
+  never the answer: every by-rev reader (the revision API by `_rev` and the
+  "unchanged since ifRev" checks in `BlockOps` and `Mutations`) answers as it
+  would without them. Listing, `get_revision/3` and restore read them as any
+  revision.
   """
   def get_revision_by_rev(rev, dataset, opts \\ [])
 
@@ -202,6 +296,7 @@ defmodule Barkpark.Content.Revisions do
 
     Revision
     |> where([r], r.rev == ^rev)
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
     |> scope_to_dataset(dataset, opts)
     # WHY THIS ARM IS THE SAME ARM, not a new opening. `get_revision/3` (:103)
     # and `list_revisions/4` (:68) already apply these exact three clauses —
@@ -312,6 +407,9 @@ defmodule Barkpark.Content.Revisions do
       }
 
       InsertOnly.seam!(:restore_after_state_check)
+      # It puts back what was stored: the link-href fence does not re-check
+      # it (`LinkHrefFence`, task-b923a915151d2038 r2).
+      opts = Keyword.put(opts, :restore_revision, true)
       Content.upsert_document(type, attrs, dataset, write_opts(opts))
     end
   end

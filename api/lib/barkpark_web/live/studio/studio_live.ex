@@ -34,6 +34,8 @@ defmodule BarkparkWeb.Studio.StudioLive do
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.StudioLive.{DocActions, Mount, Path, PostIdentity, Shared}
 
+  alias BarkparkWeb.Studio.StudioLive.LeaveAsk
+
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     AccessPanel,
     Airdrop,
@@ -54,6 +56,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
     Scope,
     Secondary,
     Shares,
+    TextConfirmed,
     Views
   }
 
@@ -109,7 +112,15 @@ defmodule BarkparkWeb.Studio.StudioLive do
     socket =
       socket
       |> reset_read_memo_per_callback()
+      # The schema table's version, read at mount and moved by a schema
+      # write's broadcast, not once per callback (task-5ebd32518e2aaae4).
+      |> BarkparkWeb.Studio.SchemaWatch.attach()
+      |> attach_hook(:studio_leave_follow, :after_render, &leave_follow/1)
       |> Mount.init()
+      |> LeaveAsk.init()
+      # Before Caps: no write while the question is open over a patch into
+      # another project (task-bc40f41b69eb4d9a).
+      |> BarkparkWeb.Studio.StudioLive.LeaveScope.attach()
       |> BarkparkWeb.PaperCanvasLease.prepare_socket()
       |> Caps.attach()
       # After Caps: an event Caps refuses never reaches the quota gate.
@@ -182,6 +193,53 @@ defmodule BarkparkWeb.Studio.StudioLive do
   end
 
   defp soonest_expiry(_), do: nil
+
+  # A local capture: the LiveView hook census resolves a hook to its clauses.
+  defp leave_follow(socket), do: LeaveAsk.follow(socket)
+
+  defp asks("studio-leave", params, socket) do
+    {_, socket} = LeaveAsk.link(params, socket)
+    {:noreply, socket}
+  end
+
+  defp asks(event, params, socket) do
+    case LeaveAsk.ask(event, params, socket) do
+      {:stay, socket} -> {:noreply, socket}
+      {:go, socket} -> leave(event, params, socket)
+    end
+  end
+
+  # Leave: the patch or the press asked about goes on, past the guard once.
+  # A press passed every handle_event hook when it was made (LiveScope's
+  # grant gates, Caps, the quota gate, …); it passes the same list again here, through the reducer LiveView ran it through, as a grant
+  # may have gone while the question was open (#28937 review, B1). A hook
+  # added later is in that list too.
+  defp leave_go(socket) do
+    case LeaveAsk.go(socket) do
+      {{:patch, params, uri}, socket} ->
+        handle_params(params, uri, socket)
+
+      {{:event, event, params}, socket} ->
+        with {:cont, socket} <- LeaveAsk.hooks(event, params, socket),
+             {:noreply, socket} <- leave(event, params, socket) do
+          {:noreply, LeaveAsk.passed(socket)}
+        else
+          {:halt, socket} -> {:noreply, LeaveAsk.passed(socket)}
+        end
+
+      {nil, socket} ->
+        {:noreply, LeaveAsk.passed(socket)}
+    end
+  end
+
+  defp leave("studio-leave", params, socket) do
+    {_, socket} = LeaveAsk.link(params, socket)
+    {:noreply, socket}
+  end
+
+  defp leave("select", params, socket), do: Scope.select(params, socket)
+  defp leave("expand-pane", params, socket), do: Scope.expand_pane(params, socket)
+  defp leave("new-document", params, socket), do: Fields.new_document(params, socket)
 
   defp refresh_caps(socket), do: Phoenix.Component.assign(socket, :caps, Caps.derive(socket))
 
@@ -276,6 +334,17 @@ defmodule BarkparkWeb.Studio.StudioLive do
     # count, plus the desk tree, the pane and the editor.
     # `with_process_memo/1` switches the memo off again when the callback
     # returns or raises, so the request process carries nothing onward.
+    # A held field asks before a patch puts the document away, Back above
+    # all (`LeaveAsk`): the document stays, the URL already moved.
+    place = {params["dataset"] || default_dataset(), Map.get(params, "path", []), params["desk"]}
+
+    case LeaveAsk.params(socket, params, uri, place) do
+      {:stop, socket} -> {:noreply, socket}
+      {:route, socket} -> read_params(params, uri, socket)
+    end
+  end
+
+  defp read_params(params, uri, socket) do
     if connected?(socket),
       do: do_handle_params(params, uri, socket),
       else:
@@ -459,12 +528,28 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_info({:drop_focus_query, to}, socket),
     do: {:noreply, push_patch(socket, to: to, replace: true)}
 
+  # The hold ended while the question was open: it closes, as Stay.
+  def handle_info(:studio_leave_cleared, socket) do
+    if LeaveAsk.cleared?(socket),
+      do: {:noreply, LeaveAsk.stay(socket)},
+      else: {:noreply, socket}
+  end
+
   def handle_info(_other, socket), do: {:noreply, socket}
 
   # ── handle_event/3 routing heads ────────────────────────────────────────────
 
   @impl true
-  def handle_event("select", params, socket), do: Scope.select(params, socket)
+  # A press that leaves a held field asks first (`LeaveAsk`).
+  def handle_event("select", params, socket), do: asks("select", params, socket)
+  def handle_event("expand-pane", params, socket), do: asks("expand-pane", params, socket)
+  def handle_event("new-document", params, socket), do: asks("new-document", params, socket)
+  # The leave dialog's Stay and Leave (`LeaveGuard.dialog/1`, the desk's).
+  def handle_event("desk-leave-stay", _params, socket), do: {:noreply, LeaveAsk.stay(socket)}
+  def handle_event("desk-leave-go", _params, socket), do: leave_go(socket)
+  # A link bp-studio-leave.js held back while a field is held.
+  def handle_event("studio-leave", params, socket), do: asks("studio-leave", params, socket)
+
   def handle_event("select-group", params, socket), do: Scope.select_group(params, socket)
   def handle_event("select-view", params, socket), do: Views.select(params, socket)
   def handle_event("view-more", _params, socket), do: Views.more(socket)
@@ -475,7 +560,6 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_event("toggle-create", params, socket), do: Scope.toggle_create(params, socket)
   def handle_event("create-workspace", params, socket), do: Scope.create_workspace(params, socket)
   def handle_event("create-project", params, socket), do: Scope.create_project(params, socket)
-  def handle_event("expand-pane", params, socket), do: Scope.expand_pane(params, socket)
 
   def handle_event("desk-search", params, socket), do: DeskSearch.search(params, socket)
   def handle_event("desk-search-clear", _params, socket), do: DeskSearch.clear(socket)
@@ -490,7 +574,8 @@ defmodule BarkparkWeb.Studio.StudioLive do
     {:noreply,
      socket
      |> assign(:desk_list_limits, Map.put(limits, type, next))
-     |> Shared.rebuild_panes()}
+     |> Shared.rebuild_panes()
+     |> TextConfirmed.redrawn(socket)}
   end
 
   # The desk list's sort menu (task-fa57815041bead3d): remember the named sort
@@ -509,10 +594,9 @@ defmodule BarkparkWeb.Studio.StudioLive do
     {:noreply,
      socket
      |> assign(:desk_list_sorts, sorts)
-     |> Shared.rebuild_panes()}
+     |> Shared.rebuild_panes()
+     |> TextConfirmed.redrawn(socket)}
   end
-
-  def handle_event("new-document", params, socket), do: Fields.new_document(params, socket)
 
   def handle_event("save", params, socket),
     do: params |> Fields.save(socket) |> Scope.settle_group()
@@ -864,12 +948,18 @@ defmodule BarkparkWeb.Studio.StudioLive do
   # The word each type in scope reads as in Studio copy — its plugin word or
   # schema title (task-a3bedc86f8a6a517, the task-7b0c9b8ae4ac6f79 ruling).
   # Stamped once on the shell for the client pickers; recomputed only when
-  # the scope or dataset (and so the language) changes, not per navigation.
+  # the scope or dataset (and so the language) changes, or a schema is saved
+  # or deleted (the schema table's version the desk's tree key reads too:
+  # task-eb3f076a4940da65, `SchemaWatch`), not per navigation.
   defp assign_type_labels(socket, dataset) do
     key = {
       socket.assigns[:current_workspace] && socket.assigns.current_workspace.id,
       socket.assigns[:current_project] && socket.assigns.current_project.id,
-      dataset
+      dataset,
+      BarkparkWeb.Studio.Desk.EditorBuild.schema_version(
+        socket.assigns,
+        BarkparkWeb.ScopeHelpers.scope_opts(socket)
+      )
     }
 
     if socket.assigns[:type_labels_key] == key do

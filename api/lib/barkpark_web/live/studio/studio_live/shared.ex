@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   alias Barkpark.{Content, Tenancy}
   alias Barkpark.Content.Forms
+  alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias Barkpark.Content.Warnings
   alias Barkpark.Media.SanityImageAssetDoc
   alias Barkpark.Media.Storage.Access, as: MediaAccess
@@ -25,10 +26,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.{Desk.NewDoc, PaneBuilder, PresenceState}
-  alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues}
+  alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
   alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
-  alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.MergedRows
+  alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper}
 
   @doc false
   def maybe_open_shares(socket, %{"shares" => "open"}) do
@@ -165,32 +167,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   end
 
   @doc false
-  def subscribe_to_doc(socket) do
-    old_sub = socket.assigns[:subscribed_doc]
-
-    if old_sub do
-      Phoenix.PubSub.unsubscribe(Barkpark.PubSub, old_sub)
-    end
-
-    case socket.assigns do
-      %{editor_type: type, editor_doc: %{doc_id: doc_id}} when not is_nil(type) ->
-        ws_id = socket.assigns[:current_workspace] && socket.assigns.current_workspace.id
-
-        topic =
-          Content.doc_topic(
-            Content.published_id(doc_id),
-            type,
-            ws_id,
-            socket.assigns.dataset
-          )
-
-        Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
-        assign(socket, subscribed_doc: topic)
-
-      _ ->
-        assign(socket, subscribed_doc: nil)
-    end
-  end
+  def subscribe_to_doc(socket), do: DocTopic.hold(socket, DocTopic.of(socket.assigns))
 
   @doc false
   def track_presence(socket) do
@@ -508,11 +485,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   # user-facing wording.
   @doc false
   def do_autosave(socket, params, trigger \\ :unknown) do
+    # Whether this write landed (`:editor_write_landed`), for the desk's undo.
+    socket = assign(socket, :editor_write_landed, nil)
     doc = socket.assigns[:editor_doc]
     doc_id = if is_map(doc), do: Map.get(doc, :doc_id)
     type = socket.assigns[:editor_type]
 
     cond do
+      # The leave question open over a patch into another project: this seam
+      # is reached from `handle_info` too, which the event gate never sees
+      # (`LeaveScope`, task-bc40f41b69eb4d9a).
+      BarkparkWeb.Studio.StudioLive.LeaveScope.moved?(socket.assigns) ->
+        BarkparkWeb.Studio.StudioLive.LeaveScope.refuse(socket)
+
       # A read seat may still edit what its type's `readerWrites` opens to
       # it (task-97702b326b8bfd6d): the same rule the event gate applied.
       Paper.write_denied?(socket) and
@@ -661,7 +646,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           # params: a grouped editor posts only the visible group, so a rule
           # over a field on another group read it as absent (a new open task
           # was warned "A finished task should record an outcome summary").
-          form = PostedEdits.into_form(socket, params, raw_params)
+          # An untouched row subfield follows what the save kept (`MergedRows`).
+          posted_form = PostedEdits.into_form(socket, params, raw_params)
+          form = MergedRows.follow(posted_form, doc, saved_doc, schema)
 
           assign(socket,
             panes: panes,
@@ -669,10 +656,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             editor_is_draft: Content.draft?(saved_doc.doc_id),
             editor_form: form,
             save_status: "Saved",
+            # Kept when a hold puts its own status over "Saved" (`DocUndo`).
+            editor_write_landed: true,
             validation_errors: findings.errors,
             validation_warnings: findings.warnings,
             cross_violations: compute_cross_violations(schema, form)
           )
+          |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
 
@@ -963,7 +953,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       case action.(doc, type) do
         {:ok, _} ->
           {:noreply,
-           socket |> put_flash(:info, with_advisories(msg, Warnings.drain())) |> rebuild_panes()}
+           socket
+           |> put_flash(:info, with_advisories(msg, Warnings.drain()))
+           |> rebuild_panes()
+           |> TextConfirmed.redrawn(socket)}
 
         {:error, {:halted, reason}} ->
           {:noreply,
@@ -1006,6 +999,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              :error,
              gettext("Publish blocked: %{detail}", detail: format_wall_details(payload))
            )}
+
+        # Another project owns this public /papers/<slug> (`Papers.SlugOwner`).
+        {:error, {:slug_taken, %{message: message}}} ->
+          {:noreply,
+           put_flash(socket, :error, gettext("Publish blocked: %{reason}", reason: message))}
 
         # ── the four NON-WALL rejection shapes (ae-nonwall-rejection-render) ──
         #
@@ -1261,84 +1259,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             {ids, []}
         end
 
-      # `walled` tracks label-spine rejections separately from plugin halts and
-      # generic failures (authoring-excellence D14): a wall rejection carries a
-      # fix and must say so — "cancelled by plugin rules" would misattribute
-      # it, "failed" would hide it. The first rejection's detail rides the
-      # flash so the author sees a concrete field/rule/fix, not just a count.
-      {{ok, halted, err, walled, wall_detail}, unchanged} =
-        Enum.reduce(ids_to_run, {{0, 0, 0, 0, nil}, 0}, fn id, {acc, unchanged} ->
-          {ok, halted, err, walled, wall_detail} = acc
-
+      tally =
+        Enum.reduce(ids_to_run, %BulkTally{}, fn id, tally ->
           result =
             case kind do
               :publish -> Content.publish_document(id, type, dataset, opts)
               :unpublish -> Content.unpublish_document(id, type, dataset, opts)
             end
 
-          step =
-            case result do
-              {:ok, _} ->
-                {ok + 1, halted, err, walled, wall_detail}
-
-              {:error, {:halted, _}} ->
-                {ok, halted + 1, err, walled, wall_detail}
-
-              {:error, {:label_spine, details}} ->
-                {ok, halted, err, walled + 1, wall_detail || format_wall_details(details)}
-
-              # The E3/E4 wall shapes (authoring-excellence D80): an unknown-tag or
-              # near-duplicate rejection is a WALL block, not a generic failure —
-              # fold both into the `walled` accumulator (first-wall_detail idiom) so
-              # the batch flash attributes them to the wall with a concrete fix.
-              {:error, {:unknown_tag, payload}} ->
-                {ok, halted, err, walled + 1, wall_detail || format_wall_details(payload)}
-
-              {:error, {:duplicate_of, payload}} ->
-                {ok, halted, err, walled + 1, wall_detail || format_wall_details(payload)}
-
-              # Nothing to do is not a failure: publishing a document with no
-              # draft (already published, no pending changes) or unpublishing one
-              # that is not published. It used to be counted "failed".
-              {:error, :not_found} ->
-                :unchanged
-
-              _ ->
-                {ok, halted, err + 1, walled, wall_detail}
-            end
-
-          case step do
-            :unchanged -> {acc, unchanged + 1}
-            next -> {next, unchanged}
-          end
+          BulkTally.add(tally, result)
         end)
 
       verb = if kind == :publish, do: "Published", else: "Unpublished"
       advisories = Warnings.drain()
+      flash = BulkTally.flash(tally, verb, length(ids))
 
       flash =
-        cond do
-          walled > 0 ->
-            "#{verb} #{ok} of #{length(ids)}. #{walled} blocked by the publish wall — " <>
-              "#{wall_detail}" <>
-              if(halted > 0, do: " (#{halted} cancelled by plugin rules)", else: "") <>
-              if(err > 0, do: " (#{err} failed)", else: "")
-
-          halted > 0 and err == 0 ->
-            "#{verb} #{ok} of #{length(ids)}. #{halted} cancelled by plugin rules."
-
-          halted > 0 and err > 0 ->
-            "#{verb} #{ok} of #{length(ids)}. #{halted} cancelled by plugin rules (#{err} failed)."
-
-          err == 0 ->
-            "#{verb} #{ok} of #{length(ids)}"
-
-          true ->
-            "#{verb} #{ok} of #{length(ids)} (#{err} failed)"
-        end
-
-      flash =
-        case bulk_skip_note(kind, unchanged, length(referenced)) do
+        case bulk_skip_note(kind, tally.unchanged, length(referenced)) do
           "" -> flash
           note -> String.trim_trailing(flash, ".") <> "." <> note
         end
@@ -1347,6 +1284,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       |> assign(selected_doc_ids: MapSet.new())
       |> put_flash(:info, with_advisories(flash, advisories))
       |> rebuild_panes()
+      |> TextConfirmed.redrawn(socket)
     end
   end
 
@@ -1472,6 +1410,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       graph_doc: nil,
       graph_data: %{nodes: [], edges: []}
     )
+    |> BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.forget()
   end
 
   @doc false
@@ -1754,7 +1693,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
     {panes, editor} =
       BarkparkWeb.Studio.ConnectHandoff.build(socket, scope_opts, handoff_args, fn ->
-        PaneBuilder.build(socket.assigns.dataset, socket.assigns.nav_path, build_opts)
+        # The desk hands in its own tree and skips the list page it draws itself.
+        desk =
+          BarkparkWeb.Studio.Desk.EditorBuild.opts(socket, socket.assigns.dataset, build_opts)
+
+        PaneBuilder.build(socket.assigns.dataset, socket.assigns.nav_path, build_opts ++ desk)
       end)
 
     editor = editor |> NewDoc.editor(socket) |> redact_editor_for_viewer(socket)
@@ -1834,6 +1777,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         editor_has_published: has_published,
         editor_form: new_form,
         editor_form_gen: form_gen,
+        # A load starts a new page: no pick of the last one is its (`KeptPicks`).
+        editor_own_picks: if(same_doc?, do: socket.assigns[:editor_own_picks]),
         editor_mode: editor_mode,
         editor_blocks: editor_blocks,
         editor_table_target_ids: editor_table_target_ids,

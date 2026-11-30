@@ -149,6 +149,7 @@ var codeExit = map[string]int{
 	"invalid_pref":        exitValidation,
 	"rev_mismatch":        exitConflict,
 	"paper_exists":        exitConflict,
+	"slug_taken":          exitConflict, // 409, content/papers/slug_owner.ex: another project owns the public slug
 	"paper_not_in_scope":  exitConflict,
 	"fixed_document":      exitConflict, // 409, content/fixed_documents.ex (task-f4c80d82cc25b19b)
 	"precondition_failed": exitConflict,
@@ -355,6 +356,10 @@ var codeExit = map[string]int{
 	// terminal for a caller who is not the instance owner (task-6ca882967fd95dda).
 	"host_execution_not_permitted": exitAuth,
 
+	// 403, host_execution_gate.ex refusal/1: a create or turn on a registered-host
+	// chat for a caller with no owner or admin seat there (task-7efaf895e8bc88e4).
+	"host_admin_required": exitAuth,
+
 	// 409, chat_host_controller.ex host_limit_reached/2: the workspace holds its
 	// cap of live chat hosts. A conflict, not a retry: revoke one first.
 	"host_limit_reached": exitConflict,
@@ -431,6 +436,7 @@ var codeExit = map[string]int{
 	"bpml_stale_copy":            exitValidation, // 422, bpml/callout_body.ex
 	"bpml_inline_body":           exitValidation, // 422, bpml/callout_body.ex
 	"bpml_kept":                  exitValidation, // 422, bpml/callout_body.ex
+	"bpml_unshown":               exitValidation, // 422, bpml/write_wall.ex (sync)
 	"constraint":                 exitValidation, // 422, bulldocs_ingest_controller.ex:354
 	"create_wall":                exitValidation, // 422, bulldocs_ingest_controller.ex:432
 	"invalid_conversation":       exitValidation, // 422, bulldocs_ingest_controller.ex:1151

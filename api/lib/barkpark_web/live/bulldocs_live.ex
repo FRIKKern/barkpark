@@ -114,10 +114,8 @@ defmodule BarkparkWeb.BulldocsLive do
       |> assign(:reader_scope, reader_scope)
       |> assign(:dataset, dataset)
 
-    # Mount-only twin of `fetch_paper/3` that keeps the Default workspace row
-    # the public resolve already loaded (am-w1-s3) — `reader_theme/3` below
-    # reuses it instead of re-reading the same workspace by id.
-    {paper, paper_workspace} = fetch_paper_with_workspace(slug, reader_scope, dataset)
+    # Keeps the Default workspace row for `reader_theme/3` (am-w1-s3).
+    {paper, paper_workspace} = fetch_paper_with_workspace(socket, slug, reader_scope, dataset)
 
     paper ||
       raise NotFound, message: "no published paper #{inspect(slug)}"
@@ -170,6 +168,7 @@ defmodule BarkparkWeb.BulldocsLive do
       # the anonymous COUNT is made of.
       |> assign(:paper_actor, PaperActor.from_assigns(socket.assigns))
       |> assign(:paper_workspace_id, paper.workspace_id)
+      |> assign(:paper_project_id, Map.get(paper, :project_id))
       |> assign(
         :presence_topic,
         PaperPresence.topic(paper.workspace_id, Map.get(paper, :project_id), dataset, slug)
@@ -1453,36 +1452,35 @@ defmodule BarkparkWeb.BulldocsLive do
   def handle_info({:paper_op, %{"op" => _} = op}, socket),
     do: {:noreply, Edit.apply_op(socket, op)}
 
-  # An atomic batch broadcasts one receipt for several blocks, without a
-  # per-block HTML fragment. Re-read the saved tree so connected readers keep
-  # every changed block and its unchanged siblings in the stream.
+  # Another project's same-slug paper shares the topic (task-62ff63f43817eb08).
+  def handle_info({tag, %{project_id: p}}, %{assigns: %{paper_project_id: own}} = s)
+      when tag in [:paper_block, :paper_updated] and is_binary(p) and is_binary(own) and p != own,
+      do: {:noreply, s}
+
+  # An atomic batch broadcasts one receipt without per-block HTML: re-read the
+  # saved tree so readers keep every changed block and its siblings in order.
   def handle_info({:paper_block, %{op_kind: :batch}}, socket),
     do: {:noreply, refetch(socket)}
 
   def handle_info({:paper_block, frame}, socket) do
     cond do
-      # A cached delta fragment cannot carry fresh metadata for `paper-links`.
-      # Re-resolve the complete block list whenever this reader has one.
+      # A cached fragment cannot carry fresh `paper-links` metadata: re-resolve.
       socket.assigns[:paper_link_refs] != [] ->
         {:noreply, refetch(socket)}
 
-      # An in-order external delta must refresh the ignored contextual editors,
-      # not only the reader stream. Reconcile from the same authoritative tree
-      # so a Table's shape/eligibility echo cannot lag its stored revision.
+      # An external delta must refresh the ignored contextual editors too, from
+      # the stored tree, so a Table's shape echo cannot lag its revision.
       socket.assigns[:editing?] == true ->
         {:noreply, refetch(socket)}
 
-      # First block delta to a view still in HTML-only mode: we have no stream
-      # to append onto, so adopt the block list wholesale via a refetch rather
-      # than blindly inserting one item over the opaque HTML body.
+      # First block delta to a view still in HTML-only mode: no stream to
+      # append onto, so adopt the block list wholesale via a refetch.
       not socket.assigns.block_mode ->
         {:noreply, refetch(socket)}
 
-      # A canvas batch (`paper-ops`) broadcasts ONE frame with op_kind: :batch
-      # and NO fragment_html: there is nothing to paint per block. Streaming
-      # that nil fragment over the last touched block blanked it in every
-      # View-mode reader while an editor typed. Re-read the document instead,
-      # exactly as the rev-gap path does.
+      # A canvas batch (`paper-ops`) frame has NO fragment_html: streaming it
+      # blanked the last touched block in every View-mode reader while an
+      # editor typed. Re-read the document, as the rev-gap path does.
       is_nil(Map.get(frame, :fragment_html)) ->
         {:noreply, refetch(socket)}
 
@@ -1499,27 +1497,19 @@ defmodule BarkparkWeb.BulldocsLive do
 
   def handle_info({:paper_updated, _msg}, socket), do: {:noreply, refetch(socket)}
 
-  # THE DELETE FRAME (pd-ee-reader-stale-cache). Deletion is the ONE mutation
-  # that reaches this reader as `{:doc_updated, …}` and never as
-  # `{:paper_updated, …}` — the paper-write pipeline emits the latter, the
-  # generic `Content.delete_document/4` path only the former (on the same
-  # topic; see the mount comment). Without this clause the frame fell into the
-  # catch-all and a connected reader served the deleted body indefinitely.
-  #
-  # `refetch/1` re-reads the slug and, on nil, clears the stream, the html and
-  # `:found` — so this one line IS the not-found transition. Every OTHER
-  # `{:doc_updated, …}` on the topic still falls through: an ordinary edit
-  # already arrives as `{:paper_updated, …}`, and refetching twice per edit
-  # would be pure duplicate work on a public reader.
-  def handle_info({:doc_updated, %{mutation: "delete"}}, socket),
+  # Delete, publish and unpublish arrive only as `{:doc_updated, …}` (task-cac83d1d04df31c4).
+  # `refetch/1` re-reads the mounted paper's own project, else nil (the not-found
+  # transition). So after another project takes the slug, this reader shows
+  # not-found while a fresh load shows the new owner's paper, by design. Draft
+  # edits fall through; an in-place edit arrives as `:paper_updated`.
+  def handle_info({:doc_updated, %{mutation: m}}, socket) when m in ~w(delete publish unpublish),
     do: {:noreply, refetch(socket)}
 
   # Emitted only after the edge projector has reconciled the materialised
   # graph. Re-read the compact related-Paper projection without replacing the
   # article body, so cards update in place when links or source details change.
   def handle_info({:paper_relations_changed, _msg}, socket) do
-    paper =
-      fetch_paper(socket.assigns.slug, socket.assigns[:reader_scope], socket.assigns[:dataset])
+    paper = own_paper(socket)
 
     {:noreply, assign_linked_sections(socket, paper, socket.assigns[:dataset])}
   end
@@ -1605,11 +1595,19 @@ defmodule BarkparkWeb.BulldocsLive do
     |> assign(:found, true)
   end
 
+  # Re-reads keep to the mounted paper's project: a sibling's same-slug paper
+  # is not this one, so P1's delete reads as gone (task-9097b1abe87e7b06).
+  defp own_paper(%{assigns: a}) do
+    case fetch_paper(a.slug, a[:reader_scope], a[:dataset]) do
+      %{project_id: p} when is_binary(a.paper_project_id) and p != a.paper_project_id -> nil
+      paper -> paper
+    end
+  end
+
   @doc false
   def refetch(socket) do
     # Same tenant scoping as mount (Default flat / URL scope on /w/..., P4).
-    paper =
-      fetch_paper(socket.assigns.slug, socket.assigns[:reader_scope], socket.assigns[:dataset])
+    paper = own_paper(socket)
 
     # Slice 2: a broadcast-driven reload re-derives the EDIT buffer from the
     # same document the View re-streams from, so the two can never disagree.
@@ -1924,7 +1922,7 @@ defmodule BarkparkWeb.BulldocsLive do
           </article>
         <% true -> %>
           <%!-- HTML-only (legacy): whole opaque body, re-assigned on update. --%>
-          <article id="paper-body" data-rev={@rev}>{raw(@html)}</article>
+          <article id="paper-body" data-rev={@rev} style={Barkpark.PortableDoc.HtmlSanitizer.contain()}>{raw(@html)}</article>
       <% end %>
 
       <%!-- Related Papers. Real graph-backed document cards rendered AFTER the
@@ -2094,15 +2092,17 @@ defmodule BarkparkWeb.BulldocsLive do
   # "production" exactly as before (no dataset segment on that route).
   def fetch_paper(slug, scope, _dataset), do: Content.get_paper(slug, "production", scope)
 
-  # Mount-only sibling of `fetch_paper/3`: `{paper, workspace_row_or_nil}`. On
-  # the public surface the resolve pins the Default workspace anyway (am-w1-s3)
-  # — keep that row for `reader_theme/3`. The scoped surface resolves no
-  # workspace row here, so it threads nil and reader_theme reads by id as
-  # before. Refetch paths (rev-gap, action reload) keep calling `fetch_paper/3`.
-  defp fetch_paper_with_workspace(slug, nil, dataset) do
-    Content.Papers.get_public_paper_with_workspace(slug, dataset) || {nil, nil}
+  # Mount-only sibling of `fetch_paper/3`: `{paper, workspace_row_or_nil}`. The
+  # public door's dead render reads the seat `PaperRevisionHeaders` resolved
+  # (conn.assigns), so header and body name one seat (task-8574bb40259a788a).
+  # Scoped door: nil. Refetch paths (rev-gap, action reload): `fetch_paper/3`.
+  defp fetch_paper_with_workspace(socket, slug, nil, dataset) do
+    %{public_paper_workspace: seat} =
+      assign_new(socket, :public_paper_workspace, &Barkpark.Tenancy.get_default_workspace/0).assigns
+
+    Content.Papers.get_public_paper_in(seat, slug, dataset) || {nil, nil}
   end
 
-  defp fetch_paper_with_workspace(slug, scope, dataset),
+  defp fetch_paper_with_workspace(_socket, slug, scope, dataset),
     do: {fetch_paper(slug, scope, dataset), nil}
 end

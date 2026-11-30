@@ -10,40 +10,60 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { PER_JOB } from './capacity.mjs'
 import { copyAs } from './copy.mjs'
+import { unreadOf, weightOf } from './part-weights.mjs'
 import { readSelftestReports } from './selftest-report.mjs'
 
 // The closing check's name in .github/workflows/barkui.yml, written here once; a test holds the workflow to it.
 export const AGGREGATE = 'BarkUI showroom check'
 // The jobs it reads, by their ids in barkui.yml, and the names they render. Every name here and every group
 // name the split can make has a row in .github/required-checks.json (a test holds that too).
-export const JOBS = { plan: 'barkui-plan', check: 'barkui-check', selftest: 'barkui-selftest', selftestRest: 'barkui-selftest-rest' }
+export const JOBS = { plan: 'barkui-plan', check: 'barkui-check', selftest: 'barkui-selftest', selftestRest: 'barkui-selftest-rest', selftestLayers: 'barkui-selftest-layers', selftestSurfaces: 'barkui-selftest-surfaces', selftestStates: 'barkui-selftest-states', selftestOpen: 'barkui-selftest-open' }
 export const NAMES = {
   plan: 'BarkUI plan (does this change touch it, and which groups)',
   selftest: 'BarkUI selftest, views',
   selftestRest: 'BarkUI selftest, presses, states and refusals',
+  selftestLayers: 'BarkUI selftest, top layer and direct readings',
+  selftestSurfaces: 'BarkUI selftest, surfaces',
+  selftestStates: 'BarkUI selftest, states with their own sheet or part',
+  selftestOpen: 'BarkUI selftest, named boxes read open',
   group: (k) => `BarkUI check, group ${k}`,
 }
 
-// The selftest runs as two jobs side by side, each with its own ceiling (check/capacity.mjs). Which job runs a
+// The selftest runs as six jobs side by side, each with its own ceiling (check/capacity.mjs). Which job runs a
 // case is the one rule below, written here once: `views` runs the cases that read the wide or phone views and
-// drive no states (their `only` names skins, schemes or phone; no `states`, not `direct`, not `layers`); `rest` runs
-// every other case: presses, states, refusals, the no-script print, the direct readings, and the top layer's cases
-// (`layers`), each of which opens its boxes by real input or holds a refusal. A test holds that every case runs
-// in exactly one job and that the two together run every case (coverCases).
+// drive no states (their `only` names skins, schemes or phone; no `states`, not `layers`), direct readings among
+// them, but for those that read every surface (`surfaces`), which `surfaces` runs; `layers` runs the other direct
+// readings (`direct`, each on a page of its own) and the top layer's cases (`layers`), each of which opens its
+// boxes by real input or holds a refusal, but for the top layer's cases that bring a sheet of their own (`css`), named boxes read open,
+// which `open` runs; `states` runs the states cases that bring a sheet (`css`) or a part (`part`) of their own;
+// `rest` runs every other case: presses, the other states cases, refusals and the no-script print. A test holds
+// that every case runs in exactly one job and that the six together run every case (coverCases).
 export const SELFTEST_JOBS = [
   { key: 'views', id: JOBS.selftest, name: NAMES.selftest },
   { key: 'rest', id: JOBS.selftestRest, name: NAMES.selftestRest },
+  { key: 'layers', id: JOBS.selftestLayers, name: NAMES.selftestLayers },
+  { key: 'surfaces', id: JOBS.selftestSurfaces, name: NAMES.selftestSurfaces },
+  { key: 'states', id: JOBS.selftestStates, name: NAMES.selftestStates },
+  { key: 'open', id: JOBS.selftestOpen, name: NAMES.selftestOpen },
 ]
 const VIEWS = ['skins', 'schemes', 'phone']
 /** The selftest job that runs a case, by its key. */
-export const selftestJob = (c) => (!c.direct && !c.states && !c.layers && (c.only ?? []).some((l) => VIEWS.includes(l)) ? 'views' : 'rest')
+const readsViews = (c) => (c.only ?? []).some((l) => VIEWS.includes(l))
+export const selftestJob = (c) =>
+  c.direct ? (readsViews(c) ? 'views' : 'layers')
+  : c.layers ? (c.css ? 'open' : 'layers')
+  : c.states ? (c.css || c.part ? 'states' : 'rest')
+  : readsViews(c) ? (c.surfaces ? 'surfaces' : 'views')
+  : 'rest'
+// The jobs that read the views, where no case may open a layer.
+const VIEW_JOBS = ['views', 'surfaces']
 /** Why case `c` sits in the wrong job, given how its run touched the top layer (`touch`, layers.mjs topLayerTouch):
-    a case that opens a layer or holds a layer refusal is a `layers` case and runs in the rest job, and a `layers`
+    a case that opens a layer or holds a layer refusal is a `layers` case and runs in the layers job, and a `layers`
     case does one of the two. Empty when it sits where it belongs. The selftest runner asks this of every case it
     runs, so a new case that forgets the flag is caught by what it does, not by its name. */
 export const layerMisplaced = (c, touch) =>
-  touch && selftestJob(c) === 'views'
-    ? `"${c.name}" runs in the views job, but ${touch}: a case that opens a layer or holds a layer refusal is a layers case and runs in the rest job (check/jobs.mjs)`
+  touch && VIEW_JOBS.includes(selftestJob(c))
+    ? `"${c.name}" runs in the ${selftestJob(c)} job, but ${touch}: a case that opens a layer or holds a layer refusal is a layers case and runs in the layers job (check/jobs.mjs)`
     : c.layers && !touch
       ? `"${c.name}" is a layers case, but its run opens no layer and holds no layer refusal`
       : ''
@@ -124,22 +144,37 @@ export function materialize(dir = partsDir, env = process.env, base = env.RUNNER
   return into
 }
 
-/** The fewest groups of at most perJob parts, sizes within one of each other, in name order. */
-export function split(names, perJob = PER_JOB) {
+/** The folder one job's page is built from (check/check.mjs runCheck, given `names`): a fresh scratch root holding
+    a copy of those part folders alone, so the page the job reads prints only the stages it is given. */
+export function pageOf(dir, names, base = process.env.RUNNER_TEMP || tmpdir()) {
+  const into = mkdtempSync(join(base, 'barkui-job-page-'))
+  for (const name of names) cpSync(join(dir, name), join(into, name), { recursive: true })
+  return into
+}
+
+/** The fewest groups of at most perJob parts, sizes within one of each other, the heaviest parts spread apart. The
+    parts are dealt out heaviest first (by `weigh`, check/part-weights.mjs; equal weights by name), in rounds: each
+    part goes to the lightest group by summed weight among those holding the fewest parts so far (equal loads: the
+    lower group number). Each group lists its parts in name order. A pure function of the names and the weights. */
+export function split(names, perJob = PER_JOB, weigh = weightOf) {
   if (!names.length) throw new Error(NO_PARTS)
   if (!(Number.isInteger(perJob) && perJob >= 1)) throw new Error(`jobs: a job must hold at least one part, not ${perJob}`)
   const sorted = [...names].sort()
   const of = Math.ceil(sorted.length / perJob)
-  const base = Math.floor(sorted.length / of)
-  const extra = sorted.length % of
-  const groups = []
-  let at = 0
-  for (let k = 1; k <= of; k++) {
-    const size = base + (k <= extra ? 1 : 0)
-    groups.push({ group: k, of, parts: sorted.slice(at, (at += size)) })
+  const groups = Array.from({ length: of }, (_, i) => ({ group: i + 1, of, parts: [], load: 0 }))
+  const heaviest = [...sorted].sort((a, b) => weigh(b) - weigh(a) || (a < b ? -1 : 1))
+  for (const name of heaviest) {
+    const fewest = Math.min(...groups.map((g) => g.parts.length))
+    const g = groups.filter((x) => x.parts.length === fewest).reduce((a, b) => (b.load < a.load ? b : a))
+    g.parts.push(name)
+    g.load += weigh(name)
   }
-  return groups
+  return groups.map(({ group, parts }) => ({ group, of, parts: parts.sort() }))
 }
+
+/** The order a job starts its parts in (check/check.mjs): lightest first by `weigh` (check/part-weights.mjs; equal
+    weights by name), so its heaviest part starts last, as the others end, and runs the end of its time beside fewer. */
+export const startOrder = (names, weigh = weightOf) => [...names].sort((a, b) => weigh(a) - weigh(b) || (a < b ? -1 : 1))
 
 /** What is wrong with a list of groups against the part names, in plain words; empty when every part is run by
     exactly one group, no group runs anything else or nothing, and none holds more than perJob. */
@@ -194,7 +229,7 @@ export function judge({ needs, reports, names, sha, perJob = PER_JOB }) {
   const rows = []
   if (run === 'false') {
     for (const id of LEGS) if (result(id) !== 'skipped') rows.push(`${named[id]} ${state(id)}, though the plan said BarkUI was not touched`)
-    return rows.length ? red(rows) : { ok: true, rows: ['green: the plan said BarkUI was not touched, and the check jobs and both selftest jobs were skipped'] }
+    return rows.length ? red(rows) : { ok: true, rows: ['green: the plan said BarkUI was not touched, and the check jobs and every selftest job were skipped'] }
   }
   if (run !== 'true') return red([`the plan job said run=${JSON.stringify(run)}, neither "true" nor "false"`])
   for (const id of LEGS) {
@@ -226,7 +261,7 @@ export function judge({ needs, reports, names, sha, perJob = PER_JOB }) {
   const selftest = readSelftestReports(reports, { sha, jobs: SELFTEST_JOBS })
   rows.push(...selftest.rows)
   if (rows.length) return red(rows)
-  return { ok: true, rows: [`green: ${expected.length} group(s) of ${names.length} part(s), each checked once at ${sha}, and both selftest jobs passed, running each of ${selftest.cases} cases once`] }
+  return { ok: true, rows: [`green: ${expected.length} group(s) of ${names.length} part(s), each checked once at ${sha}, and every selftest job passed, running each of ${selftest.cases} cases once`] }
 }
 
 /** Every report file in a folder (each job uploads one), read or not. */
@@ -250,7 +285,11 @@ export function readReports(dir) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [mode, at] = process.argv.slice(2)
   try {
-    if (mode === '--matrix') console.log(JSON.stringify(planMatrix()))
+    if (mode === '--matrix') {
+      console.log(JSON.stringify(planMatrix()))
+      // On the log only (stderr), never in the list: the part folders the split weighed without a reading.
+      for (const n of unreadOf(folderNames())) console.error(`jobs: parts/${n} has no reading in check/part-weights.mjs, so it weighs the median, ${weightOf(n)} s; write its time: line from a hosted run there`)
+    }
     else if (mode === '--judge') {
       const verdict = judge({ needs: JSON.parse(process.env.NEEDS || '{}'), reports: readReports(at ?? ''), names: partNames(), sha: process.env.GITHUB_SHA ?? '' })
       for (const r of verdict.rows) console.log(r)

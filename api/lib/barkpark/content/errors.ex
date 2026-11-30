@@ -41,6 +41,8 @@ defmodule Barkpark.Content.Errors do
       "The document already exists — use a createOrReplace/patch mutation instead of create.",
     "versions_id_not_supported" =>
       "This server has no release/version-set entity to resolve a versions.<release>.<id> address against — write the document under its plain id instead (drop the versions.<release>. prefix).",
+    "slug_taken" =>
+      "Another project in this workspace owns this public /papers/<slug>. Nothing was published. Use a different slug, or ask that project to unpublish its paper.",
     "duplicate_of" =>
       "This publish near-duplicates an already-published document; the details.duplicate_of id names it. Extend that document — or, if this publish REPLACES it, declare content.supersedes with that id and republish.",
     "validation_failed" => "Fix the listed validation errors to match the schema, then resubmit.",
@@ -206,6 +208,9 @@ defmodule Barkpark.Content.Errors do
                          "bpml_stale_copy",
                          "bpml_inline_body",
                          "bpml_kept",
+                         # A push that would change what its pull did not show
+                         # (Bpml.WriteWall).
+                         "bpml_unshown",
                          "unknown_format",
                          "hollow_paper",
                          "structure",
@@ -391,6 +396,10 @@ defmodule Barkpark.Content.Errors do
                          # way out is the cloud profile or a registered host
                          # (task-6ca882967fd95dda, StudioChat.HostExecution).
                          "host_execution_not_permitted",
+                         # 403: a create or a turn on a registered-host session
+                         # by a principal without an owner/admin seat in its
+                         # workspace (task-7efaf895e8bc88e4, HostExecutionGate).
+                         "host_admin_required",
                          # Per-account prefs (task-7d2a48dbf7e4bf34) —
                          # user_pref_controller.ex. `no_user_identity` (403): a
                          # shared/admin-minted token with no owner has no
@@ -1375,6 +1384,10 @@ defmodule Barkpark.Content.Errors do
   # above, this code carries a registered `@hints` entry (so it is a member of
   # `known_codes/0` and truthful in the served OpenAPI enum) — the drift-guard is
   # a tautology, so a DELIBERATE membership test pins it (see errors_test.exs).
+  # One project owns a public /papers/<slug> (`Papers.SlugOwner`): 409, nothing published.
+  defp build({:error, {:slug_taken, %{slug: slug, message: message}}}),
+    do: %{code: "slug_taken", message: message, status: 409, details: %{slug: slug}}
+
   defp build({:error, {:duplicate_of, payload}}) when is_map(payload),
     do: %{
       code: "duplicate_of",
@@ -1430,6 +1443,15 @@ defmodule Barkpark.Content.Errors do
          details: details,
          hint: hint
        }
+
+  # A NUL in a task or session write: the changeset refusal's shape.
+  defp build({:error, %Barkpark.Content.NulByteError{field: field, message: message}}),
+    do: %{
+      code: "validation_failed",
+      message: "document failed validation",
+      status: 422,
+      details: %{field => [message]}
+    }
 
   defp build({:error, %Ecto.Changeset{} = cs}) do
     case Barkpark.Content.DocumentSize.refusal(cs) do

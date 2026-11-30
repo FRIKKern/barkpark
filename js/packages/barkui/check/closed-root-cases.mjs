@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { chromium } from 'playwright'
+import { launch } from './acts.mjs'
 import { CLOSED, installCensus } from './layers.mjs'
 import { each, esc, inDemo, skinsSay } from './plants.mjs'
 
@@ -37,7 +37,7 @@ const named = (host) => skinsSay(new RegExp(`${esc(host)} "[^"]*" ${esc(CLOSED('
     of the selftest's. True when the look names its host. */
 async function writtenWhileLoading() {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const file = join(scratch, 'page.html')
     writeFileSync(file, `<!doctype html><div data-part="button"><script>document.write(${J(DECLARED('button-written', 'Written'))})</script></div>`)
@@ -55,7 +55,8 @@ async function writtenWhileLoading() {
   }
 }
 
-// `layers`: each holds a top-layer refusal, so it runs in the selftest's rest job by its one rule (check/jobs.mjs).
+// Each holds a top-layer refusal, so each runs in the selftest's layers job by its one rule (check/jobs.mjs): the
+// first is a `layers` case, the second a direct reading.
 export const CLOSED_ROOT_CASES = [
   {
     name: 'closed shadow roots: each in the page fails by name, by whatever way it came: the attachShadow call (even gone before the next look), setHTMLUnsafe, parseHTMLUnsafe, a clone, inside an open root',

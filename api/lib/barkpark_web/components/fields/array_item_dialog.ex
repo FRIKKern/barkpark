@@ -72,6 +72,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
     >
       <.handle
         idx={@idx}
+        key={@key}
         count={@count}
         field={@field}
         path={@path}
@@ -96,6 +97,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
         field={@field}
         path={@path}
         index={@idx}
+        key={@key}
         readonly={@readonly}
         on_reorder={@on_reorder}
         target={@target}
@@ -129,6 +131,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
   end
 
   attr :idx, :integer, required: true
+  attr :key, :string, default: nil, doc: "the row's `_key`: the drop names the row by it"
   attr :count, :integer, required: true, doc: "how many items the array has"
   attr :field, :string, required: true
   attr :path, :string, required: true
@@ -157,6 +160,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemDialog do
       data-move-field={@field}
       data-move-path={@path}
       data-move-index={@idx}
+      data-move-key={@key}
     ><BarkparkWeb.Icons.desk_icon name="drag-handle" size={21} /></button>
     """
   end

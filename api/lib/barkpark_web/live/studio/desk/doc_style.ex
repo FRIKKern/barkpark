@@ -92,32 +92,33 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
         --dk-danger-text: rgb(255 123 114); --dk-placeholder: rgb(85 92 117);
         --dk-upload-fill: rgb(13 14 18); --dk-upload-ring: rgb(37 40 55); --dk-ghost-fg: rgb(189 191 203); --dk-hover-strong: rgb(42 45 63); --dk-glass: rgb(19 20 27 / 0.85);
       }
-      .dk .dk-edit > .doc-title-bar { box-sizing: border-box; height: 50px; flex: none; display: flex; align-items: center; padding: 0 20px; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-head-fg); }
-      .dk .dk-edit > .doc-title-bar:has(.view-tabs) { height: 85px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 15px; padding: 2px 12px 0 20px; }
+      .dk :is(.dk-edit, .dk-docframe) > .doc-title-bar { box-sizing: border-box; height: 50px; flex: none; display: flex; align-items: center; padding: 0 20px; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-head-fg); }
+      .dk :is(.dk-edit, .dk-docframe) > .doc-title-bar:has(.view-tabs) { height: 85px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 15px; padding: 2px 12px 0 20px; }
       .dk .dk-edit > .doc-title-bar:not(:has(*)) { display: none; }
-      .dk .dk-edit > .doc-title-bar > .title-row { max-width: 100%; display: flex; min-width: 0; }
+      .dk :is(.dk-edit, .dk-docframe) > .doc-title-bar > .title-row { max-width: 100%; display: flex; min-width: 0; }
       .dk .dk-edit > .doc-title-bar .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .dk .dk-edit .view-tabs { display: flex; gap: 4px; margin-left: -8px; }
-      .dk .dk-edit .view-tabs [role=tab] { font: inherit; font-size: 13px; font-weight: 500; padding: 3px 8px; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
+      .dk :is(.dk-edit, .dk-docframe) .view-tabs { display: flex; gap: 4px; margin-left: -8px; }
+      .dk .dk-edit .view-tabs [role=tab], .dk .dk-docframe .view-tabs > span { font: inherit; font-size: 13px; font-weight: 500; padding: 3px 8px; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
       .dk .dk-edit .view-tabs [role=tab]:hover { background: var(--dk-icon-btn-hover); }
-      .dk .dk-edit .view-tabs [role=tab][aria-selected="true"] { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); }
+      .dk .dk-edit .view-tabs [role=tab][aria-selected="true"], .dk .dk-docframe .view-tabs > .is-on { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); }
       html[data-theme="dark"] .dk .dk-edit fieldset.bp-field-array, html[data-theme="dark"] .dk .dk-edit .bp-field-composite, html[data-theme="dark"] .dk .dk-edit .bp-field-codelist, html[data-theme="dark"] .dk .dk-edit .bp-field-localized, html[data-theme="dark"] .dk .dk-edit .bp-array-row, html[data-theme="dark"] .dk .dk-edit .ref-selected { background: var(--dk-bg); }
-      .dk .dk-edit .editor-body.editor-panel-main { max-width: none; padding: 28px max(20px, calc(50% - 300px)) 161px; }
-      .dk .dk-edit .editor-meta { display: block; margin: 0 0 52px; color: var(--dk-muted); font-size: 13px; line-height: 19px; }
-      .dk .dk-edit .dk-kind { font-size: 13px; line-height: 19px; color: var(--dk-muted); }
-      .dk .dk-edit .dk-big-title { margin: 8px 0 0; font-size: 33px; line-height: 41px; font-weight: 700; color: var(--dk-fg); overflow-wrap: anywhere; }
+      html[data-theme="dark"] .dk .dk-docframe .bp-field-composite { background: var(--dk-bg); }
+      .dk :is(.dk-edit, .dk-docframe) .editor-body.editor-panel-main { max-width: none; padding: 28px max(20px, calc(50% - 300px)) 161px; }
+      .dk :is(.dk-edit, .dk-docframe) .editor-meta { display: block; margin: 0 0 52px; color: var(--dk-muted); font-size: 13px; line-height: 19px; }
+      .dk :is(.dk-edit, .dk-docframe) .dk-kind { font-size: 13px; line-height: 19px; color: var(--dk-muted); }
+      .dk :is(.dk-edit, .dk-docframe) .dk-big-title { margin: 8px 0 0; font-size: 33px; line-height: 41px; font-weight: 700; color: var(--dk-fg); overflow-wrap: anywhere; }
       .dk .dk-edit[data-desk-document] .dk-kind { display: none; }
       .dk .dk-edit[data-desk-document] .dk-big-title { margin-top: -2px; }
-      @container panel (max-width: 600px) { .dk .dk-edit .dk-big-title { font-size: 27px; line-height: 35px; } }
-      @container panel (max-width: 464px) { .dk .dk-edit .dk-big-title { font-size: 21px; line-height: 29px; } }
-      .dk .dk-edit .bp-tab-bar { gap: 8px; padding: 0; margin: -7px 0 79px; border-bottom: 0; }
-      .dk .dk-edit .bp-tab { padding: 3px 8px; margin: 0; border: 0; border-radius: 3px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-icon-muted); }
-      .dk .dk-edit .bp-tab .bp-tab-label { line-height: 19px; }
+      @container panel (max-width: 600px) { .dk :is(.dk-edit, .dk-docframe) .dk-big-title { font-size: 27px; line-height: 35px; } }
+      @container panel (max-width: 464px) { .dk :is(.dk-edit, .dk-docframe) .dk-big-title { font-size: 21px; line-height: 29px; } }
+      .dk :is(.dk-edit, .dk-docframe) .bp-tab-bar { gap: 8px; padding: 0; margin: -7px 0 79px; border-bottom: 0; }
+      .dk :is(.dk-edit, .dk-docframe) .bp-tab { padding: 3px 8px; margin: 0; border: 0; border-radius: 3px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-icon-muted); }
+      .dk :is(.dk-edit, .dk-docframe) .bp-tab .bp-tab-label { line-height: 19px; }
       .dk .dk-edit .bp-tab:hover { background: var(--dk-icon-btn-hover); color: var(--dk-icon-muted); }
-      .dk .dk-edit .bp-tab.is-active { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); font-weight: 500; }
+      .dk :is(.dk-edit, .dk-docframe) .bp-tab.is-active { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); font-weight: 500; }
       .dk .dk-edit .bp-tab:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
-      .dk .dk-edit .editor-field, .dk .dk-edit .editor-field-self-titled { margin-bottom: 59px; }
-      .dk .dk-edit .editor-field-label, .dk .dk-edit .bp-field > legend { display: block; margin: 0 0 15px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dk-fg); }
+      .dk :is(.dk-edit, .dk-docframe) .editor-field, .dk .dk-edit .editor-field-self-titled { margin-bottom: 59px; }
+      .dk :is(.dk-edit, .dk-docframe) .editor-field-label, .dk :is(.dk-edit, .dk-docframe) .bp-field > legend { display: block; margin: 0 0 15px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dk-fg); }
       .dk .dk-edit .field-required { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
       .dk .dk-edit .editor-field-description, .dk .dk-edit .bp-field-description { margin: -9px 0 11px; font-size: 13px; line-height: 19px; color: var(--dk-muted); }
       .dk .dk-edit .form-input { height: auto; min-height: 35px; padding: 6px 12px; font-size: 15px; line-height: 23px; color: var(--dk-input-fg); background: var(--bg); border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-line); }

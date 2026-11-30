@@ -201,19 +201,63 @@
     return now.length - s;
   }
 
+  // The stretch of `now` that differs from `was`: [start, end).
+  function changed(was, now) {
+    var p = 0;
+    while (p < was.length && p < now.length && was[p] === now[p]) p++;
+    var s = 0;
+    while (s < was.length - p && s < now.length - p && was[was.length - 1 - s] === now[now.length - 1 - s]) s++;
+    return [p, now.length - s];
+  }
+
   function hasOption(select, value) {
     for (var i = 0; i < select.options.length; i++) if (select.options[i].value === value) return true;
     return false;
   }
 
+  // task-f75673bec30873e6: the input an IME is composing in. A value drawn
+  // into it mid-composition made the composition commit again (かかき). It
+  // is left as it is, as typing not yet sent: its post, at compositionend,
+  // carries the number of the value it was typed from, and the server merges
+  // it (as rich text waits, task #28732).
+  var composing = null;
+
+  document.addEventListener(
+    "compositionstart",
+    function (e) {
+      composing = e.target;
+    },
+    true,
+  );
+
+  document.addEventListener(
+    "compositionend",
+    function () {
+      composing = null;
+    },
+    true,
+  );
+
+  function rowKey(el) {
+    var row = el.closest("[data-row-key]");
+    return row ? row.getAttribute("data-row-key") : null;
+  }
+
   function takeFocused(values) {
     var el = document.activeElement;
     if (!el || !el.name || !el.form || el.form.id !== "editor-form") return;
+    if (el === composing) return;
     var select = el.tagName === "SELECT" && !el.multiple;
     if (!(select || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && TEXT.test(el.type)))) return;
     if (!Object.prototype.hasOwnProperty.call(values, el.name)) return;
     var change = values[el.name];
     if (!change || typeof change.value !== "string" || el.value !== change.was) return;
+    // task-7fbf731712a3ab96: a row string's value names its row (`key`, the
+    // row's `_key`). An input is named by its row's place, so after B put a
+    // row in front of A's, B's row came to A's input name; a push the page
+    // read before the patch moved A's row set B's words under A's caret. It
+    // is taken only by the input of the row it names.
+    if (typeof change.key === "string" && rowKey(el) !== change.key) return;
     // A choice has no caret; one the select does not offer is left to the
     // patch, once the focus leaves it.
     if (select) {
@@ -222,8 +266,27 @@
     }
     var start = shift(el.selectionStart, change.was, change.value);
     var end = shift(el.selectionEnd, change.was, change.value);
+    var added = changed(change.was, change.value);
+    // task-d9d379ff1f6cf5fb: a selection's start passes letters the other
+    // editor put in right at it, and its end stays before letters put in
+    // right at it, so a change that only touches an edge leaves B's
+    // selection as B made it, and B's next key still replaces it.
+    if (start !== end && start === added[0] && added[1] > added[0]) start = added[1];
+    // task-e070cb99b86100be: a selection is never carried onto letters the
+    // other editor put in: B's next key replaced them and the post read as
+    // B's own edit. It keeps its untouched part, or, with the other's change
+    // inside it, collapses to a caret after that change.
+    if (start < end && added[1] > added[0] && start < added[1] && end > added[0]) {
+      if (added[0] <= start) start = added[1];
+      else if (added[1] >= end) end = added[0];
+      else start = end = added[1];
+      if (start >= end) start = end = added[1];
+    }
+    // task-56f93d9e467c5795: a backward selection (shift+left) stays
+    // backward, so the next shift+arrow moves the end the person moved.
+    var direction = el.selectionDirection || "none";
     el.value = change.value;
-    el.setSelectionRange(start, end);
+    el.setSelectionRange(start, end, start < end ? direction : "none");
   }
 
   // task-35956a566dd2c862: per free-text field, the number of the value this
@@ -272,7 +335,20 @@
     true,
   );
 
-  function recordSeen(values, seqs) {
+  // task-fe9d8741f0641f97: per field, the server's digest of the last value
+  // it confirmed this page shows (`TextConfirmed`), under `ok`. It rides a
+  // socket rejoin, which the numbers do not: a post whose digest is the
+  // store's was typed on the store. A digest is taken only with the value.
+  // It is 64 bits of sha256 as 16 hex characters (task-8a35dcc94956b8aa).
+  var OK_DIGEST = /^[0-9a-f]{16}$/;
+
+  function takeOk(seen, name, oks) {
+    if (!oks || typeof oks[name] !== "string" || !OK_DIGEST.test(oks[name])) return;
+    if (!seen.ok || typeof seen.ok !== "object") seen.ok = {};
+    seen.ok[name] = oks[name];
+  }
+
+  function recordSeen(values, seqs, oks) {
     var form = document.getElementById("editor-form");
     var input = form && form.querySelector('input[name="_bp_seen"]');
     if (!input) return;
@@ -289,25 +365,111 @@
       // from an older value than the one the person saw.
       if (!field) {
         seen[name] = pair[1];
+        takeOk(seen, name, oks);
         return;
       }
       if (typeof field.value !== "string") return;
       // A textarea's value has its line breaks as "\n" only.
-      if (lf(field.value) === lf(change.value)) seen[name] = pair[1];
-      else if (!Object.prototype.hasOwnProperty.call(seen, name)) seen[name] = pair[0];
+      if (lf(field.value) === lf(change.value)) {
+        seen[name] = pair[1];
+        takeOk(seen, name, oks);
+      } else if (!Object.prototype.hasOwnProperty.call(seen, name)) seen[name] = pair[0];
     });
     input.value = JSON.stringify(seen);
+  }
+
+  // task-727f65fc259d0c7b: a value marked `draw` is set in an input that
+  // is not focused too, while it still shows exactly `was`. The server put a
+  // stale field back to the store without changing its form, so no patch
+  // redraws it, and the input kept showing the old text.
+  function drawShown(values) {
+    var form = document.getElementById("editor-form");
+    if (!form) return;
+    Object.keys(values).forEach(function (name) {
+      var change = values[name];
+      var el = form.elements.namedItem(name);
+      if (!change || !change.draw || typeof change.value !== "string") return;
+      if (!el || el === document.activeElement || typeof el.value !== "string") return;
+      if (el.tagName === "INPUT" ? !TEXT.test(el.type) : el.tagName !== "TEXTAREA") return;
+      if (lf(el.value) === lf(change.was)) el.value = change.value;
+    });
   }
 
   function onRemoteValues(e) {
     var detail = (e && e.detail) || {};
     var values = detail.values || {};
     takeFocused(values);
-    if (detail.seqs) recordSeen(values, detail.seqs);
+    drawShown(values);
+    if (detail.seqs) recordSeen(values, detail.seqs, detail.oks);
+  }
+
+  // task-4fc7383b936f606a: a connected mount sends each free-text field its
+  // stored value with a number (`RemoteValues.born/1`). A page that rejoins
+  // a new socket keeps this input, the old socket's numbers. A field showing
+  // the value takes the number. One that does not (typed while away) keeps
+  // its number, or reports 0, a number no socket sends: the server holds its
+  // post rather than write it over a save it never showed. Nothing is drawn.
+  function onBorn(e) {
+    var detail = (e && e.detail) || {};
+    var values = detail.values || {};
+    var seqs = detail.seqs || {};
+    var form = document.getElementById("editor-form");
+    var input = form && form.querySelector('input[name="_bp_seen"]');
+    if (!input) return;
+    var seen = readSeen(input);
+    seen.v = SEEN_VERSION;
+    Object.keys(seqs).forEach(function (name) {
+      var value = values[name];
+      var field = form.elements.namedItem(name);
+      if (typeof value !== "string" || typeof seqs[name] !== "number") return;
+      // A field not drawn now is drawn later from the server's form.
+      if (!field || (typeof field.value === "string" && lf(field.value) === lf(value))) {
+        seen[name] = seqs[name];
+        takeOk(seen, name, detail.oks);
+      } else if (!Object.prototype.hasOwnProperty.call(seen, name)) seen[name] = 0;
+    });
+    input.value = JSON.stringify(seen);
+  }
+
+  // A post whose value the store holds as posted: the page shows the
+  // stored value (`TextConfirmed.confirm/3`).
+  function onConfirmed(e) {
+    var oks = (e && e.detail && e.detail.oks) || {};
+    var form = document.getElementById("editor-form");
+    var input = form && form.querySelector('input[name="_bp_seen"]');
+    if (!input) return;
+    var seen = readSeen(input);
+    Object.keys(oks).forEach(function (name) {
+      takeOk(seen, name, oks);
+    });
+    input.value = JSON.stringify(seen);
   }
 
   window.addEventListener("phx:bp:form-remote-values", onRemoteValues);
+  window.addEventListener("phx:bp:form-born", onBorn);
+  window.addEventListener("phx:bp:form-confirmed", onConfirmed);
   window.BarkparkFormRemoteValues = onRemoteValues;
+
+  // The connect params of each join (root.html.heex's LiveSocket `params`):
+  // the document and form generation the editor was drawn at. A socket
+  // that rejoins draws that generation, so the widget wrappers keep the
+  // page's ids and the editor keeps what was typed while the socket was
+  // down (`RejoinForm`, task-b656db94cc1dbd17). With them the row mounts
+  // its row rich text editors were drawn at (`RowMounts`,
+  // task-dd336795aff64006), when there are any, and whether its row rich
+  // text editors were drawn under their rows' keys (`ids`, task-3b4ece996f6d66fe).
+  window.BarkparkFormConnectParams = function () {
+    var form = document.getElementById("editor-form");
+    var doc = form && form.getAttribute("phx-value-_bp_doc");
+    var gen = form && form.getAttribute("data-bp-form-gen");
+    var rows = form && form.getAttribute("data-bp-row-mounts");
+    var ids = form && form.getAttribute("data-bp-rt-ids");
+    if (!(doc && gen)) return {};
+    var page = { doc: doc, gen: gen };
+    if (rows) page.rows = rows;
+    if (ids) page.ids = ids;
+    return { _bp_form: page };
+  };
 })();
 
 // task-7f47b7ad78b08048: an array row's open state is the person's. The row

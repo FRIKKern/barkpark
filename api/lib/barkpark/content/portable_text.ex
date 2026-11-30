@@ -63,8 +63,13 @@ defmodule Barkpark.Content.PortableText do
   field keep its stored value byte for byte. An edited field keeps it per
   block: `from_html/2` returns each stored block whose HTML the edit did not
   change as it was stored, keys and all, and an edited text block keeps the
-  `_key` of the stored block at its position.
+  `_key` (and the undrawn fields) of the stored block it replaces, found by
+  `Barkpark.Content.PortableTextPairing`.
   """
+
+  alias Barkpark.Content.LinkHref
+  alias Barkpark.Content.PortableText.ParseMemo
+  alias Barkpark.Content.{PortableTextAlign, PortableTextPairing}
 
   @decorators %{
     "strong" => "strong",
@@ -314,8 +319,19 @@ defmodule Barkpark.Content.PortableText do
   """
   @spec from_html(String.t(), [map()], keyword()) :: [map()]
   def from_html(html, stored \\ [], opts \\ []) when is_binary(html) do
-    stored = if value?(stored), do: stored, else: []
+    # The field counts only by its declared annotations, so the save's parse
+    # (`field:`) and the desk's read of the same post with the same blocks
+    # (none) are one parse (task-6a5c3e075299d4bc).
     annotations = declared_annotations(Keyword.get(opts, :field))
+    made = {Map.new(Keyword.get(opts, :defs, %{})), Map.new(Keyword.get(opts, :objects, %{}))}
+
+    ParseMemo.parsed({html, stored, annotations, made}, fn ->
+      parse_html(html, stored, annotations, made)
+    end)
+  end
+
+  defp parse_html(html, stored, annotations, {new_defs, new_objects}) do
+    stored = if value?(stored), do: stored, else: []
 
     # The inline objects the stored blocks hold, by `_key`. The editor HTML only
     # NAMES an object (its `_key` in `data-pt-object`); the object itself is
@@ -331,7 +347,7 @@ defmodule Barkpark.Content.PortableText do
 
     # An inline object the Studio has just made (`:objects`, by `_key`): the
     # editor names it like a stored one.
-    stored_objects = Map.merge(stored_objects, Map.new(Keyword.get(opts, :objects, %{})))
+    stored_objects = Map.merge(stored_objects, new_objects)
 
     # The custom blocks (a `mediaModule`, a `quote`) the stored value holds, by
     # `_key`. The editor shows each as an inert `<div data-pt-block="key">`;
@@ -366,7 +382,7 @@ defmodule Barkpark.Content.PortableText do
 
     # A mark definition the Studio has just made (`:defs`, by `_key`), from
     # the annotation dialog: the editor names it like a stored one.
-    stored_defs = Map.merge(stored_defs, Map.new(Keyword.get(opts, :defs, %{})))
+    stored_defs = Map.merge(stored_defs, new_defs)
 
     # Each token's byte range rides along, so a block knows the HTML it was
     # read from (`:src`), which `keep_stored/2` compares with a stored block.
@@ -454,30 +470,141 @@ defmodule Barkpark.Content.PortableText do
   # block whose text the parser normalises (an empty paragraph, a leading line
   # break) when the author did not touch it. An empty block nothing matches
   # is dropped, as `from_html/1` drops it.
+  #
+  # The blocks kept in stored order are found as one line-up
+  # (`PortableTextAlign`, the merge's), so a copy pasted above a block is the
+  # new one and the block where the stored one sat keeps it (#28721 review):
+  # `{:kept, block, i}`, the fixed points the pairing reads gaps between. A
+  # block that matches a stored block out of that order was moved:
+  # `{:moved, block, i}`, kept too, but not a fixed point (#28714 review S4).
   defp keep_stored(blocks, []), do: for({block, _src} <- blocks, not empty?(block), do: block)
 
-  defp keep_stored(blocks, stored) do
-    indexed = Enum.map(stored, &{normalize(fragment_html(&1)), to_html([&1]), &1})
+  defp keep_stored(blocks, stored), do: ParseMemo.around(fn -> keep(blocks, stored) end)
 
-    kept =
-      blocks
-      |> Enum.map_reduce(indexed, fn {block, src}, left ->
-        src = src && normalize(src)
-        html = to_html([block])
-
-        i =
-          (src && Enum.find_index(left, &(elem(&1, 0) == src))) ||
-            Enum.find_index(left, &(elem(&1, 1) == html))
-
-        case i do
-          nil -> {{:rebuilt, block}, left}
-          i -> {{:kept, left |> Enum.at(i) |> elem(2)}, List.delete_at(left, i)}
-        end
+  defp keep(blocks, stored) do
+    seen =
+      Enum.map(stored, fn b ->
+        html = to_html([b])
+        frag = if Map.has_key?(b, "listItem"), do: fragment_html(b), else: html
+        {{normalize(frag), drawn_list(b)}, html}
       end)
-      |> elem(0)
-      |> Enum.reject(&match?({:rebuilt, %{"_type" => "block", "children" => []}}, &1))
 
-    adopt_keys(kept, stored)
+    # A posted block is drawn only when its source matches no stored block
+    # (`drawn/1`): a 50k-object block read from a stored one's HTML was drawn
+    # for nothing (task-6a5c3e075299d4bc).
+    posted =
+      Enum.map(blocks, fn {block, src} ->
+        {src && {normalize(src), drawn_list(block)}, {:draw, block}}
+      end)
+
+    fixed = posted |> line_up(seen) |> Map.new()
+    stored_at = List.to_tuple(stored)
+    start = {MapSet.new(Map.values(fixed)), lookup(seen)}
+
+    blocks
+    |> Enum.zip(posted)
+    |> Enum.with_index()
+    |> Enum.map_reduce(start, fn {{{block, _src}, {src, html}}, p}, {used, index} ->
+      case fixed[p] do
+        nil ->
+          case take(index, used, src, html) do
+            {nil, index} -> {{:rebuilt, block}, {used, index}}
+            {i, index} -> {{:moved, elem(stored_at, i), i}, {MapSet.put(used, i), index}}
+          end
+
+        i ->
+          {{:kept, elem(stored_at, i), i}, {used, index}}
+      end
+    end)
+    |> elem(0)
+    |> Enum.reject(&match?({:rebuilt, %{"_type" => "block", "children" => []}}, &1))
+    |> adopt_keys(stored)
+  end
+
+  # A posted block is a stored one when it was read from that block's editor
+  # HTML or renders to its HTML.
+  defp same_block?({src, html}, {frag, stored_html}),
+    do: (src != nil and src == frag) or drawn(html) == stored_html
+
+  # A posted block's HTML, drawn once (`keep_stored/2` runs in a `ParseMemo`).
+  defp drawn({:draw, block}), do: ParseMemo.parsed({:draw, block}, fn -> to_html([block]) end)
+
+  # The line-up's table at most, rebuilt × stored blocks between the blocks
+  # both lists start and end with (#28724 review B2: 10,000 against 10,000
+  # took 1 GB).
+  @max_line_up 250_000
+
+  # `PortableTextAlign.pairs/3` over what lies between the blocks both lists
+  # start and end with, which a typical save leaves almost all of. The start
+  # is the line-up's own first choice; past the end of the shorter list the
+  # line-up runs out. Past `@max_line_up`, each block takes the first unused
+  # stored block it matches, as before the line-up, and is a fixed point
+  # when that comes after the last one.
+  defp line_up(posted, seen) do
+    start = common(posted, seen)
+    {posted, seen} = {Enum.drop(posted, start), Enum.drop(seen, start)}
+    finish = common(Enum.reverse(posted), Enum.reverse(seen))
+    {pn, sn} = {length(posted) - finish, length(seen) - finish}
+    {posted, seen} = {Enum.take(posted, pn), Enum.take(seen, sn)}
+
+    head = for k <- 0..(start - 1)//1, do: {k, k}
+    tail = for k <- 0..(finish - 1)//1, do: {start + pn + k, start + sn + k}
+
+    middle =
+      if pn * sn > @max_line_up,
+        do: in_order(posted, seen),
+        else: PortableTextAlign.pairs(posted, seen, &same_block?/2)
+
+    head ++ Enum.map(middle, fn {p, i} -> {start + p, start + i} end) ++ tail
+  end
+
+  defp common([a | as], [b | bs]), do: if(same_block?(a, b), do: 1 + common(as, bs), else: 0)
+  defp common(_, _), do: 0
+
+  defp in_order(posted, seen) do
+    posted
+    |> Enum.with_index()
+    |> Enum.reduce({[], lookup(seen), MapSet.new(), -1}, fn {{src, html}, p},
+                                                            {acc, index, used, last} ->
+      case take(index, used, src, html) do
+        {i, index} when is_integer(i) and i > last ->
+          {[{p, i} | acc], index, MapSet.put(used, i), i}
+
+        {_i, index} ->
+          {acc, index, used, last}
+      end
+    end)
+    |> elem(0)
+    |> Enum.reverse()
+  end
+
+  # The stored blocks by what a posted block is matched on (`same_block?/2`),
+  # each list in stored order.
+  defp lookup(seen) do
+    seen
+    |> Enum.with_index()
+    |> Enum.reverse()
+    |> Enum.reduce(%{}, fn {{frag, html}, i}, acc ->
+      acc |> Map.update({:src, frag}, [i], &[i | &1]) |> Map.update({:html, html}, [i], &[i | &1])
+    end)
+  end
+
+  # The first unused stored block read from `src`, else the first whose HTML
+  # is `html`, and the lookup with the used blocks before it dropped: `{index
+  # or nil, lookup}`. The caller marks a block it takes used, and the next
+  # walk drops it. The lookup is kept found or not: a block taken through one
+  # list stays in the other, and identical blocks walked past every taken one
+  # on each lookup (#28724 r2 review S1).
+  defp take(index, used, src, html) do
+    {i, index} = if src, do: first_unused(index, {:src, src}, used), else: {nil, index}
+    if i, do: {i, index}, else: first_unused(index, {:html, drawn(html)}, used)
+  end
+
+  defp first_unused(index, key, used) do
+    case Enum.drop_while(Map.get(index, key, []), &MapSet.member?(used, &1)) do
+      [] -> {nil, Map.delete(index, key)}
+      [i | _] = unused -> {i, Map.put(index, key, unused)}
+    end
   end
 
   defp empty?(%{"_type" => "block", "children" => []}), do: true
@@ -488,6 +615,15 @@ defmodule Barkpark.Content.PortableText do
   # inside it belongs to the deeper items.
   defp fragment_html(%{"listItem" => _} = b), do: "<li>" <> spans_html(b)
   defp fragment_html(b), do: to_html([b])
+
+  # Where a list item sits as the editor draws it: its list (`<ul>` or
+  # `<ol>`) and its depth. A `<li>`'s own HTML does not say, so an item
+  # indented or turned from bullet to number with its text untouched matched
+  # the stored item and the change was not saved (task-be63132f2ec337c7).
+  # Read as drawn, a stored value the editor shows the same way (a custom
+  # `listItem` in a `<ul>`, a missing `level`) is still the stored item.
+  defp drawn_list(%{"listItem" => _} = b), do: {list_kind(b), item_level(b)}
+  defp drawn_list(_b), do: nil
 
   # A browser serialises a `"` in text as is and a no-break space as
   # `&nbsp;`; `escape/1` writes `&quot;` and the character itself.
@@ -501,34 +637,86 @@ defmodule Barkpark.Content.PortableText do
     end)
   end
 
-  # An edited block takes the `_key` of the stored text block at its position
-  # when no kept block holds that key, so editing a word does not rekey its
-  # paragraph. Anything else keeps the position key `from_html/1` gave it.
+  # An edited block takes the `_key` of the stored text block it replaces
+  # (`PortableTextPairing`: by its place between kept blocks, or by its words
+  # beside an insert) when no kept block holds that key, so editing a word
+  # does not rekey its paragraph. Anything else keeps the key `from_html/1`
+  # gave it, unless another block of the save holds it.
   defp adopt_keys(kept, stored) do
-    taken = for {:kept, %{"_key" => k}} <- kept, into: MapSet.new(), do: k
+    taken =
+      for {kind, %{"_key" => k}, _i} when kind in [:kept, :moved] <- kept,
+          into: MapSet.new(),
+          do: k
 
-    kept
-    |> Enum.with_index()
-    |> Enum.map_reduce(taken, fn
-      {{:kept, block}, _i}, taken ->
-        {block, taken}
+    pairs = PortableTextPairing.pairs(kept, stored)
 
-      {{:rebuilt, %{"_type" => "block"} = block}, i}, taken ->
-        case Enum.at(stored, i) do
-          %{"_type" => "block", "_key" => k} = old when is_binary(k) ->
-            if MapSet.member?(taken, k),
-              do: {block, taken},
-              else: {adopt(block, old), MapSet.put(taken, k)}
+    {blocks, _taken} =
+      kept
+      |> Enum.with_index()
+      |> Enum.map_reduce(taken, fn
+        {{kind, block, _i}, _p}, taken when kind in [:kept, :moved] ->
+          {{:fixed, block}, taken}
 
-          _ ->
-            {block, taken}
-        end
+        {{:rebuilt, block}, p}, taken ->
+          with j when is_integer(j) <- pairs[p],
+               %{"_key" => k} = old <- Enum.at(stored, j),
+               false <- MapSet.member?(taken, k) do
+            {{:fixed, adopt(block, old)}, MapSet.put(taken, k)}
+          else
+            _ -> {{:unpaired, block}, taken}
+          end
+      end)
 
-      {{:rebuilt, block}, _i}, taken ->
-        {block, taken}
+    # A block kept twice (a value stored with one key on two blocks) holds
+    # that key once: the later one is unpaired.
+    {blocks, held} =
+      Enum.map_reduce(blocks, MapSet.new(), fn
+        {:fixed, %{"_key" => k} = block}, held when is_binary(k) ->
+          if MapSet.member?(held, k),
+            do: {{:unpaired, block}, held},
+            else: {{:fixed, block}, MapSet.put(held, k)}
+
+        other, held ->
+          {other, held}
+      end)
+
+    stored_keys = for %{"_key" => k} when is_binary(k) <- stored, into: MapSet.new(), do: k
+
+    # Every key once in a save. An unpaired block whose key a block kept or
+    # paired holds, or one earlier in this save, gets a fresh key: a copied
+    # object box comes back with its stored block's key (#28714 r2 review),
+    # and the box the post kept keeps it. A text block's position key (`b0`…)
+    # is fresh too when a stored block holds it: a value first saved here
+    # carries position keys, so an insert at the top would share `b0` with
+    # the edited block that kept it (#28714 review).
+    blocks
+    |> Enum.map_reduce(held, fn
+      {:unpaired, %{"_key" => k} = block}, used when is_binary(k) ->
+        clash? =
+          MapSet.member?(used, k) or
+            (block["_type"] == "block" and MapSet.member?(stored_keys, k))
+
+        k = if clash?, do: fresh_block_key(k, 1, used, stored_keys), else: k
+        {%{block | "_key" => k}, MapSet.put(used, k)}
+
+      {_kind, block}, used ->
+        {block, used}
     end)
     |> elem(0)
   end
+
+  defp fresh_block_key(key, n, used, stored_keys) do
+    k = "#{key}n#{n}"
+
+    if MapSet.member?(used, k) or MapSet.member?(stored_keys, k),
+      do: fresh_block_key(key, n + 1, used, stored_keys),
+      else: k
+  end
+
+  # The fields the editor draws, as TanStack's pt-value.ts `MANAGED`: an
+  # edited block takes them from the editor and keeps every other stored
+  # field (`mergeText`, task-9e958e1739c7ce9b).
+  @managed ~w(_type _key children markDefs style listItem level)
 
   # An edited block read against the stored block it replaces
   # (task-74ef03a381b961ce). It takes the stored `_key`, and each span the
@@ -567,8 +755,36 @@ defmodule Barkpark.Content.PortableText do
           {child, used}
       end)
 
-    %{block | "_key" => key, "children" => children}
+    old
+    |> Map.drop(@managed)
+    |> Map.merge(%{block | "_key" => key, "children" => children})
+    |> keep_list(old)
   end
+
+  # A list item the editor draws as stored keeps the stored `listItem` and
+  # `level`: a custom kind (`check`) is drawn as a bullet, and a missing level
+  # as 1, so the editor's own reading is not a change.
+  defp keep_list(%{"listItem" => _} = block, %{"listItem" => _} = old) do
+    block =
+      if list_kind(block) == list_kind(old),
+        do: Map.put(block, "listItem", old["listItem"]),
+        else: block
+
+    cond do
+      item_level(block) != item_level(old) -> block
+      Map.has_key?(old, "level") -> Map.put(block, "level", old["level"])
+      true -> Map.delete(block, "level")
+    end
+  end
+
+  # A block with no list keeps the stored `level` of a stored block with
+  # none: the drawing has no level outside a list, so the editor's reading
+  # left it out, not the person (task-7654a6a1eb157d03).
+  defp keep_list(block, %{"level" => level} = old)
+       when not is_map_key(block, "listItem") and not is_map_key(old, "listItem"),
+       do: Map.put(block, "level", level)
+
+  defp keep_list(block, _old), do: block
 
   defp keep_span(span, stored) do
     marks =
@@ -798,19 +1014,37 @@ defmodule Barkpark.Content.PortableText do
 
     extra = link_extra(attrs)
 
+    # An address the allowlist refuses (`LinkHref`) is not linked: the words
+    # stay, without the mark (task-e1584dc1f1516991).
     mark =
-      case attr(attrs, "data-pt-def") do
-        nil -> {:link, href, extra}
-        key -> {:link_def, key, href, extra}
-      end
+      if drawable_href?(href),
+        do: link_mark(attrs, href, extra),
+        else: {:link, :refused, nil}
 
     %{state | marks: state.marks ++ [mark]}
+  end
+
+  # An empty address is drawn and read as before.
+  defp drawable_href?(href), do: href == "" or LinkHref.allowed?(href)
+
+  defp link_mark(attrs, href, extra) do
+    case attr(attrs, "data-pt-def") do
+      nil -> {:link, href, extra}
+      key -> {:link_def, key, href, extra}
+    end
   end
 
   # A `data-pt-mark` span is a stored decorator, a `data-pt-def` span a stored
   # mark definition; any other span is styling and carries no mark.
   # An inline object span: the stored object becomes a child of the current
   # block, and its label text is skipped up to the span's close.
+  # With no stored objects no attribute can name one (`stored_object/2`):
+  # the span is read as a plain one without reading its JSON. A post read
+  # against no stored value (the coerce of a whole post) skipped nothing
+  # else (task-6a5c3e075299d4bc).
+  defp open_span(%{skip: 0, objects: objects} = state, attrs) when map_size(objects) == 0,
+    do: open_mark_span(state, attrs)
+
   defp open_span(%{skip: 0} = state, attrs) do
     case attr(attrs, "data-pt-object") do
       nil ->
@@ -866,8 +1100,26 @@ defmodule Barkpark.Content.PortableText do
 
   defp close_span(state), do: state
 
+  # Each attribute's pattern is compiled once, here: built in the call, it
+  # was compiled for every tag, 13 times per inline object of a post
+  # (task-6a5c3e075299d4bc).
+  for name <- ~w(data-link-kind data-pt-block data-pt-def data-pt-mark data-pt-object) do
+    defp attr_re(unquote(name)),
+      do: unquote(Macro.escape(Regex.compile!(name <> ~S{\s*=\s*("([^"]*)"|'([^']*)')}, "i")))
+  end
+
+  for name <- ~w(data-file-name data-link-params data-new-tab) do
+    defp present_re(unquote(name)),
+      do:
+        unquote(
+          Macro.escape(
+            Regex.compile!(~S"(?:^|\s)" <> name <> ~S{\s*=\s*("([^"]*)"|'([^']*)')}, "i")
+          )
+        )
+  end
+
   defp attr(attrs, name) do
-    case Regex.run(~r/#{name}\s*=\s*("([^"]*)"|'([^']*)')/i, attrs) do
+    case Regex.run(attr_re(name), attrs) do
       [_, _, dq] when dq != "" -> decode(dq)
       [_, _, "", sq] when sq != "" -> decode(sq)
       _ -> nil
@@ -877,7 +1129,7 @@ defmodule Barkpark.Content.PortableText do
   # Like `attr/2`, but an attribute set to "" reads as "" and only a missing
   # one as nil: an empty `data-link-params` clears the stored parameters.
   defp attr_present(attrs, name) do
-    case Regex.run(~r/(?:^|\s)#{name}\s*=\s*("([^"]*)"|'([^']*)')/i, attrs) do
+    case Regex.run(present_re(name), attrs) do
       [_, _, dq] -> decode(dq)
       [_, _, "", sq] -> decode(sq)
       _ -> nil
@@ -976,6 +1228,9 @@ defmodule Barkpark.Content.PortableText do
         {span, j}, defs ->
           {marks, defs} =
             Enum.map_reduce(span.marks, defs, fn
+              {:link, :refused, _extra}, defs ->
+                {nil, defs}
+
               {:link, href, extra}, defs ->
                 new_link(key, href, extra, defs, link_type, annotations)
 
@@ -1227,16 +1482,36 @@ defmodule Barkpark.Content.PortableText do
 
   defp trim_span(object, _side), do: object
 
+  # Every entity starts with "&": a text with none is as it is.
   defp decode(text) do
-    text
-    |> String.replace(["&nbsp;", "&#160;", "&#xA0;", "&#xa0;"], "\u00A0")
-    |> String.replace("&lt;", "<")
-    |> String.replace("&gt;", ">")
-    |> String.replace("&quot;", "\"")
-    |> String.replace("&#39;", "'")
-    |> String.replace("&#x27;", "'")
-    |> String.replace("&amp;", "&")
+    if :binary.match(text, "&") == :nomatch, do: text, else: entities(text)
   end
+
+  # One pass over the text's "&"s. As the replaces it stands for, in the
+  # same order: an entity holds no "&", and "&amp;" is read last, so
+  # "&amp;lt;" is "&lt;" (task-6a5c3e075299d4bc: eight passes over each
+  # inline object's JSON were a fifth of a large post's save).
+  defp entities(text) do
+    [head | rest] = :binary.split(text, "&", [:global])
+    IO.iodata_to_binary([head | Enum.map(rest, &entity/1)])
+  end
+
+  for {name, char} <- [
+        {"nbsp;", "\u00A0"},
+        {"#160;", "\u00A0"},
+        {"#xA0;", "\u00A0"},
+        {"#xa0;", "\u00A0"},
+        {"lt;", "<"},
+        {"gt;", ">"},
+        {"quot;", "\""},
+        {"#39;", "'"},
+        {"#x27;", "'"},
+        {"amp;", "&"}
+      ] do
+    defp entity(unquote(name) <> rest), do: [unquote(char), rest]
+  end
+
+  defp entity(rest), do: ["&", rest]
 
   # ── blocks → HTML ────────────────────────────────────────────────────────
 
@@ -1249,7 +1524,7 @@ defmodule Barkpark.Content.PortableText do
       [first | _] = group ->
         if list_kind(first),
           do: lists_html(group, 1),
-          else: Enum.map_join(group, &block_html/1)
+          else: Enum.map_join(group, &drawn_block/1)
     end)
   end
 
@@ -1298,6 +1573,15 @@ defmodule Barkpark.Content.PortableText do
   defp list_kind(%{"listItem" => "number"}), do: "ol"
   defp list_kind(%{"listItem" => _}), do: "ul"
   defp list_kind(_), do: nil
+
+  # A text block drawn once per save (`ParseMemo`): the save draws the
+  # stored value for the form's image and for each block's match, and the
+  # posted block a stored one was read from, the same block again
+  # (task-6a5c3e075299d4bc).
+  defp drawn_block(%{"_type" => "block"} = b),
+    do: ParseMemo.parsed({:html, b}, fn -> block_html(b) end)
+
+  defp drawn_block(b), do: block_html(b)
 
   defp block_html(%{"_type" => "block"} = b) do
     tag =
@@ -1396,13 +1680,22 @@ defmodule Barkpark.Content.PortableText do
 
   defp wrap(key, acc, defs) when is_binary(key) do
     case defs[key] do
+      # A link whose address is refused (`LinkHref`: a `javascript:`, `data:`
+      # or `vbscript:` address the API, an import or another client wrote) is
+      # drawn as its words, as TanStack's field draws it, and its stored def
+      # rides back by key (`{:def, k}`) unchanged (task-e1584dc1f1516991).
       %{"_type" => "link", "href" => href} when is_binary(href) ->
-        ~s(<a href="#{escape(href)}" data-pt-def="#{escape(key)}">#{acc}</a>)
+        if drawable_href?(href),
+          do: ~s(<a href="#{escape(href)}" data-pt-def="#{escape(key)}">#{acc}</a>),
+          else: ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
 
       %{"_type" => "linkAnnotation"} = def ->
         case link_def_href(def) do
           href when is_binary(href) ->
-            ~s(<a href="#{escape(href)}" data-pt-def="#{escape(key)}"#{link_extra_attrs(def)}>#{acc}</a>)
+            if drawable_href?(href),
+              do:
+                ~s(<a href="#{escape(href)}" data-pt-def="#{escape(key)}"#{link_extra_attrs(def)}>#{acc}</a>),
+              else: ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
 
           nil ->
             ~s(<span data-pt-def="#{escape(key)}">#{acc}</span>)
@@ -1445,7 +1738,13 @@ defmodule Barkpark.Content.PortableText do
   # also escapes `'`; `decode/1` reads every entity it emits back.
   defp attr_escape(text), do: text |> Phoenix.HTML.html_escape() |> Phoenix.HTML.safe_to_string()
 
+  # Text with none of the four characters is as it is: a 50k-object block
+  # drew 200k replaces of nothing (task-6a5c3e075299d4bc).
   defp escape(text) do
+    if :binary.match(text, ["&", "<", ">", "\""]) == :nomatch, do: text, else: escaped(text)
+  end
+
+  defp escaped(text) do
     text
     |> String.replace("&", "&amp;")
     |> String.replace("<", "&lt;")

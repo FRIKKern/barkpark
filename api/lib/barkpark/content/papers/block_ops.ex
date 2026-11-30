@@ -507,6 +507,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
     # whose cache is its only source.
     carried_blocks = carried_blocks(blocks, attrs, existing)
 
+    legacy_id = (existing && existing.doc_id) || slug
+
     body_html =
       cond do
         is_list(blocks) -> Render.render_blocks(blocks, render_opts)
@@ -514,7 +516,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # with no blocks. Scrub it through the strict allowlist BEFORE store so
         # a <script>/onerror= payload never persists (defensive; the reader CSP
         # is the second layer). See Barkpark.PortableDoc.HtmlSanitizer.
-        is_binary(attrs["body_html"]) -> HtmlSanitizer.sanitize(attrs["body_html"])
+        is_binary(attrs["body_html"]) -> HtmlSanitizer.sanitize(attrs["body_html"], id: legacy_id)
         is_list(carried_blocks) -> Render.render_blocks(carried_blocks, render_opts)
         true -> (existing && get_in(existing.content || %{}, ["body_html"])) || ""
       end
@@ -648,12 +650,10 @@ defmodule Barkpark.Content.Papers.BlockOps do
   # a lifecycle publish serialize against EACH OTHER, not merely within their
   # own door.
   #
-  # `bypass_wall: true` (audited call sites only) skips the re-check exactly as
-  # it skips `enforce_blocks_wall/8` — an unwalled write must stay byte-identical
-  # to the pre-mount behaviour, and it must not pay for a lock it never needed.
-  # The transaction still opens: `persist_blocks_doc/10`'s single Repo write is
-  # the only thing inside it, so an unwalled write is one extra BEGIN/COMMIT and
-  # no lock at all.
+  # `bypass_wall: true` (audited call sites only) skips the dedup re-check, as it
+  # skips `enforce_blocks_wall/8`. It does not skip `Papers.SlugOwner.check_doc/2`
+  # (one project owns a public /papers/<slug>), which takes the same scope lock,
+  # so a Default-workspace paper write takes that lock even when unwalled.
   defp persist_blocks_doc_serialized(
          type,
          content,
@@ -708,6 +708,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
         # so this is a live write: a draft-only seat is refused before it.
         with :ok <- Barkpark.Content.LiveWriteGate.check(slug, opts),
              :ok <- recheck_dedup(ref, type, slug, dataset, lock_opts, opts),
+             :ok <- Papers.SlugOwner.check_doc(ref, dataset),
              :ok <- require_new_paper(type, slug, dataset, attrs, opts) do
           row = if Keyword.get(opts, :create_only, false), do: nil, else: existing
 
@@ -1110,7 +1111,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
               CallerContext.actor_stamp_from_opts(opts)
             )
 
-          broadcast_paper_block(slug, doc.workspace_id, dataset, frame)
+          broadcast_paper_block(doc, slug, dataset, frame)
           enqueue_edge_projection(saved)
           maybe_save_op_revision(saved, dataset, opts)
           # One combined change event once the editing burst settles (#40).
@@ -1697,7 +1698,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          normalized =
            folded
            |> maybe_restore_optional_tab_id_omissions(authored_blocks)
-           |> normalize_render_shapes(),
+           |> Papers.KeepUntouched.shapes(authored_blocks, opts),
          # Same PortableDoc RATCHET as the single-op path, on the batch RESULT.
          :ok <- NewErrors.check_touched(blocks, normalized),
          # Field-encryption CHOKEPOINT (Phase 2): same as the single-op path —
@@ -1740,6 +1741,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
         case fenced_or_plain_paper_update(changeset, doc, opts) do
           {:ok, saved} ->
+            :ok = Papers.PushRevision.record(doc, saved, dataset, opts)
             # Same actor stamp as the single-op frame (slice 4), same posture:
             # server-side, additive, ignorable.
             frame =
@@ -1757,11 +1759,8 @@ defmodule Barkpark.Content.Papers.BlockOps do
 
             {:ok, new_blocks, rev, {saved, slug, frame}}
 
-          {:error, :precondition_failed} = err ->
+          {:error, _reason} = err ->
             err
-
-          {:error, changeset} ->
-            {:error, changeset}
         end
       end
     else
@@ -1800,7 +1799,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
   defp run_paper_batch_effects(nil, _dataset, _opts), do: :ok
 
   defp run_paper_batch_effects({%Document{} = saved, slug, frame}, dataset, opts) do
-    broadcast_paper_block(slug, saved.workspace_id, dataset, frame)
+    broadcast_paper_block(saved, slug, dataset, frame)
     enqueue_edge_projection(saved)
     maybe_save_batch_revision(saved, dataset, opts)
 
@@ -5713,6 +5712,7 @@ defmodule Barkpark.Content.Papers.BlockOps do
          source_doc: Map.get(content, "source_doc"),
          goal_id: Map.get(content, "goal_id"),
          event_type: Map.get(content, "event_type"),
+         project_id: doc.project_id,
          # The writing process' pid, so a subscriber that is ALSO the writer
          # (a Studio LiveView editing its own paper) can skip the redundant
          # self-refetch — see the `sender == self()` guards in
@@ -5731,17 +5731,16 @@ defmodule Barkpark.Content.Papers.BlockOps do
     )
   end
 
-  defp broadcast_paper_block(slug, workspace_id, dataset, frame) do
-    # Stamp the writing process' pid so a subscriber that is ALSO the writer
-    # (a Studio LiveView editing its own paper) skips the redundant self-echo
-    # refetch — the initiator already has the confirmed state (and re-reads it
-    # synchronously in `paper_ops/2`). Without this the async self-echo runs a
-    # DB reload that, in tests, outlives the render_hook and races the shared
-    # sandbox teardown (`client exited`). Mirrors the document `sender` guards.
+  defp broadcast_paper_block(%Document{} = doc, slug, dataset, frame) do
+    # The writer's pid: the writer's own socket skips the self-echo refetch
+    # (it re-reads in `paper_ops/2`), as the document `sender` guards do. The
+    # row's project, here and in `broadcast_paper_update/1`: the topic names
+    # the workspace only, shared by a sibling project's same-slug paper
+    # (task-62ff63f43817eb08).
     Phoenix.PubSub.broadcast(
       Barkpark.PubSub,
-      Broadcast.paper_topic(slug, workspace_id, dataset),
-      {:paper_block, Map.put(frame, :sender, self())}
+      Broadcast.paper_topic(slug, doc.workspace_id, dataset),
+      {:paper_block, Map.merge(frame, %{sender: self(), project_id: doc.project_id})}
     )
   end
 

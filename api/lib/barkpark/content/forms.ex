@@ -22,6 +22,7 @@ defmodule Barkpark.Content.Forms do
   alias Barkpark.Content
   alias Barkpark.Content.Forms.ObjectRebase
   alias Barkpark.Content.Forms.Unset
+  alias Barkpark.Content.PortableText.ParseMemo
 
   alias Barkpark.Content.{
     CanonicalShapes,
@@ -371,7 +372,7 @@ defmodule Barkpark.Content.Forms do
           coerced != SlugValue.text(stored) ->
         Map.put(stored, "current", coerced)
 
-      coerced === coerce_field_value(field, form_image(field, stored)) ->
+      image_post?(field, posted, coerced, stored) ->
         stored
 
       # Edited Portable Text is rebuilt from the posted HTML against the
@@ -380,6 +381,12 @@ defmodule Barkpark.Content.Forms do
       # (`@keep_shape`) posts HTML that was not coerced; it gets blocks too.
       portable_text_field?(field, stored) and is_binary(posted) and String.trim(posted) != "" ->
         PortableText.from_html(posted, stored, field: field)
+
+      # A legacy `body` holding Portable Text, cleared to `[]` (the
+      # gyldendal twin's shape, decision 0007): A's next words are blocks
+      # too (task-1dd8caaf8ce31309). A post with no words reads as `[]`.
+      stored == [] and portable_text_body?(field) and is_binary(posted) ->
+        PortableText.from_html(posted, [], field: field)
 
       field["type"] == "composite" and is_map(coerced) and is_map(stored) ->
         restore_composite(field, coerced, stored, posted)
@@ -546,6 +553,21 @@ defmodule Barkpark.Content.Forms do
   end
 
   defp posted_rich_text(_sub, _posted, coerced_sub), do: coerced_sub
+
+  # A post that coerces to what the input showed for `stored`. A rich text
+  # post byte-equal to the HTML its editor drew is that image, with no parse
+  # of it (task-6a5c3e075299d4bc: a 50k-object post's drawn image was parsed
+  # on every autosave of an untouched field). Any other post is compared as
+  # before (#29288 r1 review: a "stored read" compare instead rewrote two
+  # blocks of one `_key` on a post that only differed in its quoting).
+  defp image_post?(%{"type" => "richText"} = field, posted, coerced, stored)
+       when is_binary(posted) and is_list(stored) do
+    image = form_image(field, stored)
+    posted == image or coerced === coerce_field_value(field, image)
+  end
+
+  defp image_post?(field, _posted, coerced, stored),
+    do: coerced === coerce_field_value(field, form_image(field, stored))
 
   # What the Classic input showed for a stored value — the value the browser
   # posts back when the author does not touch it.
@@ -1135,7 +1157,7 @@ defmodule Barkpark.Content.Forms do
   # `whole` is the posted fields written exactly as posted, nulls and empty
   # subfields included: an undo or redo's whole value (`field_bases` marks
   # them `:whole`), which the store held before and must hold again.
-  defp classic_save_content(base_doc, current_doc, whole, params, schema, dataset, scope) do
+  defp classic_save_content(base_doc, current_doc, whole, params, schema, dataset, {scope, seen}) do
     snapshot = Map.get(base_doc, :content) || %{}
     base_content = Map.get(current_doc, :content) || %{}
 
@@ -1144,7 +1166,7 @@ defmodule Barkpark.Content.Forms do
     params =
       params
       |> edits(snapshot, schema)
-      |> ObjectRebase.onto(snapshot, base_content, schema)
+      |> ObjectRebase.onto(snapshot, base_content, schema, seen)
       |> Map.merge(whole)
 
     case Map.get(base_content, "blocks") do
@@ -1162,11 +1184,14 @@ defmodule Barkpark.Content.Forms do
 
   # The posted content fields the save reads as edits: a field whose post is
   # only what the form drew for `snapshot` is dropped.
+  # One parse per distinct posted rich text (`PortableText.ParseMemo`).
   defp edits(params, snapshot, schema) do
-    params
-    |> preserve_datetime_values(snapshot, schema)
-    |> preserve_untouched_fields(snapshot, schema)
-    |> drop_unset()
+    ParseMemo.around(fn ->
+      params
+      |> preserve_datetime_values(snapshot, schema)
+      |> preserve_untouched_fields(snapshot, schema)
+      |> drop_unset()
+    end)
   end
 
   @doc """
@@ -1253,7 +1278,7 @@ defmodule Barkpark.Content.Forms do
   # refresh the derived article HTML, while preserving the exact authored block
   # tree and every unknown body key.
   defp classic_save_without_top_level_blocks(base_content, params, schema, dataset, scope) do
-    case historical_body_blocks(base_content) do
+    case base_content |> historical_body_blocks() |> cleared_body(schema, params) do
       {:ok, blocks, body_source} ->
         classic_save_historical_blocks(
           base_content,
@@ -1366,6 +1391,23 @@ defmodule Barkpark.Content.Forms do
 
   defp historical_body_blocks(_content), do: :none
 
+  # A cleared Portable Text `body` is stored as `[]`, which reads as an empty
+  # PortableDoc block list: the save kept it, and A's next words were dropped
+  # with no banner (task-2e5deec3fa974d15). For a body the schema declares
+  # Portable Text, `[]` is the empty field value. A legacy `body` (no
+  # format) keeps its reading unless the post gives it Portable Text
+  # (`restore_untouched/3` reads A's words on a `[]` as blocks): the field
+  # value then, as on the gyldendal twin (task-1dd8caaf8ce31309).
+  defp cleared_body({:ok, [], :list} = found, %{fields: fields}, params) when is_list(fields) do
+    cond do
+      Enum.any?(fields, &(&1["name"] == "body" and plain_rich_text?(&1))) -> :none
+      PortableText.value?(Map.get(params, "body")) -> :none
+      true -> found
+    end
+  end
+
+  defp cleared_body(found, _schema, _params), do: found
+
   defp historical_body_value({:map, body}, blocks, html) do
     body
     |> Map.put("blocks", blocks)
@@ -1468,7 +1510,8 @@ defmodule Barkpark.Content.Forms do
     {bases, write_opts} = Keyword.pop(write_opts, :field_bases, %{})
     {expect, write_opts} = Keyword.pop(write_opts, :field_expect, %{})
     {over, write_opts} = Keyword.pop(write_opts, :saved_over, [])
-    params_now = TextRebase.rebase(params, bases, text_values(current))
+    {seen, write_opts} = Keyword.pop(write_opts, :text_seen, %{})
+    params_now = TextRebase.rebase(params, bases, text_values(current), seen)
     write_opts = Keyword.put(write_opts, :whole_fields, for({key, :whole} <- bases, do: key))
 
     case expected(expect, current) ||
@@ -1587,6 +1630,7 @@ defmodule Barkpark.Content.Forms do
 
   defp upsert_draft_once(base_doc, current, type, schema, params, dataset, opts) do
     {whole, opts} = Keyword.pop(opts, :whole_fields, [])
+    {seen, opts} = Keyword.pop(opts, :rich_text_seen, %{})
 
     with content when is_map(content) <-
            classic_save_content(
@@ -1596,7 +1640,7 @@ defmodule Barkpark.Content.Forms do
              params,
              CanonicalShapes.for_type(schema, type),
              dataset,
-             Keyword.take(opts, [:workspace_id, :project_id])
+             {Keyword.take(opts, [:workspace_id, :project_id]), seen}
            ) do
       new_title = row_field(params, "title", base_doc, current)
 

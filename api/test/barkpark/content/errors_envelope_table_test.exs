@@ -287,6 +287,8 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
        "ambiguous_dataset", 409, [:details]},
       {"dataset_twin", {:error, {:dataset_twin, %{doc_id: "task-1", datasets: ["production"]}}},
        "dataset_twin", 409, [:details]},
+      {"slug_taken", {:error, {:slug_taken, %{slug: "s", message: "taken"}}}, "slug_taken", 409,
+       [:details]},
       {"duplicate_of", {:error, {:duplicate_of, %{duplicate_of: "doc-1"}}}, "duplicate_of", 409,
        [:details]},
       {"unknown_tag", {:error, {:unknown_tag, %{unknown: ["nope"], suggestions: []}}},
@@ -294,6 +296,12 @@ defmodule Barkpark.Content.ErrorsEnvelopeTableTest do
       {"invalid_dataset", {:error, {:invalid_dataset, %{"dataset" => ["is invalid"]}}},
        "validation_failed", 422, [:details]},
       {"changeset", {:error, changeset()}, "validation_failed", 422, [:details]},
+      # A NUL in a task or session write (task-b456c48d916f7cbc): the
+      # changeset's shape.
+      {"nul_byte",
+       {:error,
+        %Barkpark.Content.NulByteError{field: :content, message: "holds a NUL byte at /x"}},
+       "validation_failed", 422, [:details]},
       {"invalid_task_content", {:error, {:invalid_task_content, %{"kind" => ["is required"]}}},
        "validation_failed", 422, [:details]},
       # A non-admin write changed a schema `readOnly` field (owner ruling #35).

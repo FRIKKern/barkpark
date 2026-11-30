@@ -68,6 +68,9 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # Moves when the server replaced a rich text / reference / image value of the
   # open document (Shared.next_form_gen/2) — part of doc_wrap_id/4.
   attr :form_gen, :integer, default: 0
+  # Moves for one reference or image when the store kept another value than
+  # the page drew and posted (`KeptPicks`): that widget alone is drawn again.
+  attr :pick_gens, :map, default: %{}
   attr :doc_type, :string, default: "document"
   attr :document_rev, :string, default: nil
   # Whether the viewer may change a `readOnly` schema field (an admin, as the
@@ -236,8 +239,12 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # byte-identically instead of replacing them with an HTML string.
   def input(%{field: %{"type" => "richText", "name" => name}} = assigns) do
     case Map.get(assigns.editor_form, name, "") do
+      # A stored HTML string is drawn through `LegacyRichHtml` (a refused
+      # link as its words, no handlers); the form posts it as stored.
       val when is_binary(val) or is_nil(val) ->
-        rich_text_editor(assign(assigns, n: name, v: val))
+        rich_text_editor(
+          assign(assigns, n: name, v: val, shown: Barkpark.Content.LegacyRichHtml.for_editor(val))
+        )
 
       # Portable Text (owner ruling #44) edits as HTML in the contenteditable;
       # the save turns it back into blocks.
@@ -437,8 +444,10 @@ defmodule BarkparkWeb.Components.FieldInputs do
       )
 
     ~H"""
-    <div id={doc_wrap_id("bp-ref-wrap", @n, @doc_key, @form_gen)} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-filter-params={@ref_filter_params}>
+    <div id={pick_wrap_id("bp-ref-wrap", @n, @doc_key, @form_gen, @pick_gens)} phx-update="ignore" phx-hook="BarkparkFieldBridge" data-filter-params={@ref_filter_params}>
       <input type="hidden" id={"bp-ref-hidden-#{@n}"} name={"doc[#{@n}]"} value={@v} phx-debounce="500" />
+      <input type="hidden" name={"_bp_drawn[#{@n}]"} value={@v} />
+      <input type="hidden" name={"_bp_drawn_at[#{@n}]"} value={pick_drawing(@form_gen, @pick_gens, @n)} />
       <bp-reference-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:reference)}
         value={@v}
         ref-type={@ref_type}
@@ -482,8 +491,10 @@ defmodule BarkparkWeb.Components.FieldInputs do
       )
 
     ~H"""
-    <div id={doc_wrap_id("bp-mp-wrap", @n, @doc_key, @form_gen)} phx-update="ignore" phx-hook="BarkparkFieldBridge">
+    <div id={pick_wrap_id("bp-mp-wrap", @n, @doc_key, @form_gen, @pick_gens)} phx-update="ignore" phx-hook="BarkparkFieldBridge">
       <input type="hidden" id={"bp-mp-hidden-#{@n}"} name={"doc[#{@n}]"} value={@v} phx-debounce="500" />
+      <input type="hidden" name={"_bp_drawn[#{@n}]"} value={@v} />
+      <input type="hidden" name={"_bp_drawn_at[#{@n}]"} value={pick_drawing(@form_gen, @pick_gens, @n)} />
       <bp-media-picker data-strings={BarkparkWeb.StudioLocale.component_strings(:media)}
         id={@id_prefix == "" && @n}
         chrome={@id_prefix == "" && "bar"}
@@ -788,9 +799,12 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # toolbar offer (`PortableText.editor_vocabulary/1`): its styles, lists and
   # decorators, and its annotations and inline objects, each edited in the
   # object dialog. A field that declares none renders without it, as before.
+  #
+  # `shown` is what the editor draws; without it, the value the form posts.
   defp rich_text_editor(assigns) do
     assigns =
       assign(assigns,
+        shown: Map.get(assigns, :shown, assigns.v),
         block_types:
           assigns.field
           |> BarkparkWeb.Studio.StudioLive.Handlers.ObjectBlocks.insertable_types()
@@ -806,7 +820,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     <div id={"bp-pt-host-" <> doc_wrap_id("bp-rt-wrap", @n, @doc_key, @form_gen)} phx-hook="BarkparkPtBlocks" data-field={@n}>
       <div id={doc_wrap_id("bp-rt-wrap", @n, @doc_key, @form_gen)} phx-update="ignore" phx-hook="BarkparkFieldBridge">
         <input type="hidden" id={"bp-rt-hidden-#{@n}"} name={"doc[#{@n}]"} value={@v} phx-debounce="500" />
-        <bp-rich-text-editor value={@v} data-bridge-target={"bp-rt-hidden-#{@n}"} data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)} data-label={rich_text_label(@field, @n)}
+        <bp-rich-text-editor value={@shown} data-bridge-target={"bp-rt-hidden-#{@n}"} data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)} data-label={rich_text_label(@field, @n)}
           dataset={if @link_types != [], do: @dataset}
           scope-prefix={if @link_types != [], do: @scope_prefix}
           data-link-types={if @link_types != [], do: Enum.join(@link_types, ",")}
@@ -846,6 +860,14 @@ defmodule BarkparkWeb.Components.FieldInputs do
 
   def label_target(_field, _form, _prefix), do: nil
 
+  @doc """
+  The drawing a reference or image widget is on: its wrapper's form
+  generation and its own, as the page posts it (`_bp_drawn_at[name]`,
+  `KeptPicks`).
+  """
+  def pick_drawing(form_gen, pick_gens, name),
+    do: "#{form_gen || 0}.#{Map.get(pick_gens || %{}, name, 0)}"
+
   # [doc-keyed-ignore-wrappers] The id of a `phx-update="ignore"` wrapper that
   # owns a hidden input + web component (rich text, reference, image,
   # mediaAsset reference). LiveView never patches the children of an ignored
@@ -858,6 +880,17 @@ defmodule BarkparkWeb.Components.FieldInputs do
   # caret mid-word. `form_gen` adds the same remount for a value the SERVER
   # replaced in the open document — another tab's save, Reload, a revision
   # restore (task-c7b0565a482b9d21); it is 0, and left out of the id, until then.
+  # A reference or image wrapper: drawn again when the form generation
+  # moves, or its own (`KeptPicks`).
+  defp pick_wrap_id(prefix, name, doc_key, form_gen, pick_gens) do
+    key = doc_wrap_id(prefix, name, doc_key, form_gen)
+
+    case pick_gens do
+      %{^name => n} when is_integer(n) and n > 0 -> "#{key}-p#{n}"
+      _ -> key
+    end
+  end
+
   defp doc_wrap_id(prefix, name, doc_key, form_gen) do
     key = "#{prefix}-#{name}-#{Barkpark.Content.DraftId.published_id(to_string(doc_key))}"
     if is_integer(form_gen) and form_gen > 0, do: "#{key}-g#{form_gen}", else: key

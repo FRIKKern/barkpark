@@ -28,8 +28,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias Barkpark.PortableDoc.{HtmlSanitizer, Projection, Render, TaskResolver}
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
-  alias BarkparkWeb.Studio.StudioLive.Blocks
-  alias BarkparkWeb.Studio.StudioLive.PaperCanvas
+  alias BarkparkWeb.Studio.StudioLive.{Blocks, LeaveScope, PaperCanvas}
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -134,13 +133,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   @doc """
   Is this socket's principal denied `:write`? The negation of
   `Caps.write_capable?/2` — THE single copy of the `:write` tier — fed FRESH
-  caps, so a mid-session grant expiry denies immediately.
+  caps, so a mid-session grant expiry denies at once; or `LeaveScope.moved?/1`.
 
   Shared by every hook-invisible write seam (`paper_pane_op/2`, `paper_ops/2`,
   the block-op branch, and `Shared.do_autosave/2`). Do not re-derive it.
   """
   def write_denied?(socket) do
-    not Caps.write_capable?(socket.assigns, Caps.derive(socket))
+    LeaveScope.moved?(socket.assigns) or
+      not Caps.write_capable?(socket.assigns, Caps.derive(socket))
   end
 
   @doc """
@@ -1216,13 +1216,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc false
-  # The paper pane's Publish action — the control the hand path never had. The
-  # wall (`AuthoringWall.enforce` inside `Content.publish_document/4`) stays
-  # UNCHANGED; this seam only gives a human the door and translates each
-  # refusal into the same plain language `Shared.do_action/3` already speaks
-  # for the form editor. A `{:halted, reason}` carries the Bulldocs hollow-body
-  # copy verbatim ("…has a title but no content yet — add at least one body
-  # block"), which is the block-0-heading skeleton trap surfaced honestly.
+  # The paper pane's Publish action. The wall runs inside
+  # `Content.publish_document/4`; this seam translates each refusal into the
+  # plain language `Shared.do_action/3` speaks. `{:halted, reason}` carries the
+  # hollow-body copy verbatim, and `{:slug_taken, _}` the server's sentence.
   def paper_publish(socket) do
     paper_meta_write(socket, fn socket, paper ->
       type = doc_field(paper, :type) || Content.paper_type()
@@ -1283,6 +1280,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
             :error,
             gettext("Publish blocked: %{detail}", detail: Shared.format_wall_details(payload))
           )
+
+        {:error, {:slug_taken, %{message: message}}} ->
+          put_flash(socket, :error, gettext("Publish blocked: %{reason}", reason: message))
 
         {:error, _} ->
           put_flash(socket, :error, gettext("Publish failed"))

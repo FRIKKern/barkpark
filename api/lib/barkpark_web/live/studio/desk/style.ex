@@ -122,6 +122,9 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .dk-rows { position: relative; padding: 0 12px 12px; }
       .dk .dk-row > .pane-item { box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 7px 8px; height: 33px; min-height: 33px; border: 0; border-radius: 3px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); background: none; }
       .dk [data-pane-kind="list"] .dk-row > a.pane-item[data-desk-opens="doc"] { padding: 5px 8px; height: auto; min-height: 49px; }
+      /* A row is selected, or loses the selection, in one frame. The Studio's 150 ms background transition (`.pane-item`) ran under a colour that changes at once: white words on a clear row for a frame, then a pale row. A click's dim (`.phx-click-loading`) is no answer here either: `bp-desk.js` selects the row and draws the pane it opens at once. */
+      .dk .dk-row > a.pane-item { transition: none; }
+      .dk .dk-row > a.pane-item.phx-click-loading, .dk a[data-desk-ref].phx-click-loading { opacity: 1; }
       .dk .dk-row > a.pane-item:hover:not(.selected) { background: var(--dk-card-hover); color: var(--dk-fg); }
       .dk [data-pane-kind="list"] .dk-row > a.pane-item[data-desk-opens="doc"]:hover:not(.selected) .dk-row-title { color: var(--dk-row-hover-fg); }
       .dk [data-pane-kind="list"] .dk-row > a.pane-item[data-desk-opens="doc"]:hover:not(.selected) .dk-row-sub { color: var(--dk-row-hover-muted); }
@@ -273,7 +276,26 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .dk-bone { display: block; height: 10px; width: 60%; border-radius: 5px; background: var(--border); }
       .dk .dk-skeleton .pane-item { cursor: default; }
       .dk .dk-skeleton .pane-item:nth-child(even) .dk-bone { width: 42%; }
-      .dk [data-desk-leaving] { display: none; }
+      /* A document's loading form (`Desk.DocFrame`): the editor's markup and rules (`Desk.DocStyle`), with a bone where each input will be, as tall as that input when empty. */
+      .dk .dk-docframe { container: panel / inline-size; }
+      .dk .dk-docframe .dk-bone { width: 100%; height: 35px; border-radius: 3px; }
+      .dk .dk-docframe .doc-title-bar .title .dk-bone { width: 160px; height: 19px; }
+      .dk .dk-docframe .dk-big-title .dk-bone { width: 60%; height: 1lh; }
+      .dk .dk-docframe .dk-docframe-date { height: 37px; }
+      .dk .dk-docframe .dk-docframe-text { height: 87px; }
+      .dk .dk-docframe .dk-docframe-rich { height: 95px; }
+      .dk .dk-docframe .dk-docframe-box { height: 45px; }
+      .dk .dk-docframe .dk-docframe-block { height: 59px; }
+      .dk .dk-docframe .dk-docframe-media { height: 140px; }
+      .dk .dk-docframe .dk-docframe-codelist { height: 58px; }
+      .dk .dk-docframe .dk-docframe-localized { height: 104px; }
+      .dk .dk-docframe .dk-docframe-sub { height: 32px; }
+      .dk .dk-docframe .dk-docframe-chip { width: 40%; }
+      .dk .dk-docframe .dk-docframe-switch { width: 60px; height: 20px; border-radius: 10px; }
+      /* The switch's line box is 6px taller than the switch: the field's padding, as the bone's margin would fold into the field's. */
+      .dk .dk-docframe .editor-field:has(> .dk-docframe-switch) { padding-bottom: 6px; }
+      /* A pane a click closes, before the server answers (`bp-desk.js`). The id outranks every pane's own display, as `.dk .dk-edit`'s flex: the closing editor stayed drawn beside the new pane's frame. */
+      .dk [data-desk-leaving], #desk-panes > [data-desk-leaving] { display: none; }
       .dk .dk-pane:not(.dk-doc) > .pane-header { box-sizing: border-box; height: 49px; min-height: 49px; padding: 0 12px 0 20px; gap: 4px; border-bottom: 0; }
       .dk .dk-pane:not(.dk-doc) > .pane-header .pane-header-title { flex: 1; min-width: 0; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-fg-header); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dk .dk-pane:not(.dk-doc) > .pane-header .icon-btn { box-sizing: border-box; flex: none; width: 25px; height: 25px; margin: 0; padding: 0; display: grid; place-items: center; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); }

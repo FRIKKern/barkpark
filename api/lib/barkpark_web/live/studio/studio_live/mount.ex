@@ -371,6 +371,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Mount do
       # The fields typed in since the last save that landed (`settle_dirty/2`).
       editor_unsaved_keys: MapSet.new(),
       doc_conflict: false,
+      # A rejoin after the socket dropped (`_mounts` > 0): the page kept its
+      # top-level rich text editors, read against the digest it kept
+      # (`TextConfirmed.loaded/1`, task-fe9d8741f0641f97).
+      editor_rejoined?: BarkparkWeb.Studio.DeskLive.rejoin?(connect_params),
+      # The form generation the page's editor was drawn at (`RejoinForm`).
+      editor_rejoin_form: BarkparkWeb.Studio.StudioLive.RejoinForm.from_params(connect_params),
+      editor_rt_rejoin: MapSet.new(),
       # The dotted form keys (`doc[altText].nob`) whose input the author has
       # actually touched this buffer, accumulated from `phx-change`'s
       # `_target`. `Handlers.Fields.fold_dot_paths/2` folds an EMPTY value only
@@ -378,6 +385,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Mount do
       # persist as cleared while the empty subfields a composite renderer posts
       # on every render stay ignored. Emptied wherever `editor_dirty` is.
       editor_touched_paths: MapSet.new(),
+      # The plain inputs A's posts wrote (`DroppedRows.wrote/4`).
+      editor_rt_plain_wrote: %{},
       # ── Server-owned save-halt mirror (p-hollow-studio-mirror) ────────
       # nil = no active halt. Set to the verbatim `{:error, {:halted, reason}}`
       # string by the paper handlers (shared/paper.ex paper_pane_op/paper_ops)

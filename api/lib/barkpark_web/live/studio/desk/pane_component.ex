@@ -22,6 +22,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.BulkBar
   alias BarkparkWeb.Studio.Desk.DocFooter
+  alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.FieldText
   alias BarkparkWeb.Studio.Desk.FocusMode
@@ -32,6 +33,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.Rows
   alias BarkparkWeb.Studio.Desk.Tree
+  alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PaneBuilder
   alias Phoenix.LiveView.AsyncResult
 
@@ -86,7 +88,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held)a
+          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -95,6 +97,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign_new(:sharers, fn -> [] end)
       |> assign_new(:hint, fn -> nil end)
       |> assign_new(:held, fn -> nil end)
+      |> assign_new(:frames, fn -> %{} end)
       |> assign_new(:focus, fn -> nil end)
       |> assign_new(:orderings, fn -> [] end)
       |> assign_new(:choices, fn -> [] end)
@@ -117,8 +120,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     cond do
       # What a hover already read: the pane opens with its data. A pane that
       # shows rows and reads again (a search, a sort) keeps its newer read:
-      # any hover re-draws the page and hands the old page back.
-      warm && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
+      # any hover re-draws the page and hands the old page back. Not a pane
+      # held for the editor: it keeps the frame `bp-desk.js` drew at the
+      # click until the editor lands, with no read-only copy of the form in
+      # between (task-32a5956065c81200).
+      warm && !assigns[:hold] && ((waiting? && !socket.assigns.data.ok?) || not same?) ->
         socket = socket |> assign(:data_key, key) |> cancel_async(:load) |> adopt(warm)
         {:ok, assign(socket, in_flight: false, again: false)}
 
@@ -159,7 +165,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   def read_pane(pane, node, dataset, scope, source \\ :pane) do
     meta = %{kind: pane.kind, key: data_key(pane, dataset, node), source: source}
     :telemetry.execute([:barkpark, :desk, :pane_load], %{count: 1}, meta)
-    reader().(pane, node, dataset, scope, provisional_title(pane, node))
+    data = reader().(pane, node, dataset, scope, provisional_title(pane, node))
+    # The editor's document goes with a hover's read only (`HoverRead`).
+    if source == :warm, do: data, else: Map.delete(data, :editor_doc)
   end
 
   @impl true
@@ -375,7 +383,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         class={["pane-body", @pane.kind == :list && "list-rows"]}
         data-selecting={Bulk.active?(@bulk)}
       >
-        <div :if={@data.loading && !@data.ok?} class="dk-skeleton" aria-hidden="true">
+        <%!-- A document loads in its type's form (`DocFrame`), the frame
+              `bp-desk.js` drew at the click from the list's template. --%>
+        <DocFrame.frame
+          :if={@data.loading && !@data.ok? && framed?(@pane, @frames)}
+          shape={@frames[@pane[:type]]}
+          title={title(assigns)}
+        />
+        <div
+          :if={@data.loading && !@data.ok? && !framed?(@pane, @frames)}
+          class="dk-skeleton"
+          aria-hidden="true"
+        >
           <div :for={_ <- 1..6} class="pane-item"><span class="dk-bone"></span></div>
         </div>
         <div :if={@data.failed} class="dk-note" role="alert">
@@ -401,7 +420,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
             phx-viewport-bottom={@pane.kind == :list && "more"}
             phx-target={@pane.kind == :list && @myself}
           >
-            <%= for {entry, pos} <- placed(@data.result.entries) do %>
+            <%= for {entry, pos, row} <- rows(assigns) do %>
               <div :if={entry == :divider} class="pane-divider"></div>
               <%!-- A titled divider, as the TanStack root's "Settings": no row,
                    so no Tab or arrow stop. --%>
@@ -409,9 +428,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
               <div
                 :if={is_map(entry)}
                 id={@pane.kind == :list && ListSearch.item_id(@id, pos - 1)}
-                class={["dk-row", ListSearch.lit?(assigns, pos - 1) && "dk-lit", tick?(assigns, entry) && "bulk-row"]}
-                data-lit={ListSearch.lit?(assigns, pos - 1)}
-                data-picked={tick?(assigns, entry) && Bulk.picked?(@bulk, entry.next.id)}
+                class={["dk-row", row.lit && "dk-lit", row.tick && "bulk-row"]}
+                data-lit={row.lit}
+                data-picked={row.tick && Bulk.picked?(@bulk, entry.next.id)}
                 role={@pane.kind == :list && "listitem"}
                 aria-posinset={@pane.kind == :list && pos}
               >
@@ -419,7 +438,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                   <span class="pane-item-label">{entry.title}</span>
                 </div>
                 <BulkBar.tick
-                  :if={tick?(assigns, entry)}
+                  :if={row.tick}
                   id={entry.next.id}
                   title={entry.title}
                   checked={Bulk.picked?(@bulk, entry.next.id)}
@@ -433,7 +452,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                   aria-current={selected?(@panes, @index, entry.next) && "true"}
                   data-selected={selected?(@panes, @index, entry.next)}
                   data-desk-row
+                  data-desk-title={entry[:header]}
               data-desk-opens={entry.next.kind}
+              data-desk-type={framed?(entry.next, @frames) && entry.next.type}
               data-testid={@pane.kind == :list && entry.next.kind == :doc && "pane-item"}
             >
               <%!-- The title is an element of its own, as the TanStack row's
@@ -445,7 +466,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                 <BarkparkWeb.Icons.desk_icon :if={!entry[:media]} name={entry.icon} size={21} />
               </span>
               <span class="pane-item-label">
-                <span class="dk-row-title">{row_title(entry, @held)}</span>
+                <span class="dk-row-title">{row.title}</span>
                 <%!-- A date-time in it is a marker: `PreviewDay` prints the day
                      in the workspace's zone and format (06.09.2026). --%>
                 <span :if={entry[:sub]} class="dk-row-sub"><PreviewDay.text text={entry.sub} /></span>
@@ -545,6 +566,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
           </div>
         <% end %>
       </div>
+      <%!-- The form each document row opens in, for the frame `bp-desk.js`
+            draws at the click, before the server answers. --%>
+      <DocFrame.template :for={type <- row_types(@data, @frames)} type={type} shape={@frames[type]} />
       <BulkBar.bar
         :if={@bulk && @bulk.ids != []}
         pane={@id}
@@ -579,8 +603,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp doc_titles(%{kind: :doc, id: id}, %{title: title}) when is_binary(title),
     do: %{id => title}
 
+  # A list names each document as its pane's header will (`header`), not as
+  # its row does: these name the pane that opens.
   defp doc_titles(%{kind: :list}, %{entries: entries}) when is_list(entries) do
-    for %{title: title, next: %{kind: :doc, id: id}} <- entries,
+    for %{next: %{kind: :doc, id: id}} = entry <- entries,
+        title = entry[:header] || entry[:title],
         is_binary(title),
         into: %{},
         do: {id, title}
@@ -653,6 +680,19 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp row_title(entry, _held), do: entry.title
 
+  # The types this list's document rows open in a frame.
+  defp row_types(%{ok?: true, result: %{entries: entries}}, frames) when is_list(entries),
+    do: Enum.uniq(for %{next: next} <- entries, framed?(next, frames), do: next.type)
+
+  defp row_types(_data, _frames), do: []
+
+  # A document pane that loads in its type's form (`DocFrame`). Not a desk
+  # node's document (a singleton): its editor has no views and no type line.
+  defp framed?(%{kind: :doc, type: type} = pane, frames) when is_binary(type),
+    do: not is_binary(pane[:node]) and frames[type] != nil
+
+  defp framed?(_pane, _frames), do: false
+
   # Where the document `id` (published) sits among the rows drawn, 0-based,
   # dividers not counted (the script counts `a[data-desk-row]`).
   defp row_at(%{assigns: %{data: %{ok?: true, result: %{entries: entries}}}}, id)
@@ -669,6 +709,26 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp row_at(_socket, _id), do: nil
 
   # Each row with its place among the rows (a divider has none).
+  # Each placed entry with what its row draws from the pane's assigns: its
+  # title (the held one for the open document), whether it is lit and
+  # whether it has a tick. Worked out here, the row's markup reads only the
+  # loop's own values, so LiveView's comprehension tracking sends a row again
+  # only when one of them changed: a held title's keystroke re-sends the open
+  # row alone, not every row of the list (task-dfd5b9df60547682).
+  defp rows(assigns) do
+    for {entry, pos} <- placed(assigns.data.result.entries) do
+      row =
+        is_map(entry) &&
+          %{
+            title: row_title(entry, assigns.held),
+            lit: ListSearch.lit?(assigns, pos - 1),
+            tick: tick?(assigns, entry)
+          }
+
+      {entry, pos, row}
+    end
+  end
+
   defp placed(entries) do
     {placed, _} =
       Enum.map_reduce(entries, 1, fn
@@ -837,17 +897,21 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     type = (pane[:untyped] && Refs.type_of(id, dataset, scope)) || type
 
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         {%{} = doc, draft?, published?} <-
+         {%{} = doc, draft?, published?} = fetched <-
            Content.fetch_doc_with_draft(type, id, dataset, scope) do
       # The state is the header's pills, as the edit pane's, not a row.
       %{
-        title: doc_title(doc, schema),
+        # Named as its editor names it (`DocTitle.header/2`), so a document
+        # pane's header says the same words read-only and edited.
+        title: DocTitle.header(doc, schema),
         kind: schema.title || schema.name,
         draft?: draft?,
         published?: published?,
         # What the footer says: "Edited 5m ago" or "Last published 2h ago".
         edited: %{updated_at: doc.updated_at, status: Map.get(doc, :status)},
-        fields: fields(doc, schema, dataset, scope)
+        fields: fields(doc, schema, dataset, scope),
+        # The editor reads the same (`PaneBuilder`): a hover hands it on.
+        editor_doc: {{type, id}, fetched}
       }
     else
       _ ->
@@ -870,7 +934,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     entries =
       for doc <- docs do
         next = %{kind: :doc, id: Content.published_id(doc.doc_id), type: schema.name}
-        %{title: doc_title(doc, schema), next: next}
+        %{title: doc_title(doc, schema), header: DocTitle.header(doc, schema), next: next}
       end
 
     note =

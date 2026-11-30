@@ -37,10 +37,17 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.DocClip
+  alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
+  alias BarkparkWeb.Studio.Desk.EditorBuild
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
   alias BarkparkWeb.Studio.Desk.FocusMode
+  alias BarkparkWeb.Studio.Desk.FrameHead
+  alias BarkparkWeb.Studio.Desk.HoverRead
+  alias BarkparkWeb.Studio.Desk.KeptOpens
+  alias BarkparkWeb.Studio.Desk.LeaveGuard
+  alias BarkparkWeb.Studio.Desk.ListFrame
   alias BarkparkWeb.Studio.Desk.ListMenu
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.ListFirst
@@ -60,7 +67,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.VisionListen
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
+  alias BarkparkWeb.Studio.StudioLive.LeaveAsk
   alias BarkparkWeb.Studio.StudioLive.Paths
+  alias BarkparkWeb.Studio.StudioLive.RejoinForm
 
   defmodule NotFound do
     @moduledoc "Raised for a desk URL that names nothing: its dataset segment is not text."
@@ -98,7 +107,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(dataset: dataset, page_title: gettext("Desk"), desk_panes: [], desk: nil)
       # The tab reads "X | Barkpark", as the TanStack Studio's (J01 J02, R23).
       |> assign(:title_suffix, " | Barkpark")
-      |> assign(warm: %{}, desk_focus: nil)
+      # A hover's reads (`HoverRead`): the one out, and the latest hover behind it.
+      |> assign(warm: %{}, warm_out: nil, warm_next: nil, desk_kept_for: nil, desk_focus: nil)
+      # The last documents the editor opened (`KeptOpens`).
+      |> assign(:desk_opened, %{})
       |> assign(:titles, %{})
       # Each document's title as a list or a pane has read it, by id: a pane
       # drawn before its own read (a click, Back) is named by it, not its id.
@@ -106,10 +118,25 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # Each list type's sort as this editor keeps it (`ListMenu`).
       |> then(&assign(&1, :list_sorts, ListMenu.prefs(&1, dataset)))
       |> assign(:desk_inspect, false)
+      # The question before leaving a held field (`LeaveGuard`): not asked.
+      |> assign(desk_leave: nil, desk_leave_pass: false)
+      |> attach_hook(:desk_leave, :after_render, &leave_follow/1)
       # The desk's own tool in place of the panes (`Vision`), from the URL.
       |> assign(:desk_tool, nil)
       # The navbar's workspace, project and dataset card (`ScopeSwitch`): closed.
       |> assign(:desk_scope, nil)
+      # A rejoin after the socket dropped: its first render must hold the
+      # open document's editor, or the join patch drops the one the browser
+      # has, with what was typed offline (task-2f3d3e3835f2a755).
+      |> assign(:desk_rejoin?, rejoin?(connected?(socket) && get_connect_params(socket)))
+      # The same rejoin, for the editor's top-level rich text: read against
+      # the digest the page kept (`TextConfirmed.loaded/1`).
+      |> assign(:editor_rejoined?, rejoin?(connected?(socket) && get_connect_params(socket)))
+      # The form generation the page's editor was drawn at (`RejoinForm`).
+      |> assign(
+        :editor_rejoin_form,
+        RejoinForm.from_params(connected?(socket) && get_connect_params(socket))
+      )
       |> Bulk.init()
       # The navbar's Tasks sidebar (`TasksPanel`): offered while the Tasks
       # plugin is on for the workspace, closed until its button is pressed.
@@ -130,9 +157,16 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   @impl true
   def handle_params(params, uri, socket) do
-    {:noreply, socket} = route(params, uri, socket)
-    # Vision's Listen ends when Vision is left or the page's dataset changes.
-    {:noreply, VisionListen.follow(socket)}
+    # A held field asks before the document is put away (`LeaveGuard`): the
+    # panes and the editor stay as they are, the URL already moved.
+    if LeaveGuard.ask?(socket) and not LeaveGuard.keeps?(socket, params) do
+      {:noreply, LeaveGuard.ask(socket, {:patch, params, uri})}
+    else
+      socket = assign(socket, desk_leave: nil, desk_leave_pass: false)
+      {:noreply, socket} = route(params, uri, socket)
+      # Vision's Listen ends when Vision is left or the page's dataset changes.
+      {:noreply, VisionListen.follow(socket)}
+    end
   end
 
   defp route(params, uri, socket) do
@@ -176,7 +210,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
     scope = ScopeHelpers.scope_opts(socket)
-    desk = desk(socket.assigns.desk, dataset, scope)
+    # The workspace's locale, as the Studio puts it on every patch: the tree
+    # below is drawn, and keyed (`EditorBuild.key/3`), in it.
+    BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
+    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
     panes = Tree.parse(splat, desk.root)
     desk = expand_open(desk, panes, dataset, scope)
 
@@ -237,14 +274,43 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The lists' first pages: read in the first render, handed to the
     # connected mount (ruling R12).
     socket = ListFirst.warm(socket, views)
-    socket = EditorHost.follow(socket, panes, dataset)
+    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
-    if target = socket.assigns.pending, do: send(self(), {:desk_edit, target})
+    # On a rejoin's first patch the pending document loads here instead,
+    # so the join render holds its editor in place (`rejoin?/1`).
+    {rejoin?, socket} =
+      {socket.assigns[:desk_rejoin?] == true, assign(socket, :desk_rejoin?, false)}
 
-    {:noreply, socket}
+    # Only the document the rejoin's first patch loads is the page's own
+    # (`TextConfirmed.loaded/1`); one opened later is drawn anew.
+    socket =
+      if rejoin? and socket.assigns.pending != nil,
+        do: socket,
+        else: socket |> assign(:editor_rejoined?, false) |> RejoinForm.forget()
+
+    case socket.assigns.pending do
+      nil ->
+        {:noreply, socket}
+
+      target when rejoin? ->
+        EditorHost.edit(socket, target)
+
+      target ->
+        send(self(), {:desk_edit, target})
+        {:noreply, socket}
+    end
   end
+
+  # `_mounts` is a connect param LiveView sets itself (phoenix_live_view
+  # 1.1.33: `connectParams` in phoenix_live_view.js; one of the "reserved
+  # params" in the `Phoenix.LiveView` docs): the times this view has mounted,
+  # 0 on its first join, counting up on each reconnect. An upgrade that drops
+  # it makes every join a first one: the deferred load, as before.
+  @doc false
+  def rejoin?(%{"_mounts" => n}) when is_integer(n) and n > 0, do: true
+  def rejoin?(_connect_params), do: false
 
   # The same last pane after a patch that changed only its params (Inspect,
   # a view tab): the title it has is kept. The edit pane's title comes from
@@ -258,13 +324,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
   defp known_title(_socket, _pane), do: nil
 
   # A row was hovered or focused (`bp-desk.js`): read the pane it opens now,
-  # so the click that follows opens it with its data. Kept for a short while
-  # and for a few panes only; a pane never shows a read older than that. The
-  # while is counted from the hover, as `bp-desk.js` counts when it forgets
-  # the row: counted from the landing, a slow read would refuse the next hover.
-  @warm_ttl_ms 30_000
-  @warm_cap 8
-
+  # so the click that follows opens it with its data (`HoverRead`). Kept for
+  # a short while and for a few panes only; a pane never shows a read older
+  # than that. The while is counted from the hover, as `bp-desk.js` counts
+  # when it forgets the row: counted from the landing, a slow read would
+  # refuse the next hover. One read is out at a time: the latest hover waits.
   @impl true
   def handle_event("warm", %{"href" => href}, socket) when is_binary(href) do
     %{base: base, desk: desk, dataset: dataset, scope: scope, warm: warm} = socket.assigns
@@ -285,20 +349,27 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
       cond do
         # Still out: nothing to read, but the row was hovered again just now.
-        reading?(warm[key]) ->
+        HoverRead.reading?(warm[key]) ->
           {:noreply, hovered}
 
         # A read a pane may still show: no need to read again.
-        warm[key] && fresh?(warm[key], now) ->
+        warm[key] && HoverRead.fresh?(warm[key], now) ->
           {:noreply, socket}
 
+        # Another read is out: this hover is read when it lands.
+        socket.assigns.warm_out != nil ->
+          {:noreply, assign(socket, :warm_next, href)}
+
         true ->
+          # The desk's key now: the click takes the document only under the same.
+          build = EditorBuild.key(dataset, scope, socket.assigns)
+
           read =
             PaneComponent.in_locale(fn ->
-              PaneComponent.read_pane(pane, node, dataset, scope, :warm)
+              {build, PaneComponent.read_pane(pane, node, dataset, scope, :warm)}
             end)
 
-          {:noreply, start_async(hovered, {:warm, key}, read)}
+          {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
       end
     else
       _ -> {:noreply, socket}
@@ -315,6 +386,99 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-search", params, socket) do
     {:noreply, socket} = EditorHost.handle_event("desk-search", params, socket)
     {:noreply, assign(socket, :desk_search_drawn, Search.step())}
+  end
+
+  # Leaving a held field (`LeaveGuard`). Create new asks before anything is
+  # made; a link that leaves the page comes from `bp-desk.js`.
+  def handle_event("new-document", params, socket) when is_map_key(params, "type") do
+    if LeaveGuard.ask?(socket),
+      do: {:noreply, LeaveGuard.ask(socket, {:event, "new-document", params})},
+      else:
+        DocUndo.around(
+          "new-document",
+          params,
+          socket,
+          &EditorHost.handle_event("new-document", params, &1)
+        )
+  end
+
+  # A link `bp-desk.js` held back while a field is held: a desk link that
+  # keeps the document goes on; any other asks. Its kind is its LiveView
+  # link's (`data-phx-link`): "patch", "redirect", or none, a page load.
+  def handle_event("desk-leave", %{"href" => href} = params, socket) do
+    local? = LeaveGuard.local?(href)
+    kind = if local?, do: LeaveGuard.kind(socket, href, params["kind"]), else: params["kind"]
+    params = Map.put(params, "kind", kind)
+
+    cond do
+      not local? ->
+        {:noreply, socket}
+
+      kind == "patch" and (not LeaveGuard.ask?(socket) or LeaveGuard.keeps_path?(socket, href)) ->
+        {:noreply, push_patch(socket, to: href)}
+
+      kind == "patch" ->
+        {:noreply, LeaveGuard.ask(socket, {:event, "desk-leave", params})}
+
+      # The hold ended on the way: the link goes, as it would have.
+      not LeaveGuard.ask?(socket) ->
+        {:noreply,
+         if(kind == "redirect",
+           do: push_navigate(socket, to: href),
+           else: redirect(socket, to: href)
+         )}
+
+      true ->
+        {:noreply,
+         LeaveGuard.ask(socket, {:link, href, if(kind == "redirect", do: :redirect, else: :page)})}
+    end
+  end
+
+  # Stay: the URL goes back to the document, and `bp-desk.js` puts the caret
+  # back where it was.
+  def handle_event("desk-leave-stay", _params, socket) do
+    socket =
+      case socket.assigns.desk_leave do
+        # Back moved the URL: a new entry for the document puts history as
+        # it was before the press.
+        %{to: {:patch, _, _}, back: back} -> push_patch(socket, to: back)
+        _ -> socket
+      end
+
+    {:noreply, socket |> assign(:desk_leave, nil) |> push_event("bp:desk-leave-stayed", %{})}
+  end
+
+  # Leave: what was asked goes on, past the guard once. A press passed every
+  # handle_event hook when it was made (LiveScope's grant gates, Caps, the
+  # quota gate, …); it passes them again here, as a grant may have gone
+  # while the question was open (`LeaveAsk.hooks/3`, task-91730f627f3b7fdb).
+  def handle_event("desk-leave-go", _params, socket) do
+    socket = assign(socket, desk_leave_pass: true)
+
+    case socket.assigns.desk_leave do
+      %{to: {:patch, params, uri}} ->
+        handle_params(params, uri, socket)
+
+      %{to: {:event, event, params}} ->
+        socket = assign(socket, :desk_leave, nil)
+
+        socket =
+          case LeaveAsk.hooks(event, params, socket) do
+            {:cont, socket} ->
+              {:noreply, socket} = handle_event(event, params, socket)
+              socket
+
+            {:halt, socket} ->
+              socket
+          end
+
+        # The pass is for the patch the event sent; with none, it ends here.
+        {:noreply,
+         if(socket.redirected, do: socket, else: assign(socket, :desk_leave_pass, false))}
+
+      _ ->
+        {:noreply, assign(socket, desk_leave: nil, desk_leave_pass: false)}
+    end
   end
 
   # The hits' end scrolled near (`phx-viewport-bottom`): 40 more drawn.
@@ -334,7 +498,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # TanStack Studio's (`bp-desk.js` waits for the editor).
       %{} = hit ->
         to = Search.href(socket.assigns.base, socket.assigns.desk.root, hit)
-        {:noreply, socket |> push_patch(to: to) |> push_event("bp:focus-new-doc", %{id: hit.id})}
+
+        if LeaveGuard.ask?(socket) and not LeaveGuard.keeps_path?(socket, to),
+          do: {:noreply, LeaveGuard.ask(socket, {:event, "desk-search-open", params})},
+          else:
+            {:noreply,
+             socket |> push_patch(to: to) |> push_event("bp:focus-new-doc", %{id: hit.id})}
 
       _ ->
         handle_event("desk-search", params, socket)
@@ -424,32 +593,15 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   @impl true
-  def handle_async({:warm, key}, {:ok, data}, socket) do
-    now = System.monotonic_time(:millisecond)
-
-    case socket.assigns.warm[key] do
-      {:reading, hovered} ->
-        warm =
-          socket.assigns.warm
-          |> Map.put(key, {data, hovered})
-          |> Enum.filter(fn {_key, entry} -> fresh?(entry, now) end)
-          |> Enum.sort_by(
-            fn {_key, entry} -> if reading?(entry), do: now, else: elem(entry, 1) end,
-            :desc
-          )
-          |> Enum.take(@warm_cap)
-          |> Map.new()
-
-        {:noreply, assign(socket, :warm, warm)}
-
-      # Dropped while it was out (someone saved): it may be older than the save.
-      _ ->
-        {:noreply, socket}
-    end
-  end
+  # Dropped while it was out (someone saved), it is not kept (`HoverRead.landed/4`).
+  def handle_async({:warm, key}, {:ok, {build, data}}, socket),
+    do:
+      socket
+      |> update(:warm, &HoverRead.landed(&1, key, build, data, socket.assigns.editing))
+      |> warm_next()
 
   def handle_async({:warm, key}, {:exit, _reason}, socket),
-    do: {:noreply, assign(socket, :warm, Map.delete(socket.assigns.warm, key))}
+    do: socket |> assign(:warm, Map.delete(socket.assigns.warm, key)) |> warm_next()
 
   # A bulk publish or unpublish is back (`Bulk`).
   def handle_async({:desk_bulk, task}, result, socket),
@@ -461,23 +613,81 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   defp account_path(_assigns), do: nil
 
-  defp fresh?({:reading, _hovered}, _now), do: true
-  defp fresh?({_data, at}, now), do: now - at < @warm_ttl_ms
+  # The read out landed: the hover held behind it is read now.
+  defp warm_next(socket) do
+    next = socket.assigns.warm_next
+    socket = assign(socket, warm_out: nil, warm_next: nil)
 
-  defp reading?(entry), do: match?({:reading, _hovered}, entry)
+    if next, do: handle_event("warm", %{"href" => next}, socket), else: {:noreply, socket}
+  end
 
-  defp warm(warm, key) do
-    case warm[key] do
-      {%{} = data, at} -> if fresh?({data, at}, System.monotonic_time(:millisecond)), do: data
-      _ -> nil
+  # The editor left the document it had open: its read is kept on only if
+  # the editor still holds it as it was opened (`KeptOpens.left/3`).
+  defp left(socket, %{editing: target} = before) when target != nil do
+    if socket.assigns.editing == target do
+      socket
+    else
+      held = {before[:editor_doc], before[:editor_is_draft], before[:editor_has_published]}
+      update(socket, :desk_opened, &KeptOpens.left(&1, target, held))
     end
   end
 
-  @impl true
-  def handle_info({:desk_edit, target}, socket), do: EditorHost.edit(socket, target)
+  defp left(socket, _before), do: socket
 
-  def handle_info({:document_changed, %{type: _, doc_id: _} = msg}, socket),
-    do: {:noreply, LiveRefresh.changed(socket, msg)}
+  # When the store was read for the load about to run: the oldest kept read
+  # it may be handed (a hover's, an earlier open's), else now. Never younger
+  # than the read the editor shows.
+  defp served_at(assigns, {dataset, _type, _id}) do
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+
+    [KeptOpens.served_at(assigns, build), HoverRead.served_at(assigns, build)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(fn -> KeptOpens.now() end)
+  end
+
+  # The click's editor load landed: what it read is kept (`KeptOpens.opened/5`).
+  defp opened(
+         %{assigns: %{editing: target, editor_type: type} = assigns} = socket,
+         target,
+         read_at
+       )
+       when is_map(assigns.editor_doc) do
+    {dataset, ^type, _id} = target
+    fetched = {assigns.editor_doc, assigns.editor_is_draft, assigns.editor_has_published}
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+    update(socket, :desk_opened, &KeptOpens.opened(&1, target, fetched, build, read_at))
+  end
+
+  defp opened(socket, _target, _read_at), do: socket
+
+  # A document a hover read, or the editor opened before, is handed to this
+  # one editor load only (`HoverRead.for_load/2`, `KeptOpens.for_load/2`):
+  # named while it runs, cleared after it. The read it lands with is kept.
+  @impl true
+  def handle_info({:desk_edit, target}, socket) do
+    socket = assign(socket, :desk_kept_for, target)
+    read_at = served_at(socket.assigns, target)
+    {:noreply, socket} = EditorHost.edit(socket, target)
+    socket = socket |> assign(:desk_kept_for, nil) |> opened(target, read_at)
+    {:noreply, update(socket, :warm, &HoverRead.used(&1, target))}
+  end
+
+  # A read kept of the changed document goes now, not at the refresh after.
+  # Another editor's save of the open document goes into the editor, which
+  # may have opened on a read kept from before it (`ListFrame`).
+  def handle_info({:document_changed, %{type: _, doc_id: doc_id} = msg}, socket) do
+    socket =
+      socket
+      |> update(:warm, &HoverRead.drop_doc(&1, doc_id))
+      |> update(:desk_opened, &KeptOpens.drop_doc(&1, doc_id))
+      |> ListFrame.take(msg)
+
+    {:noreply, LiveRefresh.changed(socket, msg)}
+  end
+
+  # The editor may have taken this save from its list frame (`ListFrame`).
+  def handle_info({:doc_updated, _msg} = message, socket),
+    do: ListFrame.doc_frame(message, socket)
 
   # A read kept from a hover may be older than the save: drop them all.
   def handle_info(:desk_refresh, socket),
@@ -548,7 +758,18 @@ defmodule BarkparkWeb.Studio.DeskLive do
         EditorHost.handle_info(message, socket)
       end)
 
+  # The hold ended while the question was open: it closes, as Stay.
+  def handle_info(:desk_leave_cleared, socket) do
+    if socket.assigns.desk_leave && is_nil(LeaveGuard.doc(socket.assigns)),
+      do: handle_event("desk-leave-stay", %{}, socket),
+      else: {:noreply, socket}
+  end
+
   def handle_info(message, socket), do: EditorHost.handle_info(message, socket)
+
+  # After each render (`LeaveGuard.follow/1`): a local capture, so the
+  # receipt census reads the hook (LIVEVIEW-HOOK-FN-RESOLVES).
+  defp leave_follow(socket), do: LeaveGuard.follow(socket)
 
   @impl true
   def render(assigns) do
@@ -593,6 +814,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
         base={@base}
       />
     </dialog>
+    <%!-- In a box of its own: drawn among the desk's own children, the
+          question moved `#desk-panes` in the DOM and the pane lost its
+          scroll (`LeaveGuard`). --%>
+    <div id="dk-leave-host">
+      <LeaveGuard.dialog :if={@desk_leave} id="dk-leave-dialog" leave={@desk_leave} message={LeaveGuard.message(assigns)} />
+    </div>
     <%!-- The navbar's Create new (J37): its button is the layout's. --%>
     <NewDocMenu.picker picks={NewDocMenu.picks(@desk.new)} />
     <%!-- The presence profile (the display name and colour others see):
@@ -613,6 +840,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
           page's main landmark until the Studio's editor, which brings its
           own, is hosted in it. The two labels are `bp-desk.js`'s: it names
           the strips and the dividers it draws, and fills in the title. --%>
+    <%!-- What a document frame's header holds before the editor lands
+          (`FrameHead`), outside the panes so their walk never meets it. --%>
+    <FrameHead.template />
     <div
       class="pane-layout panes dk"
       id="desk-panes"
@@ -636,6 +866,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       data-desk-revision-focus={BarkparkWeb.StaticAssets.path("bp-desk-revision-focus.js")}
       data-desk-vision-js={BarkparkWeb.StaticAssets.path("bp-desk-vision.js")}
       data-desk-new-doc={BarkparkWeb.StaticAssets.path("bp-desk-new-doc.js")}
+      data-desk-leave={BarkparkWeb.StaticAssets.path("bp-desk-leave.js")}
       style="flex: 1 1 auto; min-height: 0"
       phx-hook="Desk"
     >
@@ -665,7 +896,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         follows={view.follows}
         hint={view.title}
         hold={view.index == length(@desk_panes) - 1 and @pending != nil}
-        warm={warm(@warm, view.key)}
+        warm={HoverRead.pane_data(@warm, view.key)}
         panes={@chain}
         base={@base}
         dataset={@dataset}
@@ -679,6 +910,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         bulk={Bulk.of(assigns, view.id)}
         bulk_confirm={@desk_bulk_confirm && @desk_bulk_confirm.pane == view.id && @desk_bulk_confirm}
         held={BarkparkWeb.Studio.StudioLive.PageTitle.held(assigns, view.pane[:type])}
+        frames={@desk.frames}
       />
       <% end %>
     </div>
@@ -693,27 +925,50 @@ defmodule BarkparkWeb.Studio.DeskLive do
   defp active_doc_id(_active, _doc), do: nil
 
   # The tree is the same for every click in a dataset: build it once.
-  defp desk(%{dataset: dataset} = desk, dataset, _scope), do: desk
+  # Kept while the dataset AND the scope (workspace, project) match: a live
+  # patch to another workspace's desk URL with the same dataset slug kept the
+  # old workspace's tree, menus and forms (task-15bd2128c7dbcd2a).
+  # Keyed on the workspace and project only (`Bulk` keys the same): the
+  # caller context in `scope` is rebuilt per call. And while the rest of the
+  # key the editor takes the tree under still holds (`EditorBuild.key/3`): no
+  # schema saved since (task-048d164f3ecb4edd), the same locale and the same
+  # workspace and project rows (task-e0a94fe8a3314523). A tree the editor
+  # would refuse is rebuilt, not kept for the panes alone.
+  defp desk(%{dataset: dataset, scope: key, gated: %{key: built}} = desk, dataset, scope, assigns) do
+    if key == tree_scope(scope) and built == EditorBuild.key(dataset, scope, assigns),
+      do: desk,
+      else: desk(nil, dataset, scope, assigns)
+  end
 
-  defp desk(_stale, dataset, scope) do
-    root =
-      dataset
-      |> Structure.build([defer_group_by: true] ++ scope)
-      |> StructureCopy.localize()
-      |> root_title()
-      |> Tree.normalize()
+  defp desk(_stale, dataset, scope, assigns) do
+    # Read before the build (the socket, or the callback's memo, keeps it for
+    # `keep/4`): a schema saved during the build moves it past the kept key.
+    _version = EditorBuild.schema_version(assigns, scope)
+
+    # The Studio's pane walk builds this same tree for the editor; it takes
+    # this one when the key matches (`EditorBuild`).
+    gated =
+      dataset |> Structure.build([defer_group_by: true] ++ scope) |> StructureCopy.localize()
+
+    root = gated |> root_title() |> Tree.normalize()
 
     # The list menus' sorts per type (`ListMenu`) and the types each type's
     # panes show through a reference (`LiveRefresh`), read with the tree: once.
     %{
       dataset: dataset,
+      scope: tree_scope(scope),
       root: root,
+      gated: EditorBuild.keep(gated, dataset, scope, assigns),
       nodes: Tree.index(root),
       menus: ListMenu.menus(dataset, scope),
       new: NewDocMenu.all(dataset, scope),
-      targets: LiveRefresh.targets(dataset, scope)
+      targets: LiveRefresh.targets(dataset, scope),
+      # The form each type's document loads in (`DocFrame`).
+      frames: DocFrame.shapes(dataset, scope)
     }
   end
+
+  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id])
 
   defp menu(desk, view),
     do: desk.menus[view.pane[:type]] || %{orderings: [], sorts: [], default: "updated"}

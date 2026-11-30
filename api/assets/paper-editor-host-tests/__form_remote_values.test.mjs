@@ -79,6 +79,30 @@ check("a textarea is set the same way", () => {
   assert.equal(excerpt.selectionStart, 0);
 });
 
+// task-56f93d9e467c5795: the draw kept the selection but not its
+// direction, so after shift+left the next shift+arrow grew the wrong end.
+for (const [name, field] of [["an input", "title"], ["a textarea", "excerpt"]]) {
+  check(`${name}: a backward selection stays backward after the other's change`, () => {
+    const els = mount("Hello world", "Hello world");
+    const el = els[field];
+    el.focus();
+    el.setSelectionRange(6, 11, "backward");
+    push({ [`doc[${field}]`]: { value: "Oh, Hello world", was: "Hello world" } });
+    assert.equal(el.value, "Oh, Hello world");
+    assert.deepEqual([el.selectionStart, el.selectionEnd], [10, 15]);
+    assert.equal(el.selectionDirection, "backward");
+  });
+}
+
+check("a forward selection stays forward after the other's change", () => {
+  const { title } = mount("Hello world", "First");
+  title.focus();
+  title.setSelectionRange(6, 11, "forward");
+  push({ "doc[title]": { value: "Oh, Hello world", was: "Hello world" } });
+  assert.deepEqual([title.selectionStart, title.selectionEnd], [10, 15]);
+  assert.equal(title.selectionDirection, "forward");
+});
+
 check("typing not yet sent (the field no longer shows the old value) is kept", () => {
   const { title } = mount("Fixture post A2 A5", "First");
   title.focus();
@@ -189,6 +213,127 @@ check("a push without numbers (not free text) reports nothing", () => {
   mount("Old", "First");
   push({ "doc[title]": { value: "New", was: "Old" } });
   assert.deepEqual(seen(), {});
+});
+
+// task-4fc7383b936f606a: a connected mount sends each free-text field its
+// stored value (`bp:form-born`). A page that rejoined keeps its _bp_seen.
+const born = (values, seqs) =>
+  window.dispatchEvent(new window.CustomEvent("phx:bp:form-born", { detail: { values, seqs } }));
+
+check("born: a field showing the stored value takes its number, and nothing is drawn", () => {
+  const { title } = mount("Fixture post B3", "First");
+  born({ "doc[title]": "Fixture post B3" }, { "doc[title]": 9 });
+  assert.equal(title.value, "Fixture post B3");
+  assert.deepEqual(seen(), { "doc[title]": 9, v: 2 });
+});
+
+check("born: a field showing typing done while away, with no number, reports 0 and keeps the typing", () => {
+  const { title } = mount("Fixture post A7", "First");
+  title.focus();
+  born({ "doc[title]": "Fixture post B3" }, { "doc[title]": 9 });
+  assert.equal(title.value, "Fixture post A7", "the typing stays");
+  assert.deepEqual(seen(), { "doc[title]": 0, v: 2 });
+});
+
+check("born: a field with the old socket's number keeps it when it does not show the value", () => {
+  const { title } = mount("Fixture post A7", "First");
+  document.querySelector('#editor-form [name="_bp_seen"]').value = JSON.stringify({ "doc[title]": 4, v: 2 });
+  born({ "doc[title]": "Fixture post B3" }, { "doc[title]": 9 });
+  assert.deepEqual(seen(), { "doc[title]": 4, v: 2 });
+});
+
+check("born: a field not drawn takes the number; a textarea compares its line breaks as \\n", () => {
+  mount("T", "one\ntwo");
+  born({ "doc[kicker]": "K", "doc[excerpt]": "one\r\ntwo" }, { "doc[kicker]": 5, "doc[excerpt]": 6 });
+  assert.deepEqual(seen(), { "doc[kicker]": 5, "doc[excerpt]": 6, v: 2 });
+});
+
+// task-727f65fc259d0c7b: a stale field put back to the store is drawn the
+// stored value though it is not focused; anything else is left to the patch.
+check("draw: an input not focused, still showing was, takes the value", () => {
+  const { title, excerpt } = mount("one two three", "E");
+  excerpt.focus();
+  push({ "doc[title]": { value: "one twB three", was: "one two three", draw: true } });
+  assert.equal(title.value, "one twB three");
+});
+
+check("draw: an input showing something else keeps it", () => {
+  const { title, excerpt } = mount("one twA three", "E");
+  excerpt.focus();
+  push({ "doc[title]": { value: "one twB three", was: "one two three", draw: true } });
+  assert.equal(title.value, "one twA three");
+});
+
+check("draw: a textarea compares its line breaks as \\n", () => {
+  const { title, excerpt } = mount("T", "one\ntwo");
+  title.focus();
+  push({ "doc[excerpt]": { value: "one\nB", was: "one\r\ntwo", draw: true } });
+  assert.equal(excerpt.value, "one\nB");
+});
+
+check("no draw flag: an input not focused is left to the patch", () => {
+  const { title, excerpt } = mount("one two three", "E");
+  excerpt.focus();
+  push({ "doc[title]": { value: "one twB three", was: "one two three" } });
+  assert.equal(title.value, "one two three");
+});
+
+// task-f75673bec30873e6 (#28833 review, N2): a value drawn into a field
+// while it composes (IME) made the composition commit again (かかき).
+check("IME: a composing input is not drawn; after compositionend it is", () => {
+  const { title } = mount("one two", "E");
+  title.focus();
+  title.dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  title.value = "one twか";
+  push({ "doc[title]": { value: "ONE twか", was: "one twか" } });
+  assert.equal(title.value, "one twか");
+  title.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true, data: "か" }));
+  push({ "doc[title]": { value: "ONE twか", was: "one twか" } });
+  assert.equal(title.value, "ONE twか");
+});
+
+check("IME: a composing input keeps the number of the value it was typed from", () => {
+  const { title } = mount("one two", "E");
+  title.focus();
+  title.dispatchEvent(new window.CompositionEvent("compositionstart", { bubbles: true, data: "" }));
+  title.value = "one twか";
+  push({ "doc[title]": { value: "ONE twか", was: "one twか" } }, { "doc[title]": [7, 8] });
+  assert.equal(seen()["doc[title]"], 7);
+  title.dispatchEvent(new window.CompositionEvent("compositionend", { bubbles: true, data: "か" }));
+});
+
+// task-fce4b6031c92c857: an autosave's buffer took another editor's row
+// string (`RemoteValues.push_rows/3`). The row input is named by its index
+// and read as any other: the focused one takes the value only while it
+// shows exactly `was`, and typing in it is never touched.
+function mountRow(note) {
+  document.body.innerHTML =
+    `<form id="editor-form"><input type="hidden" name="_bp_seen" value='{"doc[rows][2].note":1,"v":2}'>` +
+    `<input type="hidden" name="doc[rows][2]._key" value="r3">` +
+    `<input type="text" name="doc[rows][2].note" value="${note}"></form>`;
+  return document.querySelector('#editor-form [name="doc[rows][2].note"]');
+}
+
+check("row string: the focused input still showing was takes the value, the caret kept", () => {
+  const note = mountRow("nr3 tail");
+  note.focus();
+  note.setSelectionRange(3, 3);
+  push({ "doc[rows][2].note": { value: "B3 tail", was: "nr3 tail" } }, { "doc[rows][2].note": [1, 2] });
+  assert.equal(note.value, "B3 tail");
+  assert.equal(document.activeElement, note, "focus stays");
+  assert.equal(note.selectionStart, 2, "the caret stays at the end of the changed word");
+  assert.deepEqual(seen(), { "doc[rows][2].note": 2, v: 2 });
+});
+
+check("row string: a focused input with typing is never touched, and keeps the number it was typed from", () => {
+  const note = mountRow("nr3");
+  note.focus();
+  note.value = "nr3X";
+  note.setSelectionRange(4, 4);
+  push({ "doc[rows][2].note": { value: "B3", was: "nr3" } }, { "doc[rows][2].note": [1, 2] });
+  assert.equal(note.value, "nr3X", "the typing stays");
+  assert.equal(note.selectionStart, 4);
+  assert.deepEqual(seen(), { "doc[rows][2].note": 1, v: 2 });
 });
 
 window.close();

@@ -184,9 +184,14 @@ defmodule BarkparkWeb.Studio.DeskPaneTop2Test do
 
   test "(b) the title bar's look is TanStack's: 85 px with its tabs, 13 px 600" do
     css = rendered_to_string(BarkparkWeb.Studio.Desk.DocStyle.sheet(%{}))
-    assert css =~ ".dk .dk-edit > .doc-title-bar { box-sizing: border-box; height: 50px;"
+
+    assert css =~
+             ".dk :is(.dk-edit, .dk-docframe) > .doc-title-bar { box-sizing: border-box; height: 50px;"
+
     assert css =~ "font-size: 13px; line-height: 19px; font-weight: 600;"
-    assert css =~ ".dk .dk-edit > .doc-title-bar:has(.view-tabs) { height: 85px;"
+
+    assert css =~
+             ".dk :is(.dk-edit, .dk-docframe) > .doc-title-bar:has(.view-tabs) { height: 85px;"
   end
 
   # ── (d) ───────────────────────────────────────────────────────────────────

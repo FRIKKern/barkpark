@@ -21,8 +21,9 @@ parts/<name>/
                 given twice in any case are refused. Two limits: a sentence that says it in other words
                 is not caught, and the row reads that the name stands in the sentence, not that the
                 sentence is about that thing; the list is printed under the part, so a reader sees it)
-  part.css      the look over UI SDK's default: reads only --ui-* / --bark-* colours; no literal, no
-                color-mix, no skin or scheme rule, no focus rule or outline; keeps to the properties in
+  part.css      the look over UI SDK's default: reads only --ui-* / --bark-* colours, and apart from them
+                only the places UI SDK writes on a piece (see "Placement"); no literal, no color-mix,
+                no skin or scheme rule, no focus rule or outline; keeps to the properties in
                 build/vocabulary.mjs, and to @media for the phone breakpoint and reduced motion only;
                 no escape, no keyframes of its own (see "part.css is judged as the browser parses it")
   example.html  the part in each state worth seeing, in UI SDK's printed markup (works with no script);
@@ -68,13 +69,17 @@ neither base.css nor a part mixes a tint of its own.
   (`api/priv/barkui/**`), `barkui.yml` itself or `js/package.json`, or changes lines of
   `js/pnpm-lock.yaml` that name one of BarkUI's own dependencies (a Playwright bump brings a new
   Chromium), and whenever the changed files cannot be worked out. The check runs as one job per group
-  of parts, the selftest as two jobs of its own ("BarkUI selftest, views" runs `--job views`, and
-  "BarkUI selftest, presses, states and refusals" runs `--job rest`), and one closing check
-  reads them all (see "How many parts the check holds"). A top-layer case (`layers` in
+  of parts, the selftest as six jobs of its own ("BarkUI selftest, views" runs `--job views`,
+  "BarkUI selftest, surfaces" runs `--job surfaces`,
+  "BarkUI selftest, presses, states and refusals" runs `--job rest`, "BarkUI selftest, top layer
+  and direct readings" runs `--job layers`, "BarkUI selftest, states with their own sheet or part"
+  runs `--job states`, and "BarkUI selftest, named boxes read open" runs `--job open`), and one
+  closing check reads them all (see "How many parts the check holds"). A top-layer case (`layers` in
   `check/layer-cases.mjs`) presses or hovers to open its boxes or holds a refusal, so the one rule in
-  `check/jobs.mjs` runs it in the rest job. Each selftest job reports, by name, every case
-  it ran and every case that held, and the closing check is red, naming the case, unless the two jobs
-  together ran every case of the list once and each held (`check/selftest-report.mjs`). On any other
+  `check/jobs.mjs` runs it in the layers job, with the direct readings that read no views, or, when it
+  brings a sheet of its own to read named boxes open, in the open job. Each selftest job reports, by
+  name, every case it ran and every case that held, and the closing check is red, naming the case,
+  unless the jobs together ran every case of the list once and each held (`check/selftest-report.mjs`). On any other
   change only the plan and the closing check run. The fast tests run with
   the rest of the js suite (`js-tests.yml`).
 - `build/sheet-waits.mjs` lists the contrast the tokens sheet does not deliver yet, each wait bound to one
@@ -157,7 +162,11 @@ matches; a rule or a pair nobody judges fails the part by name.
   (button, input, select, textarea, summary, a link, anything with a control role or a tabindex) must
   mark where it is at 3:1 or more against the ground next to it: the best of its fill and its drawn
   edge (border, outline, inset ring), at the opacity it is drawn at. Nothing is read from part.json's
-  paint entries. A stage with controls and no boundary reading fails.
+  paint entries. A stage with controls and no boundary reading fails. One pair is read on another element,
+  by name: UI SDK's slider takes focus on a range input it hides inside each `ui-slider-thumb`, so that input,
+  while no one sees it, is read on its thumb for its boundary, for whether it shows anything, and for the focus
+  ring, which base.css draws on the thumb in place of UI SDK's own outline there. Every other control is read
+  on itself.
 - Text-only is a fact the check verifies. A control named in part.json's `textOnly` is left out of the
   boundary only if, at rest (its showroom pin let go), it draws no fill and no edge that differs from
   its ground, and it has a drawn text label. One that draws an edge or a fill is held to 3:1 like any
@@ -194,7 +203,9 @@ matches; a rule or a pair nobody judges fails the part by name.
 - Motion: a part defines no keyframes. It may name the shared ones in `css/base.css` (today one,
   `bark-spin`, which only turns its element; a test holds base.css to that), by name as the browser
   reads it. Transitions are free, because both ends are states the lights read anyway. Where motion is
-  read: "What part.css may condition on".
+  read: "What part.css may condition on". A sheet on a checked page may declare a transition or an
+  animation only on an element itself, its ::before, its ::after or its ::backdrop: the check reads
+  motion there and nowhere else, so motion declared anywhere else is red by name.
 - part.css keeps to a small vocabulary, `build/vocabulary.mjs`: layout, type, paint and motion
   properties, held both as written and as the browser expands them (each longhand a shorthand sets
   must belong to a property in the vocabulary, or be left at its initial value). A longhand the
@@ -232,7 +243,11 @@ matches; a rule or a pair nobody judges fails the part by name.
 
 The surface switch sets `data-surface` (base, raised, sunken, primary, inverse) on each part's stage.
 The check reads every surface in every skin and scheme, at 1440px and at 390px, and the lights are
-proved on all five; the page says so. A drawn text under 4.5:1 is let through only by a wait in `build/sheet-waits.mjs` that
+proved on all five; the page says so. Each view, a skin in a scheme, is read on one of two pages of
+the one browser at once, by one rule over the list of views (`check/view-pages.mjs`), and what each
+view finds is made in the list's order, so the lights read the same as on one page. The check prints
+"views the skins light read: N of N; on two pages: 0; on none: 0" from the list, and the same for the
+phone light; a view on no page or on two, or a page that cannot open, is red by name. A drawn text under 4.5:1 is let through only by a wait in `build/sheet-waits.mjs` that
 names its skin, scheme and surface, whose two tokens its fill and ground resolve to, and only while it
 measures no worse than the wait records. Any other text under 4.5:1, any control boundary under 3:1, and
 any label gone, cut or not drawn as itself, on any surface, turns "every skin" (light views), "light
@@ -311,9 +326,55 @@ puts the old value back in the same task, so a reading taken now and then does n
 
 - `transition`, all five longhands `none`: only on a box. UI SDK select and menu, on the box.
 
-Any other property, a box's property on an element that is not a box, an anchor name no box hangs from, and any
-other transition value fail by name ("… was given opacity in a style attribute, which is not placement: the look
-belongs in part.css"). What is read is each declaration the browser applies, by its name: a shorthand by its
+Apart from both, a third list has its own reason: UI SDK lays out the pieces of a control and sets how they take a
+press at run time, and that is where a piece sits and how it behaves, not how it looks. A piece is the element it
+is, inside its control (a `ui-slider`, a `ui-number-input`, a `ui-tabs` or a `ui-segmented-control`), and carries
+only what UI SDK writes on it, each property by its lines in the file that writes it (`components/slider/slider.js`,
+`components/number-input/number-input.js`, `components/tabs/tabs.js`,
+`components/segmented-control/segmented-control.js`, or the file named before the lines, in
+`foundation/direct-manipulation/`), and only as one of the values UI SDK writes there, read as the browser gives it
+back. In a value, `{p}` is a place on the track, a number from 0 to 100: UI SDK writes every place as a percentage
+it clamps to that range (`percentOf`, in `components/slider/slider-values.js`). `{px}` is a number of pixels, as
+JavaScript prints a number: the tabs and the segmented control measure the chosen item against its list
+(`layoutBox`, in `foundation/platform/layout.js`) and write the six sides of that box on their sliding indicator, and
+take them away while nothing is chosen. Every entry names its values; none takes any value. Which way the slider runs is not read: a piece may carry what UI SDK writes on it running across or
+running down. A number input's step button is the first `button` in its piece, the one UI SDK writes on
+(`el.querySelector("button")`, in `@ui-sdk/web`); a second button there carries nothing. It holds a press for the
+400 ms `repeat.js` gives it; `hold.js` also writes `-webkit-touch-callout: none` there, which the browser the check
+runs drops, so it is not on the list.
+
+- On `ui-slider-control`: `touch-action` as `none` (179). UI SDK slider, on its pieces.
+- On `ui-slider-track`: `position` as `relative` (187). UI SDK slider, on its pieces.
+- On `ui-slider-indicator`: `position` as `absolute` (79), `inset-inline-start` as `{p}%` (80), `width` as `{p}%`
+  (81), `height` as `{p}%` (81), `top` as `0` (82), `bottom` as `0` or `{p}%` (80, 82), `left` as `0` (82), `right`
+  as `0` (82), `--slider-indicator-start` as `{p}%` (83), `--slider-indicator-size` as `{p}%` (84). UI SDK slider,
+  on its pieces.
+- On `ui-slider-thumb`: `position` as `absolute` (59), `bottom` as `{p}%` (60), `left` as `50%` (60), `translate`
+  as `-50% 50%` or `0 -50%` (60, 65), `inset-inline` as `calc({p}% - 50%) calc(50% - {p}%)` (61), `margin-inline`
+  as `auto` (62), `justify-self` as `center` (63), `top` as `50%` (64), `z-index` as `1` or `2` (67),
+  `--slider-thumb-position` as `{p}%` (68). UI SDK slider, on its pieces.
+- On the range input in `ui-slider-thumb-input`: `position` as `absolute` (88), `inset` as `0` (89), `width` as
+  `100%` (90), `height` as `100%` (91), `margin` as `0` (92), `padding` as `0` (93), `border` as `0` (94),
+  `opacity` as `0` (95), `overflow` as `hidden` (96), `clip-path` as `inset(50%)` (97), `white-space` as `nowrap`
+  (98), `pointer-events` as `none` (99). UI SDK slider, on its pieces.
+- On the first button in `ui-number-input-increment` or `ui-number-input-decrement`: `user-select` as `none` (71),
+  `-webkit-user-select` as `none` (71), `touch-action` as `manipulation` (71), `--hold-delay` as `400ms` (hold.js 9).
+  UI SDK number input, on its step buttons and scrub area.
+- On `ui-number-input-scrub-area`: `touch-action` as `none` (237), `user-select` as `none` (237),
+  `-webkit-user-select` as `none` (237). UI SDK number input, on its step buttons and scrub area.
+- On `ui-tabs-indicator`: `--active-tab-left` as `{px}px` (47), `--active-tab-right` as `{px}px` (47),
+  `--active-tab-top` as `{px}px` (47), `--active-tab-bottom` as `{px}px` (47), `--active-tab-width` as `{px}px` (47),
+  `--active-tab-height` as `{px}px` (47). UI SDK tabs, on its indicator.
+- On `ui-segmented-control-indicator`: `--segmented-control-indicator-left` as `{px}px` (105),
+  `--segmented-control-indicator-right` as `{px}px` (105), `--segmented-control-indicator-top` as `{px}px` (105),
+  `--segmented-control-indicator-bottom` as `{px}px` (105), `--segmented-control-indicator-width` as `{px}px` (105),
+  `--segmented-control-indicator-height` as `{px}px` (105). UI SDK segmented control, on its indicator.
+
+Any other property, a box's property on an element that is not a box, a piece's property on any other element
+or on another piece, an anchor name no box hangs from, any other transition value, and a value UI SDK does not
+write on a piece, a place past 100% among them, fail by name ("… was given opacity in a style attribute, which is
+not placement: the look belongs in part.css"; "… was given top: 10px in a style attribute, and UI SDK writes top on
+ui-slider-thumb only as "50%""). What is read is each declaration the browser applies, by its name: a shorthand by its
 longhands (`inset` is `top`, `right`, `bottom` and `left`), and `all` by its own name. From the page's first
 frame, a log in the check's own world takes each change to a `style`
 attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`,
@@ -399,11 +460,11 @@ is refused by name.
 ## How many parts the check holds
 
 <!-- capacity: made by check/capacity.mjs; run `node check/capacity.mjs` to write it -->
-On CI's hosted runner one job of the check took 570 s for 5 parts, with 14 parts in the folder; a job may take at most 1.5 times its reading, scaled linearly past the most parts read (171 s a part), and stops, failing, once it passes that, so one job's 15-minute check step in CI holds 5 parts, whose ceiling of 855 s is 95% of it. The ceilings are made from readings (`check/capacity.mjs`): each is one job's whole run on CI's hosted runner, and each ceiling is 1.5 times the slowest reading for its number of parts. The readings: the check, 1 part of 1 in 135 s (run 44623848758 at ddb4ba55b6); 4 parts of 14 in 430 s (run 44642580444 at fa14e54128); 4 parts of 14 in 432 s (run 44642580444 at fa14e54128); 3 parts of 14 in 252 s (run 44642580444 at fa14e54128); 3 parts of 14 in 211 s (run 44642580444 at fa14e54128); 5 parts of 14 in 570 s (run 44662694458 at d9d277ad73); 5 parts of 14 in 567 s (run 44662694458 at d9d277ad73); the selftest, its views job in 210 s (job 136906448861 of run 44923426286 at dcae531939) and its rest job in 222 s (job 136964690746 of run 44943101274 at e626da72b8). A job checks 3 parts at a time. A run stops, failing with its sentence, the moment it passes its ceiling, wherever it is then (`check/ceiling.mjs`, one timer for the check and the selftest; `BARKUI_CEILING_SECONDS` can lower a ceiling, down to 0 s, for a test, never raise it). Given more than 5 parts, a job refuses to run, naming that sentence, before any light is read. When a part lands, its hosted reading goes into `check/capacity.mjs` and the numbers move by measurement; a test holds the steps' minutes to `barkui.yml`, the ceiling of 5 parts under the check step and of one more over it, and this passage word for word.
+On CI's hosted runner one job of the check took 570 s for 5 parts, with 14 parts in the folder; a job may take at most 1.5 times its reading, scaled linearly past the most parts read (171 s a part), and stops, failing, once it passes that, so one job's 15-minute check step in CI holds 5 parts, whose ceiling of 855 s is 95% of it. The ceilings are made from readings (`check/capacity.mjs`): each is one job's whole run on CI's hosted runner, and each ceiling is 1.5 times the slowest reading for its number of parts. The readings: the check, 1 part of 1 in 135 s (run 44623848758 at ddb4ba55b6); 4 parts of 14 in 430 s (run 44642580444 at fa14e54128); 4 parts of 14 in 432 s (run 44642580444 at fa14e54128); 3 parts of 14 in 252 s (run 44642580444 at fa14e54128); 3 parts of 14 in 211 s (run 44642580444 at fa14e54128); 5 parts of 14 in 570 s (run 44662694458 at d9d277ad73); 5 parts of 14 in 567 s (run 44662694458 at d9d277ad73); the selftest, its views job in 201 s (job 137754186448 of run 45192291440 at ff599196ef) and its rest job in 63 s (job 137754186506 of run 45192291440 at ff599196ef) and its layers job in 133 s (job 137754186372 of run 45192291440 at ff599196ef) and its surfaces job in 185 s (job 137754186425 of run 45192291440 at ff599196ef) and its states job in 137 s (job 137754186267 of run 45192291440 at ff599196ef) and its open job in 108 s (job 137754186386 of run 45192291440 at ff599196ef). A job checks 3 parts at a time, lightest first by the weights below (`check/jobs.mjs`, `startOrder`), so its heaviest part starts last, as the others end. A run stops, failing with its sentence, the moment it passes its ceiling, wherever it is then (`check/ceiling.mjs`, one timer for the check and the selftest; `BARKUI_CEILING_SECONDS` can lower a ceiling, down to 0 s, for a test, never raise it). Given more than 5 parts, a job refuses to run, naming that sentence, before any light is read. When a part lands, its hosted reading goes into `check/capacity.mjs` and the numbers move by measurement; a test holds the steps' minutes to `barkui.yml`, the ceiling of 5 parts under the check step and of one more over it, and this passage word for word.
 
-In CI the check runs as jobs side by side. `check/jobs.mjs` splits the sorted part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job builds and loads the whole page, and the readings above were taken with at most 14 parts in the folder: with more, a job's ceiling stays where it is, so a page that makes it slower fails the job instead of stretching it. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or either selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
+In CI the check runs as jobs side by side. `check/jobs.mjs` splits the part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The heaviest parts are spread apart: each part weighs its seconds on CI's hosted runner in one run (`check/part-weights.mjs`, run 45710017441), a part with no reading weighs the median reading, and the parts are dealt out heaviest first (equal weights by name), each to the lightest group by summed weight among those that hold the fewest parts so far (equal loads: the lower group number), each group listing its parts in name order. So the heaviest parts go one to a group before any group takes a second, and a new part never ties them; the plan job names each part with no reading on its log, and its reading is written into `check/part-weights.mjs` by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job builds the page of every part folder, so each folder builds and every id is unique page-wide, and then presses and reads its own parts on a page that prints its group's stages, and the stage that follows each of them there, and loads that page's `barkui.css`, every part's sheet, so each part wears every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with the folder. Each part is read on a copy of that page whose other stages carry `hidden` but the one that follows it (`check/part-page.mjs`): every stage's elements still connect and its demo runs, and only the part's own stage and the one after it are drawn, so a part's time does not grow with the stages beside it; each part's lines give its seconds against its limit, and the job's last lines name every part that used more than two thirds of it. A job's ceiling stays where it is whatever the folder holds. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or any selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
 
-The selftest copies one part, so its time does not grow with the parts folder. It runs as 2 jobs side by side, and one rule in `check/jobs.mjs` (`selftestJob`) puts each case in exactly one: the `views` job runs the cases that read the wide or phone views and drive no states, the `rest` job every other case; a test holds that the two together run every case, each once. On CI's hosted runner the selftest's views job took 210 s; it may take at most 1.5 times that, 315 s, 53% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's rest job took 222 s; it may take at most 1.5 times that, 333 s, 56% of its 10-minute step in CI, and stops, failing, once it passes that. Each ceiling stays at or under 80% of its step; a job that outgrows that is split again, never given a longer step. Every case runs under one limit of 60 s (`CASE_SECONDS`), and none carries its own; each case's reading on CI's hosted runner (`check/case-readings.mjs`) sits under 80% of it, 48 s, and a test names any case that does not. A case that outgrows that share is unfolded into runs, each of its rows in exactly one, never given a longer limit.
+The selftest copies one part, so its time does not grow with the parts folder. It runs as 6 jobs side by side, and one rule in `check/jobs.mjs` (`selftestJob`) puts each case in exactly one: the `views` job runs the cases that read the wide or phone views and drive no states, direct readings among them, but for those that read every surface, which the `surfaces` job runs; the `layers` job the other direct readings and the top layer's cases but for the named boxes read open, which the `open` job runs; the `states` job the states cases that bring a sheet or a part of their own; the `rest` job every other case. A test holds that the jobs together run every case, each once. On CI's hosted runner the selftest's views job took 201 s; it may take at most 1.5 times that, 302 s, 50% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's rest job took 63 s; it may take at most 1.5 times that, 95 s, 16% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's layers job took 133 s; it may take at most 1.5 times that, 200 s, 33% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's surfaces job took 185 s; it may take at most 1.5 times that, 278 s, 46% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's states job took 137 s; it may take at most 1.5 times that, 206 s, 34% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's open job took 108 s; it may take at most 1.5 times that, 162 s, 27% of its 10-minute step in CI, and stops, failing, once it passes that. Each ceiling stays at or under 80% of its step, and no reading makes a job's ceiling higher than the one that stands (views 315 s, rest 252 s, layers 218 s; a job split off another stands under the ceiling of the job it came from): a test holds each reading to it, and a job that would pass it is split again, never given a higher ceiling or a longer step. Every case runs under one limit of 60 s (`CASE_SECONDS`), and none carries its own; each case's reading on CI's hosted runner (`check/case-readings.mjs`) sits under 80% of it, 48 s, and a test names any case that does not. A case that outgrows that share is unfolded into runs, each of its rows in exactly one, never given a longer limit.
 <!-- /capacity -->
 
 The check runs at most 8 groups (`MOST_GROUPS` in `check/jobs.mjs`), so at most 40 parts, and

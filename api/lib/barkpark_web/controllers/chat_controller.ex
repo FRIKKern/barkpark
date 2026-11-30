@@ -82,13 +82,13 @@ defmodule BarkparkWeb.ChatController do
   alias Barkpark.PortableDoc.FromMarkdown
   alias Barkpark.PortableDoc.Render.Components
   alias Barkpark.Realtime.DrainSignal
+  alias Barkpark.Sharing.PreviewLinks
   alias Barkpark.StudioChat
 
   alias Barkpark.StudioChat.{
     ApprovalAnswer,
     Attachments,
     FleetHub,
-    HostExecution,
     MessagesSince,
     PlanPapers,
     QuestionAnswer,
@@ -97,7 +97,11 @@ defmodule BarkparkWeb.ChatController do
   }
 
   alias Barkpark.Tenancy
+  alias BarkparkWeb.ChatFleetSeat
+  alias BarkparkWeb.ChatHostRefusal
   alias BarkparkWeb.ChatSendFailure
+  alias BarkparkWeb.ChatSessionDoor
+  alias BarkparkWeb.ChatStreamSeat
   alias BarkparkWeb.ChatUserTurn
   alias BarkparkWeb.ErrorResponse
   alias BarkparkWeb.HostExecutionGate
@@ -124,6 +128,7 @@ defmodule BarkparkWeb.ChatController do
   # Retry-After for the D26 capacity leg: long enough for an admission slot to
   # free up, short enough that a queued mobile send feels live.
   @capacity_retry_after_seconds 15
+  @host_refusals BarkparkWeb.HostExecutionGate.refusals()
 
   # ── POST /v1/chat/sessions ─────────────────────────────────────────────────
 
@@ -159,7 +164,8 @@ defmodule BarkparkWeb.ChatController do
                execution_host_id: attrs.execution_host_id,
                bot_folder: attrs.bot_folder,
                cwd: provider_cwd(attrs.provider),
-               mode: attrs.mode
+               mode: attrs.mode,
+               created_by: PreviewLinks.actor_ref(conn.assigns[:api_token])
              },
              create_scope(conn)
            ) do
@@ -185,7 +191,7 @@ defmodule BarkparkWeb.ChatController do
           )
       end
     else
-      {:error, :host_execution_not_permitted} -> host_refused(conn)
+      {:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)
       {:error, message} -> bad_request(conn, message)
     end
   end
@@ -194,7 +200,9 @@ defmodule BarkparkWeb.ChatController do
   # anyway. Any other first mode or model is checked against the row the create
   # would make (its provider, target and owner). A bot folder decides where the
   # turn runs, so it is a choice too and takes the same check.
+  # A registered-host create always takes it (task-7efaf895e8bc88e4).
   defp authorize_create_choices(_conn, %{
+         execution_target: "managed",
          mode: mode,
          default_mode: mode,
          model: nil,
@@ -225,8 +233,9 @@ defmodule BarkparkWeb.ChatController do
       # `owner_workspace_id == ^ws` via the partial index, so a tenant's own
       # sessions are never starved out of the `@sidebar_cap` window by other
       # tenants' more-recent sessions (which an after-the-fact in-memory filter
-      # would allow). `:global` stays unfiltered (admin sidebar unchanged).
-      sessions = StudioChat.list_sessions([archived: archived?], store_scope(scope(conn)))
+      # would allow). `:global` is not tenant-filtered, but every caller loses the
+      # host chats it may not see (`ChatSessionDoor.list/2`, task-f44bbb6363d28e37).
+      sessions = ChatSessionDoor.list(conn, archived: archived?)
 
       json(conn, %{sessions: Enum.map(sessions, &sidebar_json(&1, conn.assigns[:api_token]))})
     else
@@ -244,7 +253,7 @@ defmodule BarkparkWeb.ChatController do
   the aggregate twin of the fleet stream, no per-session detail.
   """
   def rollup(conn, _params) do
-    json(conn, StudioChat.rollup(scope(conn)))
+    json(conn, ChatFleetSeat.rollup(conn.assigns[:api_token], scope(conn)))
   end
 
   # ── GET /v1/chat/managed-session?task=<doc_id> ─────────────────────────────
@@ -277,7 +286,7 @@ defmodule BarkparkWeb.ChatController do
   """
   def show(conn, %{"id" => id} = params) do
     with {:ok, since} <- validate_since(params),
-         %StudioChat.Session{} = session <- fetch_scoped(id, scope(conn)) do
+         %StudioChat.Session{} = session <- fetch_visible(conn, id) do
       messages = MessagesSince.list(id, since, store_scope(scope(conn)))
       json(conn, full_session_json(session, messages, conn.assigns[:api_token]))
     else
@@ -303,14 +312,14 @@ defmodule BarkparkWeb.ChatController do
     # claude-only values), so the row has to exist first. Deliberate precedence
     # flip: unknown session + bad body is now 404, not 400 — the tenant
     # not-found oracle outranks body shape (pinned in the controller tests).
-    with %StudioChat.Session{provider: provider} = session <- fetch_scoped(id, scope(conn)),
+    with %StudioChat.Session{provider: provider} = session <- fetch_visible(conn, id),
          {:ok, ops} <- validate_patch(body, provider),
          {:ok, ops, runtime} <- patch_steer(conn, session, ops) do
       Enum.each(ops, &apply_patch_op(session, runtime, &1))
       json(conn, full_session_json(StudioChat.get_session(id), [], conn.assigns[:api_token]))
     else
       nil -> not_found(conn)
-      {:error, :host_execution_not_permitted} -> host_refused(conn)
+      {:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)
       {:error, message} -> bad_request(conn, message)
     end
   end
@@ -358,7 +367,7 @@ defmodule BarkparkWeb.ChatController do
     body = Map.drop(params, ["id"])
 
     with {:ok, {content, attachment_ids}} <- validate_content(body),
-         %StudioChat.Session{} = session <- fetch_scoped(id, scope(conn)),
+         %StudioChat.Session{} = session <- fetch_visible(conn, id),
          :ok <- HostExecutionGate.authorize_turn(conn.assigns[:api_token], session),
          {:ok, turn} <- ChatUserTurn.resolve(session, content, attachment_ids) do
       # A registered host's lease is made under this key, so a send the server
@@ -378,16 +387,9 @@ defmodule BarkparkWeb.ChatController do
       end
     else
       nil -> not_found(conn)
-      {:error, :host_execution_not_permitted} -> host_refused(conn)
+      {:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)
       {:error, message} -> bad_request(conn, message)
     end
-  end
-
-  # task-6ca882967fd95dda: a managed turn on the INSTANCE HOST is the instance
-  # owner's alone (`HostExecution`). A permanent 403 that names the reason and
-  # the way out (cloud profile / registered host), never a retryable 503.
-  defp host_refused(conn) do
-    ErrorResponse.emit_custom(conn, 403, HostExecution.reason(), HostExecution.message())
   end
 
   # ── POST /v1/chat/sessions/:id/interrupt ───────────────────────────────────
@@ -398,7 +400,7 @@ defmodule BarkparkWeb.ChatController do
   spawn one just to interrupt it.
   """
   def interrupt(conn, %{"id" => id}) do
-    with %StudioChat.Session{} = stored <- fetch_scoped(id, scope(conn)) do
+    with %StudioChat.Session{} = stored <- fetch_visible(conn, id) do
       request_id =
         with recorder when is_pid(recorder) <- Recorder.whereis(id),
              {:ok, session} <- Recorder.session_pid(recorder),
@@ -431,7 +433,7 @@ defmodule BarkparkWeb.ChatController do
     body = Map.drop(params, ["id"])
 
     with {:ok, {request_id, decision}} <- validate_approval(body),
-         %StudioChat.Session{} = stored <- fetch_scoped(id, scope(conn)),
+         %StudioChat.Session{} = stored <- fetch_visible(conn, id),
          # An ALLOW lets a host turn act; a deny always passes (task-6ca882967fd95dda).
          :ok <-
            if(decision == :allow,
@@ -474,7 +476,7 @@ defmodule BarkparkWeb.ChatController do
       end
     else
       nil -> not_found(conn)
-      {:error, :host_execution_not_permitted} -> host_refused(conn)
+      {:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)
       {:error, message} -> bad_request(conn, message)
     end
   end
@@ -486,7 +488,9 @@ defmodule BarkparkWeb.ChatController do
   Answer an AskUserQuestion row with the option(s) the human actually picked →
   204. Body `{request_id, answers}`, where `answers` maps a QUESTION STRING the
   server persisted to a chosen option LABEL the server persisted (or, for a
-  `multiSelect` question, a list of them).
+  `multiSelect` question, a list of them). A delivered answer is stored on the
+  row as `metadata.answers` (the validated map), so a reader sees what was
+  chosen after a reload (task-70baa54b6bc7b54f).
 
   This is the D28 backlog closed (`ct-bl-question-updatedinput`), and it closes
   it WITHOUT relaxing D22. The caller still never supplies `updatedInput`: it
@@ -517,7 +521,7 @@ defmodule BarkparkWeb.ChatController do
     body = Map.drop(params, ["id"])
 
     with {:ok, {request_id, raw_answers}} <- validate_answer(body),
-         %StudioChat.Session{} = stored <- fetch_scoped(id, scope(conn)),
+         %StudioChat.Session{} = stored <- fetch_visible(conn, id),
          # An answer is an ALLOW: it lets a host turn act, so it passes the same
          # gate as /approval allow (task-b03e470c315a6664).
          :ok <- HostExecutionGate.authorize_turn(conn.assigns[:api_token], stored),
@@ -533,14 +537,14 @@ defmodule BarkparkWeb.ChatController do
           &Runtime.answer_approval(stored.provider, &1, request_id, answer)
         )
 
-      case ApprovalAnswer.settle(id, request_id, "allowed", deliver) do
+      case ApprovalAnswer.settle(id, request_id, "allowed", deliver, %{"answers" => answers}) do
         :delivered -> send_resp(conn, :no_content, "")
         {:error, _} -> ErrorResponse.emit_custom(conn, 503, "runtime_unavailable", @unsent)
         _not_pending -> not_found(conn)
       end
     else
       nil -> not_found(conn)
-      {:error, :host_execution_not_permitted} -> host_refused(conn)
+      {:error, reason} when reason in @host_refusals -> ChatHostRefusal.emit(conn, reason)
       {:error, message} -> bad_request(conn, message)
     end
   end
@@ -558,12 +562,12 @@ defmodule BarkparkWeb.ChatController do
   clients remove optimistically on the 200 and reconcile on the next list poll.
   """
   def archive(conn, %{"id" => id}) do
-    respond_archived(conn, StudioChat.archive_session(id, store_scope(scope(conn))))
+    respond_archived(conn, ChatSessionDoor.set_archived(conn, id, true))
   end
 
   @doc "Unarchive (charter D28) — clear `archived_at`. Same oracle + idempotency."
   def unarchive(conn, %{"id" => id}) do
-    respond_archived(conn, StudioChat.unarchive_session(id, store_scope(scope(conn))))
+    respond_archived(conn, ChatSessionDoor.set_archived(conn, id, false))
   end
 
   defp respond_archived(conn, result) do
@@ -606,16 +610,17 @@ defmodule BarkparkWeb.ChatController do
     # SCOPE THE SESSION BEFORE SUBSCRIBING (Connectors D18/D19a): a wrong-tenant
     # (or missing) id 404s here, so tenant B can never join tenant A's live
     # `Recorder.topic/1` stream by guessing a UUID.
-    case fetch_scoped(id, scope(conn)) do
+    case fetch_visible(conn, id) do
       nil ->
         not_found(conn)
 
-      _session ->
+      session ->
         since = last_event_id(conn)
         forwarder = start_forwarder(Recorder.topic(id), self())
 
         conn =
           conn
+          |> ChatStreamSeat.watch(session)
           |> put_resp_content_type("text/event-stream")
           |> put_resp_header("cache-control", "no-cache")
           |> put_resp_header("connection", "keep-alive")
@@ -671,7 +676,8 @@ defmodule BarkparkWeb.ChatController do
     # between the handshake and the live loop is lost; the loop then drops any
     # frame with `seq <= boundary` (already reflected in the snapshot/replay), so
     # the handoff is gap-free by convergence with no duplicate state.
-    forwarder = start_forwarder(FleetHub.fleet_topic(), self())
+    seat = conn.assigns[:api_token]
+    forwarder = ChatFleetSeat.start_forwarder(FleetHub.fleet_topic(), self(), seat)
     {mode, epoch, boundary, entries} = FleetHub.handshake(cursor, scope)
 
     conn =
@@ -681,7 +687,7 @@ defmodule BarkparkWeb.ChatController do
       |> put_resp_header("connection", "keep-alive")
       |> send_chunked(200)
 
-    conn = emit_fleet_open(conn, mode, epoch, boundary, entries, scope)
+    conn = emit_fleet_open(conn, mode, epoch, boundary, entries, {scope, seat})
 
     try do
       schedule_keepalive()
@@ -695,12 +701,13 @@ defmodule BarkparkWeb.ChatController do
 
   # Emit the connect payload: a fresh scoped snapshot (seam 1) OR the exact scoped
   # ring replay (seam 3), depending on the handshake decision.
-  defp emit_fleet_open(conn, :snapshot, epoch, boundary, _entries, scope) do
-    chunk_fleet(conn, fleet_snapshot_frame(StudioChat.fleet_snapshot(scope), epoch, boundary))
+  defp emit_fleet_open(conn, :snapshot, epoch, boundary, _entries, {scope, seat}) do
+    chunk_fleet(conn, fleet_snapshot_frame(ChatFleetSeat.snapshot(seat, scope), epoch, boundary))
   end
 
-  defp emit_fleet_open(conn, :replay, epoch, _boundary, entries, _scope) do
-    Enum.reduce(entries, conn, fn entry, c -> chunk_fleet(c, fleet_state_frame(entry, epoch)) end)
+  defp emit_fleet_open(conn, :replay, epoch, _boundary, entries, {_scope, seat}) do
+    ChatFleetSeat.visible_rows(seat, entries)
+    |> Enum.reduce(conn, fn entry, c -> chunk_fleet(c, fleet_state_frame(entry, epoch)) end)
   end
 
   defp chunk_fleet(conn, data) do
@@ -981,28 +988,12 @@ defmodule BarkparkWeb.ChatController do
 
   # ── The chat SSE streams outlive no credential (r4a realtime authz sweep) ──
   #
-  # Both streams (`events/2`, `fleet_events/2`) authorized ONCE, at connect, and
-  # never shed (D5), so a revoked or expired bearer — including a SCIM bulk
-  # revoke — kept receiving a session's live transcript frames and the fleet
-  # herd until the client chose to disconnect. Before writing each frame (and
-  # each keepalive) the stream re-asks `Auth.token_live?/1`, at most once per
-  # `:chat_sse_reauth_interval_ms` (default 2s); a dead bearer gets one
-  # `unauthorized` frame and the stream ends. The never-shed law is about load,
-  # not about authority.
-  defp sse_credential_live?(conn) do
-    now = System.monotonic_time(:millisecond)
-    interval = Application.get_env(:barkpark, :chat_sse_reauth_interval_ms, 2_000)
-
-    case Process.get(:chat_sse_credential_checked_at) do
-      at when is_integer(at) and now - at < interval ->
-        true
-
-      _ ->
-        live? = Barkpark.Auth.token_live?(conn.assigns[:api_token])
-        if live?, do: Process.put(:chat_sse_credential_checked_at, now)
-        live?
-    end
-  end
+  # Both streams authorize at connect and never shed (D5). Before each write the
+  # stream re-asks the token and, for a registered-host chat, the host seat, at
+  # most once per `:chat_sse_reauth_interval_ms` (default 2s); a lost credential
+  # or seat gets one `unauthorized` frame and the stream ends. The never-shed
+  # law is about load, not about authority. See `ChatStreamSeat`.
+  defp sse_credential_live?(conn), do: ChatStreamSeat.live?(conn)
 
   defp end_unauthorized(conn) do
     case chunk(conn, "event: unauthorized\ndata: {}\n\n") do
@@ -1179,11 +1170,8 @@ defmodule BarkparkWeb.ChatController do
   # tenant scoping (Connectors D18/D19a)
   #
   # `RequireChatAccess` puts `:global` or `{:workspace, ws}` on the conn; every
-  # id-bearing route fetches through `fetch_scoped/2` so a wrong-tenant read
-  # returns the SAME not-found oracle as a missing id. `owner_workspace_id` is
-  # read with `Map.get/2` (never `session.owner_workspace_id`) so this is total
-  # and forward-compatible: it is `nil` until the tenant-seam column lands, at
-  # which point a workspace caller resolves to its own owned rows automatically.
+  # id-bearing route fetches through `ChatSessionDoor.fetch/2`, so a wrong-tenant
+  # read (or a host chat the caller may not see) is the missing-id 404.
   # ─────────────────────────────────────────────────────────────────────────
 
   defp scope(conn), do: conn.assigns.chat_scope
@@ -1224,17 +1212,10 @@ defmodule BarkparkWeb.ChatController do
     end
   end
 
-  # Map the controller's `chat_scope` onto the store funnel's `scope` arg
-  # (`:global | workspace_id binary`, charter D17): `{:workspace, ws}` → `ws`.
-  defp store_scope(:global), do: :global
-  defp store_scope({:workspace, ws}), do: ws
-
-  # Fetch a session and confine it to the caller's scope — `nil` (⇒ 404) when the
-  # session does not exist OR is owned by another tenant. Reads through the
-  # sealed store scope (charter D17) so a foreign/`:global` session is invisible
-  # at the DB — the store is the single enforcement point, the controller only
-  # threads the scope.
-  defp fetch_scoped(id, scope), do: StudioChat.get_session(id, store_scope(scope))
+  # `chat_scope` → the store's scope arg, and the id routes' one fetch (tenant
+  # seal + registered-host seat; nil ⇒ 404): `ChatSessionDoor`.
+  defp store_scope(scope), do: ChatSessionDoor.store_scope(scope)
+  defp fetch_visible(conn, id), do: ChatSessionDoor.fetch(conn, id)
 
   # ─────────────────────────────────────────────────────────────────────────
   # writes: strict Recorder/ClaudeChat adapter
@@ -1643,6 +1624,7 @@ defmodule BarkparkWeb.ChatController do
   defp full_session_json(%StudioChat.Session{} = s, messages, principal) do
     %{
       id: s.id,
+      created_by: s.created_by,
       provider: s.provider,
       execution_target: s.execution_target,
       execution_host_id: s.execution_host_id,
