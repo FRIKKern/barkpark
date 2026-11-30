@@ -466,10 +466,11 @@ defmodule Barkpark.Content.Schema do
   end
 
   # A schema write drops the calling process's request memo, so the same
-  # request / Studio callback reads the row it just wrote.
+  # request / Studio callback reads the row it just wrote, and tells the open
+  # Studio sockets (`SchemaChanges`).
   defp reset_read_memo(result) do
     Barkpark.Content.WriteScope.reset_request_memo()
-    result
+    Barkpark.Content.SchemaChanges.changed(result)
   end
 
   @doc """

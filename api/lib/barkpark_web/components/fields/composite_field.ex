@@ -198,7 +198,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       </div>
       <%= for sub <- @subfields, Visibility.visible?(sub, @root || @value, @value) do %>
         <div class="bp-subfield" data-subfield-name={sub.name} data-group={subfield_group(sub)}>
-          <label class="bp-field-label" for={sub_id(assigns, sub.name)}>
+          <label class="bp-field-label" for={label_for(assigns, sub)}>
             <%= title_for(sub) %>
           </label>
           <p :if={description_for(sub)} class="bp-field-description"><%= description_for(sub) %></p>
@@ -423,7 +423,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly,
       options: select_options(sub)
@@ -441,7 +441,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly,
       rows: text_rows(sub)
@@ -531,7 +531,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly
     }
@@ -944,6 +944,27 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # `f-…` id built from the form path.
   defp sub_id(%{id_base: base}, child) when is_binary(base), do: base <> "." <> to_string(child)
   defp sub_id(assigns, child), do: input_id(assigns.path, assigns.field.name, child)
+
+  # task-7fbf731712a3ab96: a keyed row's text inputs keep their ids wherever
+  # the row goes, as its rich text does (`rt_input_id/3`). The page matches
+  # elements by id, so an input named by its row's index stayed in that
+  # place when B put a row in front of A's: A's focused input, with A's
+  # words and caret, went into B's new row, and A's next key wrote there.
+  # A page drawn before this (its row strings by index) rejoins with
+  # `row_index_ids` (`RowMounts.drawn/1`) and keeps its ids.
+  defp row_leaf_id(%{row_mounts: %{row_index_ids: true}} = assigns, child),
+    do: sub_id(assigns, child)
+
+  defp row_leaf_id(assigns, child),
+    do: rt_input_id(assigns, child, get_value(assigns.value, "_key", nil))
+
+  # The label's `for`: the input's id, for the subfields drawn under
+  # `row_leaf_id/2`.
+  defp label_for(assigns, %{type: type} = sub)
+       when type in ~w(composite arrayOf codelist localizedText image reference),
+       do: sub_id(assigns, sub.name)
+
+  defp label_for(assigns, sub), do: row_leaf_id(assigns, sub.name)
 
   # A keyed row's rich text keeps its ids wherever the row goes
   # (task-3b4ece996f6d66fe). With the row's index in them, another editor's
