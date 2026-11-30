@@ -145,7 +145,7 @@ defmodule Barkpark.Content.Validation do
     rich_text_shape text_not_string image_shape file_shape
     rect_shape rect_out_of_range missing_type unknown_type
     block_fields_invalid not_in_list list_too_short list_too_long
-    list_not_unique number_too_small number_too_large
+    list_not_unique number_too_small number_too_large not_a_number
     string_too_short string_too_long portable_text_not_portabledoc custom
     cross_validation unknown_desk_icon unknown_desk_preset
     pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
@@ -1319,8 +1319,29 @@ defmodule Barkpark.Content.Validation do
         do: list_option_findings(f, value, path),
         else: []
 
-    Enum.map(findings, &pair(path, &1)) ++ in_list
+    Enum.map(findings, &pair(path, &1)) ++ in_list ++ number_kind(f, value, path, level)
   end
+
+  # A number field holding text ("abc") passed every check above, which are
+  # `is_number`-guarded, and was stored as a string with no finding. It is a
+  # shape finding, so it refuses where errors refuse and is listed otherwise.
+  # An unset value ("" counts, as for `required`) is not checked.
+  defp number_kind(%Field{type: type}, value, path, level)
+       when type in ~w(number float integer) do
+    integer? = type == "integer"
+
+    cond do
+      blank?(value) -> []
+      integer? and is_integer(value) -> []
+      not integer? and is_number(value) -> []
+      true -> shape(level, [{path, number_kind_message(integer?), :not_a_number, %{type: type}}])
+    end
+  end
+
+  defp number_kind(_field, _value, _path, _level), do: []
+
+  defp number_kind_message(true), do: "Must be an integer"
+  defp number_kind_message(false), do: "Must be a number"
 
   @doc """
   The custom object blocks a richText field's vocabulary declares, as

@@ -739,6 +739,45 @@ defmodule Barkpark.Content.ValidationTest do
       assert {:ok, _} =
                Validation.validate(%{"ratio" => 1.0, "meta" => %{"n" => "x"}}, nil, schema)
     end
+
+    test "a number field holding abc gives a not_a_number finding" do
+      content = %{"priority" => "abc", "meta" => %{"note" => "ok"}}
+
+      assert {:error, %{"priority" => _}} =
+               Validation.validate(content, nil, number_bounds_schema())
+
+      %{errors: errors, warnings: warnings} =
+        Validation.check_findings(content, nil, number_bounds_schema())
+
+      assert [%{path: "/priority", code: :not_a_number, params: %{type: "number"}}] = errors
+      assert warnings == []
+
+      # Unset is not text: nil and "" give no finding.
+      for blank <- [nil, ""] do
+        content = %{"priority" => blank, "meta" => %{"note" => "ok"}}
+        assert {:ok, _} = Validation.validate(content, nil, number_bounds_schema())
+      end
+    end
+
+    test "an integer field holding 2.5 gives a not_a_number finding; 3 passes" do
+      schema = %{
+        "fields" => [
+          %{"name" => "count", "type" => "integer"},
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "n", "type" => "string"}]
+          }
+        ]
+      }
+
+      %{errors: errors} =
+        Validation.check_findings(%{"count" => 2.5, "meta" => %{"n" => "x"}}, nil, schema)
+
+      assert [%{path: "/count", code: :not_a_number, params: %{type: "integer"}}] = errors
+
+      assert {:ok, _} = Validation.validate(%{"count" => 3, "meta" => %{"n" => "x"}}, nil, schema)
+    end
   end
 
   # ─── malformed rule value is a no-op, not a reject-all (both paths) ────────
