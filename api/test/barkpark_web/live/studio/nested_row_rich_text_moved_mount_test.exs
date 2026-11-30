@@ -147,6 +147,7 @@ defmodule BarkparkWeb.Studio.NestedRowRichTextMovedMountTest do
 
   for shape <- [:map, :list], surface <- [:desk, :studio] do
     @surface surface
+    @shape shape
 
     @tag shape: shape
     test "#{shape}-of #{surface}: B moves the outer rows; each inner editor keeps its ids", c do
