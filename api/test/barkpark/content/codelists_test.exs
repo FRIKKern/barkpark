@@ -359,4 +359,23 @@ defmodule Barkpark.Content.CodelistsTest do
       assert ids == ["plugin-a:one", "plugin-a:two"]
     end
   end
+
+  describe "memberships/1 — NUL byte" do
+    test "memberships/1 skips a code holding a NUL byte without a query error" do
+      {:ok, _} =
+        Codelists.register("onixedit", "onixedit:nul", %{
+          issue: "1",
+          values: [%{code: "A01", translations: [%{language: "eng", label: "A"}]}]
+        })
+
+      nul = {"onixedit", "onixedit:nul", "A0\0"}
+      good = {"onixedit", "onixedit:nul", "A01"}
+
+      assert Codelists.memberships([nul, good]) == %{good => true}
+      assert Codelists.memberships([nul]) == %{}
+
+      # The transaction is still usable: no 22P05 left it aborted (25P02).
+      assert %{value: "A01"} = Codelists.lookup("onixedit", "onixedit:nul", "A01")
+    end
+  end
 end

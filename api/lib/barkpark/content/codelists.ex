@@ -278,14 +278,27 @@ defmodule Barkpark.Content.Codelists do
   Returns `%{question => boolean}`, from the codelist's latest issue, any
   level of a tree. A question about a codelist that is not registered has no
   key. A list id the registry holds only under its friendly-name alias costs
-  one more read for those lists.
+  one more read for those lists. A question holding a NUL byte has no key and
+  is never read: Postgres refuses the parameter and would abort the caller's
+  transaction; the document's own NUL refusal answers such a write.
   """
   @spec memberships([{String.t(), String.t(), String.t()}]) :: %{
           {String.t(), String.t(), String.t()} => boolean()
         }
-  def memberships([]), do: %{}
-
   def memberships(questions) when is_list(questions) do
+    case Enum.reject(questions, &holds_nul?/1) do
+      [] -> %{}
+      asked -> answer_memberships(asked)
+    end
+  end
+
+  defp holds_nul?(question) do
+    question
+    |> Tuple.to_list()
+    |> Enum.any?(&(is_binary(&1) and String.contains?(&1, <<0>>)))
+  end
+
+  defp answer_memberships(questions) do
     lists = questions |> Enum.map(fn {p, l, _} -> {p, l} end) |> Enum.uniq()
     codes = questions |> Enum.map(fn {_, _, c} -> c end) |> Enum.uniq()
     found = codes_held(lists, codes)
