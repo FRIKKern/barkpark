@@ -134,11 +134,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # A frame older than this tab's own last save is read as that save
   # (`fresher/2`): the save was written over it, so the store already holds
   # what it carried.
-  def doc_updated(%{sender: sender, doc: doc_data} = msg, socket) do
-    doc_data = fresher(with_rev(doc_data, msg), socket.assigns[:editor_doc])
+  #
+  # A frame of another document is dropped (`open_doc?/2`,
+  # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
+  # frame already in the mailbox when the editor moved to another document,
+  # or one from a topic held for a read that failed, put that document's
+  # content in the open form.
+  def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
+    doc_data = fresher(with_rev(frame, msg), socket.assigns[:editor_doc])
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
+        {:noreply, socket}
+
+      not open_doc?(frame, socket.assigns.editor_doc) ->
         {:noreply, socket}
 
       other_project?(msg, socket.assigns) ->
@@ -250,6 +259,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # is fenced on (task-1c2abacebe9e2402).
   defp with_rev(%{} = frame, %{rev: rev}) when is_binary(rev), do: Map.put_new(frame, :rev, rev)
   defp with_rev(frame, _msg), do: frame
+
+  # The frame is of the document the editor holds: the same published id, a
+  # draft's or the published version's.
+  defp open_doc?(%{doc_id: frame_id}, %{doc_id: open_id})
+       when is_binary(frame_id) and is_binary(open_id),
+       do: Content.published_id(frame_id) == Content.published_id(open_id)
+
+  defp open_doc?(_frame, _open), do: false
 
   # The remote save taken into the form, and the unsaved fields it rewrote
   # so both changes cannot stand (`clash/4`); `:all` when the whole buffer
