@@ -175,7 +175,7 @@ defmodule BarkparkWeb.Studio.RowMovedFocusTest do
         |> LazyHTML.attribute("data-bp-rt-ids")
       end
 
-      assert ids_attr.(a) == ["paths"]
+      assert ids_attr.(a) == ["copies"]
       [keyed] = Map.keys(note_inputs(a))
       refute keyed =~ "rows-0-"
 
