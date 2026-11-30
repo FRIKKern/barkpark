@@ -54,6 +54,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   alias BarkparkWeb.Studio.StudioLive.Path
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
+  alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
@@ -165,6 +166,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
       )
   end
 
+  # A string of a row that names no one row (no `_key`, or a shared one),
+  # by its index (`PlainRowText`, task-42658760bbb1641b).
+  defp untaken?(socket, {_schema, seen, _text, _doc}, [_key, i, _sub] = path, stored)
+       when is_integer(i),
+       do: PlainRowText.untaken?(socket, seen, path, stored)
+
   defp untaken?(socket, {schema, seen, _text, _doc}, key, stored) do
     RemoteValues.free_text_at?(schema, key) and RemoteValues.born_untaken?(socket, key, seen) and
       not TextConfirmed.known?(seen, key, stored)
@@ -205,6 +212,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
          else: (_ -> nil)
   end
 
+  defp unique_key(form, key, i) do
+    k = row_key(form, key, i)
+    rows = Map.get(form, key)
+
+    if is_binary(k) and Enum.count(rows, &match?(%{"_key" => ^k}, &1)) == 1, do: k
+  end
+
   # Each field other than the target whose posted value a stored version
   # held is tagged `:stale`. The store is asked only for such a field.
   defp stale(socket, typed, targets, doc) do
@@ -236,8 +250,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   # A row string is asked of each revision by its row's `_key`: B may have
   # moved the rows since, and the row at its index was another (#29476
   # review, P2d).
+  # A row that names no one row is asked of none (`PlainRowText`).
   defp revision_path([key, j, sub], doc) when is_integer(j),
-    do: {:row, key, row_key(doc, key, j), sub}
+    do: {:row, key, unique_key(doc, key, j), sub}
 
   defp revision_path(key, _doc), do: key
 
