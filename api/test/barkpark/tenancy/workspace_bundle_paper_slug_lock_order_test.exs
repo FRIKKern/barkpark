@@ -9,8 +9,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
 
   The publisher here is a raw transaction in the publish's order: the scope
   lock, a wait until the restore is seen waiting for that lock, then a read of
-  `documents`. Real connections (`ConcurrencyCase`), so every write commits
-  and is purged after.
+  `documents`. Real connections (`ConcurrencyCase`), so every write commits.
+  The test deletes every row it committed, by id, and fails if any is left.
   """
   use Barkpark.ConcurrencyCase, async: false
 
@@ -20,14 +20,61 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
   alias Barkpark.Content.{DedupWall, Document}
   alias Barkpark.Tenancy.WorkspaceBundle
 
+  # Every committed table this test can write outside its dataset: the
+  # Default scope `ensure_default_scope!/0` makes on an empty DB, and what the
+  # merge lands with it (projects, datasets, schemas).
+  @scope_tables ~w(workspaces projects datasets schema_definitions)
+
   setup %{dataset: ds} do
+    before = committed_rows()
+
     # Runs before ConcurrencyCase's own purge (on_exit is last-in, first-out).
     on_exit(fn ->
       purge_dataset!(ds)
-      Repo.query!("DELETE FROM datasets WHERE slug = $1", [ds])
+
+      # By exact id: each row this test created. A workspace's projects,
+      # datasets and schemas go with it (ON DELETE CASCADE).
+      for table <- ~w(workspaces schema_definitions datasets projects),
+          id <- created_ids(before, table) do
+        Repo.query!("DELETE FROM #{table} WHERE id = $1::text::uuid", [id])
+      end
+
+      # A merge of a workspace's bundle clears that workspace's seat
+      # (`settle_default_seat!/2`); put every seat back as it was.
+      for [id, _slug, seat] <- before["workspaces"] do
+        Repo.query!("UPDATE workspaces SET is_default = $2 WHERE id = $1::text::uuid", [id, seat])
+      end
+
+      Barkpark.Tenancy.DefaultScopeCache.invalidate()
+
+      if committed_rows() != before do
+        raise "the lock-order test left committed rows behind: " <>
+                inspect(
+                  Map.new(
+                    @scope_tables,
+                    &{&1, MapSet.difference(committed_rows()[&1], before[&1])}
+                  )
+                )
+      end
     end)
 
     :ok
+  end
+
+  # Each scope table's committed rows as `[id | cols]`; a workspace carries its
+  # slug and seat, so a flipped `is_default` counts as a leftover too.
+  defp committed_rows do
+    Map.new(@scope_tables, fn table ->
+      cols = if table == "workspaces", do: ", slug, is_default", else: ""
+      %{rows: rows} = Repo.query!("SELECT id::text#{cols} FROM #{table}", [])
+      {table, MapSet.new(rows)}
+    end)
+  end
+
+  # The ids of `table` this test created: in the DB now, not in `before`.
+  defp created_ids(before, table) do
+    ids = fn rows -> MapSet.new(rows, &hd/1) end
+    committed_rows()[table] |> ids.() |> MapSet.difference(ids.(before[table])) |> Enum.to_list()
   end
 
   defp waiting_on_advisory? do
