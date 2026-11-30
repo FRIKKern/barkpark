@@ -181,4 +181,17 @@ func TestSchemaPushKeepsVisibilityTheFileDoesNotSet(t *testing.T) {
 	if vis := s.stored("secret", "visibility"); vis != "public" {
 		t.Fatalf("an explicit visibility was not applied: %v", vis)
 	}
+	// null and "" leave visibility to the server, like a missing key.
+	for _, unset := range []any{nil, ""} {
+		s.seed(secret)
+		short["visibility"] = unset
+		writeSyncFile(t, dir, "secret", short)
+		code, stdout, stderr := runSync(runSchemaPush, s, globals{}, dir)
+		if code != exitOK || !strings.Contains(stdout, "= secret  stays private") || strings.Contains(stdout, "keys: title, visibility") {
+			t.Fatalf("push of visibility %#v exit = %d; stdout=%s stderr=%s", unset, code, stdout, stderr)
+		}
+		if vis := s.stored("secret", "visibility"); vis != "private" {
+			t.Fatalf("push of visibility %#v left it %#v; want private", unset, vis)
+		}
+	}
 }
