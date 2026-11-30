@@ -1118,6 +1118,11 @@ defmodule Barkpark.Content.Lifecycle do
   exactly as `delete_document/4` fires it — that is how Indx and the edge
   projector hear about a draft-only document leaving (owner ruling #32, item 5).
   With a published twin remaining the document still exists: no `:after_delete`.
+
+  `expected_rev:` (optional) is the draft rev the caller is looking at. When
+  the store holds a newer draft, nothing is deleted and the result is
+  `{:error, {:rev_mismatch, %{expected, actual, id}}}`. The Studio passes the
+  rev its editor shows (task-1c2abacebe9e2402); `/v1` callers do not.
   """
   def discard_draft(published_doc_id, type, dataset, opts \\ []),
     do:
@@ -1127,8 +1132,12 @@ defmodule Barkpark.Content.Lifecycle do
 
   defp do_discard_draft(published_doc_id, type, dataset, opts) do
     did = DraftId.draft_id(published_doc_id)
+    expected = Keyword.get(opts, :expected_rev)
 
     case Content.get_document(did, type, dataset, opts) do
+      {:ok, %Document{rev: rev} = draft} when is_binary(expected) and expected != rev ->
+        {:error, {:rev_mismatch, %{expected: expected, actual: rev, id: draft.doc_id}}}
+
       {:ok, draft} ->
         prev_rev = draft.rev
 

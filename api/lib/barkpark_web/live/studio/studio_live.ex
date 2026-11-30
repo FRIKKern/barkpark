@@ -112,6 +112,9 @@ defmodule BarkparkWeb.Studio.StudioLive do
     socket =
       socket
       |> reset_read_memo_per_callback()
+      # The schema table's version, read at mount and moved by a schema
+      # write's broadcast, not once per callback (task-5ebd32518e2aaae4).
+      |> BarkparkWeb.Studio.SchemaWatch.attach()
       |> attach_hook(:studio_leave_follow, :after_render, &leave_follow/1)
       |> Mount.init()
       |> LeaveAsk.init()
@@ -946,14 +949,15 @@ defmodule BarkparkWeb.Studio.StudioLive do
   # schema title (task-a3bedc86f8a6a517, the task-7b0c9b8ae4ac6f79 ruling).
   # Stamped once on the shell for the client pickers; recomputed only when
   # the scope or dataset (and so the language) changes, or a schema is saved
-  # or deleted (the schema table's version, the per-callback memo the desk's
-  # tree key reads: task-eb3f076a4940da65), not per navigation.
+  # or deleted (the schema table's version the desk's tree key reads too:
+  # task-eb3f076a4940da65, `SchemaWatch`), not per navigation.
   defp assign_type_labels(socket, dataset) do
     key = {
       socket.assigns[:current_workspace] && socket.assigns.current_workspace.id,
       socket.assigns[:current_project] && socket.assigns.current_project.id,
       dataset,
       BarkparkWeb.Studio.Desk.EditorBuild.schema_version(
+        socket.assigns,
         BarkparkWeb.ScopeHelpers.scope_opts(socket)
       )
     }

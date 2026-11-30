@@ -238,6 +238,11 @@
     true,
   );
 
+  function rowKey(el) {
+    var row = el.closest("[data-row-key]");
+    return row ? row.getAttribute("data-row-key") : null;
+  }
+
   function takeFocused(values) {
     var el = document.activeElement;
     if (!el || !el.name || !el.form || el.form.id !== "editor-form") return;
@@ -247,6 +252,12 @@
     if (!Object.prototype.hasOwnProperty.call(values, el.name)) return;
     var change = values[el.name];
     if (!change || typeof change.value !== "string" || el.value !== change.was) return;
+    // task-7fbf731712a3ab96: a row string's value names its row (`key`, the
+    // row's `_key`). An input is named by its row's place, so after B put a
+    // row in front of A's, B's row came to A's input name; a push the page
+    // read before the patch moved A's row set B's words under A's caret. It
+    // is taken only by the input of the row it names.
+    if (typeof change.key === "string" && rowKey(el) !== change.key) return;
     // A choice has no caret; one the select does not offer is left to the
     // patch, once the focus leaves it.
     if (select) {

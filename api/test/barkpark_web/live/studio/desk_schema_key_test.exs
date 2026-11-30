@@ -5,7 +5,7 @@ defmodule BarkparkWeb.Studio.DeskSchemaKeyTest do
   and kept it, and since #29492 the editor's walk takes that tree too
   (`EditorBuild`): a type added or changed after the page opened showed only
   after a reload. The schema table's version is now part of the tree's key
-  (`EditorBuild.schema_version/1`): a moved version rebuilds `@desk`, and a
+  (`EditorBuild.schema_version/2`): a moved version rebuilds `@desk`, and a
   tree kept from before it is not handed to the walk.
   """
   use BarkparkWeb.ConnCase, async: false

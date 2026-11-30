@@ -94,11 +94,27 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
   """
   def drawn(assigns) do
     counts = assigns[:editor_row_mounts] || %{}
-    if assigns[:editor_rt_index_ids] == true, do: Map.put(counts, :index_ids, true), else: counts
+
+    cond do
+      assigns[:editor_rt_index_ids] == true -> Map.put(counts, :index_ids, true)
+      assigns[:editor_row_index_ids] == true -> Map.put(counts, :row_index_ids, true)
+      true -> counts
+    end
   end
 
-  @doc "`data-bp-rt-ids` on the editor form: \"key\" when row rich text ids name the row's key."
-  def ids_attr(assigns), do: if(assigns[:editor_rt_index_ids] == true, do: nil, else: "key")
+  @doc """
+  `data-bp-rt-ids` on the editor form: \"rows\" when a row's rich text and
+  its text inputs are drawn under the row's key (task-7fbf731712a3ab96),
+  \"key\" when only its rich text is (a page drawn before), nil when
+  neither is.
+  """
+  def ids_attr(assigns) do
+    cond do
+      assigns[:editor_rt_index_ids] == true -> nil
+      assigns[:editor_row_index_ids] == true -> "key"
+      true -> "rows"
+    end
+  end
 
   @max_bytes 16_384
   @max_rows 500

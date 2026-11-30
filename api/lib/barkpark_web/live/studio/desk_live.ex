@@ -941,9 +941,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   defp desk(_stale, dataset, scope, assigns) do
-    # Read before the build (the callback's memo keeps it for `keep/4`): a
-    # schema saved during the build moves the version past the kept key.
-    _version = EditorBuild.schema_version(scope)
+    # Read before the build (the socket, or the callback's memo, keeps it for
+    # `keep/4`): a schema saved during the build moves it past the kept key.
+    _version = EditorBuild.schema_version(assigns, scope)
 
     # The Studio's pane walk builds this same tree for the editor; it takes
     # this one when the key matches (`EditorBuild`).
