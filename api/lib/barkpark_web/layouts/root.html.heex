@@ -7546,8 +7546,8 @@
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
         onNodeAdded: (node) => window.BarkparkPreviewDay.within(node),
-        onPatchStart: () => window.BarkparkRtLeaving?.start(),
-        onPatchEnd: () => window.BarkparkRtLeaving?.end(liveSocket)
+        onPatchStart: () => window.dispatchEvent(new CustomEvent("bp:patch-start")),
+        onPatchEnd: () => window.dispatchEvent(new CustomEvent("bp:patch-end", { detail: { liveSocket } }))
       }
     });
     liveSocket.connect();
