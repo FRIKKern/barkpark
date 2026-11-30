@@ -174,7 +174,7 @@ defmodule BarkparkWeb.Studio.NestedRowRichTextMovedMountTest do
          c do
       store(c, [section("s1", [item("i1", "one")]), section("s2", [item("i2", "two")])])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["dialogs"]
+      assert ids_attr(a) == ["items"]
 
       old = rejoined(c, @surface, join_params(a, "rows"))
       [{_, w1, h1}, {_, w2, h2}] = mounts(old)

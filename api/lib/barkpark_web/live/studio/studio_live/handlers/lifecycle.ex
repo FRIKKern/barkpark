@@ -141,7 +141,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   #
   # A frame older than this tab's own last save is read as that save
   # (`fresher/2`): the save was written over it, so the store already holds
-  # what it carried.
+  # what it carried. "Older" is commit order here too (task-52abb7dd314336e1).
   #
   # A frame older than another editor's frame already taken is dropped
   # (`older_than_taken?/2`, task-5c066a1b55cba8bf): each writer broadcasts
@@ -267,10 +267,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # was busy saving). The frame still carries B's text alone; put in the form
   # and told to the page, it replaced the text both saves left with B's post
   # until the next change (task-e7088bb3b4139db7). `editor_doc` is this tab's
-  # last save, so a frame stamped before it is stale and that save stands.
-  defp fresher(%{updated_at: %DateTime{} = sent} = frame, %{updated_at: %DateTime{} = own} = doc),
-    do: if(DateTime.compare(sent, own) == :lt, do: doc, else: frame)
-
+  # last save, so a frame committed before it is stale and that save stands.
+  # Commit order is the saves' event ids, which a save's own result carries
+  # (`Document.event_id`), not the stamps (`committed_before?/2`,
+  # task-52abb7dd314336e1): B stamps first, waits for A's row lock and
+  # commits last, so the store holds B's.
+  defp fresher(frame, %{} = doc), do: if(committed_before?(frame, doc), do: doc, else: frame)
   defp fresher(frame, _doc), do: frame
 
   # The frame is stamped before another editor's frame this tab already took

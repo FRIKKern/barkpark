@@ -1076,7 +1076,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   # `path` with each row index it holds put as its row's token
   # (`row_token/3`), or the index for a row with none; `own` is the last
-  # row's. Each `[n]` of the path is one integer of `at`, in order.
+  # row's, or nil (then a path that does not parse so is nil). Each `[n]` of
+  # the path is one integer of `at`, in order.
   defp keyed_path(path, at, root, mounts, own) do
     tokens =
       for {i, n} <- Enum.with_index(at), is_integer(i) do
@@ -1095,9 +1096,27 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> elem(0)
       |> Enum.join()
     else
-      String.replace(path, ~r/\[#{List.last(at)}\]$/, own)
+      own && String.replace(path, ~r/\[#{List.last(at)}\]$/, own)
     end
   end
+
+  @doc """
+  An array's `path` with each row index it holds put as its row's token
+  (`row_token/3`), or the index for a row with none, for the ids of the
+  array's item containers (`ArrayField`, task-8fcca3149813ccb9): an inner
+  item keeps its container, and the open state the browser keeps on it,
+  when another editor moves the outer rows. A page drawn before this
+  (`item_index_ids`, `RejoinForm.loaded/1`) keeps the indexes it drew.
+  """
+  def outer_keyed_path(path, root, mounts) when is_binary(path) and is_map(root) do
+    at = FieldPath.parse_path(path)
+
+    if match?(%{item_index_ids: true}, mounts) or not Enum.any?(at, &is_integer/1),
+      do: path,
+      else: keyed_path(path, at, root, mounts || %{}, nil) || path
+  end
+
+  def outer_keyed_path(path, _root, _mounts), do: path
 
   defp child_id_base(%{id_base: base}, child) when is_binary(base),
     do: base <> "." <> to_string(child)
