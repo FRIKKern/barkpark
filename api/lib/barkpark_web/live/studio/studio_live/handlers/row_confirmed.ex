@@ -32,6 +32,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
   @event "bp:form-confirmed"
@@ -46,23 +47,30 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed do
 
   def drawn(_schema, _form), do: %{}
 
-  @doc "Per input name, the digest of each row string at `paths` in `form`."
+  @doc """
+  Per input name, the digest of each row string at `paths` in `form`. A
+  string in a row inside a row is bound to each of its rows (`RowPath.bound/1`,
+  task-7248f171e93b95db).
+  """
   def oks(form, paths) do
-    for [key, i, sub] = path <- paths,
-        k = row_key(form, key, i),
+    for path <- paths,
+        kp = RowPath.keyed(form, path),
         value = RemoteValues.value_at(form, path),
-        is_binary(k) and is_binary(value),
+        is_list(kp) and is_binary(value),
+        {k, sub} = RowPath.bound(kp),
         into: %{},
         do: {RemoteValues.input_name(path), digest(k, sub, value)}
   end
 
   @doc """
   What the post (`seen`, the raw `_bp_seen`) says the page was confirmed at
-  `posted` (the row string's path as posted), for the row with `_key` `k`
-  whose string the store holds as `stored`: `:same`, `:other` or `:none`.
+  `posted` (the row string's path as posted), for the string at the keyed
+  path `kp` (`RowPath`) whose value the store holds as `stored`: `:same`,
+  `:other` or `:none`.
   """
-  def known(seen, [_key, _i, sub] = posted, k, stored)
-      when is_binary(seen) and is_binary(k) and is_binary(sub) do
+  def known(seen, posted, [_ | _] = kp, stored) when is_binary(seen) do
+    {k, sub} = RowPath.bound(kp)
+
     case Map.get(seen_oks(seen), RemoteValues.input_name(posted)) do
       ok when is_binary(ok) ->
         if is_binary(stored) and ok == digest(k, sub, stored), do: :same, else: :other
@@ -96,11 +104,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed do
     held = seen_oks(seen)
 
     oks =
-      for {[key, j, sub] = at, posted} <- rows,
-          k = row_key(sent, key, j),
+      for {at, posted} <- rows,
+          kp = RowPath.keyed(sent, at),
           mine = RemoteValues.value_at(sent, at),
-          is_binary(k) and is_binary(mine),
-          stored_sub(content, key, k, sub) == mine,
+          is_list(kp) and is_binary(mine),
+          RowPath.get(content, kp) == mine,
+          {k, sub} = RowPath.bound(kp),
           name = RemoteValues.input_name(posted),
           ok = digest(k, sub, mine),
           Map.get(held, name) != ok,
@@ -111,28 +120,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed do
   end
 
   def confirm(socket, _rows, _doc, _seen), do: socket
-
-  # The string `sub` of the one row with `_key` `k`: none when the store
-  # holds that `_key` twice.
-  defp stored_sub(content, key, k, sub) do
-    with rows when is_list(rows) <- Map.get(content, key),
-         [%{} = row] <- Enum.filter(rows, &match?(%{"_key" => ^k}, &1)),
-         do: Map.get(row, sub),
-         else: (_ -> :none)
-  end
-
-  defp row_key(form, key, i) do
-    case Map.get(form, key) do
-      rows when is_list(rows) ->
-        case Enum.at(rows, i) do
-          %{"_key" => k} when is_binary(k) and k != "" -> k
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
-  end
 
   defp seen_oks(seen) when is_binary(seen) do
     case Jason.decode(seen) do

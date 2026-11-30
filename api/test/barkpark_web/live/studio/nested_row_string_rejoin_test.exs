@@ -184,7 +184,44 @@ defmodule BarkparkWeb.Studio.NestedRowStringRejoinTest do
       refute render(a2) =~ "doc-conflict-banner"
     end
 
-    test "#{surface}: A types in a nested label away, nobody else wrote: written, no banner",
+    test "#{surface}: B puts an item in front and writes A's item: A's item held by its key",
+         c do
+      {a, inputs, join} = a_page(c, @surface)
+      GenServer.stop(a.pid, :normal)
+      [row] = doc("lB")
+      i0 = %{"_type" => "item", "_key" => "i0", "label" => "l0"}
+      store(c, [Map.update!(row, "items", &[i0 | &1])])
+
+      a2 = rejoined(c, @surface, join)
+      seen = seen(a2, Map.put(inputs, @label, "l1 A"))
+      a_posts(a2, inputs, seen, "autosave", "l1 A")
+
+      # Never A's words in B's new item i0, and B's write to i1 kept.
+      assert labels(c) == [{"i0", "l0"}, {"i1", "lB"}, {"i2", "l2"}]
+      assert held?(a2)
+    end
+
+    # Keyless items are not read, as keyless rows are not: B can swap them.
+    test "#{surface}: B swaps two keyless items while A types in one: no rejoin hold, as before",
+         c do
+      keyless = fn l -> %{"_type" => "item", "label" => l} end
+      [row] = doc("l1")
+      store(c, [Map.put(row, "items", [keyless.("l1"), keyless.("l2")])])
+      a = tab(c, @surface)
+      {inputs, join} = {drawn(a), join_params(a)}
+      GenServer.stop(a.pid, :normal)
+      store(c, [Map.put(row, "items", [keyless.("l2"), keyless.("l1")])])
+
+      a2 = rejoined(c, @surface, join)
+      seen = seen(a2, Map.put(inputs, @label, "l1 A"))
+      a_posts(a2, inputs, seen, "autosave", "l1 A")
+
+      refute held?(a2)
+    end
+
+    # As a top-level row's string (`TextRejoin`, task-6496826d722a5a06): a
+    # banner that was not needed, never words lost without one.
+    test "#{surface}: A types in a nested label away, nobody else wrote: held, a Save writes A's",
          c do
       {a, inputs, join} = a_page(c, @surface)
       GenServer.stop(a.pid, :normal)
@@ -193,8 +230,11 @@ defmodule BarkparkWeb.Studio.NestedRowStringRejoinTest do
       seen = seen(a2, Map.put(inputs, @label, "l1 A"))
       a_posts(a2, inputs, seen, "autosave", "l1 A")
 
+      assert labels(c) == [{"i1", "l1"}, {"i2", "l2"}]
+      assert held?(a2)
+
+      a_posts(a2, drawn(a2), seen, "save", "l1 A")
       assert eventually(fn -> labels(c) == [{"i1", "l1 A"}, {"i2", "l2"}] end)
-      refute held?(a2)
     end
   end
 end

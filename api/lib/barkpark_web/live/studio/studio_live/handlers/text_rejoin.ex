@@ -56,6 +56,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextUnderLock
 
@@ -105,46 +106,70 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   posted it at. `split/6` reads them with its `units`.
   """
   def rows(socket, params, doc) when is_map(params) and is_map(doc) do
-    # A `_key` the post names twice is left out, as a keyless row is.
-    posted =
+    # Each row the post names a `_key` for, by its index path: a row inside
+    # a row by its own and its rows' (task-7248f171e93b95db).
+    named =
       for {name, k} <- params,
           is_binary(name) and String.starts_with?(name, "doc[") and is_binary(k) and k != "",
-          [key, i, "_key"] when is_binary(key) and is_integer(i) <- [Path.parse_path(name)],
-          do: {{key, k}, i}
+          path = Path.parse_path(name),
+          List.last(path) == "_key",
+          row = Enum.drop(path, -1),
+          is_integer(List.last(row)),
+          into: %{},
+          do: {row, k}
 
+    # A keyed row the post names twice is left out, as a keyless row is.
     posted =
-      for {at, [i]} <- Enum.group_by(posted, &elem(&1, 0), &elem(&1, 1)), into: %{}, do: {at, i}
+      for {kp, [row]} <-
+            Enum.group_by(Map.keys(named), &posted_keyed(&1, named), & &1),
+          kp != nil,
+          into: %{},
+          do: {kp, row}
 
-    for [key, j, sub] = at <- RemoteValues.row_units(socket.assigns[:editor_schema], doc),
-        {:ok, i} <- [Map.fetch(posted, {key, row_key(doc, key, j)})],
-        do: {at, [key, i, sub]}
+    for at <- RemoteValues.row_units(socket.assigns[:editor_schema], doc),
+        kp = RowPath.keyed(doc, at),
+        is_list(kp),
+        {rows, leaf} = RowPath.split(kp),
+        {:ok, row} <- [Map.fetch(posted, rows)],
+        do: {at, row ++ leaf}
   end
 
   def rows(_socket, _params, _doc), do: []
 
+  # The keyed path of a row the post named, by the `_key`s it posted for
+  # the row and each row it sits in; nil when one of them has none.
+  defp posted_keyed(row, named) do
+    row
+    |> Enum.with_index(1)
+    |> Enum.reduce_while([], fn
+      {i, n}, acc when is_integer(i) ->
+        case Map.fetch(named, Enum.take(row, n)) do
+          {:ok, k} -> {:cont, [{:key, k} | acc]}
+          :error -> {:halt, nil}
+        end
+
+      {seg, _n}, acc ->
+        {:cont, [seg | acc]}
+    end)
+    |> then(&(&1 && Enum.reverse(&1)))
+  end
+
   defp at({at, _posted}), do: at
   defp at(key), do: key
 
-  # A row string's stored value is its row's, found by `_key`: none when
-  # the store holds that `_key` twice (#29476 review).
-  defp stored(text, {[key, j, sub], _posted}, doc) do
-    k = row_key(doc, key, j)
-
-    with rows when is_list(rows) <- Map.get(text, key),
-         [%{} = row] <- Enum.filter(rows, &match?(%{"_key" => ^k}, &1)),
-         do: Map.get(row, sub),
-         else: (_ -> nil)
-  end
+  # A row string's stored value is its row's, found by `_key`s: none when
+  # the store holds one of them twice (#29476 review).
+  defp stored(text, {at, _posted}, doc), do: RowPath.get(text, RowPath.keyed(doc, at))
 
   defp stored(text, key, _doc), do: RemoteValues.value_at(text, key)
 
-  defp untaken?(socket, {_schema, seen, text, doc}, {[key, j, sub], posted}, stored) do
-    k = row_key(doc, key, j)
-    same_row? = row_key(text, key, Enum.at(posted, 1)) == k
+  defp untaken?(socket, {_schema, seen, text, doc}, {at, posted}, stored) do
+    kp = RowPath.keyed(doc, at)
+    same_row? = RowPath.keyed(text, posted) == kp
 
-    known = RowConfirmed.known(seen, posted, k, stored)
+    known = RowConfirmed.known(seen, posted, kp, stored)
 
-    held_row?(socket, [key, {:key, k}, sub]) or
+    held_row?(socket, kp) or
       RemoteValues.row_lagging?(socket, posted, seen, stored) or
       if(same_row?,
         do: RemoteValues.row_untaken?(socket, posted, seen, true) and known != :same,
@@ -177,13 +202,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     end
   end
 
-  # The row string a rejoin hold paused and still names, by its row's `_key`.
+  # The row string a rejoin hold paused and still names, by its rows' `_key`s.
   defp held_row?(socket, [key | _] = keyed) do
     a = socket.assigns
 
     a[:doc_conflict] == true and key in (a[:editor_text_paused] || []) and
       keyed in Map.values(a[:editor_held_paths] || %{})
   end
+
+  defp held_row?(_socket, _keyed), do: false
 
   defp row_key(form, key, i) when is_integer(i) do
     with rows when is_list(rows) <- Map.get(form, key),
@@ -225,6 +252,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
   # review, P2d).
   defp revision_path([key, j, sub], doc) when is_integer(j),
     do: {:row, key, row_key(doc, key, j), sub}
+
+  # A string deeper in a row is not asked of the revisions: it reads as
+  # typed, so it is held, never put back (task-7248f171e93b95db).
+  defp revision_path([key, j | _], _doc) when is_integer(j), do: {:row, key, nil, nil}
 
   defp revision_path(key, _doc), do: key
 

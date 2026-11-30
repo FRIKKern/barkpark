@@ -60,6 +60,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
   alias Barkpark.Content
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowPath
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
   @event "bp:form-remote-values"
@@ -439,39 +440,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   Each string a rejoin reads in a row (task-3c61d26a746ae8ab): a free-text
   subfield of a keyed row of an `arrayOf` field whose members are
   `composite`, by its path `[key, index, sub]` (the input
-  `doc[key][index].sub`). Only `born/1` and `TextRejoin` read these: a row
-  string is no free text to a push, a base or a merge (`free_text_at?/2`).
+  `doc[key][index].sub`), and, inside such a row, a row of an array or an
+  object, by its longer path (`RowPath`, task-7248f171e93b95db). Only
+  `born/1` and `TextRejoin` read these: a row string is no free text to a
+  push, a base or a merge (`free_text_at?/2`).
 
   A keyless row is left out, as before: B can swap or replace keyless rows
   and keep their count, so nothing tells A's row from B's, and A's words
   must never land in B's row to be kept. So is a row whose `_key` another
   row of the list has too (#29476 review).
   """
-  def row_units(%{fields: fields}, form) when is_list(fields) and is_map(form) do
-    for %{"name" => key, "type" => "arrayOf", "of" => of} when is_binary(key) <- fields,
-        rows when is_list(rows) <- [Map.get(form, key)],
-        keys = Enum.frequencies(for %{"_key" => k} <- rows, do: k),
-        {%{"_key" => k} = row, i} <- Enum.with_index(rows),
-        is_binary(k) and k != "" and keys[k] == 1,
-        %{"fields" => subs} when is_list(subs) <- [member(of, row)],
-        {sub, value} <- row,
-        is_binary(value),
-        sub_text?(%{fields: subs}, [sub]),
-        do: [key, i, sub]
-  end
-
-  def row_units(_schema, _form), do: []
-
-  # The row's member type, by its `_type` (the one member when it names none).
-  defp member(of, row) do
-    of = if is_list(of), do: of, else: [of]
-    type = Map.get(row, "_type")
-
-    Enum.find(of, fn m ->
-      is_map(m) and m["type"] == "composite" and
-        (m["name"] == type or (is_nil(type) and length(of) == 1))
-    end)
-  end
+  def row_units(schema, form), do: RowPath.units(schema, form)
 
   @doc "Whether the raw `_bp_seen` is from a page that numbers every value it shows."
   def crossing?(seen) when is_binary(seen), do: Map.get(decode_seen(seen), "v") == @seen_version
