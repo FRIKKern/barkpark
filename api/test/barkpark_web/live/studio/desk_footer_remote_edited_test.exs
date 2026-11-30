@@ -1,10 +1,15 @@
 defmodule BarkparkWeb.Studio.DeskFooterRemoteEditedTest do
   @moduledoc """
-  task-762917dbb9ef6000: after another editor's save of the open document,
-  the desk footer's "Edited …" counts from that save, as TanStack's
-  DocFooter does. It read `editor_doc.updated_at`, and `editor_doc` stays
-  this tab's own row, so the footer kept counting from when this page opened
-  the document ("Edited 10m ago" right after B's save).
+  The desk footer's time words, as TanStack's DocFooter says them.
+
+  - task-762917dbb9ef6000: after another editor's save of the open
+    document, "Edited …" counts from that save. It read
+    `editor_doc.updated_at`, and `editor_doc` stays this tab's own row, so
+    the footer kept counting from when this page opened the document
+    ("Edited 10m ago" right after B's save).
+  - task-6b336810643b1a70: "Saved" for about 3 s after this tab's own save
+    lands, then "Edited …" (TanStack's `justSaved`, J04; live-edit.spec.ts
+    :68 and :103 wait for it). The desk said "Edited just now" at once.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -97,5 +102,65 @@ defmodule BarkparkWeb.Studio.DeskFooterRemoteEditedTest do
 
     assert status(a) == "Edited just now",
            "the footer counts from A's open, not B's save: #{inspect(status(a))}"
+  end
+
+  defp a_saves(a, title) do
+    BarkparkWeb.EditorPost.hook(a, "autosave", %{
+      "doc" => %{"title" => title},
+      "_target" => ["doc", "title"]
+    })
+
+    render(a)
+  end
+
+  defp until(fun, ms) do
+    stop = System.monotonic_time(:millisecond) + ms
+
+    Stream.repeatedly(fn -> fun.() or (Process.sleep(50) && false) end)
+    |> Enum.find(fn ok -> ok or System.monotonic_time(:millisecond) > stop end)
+  end
+
+  test "A's own save: Saved for about 3 s, then Edited just now", c do
+    a = open(c)
+    t0 = System.monotonic_time(:millisecond)
+    a_saves(a, "A typed")
+
+    {:ok, d} = Content.get_document("drafts." <> c.id, c.type, @dataset)
+    assert d.title == "A typed", "A's save did not land: no test"
+    assert status(a) == "Saved"
+
+    assert until(fn -> render(a) && status(a) == "Edited just now" end, 5_000),
+           "the footer still says #{inspect(status(a))} after 5 s"
+
+    waited = System.monotonic_time(:millisecond) - t0
+    assert waited >= 2_900, "Saved held only #{waited} ms"
+  end
+
+  test "a second save inside the window keeps Saved for its own 3 s", c do
+    a = open(c)
+    a_saves(a, "A one")
+    assert status(a) == "Saved"
+    first = :sys.get_state(a.pid).socket.assigns.desk_just_saved
+
+    a_saves(a, "A two")
+    assert status(a) == "Saved"
+
+    # The first save's timer ends nothing: the window is the second save's.
+    send(a.pid, {:desk_saved_over, first})
+    render(a)
+    assert status(a) == "Saved"
+  end
+
+  test "another editor's save in the window: A's footer still says Saved, as TanStack's", c do
+    a = open(c)
+    a_saves(a, "A typed")
+    assert status(a) == "Saved"
+
+    b_saves(c, "B words")
+    assert eventually(fn -> render(a) && title(a) == "B words" end), "B's save never reached A"
+
+    # TanStack holds `justSaved` over a frame; so does the desk: the row A
+    # wrote is still the one its editor names.
+    assert status(a) == "Saved"
   end
 end

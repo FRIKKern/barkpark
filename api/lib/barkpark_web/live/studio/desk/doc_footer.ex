@@ -8,7 +8,9 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
     (`.save-state`, `.save-state-text`). As Sanity's, it opens the History
     inspector on Review changes (`review`, a patch); with no words it is
     disabled.
-  - The left says "Edited 5m ago" while there are edits not yet published,
+  - The left says "Saved" for about 3 s after this tab's own save lands
+    (`JustSaved`, TanStack's `justSaved`), then "Edited 5m ago" while there
+    are edits not yet published,
     "Last published 2h ago" when there are none, and the save's own words
     when a save went wrong ("Save failed", "Updated by another user"). A
     refused save names its field or its reason (`RefusedSave.status/1`).
@@ -43,6 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.Desk.JustSaved
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias Phoenix.LiveView.JS
@@ -173,6 +176,11 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
 
       not match?(%DateTime{}, at) ->
         ""
+
+      # For about 3 s after this tab's own save lands (`JustSaved`), as
+      # TanStack's `justSaved` (task-6b336810643b1a70).
+      assigns[:editor_is_draft] == true and JustSaved.now?(assigns) ->
+        gettext("Saved")
 
       assigns[:editor_is_draft] == true ->
         gettext("Edited %{ago}", ago: ago(at, now))
