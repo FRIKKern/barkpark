@@ -206,9 +206,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   def note_rows(socket, _base, _theirs, _form), do: socket
 
   # A string of a row that names no one row, by its index (`PlainRowText`,
-  # task-f05ca7af500ceee6).
+  # task-f05ca7af500ceee6). Only in rows that sit at the same index on the
+  # base, B's save and A's form: past a row a side added or dropped in
+  # front, the index names another row on each side, and B's change would
+  # be noted against a row of A's that B never touched
+  # (task-f8b0e61c798e9f49). Rows before it, or before rows added at the
+  # end, are noted (`PlainRowText.aligned/4`, task-8527909c476dd3ef).
   defp note_plain(socket, base, theirs, form) do
-    for at <- PlainRowText.units(socket.assigns[:editor_schema], form),
+    units = PlainRowText.units(socket.assigns[:editor_schema], form)
+
+    aligned =
+      Map.new(
+        Enum.uniq(for [key, _, _] <- units, do: key),
+        &{&1, PlainRowText.aligned(base, theirs, form, &1)}
+      )
+
+    for [key, i, _sub] = at <- units,
+        i < aligned[key],
         old = value_at(base, at),
         new = value_at(theirs, at),
         is_binary(old) and is_binary(new) and old != new and value_at(form, at) != new,
