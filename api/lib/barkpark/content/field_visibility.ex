@@ -215,6 +215,13 @@ defmodule Barkpark.Content.FieldVisibility do
   defp apply_op("count_neq", value, n) when is_integer(n), do: count_of(value) != n
   defp apply_op("count_gt", value, n) when is_integer(n), do: count_of(value) > n
   defp apply_op("count_lt", value, n) when is_integer(n), do: count_of(value) < n
+
+  # A whole float (2.0, as a JSON round trip may write it) counts as that
+  # integer, like the Studio reads it; a non-whole float stays unevaluable.
+  defp apply_op(op, value, n)
+       when op in ~w(count_eq count_neq count_gt count_lt) and is_float(n) and n == trunc(n),
+       do: apply_op(op, value, trunc(n))
+
   defp apply_op("neq", value, expected), do: value != expected
   defp apply_op("in", value, list) when is_list(list), do: value in list
   defp apply_op("in", _, _), do: false
