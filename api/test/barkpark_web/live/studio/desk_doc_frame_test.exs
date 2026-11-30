@@ -74,7 +74,7 @@ defmodule BarkparkWeb.Studio.DeskDocFrameTest do
     {"Summary", "text"},
     {"Body", "rich"},
     {"Cover", "box"},
-    {"Tags", "rows"},
+    {"Tags", "block"},
     {"Author", "chip"},
     {"Featured", "switch"}
   ]

@@ -15,22 +15,27 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
       document there: `nav_group` nil), in schema order, inside its fieldset
       where it names one (`Desk.Fieldsets`): a set is its legend over all
       its fields;
-    * a v1 object is one block: the editor draws it as read-only JSON in a
-      box, with no inputs inside.
+    * a v1 object or array is one block: the editor draws it as read-only
+      JSON in a box, with no inputs inside;
+    * a composite is its legend over a label and a line per sub-field, in
+      the editor's own fieldset (task-3fe7fa7e658c88ab).
 
   Left out: a field with `hidden: true`, and one with a `visibleWhen` (its
   condition reads the document, which is not read yet). The rows stop at
   `@max_rows`, and before what the frame cannot place where the editor will:
   a field whose type has no bone (`kind/1` is nil: its input's height is not
-  known, as a composite's, an `arrayOf`'s or a colour's), a fieldset that
-  folds, sets its fields in columns or holds such a field. Each bone is as
-  tall as the editor's input for that type when empty.
+  known, as an `arrayOf`'s or a colour's), a composite with anything but
+  plain string sub-fields in one open fieldset (`composite?/1`), a fieldset
+  that folds, sets its fields in columns or holds such a field. Each bone is
+  as tall as the editor's input for that type when empty. A codelist's is
+  its flat `<select>`'s: the frame does not read the list, so a long list's
+  combobox or tree picker is drawn the same.
   The tab strip is the schema's groups that hold a field this shape shows,
   as `Desk.FieldGroups.shown/2` draws them.
 
   `frame/1` draws the shape with the editor's own markup and classes: the
   title bar, `.editor-body`, `.editor-meta`, `.bp-tab-bar`, `.editor-field`,
-  `fieldset.fieldset-group`. The editor's rules (`Desk.DocStyle`,
+  `fieldset.fieldset-group`, `fieldset.bp-field-composite`. The editor's rules (`Desk.DocStyle`,
   `Desk.Fieldsets.css/0`) size the frame too, so each label sits where the
   editor's will (task-701530cce0789b8f piece 3; the probe's `form` check).
   """
@@ -49,9 +54,20 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   # A set's legend counts as a row.
   @max_rows 12
 
-  @type kind :: :line | :date | :text | :rich | :box | :rows | :chip | :switch | :block
+  @type kind ::
+          :line
+          | :date
+          | :text
+          | :rich
+          | :box
+          | :media
+          | :chip
+          | :codelist
+          | :localized
+          | :switch
+          | :block
   @type field_row :: %{label: String.t(), kind: kind()}
-  @type set_row :: %{label: String.t(), kind: :set, rows: [field_row()]}
+  @type set_row :: %{label: String.t(), kind: :set | :composite, rows: [field_row()]}
   @type t :: %{title: String.t(), tabs: [String.t()], rows: [field_row() | set_row()]}
 
   @doc """
@@ -150,7 +166,8 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
             <legend><span>{row.label}</span></legend>
             <div class="fieldset"><.field :for={inner <- row.rows} row={inner} /></div>
           </fieldset>
-          <.field :if={row.kind != :set} row={row} />
+          <.composite :if={row.kind == :composite} row={row} />
+          <.field :if={row.kind not in [:set, :composite]} row={row} />
         <% end %>
       </div>
     </div>
@@ -164,6 +181,26 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
     <div class="editor-field dk-docframe-row" data-kind={@row.kind}>
       <span class="editor-field-label">{@row.label}</span>
       <span class={["dk-bone", "dk-docframe-#{@row.kind}"]}></span>
+    </div>
+    """
+  end
+
+  # The editor's composite (`CompositeField`): its legend, then each
+  # sub-field's label over its input.
+  attr :row, :map, required: true
+
+  defp composite(assigns) do
+    ~H"""
+    <div class="editor-field editor-field-self-titled dk-docframe-row" data-kind="composite">
+      <fieldset class="bp-field bp-field-composite">
+        <legend class="bp-field-title">{@row.label}</legend>
+        <div class="bp-field-body">
+          <div :for={sub <- @row.rows} class="bp-subfield">
+            <span class="bp-field-label">{sub.label}</span>
+            <span class="dk-bone dk-docframe-sub"></span>
+          </div>
+        </div>
+      </fieldset>
     </div>
     """
   end
@@ -185,36 +222,41 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   height the frame does not know (measured in the desk's editor).
   """
   @spec kind(map()) :: kind() | nil
-  # A portableDocument has no input of its own: the editor gives it the
-  # plain text input.
+  # A portableDocument has no input of its own, nor has a portableText the
+  # editor is handed as is (a stored one is a richText): the editor gives
+  # them the plain text input.
   def kind(%{"type" => type})
-      when type in ~w(string slug number url email select geopoint file portableDocument),
+      when type in ~w(string slug number url email select geopoint file portableDocument portableText),
       do: :line
 
   def kind(%{"type" => type}) when type in ~w(date datetime), do: :date
   def kind(%{"type" => "text"}), do: :text
-  def kind(%{"type" => type}) when type in ~w(richText portableText), do: :rich
+  def kind(%{"type" => "richText"}), do: :rich
 
-  # An array with a layout of its own (tags, a grid) is not the plain list.
-  def kind(%{"type" => "array", "options" => %{"layout" => _}}), do: nil
-
+  # An array with a block member is stored as a richText
+  # (`RichTextFormat.normalise_field/1`). Any other v1 array, and a v1
+  # object, is read-only JSON in a box (`FieldInputs.input/1`).
   def kind(%{"type" => "array"} = field) do
-    of = List.wrap(field["of"])
-    blocks = Enum.count(of, &match?(%{"type" => "block"}, &1))
-
-    cond do
-      blocks == 0 -> :rows
-      blocks == length(of) -> :rich
-      # Blocks with other members: not measured.
-      true -> nil
-    end
+    if Enum.any?(List.wrap(field["of"]), &match?(%{"type" => "block"}, &1)),
+      do: :rich,
+      else: :block
   end
 
-  def kind(%{"type" => "image"}), do: :box
-  def kind(%{"type" => "reference"}), do: :chip
-  def kind(%{"type" => "boolean"}), do: :switch
-  # A v1 object is read-only JSON in a box (`FieldInputs.input/1`).
   def kind(%{"type" => "object"}), do: :block
+  def kind(%{"type" => "image"}), do: :box
+  # The media picker (`bp-media-picker`), not the reference picker.
+  def kind(%{"type" => "reference", "refType" => "mediaAsset"}), do: :media
+  def kind(%{"type" => "reference"}), do: :chip
+  def kind(%{"type" => "codelist"}), do: :codelist
+  def kind(%{"type" => "boolean"}), do: :switch
+
+  # A plain one's language tabs over one textarea (`LocalizedTabs`). With no
+  # language it is its legend alone; a rich one draws a rich text editor.
+  def kind(%{"type" => "localizedText"} = field) do
+    if match?([_ | _], field["languages"]) and field["format"] in [nil, "plain"],
+      do: :localized
+  end
+
   def kind(_field), do: nil
 
   # A field whose showing is known without the document.
@@ -233,7 +275,34 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
       Enum.all?(members, &kind/1)
   end
 
-  defp placed?({:field, field}), do: kind(field) != nil
+  defp placed?({:field, field}), do: kind(field) != nil or composite?(field)
+
+  # A composite the frame draws as `CompositeField` will: open, at the top
+  # level, with no tabs, no description and only plain string sub-fields
+  # (each a label over a `bp-input`). A read-only one is drawn as a labelled
+  # row to a reader who is not an admin.
+  defp composite?(%{"type" => "composite", "fields" => [_ | _] = subs} = field) do
+    not Fieldsets.folds?(Fieldsets.options(field)) and field["readOnly"] != true and
+      blank?(field["description"]) and List.wrap(field["groups"]) == [] and
+      Enum.all?(subs, &plain_sub?/1)
+  end
+
+  defp composite?(_field), do: false
+
+  defp plain_sub?(%{"type" => "string"} = sub),
+    do: known?(sub) and blank?(sub["description"]) and sub["onix"] == nil
+
+  defp plain_sub?(_sub), do: false
+
+  defp blank?(text), do: text in [nil, ""]
+
+  defp entry_row({:field, %{"type" => "composite"} = field}) do
+    %{
+      label: to_string(label(field)),
+      kind: :composite,
+      rows: for(sub <- field["fields"], do: row(sub_label(sub), :line))
+    }
+  end
 
   defp entry_row({:field, field}), do: row(label(field), kind(field))
 
@@ -249,7 +318,7 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   defp cap([], _max), do: []
   defp cap(_rows, max) when max <= 0, do: []
 
-  defp cap([%{kind: :set, rows: inner} = set | rest], max),
+  defp cap([%{kind: kind, rows: inner} = set | rest], max) when kind in [:set, :composite],
     do: [%{set | rows: Enum.take(inner, max - 1)} | cap(rest, max - 1 - length(inner))]
 
   defp cap([row | rest], max), do: [row | cap(rest, max - 1)]
@@ -262,6 +331,16 @@ defmodule BarkparkWeb.Studio.Desk.DocFrame do
   end
 
   defp label(field), do: field["title"] || field["name"]
+
+  # A sub-field's label, as `CompositeField` names it.
+  defp sub_label(%{"title" => title}) when is_binary(title) and title != "", do: title
+
+  defp sub_label(sub) do
+    (sub["name"] || "")
+    |> String.replace(~r/[_\-]+/, " ")
+    |> String.split(" ", trim: true)
+    |> Enum.map_join(" ", &String.capitalize/1)
+  end
 
   defp row(label, kind), do: %{label: to_string(label || ""), kind: kind}
 

@@ -59,6 +59,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
@@ -337,11 +338,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
       schema = socket.assigns[:editor_schema]
 
       rows = row_units(schema, form)
+      # And each string of a row that names no one row (task-42658760bbb1641b).
+      plain = PlainRowText.units(schema, form)
 
       {socket, values, seqs} =
         schema
         |> born_units(form)
-        |> Kernel.++(for p <- rows, do: {p, value_at(form, p)})
+        |> Kernel.++(for p <- rows ++ plain, do: {p, value_at(form, p)})
         |> Enum.reduce({socket, %{}, %{}}, fn {key, value}, {s, values, seqs} ->
           {s, seq} = next_seq(s)
           name = input_name(key)
@@ -361,7 +364,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
             values: values,
             seqs: seqs,
             # A row string's digest is bound to its row (`RowConfirmed`).
-            oks: Map.merge(TextConfirmed.oks(values), RowConfirmed.oks(form, rows))
+            oks:
+              values
+              |> TextConfirmed.oks()
+              |> Map.merge(RowConfirmed.oks(form, rows))
+              |> Map.merge(PlainRowText.oks(form, plain))
           })
     end
   end
