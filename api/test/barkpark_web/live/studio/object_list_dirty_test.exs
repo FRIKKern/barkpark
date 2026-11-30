@@ -252,4 +252,18 @@ defmodule BarkparkWeb.Studio.ObjectListDirtyTest do
     assert [%{"box" => %{"in" => %{"kids" => kids}}}] = rows
     assert Enum.map(kids, & &1["_key"]) == ~w(x n a)
   end
+
+  test "RemovedRows: a row B moved between two objects' lists is not added or dropped" do
+    o = fn k, kids -> %{"_key" => k, "box" => %{"kids" => kids}} end
+    leaf = fn k -> %{"_key" => k, "v" => k} end
+    base = [o.("s", [leaf.("a"), leaf.("x")]), o.("t", [leaf.("c")])]
+    theirs = [o.("s", [leaf.("a")]), o.("t", [leaf.("c"), leaf.("x")])]
+
+    {rows, lost} = RemovedRows.drop("rows", base, base, theirs)
+    assert lost == []
+    rows = rows |> RemovedRows.add(base, theirs) |> RemovedRows.order(base, theirs)
+    kids = Enum.map(rows, fn r -> Enum.map(r["box"]["kids"], & &1["_key"]) end)
+    # Kept as it was, so the result is not theirs and the clash stays.
+    assert kids == [~w(a x), ~w(c)]
+  end
 end

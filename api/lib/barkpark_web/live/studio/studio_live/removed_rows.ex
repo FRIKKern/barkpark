@@ -109,7 +109,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
       # An object in the row (task-6adfb6c15f80a37d): the lists in it.
       {k, %{} = v}, lost ->
         if is_map(b[k]) and is_map(t[k]) do
-          {v, words} = inner_drop("#{at}.#{k}", v, b[k], t[k])
+          {v, words} = inner_drop("#{at}.#{k}", v, b[k], t[k], moved)
           {{k, v}, lost ++ words}
         else
           {{k, v}, lost}
