@@ -436,6 +436,14 @@ defmodule Barkpark.Content.Broadcast do
     maybe_dispatch_webhook(dataset, action, type, doc_id, document, event_id, opts)
   end
 
+  @doc """
+  Broadcast `msg` on `topic` now, or, inside a transaction, when the queue
+  owner flushes it after the commit (the rule every document broadcast
+  follows). For a writer outside this module (`SchemaChanges`).
+  """
+  @spec broadcast_after_commit(String.t(), term()) :: :ok | {:error, term()} | term()
+  def broadcast_after_commit(topic, msg), do: maybe_broadcast(topic, msg)
+
   # Defer if we're inside a transaction; broadcast immediately otherwise.
   defp maybe_broadcast(topic, msg) do
     if Repo.in_transaction?() do
