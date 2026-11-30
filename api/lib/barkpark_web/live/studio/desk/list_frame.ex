@@ -18,6 +18,13 @@ defmodule BarkparkWeb.Studio.Desk.ListFrame do
   save that follows is dropped (`doc_frame/2`). Should the two ever come
   the other way round, the `{:doc_updated}` is taken and named, and the list
   frame after it is dropped.
+
+  The open document is named by its published id AND its type: documents
+  are unique on `(doc_id, type, dataset)`, and the list topic carries every
+  type, so another type's document with the same id is not the open one.
+  The dataset needs no check: the list topics are keyed by it
+  (`Broadcast.workspace_list_topic/2`, `global_list_topic/1`), and
+  `LiveRefresh.subscribe/2` swaps them when the dataset changes.
   """
 
   import Phoenix.Component, only: [assign: 3]
@@ -31,12 +38,12 @@ defmodule BarkparkWeb.Studio.Desk.ListFrame do
   @doc "Takes the list frame `msg` into the editor when it is the open document's."
   def take(socket, %{doc_id: doc_id, rev: rev, sender: sender, doc: %{}} = msg)
       when is_binary(doc_id) and is_binary(rev) and sender != self() do
-    case open_id(socket) do
+    case open_key(socket) do
       nil ->
         socket
 
       open ->
-        if Content.published_id(doc_id) == open and not taken?(socket, msg) do
+        if key(msg) == open and not taken?(socket, msg) do
           {:noreply, socket} = EditorHost.handle_info({:doc_updated, msg}, socket)
           remember(socket, open, mark(msg))
         else
@@ -56,15 +63,15 @@ defmodule BarkparkWeb.Studio.Desk.ListFrame do
     if taken?(socket, msg) do
       {:noreply, socket}
     else
-      open = open_id(socket)
+      open = open_key(socket)
       {:noreply, socket} = EditorHost.handle_info(message, socket)
       {:noreply, note(socket, open, msg)}
     end
   end
 
-  defp note(socket, open, %{doc_id: doc_id, rev: rev, sender: sender} = msg)
-       when is_binary(open) and is_binary(doc_id) and is_binary(rev) and sender != self() do
-    if Content.published_id(doc_id) == open, do: remember(socket, open, mark(msg)), else: socket
+  defp note(socket, {_, _} = open, %{doc_id: doc_id, rev: rev, sender: sender} = msg)
+       when is_binary(doc_id) and is_binary(rev) and sender != self() do
+    if key(msg) == open, do: remember(socket, open, mark(msg)), else: socket
   end
 
   defp note(socket, _open, _msg), do: socket
@@ -73,19 +80,26 @@ defmodule BarkparkWeb.Studio.Desk.ListFrame do
   def taken?(socket, %{doc_id: doc_id, rev: rev} = msg)
       when is_binary(doc_id) and is_binary(rev) do
     case socket.assigns[:desk_list_took] do
-      {open, marks} -> open == Content.published_id(doc_id) and mark(msg) in marks
+      {open, marks} -> open == key(msg) and mark(msg) in marks
       _ -> false
     end
   end
 
   def taken?(_socket, _msg), do: false
 
-  defp open_id(socket) do
+  # The open document: published id and type.
+  defp open_key(socket) do
     case socket.assigns[:editor_doc] do
-      %{doc_id: id} when is_binary(id) -> Content.published_id(id)
-      _ -> nil
+      %{doc_id: id, type: type} when is_binary(id) and is_binary(type) ->
+        {Content.published_id(id), type}
+
+      _ ->
+        nil
     end
   end
+
+  # The document a message names: published id and type.
+  defp key(%{doc_id: doc_id} = msg), do: {Content.published_id(doc_id), msg[:type]}
 
   # A save names its message by revision; a discard or a delete carries the
   # revision of the row it removed, which an earlier save's message named

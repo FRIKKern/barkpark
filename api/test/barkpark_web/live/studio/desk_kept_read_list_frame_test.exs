@@ -244,4 +244,55 @@ defmodule BarkparkWeb.Studio.DeskKeptReadListFrameTest do
     assert assigns(a).editor_form["title"] == "From B2",
            "the late list frame put #{inspect(assigns(a).editor_form["title"])} back"
   end
+
+  # Documents are unique on (doc_id, type, dataset), and the list topic
+  # carries every type: B's save of another type's document with the same
+  # id is not the open document's (review of #30017, probe P1).
+  test "B saves another type's document with the same id: the open editor keeps its own", c do
+    [one, _two] = c.ids
+    other = "other_" <> c.type
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => other,
+          "title" => "Other type",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+        },
+        @dataset
+      )
+
+    {:ok, _} =
+      Content.create_document(other, %{"doc_id" => one, "title" => "Other's own"}, @dataset)
+
+    {:ok, a, _} = live(c.conn, href(c, one))
+    render_async(a, 5_000)
+    assert eventually(fn -> assigns(a)[:editor_form]["title"] == "Fixture 1" end)
+
+    :ok =
+      Phoenix.PubSub.subscribe(
+        Barkpark.PubSub,
+        Barkpark.Content.Broadcast.workspace_list_topic(@dataset, c.ws_id)
+      )
+
+    {:ok, _} =
+      Task.async(fn ->
+        Content.upsert_document(other, %{"doc_id" => one, "title" => "OTHER TYPE B"}, @dataset)
+      end)
+      |> Task.await(5_000)
+
+    assert_receive {:document_changed, %{type: ^other, doc: %{title: "OTHER TYPE B"}}},
+                   5_000,
+                   "the other type's save sent no list frame: no test"
+
+    render(a)
+    s = assigns(a)
+
+    assert s.editor_form["title"] == "Fixture 1",
+           "another type's save went into the open editor: #{inspect(s.editor_form["title"])}"
+
+    assert s.editor_doc.type == c.type
+    assert s[:desk_list_took] == nil
+  end
 end
