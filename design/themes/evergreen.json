@@ -125,7 +125,7 @@
     "status.danger.dark": "status red (dark) — PINNED",
     "status.info.light": "status blue seed (same light+dark); light fails AA 4.5 on white — PINNED, AA retint is a filed follow-up (charter D14iii)",
     "status.info.dark": "status blue seed — PINNED",
-    "onStatus.danger-fg.light": "asymmetric near-white 98% mirroring shadcn --destructive-fg (the other 7 on-status fg derive white natively)",
+    "onStatus.danger-fg.light": "asymmetric near-white 98% mirroring shadcn --destructive-fg (the other 7 on-status fg derive natively: white or near-ink, by contrast with the fill)",
     "cliCalloutNeutral.light": "pdrender neutral callout tone #374151 — OKLCH derivation vs the status family deferred (charter D20)",
     "cliCalloutNeutral.dark": "pdrender neutral callout tone (dark) — deferred",
     "paperCallout.dark.success.bg": "dark tone family entered the SLOTS contract via ts-w3c's emit-literal lift; pinned at capture parity like the light tones — deriving them is a filed follow-up, never a silent retint",
