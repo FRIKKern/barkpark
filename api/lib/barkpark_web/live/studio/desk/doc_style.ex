@@ -101,7 +101,8 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       .dk .dk-edit .view-tabs [role=tab], .dk .dk-docframe .view-tabs > span { font: inherit; font-size: 13px; font-weight: 500; padding: 3px 8px; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
       .dk .dk-edit .view-tabs [role=tab]:hover { background: var(--dk-icon-btn-hover); }
       .dk .dk-edit .view-tabs [role=tab][aria-selected="true"], .dk .dk-docframe .view-tabs > .is-on { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); }
-      html[data-theme="dark"] .dk .dk-edit fieldset.bp-field-array, html[data-theme="dark"] .dk :is(.dk-edit, .dk-docframe) .bp-field-composite, html[data-theme="dark"] .dk .dk-edit .bp-field-codelist, html[data-theme="dark"] .dk .dk-edit .bp-field-localized, html[data-theme="dark"] .dk .dk-edit .bp-array-row, html[data-theme="dark"] .dk .dk-edit .ref-selected { background: var(--dk-bg); }
+      html[data-theme="dark"] .dk .dk-edit fieldset.bp-field-array, html[data-theme="dark"] .dk .dk-edit .bp-field-composite, html[data-theme="dark"] .dk .dk-edit .bp-field-codelist, html[data-theme="dark"] .dk .dk-edit .bp-field-localized, html[data-theme="dark"] .dk .dk-edit .bp-array-row, html[data-theme="dark"] .dk .dk-edit .ref-selected { background: var(--dk-bg); }
+      html[data-theme="dark"] .dk .dk-docframe .bp-field-composite { background: var(--dk-bg); }
       .dk :is(.dk-edit, .dk-docframe) .editor-body.editor-panel-main { max-width: none; padding: 28px max(20px, calc(50% - 300px)) 161px; }
       .dk :is(.dk-edit, .dk-docframe) .editor-meta { display: block; margin: 0 0 52px; color: var(--dk-muted); font-size: 13px; line-height: 19px; }
       .dk :is(.dk-edit, .dk-docframe) .dk-kind { font-size: 13px; line-height: 19px; color: var(--dk-muted); }
