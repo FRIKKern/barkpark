@@ -135,7 +135,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # (`fresher/2`): the save was written over it, so the store already holds
   # what it carried.
   def doc_updated(%{sender: sender, doc: doc_data} = msg, socket) do
-    doc_data = fresher(doc_data, socket.assigns[:editor_doc])
+    doc_data = fresher(with_rev(doc_data, msg), socket.assigns[:editor_doc])
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
@@ -244,6 +244,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     do: if(DateTime.compare(sent, own) == :lt, do: doc, else: frame)
 
   defp fresher(frame, _doc), do: frame
+
+  # The frame's own rev, which the message carries beside it: the draft rev
+  # this tab shows once it takes the frame in (`base_doc/1`), which Discard
+  # is fenced on (task-1c2abacebe9e2402).
+  defp with_rev(%{} = frame, %{rev: rev}) when is_binary(rev), do: Map.put_new(frame, :rev, rev)
+  defp with_rev(frame, _msg), do: frame
 
   # The remote save taken into the form, and the unsaved fields it rewrote
   # so both changes cannot stand (`clash/4`); `:all` when the whole buffer

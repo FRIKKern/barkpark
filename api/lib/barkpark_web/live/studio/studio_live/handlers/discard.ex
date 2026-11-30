@@ -39,9 +39,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
     if doc && type && is_draft && has_published do
       pub_id = Content.published_id(doc.doc_id)
 
-      opts = shown_rev(socket) ++ Shared.hook_opts(socket)
-
-      case Content.discard_draft(pub_id, type, socket.assigns.dataset, opts) do
+      case discard(socket, pub_id, type) do
         {:ok, _} ->
           base = Enum.take(socket.assigns.nav_path, length(socket.assigns.nav_path) - 1)
           new_path = base ++ [pub_id]
@@ -77,14 +75,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
   # Fenced on the draft this page shows: a newer one (a save this page never
   # heard) is kept, and the page reads it (task-1c2abacebe9e2402). The page
   # shows the newest draft this tab has seen (`Lifecycle.base_doc/1`): its own
-  # last save, or another editor's frame it took in.
-  defp shown_rev(socket) do
+  # last save, or another editor's frame it took in, with the frame's rev. A
+  # shown version with no draft rev deletes nothing: it is refused as a newer
+  # draft is, and the page reads the store.
+  defp discard(socket, pub_id, type) do
     case Lifecycle.base_doc(socket) do
-      %{doc_id: id, rev: rev} when is_binary(rev) ->
-        if DraftId.draft?(id), do: [expected_rev: rev], else: []
+      %{doc_id: id, rev: rev} when is_binary(rev) and rev != "" ->
+        if DraftId.draft?(id),
+          do:
+            Content.discard_draft(
+              pub_id,
+              type,
+              socket.assigns.dataset,
+              [expected_rev: rev] ++ Shared.hook_opts(socket)
+            ),
+          else: {:error, {:rev_mismatch, :not_a_draft}}
 
       _ ->
-        []
+        {:error, {:rev_mismatch, :no_rev}}
     end
   end
 end

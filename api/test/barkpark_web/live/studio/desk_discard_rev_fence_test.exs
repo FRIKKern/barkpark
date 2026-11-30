@@ -87,6 +87,18 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
       )
   end
 
+  # B's save through the store: A's socket hears its frame and shows it.
+  defp heard_save(ctx, view, title) do
+    {:ok, _} =
+      Content.upsert_document(
+        ctx.type,
+        %{"doc_id" => Content.draft_id(ctx.id), "title" => title},
+        @dataset
+      )
+
+    assert eventually(fn -> title_shown?(view, title) end), "A never heard B's save"
+  end
+
   defp draft_title(ctx) do
     case Content.get_document(Content.draft_id(ctx.id), ctx.type, @dataset) do
       {:ok, doc} -> doc.title
@@ -125,6 +137,42 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
 
       assert eventually(fn -> title_shown?(view, "B newer") end),
              "A's editor does not show the newer draft"
+    end
+
+    # #29825 r1 review: a frame A took in carried no rev, so after the first
+    # save A heard the fence was off.
+    test "#{surface}: after a heard save from B, a discard from before C's unheard save keeps C's draft",
+         ctx do
+      view = open(ctx, @surface)
+      heard_save(ctx, view, "B heard")
+      unheard_save(ctx, "C newer")
+
+      discard(view)
+
+      assert draft_title(ctx) == "C newer", "the discard deleted C's newer draft"
+
+      assert has_element?(
+               view,
+               "#studio-flash .flash",
+               "The document changed since you loaded it"
+             )
+
+      assert eventually(fn -> title_shown?(view, "C newer") end)
+
+      # A now sees C's draft: a second press discards it.
+      discard(view)
+      assert draft_title(ctx) == nil
+      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
+    end
+
+    test "#{surface}: after a heard save from B, a discard discards B's draft", ctx do
+      view = open(ctx, @surface)
+      heard_save(ctx, view, "B heard")
+
+      discard(view)
+
+      assert draft_title(ctx) == nil, "the draft A was shown was not discarded"
+      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
     end
 
     test "#{surface}: a discard after A's own edit still discards", ctx do
