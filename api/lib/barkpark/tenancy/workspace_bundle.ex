@@ -803,6 +803,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           |> Enum.map(& &1["name"])
           |> Enum.filter(&table_exists?/1)
 
+        __MODULE__.PaperSlugCheck.restore!(manifest, dumps)
+
         # No try/after: every statement below runs inside THIS transaction, so a
         # member failure rolls back DDL and data alike, and the ORIGINAL exception
         # propagates untouched (no after-clause makes it a 25P02, task-63a199c0a0ce2a06).
@@ -817,8 +819,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
             LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
             fks
           end)
-
-        __MODULE__.PaperSlugCheck.restore!(manifest, dumps)
 
         stats =
           manifest["tables"]

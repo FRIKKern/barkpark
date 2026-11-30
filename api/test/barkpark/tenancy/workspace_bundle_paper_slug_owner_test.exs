@@ -11,8 +11,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugOwnerTest do
       (`import_bundle(…, into_dataset: …)`), with `DatasetRemapError`
       `paper_slug_taken`;
     * a restore of the Default workspace itself (`import_bundle/2`), with
-      `InvalidBundleError` `paper_slug_taken`, when a resident paper of a
-      project the bundle does not carry holds the slug.
+      `InvalidBundleError` `paper_slug_taken`, when the bundle would give a
+      project its first published paper at a slug a resident paper the
+      bundle does not carry holds. That is the publish door's rule.
 
   A bundle that carries both rows of an old same-slug pair (rows written
   before the rule, `PaperSlugFixtures`) still restores: it brings back what
@@ -159,6 +160,34 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugOwnerTest do
       assert e.code == "paper_slug_taken"
       assert e.message =~ "/papers/#{c.slug}"
       assert published_projects(c.ws, c.ds, c.slug) == [p3.id]
+    end
+
+    # The door lets a project that already holds a published row publish
+    # again (`SlugOwner.check/5`), so the restore does too.
+    test "a backup from before an old same-slug pair, carrying only P1's row, restores", c do
+      paper!(c.ws, c.p1, c.ds, c.slug, "First")
+      {:ok, bundle} = WorkspaceBundle.export(c.ws.id)
+      p2 = create_project!(c.ws)
+      schema!(c.ws, p2, c.ds)
+      paper!(c.ws, p2, c.ds, c.slug, "Twin", &PaperSlugFixtures.upsert_paper/1)
+
+      assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+      assert published_projects(c.ws, c.ds, c.slug) == Enum.sort([c.p1.id, p2.id])
+    end
+
+    test "a full backup restores over an unscoped legacy paper at the slug", c do
+      paper!(c.ws, c.p1, c.ds, c.slug, "Ours")
+      seed = paper!(c.ws, c.p1, c.ds, c.slug <> "-u", "Unscoped")
+
+      {1, _} =
+        Repo.update_all(from(d in Document, where: d.id == ^seed.id),
+          set: [doc_id: c.slug, workspace_id: nil, project_id: nil, dataset_id: nil]
+        )
+
+      {:ok, bundle} = WorkspaceBundle.export(c.ws.id)
+
+      assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+      assert published_projects(c.ws, c.ds, c.slug) == [c.p1.id]
     end
 
     test "a bundle that carries both rows of an old same-slug pair restores", c do
