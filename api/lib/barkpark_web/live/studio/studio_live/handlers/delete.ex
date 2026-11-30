@@ -134,6 +134,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
            |> push_patch(to: Shared.studio_path(socket, new_path, socket.assigns.dataset))
            |> focus_after_delete(doc, type)}
 
+        # One of the type's fixed documents (`Content.FixedDocuments`): the
+        # menu leaves Delete out, so this is a stale page or a forced event.
+        {:error, {:fixed_document, :delete, _type, _id}} ->
+          {:noreply,
+           socket
+           |> assign(show_delete: false, delete_refs: [])
+           |> put_flash(
+             :error,
+             gettext("This is a fixed document of its type, so it cannot be deleted.")
+           )}
+
         # A generic failure (not_found, rev_mismatch, …) must NOT be mistaken
         # for success: the doc still exists, so close the modal but stay put
         # and surface the error instead of silently navigating away.

@@ -43,7 +43,7 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
     baseline = default_doc_actions(assigns, ctx)
     disabled = disabled_action_names(ctx)
 
-    withheld = withheld_action_names(assigns[:editor_schema])
+    withheld = withheld_action_names(assigns[:editor_schema]) ++ fixed_withheld(assigns)
 
     [baseline: baseline, ctx: ctx]
     |> Barkpark.Plugins.Registry.collect_doc_actions()
@@ -90,6 +90,25 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
     assigns = socket_to_assigns(socket_or_assigns)
     name not in withheld_action_names(assigns[:editor_schema])
   end
+
+  # A type with fixed documents (`Content.FixedDocuments`) refuses any new
+  # document, so a duplicate, and the delete of a listed one, with 409
+  # `fixed_document`. The menu leaves both out. The events stay open: the
+  # server refuses them and the delete names the reason (`Handlers.Delete`).
+  defp fixed_withheld(%{editor_schema: %{fixed_documents: ids}} = assigns) when is_list(ids) do
+    delete =
+      case doc_id_from_assigns(assigns) do
+        id when is_binary(id) ->
+          if Barkpark.Content.DraftId.published_id(id) in ids, do: ["delete-doc"], else: []
+
+        _ ->
+          []
+      end
+
+    ["duplicate-doc" | delete]
+  end
+
+  defp fixed_withheld(_assigns), do: []
 
   defp singleton_schema?(schema) when is_map(schema),
     do: Map.get(schema, :singleton) == true or Map.get(schema, "singleton") == true

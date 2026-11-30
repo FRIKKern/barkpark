@@ -5,7 +5,8 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   `IncomingRefs`), Discard draft (Sanity's "Discard changes": a draft over a
   published document), Duplicate and Delete, as the Studio offers them for
   the open document (`DocActions.resolved_doc_actions/1`, so a singleton has
-  no Unpublish, Duplicate or Delete, and a plugin's resolver applies). Discard
+  no Unpublish, Duplicate or Delete, a type with fixed documents no Duplicate
+  and no Delete on a listed one, and a plugin's resolver applies). Discard
   asks first: the Studio's own dialog, with the published version kept. Each item
   sends the Studio's own event to the page, which hands it to the editor
   (`EditorHost`): nothing here writes.
