@@ -382,6 +382,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   Then the post is held whenever the page numbers its values: never words
   written over B's that the page was not shown. A page that took any of
   this socket's numbers there showed this socket's form.
+
+  A page with no number at all for a row the store holds elsewhere (a row
+  A added on the old socket, task-6682fbe815b55cfc) says nothing of what it
+  was shown there either: held too.
   """
   def row_untaken?(socket, posted, seen, same_row?) when is_binary(seen) do
     seen = decode_seen(seen)
@@ -389,8 +393,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     n = Map.get(seen, name) || Map.get(drawn_numbers(seen), name)
     born = for {_key, entries} <- history(socket), {seq, _, :born} <- entries, do: seq
 
-    Map.get(seen, "v") == @seen_version and is_integer(n) and born != [] and
-      (not same_row? or n < Enum.min(born))
+    Map.get(seen, "v") == @seen_version and born != [] and
+      cond do
+        is_integer(n) -> not same_row? or n < Enum.min(born)
+        is_nil(n) -> not same_row?
+        true -> false
+      end
   end
 
   def row_untaken?(_socket, _posted, _seen, _same_row?), do: false
