@@ -1219,7 +1219,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   # The paper pane's Publish action. The wall runs inside
   # `Content.publish_document/4`; this seam translates each refusal into the
   # plain language `Shared.do_action/3` speaks. `{:halted, reason}` carries the
-  # hollow-body copy verbatim, and `{:slug_taken, _}` the server's sentence.
+  # hollow-body copy verbatim, and `{:slug_taken, _}` `BulkTally`'s sentence.
   def paper_publish(socket) do
     paper_meta_write(socket, fn socket, paper ->
       type = doc_field(paper, :type) || Content.paper_type()
@@ -1281,8 +1281,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
             gettext("Publish blocked: %{detail}", detail: Shared.format_wall_details(payload))
           )
 
-        {:error, {:slug_taken, %{message: message}}} ->
-          put_flash(socket, :error, gettext("Publish blocked: %{reason}", reason: message))
+        {:error, {:slug_taken, %{slug: slug}}} ->
+          put_flash(socket, :error, Shared.BulkTally.publish_blocked(slug))
 
         {:error, _} ->
           put_flash(socket, :error, gettext("Publish failed"))
