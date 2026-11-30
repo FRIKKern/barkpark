@@ -143,6 +143,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # (`fresher/2`): the save was written over it, so the store already holds
   # what it carried.
   #
+  # A frame older than another editor's frame already taken is dropped
+  # (`older_than_taken?/2`, task-5c066a1b55cba8bf): each writer broadcasts
+  # from its own process, so two writers' frames can come in either order,
+  # and the older one put its text back over the newer one the store holds.
+  #
   # A frame of another document is dropped (`open_doc?/2`,
   # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
   # frame already in the mailbox when the editor moved to another document,
@@ -156,6 +161,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply, socket}
 
       not open_doc?(frame, socket.assigns.editor_doc) ->
+        {:noreply, socket}
+
+      older_than_taken?(frame, socket) ->
         {:noreply, socket}
 
       other_project?(msg, socket.assigns) ->
@@ -262,6 +270,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
   defp fresher(frame, _doc), do: frame
 
+  # The frame is stamped before another editor's frame this tab already took
+  # in (`editor_store_doc`), over the row it still holds: the same rule as
+  # `base_doc/1`, so a read, a write, a Discard or a Publish of this tab's
+  # since then lets any frame in again.
+  defp older_than_taken?(%{updated_at: %DateTime{} = sent}, socket) do
+    case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
+      {%{doc_id: id, updated_at: %DateTime{} = seen}, %{doc_id: own_id} = own} ->
+        Content.published_id(id) == Content.published_id(own_id) and
+          socket.assigns[:editor_store_over] == row_key(own) and
+          DateTime.compare(sent, seen) == :lt
+
+      _ ->
+        false
+    end
+  end
+
+  defp older_than_taken?(_frame, _socket), do: false
+
   # The frame's own rev, which the message carries beside it: the draft rev
   # this tab shows once it takes the frame in (`base_doc/1`), which Discard
   # is fenced on (task-1c2abacebe9e2402).
@@ -313,8 +339,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
-      # A row the other editor removed stays removed; A's words in one A
-      # changed go to the banner (`RemovedRows`, task-4e5a5f644b7c38cc).
+      # A row the other editor removed stays removed, and one it added
+      # stays; A's words in a removed one A changed go to the banner
+      # (`RemovedRows`, task-4e5a5f644b7c38cc, task-12aac8153ae09b62).
       {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
 
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
@@ -356,15 +383,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     end
   end
 
-  # A list that, without the rows theirs removed, is theirs no longer
-  # clashes: A's words in those rows are in `lost`.
+  # A list that, without the rows theirs removed and with the rows it
+  # added, is theirs no longer clashes: A's words in the removed rows are
+  # in `lost`.
   defp removed_rows(mine, clashed, base, theirs) do
     Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
-      case RemovedRows.drop(key, value, Map.get(base, key), Map.get(theirs, key)) do
-        {^value, _} ->
+      {b, t} = {Map.get(base, key), Map.get(theirs, key)}
+      {rows, words} = RemovedRows.drop(key, value, b, t)
+
+      case RemovedRows.add(rows, b, t) do
+        ^value ->
           {mine, clashed, lost}
 
-        {rows, words} ->
+        rows ->
           clashed = if rows == Map.get(theirs, key), do: List.delete(clashed, key), else: clashed
           {Map.put(mine, key, rows), clashed, lost ++ words}
       end
@@ -532,13 +563,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   row, older than that draft's frame (task-e82f6c625819d4f5, pinned in
   `desk_remote_title_header_test.exs`).
   """
-  def base_doc(socket) do
-    own = socket.assigns[:editor_doc]
+  def base_doc(socket), do: seen_doc(socket.assigns)
 
-    case socket.assigns[:editor_store_doc] do
+  @doc "`base_doc/1` from the assigns, for a render (`Desk.DocFooter`)."
+  def seen_doc(assigns) do
+    own = assigns[:editor_doc]
+
+    case assigns[:editor_store_doc] do
       %{doc_id: id} = seen when is_map(own) ->
         if Content.published_id(id) == Content.published_id(own.doc_id) and
-             socket.assigns[:editor_store_over] == row_key(own),
+             assigns[:editor_store_over] == row_key(own),
            do: fresher(seen, own),
            else: own
 

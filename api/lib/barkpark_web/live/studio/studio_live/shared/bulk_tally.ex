@@ -83,7 +83,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
 
   defp taken_note(base, slugs) do
     String.trim_trailing(base, ".") <>
-      ". #{length(slugs)} not published: another project in this workspace already publishes " <>
-      Enum.map_join(slugs, ", ", &"/papers/#{&1}") <> "."
+      ". #{length(slugs)} not published: #{owned(Enum.map_join(slugs, ", ", &"/papers/#{&1}"))}."
   end
+
+  @doc """
+  Why the paper at `slug` was not published: another project owns its public
+  URL. The desk's bulk summary says it (`Desk.BulkRun`).
+  """
+  @spec taken_reason(String.t()) :: String.t()
+  def taken_reason(slug), do: owned("/papers/#{slug}") <> ", so it was not published"
+
+  defp owned(urls), do: "another project in this workspace already publishes #{urls}"
 end
