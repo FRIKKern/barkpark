@@ -1,0 +1,38 @@
+{
+  "name": "command-plant-empty",
+  "family": "navigation",
+  "element": "ui-command",
+  "imports": [
+    "@ui-sdk/web/command"
+  ],
+  "summary": "The editor's command palette: a search box over the editor's commands in two groups, filtered by what is typed, with an empty line when nothing matches; the list scrolls past 18rem. Focus stays in the search box; the arrows move the highlight and pass over the disabled Image, and Enter runs the highlighted command. Shown at rest, highlighted, disabled and pending (its action still running), filtered, and with nothing matching.",
+  "textOnly": [
+    "[data-slot=\"command-item\"]:not([data-highlighted])"
+  ],
+  "notCovered": [
+    {
+      "name": "commands loaded as data",
+      "why": "A ui-command can take its commands as data (the items property), and UI SDK then writes the list itself. Every command here is composed in example.html, so the list is UI SDK's printed markup with no script."
+    },
+    {
+      "name": "pages",
+      "why": "A command can open a page of further commands (ui-command-page, Backspace or Escape going back). The editor's palette here has one level, so no light reads a second page."
+    },
+    {
+      "name": "shortcuts",
+      "why": "A ui-command-shortcut prints a command's keys, written by UI SDK for the platform (a Mac's symbols, another's words). The stage holds none, so no light reads one."
+    },
+    {
+      "name": "matched text",
+      "why": "A ui-command-item-text marks the letters the search matched in a <mark>. The commands here are words with no item text, so the filter shows by which commands stay, and no light reads a mark."
+    },
+    {
+      "name": "item icons",
+      "why": "A ui-command-item-icon holds a picture before a command's words. The stage holds none, so no light reads one."
+    },
+    {
+      "name": "the loading status",
+      "why": "A ui-command-status says when commands are loading (data-loading). Nothing loads here, so no light reads it."
+    }
+  ]
+}
