@@ -101,6 +101,7 @@ export const CASE_READINGS = {
       "placement: a number input's properties stand only on its step buttons and scrub area, as UI SDK writes them: one on a span or on the input, a hold delay on the scrub area, and a value UI SDK does not write fail by name": 0.7,
       "placement: UI SDK tabs and a segmented control, each choice moved by a click, write only their six places on their own sliding indicator, and that passes, a place a hair under 0 or with an exponent among them": 3.1,
       "placement: an indicator's places stand only on its own part's indicator, as a number of pixels: one on a tab, the tab list or an item, one part's on the other's indicator, a place that is not a number of pixels, and pixels on a slider's piece fail by name": 0.7,
+      "the style guard: a <style> of the page's own in UI SDK's reset form, one value changed, fails by name": 0.7,
     },
   },
   states: {
@@ -155,6 +156,8 @@ export const CASE_READINGS = {
       "a job prints each part's seconds against its limit, and names the parts over two thirds of it or that none is": 1.6,
       "a job still builds the page of every folder: a folder it does not read that does not build refuses the job": 0.0,
       "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage": 4.6,
+      "the style guard: a UI SDK tooltip woken by a press step grows UI SDK's own reset sheet after the page was read, and that passes": 3.1,
+      "the style guard: a rule the page writes into UI SDK's reset sheet once UI SDK grew it fails by the sheet's name": 3.1,
     },
   },
   open: {
