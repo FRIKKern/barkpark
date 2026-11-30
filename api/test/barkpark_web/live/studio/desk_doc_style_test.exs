@@ -76,17 +76,19 @@ defmodule BarkparkWeb.Studio.DeskDocStyleTest do
 
     # The form column (TanStack `.doc-form`: 640 px less 20 px each side, 28 px from the top).
     assert html =~
-             ".dk .dk-edit .editor-body.editor-panel-main { max-width: none; padding: 28px max(20px, calc(50% - 300px)) 161px;"
+             ".dk :is(.dk-edit, .dk-docframe) .editor-body.editor-panel-main { max-width: none; padding: 28px max(20px, calc(50% - 300px)) 161px;"
 
     # A label as written (`.field > label`: 13 px, 500, 15 px over the input), 59 px under a field.
     assert html =~
              "font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none;"
 
     assert html =~
-             ".dk .dk-edit .editor-field, .dk .dk-edit .editor-field-self-titled { margin-bottom: 59px; }"
+             ".dk :is(.dk-edit, .dk-docframe) .editor-field, .dk .dk-edit .editor-field-self-titled { margin-bottom: 59px; }"
 
     # Pills (`.group-tabs [role=tab]`), not an underline.
-    assert html =~ ".dk .dk-edit .bp-tab.is-active { background: var(--dk-selected-fill);"
+    assert html =~
+             ".dk :is(.dk-edit, .dk-docframe) .bp-tab.is-active { background: var(--dk-selected-fill);"
+
     # Dark values follow the page's theme.
     assert html =~ ~s(html[data-theme="dark"] .dk .dk-edit {)
   end
@@ -99,10 +101,10 @@ defmodule BarkparkWeb.Studio.DeskDocStyleTest do
     html = render(view)
 
     assert html =~
-             "@container panel (max-width: 600px) { .dk .dk-edit .dk-big-title { font-size: 27px;"
+             "@container panel (max-width: 600px) { .dk :is(.dk-edit, .dk-docframe) .dk-big-title { font-size: 27px;"
 
     assert html =~
-             "@container panel (max-width: 464px) { .dk .dk-edit .dk-big-title { font-size: 21px;"
+             "@container panel (max-width: 464px) { .dk :is(.dk-edit, .dk-docframe) .dk-big-title { font-size: 21px;"
 
     refute html =~ "dk-doc-column"
   end

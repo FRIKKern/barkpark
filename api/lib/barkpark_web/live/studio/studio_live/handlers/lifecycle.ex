@@ -12,7 +12,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
-  alias BarkparkWeb.Studio.StudioLive.{LeaveScope, PaperCanvas, PostedEdits, PostPath, Shared}
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    LeaveScope,
+    PaperCanvas,
+    PostedEdits,
+    PostPath,
+    RemovedRows,
+    Shared
+  }
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
@@ -28,6 +36,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # surface), so `uri` is unused in this body now.
   def finish_handle_params(socket, dataset, path, desk, _uri, params) do
     shown = BarkparkWeb.Studio.StudioLive.PostIdentity.of(socket)
+    was = socket.assigns[:editor_form]
 
     socket =
       socket
@@ -58,6 +67,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         editor_held_paths: %{},
         editor_store_doc: nil,
         editor_touched_paths: MapSet.new(),
+        editor_rt_plain_wrote: %{},
         object_dialog: nil,
         editor_rt_held: %{},
         editor_rt_clash: %{}
@@ -73,6 +83,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       # A dialog a document action opened goes with its document.
       |> BarkparkWeb.Studio.StudioLive.PostIdentity.leave(shown)
       |> BarkparkWeb.Studio.StudioLive.DocSwap.start(shown)
+      # The same document read again (a Discard, a link back to it): each row
+      # rich text the read replaced is drawn anew (`RowMounts`).
+      |> then(fn s ->
+        if shown && BarkparkWeb.Studio.StudioLive.PostIdentity.of(s) == shown,
+          do: BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.replaced(s, was),
+          else: s
+      end)
 
     # E3.5 (Gyldendal friction 67): a deep link whose head was a dead display
     # group (`/studio/content-types/<type>/<id>` on a declared desk) opened its
@@ -125,11 +142,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # A frame older than this tab's own last save is read as that save
   # (`fresher/2`): the save was written over it, so the store already holds
   # what it carried.
-  def doc_updated(%{sender: sender, doc: doc_data} = msg, socket) do
-    doc_data = fresher(doc_data, socket.assigns[:editor_doc])
+  #
+  # A frame of another document is dropped (`open_doc?/2`,
+  # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
+  # frame already in the mailbox when the editor moved to another document,
+  # or one from a topic held for a read that failed, put that document's
+  # content in the open form.
+  def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
+    doc_data = fresher(with_rev(frame, msg), socket.assigns[:editor_doc])
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
+        {:noreply, socket}
+
+      not open_doc?(frame, socket.assigns.editor_doc) ->
         {:noreply, socket}
 
       other_project?(msg, socket.assigns) ->
@@ -166,21 +192,28 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         changed? =
           Shared.widget_values_changed?(schema, socket.assigns[:editor_form], updated_form)
 
+        # A's words in a row this save removed stay in the banner
+        # (`DroppedRows`, task-1ced2d751f4038fb): A's post can be read before
+        # this tab hears of the save that removed it.
+        lost? = RichTextRemote.DroppedRows.pending?(socket)
+
         {:noreply,
          socket
          |> RemoteValues.push(socket.assigns[:editor_form] || %{}, updated_form)
+         # Its row strings too, as the title (task-31ff92f48c200868).
+         |> RemoteValues.push_rows(socket.assigns[:editor_form] || %{}, updated_form)
          |> RichTextRemote.push(socket.assigns[:editor_form] || %{}, updated_form)
          |> PostedEdits.remote(socket.assigns[:editor_form] || %{}, updated_form)
          |> took_frame(doc_data)
          |> assign(
            editor_form: updated_form,
            editor_form_gen: Shared.next_form_gen(socket, changed?),
-           doc_conflict: false,
+           doc_conflict: lost?,
            # Taken in over a form with nothing unsaved, it says nothing, on
            # the Studio as on the desk (`EditorHost.quiet_remote/1`): a clean
            # merge read like a conflict (task-3bb95fc2c7113518). TanStack's
            # footer has no words for it.
-           save_status: ""
+           save_status: if(lost?, do: "Updated by another user", else: "")
          )
          |> TextConfirmed.redrawn(socket)
          |> named_as_seen()}
@@ -229,6 +262,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
   defp fresher(frame, _doc), do: frame
 
+  # The frame's own rev, which the message carries beside it: the draft rev
+  # this tab shows once it takes the frame in (`base_doc/1`), which Discard
+  # is fenced on (task-1c2abacebe9e2402).
+  defp with_rev(%{} = frame, %{rev: rev}) when is_binary(rev), do: Map.put_new(frame, :rev, rev)
+  defp with_rev(frame, _msg), do: frame
+
+  # The frame is of the document the editor holds: the same published id, a
+  # draft's or the published version's.
+  defp open_doc?(%{doc_id: frame_id}, %{doc_id: open_id})
+       when is_binary(frame_id) and is_binary(open_id),
+       do: Content.published_id(frame_id) == Content.published_id(open_id)
+
+  defp open_doc?(_frame, _open), do: false
+
   # The remote save taken into the form, and the unsaved fields it rewrote
   # so both changes cannot stand (`clash/4`); `:all` when the whole buffer
   # is kept.
@@ -266,6 +313,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
+      # A row the other editor removed stays removed; A's words in one A
+      # changed go to the banner (`RemovedRows`, task-4e5a5f644b7c38cc).
+      {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
+
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
       changed? = Shared.widget_values_changed?(schema, local, form)
       # The page's next post of an unsaved field is made on the stored value
@@ -286,6 +337,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       socket =
         socket
         |> RemoteValues.push(local, form, bases)
+        # Row strings: the ones the form took, as on a clean form; the ones
+        # it kept as A's, numbered past A's post (task-976a2908795ae677).
+        |> RemoteValues.push_rows(local, form)
+        |> RemoteValues.note_rows(base, theirs, form)
         |> RichTextRemote.push(local, form)
         |> PostedEdits.remote(local, form)
         |> assign(
@@ -295,9 +350,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         )
         |> RichTextRemote.push_held(base, theirs)
         |> TextConfirmed.redrawn(socket)
+        |> then(&if(lost == [], do: &1, else: RichTextRemote.DroppedRows.keep(&1, lost)))
 
       {socket, clashed}
     end
+  end
+
+  # A list that, without the rows theirs removed, is theirs no longer
+  # clashes: A's words in those rows are in `lost`.
+  defp removed_rows(mine, clashed, base, theirs) do
+    Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
+      case RemovedRows.drop(key, value, Map.get(base, key), Map.get(theirs, key)) do
+        {^value, _} ->
+          {mine, clashed, lost}
+
+        {rows, words} ->
+          clashed = if rows == Map.get(theirs, key), do: List.delete(clashed, key), else: clashed
+          {Map.put(mine, key, rows), clashed, lost ++ words}
+      end
+    end)
   end
 
   defp field_clash(typed, base, mine_value, theirs_value, schema, key, {mine, clashed, kept}) do
@@ -741,6 +812,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply,
          rebuilt
          |> RemoteValues.push(old_form, new_form)
+         |> RemoteValues.push_rows(old_form, new_form)
          |> RichTextRemote.push(old_form, new_form)}
     end
   end

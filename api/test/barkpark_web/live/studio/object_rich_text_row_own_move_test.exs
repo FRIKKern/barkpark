@@ -43,14 +43,30 @@ defmodule BarkparkWeb.Studio.ObjectRichTextRowOwnMoveTest do
   defp by_key(c), do: Map.new(stored(c)["meta"]["rows"] || [], &{&1["_key"], words(&1["rt"])})
   defp form_rows(a), do: Enum.map(form(a)["meta"]["rows"] || [], &{&1["_key"], words(&1["rt"])})
 
-  defp page_owners(view) do
-    ~r/name="_bp_rt_owner\[\]" value="([^"]*)"/
-    |> Regex.scan(render(view))
-    |> Enum.map(fn [_, v] -> String.replace(v, "&quot;", "\"") end)
+  # A moved editor's entry under its row's place (`bp-rt-rename.js`).
+  defp page_owners(view), do: BarkparkWeb.PageRename.owners(view)
+
+  # The number of the newest value the page was pushed (`bp-rt-remote.js`).
+  defp newest(view, acc \\ 0) do
+    %{proxy: {ref, _topic, _}} = view
+
+    receive do
+      {^ref, {:push_event, "bp:rt-remote", %{values: values}}} ->
+        newest(
+          view,
+          values |> Map.values() |> Enum.map(& &1.seq) |> Enum.max(fn -> acc end) |> max(acc)
+        )
+
+      {^ref, {:push_event, _ev, _payload}} ->
+        newest(view, acc)
+    after
+      200 -> acc
+    end
   end
 
-  # A's post as the page sends it: `rows` are `{key, html}` by index.
-  defp post(a, how, rows, owners) do
+  # A's post as the page sends it: `rows` are `{key, html}` by index; with
+  # `seen`, each editor's `_bp_rt_seen[]` at that number.
+  defp post(a, how, rows, owners, seen \\ nil) do
     %{editor_doc: d, dataset: ds} = :sys.get_state(a.pid).socket.assigns
 
     params =
@@ -72,6 +88,11 @@ defmodule BarkparkWeb.Studio.ObjectRichTextRowOwnMoveTest do
         "_target" => ["doc[meta].rows[0].rt"],
         "_bp_rt_owner" => owners
       })
+      |> then(fn p ->
+        if seen,
+          do: Map.put(p, "_bp_rt_seen", for(o <- owners, do: "#{hd(Jason.decode!(o))}|#{seen}")),
+          else: p
+      end)
 
     render_hook(a, if(how == :auto, do: "autosave", else: "save"), params)
   end
@@ -170,7 +191,8 @@ defmodule BarkparkWeb.Studio.ObjectRichTextRowOwnMoveTest do
           a,
           unquote(how),
           [{"r2", "<p>three four</p>"}, {"r1", "<p>ONE twoB!</p>"}],
-          page_owners(a)
+          page_owners(a),
+          newest(a)
         )
 
       assert by_key(c)["r1"] == ["ONE twoB!"]

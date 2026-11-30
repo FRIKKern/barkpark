@@ -50,7 +50,7 @@ defmodule Barkpark.Content.Lifecycle do
     WriteScope
   }
 
-  alias Barkpark.Content.Papers.BlockOps
+  alias Barkpark.Content.Papers.{BlockOps, SlugOwner}
   alias Barkpark.PortableDoc.Projection
 
   # TIMED: the publish/lifecycle hot path had ZERO telemetry, so "what is p95 of
@@ -481,6 +481,20 @@ defmodule Barkpark.Content.Lifecycle do
                          pid,
                          dataset,
                          opts
+                       ) do
+                    :ok -> :ok
+                    {:error, reason} -> Repo.rollback(reason)
+                  end
+
+                  # One project owns a public /papers/<slug> (task-cac83d1d04df31c4):
+                  # a first publish of a slug another project publishes is refused
+                  # here, under the publish-scope lock, before any row is written.
+                  case SlugOwner.check(
+                         type,
+                         pid,
+                         dataset,
+                         scope_attrs["workspace_id"] || draft.workspace_id,
+                         scope_attrs["project_id"] || draft.project_id
                        ) do
                     :ok -> :ok
                     {:error, reason} -> Repo.rollback(reason)
@@ -1104,6 +1118,11 @@ defmodule Barkpark.Content.Lifecycle do
   exactly as `delete_document/4` fires it — that is how Indx and the edge
   projector hear about a draft-only document leaving (owner ruling #32, item 5).
   With a published twin remaining the document still exists: no `:after_delete`.
+
+  `expected_rev:` (optional) is the draft rev the caller is looking at. When
+  the store holds a newer draft, nothing is deleted and the result is
+  `{:error, {:rev_mismatch, %{expected, actual, id}}}`. The Studio passes the
+  rev its editor shows (task-1c2abacebe9e2402); `/v1` callers do not.
   """
   def discard_draft(published_doc_id, type, dataset, opts \\ []),
     do:
@@ -1113,8 +1132,12 @@ defmodule Barkpark.Content.Lifecycle do
 
   defp do_discard_draft(published_doc_id, type, dataset, opts) do
     did = DraftId.draft_id(published_doc_id)
+    expected = Keyword.get(opts, :expected_rev)
 
     case Content.get_document(did, type, dataset, opts) do
+      {:ok, %Document{rev: rev} = draft} when is_binary(expected) and expected != rev ->
+        {:error, {:rev_mismatch, %{expected: expected, actual: rev, id: draft.doc_id}}}
+
       {:ok, draft} ->
         prev_rev = draft.rev
 

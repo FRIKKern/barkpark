@@ -112,6 +112,12 @@ defmodule BarkparkWeb.Studio.TopRichTextHtmlBodyLockTest do
     seen
   end
 
+  defp theirs(view) do
+    ~r|class="bp-doc-conflict-theirs" data-version="theirs">([^<]*)<|
+    |> Regex.scan(render(view))
+    |> Enum.map(&List.last/1)
+  end
+
   defp held!(view, html) do
     assert html =~ "doc-conflict-banner", "A was not held"
     assert has_element?(view, @banner)
@@ -120,11 +126,12 @@ defmodule BarkparkWeb.Studio.TopRichTextHtmlBodyLockTest do
   for surface <- [:desk, :studio] do
     @surface surface
 
-    for {label, b_html} <- [
-          {"B adds a word", "<p>body0 A1 B5</p>"},
-          {"B only bolds the text", "<p><strong>body0 A1</strong></p>"}
+    for {label, b_html, b_text} <- [
+          {"B adds a word", "<p>body0 A1 B5</p>", "body0 A1 B5"},
+          {"B only bolds the text", "<p><strong>body0 A1</strong></p>", "body0 A1"}
         ] do
       @b_html b_html
+      @b_text b_text
 
       test "#{surface} rejoin, #{label} while A's page is away: B's string kept, A held", c do
         seen = typed_then_dropped(c, @surface)
@@ -134,6 +141,11 @@ defmodule BarkparkWeb.Studio.TopRichTextHtmlBodyLockTest do
         assert body(c) == @b_html, "A's key was written over B's body"
         held!(a2, html)
         assert has_element?(a2, @paused, @line)
+
+        # A rejoin's draw is not known: the banner shows B's body
+        # (task-5be42ee99b57d5d1), keyed on that origin
+        # (task-68b01a3cae09cef6).
+        assert theirs(a2) == [@b_text], "the banner does not show B's body"
       end
     end
 

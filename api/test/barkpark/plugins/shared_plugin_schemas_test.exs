@@ -80,6 +80,22 @@ defmodule Barkpark.Plugins.SharedPluginSchemasTest do
     end)
   end
 
+  # task-72169f52ea48a1a9: the shared row is written straight through its
+  # changeset, so `Content.Schema`'s write announcement never ran for it. A
+  # Studio socket outside Default (`SchemaWatch`, on exactly these topics)
+  # saw a plugin installed at runtime only after its 60 s re-read.
+  test "a shared row installed at runtime is announced to sockets outside Default", ctx do
+    [workspace_id: ws_id, project_id: _] = ctx.opts
+
+    for topic <- Barkpark.Content.SchemaChanges.topics(ws_id),
+        do: Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+    install(RuleStub, ctx)
+
+    assert_received :schema_catalog_changed,
+                    "no announcement on the shared topic or this workspace's"
+  end
+
   test "a workspace outside Default reads the shared row", ctx do
     assert {:ok, 1} = install(RuleStub, ctx)
 

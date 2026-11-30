@@ -133,14 +133,14 @@ defmodule BarkparkWeb.Studio.DeskWarmSlowReadTest do
     view |> element("#desk-panes") |> render_hook("warm", %{"href" => beta})
     assert_receive {:reading, before_save}, 5_000
 
-    # Someone saves: the page drops what it kept. The row is hovered again
-    # and read again; then the read from before the save lands.
+    # Someone saves: the page drops what it kept. The row is hovered again;
+    # it is read again once the read from before the save lands, as the page
+    # runs one hover's read at a time (`HoverRead`).
     send(view.pid, :desk_refresh)
     view |> element("#desk-panes") |> render_hook("warm", %{"href" => beta})
-    assert_receive {:reading, after_save}, 5_000
-    ref = Process.monitor(before_save)
+    refute_receive {:reading, _task}, 200
     send(before_save, {:go, "before the save"})
-    assert_receive {:DOWN, ^ref, :process, _pid, _reason}, 5_000
+    assert_receive {:reading, after_save}, 5_000
     assert kept.() == [], "the read from before the save is not kept"
 
     send(after_save, {:go, "after the save"})

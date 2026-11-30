@@ -165,6 +165,31 @@ defmodule Barkpark.Content.LifecycleFenceTest do
     assert {:error, :not_found} = Content.get_document("drafts.disc-ok", @type_name, @dataset)
   end
 
+  # task-1c2abacebe9e2402: the Studio names the draft rev its editor shows.
+  test "discard_draft with expected_rev: an older rev keeps the newer draft, the shown rev discards" do
+    shown = draft!("disc-rev", "Shown")
+
+    {:ok, _} =
+      Content.upsert_document(
+        @type_name,
+        %{"doc_id" => "drafts.disc-rev", "title" => "Newer"},
+        @dataset
+      )
+
+    newer = rev_of("drafts.disc-rev")
+
+    assert {:error, {:rev_mismatch, %{expected: expected, actual: ^newer}}} =
+             Content.discard_draft("disc-rev", @type_name, @dataset, expected_rev: shown.rev)
+
+    assert expected == shown.rev
+
+    assert {:ok, %{title: "Newer"}} =
+             Content.get_document("drafts.disc-rev", @type_name, @dataset)
+
+    assert {:ok, _} = Content.discard_draft("disc-rev", @type_name, @dataset, expected_rev: newer)
+    assert {:error, :not_found} = Content.get_document("drafts.disc-rev", @type_name, @dataset)
+  end
+
   test "delete happy path is unchanged" do
     draft!("del-ok")
     {:ok, _} = Content.publish_document("del-ok", @type_name, @dataset)

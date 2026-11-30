@@ -37,11 +37,17 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.DocClip
+  alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
+  alias BarkparkWeb.Studio.Desk.EditorBuild
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
   alias BarkparkWeb.Studio.Desk.FocusMode
+  alias BarkparkWeb.Studio.Desk.FrameHead
+  alias BarkparkWeb.Studio.Desk.HoverRead
+  alias BarkparkWeb.Studio.Desk.KeptOpens
   alias BarkparkWeb.Studio.Desk.LeaveGuard
+  alias BarkparkWeb.Studio.Desk.ListFrame
   alias BarkparkWeb.Studio.Desk.ListMenu
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.ListFirst
@@ -101,7 +107,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(dataset: dataset, page_title: gettext("Desk"), desk_panes: [], desk: nil)
       # The tab reads "X | Barkpark", as the TanStack Studio's (J01 J02, R23).
       |> assign(:title_suffix, " | Barkpark")
-      |> assign(warm: %{}, desk_focus: nil)
+      # A hover's reads (`HoverRead`): the one out, and the latest hover behind it.
+      |> assign(warm: %{}, warm_out: nil, warm_next: nil, desk_kept_for: nil, desk_focus: nil)
+      # The last documents the editor opened (`KeptOpens`).
+      |> assign(:desk_opened, %{})
       |> assign(:titles, %{})
       # Each document's title as a list or a pane has read it, by id: a pane
       # drawn before its own read (a click, Back) is named by it, not its id.
@@ -201,7 +210,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
     scope = ScopeHelpers.scope_opts(socket)
-    desk = desk(socket.assigns.desk, dataset, scope)
+    # The workspace's locale, as the Studio puts it on every patch: the tree
+    # below is drawn, and keyed (`EditorBuild.key/3`), in it.
+    BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
+    desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
     panes = Tree.parse(splat, desk.root)
     desk = expand_open(desk, panes, dataset, scope)
 
@@ -262,7 +274,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The lists' first pages: read in the first render, handed to the
     # connected mount (ruling R12).
     socket = ListFirst.warm(socket, views)
-    socket = EditorHost.follow(socket, panes, dataset)
+    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
@@ -312,13 +324,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
   defp known_title(_socket, _pane), do: nil
 
   # A row was hovered or focused (`bp-desk.js`): read the pane it opens now,
-  # so the click that follows opens it with its data. Kept for a short while
-  # and for a few panes only; a pane never shows a read older than that. The
-  # while is counted from the hover, as `bp-desk.js` counts when it forgets
-  # the row: counted from the landing, a slow read would refuse the next hover.
-  @warm_ttl_ms 30_000
-  @warm_cap 8
-
+  # so the click that follows opens it with its data (`HoverRead`). Kept for
+  # a short while and for a few panes only; a pane never shows a read older
+  # than that. The while is counted from the hover, as `bp-desk.js` counts
+  # when it forgets the row: counted from the landing, a slow read would
+  # refuse the next hover. One read is out at a time: the latest hover waits.
   @impl true
   def handle_event("warm", %{"href" => href}, socket) when is_binary(href) do
     %{base: base, desk: desk, dataset: dataset, scope: scope, warm: warm} = socket.assigns
@@ -339,20 +349,27 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
       cond do
         # Still out: nothing to read, but the row was hovered again just now.
-        reading?(warm[key]) ->
+        HoverRead.reading?(warm[key]) ->
           {:noreply, hovered}
 
         # A read a pane may still show: no need to read again.
-        warm[key] && fresh?(warm[key], now) ->
+        warm[key] && HoverRead.fresh?(warm[key], now) ->
           {:noreply, socket}
 
+        # Another read is out: this hover is read when it lands.
+        socket.assigns.warm_out != nil ->
+          {:noreply, assign(socket, :warm_next, href)}
+
         true ->
+          # The desk's key now: the click takes the document only under the same.
+          build = EditorBuild.key(dataset, scope, socket.assigns)
+
           read =
             PaneComponent.in_locale(fn ->
-              PaneComponent.read_pane(pane, node, dataset, scope, :warm)
+              {build, PaneComponent.read_pane(pane, node, dataset, scope, :warm)}
             end)
 
-          {:noreply, start_async(hovered, {:warm, key}, read)}
+          {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
       end
     else
       _ -> {:noreply, socket}
@@ -576,32 +593,15 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   @impl true
-  def handle_async({:warm, key}, {:ok, data}, socket) do
-    now = System.monotonic_time(:millisecond)
-
-    case socket.assigns.warm[key] do
-      {:reading, hovered} ->
-        warm =
-          socket.assigns.warm
-          |> Map.put(key, {data, hovered})
-          |> Enum.filter(fn {_key, entry} -> fresh?(entry, now) end)
-          |> Enum.sort_by(
-            fn {_key, entry} -> if reading?(entry), do: now, else: elem(entry, 1) end,
-            :desc
-          )
-          |> Enum.take(@warm_cap)
-          |> Map.new()
-
-        {:noreply, assign(socket, :warm, warm)}
-
-      # Dropped while it was out (someone saved): it may be older than the save.
-      _ ->
-        {:noreply, socket}
-    end
-  end
+  # Dropped while it was out (someone saved), it is not kept (`HoverRead.landed/4`).
+  def handle_async({:warm, key}, {:ok, {build, data}}, socket),
+    do:
+      socket
+      |> update(:warm, &HoverRead.landed(&1, key, build, data, socket.assigns.editing))
+      |> warm_next()
 
   def handle_async({:warm, key}, {:exit, _reason}, socket),
-    do: {:noreply, assign(socket, :warm, Map.delete(socket.assigns.warm, key))}
+    do: socket |> assign(:warm, Map.delete(socket.assigns.warm, key)) |> warm_next()
 
   # A bulk publish or unpublish is back (`Bulk`).
   def handle_async({:desk_bulk, task}, result, socket),
@@ -613,23 +613,81 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   defp account_path(_assigns), do: nil
 
-  defp fresh?({:reading, _hovered}, _now), do: true
-  defp fresh?({_data, at}, now), do: now - at < @warm_ttl_ms
+  # The read out landed: the hover held behind it is read now.
+  defp warm_next(socket) do
+    next = socket.assigns.warm_next
+    socket = assign(socket, warm_out: nil, warm_next: nil)
 
-  defp reading?(entry), do: match?({:reading, _hovered}, entry)
+    if next, do: handle_event("warm", %{"href" => next}, socket), else: {:noreply, socket}
+  end
 
-  defp warm(warm, key) do
-    case warm[key] do
-      {%{} = data, at} -> if fresh?({data, at}, System.monotonic_time(:millisecond)), do: data
-      _ -> nil
+  # The editor left the document it had open: its read is kept on only if
+  # the editor still holds it as it was opened (`KeptOpens.left/3`).
+  defp left(socket, %{editing: target} = before) when target != nil do
+    if socket.assigns.editing == target do
+      socket
+    else
+      held = {before[:editor_doc], before[:editor_is_draft], before[:editor_has_published]}
+      update(socket, :desk_opened, &KeptOpens.left(&1, target, held))
     end
   end
 
-  @impl true
-  def handle_info({:desk_edit, target}, socket), do: EditorHost.edit(socket, target)
+  defp left(socket, _before), do: socket
 
-  def handle_info({:document_changed, %{type: _, doc_id: _} = msg}, socket),
-    do: {:noreply, LiveRefresh.changed(socket, msg)}
+  # When the store was read for the load about to run: the oldest kept read
+  # it may be handed (a hover's, an earlier open's), else now. Never younger
+  # than the read the editor shows.
+  defp served_at(assigns, {dataset, _type, _id}) do
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+
+    [KeptOpens.served_at(assigns, build), HoverRead.served_at(assigns, build)]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.min(fn -> KeptOpens.now() end)
+  end
+
+  # The click's editor load landed: what it read is kept (`KeptOpens.opened/5`).
+  defp opened(
+         %{assigns: %{editing: target, editor_type: type} = assigns} = socket,
+         target,
+         read_at
+       )
+       when is_map(assigns.editor_doc) do
+    {dataset, ^type, _id} = target
+    fetched = {assigns.editor_doc, assigns.editor_is_draft, assigns.editor_has_published}
+    build = EditorBuild.key(dataset, assigns.scope, assigns)
+    update(socket, :desk_opened, &KeptOpens.opened(&1, target, fetched, build, read_at))
+  end
+
+  defp opened(socket, _target, _read_at), do: socket
+
+  # A document a hover read, or the editor opened before, is handed to this
+  # one editor load only (`HoverRead.for_load/2`, `KeptOpens.for_load/2`):
+  # named while it runs, cleared after it. The read it lands with is kept.
+  @impl true
+  def handle_info({:desk_edit, target}, socket) do
+    socket = assign(socket, :desk_kept_for, target)
+    read_at = served_at(socket.assigns, target)
+    {:noreply, socket} = EditorHost.edit(socket, target)
+    socket = socket |> assign(:desk_kept_for, nil) |> opened(target, read_at)
+    {:noreply, update(socket, :warm, &HoverRead.used(&1, target))}
+  end
+
+  # A read kept of the changed document goes now, not at the refresh after.
+  # Another editor's save of the open document goes into the editor, which
+  # may have opened on a read kept from before it (`ListFrame`).
+  def handle_info({:document_changed, %{type: _, doc_id: doc_id} = msg}, socket) do
+    socket =
+      socket
+      |> update(:warm, &HoverRead.drop_doc(&1, doc_id))
+      |> update(:desk_opened, &KeptOpens.drop_doc(&1, doc_id))
+      |> ListFrame.take(msg)
+
+    {:noreply, LiveRefresh.changed(socket, msg)}
+  end
+
+  # The editor may have taken this save from its list frame (`ListFrame`).
+  def handle_info({:doc_updated, _msg} = message, socket),
+    do: ListFrame.doc_frame(message, socket)
 
   # A read kept from a hover may be older than the save: drop them all.
   def handle_info(:desk_refresh, socket),
@@ -782,6 +840,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
           page's main landmark until the Studio's editor, which brings its
           own, is hosted in it. The two labels are `bp-desk.js`'s: it names
           the strips and the dividers it draws, and fills in the title. --%>
+    <%!-- What a document frame's header holds before the editor lands
+          (`FrameHead`), outside the panes so their walk never meets it. --%>
+    <FrameHead.template />
     <div
       class="pane-layout panes dk"
       id="desk-panes"
@@ -835,7 +896,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         follows={view.follows}
         hint={view.title}
         hold={view.index == length(@desk_panes) - 1 and @pending != nil}
-        warm={warm(@warm, view.key)}
+        warm={HoverRead.pane_data(@warm, view.key)}
         panes={@chain}
         base={@base}
         dataset={@dataset}
@@ -849,6 +910,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         bulk={Bulk.of(assigns, view.id)}
         bulk_confirm={@desk_bulk_confirm && @desk_bulk_confirm.pane == view.id && @desk_bulk_confirm}
         held={BarkparkWeb.Studio.StudioLive.PageTitle.held(assigns, view.pane[:type])}
+        frames={@desk.frames}
       />
       <% end %>
     </div>
@@ -863,27 +925,50 @@ defmodule BarkparkWeb.Studio.DeskLive do
   defp active_doc_id(_active, _doc), do: nil
 
   # The tree is the same for every click in a dataset: build it once.
-  defp desk(%{dataset: dataset} = desk, dataset, _scope), do: desk
+  # Kept while the dataset AND the scope (workspace, project) match: a live
+  # patch to another workspace's desk URL with the same dataset slug kept the
+  # old workspace's tree, menus and forms (task-15bd2128c7dbcd2a).
+  # Keyed on the workspace and project only (`Bulk` keys the same): the
+  # caller context in `scope` is rebuilt per call. And while the rest of the
+  # key the editor takes the tree under still holds (`EditorBuild.key/3`): no
+  # schema saved since (task-048d164f3ecb4edd), the same locale and the same
+  # workspace and project rows (task-e0a94fe8a3314523). A tree the editor
+  # would refuse is rebuilt, not kept for the panes alone.
+  defp desk(%{dataset: dataset, scope: key, gated: %{key: built}} = desk, dataset, scope, assigns) do
+    if key == tree_scope(scope) and built == EditorBuild.key(dataset, scope, assigns),
+      do: desk,
+      else: desk(nil, dataset, scope, assigns)
+  end
 
-  defp desk(_stale, dataset, scope) do
-    root =
-      dataset
-      |> Structure.build([defer_group_by: true] ++ scope)
-      |> StructureCopy.localize()
-      |> root_title()
-      |> Tree.normalize()
+  defp desk(_stale, dataset, scope, assigns) do
+    # Read before the build (the socket, or the callback's memo, keeps it for
+    # `keep/4`): a schema saved during the build moves it past the kept key.
+    _version = EditorBuild.schema_version(assigns, scope)
+
+    # The Studio's pane walk builds this same tree for the editor; it takes
+    # this one when the key matches (`EditorBuild`).
+    gated =
+      dataset |> Structure.build([defer_group_by: true] ++ scope) |> StructureCopy.localize()
+
+    root = gated |> root_title() |> Tree.normalize()
 
     # The list menus' sorts per type (`ListMenu`) and the types each type's
     # panes show through a reference (`LiveRefresh`), read with the tree: once.
     %{
       dataset: dataset,
+      scope: tree_scope(scope),
       root: root,
+      gated: EditorBuild.keep(gated, dataset, scope, assigns),
       nodes: Tree.index(root),
       menus: ListMenu.menus(dataset, scope),
       new: NewDocMenu.all(dataset, scope),
-      targets: LiveRefresh.targets(dataset, scope)
+      targets: LiveRefresh.targets(dataset, scope),
+      # The form each type's document loads in (`DocFrame`).
+      frames: DocFrame.shapes(dataset, scope)
     }
   end
+
+  defp tree_scope(scope), do: Keyword.take(scope, [:workspace_id, :project_id])
 
   defp menu(desk, view),
     do: desk.menus[view.pane[:type]] || %{orderings: [], sorts: [], default: "updated"}

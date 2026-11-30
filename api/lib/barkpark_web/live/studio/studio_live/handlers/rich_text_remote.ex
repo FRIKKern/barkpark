@@ -44,7 +44,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
 
   @event "bp:rt-remote"
@@ -94,7 +97,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
     socket
     |> drop_holds()
-    |> __MODULE__.RowDraws.record_form(form)
+    |> __MODULE__.RowDraws.reload(form)
+    # A row whose rich text the read replaced is drawn anew (`RowMounts`).
+    |> BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.replaced(old_form)
     |> tell(all, %{reload: true})
   end
 
@@ -139,6 +144,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   # document its form no longer shows. The log and the page's values are
   # then this document's (`editor_rt_doc`, `forget/1`).
   defp send_values(socket, values) do
+    # Each value with the digest of its HTML: the page posts the one its
+    # editor last drew (`drew/1`).
+    values =
+      Map.new(values, fn {name, v} ->
+        {name, Map.put(v, :digest, TextConfirmed.digest(v.html))}
+      end)
+
     {big, small} = Enum.split_with(values, fn {_name, v} -> byte_size(v.html) > @html_cap end)
     doc = PostIdentity.of(socket)
     socket = assign(socket, editor_rt_doc: doc)
@@ -181,7 +193,28 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
   A rich text whose number is current is A's to save as typed.
   """
-  def split(socket, doc, seen) when is_list(seen) and is_map(doc) do
+  def split(socket, doc, seen), do: split(socket, doc, seen, nil)
+
+  @doc """
+  `split/3`, with the post's owner entries (`_bp_rt_owner[]`). A rich text
+  not held in a list whose keyless rows moved under A's page
+  (`KeylessShift`) is read as a draw not known (`unknown/4`), against the
+  store's row at its index: its name is its index, so its log is another
+  row's, and A's words were merged into B's new row with no banner
+  (#29178 review, round 2: J2, J2t, J4c).
+  """
+  def split(socket, doc, seen, owners), do: split(socket, doc, seen, owners, nil)
+
+  @doc """
+  `split/4`, with the digest of the value each editor last drew
+  (`_bp_rt_drew[]`, `drew/1`). A post on a number of a socket gone was typed
+  on the value its editor drew: when that is the value this socket holds,
+  its base is known, and it is read as typed on it (task-016c8bbb86652a74).
+  """
+  def split(socket, doc, seen, owners, drew) when is_list(seen) and is_map(doc) do
+    moved = KeylessShift.lists(socket, owners, doc, seen)
+    drew = drew(drew)
+
     # A log of another document is none of this one's (a forget lost).
     {log, holds, folded, born} =
       if socket.assigns[:editor_rt_doc] == PostIdentity.of(socket),
@@ -190,7 +223,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
            socket.assigns[:editor_rt_folded] || %{}, socket.assigns[:editor_rt_born] || %{}},
         else: {%{}, %{}, %{}, %{}}
 
-    Enum.reduce(seen, {doc, []}, fn entry, {doc, acts} ->
+    seen
+    |> Enum.reduce({doc, []}, fn entry, {doc, acts} ->
       with {name, n} <- parse_seen(entry),
            path when path != [] <- Path.parse_path(name),
            posted when is_binary(posted) <- FormPath.get(doc, path) do
@@ -199,9 +233,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         gap? = later != [] and length(later) == length(all) and n >= Map.get(folded, name, n + 1)
 
         case {Map.get(born, name), Map.get(holds, name)} do
+          {_born, nil} when moved != [] and length(path) >= 2 ->
+            if KeylessShift.list_of(path) in moved,
+              do: unknown(doc, acts, {name, path, posted}, stored_at(socket, path)),
+              else: read(doc, acts, {name, path, posted}, {n, gap?}, nil, later)
+
           # A number of a socket gone (`born/1`; 0 is a page that never had a value).
           {{seq, value}, nil} when n > 0 and n < seq ->
-            unknown(doc, acts, {name, path, posted}, newest(later, value))
+            theirs = newest(later, value)
+
+            # The editor drew the value this socket holds: typed on it. A
+            # merge, so the page is sent its own post with a number of
+            # this socket.
+            if Map.get(drew, name) == TextConfirmed.digest(html(theirs)),
+              do: over(doc, acts, {name, path, posted}, theirs, theirs, false),
+              else: unknown(doc, acts, {name, path, posted}, theirs)
 
           {_born, held} ->
             read(doc, acts, {name, path, posted}, {n, gap?}, held, later)
@@ -210,9 +256,54 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         _ -> {doc, acts}
       end
     end)
+    |> unseen(socket, {seen, owners, holds})
   end
 
-  def split(_socket, doc, _seen), do: {doc, []}
+  def split(_socket, doc, _seen, _owners, _drew), do: {doc, []}
+
+  @drew_max 500
+
+  @doc """
+  Input name => the digest of the value its editor last drew, from the
+  post's `_bp_rt_drew[]` (`name|digest`, bp-rt-remote.js): the digest a
+  push carried, or the owner entry's for a value drawn at render. Bounded,
+  as it comes from the page: more than #{@drew_max} entries, or any entry
+  that is not a `doc[…]` name and a 16-hex digest, gives none, and the
+  post is read as a page without it is.
+  """
+  def drew(entries) when is_list(entries) and length(entries) <= @drew_max do
+    Enum.reduce_while(entries, %{}, fn
+      entry, acc when is_binary(entry) and byte_size(entry) <= 600 ->
+        case Regex.run(~r/\A(doc\[[^|]*)\|([0-9a-f]{16})\z/, entry, capture: :all_but_first) do
+          [name, digest] -> {:cont, Map.put(acc, name, digest)}
+          nil -> {:halt, %{}}
+        end
+
+      _entry, _acc ->
+        {:halt, %{}}
+    end)
+  end
+
+  def drew(_entries), do: %{}
+
+  # A moved list's row rich text the post has no number for (`UnderLock.unseen/4`):
+  # read as a draw not known, against the store's row at its index.
+  defp unseen({doc, acts}, socket, {seen, owners, holds}) do
+    socket
+    |> __MODULE__.UnderLock.unseen(seen, doc, owners)
+    |> Enum.reduce({doc, acts}, fn {name, path, posted}, {doc, acts} ->
+      if Map.has_key?(holds, name),
+        do: {doc, acts},
+        else: unknown(doc, acts, {name, path, posted}, stored_at(socket, path))
+    end)
+  end
+
+  defp stored_at(socket, path) do
+    case Lifecycle.base_doc(socket) do
+      %{content: %{} = content} -> FormPath.get(content, path)
+      _ -> nil
+    end
+  end
 
   @doc """
   The value a post on number `n` was typed on, as `split/3` reads it: the
@@ -261,8 +352,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
   defp unknown(doc, acts, {_name, path, posted} = at, theirs) do
     if unchanged?(PortableText.from_html(posted, list(theirs)), theirs),
       do: {FormPath.put(doc, path, html(theirs)), acts},
-      else: over(doc, acts, at, theirs, theirs, true)
+      else: doc |> over(acts, at, theirs, theirs, true) |> unknown_hold(elem(at, 0))
   end
+
+  @doc """
+  Marks the hold of `name` that `over/6` (or `UnderLock`) just made, at
+  the head of the acts, as one on a draw not known: `hold/2` reads its
+  banner from theirs. Any other head is left as it is.
+  """
+  def unknown_hold({doc, [{:held, name, path, {base, theirs, view, nil}} | acts]}, name),
+    do: {doc, [{:held, name, path, {base, theirs, view, :unknown}} | acts]}
+
+  def unknown_hold(result, _name), do: result
 
   @doc "Whether a post draws as `base`; past the merge's object cap, by `PortableTextMerge.same_drawn?/2`."
   def unchanged?(mine, base) do
@@ -327,10 +428,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
       {:held, name, path, {base, theirs, view, texts}}, s ->
         s
-        |> keep_held(name, path, view, texts)
+        |> keep_held(name, path, view, banner_texts(texts, theirs, view))
         |> send_view(name, {base, theirs, view}, held_string(strings, name, theirs))
     end)
   end
+
+  # A hold on a draw not known (a rejoin: `unknown/4`, `UnderLock`'s
+  # `:unknown`; marked by `unknown_hold/2`) is read with theirs as its
+  # base, so the merge keeps A's text whole and names no clash: the banner
+  # showed none of B's words, and A's next key on the view wrote over them
+  # (task-5be42ee99b57d5d1). Theirs' blocks the view does not draw, as a
+  # clash shows them. Keyed on the mark, not on `base === theirs`: a known
+  # base B changed only in markup the editor drops (an iframe) reads the
+  # same, and the banner listed A's base line as theirs
+  # (task-68b01a3cae09cef6).
+  defp banner_texts(:unknown, theirs, view),
+    do: PortableTextMerge.banner(list(view), list(theirs))
+
+  defp banner_texts(texts, _theirs, _view), do: texts
 
   # The HTML string a hold's `theirs` (its blocks) was read from
   # (`UnderLock.html_act`), kept with the hold: a resolve reads A's post
@@ -428,7 +543,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
 
       socket
       |> assign(editor_rt_born: born, editor_rt_born_doc: PostIdentity.of(socket))
-      |> __MODULE__.RowDraws.record_form(form)
+      |> __MODULE__.RowDraws.record_form(form, :born)
       |> send_values(values)
     end
   end
@@ -459,17 +574,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
         editor_rt_born: %{},
         editor_rt_page: nil,
         editor_rt_row_draws: nil,
-        editor_rt_rekeyed: nil
+        editor_rt_row_first: nil,
+        editor_rt_rekeyed: nil,
+        editor_rt_removed: nil
       )
       |> push_event(@event, %{forget: true, doc: now, values: %{}})
     end
   end
 
-  @doc "Ends every hold: the form was read again from the store."
+  @doc """
+  Ends every hold: the form was read again from the store. So do A's own
+  row removals (`DroppedRows.removed/2`, #29283 review D4).
+  """
   def drop_holds(socket),
     do:
       socket
-      |> assign(editor_rt_held: %{}, editor_rt_clash: %{})
+      |> assign(editor_rt_held: %{}, editor_rt_clash: %{}, editor_rt_removed: nil)
       |> HeldFields.drop_paths()
 
   @doc """
@@ -552,8 +672,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote do
       else: []
   end
 
+  # `of` is a list of member types or ONE map descriptor; the schema takes
+  # both (`SchemaDefinition`). Read as a map, a map-of array's row rich
+  # text had none of this module's guards (task-9c10b827ba19f758).
   defp walk(%{"type" => "arrayOf", "of" => of}, path, old, new, {_inside?, mode})
-       when is_list(of) and is_list(new) do
+       when (is_list(of) or is_map(of)) and is_list(new) do
+    of = List.wrap(of)
     old = if is_list(old), do: old, else: []
 
     new

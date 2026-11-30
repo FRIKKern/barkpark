@@ -59,6 +59,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
 
   @event "bp:form-remote-values"
@@ -115,6 +117,110 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
       push_event(socket, @event, payload)
     end
   end
+
+  @doc """
+  `push/4` for the row strings an autosave's buffer took from the save
+  (`MergedRows.follow/4`, task-fce4b6031c92c857): each one that differs
+  between `old_form` (the buffer as posted) and `new_form`, named by its
+  input and numbered. The page sets a focused input that still shows the
+  old value (bp-array-focus.js `takeFocused`), and reports the new number
+  only from an input that shows it, so a post typed on the old value is
+  told from one typed on the new (`row_lagging?/4`). To this socket only.
+  """
+  def push_rows(socket, old_form, new_form) when is_map(old_form) and is_map(new_form) do
+    changed =
+      for path <- row_units(socket.assigns[:editor_schema], new_form),
+          old = value_at(old_form, path),
+          new = value_at(new_form, path),
+          is_binary(old) and is_binary(new) and old != new,
+          do: {path, old, new}
+
+    if changed == [] do
+      socket
+    else
+      {socket, values, seqs} =
+        Enum.reduce(changed, {socket, %{}, %{}}, fn {path, old, new}, {s, values, seqs} ->
+          {s, pair} = remember(s, path, old, new)
+          name = input_name(path)
+          value = with_row_key(%{value: new, was: old}, new_form, path)
+          {s, Map.put(values, name, value), Map.put(seqs, name, pair)}
+        end)
+
+      # Each digest bound to its row (`RowConfirmed`), as the birth push's.
+      oks = RowConfirmed.oks(new_form, Enum.map(changed, &elem(&1, 0)))
+      push_event(socket, @event, %{values: values, seqs: seqs, oks: oks})
+    end
+  end
+
+  def push_rows(socket, _old_form, _new_form), do: socket
+
+  # task-7fbf731712a3ab96: the row's `_key`, so the page sets only the input
+  # of that row (bp-array-focus.js `takeFocused`), never the one of another
+  # row that sat at this place before the page drew the move.
+  defp with_row_key(value, form, [key, i, _sub]) do
+    case row_key(form, key, i) do
+      k when is_binary(k) -> Map.put(value, :key, k)
+      _ -> value
+    end
+  end
+
+  defp with_row_key(value, _form, _path), do: value
+
+  @doc """
+  For a dirty form that kept A's unsaved row strings over another editor's
+  save (`Lifecycle.keep_unsaved_fields/2`, task-976a2908795ae677): each row
+  string the save changed (`base` to `theirs`, the row found by `_key`)
+  that `form` still shows as A's is remembered as pushed under A's input,
+  and the page is told nothing: it keeps A's words, as the title does. A
+  post still numbered from before carries another number and is held with
+  the banner (`row_lagging?/4`), so it never writes over the save.
+  """
+  def note_rows(socket, base, theirs, form)
+      when is_map(base) and is_map(theirs) and is_map(form) do
+    for [key, i, sub] = at <- row_units(socket.assigns[:editor_schema], form),
+        k = row_key(form, key, i),
+        old = keyed_sub(base, key, k, sub),
+        new = keyed_sub(theirs, key, k, sub),
+        is_binary(old) and is_binary(new) and old != new and value_at(form, at) != new,
+        reduce: socket,
+        do: (s -> s |> remember(at, old, new) |> elem(0))
+  end
+
+  def note_rows(socket, _base, _theirs, _form), do: socket
+
+  defp row_key(form, key, i) do
+    case Enum.at(Map.get(form, key) || [], i) do
+      %{"_key" => k} when is_binary(k) and k != "" -> k
+      _ -> nil
+    end
+  end
+
+  defp keyed_sub(_form, _key, nil, _sub), do: nil
+
+  defp keyed_sub(form, key, k, sub) do
+    case Enum.filter(List.wrap(Map.get(form, key)), &match?(%{"_key" => ^k}, &1)) do
+      [%{} = row] -> Map.get(row, sub)
+      _ -> nil
+    end
+  end
+
+  @doc """
+  Whether the post of a row string (`posted`, its path as the page posted
+  it) was typed on an older value than the one this socket last pushed
+  there (`push_rows/3`), while the store still holds that one (`stored`):
+  the page reports another number for it (`seen`, the raw `_bp_seen`).
+  """
+  def row_lagging?(socket, posted, seen, stored) when is_binary(seen) do
+    seen = decode_seen(seen)
+    n = Map.get(seen, input_name(posted))
+
+    case latest(Map.get(history(socket), posted, [])) do
+      {seq, ^stored, :push} -> Map.get(seen, "v") == @seen_version and is_integer(n) and n != seq
+      _ -> false
+    end
+  end
+
+  def row_lagging?(_socket, _posted, _seen, _stored), do: false
 
   @doc """
   Stores, for the post about to be saved, the base of each free-text field in
@@ -229,9 +335,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     else
       form = socket.assigns[:editor_form] || %{}
 
+      schema = socket.assigns[:editor_schema]
+
+      rows = row_units(schema, form)
+      # And each string of a row that names no one row (task-42658760bbb1641b).
+      plain = PlainRowText.units(schema, form)
+
       {socket, values, seqs} =
-        socket.assigns[:editor_schema]
+        schema
         |> born_units(form)
+        |> Kernel.++(for p <- rows ++ plain, do: {p, value_at(form, p)})
         |> Enum.reduce({socket, %{}, %{}}, fn {key, value}, {s, values, seqs} ->
           {s, seq} = next_seq(s)
           name = input_name(key)
@@ -250,7 +363,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
           push_event(socket, @born_event, %{
             values: values,
             seqs: seqs,
-            oks: TextConfirmed.oks(values)
+            # A row string's digest is bound to its row (`RowConfirmed`).
+            oks:
+              values
+              |> TextConfirmed.oks()
+              |> Map.merge(RowConfirmed.oks(form, rows))
+              |> Map.merge(PlainRowText.oks(form, plain))
           })
     end
   end
@@ -275,6 +393,56 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
   def born_untaken?(_socket, _key, _seen), do: false
 
+  @doc """
+  `born_untaken?/3` for a row string (`row_units/2`), by the input it was
+  posted as (`posted`). `born/1` numbers a row's input by its index, so a
+  number counts only when the row the page posted there is the one the
+  store holds there (`same_row?`): B may have put a row in front of A's
+  while the page was away, and the number at A's old index is B's row's.
+  Then the post is held whenever the page numbers its values: never words
+  written over B's that the page was not shown. A page that took any of
+  this socket's numbers there showed this socket's form.
+
+  A page with no number at all for a row the store holds elsewhere (a row
+  A added on the old socket, task-6682fbe815b55cfc) says nothing of what it
+  was shown there either: held too.
+  """
+  def row_untaken?(socket, posted, seen, same_row?) when is_binary(seen) do
+    seen = decode_seen(seen)
+    name = input_name(posted)
+    n = Map.get(seen, name) || Map.get(drawn_numbers(seen), name)
+    born = for {_key, entries} <- history(socket), {seq, _, :born} <- entries, do: seq
+
+    Map.get(seen, "v") == @seen_version and born != [] and
+      cond do
+        is_integer(n) -> not same_row? or n < Enum.min(born)
+        is_nil(n) -> not same_row?
+        true -> false
+      end
+  end
+
+  def row_untaken?(_socket, _posted, _seen, _same_row?), do: false
+
+  @doc """
+  `{:ok, value}`: what this socket sent the input `posted` (a row string's
+  path, as the page posted it) under the number the page reports for it
+  (`seen`, the raw `_bp_seen`): the value the page took, so showed, there.
+  `:error` when the page reports none, 0, or a number this socket's
+  history no longer holds (another socket's, or one dropped by a reload).
+  """
+  def row_drew(socket, posted, seen) when is_binary(seen) do
+    seen = decode_seen(seen)
+    name = input_name(posted)
+    n = Map.get(seen, name) || Map.get(drawn_numbers(seen), name)
+
+    case Enum.find(Map.get(history(socket), posted, []), &match?({^n, _, _}, &1)) do
+      {_n, value, _kind} when is_integer(n) and n > 0 and is_binary(value) -> {:ok, value}
+      _ -> :error
+    end
+  end
+
+  def row_drew(_socket, _posted, _seen), do: :error
+
   # Each free-text value of the form, by key or path into a `composite`.
   defp born_units(schema, form, at \\ []) do
     Enum.flat_map(form, fn
@@ -292,6 +460,44 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
       _ ->
         []
+    end)
+  end
+
+  @doc """
+  Each string a rejoin reads in a row (task-3c61d26a746ae8ab): a free-text
+  subfield of a keyed row of an `arrayOf` field whose members are
+  `composite`, by its path `[key, index, sub]` (the input
+  `doc[key][index].sub`). Only `born/1` and `TextRejoin` read these: a row
+  string is no free text to a push, a base or a merge (`free_text_at?/2`).
+
+  A keyless row is left out, as before: B can swap or replace keyless rows
+  and keep their count, so nothing tells A's row from B's, and A's words
+  must never land in B's row to be kept. So is a row whose `_key` another
+  row of the list has too (#29476 review).
+  """
+  def row_units(%{fields: fields}, form) when is_list(fields) and is_map(form) do
+    for %{"name" => key, "type" => "arrayOf", "of" => of} when is_binary(key) <- fields,
+        rows when is_list(rows) <- [Map.get(form, key)],
+        keys = Enum.frequencies(for %{"_key" => k} <- rows, do: k),
+        {%{"_key" => k} = row, i} <- Enum.with_index(rows),
+        is_binary(k) and k != "" and keys[k] == 1,
+        %{"fields" => subs} when is_list(subs) <- [member(of, row)],
+        {sub, value} <- row,
+        is_binary(value),
+        sub_text?(%{fields: subs}, [sub]),
+        do: [key, i, sub]
+  end
+
+  def row_units(_schema, _form), do: []
+
+  # The row's member type, by its `_type` (the one member when it names none).
+  defp member(of, row) do
+    of = if is_list(of), do: of, else: [of]
+    type = Map.get(row, "_type")
+
+    Enum.find(of, fn m ->
+      is_map(m) and m["type"] == "composite" and
+        (m["name"] == type or (is_nil(type) and length(of) == 1))
     end)
   end
 
@@ -492,18 +698,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   def units(keys, nil), do: keys
   def units(keys, path), do: keys ++ [path]
 
-  @doc "The input a field key, or a path into an object, is drawn as."
+  @doc """
+  The input a field key, or a path into an object, is drawn as. A row's
+  index is drawn in brackets: `["rows", 0, "note"]` is `doc[rows][0].note`.
+  """
   def input_name(key) when is_binary(key), do: "doc[#{key}]"
-  def input_name([key | rest]), do: Enum.join(["doc[#{key}]" | rest], ".")
+  def input_name([key | rest]), do: "doc[#{key}]" <> rest_name(rest)
+
+  defp rest_name([]), do: ""
+  defp rest_name([i | rest]) when is_integer(i), do: "[#{i}]" <> rest_name(rest)
+  defp rest_name([sub | rest]), do: "." <> sub <> rest_name(rest)
 
   @doc "The value at a field key, or at a path into an object, of a form map."
   def value_at(map, key) when is_binary(key) and is_map(map), do: Map.get(map, key)
   def value_at(map, [key]) when is_map(map), do: Map.get(map, key)
 
   def value_at(map, [key | rest]) when is_map(map) do
-    case Map.get(map, key) do
-      %{} = inner when not is_struct(inner) -> value_at(inner, rest)
-      _ -> nil
+    case {Map.get(map, key), rest} do
+      {%{} = inner, _} when not is_struct(inner) ->
+        value_at(inner, rest)
+
+      # A row of a list, by its index (`row_units/2`).
+      {rows, [i | sub]} when is_list(rows) and is_integer(i) and i >= 0 and sub != [] ->
+        value_at(Enum.at(rows, i), sub)
+
+      _ ->
+        nil
     end
   end
 
@@ -514,6 +734,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
   def put_at(map, key, value) when is_binary(key), do: Map.put(map, key, value)
   def put_at(map, [key], value), do: Map.put(map, key, value)
+
+  # A row of a list, by its index: only a row that is there, as an object.
+  # No index counts from the end (`value_at/2`).
+  def put_at(map, [_key, i | _sub], _value) when is_integer(i) and i < 0, do: map
+
+  def put_at(map, [key, i | sub], value) when is_integer(i) and sub != [] do
+    with rows when is_list(rows) <- Map.get(map, key),
+         %{} = row when not is_struct(row) <- Enum.at(rows, i) do
+      Map.put(map, key, List.replace_at(rows, i, put_at(row, sub, value)))
+    else
+      _ -> map
+    end
+  end
 
   def put_at(map, [key | rest], value) do
     inner =

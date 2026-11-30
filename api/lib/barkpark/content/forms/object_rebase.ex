@@ -34,6 +34,8 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   """
 
   alias Barkpark.Content.Forms.HtmlBody
+  alias Barkpark.Content.Forms.RowOrder
+  alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
 
   @doc """
@@ -80,13 +82,15 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     end)
   end
 
-  # Each posted row with a `_key` the store still holds: its rich text
-  # subfields read as an object's are, onto the store's row of that key,
+  # Each posted row with a `_key` the store still holds, and each keyless
+  # row over a keyless one at its index: its rich text subfields read as an
+  # object's are, onto the store's row,
   # and its object and array subfields rebased as anywhere else (a rich text
   # in an array in a row, or in an object in a row: task-19452fe7c3af65d4,
-  # written as posted over another editor's saves before). The row's other
-  # subfields, its order and the rows themselves are written as posted, as
-  # before.
+  # written as posted over another editor's saves before). A keyed row's
+  # other subfields too (`untouched_theirs/4`). The rows and their order
+  # are the store's when the post kept the rows its form was drawn with
+  # (`their_order/4`).
   #
   # Only when every row's `_key` is unique in all three (as `Forms`'
   # `keyed_rows?`): two rows of one key matched the first for both, and the
@@ -104,17 +108,40 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
   defp keyed_rows(field, mine, base, theirs, {seen, at}) do
     mine
+    |> rebase_rows(field, base, theirs, {seen, at})
+    |> their_order(mine, base, theirs)
+  end
+
+  # A post that left the page before another editor moved, inserted or
+  # removed rows carries them as its form was drawn, and the save wrote them
+  # back over that editor's save with no word (task-e60262c0548ddcce,
+  # task-1ced2d751f4038fb): when the post changed none (`RowOrder.theirs/3`),
+  # the store's rows stand, in its order, each of A's by its `_key`.
+  defp their_order(rows, mine, base, theirs) do
+    case RowOrder.theirs(mine, base, theirs) do
+      {:ok, keys} ->
+        by_key = Map.new(rows, &{&1["_key"], &1})
+        stored = Map.new(theirs, &{&1["_key"], &1})
+        Enum.map(keys, &Map.get_lazy(by_key, &1, fn -> Map.fetch!(stored, &1) end))
+
+      :posted ->
+        rows
+    end
+  end
+
+  defp rebase_rows(mine, field, base, theirs, {seen, at}) do
+    mine
     |> Enum.with_index()
     |> Enum.map(fn {row, i} ->
-      with %{"_key" => k} when is_binary(k) <- row,
+      with %{} <- row,
            false <- is_struct(row),
-           %{} = t <- by_key(theirs, k),
+           {b, %{} = t} <- pair(row, i, base, theirs),
            [_ | _] = subs <- member_fields(field["of"], row) do
-        b = by_key(base, k) || %{}
         rich = for %{"name" => n, "type" => "richText"} when is_binary(n) <- subs, do: n
 
         rich
         |> Enum.reduce(row, &row_text(&1, &2, b, t, {seen, at ++ [i, &1]}))
+        |> untouched_theirs(rich, b, t)
         |> then(&rebase(subs, &1, b, t, {seen, at ++ [i]}))
       else
         _ -> row
@@ -122,18 +149,59 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
     end)
   end
 
+  # A keyed row's other subfields, read as an object's are (`object/5`): one
+  # the post left as the row was drawn takes the store's value, or goes when
+  # the store's row no longer holds it. A press (Remove, Add) posts the whole
+  # list, and wrote a note another editor saved under it back to the old
+  # one with no word (task-470dffb5a894e79d). A keyless row goes by its
+  # index, so its plain subfields stay as posted.
+  defp untouched_theirs(%{"_key" => k} = row, rich, base, theirs)
+       when is_binary(k) and k != "" do
+    kept =
+      Enum.reduce(row, row, fn {name, value}, acc ->
+        if name not in ["_key", "_type"] and name not in rich and Map.has_key?(base, name) and
+             value === Map.fetch!(base, name),
+           do: put_theirs(acc, name, theirs),
+           else: acc
+      end)
+
+    # A subfield the row was drawn without, which the store's row holds now:
+    # another editor added it, and the post does not carry it
+    # (task-72cac7feaa8d1da5). It stays theirs, as `object/5` keeps it.
+    Enum.reduce(theirs, kept, fn {name, value}, acc ->
+      if Map.has_key?(row, name) or Map.has_key?(base, name),
+        do: acc,
+        else: Map.put(acc, name, value)
+    end)
+  end
+
+  defp untouched_theirs(row, _rich, _base, _theirs), do: row
+
   defp row_text(name, row, base, theirs, {seen, path}) do
     case Map.fetch(row, name) do
       {:ok, value} ->
         if Map.has_key?(base, name) and value === Map.fetch!(base, name),
           do: put_theirs(row, name, theirs),
           else:
-            Map.put(row, name, rich_text(base[name], value, theirs[name], Map.fetch(seen, path)))
+            Map.put(row, name, row_rich(base[name], value, theirs[name], Map.fetch(seen, path)))
 
       :error ->
         row
     end
   end
+
+  # An empty editor posts "" (its draw of no blocks): read as no blocks, so
+  # another editor's words in the row are merged, not written over (#29235
+  # review, D5 with no seen). A post that leaves it empty keeps the "" it
+  # writes today.
+  defp row_rich(base, "", theirs, seen) when is_list(theirs) do
+    case rich_text(base, [], theirs, seen) do
+      [] -> ""
+      merged -> merged
+    end
+  end
+
+  defp row_rich(base, value, theirs, seen), do: rich_text(base, value, theirs, seen)
 
   # Untouched by the post: the store's row text, or none when it has none.
   defp put_theirs(row, name, theirs) do
@@ -144,6 +212,26 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
   end
 
   defp by_key(rows, key), do: Enum.find(rows, &(is_map(&1) and Map.get(&1, "_key") == key))
+
+  # A row's counterparts in the snapshot and the store: the rows of its
+  # `_key`. A row with none goes by its index (the fold wrote it into the
+  # row at its posted index): the keyless row there, never a keyed one. It
+  # was written as posted, over another editor's edit of that row or over a
+  # row inserted before it (task-f10341a15bcac784).
+  defp pair(%{"_key" => k}, _i, base, theirs) when is_binary(k) and k != "",
+    do: {by_key(base, k) || %{}, by_key(theirs, k)}
+
+  defp pair(_row, i, base, theirs), do: {keyless_at(base, i) || %{}, keyless_at(theirs, i)}
+
+  defp keyless_at(rows, i) do
+    case Enum.at(rows, i) do
+      %{} = row when not is_struct(row) ->
+        if Map.get(row, "_key") in [nil, ""], do: row
+
+      _ ->
+        nil
+    end
+  end
 
   # The fields of the row's member type, by its `_type` (the one member
   # when the row names none).
@@ -204,9 +292,39 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
             end
 
           {{:ok, was}, {:ok, mine}, stored} when is_binary(mine) ->
-            if HtmlBody.field?(field, stored),
-              do: Map.put(acc, key, HtmlBody.rebase(mine, stored, was)),
-              else: acc
+            cond do
+              HtmlBody.field?(field, stored) ->
+                Map.put(acc, key, HtmlBody.rebase(mine, stored, was))
+
+              # A field the snapshot held empty is posted as the editor's
+              # HTML (`Content.Forms` reads a post as blocks only over
+              # stored blocks): when the store holds blocks now, another
+              # editor filled it, and A's first words are read against the
+              # empty draw like any edit (task-fe3cbbb28707625d). A store
+              # with no words, over a page that showed none, is read as
+              # empty: A's words are written (task-a88c4edd5b469a22). A
+              # page that showed words is read against them, as before: the
+              # wordless store is another editor's clear (#29292 r1 review).
+              PortableText.value?(stored) and not is_binary(was) and
+                  not (wordless?(stored) and
+                           (was in [nil, []] or (is_list(was) and wordless?(was)))) ->
+                blocks = PortableText.from_html(mine, if(is_list(was), do: was, else: []))
+                Map.put(acc, key, rich_text(base[key], blocks, stored, {:ok, was}))
+
+              # The store holds nothing (nil, []), over a page that showed words:
+              # another editor removed them (task-8bdc4000481ed6b2, P9;
+              # task-d91ccf6bf316123a). Read against what the page showed,
+              # as any edit: a clash keeps the removal, the field left out
+              # of the write, and A is held (`UnderLock`).
+              stored in [nil, []] and is_list(was) and not wordless?(was) ->
+                case rich_text(base[key], PortableText.from_html(mine, was), [], {:ok, was}) do
+                  [] -> Map.delete(acc, key)
+                  merged -> Map.put(acc, key, merged)
+                end
+
+              true ->
+                acc
+            end
 
           _ ->
             acc
@@ -214,6 +332,21 @@ defmodule Barkpark.Content.Forms.ObjectRebase do
 
       _, acc ->
         acc
+    end)
+  end
+
+  # Blocks whose spans hold no words, and nothing else: no image, no
+  # custom block, no inline object.
+  defp wordless?(blocks) do
+    Enum.all?(blocks, fn
+      %{"_type" => "block", "children" => spans} when is_list(spans) ->
+        Enum.all?(spans, &match?(%{"_type" => "span", "text" => t} when t in ["", nil], &1))
+
+      %{"_type" => "block"} = b ->
+        not Map.has_key?(b, "children")
+
+      _ ->
+        false
     end)
   end
 

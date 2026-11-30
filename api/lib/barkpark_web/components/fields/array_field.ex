@@ -42,6 +42,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     TagsField
   }
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowDrew
+
   attr :field, :map, required: true
   attr :value, :list, default: []
   attr :errors, :map, default: %{}
@@ -63,6 +66,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # The document root, handed to each item's composite for `visibleWhen`
   # (task-9905a69475b1ff3b); the item itself is the "parent" scope.
   attr :root, :map, default: nil
+  # `RowMounts`: the counts a row rich text editor's wrapper id carries.
+  attr :row_mounts, :map, default: %{}
   # Optional `phx-target` for the reorder/add/remove buttons. Defaults to nil —
   # buttons then bubble to the enclosing LiveView (StudioLive). When a
   # `Phoenix.LiveComponent.CID` is passed (e.g. `@myself` from PaperFieldBlock),
@@ -136,7 +141,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   dataset: assigns[:dataset] || "production",
                   scope_prefix: assigns[:scope_prefix] || "",
                   api_token_raw: assigns[:api_token_raw] || "",
-                  root: assigns[:root]
+                  root: assigns[:root],
+                  row_mounts: assigns[:row_mounts] || %{}
                 })
               }
             />
@@ -144,15 +150,15 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           <div class="bp-array-row-actions">
             <button type="button" class="bp-array-btn bp-array-btn-up" phx-click={@on_reorder}
               phx-target={@target} phx-value-action="move_up" phx-value-field={@field.name}
-              phx-value-path={@path} phx-value-index={row.idx}
+              phx-value-path={@path} phx-value-index={row.idx} phx-value-key={row.key}
               disabled={@readonly or row.idx == 0} aria-label={gettext("Move up")}>▲</button>
             <button type="button" class="bp-array-btn bp-array-btn-down" phx-click={@on_reorder}
               phx-target={@target} phx-value-action="move_down" phx-value-field={@field.name}
-              phx-value-path={@path} phx-value-index={row.idx}
+              phx-value-path={@path} phx-value-index={row.idx} phx-value-key={row.key}
               disabled={@readonly or row.idx == length(@rows) - 1} aria-label={gettext("Move down")}>▼</button>
             <button type="button" class="bp-array-btn bp-array-btn-remove" phx-click={@on_reorder}
               phx-target={@target} phx-value-action="remove_row" phx-value-field={@field.name}
-              phx-value-path={@path} phx-value-index={row.idx}
+              phx-value-path={@path} phx-value-index={row.idx} phx-value-key={row.key}
               disabled={@readonly} aria-label={gettext("Remove row")}>×</button>
           </div>
           <%= for err <- row_errors(@errors, row.idx) do %>
@@ -428,6 +434,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   phx-value-field={@field.name}
                   phx-value-path={@path}
                   phx-value-index={idx}
+                  phx-value-key={row_key(row_value)}
                   disabled={@readonly or idx == 0}
                   aria-label={gettext("Move up")}
                 >▲</button>
@@ -440,6 +447,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                   phx-value-field={@field.name}
                   phx-value-path={@path}
                   phx-value-index={idx}
+                  phx-value-key={row_key(row_value)}
                   disabled={@readonly or idx == length(@rows) - 1}
                   aria-label={gettext("Move down")}
                 >▼</button>
@@ -453,6 +461,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
                 phx-value-field={@field.name}
                 phx-value-path={@path}
                 phx-value-index={idx}
+                phx-value-key={row_key(row_value)}
                 disabled={@readonly}
                 aria-label={gettext("Remove row")}
               >×</button>
@@ -715,15 +724,39 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     keyed_row_body(%{
       key: row_key(row_value),
       name: "#{assigns.path}[#{idx}]._key",
+      at: row_at(assigns, idx),
+      drew: row_drew(assigns, idx, row_value),
       body: composite_row_fields(assigns, item, row_value, idx, id_base)
     })
   end
 
+  # A keyless row's place count (`RowAt`) and the digest of its value as
+  # drawn (`RowDrew`): outside the editor wrappers, so the page's patch
+  # keeps them current, and a post says whether the page had redrawn the
+  # row A removed (task-a9d2941b9310bf0b) and which row it drew at that
+  # index (task-0a49ab89a2f9b949).
   defp keyed_row_body(assigns) do
+    assigns = Map.put_new(assigns, :drew, nil)
+
     ~H"""
-    <input :if={@key} type="hidden" name={@name} value={@key} /><%= @body %>
+    <input :if={@key} type="hidden" name={@name} value={@key} /><input
+      :if={!@key and @at}
+      type="hidden"
+      name="_bp_row_at[]"
+      value={@at}
+    /><input :if={!@key and @drew} type="hidden" name="_bp_row_drew[]" value={@drew} /><%= @body %>
     """
   end
+
+  defp row_at(%{path: "doc[" <> _ = path} = assigns, idx),
+    do: RowAt.value(assigns[:row_mounts] || %{}, "#{path}[#{idx}]")
+
+  defp row_at(_assigns, _idx), do: nil
+
+  defp row_drew(%{path: "doc[" <> _ = path}, idx, row_value),
+    do: RowDrew.value("#{path}[#{idx}]", row_value)
+
+  defp row_drew(_assigns, _idx, _row_value), do: nil
 
   defp composite_row_fields(assigns, item, row_value, idx, id_base) do
     CompositeField.composite_field(%{
@@ -744,6 +777,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       scope_prefix: assigns[:scope_prefix] || "",
       api_token_raw: assigns[:api_token_raw] || "",
       root: assigns[:root],
+      row_mounts: assigns[:row_mounts] || %{},
       on_reorder: assigns[:on_reorder] || "array_op",
       target: assigns[:target]
     })

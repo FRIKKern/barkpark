@@ -238,6 +238,11 @@
     true,
   );
 
+  function rowKey(el) {
+    var row = el.closest("[data-row-key]");
+    return row ? row.getAttribute("data-row-key") : null;
+  }
+
   function takeFocused(values) {
     var el = document.activeElement;
     if (!el || !el.name || !el.form || el.form.id !== "editor-form") return;
@@ -247,6 +252,12 @@
     if (!Object.prototype.hasOwnProperty.call(values, el.name)) return;
     var change = values[el.name];
     if (!change || typeof change.value !== "string" || el.value !== change.was) return;
+    // task-7fbf731712a3ab96: a row string's value names its row (`key`, the
+    // row's `_key`). An input is named by its row's place, so after B put a
+    // row in front of A's, B's row came to A's input name; a push the page
+    // read before the patch moved A's row set B's words under A's caret. It
+    // is taken only by the input of the row it names.
+    if (typeof change.key === "string" && rowKey(el) !== change.key) return;
     // A choice has no caret; one the select does not offer is left to the
     // patch, once the focus leaves it.
     if (select) {
@@ -443,12 +454,21 @@
   // the document and form generation the editor was drawn at. A socket
   // that rejoins draws that generation, so the widget wrappers keep the
   // page's ids and the editor keeps what was typed while the socket was
-  // down (`RejoinForm`, task-b656db94cc1dbd17).
+  // down (`RejoinForm`, task-b656db94cc1dbd17). With them the row mounts
+  // its row rich text editors were drawn at (`RowMounts`,
+  // task-dd336795aff64006), when there are any, and whether its row rich
+  // text editors were drawn under their rows' keys (`ids`, task-3b4ece996f6d66fe).
   window.BarkparkFormConnectParams = function () {
     var form = document.getElementById("editor-form");
     var doc = form && form.getAttribute("phx-value-_bp_doc");
     var gen = form && form.getAttribute("data-bp-form-gen");
-    return doc && gen ? { _bp_form: { doc: doc, gen: gen } } : {};
+    var rows = form && form.getAttribute("data-bp-row-mounts");
+    var ids = form && form.getAttribute("data-bp-rt-ids");
+    if (!(doc && gen)) return {};
+    var page = { doc: doc, gen: gen };
+    if (rows) page.rows = rows;
+    if (ids) page.ids = ids;
+    return { _bp_form: page };
   };
 })();
 

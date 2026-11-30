@@ -1,0 +1,137 @@
+{
+ "task": "task-9ab81c8272e0aa6b",
+ "commit": "8c15f6617f",
+ "where": "local test-env server (MIX_ENV=test, port 4741), headless Chrome 1400x860, 30 seeded spd_post documents",
+ "runs": [
+  {
+   "taken_utc": "2026-11-29T20:02:15.037Z", "base": "http://localhost:4741", "desk": "/w/default/p/default/d/production/studio/_desk/spd_post",
+   "results": {
+    "cold": {
+     "hover_rest_ms": 0, "content_ms": {"n": 10, "min": 83, "median": 85, "p90": 105, "max": 122}, "frame_ms": {"n": 10, "min": 46, "median": 49, "p90": 51, "max": 51},
+     "clicks": [
+      {"doc": "Speed post 01", "frame_ms": 49, "content_ms": 85},
+      {"doc": "Speed post 02", "frame_ms": 49, "content_ms": 87},
+      {"doc": "Speed post 03", "frame_ms": 50, "content_ms": 105},
+      {"doc": "Speed post 04", "frame_ms": 51, "content_ms": 84},
+      {"doc": "Speed post 05", "frame_ms": 51, "content_ms": 122},
+      {"doc": "Speed post 06", "frame_ms": 46, "content_ms": 98},
+      {"doc": "Speed post 07", "frame_ms": 50, "content_ms": 84},
+      {"doc": "Speed post 08", "frame_ms": 48, "content_ms": 102},
+      {"doc": "Speed post 09", "frame_ms": 47, "content_ms": 85},
+      {"doc": "Speed post 10", "frame_ms": 49, "content_ms": 83}
+     ]
+    },
+    "cold-hover": {
+     "hover_rest_ms": 300, "content_ms": {"n": 10, "min": 59, "median": 69, "p90": 93, "max": 185}, "frame_ms": {"n": 10, "min": 10, "median": 14, "p90": 15, "max": 15},
+     "clicks": [
+      {"doc": "Speed post 11", "frame_ms": 10, "content_ms": 185},
+      {"doc": "Speed post 12", "frame_ms": 15, "content_ms": 64},
+      {"doc": "Speed post 13", "frame_ms": 14, "content_ms": 72},
+      {"doc": "Speed post 14", "frame_ms": 12, "content_ms": 67},
+      {"doc": "Speed post 15", "frame_ms": 13, "content_ms": 87},
+      {"doc": "Speed post 16", "frame_ms": 10, "content_ms": 93},
+      {"doc": "Speed post 17", "frame_ms": 15, "content_ms": 69},
+      {"doc": "Speed post 18", "frame_ms": 14, "content_ms": 66},
+      {"doc": "Speed post 19", "frame_ms": 14, "content_ms": 80},
+      {"doc": "Speed post 20", "frame_ms": 14, "content_ms": 59}
+     ]
+    },
+    "warm": {
+     "hover_rest_ms": 0, "content_ms": {"n": 10, "min": 37, "median": 67, "p90": 123, "max": 173}, "frame_ms": {"n": 10, "min": 9, "median": 14, "p90": 14, "max": 15},
+     "clicks": [
+      {"doc": "Speed post 22", "frame_ms": 9, "content_ms": 173},
+      {"doc": "Speed post 23", "frame_ms": 9, "content_ms": 70},
+      {"doc": "Speed post 24", "frame_ms": 14, "content_ms": 41},
+      {"doc": "Speed post 25", "frame_ms": 14, "content_ms": 37},
+      {"doc": "Speed post 21", "frame_ms": 12, "content_ms": 47},
+      {"doc": "Speed post 22", "frame_ms": 14, "content_ms": 68},
+      {"doc": "Speed post 23", "frame_ms": 14, "content_ms": 37},
+      {"doc": "Speed post 24", "frame_ms": 14, "content_ms": 67},
+      {"doc": "Speed post 25", "frame_ms": 10, "content_ms": 78},
+      {"doc": "Speed post 21", "frame_ms": 15, "content_ms": 123}
+     ]
+    },
+    "warm-hover": {
+     "hover_rest_ms": 300, "content_ms": {"n": 10, "min": 41, "median": 55, "p90": 85, "max": 122}, "frame_ms": {"n": 10, "min": 10, "median": 13, "p90": 14, "max": 14},
+     "clicks": [
+      {"doc": "Speed post 27", "frame_ms": 14, "content_ms": 57},
+      {"doc": "Speed post 28", "frame_ms": 14, "content_ms": 41},
+      {"doc": "Speed post 29", "frame_ms": 12, "content_ms": 55},
+      {"doc": "Speed post 30", "frame_ms": 14, "content_ms": 55},
+      {"doc": "Speed post 26", "frame_ms": 14, "content_ms": 50},
+      {"doc": "Speed post 27", "frame_ms": 11, "content_ms": 122},
+      {"doc": "Speed post 28", "frame_ms": 14, "content_ms": 67},
+      {"doc": "Speed post 29", "frame_ms": 13, "content_ms": 47},
+      {"doc": "Speed post 30", "frame_ms": 13, "content_ms": 77},
+      {"doc": "Speed post 26", "frame_ms": 10, "content_ms": 85}
+     ]
+    }
+   }
+  },
+  {
+   "taken_utc": "2026-11-29T20:07:20.591Z", "base": "http://localhost:4741", "desk": "/w/default/p/default/d/production/studio/_desk/spd_post",
+   "results": {
+    "cold": {
+     "hover_rest_ms": 0, "content_ms": {"n": 10, "min": 81, "median": 109, "p90": 241, "max": 255}, "frame_ms": {"n": 10, "min": 47, "median": 53, "p90": 56, "max": 60},
+     "clicks": [
+      {"doc": "Speed post 01", "frame_ms": 48, "content_ms": 81},
+      {"doc": "Speed post 02", "frame_ms": 50, "content_ms": 255},
+      {"doc": "Speed post 03", "frame_ms": 54, "content_ms": 92},
+      {"doc": "Speed post 04", "frame_ms": 52, "content_ms": 104},
+      {"doc": "Speed post 05", "frame_ms": 54, "content_ms": 110},
+      {"doc": "Speed post 06", "frame_ms": 56, "content_ms": 160},
+      {"doc": "Speed post 07", "frame_ms": 53, "content_ms": 91},
+      {"doc": "Speed post 08", "frame_ms": 47, "content_ms": 241},
+      {"doc": "Speed post 09", "frame_ms": 60, "content_ms": 113},
+      {"doc": "Speed post 10", "frame_ms": 55, "content_ms": 109}
+     ]
+    },
+    "cold-hover": {
+     "hover_rest_ms": 300, "content_ms": {"n": 10, "min": 61, "median": 81, "p90": 110, "max": 121}, "frame_ms": {"n": 10, "min": 6, "median": 14, "p90": 15, "max": 15},
+     "clicks": [
+      {"doc": "Speed post 11", "frame_ms": 6, "content_ms": 110},
+      {"doc": "Speed post 12", "frame_ms": 14, "content_ms": 71},
+      {"doc": "Speed post 13", "frame_ms": 13, "content_ms": 77},
+      {"doc": "Speed post 14", "frame_ms": 14, "content_ms": 84},
+      {"doc": "Speed post 15", "frame_ms": 13, "content_ms": 121},
+      {"doc": "Speed post 16", "frame_ms": 14, "content_ms": 81},
+      {"doc": "Speed post 17", "frame_ms": 13, "content_ms": 95},
+      {"doc": "Speed post 18", "frame_ms": 15, "content_ms": 61},
+      {"doc": "Speed post 19", "frame_ms": 14, "content_ms": 72},
+      {"doc": "Speed post 20", "frame_ms": 15, "content_ms": 91}
+     ]
+    },
+    "warm": {
+     "hover_rest_ms": 0, "content_ms": {"n": 10, "min": 40, "median": 49, "p90": 61, "max": 73}, "frame_ms": {"n": 10, "min": 5, "median": 13, "p90": 14, "max": 14},
+     "clicks": [
+      {"doc": "Speed post 22", "frame_ms": 14, "content_ms": 40},
+      {"doc": "Speed post 23", "frame_ms": 14, "content_ms": 54},
+      {"doc": "Speed post 24", "frame_ms": 13, "content_ms": 41},
+      {"doc": "Speed post 25", "frame_ms": 13, "content_ms": 73},
+      {"doc": "Speed post 21", "frame_ms": 13, "content_ms": 49},
+      {"doc": "Speed post 22", "frame_ms": 13, "content_ms": 48},
+      {"doc": "Speed post 23", "frame_ms": 5, "content_ms": 61},
+      {"doc": "Speed post 24", "frame_ms": 14, "content_ms": 49},
+      {"doc": "Speed post 25", "frame_ms": 10, "content_ms": 61},
+      {"doc": "Speed post 21", "frame_ms": 12, "content_ms": 57}
+     ]
+    },
+    "warm-hover": {
+     "hover_rest_ms": 300, "content_ms": {"n": 10, "min": 37, "median": 50, "p90": 82, "max": 86}, "frame_ms": {"n": 10, "min": 9, "median": 14, "p90": 15, "max": 15},
+     "clicks": [
+      {"doc": "Speed post 27", "frame_ms": 11, "content_ms": 82},
+      {"doc": "Speed post 28", "frame_ms": 10, "content_ms": 79},
+      {"doc": "Speed post 29", "frame_ms": 14, "content_ms": 38},
+      {"doc": "Speed post 30", "frame_ms": 14, "content_ms": 50},
+      {"doc": "Speed post 26", "frame_ms": 12, "content_ms": 70},
+      {"doc": "Speed post 27", "frame_ms": 14, "content_ms": 55},
+      {"doc": "Speed post 28", "frame_ms": 15, "content_ms": 39},
+      {"doc": "Speed post 29", "frame_ms": 15, "content_ms": 37},
+      {"doc": "Speed post 30", "frame_ms": 15, "content_ms": 37},
+      {"doc": "Speed post 26", "frame_ms": 9, "content_ms": 86}
+     ]
+    }
+   }
+  }
+ ]
+}

@@ -21,12 +21,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Content.Forms.HtmlBody
+  alias Barkpark.Content.Forms.RowOrder
   alias Barkpark.Content.PortableText
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.KeylessShift
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RejoinUntyped
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path
@@ -70,25 +73,64 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
 
   @doc """
   `values/3`, with the owner `_key` each object rich text's editor was drawn
-  under, as the post carries it (`_bp_rt_owner[]`, `[name, key, digest]` as
+  under, as the post carries it (`_bp_rt_owner[]`, `[name, key, digest, outer keys]` as
   JSON). A value `remounted/3` took under a new owner key is what the page
   shows only when the post names that key and that value's digest
   (task-c0a696a3a5a3900d): a post typed on the old mount, still in
   flight while the remount went out, names the old one and is read against
   the old value (#28951 r1 review, B1).
   """
-  def values(socket, seen, _posted, _owners) when is_list(seen), do: values(socket, seen)
+  def values(socket, seen, posted, owners) when is_list(seen) do
+    for {name, path, _html} <- unseen(socket, seen, posted, owners),
+        into: values(socket, seen),
+        do: {name, {path, :unknown, nil}}
+  end
 
   def values(socket, nil, posted, owners) when is_map(posted) do
     shown = shown(socket, owners)
+    shifted = shifted(socket, owners, posted)
 
     for {name, path, _html} <- posted_texts(socket, posted, owners),
         {:ok, was} <- [was(socket, shown, owners, name, path)],
         into: %{},
-        do: {name, {path, was, nil}}
+        do: {name, {path, if(list_of(path) in shifted, do: :unknown, else: was), nil}}
   end
 
   def values(_socket, _seen, _posted, _owners), do: %{}
+
+  @doc """
+  The posted row rich texts of a list whose keyless rows moved under A's
+  page that the post's `_bp_rt_seen` does not name: a remounted editor
+  (A's own move, `RowMounts`) has no number until a value is pushed to it,
+  so a browser's post named only the rows it did not remount, and the
+  moved rows' rich text was written by index over the row now there, with
+  no word (#29386 review, T4 rt). Each is read as a draw not known: the
+  store kept, A held.
+  """
+  def unseen(socket, seen, posted, owners) when is_list(seen) and is_map(posted) do
+    case KeylessShift.lists(socket, owners, posted, seen) do
+      [] ->
+        []
+
+      shifted ->
+        names = for e <- seen, {n, _} <- [RichTextRemote.parse_seen(e)], into: MapSet.new(), do: n
+
+        for {name, path, html} <- posted_texts(socket, posted, owners),
+            row?(path),
+            list_of(path) in shifted,
+            not MapSet.member?(names, name),
+            do: {name, path, html}
+    end
+  end
+
+  def unseen(_socket, _seen, _posted, _owners), do: []
+
+  # The lists whose keyless rows moved under A's page (`KeylessShift`):
+  # each rich text of such a list is read as a draw not known, the store
+  # kept and A held (#29178 review, Q2-Q4c).
+  defp shifted(socket, owners, posted), do: KeylessShift.lists(socket, owners, posted)
+
+  defp list_of(path), do: KeylessShift.list_of(path)
 
   @doc """
   The socket after a post with no `_bp_rt_seen`: each object rich text it
@@ -113,7 +155,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
     # row's key (`RowDraws`): A's own move or delete shifts its index.
     socket =
       Enum.reduce(texts, socket, fn {name, path, _html}, s ->
-        case row?(path) && owner(owners, name) do
+        case row?(path) && row_owner(s, owners, name, path) do
           {:ok, key, digest} ->
             RowDraws.record_own(s, path, {key, digest}, Map.fetch!(page, name))
 
@@ -170,7 +212,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
                 {RichTextRemote.input_name(path),
                  {to_string(key(FormPath.get(new_form, owner))), FormPath.get(new_form, path)}}
 
-        socket = RowDraws.record_form(socket, new_form)
+        socket = RowDraws.record_form(socket, new_form, :theirs)
 
         if moved == %{},
           do: socket,
@@ -207,23 +249,101 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   # before it was one posts its old number: never an object's new draw, and
   # a row's draw as it was read before (`RowDraws.fetch/4`).
   defp owner(owners, name) when is_list(owners) do
-    Enum.find_value(owners, :error, fn
-      entry when is_binary(entry) ->
-        case Jason.decode(entry) do
-          {:ok, [^name, key, digest]}
-          when (is_binary(key) or is_nil(key)) and (is_binary(digest) or is_integer(digest)) ->
-            {:ok, to_string(key), digest}
-
-          _ ->
-            nil
-        end
-
-      _ ->
-        nil
+    Enum.find_value(owners, :error, fn entry ->
+      case entry(entry) do
+        {^name, key, digest, _outer} -> {:ok, key, digest}
+        _ -> nil
+      end
     end)
   end
 
   defp owner(_owners, _name), do: :error
+
+  # A row inside another row also names the `_key` of each row on the way,
+  # its own left out (`RowDraws.outer_keys/2`, an index for a keyless one).
+  # Any other entry, and one from a page drawn before, has none: `:any`.
+  defp entry(entry) when is_binary(entry) do
+    case Jason.decode(entry) do
+      {:ok, [name, key, digest | rest]}
+      when is_binary(name) and (is_binary(key) or is_nil(key)) and
+             (is_binary(digest) or is_integer(digest)) ->
+        case rest do
+          [] -> {name, to_string(key), digest, :any}
+          [outer] when is_list(outer) -> {name, to_string(key), digest, outer}
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  defp entry(_entry), do: nil
+
+  # A row's owner entry, matched to the row the form holds at `path` by its
+  # `_key` and the keys of the rows on the way: the entry of its input name
+  # where those name the row, else the one entry of that name with other
+  # indexes that does. A post sent before the page drew another's insert or
+  # move names the row by the index it was drawn at, and the fold
+  # (`Fields.fold_dot_paths/2`) put its text into the row of its `_key`:
+  # matched by index, the row was not read under the lock and A's text was
+  # written over another's edit of it (task-46bcc2dfb805acce). Matched by
+  # the inner key alone, two sections whose items share a key (a duplicated
+  # section) swapped named each other's draw, and A was held
+  # (task-1a748ef7bc04ae49), unless one row of that shape holds the key
+  # (`only_row?/3`). Two entries of one shape and keys name none.
+  defp row_owner(socket, owners, name, path) do
+    form = socket.assigns[:editor_form] || %{}
+    key = to_string(key(FormPath.get(form, Enum.drop(path, -1))))
+
+    outer =
+      if only_row?(form, Enum.drop(path, -1), key),
+        do: :any,
+        else: RowDraws.outer_keys(form, path)
+
+    shape = shape(name)
+
+    found =
+      for entry <- List.wrap(owners),
+          {other, ^key, digest, at} <- [entry(entry)],
+          :any in [at, outer] or at == outer,
+          shape(other) == shape,
+          do: {other, digest}
+
+    case List.keyfind(found, name, 0) do
+      {_, digest} ->
+        {:ok, key, digest}
+
+      nil ->
+        case found |> Enum.map(&elem(&1, 1)) |> Enum.uniq() do
+          [digest] -> {:ok, key, digest}
+          _ -> :error
+        end
+    end
+  end
+
+  # One row of this field shape (its path, any indexes) holds `key`: an
+  # entry drawn under other outer rows names it, as another editor moved it
+  # there (task-3422ba9e403f8b75). Two (a duplicated section): only the
+  # entry drawn under the same outer rows does.
+  defp only_row?(_form, _at, ""), do: false
+
+  defp only_row?(form, at, key) do
+    shape = Enum.map(at, &if(is_integer(&1), do: :row, else: &1))
+    match?([_], for(%{"_key" => ^key} <- rows_of(form, shape), do: key))
+  end
+
+  defp rows_of(value, []), do: [value]
+
+  defp rows_of(rows, [:row | rest]) when is_list(rows),
+    do: Enum.flat_map(rows, &rows_of(&1, rest))
+
+  defp rows_of(%{} = value, [seg | rest]) when is_binary(seg),
+    do: rows_of(Map.get(value, seg), rest)
+
+  defp rows_of(_value, _shape), do: []
+
+  defp shape(name), do: String.replace(name, ~r/\[\d+\]/, "[]")
 
   defp key(%{} = owner), do: Map.get(owner, "_key")
   defp key(_), do: nil
@@ -238,20 +358,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
 
     for path <- RichTextRemote.every(socket.assigns[:editor_schema], form),
         name = RichTextRemote.input_name(path),
-        not row?(path) or row_named?(owners, name, FormPath.get(form, Enum.drop(path, -1))),
+        not row?(path) or row_owner(socket, owners, name, path) != :error,
         html = FormPath.get(posted, path),
         is_binary(html),
         do: {name, path, html}
   end
 
   defp row?(path), do: RowDraws.row?(path)
-
-  defp row_named?(owners, name, row) do
-    case owner(owners, name) do
-      {:ok, key, _digest} -> key == to_string(key(row))
-      :error -> false
-    end
-  end
 
   defp shown_at(socket, shown, owners, name, path) do
     case was(socket, shown, owners, name, path) do
@@ -272,7 +385,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   end
 
   defp row_draw(socket, owners, name, path) do
-    {:ok, key, digest} = owner(owners, name)
+    {:ok, key, digest} = row_owner(socket, owners, name, path)
 
     case RowDraws.fetch(socket, path, key, digest) do
       {:ok, value} -> value
@@ -326,10 +439,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   it had (task-fe9d8741f0641f97). While A is held, the page shows A's view
   over theirs, and a post on it is A's: read against theirs, so it is
   written as typed.
-  """
-  def top(socket, posted, seen \\ nil)
 
-  def top(socket, posted, seen) when is_map(posted) do
+  `mode` is `:autosave` or `:save`. A Save is read against the value its
+  page showed too (`TextConfirmed.page_base/4`): a Save sent with the seen
+  of a value the socket has since taken over was written over the other
+  editor's save with no banner (#29174 review, R2s and R3). A Save on a
+  field a rejoin hold holds ends the hold; a Save with none open yet is
+  read for the rejoin as an autosave is: it was written over a save made
+  while the page was away, with no banner (#29259 review, T7b).
+  """
+  def top(socket, posted, seen \\ nil, mode \\ :autosave)
+
+  def top(socket, posted, seen, mode) when is_map(posted) do
     # `was` is the row the socket last took only because a top-level
     # wrapper remounts on every form generation. Not after a socket
     # rejoin: generation 0 gives the same wrapper id, and the wrapper is
@@ -357,12 +478,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       # rejoin is read against the digest the page kept (`TextConfirmed`,
       # task-fe9d8741f0641f97) before a hold's view: typing on A's view
       # stays held until a Save or Reload.
-      case {seen && TextConfirmed.rejoin_seen(socket, name, Map.get(content, key), seen), holds} do
+      rejoin =
+        (mode == :autosave or not Map.has_key?(holds, name)) && seen &&
+          TextConfirmed.rejoin_seen(socket, name, Map.get(content, key), seen)
+
+      case {rejoin, holds} do
         {:unknown, _} ->
           {name, {[key], :unknown, nil}}
 
+        # A Save on a rejoin hold of a field A typed nothing in: read
+        # against what the page drew, so the store's value stands and the
+        # hold ends (`RejoinUntyped`).
         {_, %{^name => %{theirs: theirs}}} ->
-          {name, {[key], Map.get(holds[name], :raw, theirs), :resolve}}
+          case mode == :save && RejoinUntyped.base(socket, key, name, posted[key], seen) do
+            base when base not in [false, :typed] -> {name, {[key], base, :resolve}}
+            _ -> {name, {[key], Map.get(holds[name], :raw, theirs), :resolve}}
+          end
 
         # Sent before the redraw of another's save reached the page: read
         # against the value the page still showed (`TextConfirmed.took/3`).
@@ -372,7 +503,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
     end
   end
 
-  def top(_socket, _posted, _seen), do: %{}
+  def top(_socket, _posted, _seen, _mode), do: %{}
 
   defp fields(%{fields: fields}) when is_list(fields), do: fields
   defp fields(_schema), do: []
@@ -402,8 +533,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
   # erased the save that landed.
   def acts(saved, acts, values, {doc, posted_doc}) when map_size(values) > 0 do
     written = saved.assigns[:editor_doc]
-    over = (is_map(written) && Map.get(written, :saved_over)) || %{}
-    now = (is_map(written) && Map.get(written, :content)) || %{}
+    # Read in the post's row order: the save keeps the store's order over a
+    # post that moved no rows (`ObjectRebase`, task-e60262c0548ddcce), and a
+    # row's text is the post's row's, by its `_key`, not the row now at its
+    # index.
+    over = RowOrder.as_posted((is_map(written) && Map.get(written, :saved_over)) || %{}, doc)
+    now = RowOrder.as_posted((is_map(written) && Map.get(written, :content)) || %{}, doc)
 
     Enum.reduce(values, {saved, acts}, fn {name, {path, was, page}}, {s, acts} ->
       act =
@@ -500,13 +635,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
 
     if Map.has_key?(over, hd(path)) and is_binary(posted),
       do:
-        moved(
-          s,
+        s
+        |> moved(
           acts,
           {name, path},
           {list(before), list(before), list(FormPath.get(now, path))},
           {posted, page}
-        ),
+        )
+        |> RichTextRemote.unknown_hold(name),
       else: {s, acts}
   end
 
@@ -624,8 +760,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.UnderLock do
       {:clash, texts, view} -> {base, theirs, view, texts}
       # The view A types on is the two merged (drawn as HTML,
       # `RichTextRemote.keep_held`): a Save or the next key keeps B's
-      # change (task-077fbe951d7c338e).
-      {:ok, merged} -> {base, theirs, merged, nil}
+      # change (task-077fbe951d7c338e). A draw not known is marked for
+      # the banner (`RichTextRemote.unknown_hold/2`).
+      {:ok, merged} -> {base, theirs, merged, if(was == :unknown, do: :unknown)}
     end
   end
 

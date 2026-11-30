@@ -1293,12 +1293,17 @@ function spaced(html) {
 customElements.define("bp-rich-text-editor", BpRichTextEditor);
 
 // Another editor's save of a rich text in an object, put into this page's
-// editor in place: bp-rt-remote.js, served next to this file.
+// editor in place: bp-rt-remote.js, served next to this file. And a row's
+// editor posting under the row's place after a reorder: bp-rt-rename.js.
 (() => {
   const self = document.currentScript;
-  if (!self || !self.src || document.querySelector("script[data-bp-rt-remote]")) return;
-  const s = document.createElement("script");
-  s.src = new URL("bp-rt-remote.js", self.src).href;
-  s.dataset.bpRtRemote = "";
-  (document.body || document.head).appendChild(s);
+  if (!self || !self.src) return;
+  for (const [file, mark] of [["bp-rt-remote.js", "bpRtRemote"], ["bp-rt-rename.js", "bpRtRename"]]) {
+    const attr = "data-" + mark.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+    if (document.querySelector(`script[${attr}]`)) continue;
+    const s = document.createElement("script");
+    s.src = new URL(file, self.src).href;
+    s.dataset[mark] = "";
+    (document.body || document.head).appendChild(s);
+  }
 })();

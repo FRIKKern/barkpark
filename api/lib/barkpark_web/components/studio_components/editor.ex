@@ -841,7 +841,8 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               id={"doc-conflict-" <> Barkpark.Content.published_id(@editor_doc.doc_id)}
               conflict={@doc_conflict}
               disabled={BarkparkWeb.Studio.Desk.ReadonlyFields.refused?("reload-remote-doc", @parent_assigns)}
-              theirs={(@parent_assigns[:editor_rt_clash] || %{}) |> Map.values() |> List.flatten()}
+              theirs={for({name, texts} <- @parent_assigns[:editor_rt_clash] || %{}, not match?({:lost, _}, name), text <- texts, do: text)}
+              lost={for({{:lost, _}, texts} <- @parent_assigns[:editor_rt_clash] || %{}, text <- texts, do: text)}
               paused={paused_titles(@editor_schema, @parent_assigns[:editor_text_paused])}
             />
           </div>
@@ -988,6 +989,8 @@ defmodule BarkparkWeb.StudioComponents.Editor do
               phx-auto-recover="ignore"
               id="editor-form"
               data-bp-form-gen={@editor_form_gen}
+              data-bp-row-mounts={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.attr(@parent_assigns)}
+              data-bp-rt-ids={BarkparkWeb.Studio.StudioLive.Handlers.RowMounts.ids_attr(@parent_assigns)}
               data-desk-undo-keys={desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.DocUndo.names(@editor_schema)}
               data-studio-held={not desk?(@parent_assigns) && BarkparkWeb.Studio.Desk.LeaveGuard.message(@parent_assigns)}
               phx-value-_bp_doc={BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, @editor_doc.type, @editor_doc.doc_id)}
@@ -1417,6 +1420,11 @@ defmodule BarkparkWeb.StudioComponents.Editor do
     doc:
       "the titles of the fields whose autosave a rejoin hold paused until a Save or Reload (`TextRejoin.hold/3`)"
 
+  attr :lost, :list,
+    default: [],
+    doc:
+      "A's words in a row another editor moved or removed, which the save had no row for (`RichTextRemote.DroppedRows`)"
+
   def doc_conflict_banner(assigns) do
     ~H"""
     <%= if @conflict do %>
@@ -1432,6 +1440,10 @@ defmodule BarkparkWeb.StudioComponents.Editor do
             fields: Enum.join(@paused, ", ")
           ) %>
         </p>
+        <p :if={@lost != []} class="bp-doc-conflict-lost" data-test-id="doc-conflict-lost">
+          <%= gettext("Your text was in a row another editor moved or removed. Copy it before you reload.") %>
+        </p>
+        <blockquote :for={text <- @lost} class="bp-doc-conflict-theirs" data-version="mine">{text}</blockquote>
         <blockquote :for={text <- Enum.take(@theirs, 5)} class="bp-doc-conflict-theirs" data-version="theirs">{text}</blockquote>
         <%!-- A patch would close the fold under the reader: `open` is the page's (#28891 review). --%>
         <details
@@ -1481,14 +1493,17 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   end
 
   # Gyldendal parity E1.5 — see the Title input comment in the shell.
-  defp title_input?(nil), do: true
+  # Public for the desk's loading frame (`Desk.DocFrame`), which draws the
+  # same Title row before the editor lands.
+  @doc false
+  def title_input?(nil), do: true
 
   # Gyldendal parity E1.8: a type with no `title` field renders no synthetic
   # Title input when something else backs the list rows — a singleton (the
   # header shows the schema title) OR a `list_preview.title` field (the title
   # column is derived from it on write). A titleless type with neither keeps
   # the input: it is the only thing that can name its rows.
-  defp title_input?(schema) do
+  def title_input?(schema) do
     has_title_field = not is_nil(Barkpark.Content.TitleDerivation.title_field(schema))
 
     has_title_field or
@@ -1543,7 +1558,8 @@ defmodule BarkparkWeb.StudioComponents.Editor do
   # schema's OWN `title` field when there is one, so it wears that field's
   # declared title («Tittel»), not a hard-coded «Title». A schema with no title
   # field (or none loaded) keeps the localised chrome word.
-  defp title_label(schema) do
+  @doc false
+  def title_label(schema) do
     case schema && Barkpark.Content.TitleDerivation.title_field(schema) do
       %{"title" => t} when is_binary(t) and t != "" -> t
       _ -> gettext("Title")

@@ -25,7 +25,11 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   alias BarkparkWeb.Components.Fields.{ArrayField, CodelistField, LocalizedTextField, Visibility}
   alias BarkparkWeb.Studio.Desk.Fieldsets
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.FormPath
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote.RowDraws
+  alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
+  alias BarkparkWeb.Studio.StudioLive.Path, as: FieldPath
 
   attr :field, :map, required: true
   attr :value, :map, default: %{}
@@ -48,6 +52,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # The document root a `visibleWhen` with the default "document" scope reads;
   # nil reads this object's own value, as before (task-9905a69475b1ff3b).
   attr :root, :map, default: nil
+  # `RowMounts`: the counts a row rich text editor's wrapper id carries.
+  attr :row_mounts, :map, default: %{}
   # The `phx-click` event and target of the buttons of an `arrayOf` inside
   # this object. The document form keeps "array_op"; the Portable Text block
   # dialog routes them to its own buffer (task-19392d1e6fc661e6).
@@ -92,7 +98,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
         <.composite_body
           field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
           tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
-            dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root}
+            dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base}
         />
       <% @depth >= 2 -> %>
@@ -102,7 +108,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           <.composite_body
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
-            dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root}
+            dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base}
           />
         </details>
@@ -113,7 +119,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
           <.composite_body
             field={@field} value={@value} errors={@errors} warnings={@warnings} subfields={@subfields} groups={@groups}
             tabs_id={@tabs_id} path={@path} readonly={@readonly} on_change={@on_change} plugin_name={@plugin_name}
-            dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root}
+            dataset={@dataset} scope_prefix={@scope_prefix} api_token_raw={@api_token_raw} root={@root} row_mounts={@row_mounts}
             on_reorder={@on_reorder} target={@target} id_base={@id_base}
           />
         </fieldset>
@@ -165,6 +171,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # The document root a `visibleWhen` with the default "document" scope reads;
   # nil reads this object's own value, as before (task-9905a69475b1ff3b).
   attr :root, :map, default: nil
+  # `RowMounts`: the counts a row rich text editor's wrapper id carries.
+  attr :row_mounts, :map, default: %{}
   attr :on_reorder, :string, default: "array_op"
   attr :target, :any, default: nil
   attr :id_base, :string, default: nil
@@ -190,7 +198,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       </div>
       <%= for sub <- @subfields, Visibility.visible?(sub, @root || @value, @value) do %>
         <div class="bp-subfield" data-subfield-name={sub.name} data-group={subfield_group(sub)}>
-          <label class="bp-field-label" for={sub_id(assigns, sub.name)}>
+          <label class="bp-field-label" for={label_for(assigns, sub)}>
             <%= title_for(sub) %>
           </label>
           <p :if={description_for(sub)} class="bp-field-description"><%= description_for(sub) %></p>
@@ -235,16 +243,23 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
     if (Barkpark.Content.PortableText.value?(value) or value in [nil, "", []]) and
          Barkpark.Content.RichTextFormat.format(Map.get(sub, :raw) || %{}) != :portable_doc do
-      input_id = sub_id(assigns, sub.name)
       owner_key = get_value(assigns.value, "_key", nil)
+      input_id = rt_input_id(assigns, sub.name, owner_key)
+      outer = outer_keys(assigns, sub.name)
 
       rich_text_subfield_input(%{
         input_name: child_path(assigns.path, sub.name),
         input_id: input_id,
-        # Keyed by the item's `_key` too: a moved item or another document
-        # remounts the ignored editor instead of keeping the old text.
-        wrap_id: "bp-rt-sub-#{input_id}-#{:erlang.phash2(owner_key)}",
-        owner_key: owner_key,
+        # Keyed by the item's `_key` too: another row or another document
+        # remounts the ignored editor instead of keeping the old text, and a
+        # keyed row's editor goes with the row when it moves (`rt_input_id/3`).
+        # And by how many times another row came under this one's place
+        # (`RowMounts`): a keyless row has no `_key`, and after A removed the
+        # row above, the editor kept that row's text and owner entry.
+        wrap_id:
+          "bp-rt-sub-#{input_id}-#{:erlang.phash2(if(outer == nil, do: owner_key, else: {outer, owner_key}))}" <>
+            mount_suffix(assigns),
+        owner: owner_entry(child_path(assigns.path, sub.name), owner_key, value, outer),
         html: drawn_html(value),
         label: title_for(sub),
         vocabulary:
@@ -303,7 +318,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
            remount reaches the page, so a post says which value it was typed
            on (task-c29534c0655f0489), even after a key comes back
            (task-c0a696a3a5a3900d). Outside `doc[...]`, never written. --%>
-      <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_rt_owner[]" value={Jason.encode!([@input_name, @owner_key, TextConfirmed.digest(@html)])} />
+      <input :if={String.starts_with?(@input_name, "doc[")} type="hidden" name="_bp_rt_owner[]" value={@owner} />
       <bp-rich-text-editor value={@html} data-bridge-target={"bp-rt-hidden-#{@input_id}"}
         data-strings={BarkparkWeb.StudioLocale.component_strings(:rich_text)} data-label={@label}
         data-vocabulary={@vocabulary}
@@ -336,6 +351,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       scope_prefix: Map.get(assigns, :scope_prefix) || "",
       api_token_raw: Map.get(assigns, :api_token_raw) || "",
       root: Map.get(assigns, :root),
+      row_mounts: Map.get(assigns, :row_mounts) || %{},
       on_reorder: Map.get(assigns, :on_reorder) || "array_op",
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name)
@@ -358,6 +374,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       scope_prefix: Map.get(assigns, :scope_prefix) || "",
       api_token_raw: Map.get(assigns, :api_token_raw) || "",
       root: Map.get(assigns, :root),
+      row_mounts: Map.get(assigns, :row_mounts) || %{},
       on_reorder: Map.get(assigns, :on_reorder) || "array_op",
       target: Map.get(assigns, :target),
       id_base: child_id_base(assigns, sub.name)
@@ -406,7 +423,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly,
       options: select_options(sub)
@@ -424,7 +441,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly,
       rows: text_rows(sub)
@@ -514,7 +531,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       field: sub,
       value: get_value(assigns.value, sub.name, ""),
       input_name: child_path(assigns.path, sub.name),
-      input_id: sub_id(assigns, sub.name),
+      input_id: row_leaf_id(assigns, sub.name),
       on_change: assigns.on_change,
       readonly: assigns.readonly
     }
@@ -871,6 +888,33 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   defp own_findings(_, _), do: []
 
+  # Every row key on the way to a row rich text, its own row's left out,
+  # when the document (`root`) is known; nil without it. Two sections whose
+  # items share a key (a duplicated section) kept their editors' ids when
+  # they swapped, so each page kept the other section's text in its slot
+  # (task-d7a6ed432944fff5), and their owner entries named each other's draw
+  # (task-1a748ef7bc04ae49).
+  defp outer_keys(%{root: %{} = root, path: path}, name),
+    do: RowDraws.outer_keys(root, FieldPath.parse_path(child_path(path, name)))
+
+  defp outer_keys(_assigns, _name), do: nil
+
+  defp mount_suffix(assigns) do
+    case RowMounts.count(Map.get(assigns, :row_mounts), assigns.path) do
+      0 -> ""
+      n -> "-m#{n}"
+    end
+  end
+
+  # The owner entry the editor posts (`UnderLock`): its input name, its row's
+  # `_key`, the digest of the HTML drawn, and, in a row inside another row,
+  # the outer row keys. An object's or a top-level row's entry has none and
+  # keeps its three elements.
+  defp owner_entry(name, key, value, outer) do
+    entry = [name, key, TextConfirmed.digest(drawn_html(value))]
+    Jason.encode!(if(outer in [nil, []], do: entry, else: entry ++ [outer]))
+  end
+
   defp child_path("", child), do: child
   defp child_path(parent, child), do: "#{parent}.#{child}"
 
@@ -900,6 +944,59 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # `f-…` id built from the form path.
   defp sub_id(%{id_base: base}, child) when is_binary(base), do: base <> "." <> to_string(child)
   defp sub_id(assigns, child), do: input_id(assigns.path, assigns.field.name, child)
+
+  # task-7fbf731712a3ab96: a keyed row's text inputs keep their ids wherever
+  # the row goes, as its rich text does (`rt_input_id/3`). The page matches
+  # elements by id, so an input named by its row's index stayed in that
+  # place when B put a row in front of A's: A's focused input, with A's
+  # words and caret, went into B's new row, and A's next key wrote there.
+  # A page drawn before this (its row strings by index) rejoins with
+  # `row_index_ids` (`RowMounts.drawn/1`) and keeps its ids.
+  defp row_leaf_id(%{row_mounts: %{row_index_ids: true}} = assigns, child),
+    do: sub_id(assigns, child)
+
+  defp row_leaf_id(assigns, child),
+    do: rt_input_id(assigns, child, get_value(assigns.value, "_key", nil))
+
+  # The label's `for`: the input's id, for the subfields drawn under
+  # `row_leaf_id/2`.
+  defp label_for(assigns, %{type: type} = sub)
+       when type in ~w(composite arrayOf codelist localizedText image reference),
+       do: sub_id(assigns, sub.name)
+
+  defp label_for(assigns, sub), do: row_leaf_id(assigns, sub.name)
+
+  # A keyed row's rich text keeps its ids wherever the row goes
+  # (task-3b4ece996f6d66fe). With the row's index in them, another editor's
+  # move gave the moved row's editor a new id, so the page drew a new editor
+  # with the form's text: A's words the form had not taken yet were gone
+  # from A's page, and A's next keystroke saved over them. A row another
+  # comes to sit under still gets a new id (another key), and a key two rows
+  # share (a Duplicate's copy) keeps the index. The desk's dialog names its
+  # inputs by key already (`id_base`).
+  defp rt_input_id(%{id_base: base} = assigns, child, _key) when is_binary(base),
+    do: sub_id(assigns, child)
+
+  # A page drawn before this, rejoined after a deploy (`RejoinForm.loaded/1`).
+  defp rt_input_id(%{row_mounts: %{index_ids: true}} = assigns, child, _key),
+    do: sub_id(assigns, child)
+
+  defp rt_input_id(%{root: %{} = root, path: path} = assigns, child, key)
+       when is_binary(path) and is_binary(key) and key != "" do
+    at = FieldPath.parse_path(path)
+
+    with [_ | _] <- at,
+         i when is_integer(i) <- List.last(at),
+         rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
+         1 <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) do
+      keyed = String.replace(path, ~r/\[#{i}\]$/, "[k#{:erlang.phash2(key)}]")
+      input_id(keyed, assigns.field.name, child)
+    else
+      _ -> sub_id(assigns, child)
+    end
+  end
+
+  defp rt_input_id(assigns, child, _key), do: sub_id(assigns, child)
 
   defp child_id_base(%{id_base: base}, child) when is_binary(base),
     do: base <> "." <> to_string(child)
