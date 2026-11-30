@@ -10,7 +10,9 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
 
   Now a list inside a row A, the base and theirs all hold loses the items
   B removed and takes the ones B added, as the outer list does; A's words
-  in an item B removed go to the banner.
+  in an item B removed go to the banner. Where the banner cannot say A's
+  change (below the item's strings), or B moved an item between sections,
+  the list keeps its clash, as before (#31264 review, P-U2 to P-U4, L1c).
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -30,7 +32,21 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
       "type" => "composite",
       "name" => "item",
       "title" => "Item",
-      "fields" => [%{"name" => "label", "title" => "Label", "type" => "string"}]
+      "fields" => [
+        %{"name" => "label", "title" => "Label", "type" => "string"},
+        %{"name" => "rt", "title" => "Text", "type" => "richText"},
+        %{
+          "name" => "subs",
+          "title" => "Subs",
+          "type" => "arrayOf",
+          "of" => %{
+            "type" => "composite",
+            "name" => "sub",
+            "title" => "Sub",
+            "fields" => [%{"name" => "label", "title" => "Label", "type" => "string"}]
+          }
+        }
+      ]
     }
 
     section = %{
@@ -63,6 +79,26 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
   end
 
   defp item(k, label \\ nil), do: %{"_type" => "item", "_key" => k, "label" => label || "l" <> k}
+
+  # An item's sub-items ({key, label}) or rich text (one paragraph).
+  defp deep(%{"subs" => subs}),
+    do: %{"subs" => for({k, l} <- subs, do: %{"_type" => "sub", "_key" => k, "label" => l})}
+
+  defp deep(%{"rt" => text}) do
+    span = %{"_type" => "span", "_key" => "qs", "text" => text, "marks" => []}
+
+    %{
+      "rt" => [
+        %{
+          "_type" => "block",
+          "_key" => "q",
+          "style" => "normal",
+          "markDefs" => [],
+          "children" => [span]
+        }
+      ]
+    }
+  end
 
   defp section(k, items, heading \\ nil),
     do: %{"_type" => "section", "_key" => k, "heading" => heading || "h" <> k, "items" => items}
@@ -189,31 +225,83 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
              "stored #{inspect(stored(c))}"
     end
 
-    # B moves an item from one section to another (rev-29478's L1c): it
-    # leaves s1 and lands in s2, once.
+    # B moves an item from one section to another (rev-29478's L1c). A move
+    # between sections is not merged (lead's ruling, #31264 round 1): A's
+    # list stays as A has it, b once, and the list keeps its clash.
     @tag shape: shape
-    test "L1c #{shape} #{surface}: B moves b from s1 to s2, A dirty in s2's heading: b is in s2 only",
+    test "L1c #{shape} #{surface}: B moves b from s1 to s2, A dirty in s2's heading: not merged, clash",
          c do
       store(c, [section("s1", [item("a"), item("b")]), section("s2", [item("c")])])
       a = tab(c, @surface)
-      s = seen(a)
-      inputs = drawn(a)
+      _ = seen(a)
       dirty(a, [section("s1", [item("a"), item("b")]), section("s2", [item("c")], "hs2 A")])
 
       store(c, [section("s1", [item("a")]), section("s2", [item("b"), item("c")])])
 
-      s1 = [{"a", "la"}]
-      s2 = [{"b", "lb"}, {"c", "lc"}]
+      want = [{"s1", "hs1", [{"a", "la"}, {"b", "lb"}]}, {"s2", "hs2 A", [{"c", "lc"}]}]
 
       assert eventually(fn ->
-               render(a) && form(a) == [{"s1", "hs1", s1}, {"s2", "hs2 A", s2}]
+               render(a) && assigns(a)[:doc_conflict] == true && form(a) == want
              end),
              "A's form #{inspect(form(a))}"
 
-      post(a, inputs, s, @h1, "hs2 AX")
+      assert "sections" in assigns(a).editor_clash_fields
+    end
+
+    # rev-29478's P-U3 and P-U4: A changed the item B removed below its own
+    # strings (a sub-item, its rich text). The banner cannot show that, so
+    # the item stays in A's form and the list keeps its clash, as before.
+    for {name, below, mine_below} <- [
+          {"P-U3", %{"subs" => [{"y", "ly"}]}, %{"subs" => [{"y", "ly A"}]}},
+          {"P-U4", %{"rt" => "two"}, %{"rt" => "two A"}}
+        ] do
+      @below below
+      @mine_below mine_below
+
+      @tag shape: shape
+      test "#{name} #{shape} #{surface}: A changed below the item B removed: kept, with the clash",
+           c do
+        b = fn below -> Map.merge(item("b"), deep(below)) end
+        store(c, [section("s1", [item("a"), b.(@below)]), section("s2", [item("c")])])
+        a = tab(c, @surface)
+        _ = seen(a)
+        dirty(a, [section("s1", [item("a"), b.(@mine_below)]), section("s2", [item("c")])])
+
+        store(c, [section("s1", [item("a")]), section("s2", [item("c")])])
+
+        assert eventually(fn -> render(a) && assigns(a)[:doc_conflict] == true end),
+               "no clash: #{inspect(form(a))}"
+
+        [%{"items" => [_, kept]}, _] = assigns(a).editor_form["sections"]
+        assert kept == b.(@mine_below)
+        assert "sections" in assigns(a).editor_clash_fields
+      end
+    end
+
+    # rev-29478's P-U2: A deleted b, and B moved b to s2. A move between
+    # sections is not merged: A's delete stands, with the clash.
+    @tag shape: shape
+    test "P-U2 #{shape} #{surface}: A deleted b, B moved it to s2: A's delete stands", c do
+      store(c, [section("s1", [item("a"), item("b")]), section("s2", [item("c")])])
+      a = tab(c, @surface)
+      s = seen(a)
+      dirty(a, [section("s1", [item("a")]), section("s2", [item("c")])])
+
+      store(c, [section("s1", [item("a")]), section("s2", [item("c"), item("b")])])
+
+      want = [{"s1", "hs1", [{"a", "la"}]}, {"s2", "hs2", [{"c", "lc"}]}]
+
+      assert eventually(fn ->
+               render(a) && assigns(a)[:doc_conflict] == true && form(a) == want
+             end),
+             "A's form #{inspect(form(a))}"
+
+      post(a, drawn(a), s, @h1, "hs2 A")
       render(a)
 
-      assert eventually(fn -> stored(c) == [{"s1", "hs1", s1}, {"s2", "hs2 AX", s2}] end),
+      assert eventually(fn ->
+               stored(c) == [{"s1", "hs1", [{"a", "la"}]}, {"s2", "hs2 A", [{"c", "lc"}]}]
+             end),
              "stored #{inspect(stored(c))}"
     end
 
@@ -266,6 +354,23 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
 
       {rows, []} = RemovedRows.drop("rows", mine, base, theirs)
       assert RemovedRows.add(rows, base, theirs) == mine
+    end
+
+    test "a row A changed below its strings, or a key in two lists, is not added or dropped" do
+      base = [n("s", [n("a", [n("x", [])]), n("b", [])]), n("t", [])]
+      # B removed a (A changed below it) and moved b from s to t.
+      theirs = [n("s", []), n("t", [n("b", [])])]
+      mine = [n("s", [n("a", [n("x", [], "x A")]), n("b", [])]), n("t", [])]
+
+      {rows, lost} = RemovedRows.drop("rows", mine, base, theirs)
+      assert {rows, lost} == {mine, []}
+      assert RemovedRows.add(rows, base, theirs) == mine
+
+      # A deleted b; B moved it: A's delete stands, b is not added to t (a,
+      # which A left as it was, goes as B removed it).
+      a_deleted = [n("s", [n("a", [n("x", [])])]), n("t", [])]
+      {rows, []} = RemovedRows.drop("rows", a_deleted, base, theirs)
+      assert RemovedRows.add(rows, base, theirs) == [n("s", []), n("t", [])]
     end
 
     # A row's rich text is Portable Text: its spans are re-keyed as they are
