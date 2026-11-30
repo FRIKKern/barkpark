@@ -1,0 +1,46 @@
+<div data-demo-row inert>
+  <span data-demo-label>Filtered by ta; nothing matches taz</span>
+  <div id="command-plant-empty-pin-filtered" data-slot="command" data-command-sample>
+    <input id="command-plant-empty-pin-filtered-input" data-slot="command-input" type="text" role="combobox" aria-label="Filtered search" aria-autocomplete="list" aria-controls="command-plant-empty-pin-filtered-list" aria-expanded="true" autocomplete="off" spellcheck="false" value="ta">
+    <div id="command-plant-empty-pin-filtered-list" data-slot="command-list" role="listbox" aria-label="Filtered commands">
+      <div id="command-plant-empty-pin-filtered-italic" data-slot="command-item" role="option" aria-selected="true" data-highlighted="">Italic</div>
+      <div id="command-plant-empty-pin-filtered-table" data-slot="command-item" role="option" aria-selected="false">Table</div>
+    </div>
+  </div>
+  <div id="command-plant-empty-pin-none" data-slot="command" data-command-sample>
+    <input id="command-plant-empty-pin-none-input" data-slot="command-input" type="text" role="combobox" aria-label="Search with no match" aria-autocomplete="list" aria-expanded="false" autocomplete="off" spellcheck="false" value="taz">
+    <div id="command-plant-empty-pin-none-empty" data-slot="command-empty" role="status" data-empty="">No command matches</div>
+  </div>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A command at rest, highlighted, disabled</span>
+  <div id="command-plant-empty-pin-states" data-slot="command">
+    <div id="command-plant-empty-pin-states-list" data-slot="command-list" role="listbox" aria-label="Command states" data-command-row>
+      <div id="command-plant-empty-pin-rest" data-slot="command-item" role="option" aria-selected="false">Bold</div>
+      <div id="command-plant-empty-pin-highlighted" data-slot="command-item" role="option" aria-selected="true" data-highlighted="">Italic</div>
+      <div id="command-plant-empty-pin-disabled" data-slot="command-item" role="option" aria-selected="false" aria-disabled="true" data-disabled="">Image</div>
+    </div>
+  </div>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Type to filter; arrows move, Enter runs</span>
+  <ui-command id="command-plant-empty-palette" data-slot="command">
+    <ui-command-input><input id="command-plant-empty-palette-input" data-slot="command-input" type="text" role="combobox" aria-label="Search commands" placeholder="Search commands" aria-autocomplete="list" aria-controls="command-plant-empty-palette-list" aria-expanded="true" autocomplete="off" autocapitalize="none" spellcheck="false"></ui-command-input>
+    <ui-command-list id="command-plant-empty-palette-list" data-slot="command-list" role="listbox" aria-label="Commands">
+      <ui-command-group id="command-plant-empty-palette-format" data-slot="command-group" role="group" aria-labelledby="command-plant-empty-palette-group-command-plant-empty-palette-format">
+        <ui-command-group-label id="command-plant-empty-palette-group-command-plant-empty-palette-format" data-slot="command-group-label">Format</ui-command-group-label>
+        <ui-command-item id="command-plant-empty-palette-option-bold" value="bold" data-slot="command-item" role="option" aria-selected="false">Bold</ui-command-item>
+        <ui-command-item id="command-plant-empty-palette-option-italic" value="italic" data-slot="command-item" role="option" aria-selected="false">Italic</ui-command-item>
+      </ui-command-group>
+      <ui-command-separator id="command-plant-empty-palette-separator" data-slot="command-separator" role="none" aria-hidden="true"></ui-command-separator>
+      <ui-command-group id="command-plant-empty-palette-insert" data-slot="command-group" role="group" aria-labelledby="command-plant-empty-palette-group-command-plant-empty-palette-insert">
+        <ui-command-group-label id="command-plant-empty-palette-group-command-plant-empty-palette-insert" data-slot="command-group-label">Insert</ui-command-group-label>
+        <ui-command-item id="command-plant-empty-palette-option-link" value="link" data-slot="command-item" role="option" aria-selected="false">Link</ui-command-item>
+        <ui-command-item id="command-plant-empty-palette-option-image" value="image" disabled="" data-slot="command-item" role="option" aria-selected="false" aria-disabled="true" data-disabled="">Image</ui-command-item>
+        <ui-command-item id="command-plant-empty-palette-option-table" value="table" data-slot="command-item" role="option" aria-selected="false">Table</ui-command-item>
+      </ui-command-group>
+    </ui-command-list>
+    <ui-command-empty id="command-plant-empty-palette-empty" data-slot="command-empty" role="status" aria-live="polite" aria-atomic="true">No command matches</ui-command-empty>
+  </ui-command>
+  <span id="command-plant-empty-palette-ran" role="status">No command run yet</span>
+</div>
