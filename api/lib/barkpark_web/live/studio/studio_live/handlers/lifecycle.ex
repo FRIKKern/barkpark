@@ -587,13 +587,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   row, older than that draft's frame (task-e82f6c625819d4f5, pinned in
   `desk_remote_title_header_test.exs`).
   """
-  def base_doc(socket) do
-    own = socket.assigns[:editor_doc]
+  def base_doc(socket), do: seen_doc(socket.assigns)
 
-    case socket.assigns[:editor_store_doc] do
+  @doc "`base_doc/1` from the assigns, for a render (`Desk.DocFooter`)."
+  def seen_doc(assigns) do
+    own = assigns[:editor_doc]
+
+    case assigns[:editor_store_doc] do
       %{doc_id: id} = seen when is_map(own) ->
         if Content.published_id(id) == Content.published_id(own.doc_id) and
-             socket.assigns[:editor_store_over] == row_key(own),
+             assigns[:editor_store_over] == row_key(own),
            do: fresher(seen, own),
            else: own
 
