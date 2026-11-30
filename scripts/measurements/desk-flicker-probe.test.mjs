@@ -50,6 +50,17 @@ test("a frame whose header changes while it slides still fails", () => {
   assert.equal(frameFindings(frames).length, 1);
 });
 
+test("a header button that changes class or colour while the pane slides still fails", () => {
+  const head = (w, cls, ink) =>
+    `div.pane-header-title@12:1x1:56,61,81/0,0,0,0/1 a.${cls}@${w - 37}:25x25:${ink}/0,0,0,0/1`;
+
+  for (const [cls, ink] of [["dk-close.icon-btn.is-busy", "106,110,125"], ["dk-close.icon-btn", "220,38,38"]]) {
+    const changed = pane(467, { head: head(467, cls, ink) });
+    const frames = [before, { t: 1, panes: [pane(437)] }, { t: 2, panes: [changed] }, { t: 3, panes: [editor(530)] }];
+    assert.equal(frameFindings(frames).length, 1, `${cls} ${ink}`);
+  }
+});
+
 test("at one width, a label that moves still fails", () => {
   const moved = pane(706);
   moved.form = [{ text: "Title", x: 53, y: 284 }, { text: "Contact", x: 68, y: 420 }];

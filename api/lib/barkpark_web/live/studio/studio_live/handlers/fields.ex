@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowPost
+  alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.RichTextRemote
@@ -313,8 +314,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # autosave is (`TextRejoin`, #28830 r1 review, B2).
         units = RemoteValues.text_units(socket.assigns[:editor_schema], doc)
         rows = TextRejoin.rows(socket, params, doc)
+        plain = PlainRowText.units(socket.assigns[:editor_schema], doc)
         sent = doc
-        {doc, typed} = TextRejoin.split(socket, units ++ rows, params["_bp_seen"], doc)
+        {doc, typed} = TextRejoin.split(socket, units ++ rows ++ plain, params["_bp_seen"], doc)
         {socket, text} = text_bases(socket, doc, params["_bp_seen"])
 
         socket =
@@ -332,6 +334,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
          saved
          |> TextConfirmed.confirm(units, posted)
          |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
+         |> PlainRowText.confirm(plain, sent, params["_bp_seen"])
          |> RichTextRemote.hold(held)
          |> RichTextRemote.RejoinUntyped.began(params["_bp_seen"])
          |> TextConfirmed.wrote(socket, rich, posted)
@@ -713,7 +716,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         # (`TextRejoin`, task-4fc7383b936f606a).
         {targets, units} = TextRejoin.units(socket.assigns[:editor_schema], keys, path, doc)
         rows = TextRejoin.rows(socket, params, doc)
-        units = units ++ rows
+        plain = PlainRowText.units(socket.assigns[:editor_schema], doc)
+        units = units ++ rows ++ plain
         sent = doc
 
         {doc, typed} =
@@ -769,6 +773,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           |> TextRejoin.hold(typed)
           |> TextConfirmed.confirm(targets, posted)
           |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
+          |> PlainRowText.confirm(plain, sent, params["_bp_seen"])
 
         {saved, held} = RichTextRemote.UnderLock.acts(saved, held, rich, {doc, posted})
 
