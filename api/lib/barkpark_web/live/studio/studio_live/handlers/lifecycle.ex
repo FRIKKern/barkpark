@@ -12,7 +12,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
-  alias BarkparkWeb.Studio.StudioLive.{LeaveScope, PaperCanvas, PostedEdits, PostPath, Shared}
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    LeaveScope,
+    PaperCanvas,
+    PostedEdits,
+    PostPath,
+    RemovedRows,
+    Shared
+  }
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
@@ -135,6 +143,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # (`fresher/2`): the save was written over it, so the store already holds
   # what it carried.
   #
+  # A frame older than another editor's frame already taken is dropped
+  # (`older_than_taken?/2`, task-5c066a1b55cba8bf): each writer broadcasts
+  # from its own process, so two writers' frames can come in either order,
+  # and the older one put its text back over the newer one the store holds.
+  #
   # A frame of another document is dropped (`open_doc?/2`,
   # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
   # frame already in the mailbox when the editor moved to another document,
@@ -148,6 +161,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply, socket}
 
       not open_doc?(frame, socket.assigns.editor_doc) ->
+        {:noreply, socket}
+
+      older_than_taken?(frame, socket) ->
         {:noreply, socket}
 
       other_project?(msg, socket.assigns) ->
@@ -254,6 +270,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
   defp fresher(frame, _doc), do: frame
 
+  # The frame is stamped before another editor's frame this tab already took
+  # in (`editor_store_doc`), over the row it still holds: the same rule as
+  # `base_doc/1`, so a read, a write, a Discard or a Publish of this tab's
+  # since then lets any frame in again.
+  defp older_than_taken?(%{updated_at: %DateTime{} = sent}, socket) do
+    case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
+      {%{doc_id: id, updated_at: %DateTime{} = seen}, %{doc_id: own_id} = own} ->
+        Content.published_id(id) == Content.published_id(own_id) and
+          socket.assigns[:editor_store_over] == row_key(own) and
+          DateTime.compare(sent, seen) == :lt
+
+      _ ->
+        false
+    end
+  end
+
+  defp older_than_taken?(_frame, _socket), do: false
+
   # The frame's own rev, which the message carries beside it: the draft rev
   # this tab shows once it takes the frame in (`base_doc/1`), which Discard
   # is fenced on (task-1c2abacebe9e2402).
@@ -305,6 +339,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
+      # A row the other editor removed stays removed; A's words in one A
+      # changed go to the banner (`RemovedRows`, task-4e5a5f644b7c38cc).
+      {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
+
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
       changed? = Shared.widget_values_changed?(schema, local, form)
       # The page's next post of an unsaved field is made on the stored value
@@ -338,9 +376,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         )
         |> RichTextRemote.push_held(base, theirs)
         |> TextConfirmed.redrawn(socket)
+        |> then(&if(lost == [], do: &1, else: RichTextRemote.DroppedRows.keep(&1, lost)))
 
       {socket, clashed}
     end
+  end
+
+  # A list that, without the rows theirs removed, is theirs no longer
+  # clashes: A's words in those rows are in `lost`.
+  defp removed_rows(mine, clashed, base, theirs) do
+    Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
+      case RemovedRows.drop(key, value, Map.get(base, key), Map.get(theirs, key)) do
+        {^value, _} ->
+          {mine, clashed, lost}
+
+        {rows, words} ->
+          clashed = if rows == Map.get(theirs, key), do: List.delete(clashed, key), else: clashed
+          {Map.put(mine, key, rows), clashed, lost ++ words}
+      end
+    end)
   end
 
   defp field_clash(typed, base, mine_value, theirs_value, schema, key, {mine, clashed, kept}) do
