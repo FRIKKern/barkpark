@@ -111,13 +111,22 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
 
     # A page drawn before a key two rows share was told apart by its copy
     # (task-11d684cdb7f6fdaa): those rows keep their indexes.
-    if assigns[:editor_shared_index_ids] == true,
-      do: Map.put(counts, :shared_index_ids, true),
+    counts =
+      if assigns[:editor_shared_index_ids] == true,
+        do: Map.put(counts, :shared_index_ids, true),
+        else: counts
+
+    # A page drawn before inner item containers took the outer rows' keys
+    # (task-8fcca3149813ccb9): its item ids keep the outer indexes.
+    if assigns[:editor_item_index_ids] == true,
+      do: Map.put(counts, :item_index_ids, true),
       else: counts
   end
 
   @doc """
-  `data-bp-rt-ids` on the editor form: \"copies\" when a row's rich text
+  `data-bp-rt-ids` on the editor form: \"items\" when so and the ids of
+  inner item containers name their outer rows by key too
+  (task-8fcca3149813ccb9), \"copies\" when a row's rich text
   and its text inputs are drawn under the keys of the row and of each row
   it sits in, a key rows share told apart by its copy
   (task-11d684cdb7f6fdaa), \"paths\" when so but a shared key by index
@@ -132,7 +141,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
       assigns[:editor_row_index_ids] == true -> "key"
       assigns[:editor_outer_index_ids] == true -> "rows"
       assigns[:editor_shared_index_ids] == true -> "paths"
-      true -> "copies"
+      assigns[:editor_item_index_ids] == true -> "copies"
+      true -> "items"
     end
   end
 

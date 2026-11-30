@@ -175,7 +175,7 @@ defmodule BarkparkWeb.Studio.SharedKeyRichTextMountTest do
          c do
       store(c, [row("k", "one"), row("k", "copy")])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["copies"]
+      assert ids_attr(a) == ["items"]
 
       old = rejoined(c, @surface, join_params(a, "paths"))
       [{_, w0, h0}, {_, w1, h1}] = mounts(old)
@@ -183,9 +183,9 @@ defmodule BarkparkWeb.Studio.SharedKeyRichTextMountTest do
       assert h0 =~ ~r/rows-0-row-rt/ and h1 =~ ~r/rows-1-row-rt/
       assert ids_attr(old) == ["paths"]
 
-      again = rejoined(c, @surface, join_params(a, "copies"))
+      again = rejoined(c, @surface, join_params(a, "items"))
       assert mounts(again) == mounts(a)
-      assert ids_attr(again) == ["copies"]
+      assert ids_attr(again) == ["items"]
     end
   end
 

@@ -35,7 +35,10 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   the page's row mounts as a third element when it sent any, or nil (a
   first join, no form, or a value that is not one). A page whose row rich
   text editors and text inputs were drawn under the keys of their rows and
-  of the rows those sit in (`ids: "copies"`, `RowMounts.ids_attr/1`) gives
+  of the rows those sit in, and its inner item containers so too (`ids:
+  "items"`, `RowMounts.ids_attr/1`), gives `{doc, gen, rows, :item_ids}`;
+  one so drawn but its item containers under the outer indexes (`ids:
+  "copies"`, before task-8fcca3149813ccb9) gives
   `{doc, gen, rows, :copy_ids}`; one so drawn but a key rows share by index
   (`ids: "paths"`, before task-11d684cdb7f6fdaa) gives
   `{doc, gen, rows, :path_ids}`; one drawn under their own row's key and the
@@ -49,6 +52,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
          {n, ""} when n >= 0 and n <= @max_gen <- Integer.parse(to_string(gen)) do
       # The row mounts its editors were drawn at (`RowMounts`), when sent.
       case {RowMounts.parse(params[@key]["rows"]), params[@key]["ids"]} do
+        {rows, "items"} -> {doc, n, rows, :item_ids}
         {rows, "copies"} -> {doc, n, rows, :copy_ids}
         {rows, "paths"} -> {doc, n, rows, :path_ids}
         {rows, "rows"} -> {doc, n, rows, :key_ids}
@@ -82,13 +86,19 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
         editor_rt_index_ids: false,
         editor_row_index_ids: false,
         editor_outer_index_ids: false,
-        editor_shared_index_ids: false
+        editor_shared_index_ids: false,
+        editor_item_index_ids: false
       )
 
     case page do
       {doc, gen} when is_binary(doc) ->
         if doc == PostIdentity.of(socket),
-          do: assign(socket, editor_form_gen: gen, editor_rt_index_ids: true),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_rt_index_ids: true,
+              editor_item_index_ids: true
+            ),
           else: socket
 
       {doc, gen, rows} when is_binary(doc) ->
@@ -97,7 +107,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
             assign(socket,
               editor_form_gen: gen,
               editor_row_mounts: rows,
-              editor_rt_index_ids: true
+              editor_rt_index_ids: true,
+              editor_item_index_ids: true
             ),
           else: socket
 
@@ -111,7 +122,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
               editor_row_mounts: rows,
               editor_row_index_ids: true,
               editor_outer_index_ids: true,
-              editor_shared_index_ids: true
+              editor_shared_index_ids: true,
+              editor_item_index_ids: true
             ),
           else: socket
 
@@ -124,7 +136,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
               editor_form_gen: gen,
               editor_row_mounts: rows,
               editor_outer_index_ids: true,
-              editor_shared_index_ids: true
+              editor_shared_index_ids: true,
+              editor_item_index_ids: true
             ),
           else: socket
 
@@ -136,11 +149,24 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
             assign(socket,
               editor_form_gen: gen,
               editor_row_mounts: rows,
-              editor_shared_index_ids: true
+              editor_shared_index_ids: true,
+              editor_item_index_ids: true
             ),
           else: socket
 
+      # Its item containers under the outer indexes (task-8fcca3149813ccb9):
+      # drawn so again.
       {doc, gen, rows, :copy_ids} when is_binary(doc) ->
+        if doc == PostIdentity.of(socket),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_row_mounts: rows,
+              editor_item_index_ids: true
+            ),
+          else: socket
+
+      {doc, gen, rows, :item_ids} when is_binary(doc) ->
         if doc == PostIdentity.of(socket),
           do: assign(socket, editor_form_gen: gen, editor_row_mounts: rows),
           else: socket
@@ -158,6 +184,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
         editor_rt_index_ids: false,
         editor_row_index_ids: false,
         editor_outer_index_ids: false,
-        editor_shared_index_ids: false
+        editor_shared_index_ids: false,
+        editor_item_index_ids: false
       )
 end
