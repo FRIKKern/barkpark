@@ -156,7 +156,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin do
     k = row_key(doc, key, j)
     same_row? = row_key(text, key, Enum.at(posted, 1)) == k
 
-    known = RowConfirmed.known(seen, posted, k, stored)
+    known = RowConfirmed.known(seen, posted, if(is_binary(k), do: [key, {:key, k}, sub]), stored)
 
     held_row?(socket, [key, {:key, k}, sub]) or
       RemoteValues.row_lagging?(socket, posted, seen, stored) or
