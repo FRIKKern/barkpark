@@ -72,7 +72,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
               result =
                 case what do
-                  :write -> outcome(action, write(action, id, type, dataset, opts))
+                  :write -> written(socket, action, id, type, dataset, opts)
                   :skipped -> :skipped
                   :gone -> gone()
                 end
@@ -86,6 +86,20 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
       end)
 
     work
+  end
+
+  # Nothing to do answers :not_found too: another tab published or unpublished
+  # it first. Read it again; only a document that is gone is gone.
+  defp written(socket, action, id, type, dataset, opts) do
+    case write(action, id, type, dataset, opts) do
+      {:error, :not_found} ->
+        if stored(socket, %{ids: [id], type: type})[id] == {false, false},
+          do: gone(),
+          else: :skipped
+
+      result ->
+        outcome(action, result)
+    end
   end
 
   defp write(:publish, id, type, dataset, opts),
@@ -109,8 +123,6 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   end
 
   defp outcome(_action, {:ok, _doc}), do: :done
-  # It was there when the action started (`stored/2`) and is not now.
-  defp outcome(_action, {:error, :not_found}), do: gone()
 
   defp outcome(:publish, {:error, {wall, details}})
        when wall in [:label_spine, :unknown_tag, :duplicate_of],
