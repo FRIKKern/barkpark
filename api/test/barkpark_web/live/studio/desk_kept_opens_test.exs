@@ -111,6 +111,22 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
 
   defp assigns(view), do: :sys.get_state(view.pid).socket.assigns
 
+  # B's write asks the desk for a `:desk_refresh` 120 ms later
+  # (`LiveRefresh.changed/2`), and its re-read of the stale panes runs in
+  # other processes. Counted inside a later window, those reads are not the
+  # editor's (task-cb0fc9c6e7c8918d): wait for it to fire and land first.
+  defp settle(view, tries \\ 100)
+  defp settle(_view, 0), do: flunk("the desk's refresh never fired")
+
+  defp settle(view, tries) do
+    if assigns(view).refresh_timer do
+      Process.sleep(20)
+      settle(view, tries - 1)
+    else
+      render_async(view, 5_000)
+    end
+  end
+
   defp press(view, event) do
     key = PostIdentity.of(:sys.get_state(view.pid).socket)
     render_click(view, event, %{PostIdentity.key() => key})
@@ -144,6 +160,7 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
     click(view, base, a)
     write(a, 1, "Saved by B while A had it open")
     click(view, base, b)
+    settle(view)
 
     reads = doc_reads(fn -> send(self(), {:html, click(view, base, a)}) end)
     assert_received {:html, html}
