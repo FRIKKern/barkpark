@@ -5561,13 +5561,12 @@
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-editor-hooks.js")}></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-find-bar.js")} async></script>
   <script src={BarkparkWeb.StaticAssets.path("bp-paper-export.js")} async></script>
-  <%!-- Array fields keep keyboard focus on the row a button acted on
-        (task-278c7992ed05a30b): a document-level listener, no phx-hook
-        (array fields stay a pure round-trip, Decision 13). Bottom of
-        <body>, never <head> (Golden Rule #4). --%>
+  <%!-- Array fields keep keyboard focus on the row a button acted on (task-278c7992ed05a30b): a document-level
+        listener, no phx-hook (array fields stay a pure round-trip, Decision 13). bp-rejoin-words.js keeps words typed while the
+        socket was down (task-293499f7e5ae7607), via onBeforeElUpdated below. Bottom of <body>, never <head> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-array-focus.js")}></script>
-  <%!-- Arrow keys for the editor's group tab bar (task-9bf415c3d78b42d6), the
-        same document-level listener shape. Bottom of <body> (Golden Rule #4). --%>
+  <script src={BarkparkWeb.StaticAssets.path("bp-rejoin-words.js")}></script>
+  <%!-- Arrow keys for the editor's group tab bar (task-9bf415c3d78b42d6), the same document-level listener shape. Bottom of <body> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tab-keys.js")}></script>
   <%!-- The desk slice's browser half (/papers/desk-vertical-slice): a click
         draws the pane's frame before the server answers. Registered as
@@ -7543,6 +7542,7 @@
         onBeforeElUpdated: (fromEl, toEl) => {
           if (toEl.matches?.("time[data-preview-day]")) window.BarkparkPreviewDay.day(toEl);
           window.BarkparkDeskLockedValue?.(fromEl, toEl);
+          window.BarkparkRejoinWords?.(fromEl, toEl);
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
         onNodeAdded: (node) => window.BarkparkPreviewDay.within(node)

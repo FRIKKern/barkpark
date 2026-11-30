@@ -130,6 +130,31 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
     {a, Map.put(inputs, at, words), confirmed(a, seen)}
   end
 
+  # A's page born on [r1 "n1"], its socket dirty as after a save of `key`
+  # that did not land (`Fields.settle_unsaved/2`): the form as `edit` makes
+  # it, `key` unsaved (as `DeskCleanRemoteSaveTest`'s control sets it).
+  defp dirty_on(c, surface, key, edit) do
+    store(c, [row("r1", "n1")])
+    a = tab(c, surface)
+    inputs = drawn(a)
+    seen = born(a, drawn_seen(a), inputs)
+
+    :sys.replace_state(a.pid, fn state ->
+      s = state.socket
+
+      assigns =
+        Map.merge(s.assigns, %{
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new([key]),
+          editor_form: edit.(s.assigns.editor_form)
+        })
+
+      %{state | socket: %{s | assigns: assigns}}
+    end)
+
+    {a, inputs, seen}
+  end
+
   # B's write through the store; A's socket hears it.
   defp b_writes(c, a, rows) do
     store(c, rows)
@@ -228,6 +253,51 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
 
       assert eventually(fn -> notes(c) == [{"r1", "nBX"}] end)
       refute held?(a)
+    end
+
+    # task-976a2908795ae677 (V2): A's form is dirty on the server (a save of
+    # A's row did not land), B writes A's row. B's frame raises the banner;
+    # on main A's next post, typed on the old value, wrote "n1 AX" over "nB",
+    # said "Saved" and cleared the banner. Held now, as a post typed on a
+    # value the store no longer holds is on the live socket.
+    @tag shape: shape
+    test "#{shape}-of #{surface} dirty: A's row save did not land, B writes A's row: A's next post is held, the banner stays, B's kept",
+         c do
+      {a, inputs, seen} =
+        dirty_on(c, @surface, "rows", fn form ->
+          Map.update!(form, "rows", fn rows -> Enum.map(rows, &Map.put(&1, "note", "n1 A")) end)
+        end)
+
+      store(c, [row("r1", "nB")])
+
+      assert eventually(fn -> assigns(a).doc_conflict == true end),
+             "B's frame raised no banner: no test"
+
+      a_posts(a, Map.put(inputs, @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      assert notes(c) == [{"r1", "nB"}]
+      assert held?(a)
+      assert assigns(a).doc_conflict == true
+    end
+
+    # The form dirty on the title only; A types in its row in the page,
+    # unsent, and B writes the row: as on a clean form (#29520).
+    @tag shape: shape
+    test "#{shape}-of #{surface} dirty title: B writes A's row, A's unsent words in it: A's post is held, B's kept",
+         c do
+      {a, inputs, seen} = dirty_on(c, @surface, "title", &Map.put(&1, "title", "T0 A"))
+
+      store(c, [row("r1", "nB")])
+
+      assert eventually(fn ->
+               render(a) && Enum.map(assigns(a).editor_form["rows"], & &1["note"]) == ["nB"]
+             end),
+             "the dirty form did not take B's row: no test"
+
+      a_posts(a, Map.put(inputs, @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      assert notes(c) == [{"r1", "nB"}]
+      assert held?(a)
     end
 
     # ABA: B writes A's row back to "n1", the value A's page was confirmed
