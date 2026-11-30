@@ -39,8 +39,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundlePaperSlugLockOrderTest do
         Repo.query!("DELETE FROM #{table} WHERE id = $1::text::uuid", [id])
       end
 
-      # A merge of a workspace's bundle clears that workspace's seat
-      # (`settle_default_seat!/2`); put every seat back as it was.
+      # Put every seat back as it was. A merge of the Default's own bundle
+      # used to clear its seat (task-bbb670b769b4d676); this still guards it.
       for [id, _slug, seat] <- before["workspaces"] do
         Repo.query!("UPDATE workspaces SET is_default = $2 WHERE id = $1::text::uuid", [id, seat])
       end
