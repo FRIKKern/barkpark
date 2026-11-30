@@ -202,16 +202,25 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # what an item is cannot be told, so the stored items are drawn as they
   # are, read-only, one chip each, as TanStack's `Fields.tsx` draws them
   # (task-04004b6d634dd535). Nothing is posted for it, so a save keeps what
-  # the store holds.
+  # the store holds. A list of one member that names no type and declares no
+  # fields (`of: [{"name": "w"}]`) is the same array: without this its rows
+  # were hidden behind an empty list. A member with `fields` is a named object
+  # and keeps its rows.
   defp untyped?(field) do
     case subfield_attr(field, :raw) do
-      %{"of" => of} when not is_nil(of) and not is_list(of) ->
-        not (is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type)))
-
-      _ ->
-        false
+      %{"of" => [member]} -> not typed_member?(member) and not has_fields?(member)
+      %{"of" => of} when not is_nil(of) and not is_list(of) -> not typed_member?(of)
+      _ -> false
     end
   end
+
+  defp typed_member?(of),
+    do: is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type))
+
+  defp has_fields?(%{} = member),
+    do: is_list(Map.get(member, "fields") || Map.get(member, :fields))
+
+  defp has_fields?(_), do: false
 
   defp read_only_list(assigns) do
     path = Map.get(assigns, :path, "")
