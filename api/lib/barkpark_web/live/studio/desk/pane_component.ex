@@ -680,7 +680,6 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp row_title(entry, _held), do: entry.title
 
-  # Where the document `id` (published) sits among the rows drawn, 0-based,
   # The types this list's document rows open in a frame.
   defp row_types(%{ok?: true, result: %{entries: entries}}, frames) when is_list(entries),
     do: Enum.uniq(for %{next: next} <- entries, framed?(next, frames), do: next.type)
@@ -694,6 +693,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp framed?(_pane, _frames), do: false
 
+  # Where the document `id` (published) sits among the rows drawn, 0-based,
   # dividers not counted (the script counts `a[data-desk-row]`).
   defp row_at(%{assigns: %{data: %{ok?: true, result: %{entries: entries}}}}, id)
        when is_list(entries) do

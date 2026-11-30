@@ -102,6 +102,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       .dk .dk-edit .view-tabs [role=tab]:hover { background: var(--dk-icon-btn-hover); }
       .dk .dk-edit .view-tabs [role=tab][aria-selected="true"], .dk .dk-docframe .view-tabs > .is-on { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); }
       html[data-theme="dark"] .dk .dk-edit fieldset.bp-field-array, html[data-theme="dark"] .dk .dk-edit .bp-field-composite, html[data-theme="dark"] .dk .dk-edit .bp-field-codelist, html[data-theme="dark"] .dk .dk-edit .bp-field-localized, html[data-theme="dark"] .dk .dk-edit .bp-array-row, html[data-theme="dark"] .dk .dk-edit .ref-selected { background: var(--dk-bg); }
+      html[data-theme="dark"] .dk .dk-docframe .bp-field-composite { background: var(--dk-bg); }
       .dk :is(.dk-edit, .dk-docframe) .editor-body.editor-panel-main { max-width: none; padding: 28px max(20px, calc(50% - 300px)) 161px; }
       .dk :is(.dk-edit, .dk-docframe) .editor-meta { display: block; margin: 0 0 52px; color: var(--dk-muted); font-size: 13px; line-height: 19px; }
       .dk :is(.dk-edit, .dk-docframe) .dk-kind { font-size: 13px; line-height: 19px; color: var(--dk-muted); }
@@ -117,7 +118,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       .dk :is(.dk-edit, .dk-docframe) .bp-tab.is-active { background: var(--dk-selected-fill); color: var(--dk-tab-selected-fg); font-weight: 500; }
       .dk .dk-edit .bp-tab:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
       .dk :is(.dk-edit, .dk-docframe) .editor-field, .dk .dk-edit .editor-field-self-titled { margin-bottom: 59px; }
-      .dk :is(.dk-edit, .dk-docframe) .editor-field-label, .dk .dk-edit .bp-field > legend { display: block; margin: 0 0 15px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dk-fg); }
+      .dk :is(.dk-edit, .dk-docframe) .editor-field-label, .dk :is(.dk-edit, .dk-docframe) .bp-field > legend { display: block; margin: 0 0 15px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; letter-spacing: 0; text-transform: none; color: var(--dk-fg); }
       .dk .dk-edit .field-required { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
       .dk .dk-edit .editor-field-description, .dk .dk-edit .bp-field-description { margin: -9px 0 11px; font-size: 13px; line-height: 19px; color: var(--dk-muted); }
       .dk .dk-edit .form-input { height: auto; min-height: 35px; padding: 6px 12px; font-size: 15px; line-height: 23px; color: var(--dk-input-fg); background: var(--bg); border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-line); }
