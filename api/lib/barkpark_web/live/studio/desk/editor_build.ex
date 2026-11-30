@@ -33,10 +33,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
   (`KeptOpens`, S3).
   """
 
-  alias Barkpark.Content.SchemaCatalogCache
-  alias Barkpark.Content.WriteScope
   alias BarkparkWeb.Studio.Desk.HoverRead
   alias BarkparkWeb.Studio.Desk.KeptOpens
+  alias BarkparkWeb.Studio.SchemaWatch
 
   @typedoc "The desk's tree and the key it was built for."
   @type kept :: %{key: term(), tree: map()}
@@ -69,16 +68,16 @@ defmodule BarkparkWeb.Studio.Desk.EditorBuild do
     do:
       {dataset, scope, Gettext.get_locale(BarkparkWeb.Gettext),
        updated_at(assigns[:current_workspace]), updated_at(assigns[:current_project]),
-       schema_version(scope)}
+       schema_version(assigns, scope)}
 
   @doc """
   The schema table's version (`SchemaCatalogCache.version/0`): a schema write
-  anywhere moves it, so a tree built before one is not handed on. It rides the
-  per-callback memo the schema catalog reads it through.
+  moves it, so a tree built before one is not handed on. A connected Studio
+  socket keeps it, moved by the write's broadcast (`SchemaWatch`); any other
+  caller reads it through the per-callback memo.
   """
-  @spec schema_version(keyword()) :: term()
-  def schema_version(scope),
-    do: WriteScope.request_memo(scope, {:schema_catalog_version}, &SchemaCatalogCache.version/0)
+  @spec schema_version(map(), keyword()) :: term()
+  def schema_version(assigns, scope), do: SchemaWatch.version(assigns, scope)
 
   defp updated_at(%{id: id, updated_at: at}), do: {id, at}
   defp updated_at(_row), do: nil

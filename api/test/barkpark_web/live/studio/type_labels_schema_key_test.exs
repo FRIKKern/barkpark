@@ -5,7 +5,7 @@ defmodule BarkparkWeb.Studio.TypeLabelsSchemaKeyTest do
   `data-type-labels` and `data-type-icons` once per workspace, project and
   dataset, so a deleted type kept its word, and a renamed one its old title,
   until a reload. Their key now holds the schema table's version
-  (`EditorBuild.schema_version/1`, the per-callback memo the desk's tree
+  (`EditorBuild.schema_version/2`, the version the desk's tree
   key reads).
   """
   use BarkparkWeb.ConnCase, async: false
