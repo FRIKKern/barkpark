@@ -147,6 +147,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # (`older_than_taken?/2`, task-5c066a1b55cba8bf): each writer broadcasts
   # from its own process, so two writers' frames can come in either order,
   # and the older one put its text back over the newer one the store holds.
+  # "Older" is commit order, the saves' event ids (`committed_before?/2`,
+  # task-15ca503f7a4656a0), not the writers' clocks.
   #
   # A frame of another document is dropped (`open_doc?/2`,
   # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
@@ -154,7 +156,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # or one from a topic held for a read that failed, put that document's
   # content in the open form.
   def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
-    doc_data = fresher(with_rev(frame, msg), socket.assigns[:editor_doc])
+    frame = frame |> with_rev(msg) |> with_event(msg)
+    doc_data = fresher(frame, socket.assigns[:editor_doc])
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
@@ -274,25 +277,46 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # in (`editor_store_doc`), over the row it still holds: the same rule as
   # `base_doc/1`, so a read, a write, a Discard or a Publish of this tab's
   # since then lets any frame in again.
-  defp older_than_taken?(%{updated_at: %DateTime{} = sent}, socket) do
+  defp older_than_taken?(frame, socket) do
     case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
-      {%{doc_id: id, updated_at: %DateTime{} = seen}, %{doc_id: own_id} = own} ->
+      {%{doc_id: id} = seen, %{doc_id: own_id} = own} ->
         Content.published_id(id) == Content.published_id(own_id) and
           socket.assigns[:editor_store_over] == row_key(own) and
-          DateTime.compare(sent, seen) == :lt
+          committed_before?(frame, seen)
 
       _ ->
         false
     end
   end
 
-  defp older_than_taken?(_frame, _socket), do: false
+  # Whether save `a` committed before save `b` (task-15ca503f7a4656a0). Two
+  # saves of one row are ordered by their `mutation_events` ids: the event
+  # is a bigserial inserted in the save's own transaction, after the UPDATE
+  # that holds the row's lock to commit (`Broadcast.write_atomically/1`,
+  # `tap_broadcast/8`), so a later commit always draws a higher id.
+  # `updated_at` is not: Ecto stamps it in the writer before the UPDATE
+  # waits for that lock, so a save stamped first can commit last, on one
+  # node as across two. Only a frame without an id falls back to the stamp.
+  defp committed_before?(%{event_id: a}, %{event_id: b}) when is_integer(a) and is_integer(b),
+    do: a < b
+
+  defp committed_before?(%{updated_at: %DateTime{} = a}, %{updated_at: %DateTime{} = b}),
+    do: DateTime.compare(a, b) == :lt
+
+  defp committed_before?(_a, _b), do: false
 
   # The frame's own rev, which the message carries beside it: the draft rev
   # this tab shows once it takes the frame in (`base_doc/1`), which Discard
   # is fenced on (task-1c2abacebe9e2402).
   defp with_rev(%{} = frame, %{rev: rev}) when is_binary(rev), do: Map.put_new(frame, :rev, rev)
   defp with_rev(frame, _msg), do: frame
+
+  # The save's `mutation_events` id, which the message carries beside the
+  # frame: its place in commit order (`committed_before?/2`).
+  defp with_event(%{} = frame, %{event_id: id}) when is_integer(id),
+    do: Map.put_new(frame, :event_id, id)
+
+  defp with_event(frame, _msg), do: frame
 
   # The frame is of the document the editor holds: the same published id, a
   # draft's or the published version's.

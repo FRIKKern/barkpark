@@ -9,6 +9,13 @@ defmodule BarkparkWeb.Studio.OlderFrameAfterNewerTest do
 
   B0 is a real save; B1 and B2 are later saves of the same document as their
   frames would carry them, B2 sent first.
+
+  task-15ca503f7a4656a0: "older" is commit order, the saves'
+  `mutation_events` ids, not `updated_at`. Ecto stamps `updated_at` in the
+  writer before its UPDATE waits for the row's lock, so a save stamped first
+  can commit last, on one node. The frames below carry both, and where the
+  two orders disagree the editor ends on the save that committed last. A
+  frame with no event id falls back to the stamp.
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -70,15 +77,32 @@ defmodule BarkparkWeb.Studio.OlderFrameAfterNewerTest do
     base
   end
 
-  # A later save of B's, `n` seconds after B0, as its frame would carry it.
-  defp frame(base, n, title) do
+  # A later save of B's, as its frame would carry it: committed `n`-th after
+  # B0 (its event id) and stamped `at` seconds after B0 (`n` unless given).
+  # `event: false` sends no event id.
+  defp frame(base, n, title, opts \\ []) do
+    at = Keyword.get(opts, :at, n)
+
     %{
       base
       | rev: "#{base.rev}-#{n}",
-        event_id: nil,
-        doc: %{base.doc | title: title, updated_at: DateTime.add(base.doc.updated_at, n, :second)}
+        event_id: if(Keyword.get(opts, :event, true), do: base.event_id + n),
+        doc: %{
+          base.doc
+          | title: title,
+            updated_at: DateTime.add(base.doc.updated_at, at, :second)
+        }
     }
   end
+
+  defp open(c, surface) do
+    {:ok, a, _} = live(c.conn, c.paths[surface])
+    render_async(a, 5_000)
+    assert eventually(fn -> assigns(a)[:editor_form]["title"] == "Fixture" end)
+    a
+  end
+
+  defp title(a), do: assigns(a).editor_form["title"]
 
   for surface <- [:desk, :studio] do
     @surface surface
@@ -114,6 +138,50 @@ defmodule BarkparkWeb.Studio.OlderFrameAfterNewerTest do
 
       assert eventually(fn -> render(a) && assigns(a).editor_form["title"] == "From B2" end),
              "B2's newer frame was not taken: #{inspect(assigns(a).editor_form["title"])}"
+    end
+
+    # W1 stamped first and committed last (it waited for W2's row lock):
+    # W1 has the earlier stamp and the higher event id. The store holds W1's.
+    test "#{surface}: stamp order and commit order disagree: W2's frame, then W1's: W1 stays",
+         c do
+      a = open(c, @surface)
+      base = b0(c, a)
+
+      send(a.pid, {:doc_updated, frame(base, 1, "From W2", at: 2)})
+      assert eventually(fn -> render(a) && title(a) == "From W2" end)
+
+      send(a.pid, {:doc_updated, frame(base, 2, "From W1", at: 1)})
+
+      assert eventually(fn -> render(a) && title(a) == "From W1" end),
+             "W1 committed last but its frame was dropped: #{inspect(title(a))}"
+    end
+
+    test "#{surface}: stamp order and commit order disagree: W1's frame, then W2's: W1 stays",
+         c do
+      a = open(c, @surface)
+      base = b0(c, a)
+
+      send(a.pid, {:doc_updated, frame(base, 2, "From W1", at: 1)})
+      assert eventually(fn -> render(a) && title(a) == "From W1" end)
+
+      send(a.pid, {:doc_updated, frame(base, 1, "From W2", at: 2)})
+      render(a)
+
+      assert title(a) == "From W1",
+             "W2 committed first but its later stamp put #{inspect(title(a))} over W1's"
+    end
+
+    test "#{surface}: frames with no event id fall back to the stamp", c do
+      a = open(c, @surface)
+      base = b0(c, a)
+
+      send(a.pid, {:doc_updated, frame(base, 2, "From B2", event: false)})
+      assert eventually(fn -> render(a) && title(a) == "From B2" end)
+
+      send(a.pid, {:doc_updated, frame(base, 1, "From B1", event: false)})
+      render(a)
+
+      assert title(a) == "From B2", "B1's older stamp put #{inspect(title(a))} back"
     end
   end
 end
