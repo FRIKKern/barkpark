@@ -74,6 +74,40 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
       Enum.any?(subs, &(is_map(&1) and &1["name"] == sub)) and
         RemoteValues.free_text?(%{fields: subs}, sub)
 
+  @doc """
+  How many rows at the head of the list at `key` sit at the same index in
+  `base`, `theirs` and `form` (task-8527909c476dd3ef). A side with as many
+  rows as `base` shifts none. One that added or dropped rows shifts from
+  the first index whose row differs from `base` and is found at another
+  index of the other list (a row put in front, or one dropped); with no
+  such row, rows were only added or dropped at the end, so every row both
+  hold stays where it was. Rows from there on are paired by index with
+  another row on some side, so B's change there is noted nowhere
+  (task-f8b0e61c798e9f49).
+  """
+  def aligned(base, theirs, form, key) do
+    rows = List.wrap(Map.get(base, key))
+
+    min(
+      unshifted(rows, List.wrap(Map.get(theirs, key))),
+      unshifted(rows, List.wrap(Map.get(form, key)))
+    )
+  end
+
+  defp unshifted(base, side) when length(base) == length(side), do: length(side)
+
+  defp unshifted(base, side) do
+    base
+    |> Enum.zip(side)
+    |> Enum.with_index()
+    |> Enum.find_value(min(length(base), length(side)), fn {{b, s}, i} ->
+      if b != s and (elsewhere?(b, side, i) or elsewhere?(s, base, i)), do: i
+    end)
+  end
+
+  defp elsewhere?(row, rows, i),
+    do: rows |> Enum.with_index() |> Enum.any?(fn {r, j} -> j != i and r == row end)
+
   @doc "The digest of `value`, the string `sub` of a row that names no one row."
   def digest(sub, value) when is_binary(sub) and is_binary(value),
     do: TextConfirmed.digest(Enum.join(["plain", sub, value], <<0>>))
