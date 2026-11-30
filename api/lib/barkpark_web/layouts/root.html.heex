@@ -5566,6 +5566,10 @@
         (array fields stay a pure round-trip, Decision 13). Bottom of
         <body>, never <head> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-array-focus.js")}></script>
+  <%!-- What was typed while the socket was down stays after the rejoin, in a
+        field the focus has left too (task-293499f7e5ae7607): read by the
+        LiveSocket's onBeforeElUpdated below. Bottom of <body> (Golden Rule #4). --%>
+  <script src={BarkparkWeb.StaticAssets.path("bp-rejoin-words.js")}></script>
   <%!-- Arrow keys for the editor's group tab bar (task-9bf415c3d78b42d6), the
         same document-level listener shape. Bottom of <body> (Golden Rule #4). --%>
   <script src={BarkparkWeb.StaticAssets.path("bp-tab-keys.js")}></script>
@@ -7543,6 +7547,7 @@
         onBeforeElUpdated: (fromEl, toEl) => {
           if (toEl.matches?.("time[data-preview-day]")) window.BarkparkPreviewDay.day(toEl);
           window.BarkparkDeskLockedValue?.(fromEl, toEl);
+          window.BarkparkRejoinWords?.(fromEl, toEl);
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
         onNodeAdded: (node) => window.BarkparkPreviewDay.within(node)
