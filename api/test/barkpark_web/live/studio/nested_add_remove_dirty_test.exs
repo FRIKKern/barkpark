@@ -189,6 +189,34 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
              "stored #{inspect(stored(c))}"
     end
 
+    # B moves an item from one section to another (rev-29478's L1c): it
+    # leaves s1 and lands in s2, once.
+    @tag shape: shape
+    test "L1c #{shape} #{surface}: B moves b from s1 to s2, A dirty in s2's heading: b is in s2 only",
+         c do
+      store(c, [section("s1", [item("a"), item("b")]), section("s2", [item("c")])])
+      a = tab(c, @surface)
+      s = seen(a)
+      inputs = drawn(a)
+      dirty(a, [section("s1", [item("a"), item("b")]), section("s2", [item("c")], "hs2 A")])
+
+      store(c, [section("s1", [item("a")]), section("s2", [item("b"), item("c")])])
+
+      s1 = [{"a", "la"}]
+      s2 = [{"b", "lb"}, {"c", "lc"}]
+
+      assert eventually(fn ->
+               render(a) && form(a) == [{"s1", "hs1", s1}, {"s2", "hs2 A", s2}]
+             end),
+             "A's form #{inspect(form(a))}"
+
+      post(a, inputs, s, @h1, "hs2 AX")
+      render(a)
+
+      assert eventually(fn -> stored(c) == [{"s1", "hs1", s1}, {"s2", "hs2 AX", s2}] end),
+             "stored #{inspect(stored(c))}"
+    end
+
     # A typed in the item B removed: it stays gone, and A's words are in the
     # banner, under the item's input on A's page.
     @tag shape: shape
