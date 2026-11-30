@@ -258,6 +258,38 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       # On main: r0 noted n1 -> nB, r1 noted n2 -> n1.
       assert noted(a) == []
     end
+
+    # task-8527909c476dd3ef (#30698 review, Q8). A row B appends shifts no
+    # row before it: B's change to r0 is still noted, as with equal counts.
+    test "#{surface} dirty: A typed in r0, B edits r0 and appends a row: r0 is noted, A's post is held, B's r0 kept",
+         c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, rows(:keyless, "nB", "n2") ++ [keyless("n3")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+      assert noted(a) == [["rows", 0, "note"]]
+
+      {_, seen} = remote_taken(a, inputs, seen, nil)
+      a_posts(a, Map.put(inputs, @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      # On #30698: ["n1 AX", "n2"], B's r0 gone and the banner cleared.
+      assert hd(doc_notes(c)) == "nB", inspect(doc_notes(c))
+      assert told?(a)
+    end
+
+    # The shift starts at B's row in front, though B also changed a row
+    # after it: no index is noted.
+    test "#{surface} dirty: A typed in r1, B adds a row in front and edits the last: noted at no index",
+         c do
+      {a, _inputs, _seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 1, fn r -> Map.put(r, "note", "n2 A") end))
+
+      store(c, [keyless("nF") | rows(:keyless, "n1", "nB")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      assert noted(a) == []
+    end
   end
 
   defp dirty(a, rows_fun) do
