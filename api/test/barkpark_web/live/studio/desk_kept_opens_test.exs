@@ -263,6 +263,59 @@ defmodule BarkparkWeb.Studio.DeskKeptOpensTest do
            "a read older than 30 s is not served"
   end
 
+  defp hover(view, base, id) do
+    view
+    |> element("#desk-panes")
+    |> render_hook("warm", %{"href" => "#{base}/#{@type_name};#{id}"})
+
+    render_async(view, 5_000)
+  end
+
+  # `ms` pass for every read a hover kept (`HoverRead`).
+  defp age_hovers(view, ms) do
+    :sys.replace_state(view.pid, fn state ->
+      update_in(state.socket.assigns.warm, fn warm ->
+        Map.new(warm, fn
+          {key, {%{} = data, at}} -> {key, {data, at - ms}}
+          entry -> entry
+        end)
+      end)
+    end)
+  end
+
+  # task-e7b0c74b2431720f: a load both a hover's read and an earlier open's
+  # may serve is dated by the older of the two (`DeskLive.served_at/2`). Here
+  # the hover's is older: its date is the one kept, so the re-open 31 s after
+  # that read reads the store, though the earlier open's is 6 s old.
+  test "a load a hover and an earlier open both serve keeps the older date", %{
+    conn: conn,
+    base: base,
+    ids: [a, b, _c]
+  } do
+    view = open_list(conn, base)
+    click(view, base, a)
+    click(view, base, b)
+    hover(view, base, a)
+    age_hovers(view, 25_000)
+
+    hovered_at =
+      Enum.find_value(assigns(view).warm, fn
+        {_key, {%{editor_doc: _}, at}} -> at
+        _other -> nil
+      end)
+
+    assert is_integer(hovered_at), "the hover kept a read of #{a}"
+
+    assert doc_reads(fn -> click(view, base, a) end) == 0, "served with no read"
+    assert assigns(view).desk_opened[{@type_name, a}].read_at == hovered_at
+
+    click(view, base, b)
+    age(view, 6_000)
+
+    assert doc_reads(fn -> click(view, base, a) end) == 2,
+           "a read 31 s old is not served again"
+  end
+
   describe "KeptOpens" do
     setup do
       doc = %{doc_id: "drafts.x", rev: "r1", updated_at: ~U[2026-11-29 10:00:00Z]}
