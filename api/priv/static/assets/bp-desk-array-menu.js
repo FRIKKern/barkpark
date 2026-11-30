@@ -268,6 +268,13 @@
     press.setAttribute("phx-value-path", h.getAttribute("data-move-path") || "");
     press.setAttribute("phx-value-index", String(m.from));
     press.setAttribute("phx-value-to", String(m.to));
+    // The moved row and the row it lands next to, by `_key`: a press sent
+    // before the page drew another editor's insert or removal moves that
+    // row there (task-5511cbc0ab5e6011). A keyless row goes by the index.
+    var key = h.getAttribute("data-move-key");
+    var toKey = m.rows[m.to] && m.rows[m.to].getAttribute("data-row-key");
+    if (key) press.setAttribute("phx-value-key", key);
+    if (toKey) press.setAttribute("phx-value-to_key", toKey);
     var list = h.closest("ol");
     list.parentNode.insertBefore(press, list);
     press.click();

@@ -1310,7 +1310,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     else
       form = socket.assigns[:editor_form] || %{}
       current = StudioLive.list_value_at(form, key_path)
-      idx = press_idx(action, current, Shared.parse_idx(params["index"]), params["key"])
+      idx = press_idx(action, current, Shared.parse_idx(params["index"]), params["key"], params)
+      params = drop_to(params, action, current, idx)
 
       new_list =
         case action do
@@ -1353,23 +1354,58 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   end
 
   # A Remove or a move names its row by `_key` too (task-76af545f9570d19e,
-  # task-d6daa074e9d0c257): a press
+  # task-d6daa074e9d0c257), and so do Duplicate, Add item before and after,
+  # and a drop (task-5511cbc0ab5e6011): a press
   # sent before the page drew another editor's insert carried the old index,
   # and the row now there was removed in its place; after another editor's
   # removal, nothing was. The row with that key now; none (another editor
   # removed it): nothing. A key two rows share, or none (a keyless row, a
-  # page drawn before), goes by the index.
-  defp press_idx(action, rows, idx, key)
-       when action in ~w(remove_row move_up move_down) and is_list(rows) and is_binary(key) and
-              key != "" do
-    case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
-      [j] -> j
-      [] -> nil
-      _ -> idx
+  # page drawn before), goes by the index. Add item after is the place after
+  # the row (`place=after`).
+  @doc false
+  def press_idx(action, rows, idx, key, params \\ %{})
+
+  def press_idx(action, rows, idx, key, params)
+      when action in ~w(remove_row move_up move_down duplicate_row insert_row move_row) and
+             is_list(rows) and is_binary(key) and key != "" do
+    case key_index(rows, key) do
+      {:ok, j} -> if after?(action, params), do: j + 1, else: j
+      :none -> nil
+      :shared -> idx
     end
   end
 
-  defp press_idx(_action, _rows, idx, _key), do: idx
+  def press_idx(_action, _rows, idx, _key, _params), do: idx
+
+  defp after?("insert_row", %{"place" => "after"}), do: true
+  defp after?(_action, _params), do: false
+
+  defp key_index(rows, key) do
+    case for({%{"_key" => ^key}, j} <- Enum.with_index(rows), do: j) do
+      [j] -> {:ok, j}
+      [] -> :none
+      _ -> :shared
+    end
+  end
+
+  # A drop lands its row next to the row the page drew at `to` (`to_key`):
+  # after it when the row moved down, before it when it moved up. The place
+  # is where that row is now, once the moved row is out. A row the store no
+  # longer holds, or a shared key, keeps `to`.
+  defp drop_to(%{"to_key" => to_key} = params, "move_row", rows, idx)
+       when is_binary(to_key) and to_key != "" and is_list(rows) and is_integer(idx) do
+    rest = List.delete_at(rows, idx)
+
+    with {:ok, t} <- key_index(rest, to_key),
+         from when is_integer(from) <- Shared.parse_idx(params["index"]),
+         to when is_integer(to) <- Shared.parse_idx(params["to"]) do
+      Map.put(params, "to", to_string(if(to > from, do: t + 1, else: t)))
+    else
+      _ -> params
+    end
+  end
+
+  defp drop_to(params, _action, _rows, _idx), do: params
 
   defp row_at(list, idx) when is_list(list) and is_integer(idx), do: Enum.at(list, idx)
   defp row_at(_list, _idx), do: nil
