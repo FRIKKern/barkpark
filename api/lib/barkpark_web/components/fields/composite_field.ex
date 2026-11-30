@@ -244,7 +244,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     if (Barkpark.Content.PortableText.value?(value) or value in [nil, "", []]) and
          Barkpark.Content.RichTextFormat.format(Map.get(sub, :raw) || %{}) != :portable_doc do
       owner_key = get_value(assigns.value, "_key", nil)
-      input_id = rt_input_id(assigns, sub.name, owner_key)
+      input_id = rt_editor_id(assigns, sub.name, owner_key)
       outer = outer_keys(assigns, sub.name)
 
       rich_text_subfield_input(%{
@@ -965,6 +965,44 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
        do: sub_id(assigns, sub.name)
 
   defp label_for(assigns, sub), do: row_leaf_id(assigns, sub.name)
+
+  # A row's rich text editor. In the desk's dialog a key rows share was
+  # named by the row's index (`ArrayField.item_stem/4`), so another editor's
+  # save that added or dropped a copy of A's row flipped the editor's id
+  # and the page drew it anew without A's last words
+  # (task-65892f12368a60c3). It is told apart by its copy there too, the
+  # first under the id the key has alone: `rows[_key=="k"]`, then
+  # `rows[_key=="k"]~1`. Its text inputs keep the dialog's paths. A page
+  # drawn before this (`dialog_index_ids`) keeps the index.
+  defp rt_editor_id(%{id_base: base} = assigns, child, key) when is_binary(base) do
+    case dialog_copy_base(assigns, base, key) do
+      nil -> sub_id(assigns, child)
+      copy -> copy <> "." <> to_string(child)
+    end
+  end
+
+  defp rt_editor_id(assigns, child, key), do: rt_input_id(assigns, child, key)
+
+  defp dialog_copy_base(%{root: %{} = root, path: path} = assigns, base, key)
+       when is_binary(path) and is_binary(key) and key != "" do
+    at = FieldPath.parse_path(path)
+
+    with false <- match?(%{dialog_index_ids: true}, Map.get(assigns, :row_mounts)),
+         [_ | _] <- at,
+         i when is_integer(i) <- List.last(at),
+         rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
+         %{"_key" => ^key} <- Enum.at(rows, i),
+         true <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) > 1,
+         true <- String.ends_with?(base, "[#{i}]") do
+      n = rows |> Enum.take(i) |> Enum.count(&match?(%{"_key" => ^key}, &1))
+      stem = String.replace_suffix(base, "[#{i}]", ~s([_key=="#{key}"]))
+      if n == 0, do: stem, else: "#{stem}~#{n}"
+    else
+      _ -> nil
+    end
+  end
+
+  defp dialog_copy_base(_assigns, _base, _key), do: nil
 
   # A keyed row's rich text keeps its ids wherever the row goes
   # (task-3b4ece996f6d66fe). With the row's index in them, another editor's

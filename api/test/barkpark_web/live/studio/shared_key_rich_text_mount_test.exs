@@ -105,8 +105,9 @@ defmodule BarkparkWeb.Studio.SharedKeyRichTextMountTest do
     ids == Enum.uniq(ids)
   end
 
-  # The criterion's two (Studio map-of, desk list-of) and Studio list-of.
-  for {shape, surface} <- [map: :studio, list: :desk, list: :studio] do
+  # The criterion's two (Studio map-of, desk list-of), Studio list-of, and
+  # the desk's map-of dialog (`id_base`, task-65892f12368a60c3).
+  for {shape, surface} <- [map: :studio, list: :desk, list: :studio, map: :desk] do
     @surface surface
 
     @tag shape: shape
@@ -175,7 +176,7 @@ defmodule BarkparkWeb.Studio.SharedKeyRichTextMountTest do
          c do
       store(c, [row("k", "one"), row("k", "copy")])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["copies"]
+      assert ids_attr(a) == ["dialogs"]
 
       old = rejoined(c, @surface, join_params(a, "paths"))
       [{_, w0, h0}, {_, w1, h1}] = mounts(old)
@@ -183,10 +184,31 @@ defmodule BarkparkWeb.Studio.SharedKeyRichTextMountTest do
       assert h0 =~ ~r/rows-0-row-rt/ and h1 =~ ~r/rows-1-row-rt/
       assert ids_attr(old) == ["paths"]
 
-      again = rejoined(c, @surface, join_params(a, "copies"))
+      again = rejoined(c, @surface, join_params(a, "dialogs"))
       assert mounts(again) == mounts(a)
-      assert ids_attr(again) == ["copies"]
+      assert ids_attr(again) == ["dialogs"]
     end
+  end
+
+  # The desk's map-of dialog names a unique key's inputs by it
+  # (`rows[_key=="k"]`); a page drawn before a shared key was told apart
+  # there too (`ids: "copies"`) drew it by index, and is drawn so again.
+  @tag shape: :map
+  test "map-of desk: a page drawn before rejoins after the deploy: a shared key keeps its index in the dialog",
+       c do
+    store(c, [row("k", "one"), row("k", "copy")])
+    a = tab(c, :desk)
+    assert ids_attr(a) == ["dialogs"]
+
+    old = rejoined(c, :desk, join_params(a, "copies"))
+    [{_, w0, h0}, {_, w1, h1}] = mounts(old)
+    assert w0 =~ "rows[0].rt" and w1 =~ "rows[1].rt", inspect(mounts(old))
+    assert h0 =~ "rows[0].rt" and h1 =~ "rows[1].rt"
+    assert ids_attr(old) == ["copies"]
+
+    again = rejoined(c, :desk, join_params(a, "dialogs"))
+    assert mounts(again) == mounts(a)
+    assert ids_attr(again) == ["dialogs"]
   end
 
   defp join_params(a, ids) do
