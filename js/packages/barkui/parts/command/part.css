@@ -8,8 +8,9 @@
    scrolls past it; the stage's list fits under it. The highlighted command is drawn on --ui-primary, so it stands
    at 3:1 like a filled button; every other command is text only. A disabled command keeps UI SDK's faded look, as
    the menu's does; it never takes the highlight, since UI SDK's arrows pass over it and the pointer does not land
-   on it. A pending command (its action still running) keeps its label at full strength, UI SDK's fade off, and a
-   spinner turns after it; UI SDK refuses a second run while it is pending. Group labels and the empty line are
+   on it. A pending command (its action still running) keeps its label at full strength, UI SDK's fade off, with
+   three still dots after it, drawn as background layers; UI SDK refuses a second run while it is pending. A turning
+   spinner drawn as a pseudo-element read as cut (77% of it drawn) on the hosted check. Group labels and the empty line are
    --ui-foreground. At phone width a command keeps UI SDK's touch height whatever the pointer, and the typed text is
    1rem, the size UI SDK gives a coarse pointer.
    The palette fills its row up to its own width, never a fixed width, so a narrow window never sizes the page to
@@ -97,15 +98,17 @@ ui-command-empty:not(:defined) {
 }
 
 [data-slot="command-item"][data-pending]::after {
-  box-sizing: border-box;
-  width: 0.875rem;
-  height: 0.875rem;
+  width: 1rem;
+  height: 0.25rem;
   margin-inline-start: auto;
-  border: 2px solid currentColor;
-  border-inline-end-color: transparent;
-  border-radius: 50%;
+  background-image:
+    radial-gradient(circle closest-side, currentColor 90%, transparent),
+    radial-gradient(circle closest-side, currentColor 90%, transparent),
+    radial-gradient(circle closest-side, currentColor 90%, transparent);
+  background-position: left center, center, right center;
+  background-size: 0.25rem 0.25rem;
+  background-repeat: no-repeat;
   content: "";
-  animation: bark-spin 0.7s linear infinite;
 }
 
 @media (max-width: 600px) {
