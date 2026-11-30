@@ -206,6 +206,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
     scope = ScopeHelpers.scope_opts(socket)
+    # The workspace's locale, as the Studio puts it on every patch: the tree
+    # below is drawn, and keyed (`EditorBuild.key/3`), in it.
+    BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
     desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
     panes = Tree.parse(splat, desk.root)
     desk = expand_open(desk, panes, dataset, scope)
@@ -869,18 +872,21 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # patch to another workspace's desk URL with the same dataset slug kept the
   # old workspace's tree, menus and forms (task-15bd2128c7dbcd2a).
   # Keyed on the workspace and project only (`Bulk` keys the same): the
-  # caller context in `scope` is rebuilt per call. And while no schema was
-  # saved since (`EditorBuild.schema_version/1`, task-048d164f3ecb4edd): a
-  # type added or changed mid-session shows at the next click.
-  defp desk(%{dataset: dataset, scope: key, schema: version} = desk, dataset, scope, assigns) do
-    if key == tree_scope(scope) and version == EditorBuild.schema_version(scope),
+  # caller context in `scope` is rebuilt per call. And while the rest of the
+  # key the editor takes the tree under still holds (`EditorBuild.key/3`): no
+  # schema saved since (task-048d164f3ecb4edd), the same locale and the same
+  # workspace and project rows (task-e0a94fe8a3314523). A tree the editor
+  # would refuse is rebuilt, not kept for the panes alone.
+  defp desk(%{dataset: dataset, scope: key, gated: %{key: built}} = desk, dataset, scope, assigns) do
+    if key == tree_scope(scope) and built == EditorBuild.key(dataset, scope, assigns),
       do: desk,
       else: desk(nil, dataset, scope, assigns)
   end
 
   defp desk(_stale, dataset, scope, assigns) do
-    # Read before the build: a schema saved during it moves the version.
-    version = EditorBuild.schema_version(scope)
+    # Read before the build (the callback's memo keeps it for `keep/4`): a
+    # schema saved during the build moves the version past the kept key.
+    _version = EditorBuild.schema_version(scope)
 
     # The Studio's pane walk builds this same tree for the editor; it takes
     # this one when the key matches (`EditorBuild`).
@@ -894,7 +900,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
     %{
       dataset: dataset,
       scope: tree_scope(scope),
-      schema: version,
       root: root,
       gated: EditorBuild.keep(gated, dataset, scope, assigns),
       nodes: Tree.index(root),
