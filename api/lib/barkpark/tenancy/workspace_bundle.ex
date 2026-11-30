@@ -271,7 +271,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     InvalidBundleError
   }
 
-  alias Barkpark.Tenancy.WorkspaceBundle.{ImportConfinement, Janitor, LocalOnly}
+  alias Barkpark.Tenancy.WorkspaceBundle.{DefaultSeat, ImportConfinement, Janitor, LocalOnly}
 
   @type stats :: %{
           tables: %{optional(String.t()) => non_neg_integer()},
@@ -789,7 +789,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # AND teardown triggers (workspaces_teardown_cycle_ledger) fire with
         # everything live.
         # :seat_evicted (the deleted shell held the seat) or :seat_kept (the
-        # bundle's own row holds it): settle_default_seat!/2 seats the import.
+        # bundle's own row holds it): DefaultSeat.settle!/2 seats the import.
         adopted =
           if mode == :merge, do: adopt_or_refuse_root_slug!(manifest), else: :ok
 
@@ -855,8 +855,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
 
         # The instance-default seat, settled from the ROWS rather than from what
         # the bundle claimed about them. Two statements, same table the members
-        # already wrote — see settle_default_seat!/2.
-        settle_default_seat!(manifest, adopted)
+        # already wrote — see DefaultSeat.settle!/2.
+        DefaultSeat.settle!(manifest, adopted)
 
         # LAST, and deliberately AFTER restore_member_fks!/1: the grant is the
         # only row this transaction writes through Ecto rather than COPY, and
@@ -1808,7 +1808,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   # carry it. A re-export of a re-import is still byte-identical — `false` is the
   # only value the column can hold on either side of the trip.
   #
-  # This is the EXPORT half. `settle_default_seat!/2` is the import half, and it
+  # This is the EXPORT half. `DefaultSeat.settle!/2` is the import half, and it
   # is the load-bearing one: a bundle is caller-supplied, so a crafted manifest
   # can always claim otherwise. Neither wall is trusted to be the only one.
   defp select_expr("workspaces", "is_default", _ctx), do: "false"
@@ -2213,7 +2213,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   # WHY THAT MATTERS. When this guard was written `Tenancy.get_default_workspace/0`
   # was `Repo.get_by(Workspace, slug: "default")` — since task-566dc5be4871353b
   # it reads the uncast `workspaces.is_default` column instead, so holding the
-  # slug no longer takes the seat and `settle_default_seat!/2` polices the seat
+  # slug no longer takes the seat and `DefaultSeat.settle!/2` polices the seat
   # itself. This guard remains the wall for the SLUG (a reserved name an import
   # may not squat while vacant). Back then, whoever held that slug IS the
   # instance default: `AssignDefaultScope` binds every flat route to it, and
@@ -2353,24 +2353,26 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   defp adopt_or_refuse_root_slug!(manifest) do
     bundle_id = manifest["workspace_id"]
     slug = manifest["workspace_slug"]
+    # Before any delete: a bundle that would rename the seated Default is refused.
+    own = DefaultSeat.own!(manifest)
 
     case Repo.query!(
            "SELECT id::text FROM workspaces WHERE slug = $1 AND id <> $2::text::uuid",
            [slug, bundle_id]
          ).rows do
       [] ->
-        own_seat(bundle_id)
+        own
 
       [[existing_id]] ->
         if empty_shell?(existing_id) do
           # READ THE SEAT BEFORE THE DELETE — after it, the row is gone and
           # nothing left in the transaction can tell whether the shell we just
           # evicted was the instance default or an ordinary same-slug workspace.
-          held_seat? = holds_default_seat?(existing_id)
+          held_seat? = DefaultSeat.held?(existing_id)
 
           case Tenancy.delete_workspace(existing_id) do
             {:ok, _} ->
-              if held_seat?, do: :seat_evicted, else: own_seat(bundle_id)
+              if held_seat?, do: :seat_evicted, else: own
 
             {:error, reason} ->
               Repo.rollback(
@@ -2401,56 +2403,6 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
       |> hd()
 
     document_count == 0 and media_count == 0
-  end
-
-  # The bundle's own row holds the seat (a Default restored from its backup).
-  defp own_seat(ws_id), do: if(holds_default_seat?(ws_id), do: :seat_kept, else: :ok)
-
-  defp holds_default_seat?(ws_id) do
-    Repo.query!("SELECT is_default FROM workspaces WHERE id = $1::text::uuid", [ws_id]).rows ==
-      [[true]]
-  end
-
-  # ── The instance-default seat, across an import (task-566dc5be4871353b) ──────
-  #
-  # `Tenancy.get_default_workspace/0` reads `workspaces.is_default`, a column no
-  # changeset casts, kept to one row by `workspaces_single_default_index`. Import
-  # is the ONE path that must move it and must never let a caller move it:
-  #
-  # CLEAR, unconditionally and first. The root `workspaces` member is a raw
-  # `COPY` off a caller-supplied tar, past `Workspace.changeset/2` and `Tenancy`'s
-  # seat guard. `select_expr/3` exports `false`, but a crafted bundle can claim
-  # the seat, and with it vacant (the adopt branch's delete makes it so) it would
-  # CAPTURE the instance default. Clearing first also keeps the SET below from
-  # colliding with the row it replaces.
-  #
-  # SET only on `:seat_evicted` or `:seat_kept`. `:seat_evicted`: the adopt
-  # branch deleted an empty shell that held the seat, the supported flow `bp
-  # cloud support add --ws default` drives (SupportResetDefaultWorkspaceStep →
-  # SupportAdminTokenStep re-mints an empty default → merge-import replaces the
-  # shell). `:seat_kept`: the bundle's own row held the seat before the import,
-  # the Default restored from its own backup (task-bbb670b769b4d676); the seat
-  # stays on that row. Any other import leaves the seat where it was.
-  #
-  # DEGRADES TO VACANCY, NEVER TO CAPTURE: a skipped transfer leaves no default
-  # (nil; unscoped writes stamp NULL), never a default the importer chose.
-  defp settle_default_seat!(manifest, adopted) do
-    ws_id = manifest["workspace_id"]
-
-    Repo.query!(
-      "UPDATE workspaces SET is_default = false WHERE id = $1::text::uuid AND is_default",
-      [ws_id]
-    )
-
-    if adopted in [:seat_evicted, :seat_kept] do
-      Repo.query!("UPDATE workspaces SET is_default = true WHERE id = $1::text::uuid", [ws_id])
-    end
-
-    # Seat moved, old one still COMMITTED: `run_import_once/4` busts after COMMIT.
-    :telemetry.execute([:barkpark, :workspace_bundle, :import, :seat_settled], %{}, %{
-      workspace_id: ws_id,
-      adopted: adopted
-    })
   end
 
   # ── Cross-tenant blob-path refusal (task-918106d49c62563e) ──────────────────
