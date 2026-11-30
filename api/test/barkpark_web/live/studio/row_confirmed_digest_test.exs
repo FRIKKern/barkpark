@@ -84,6 +84,32 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
     end
   end
 
+  # `onRemoteValues` for the input `focused` A types in: `takeFocused` sets
+  # it to the pushed value when it still shows `was`, and `recordSeen` takes
+  # the number and digest of a value the input shows.
+  defp remote_taken(view, inputs, seen, focused) do
+    assert_push_event(view, "bp:form-remote-values", %{values: values} = push, 3_000)
+    seqs = push[:seqs] || %{}
+
+    inputs =
+      case values[focused] do
+        %{value: value, was: was} when is_binary(value) ->
+          if inputs[focused] == was, do: Map.put(inputs, focused, value), else: inputs
+
+        _ ->
+          inputs
+      end
+
+    seen =
+      Enum.reduce(seqs, seen, fn {name, [_was, now]}, seen ->
+        if inputs[name] == values[name].value,
+          do: seen |> Map.put(name, now) |> take_ok(name, push[:oks] || %{}),
+          else: seen
+      end)
+
+    {inputs, seen}
+  end
+
   defp a_posts(view, inputs, seen, words, at) do
     params =
       inputs
@@ -161,6 +187,47 @@ defmodule BarkparkWeb.Studio.RowConfirmedDigestTest do
 
       assert notes(c) == [{"r0", "n0"}, {"r1", "nB"}]
       assert held?(a)
+    end
+
+    # task-31ff92f48c200868 (Z4): B writes A's row at the same index while A
+    # types, no move. Seen in a two-tab browser on a1373bee82: A's focused
+    # input kept "n1 A" (the diff's value="nB" is not put in a focused
+    # input, and no remote-values push came), A's `_bp_seen` kept its
+    # numbers and the digest of "n1 A", and A's next key wrote "n1 AX" over
+    # B's "nB" with no hold and no banner.
+    @tag shape: shape
+    test "#{shape}-of #{surface} live: A autosaved, B writes A's row at the same index: held, B's note kept",
+         c do
+      {a, inputs, seen} = autosaved(c, @surface, [row("r1", "n1")], @n0, "n1 A")
+      store(c, [row("r1", "nB")])
+
+      assert eventually(fn ->
+               render(a) && Enum.map(assigns(a).editor_form["rows"], & &1["note"]) == ["nB"]
+             end)
+
+      a_posts(a, inputs, seen, "n1 AX", @n0)
+
+      assert notes(c) == [{"r1", "nB"}]
+      assert held?(a)
+    end
+
+    # The same write, with the page as the browser runs it: the push sets
+    # A's focused input to B's "nB" (`takeFocused`), and A's next key is
+    # typed on it. Written, no hold: as the title, where A's focused input
+    # shows B's value and the next key goes on top of it.
+    @tag shape: shape
+    test "#{shape}-of #{surface} live: A autosaved, B writes A's row at the same index: the push shows nB, A types on it, written",
+         c do
+      {a, inputs, seen} = autosaved(c, @surface, [row("r1", "n1")], @n0, "n1 A")
+      store(c, [row("r1", "nB")])
+
+      {inputs, seen} = remote_taken(a, inputs, seen, @n0)
+      assert inputs[@n0] == "nB", "no push set A's focused row input to B's value"
+
+      a_posts(a, inputs, seen, "nBX", @n0)
+
+      assert eventually(fn -> notes(c) == [{"r1", "nBX"}] end)
+      refute held?(a)
     end
 
     # ABA: B writes A's row back to "n1", the value A's page was confirmed
