@@ -8,7 +8,11 @@
     { "box": "#menubar-file-content", "open": { "click": "#menubar-file-trigger" }, "close": { "leave": true, "keys": ["Escape"] } },
     { "box": "#menubar-edit-content", "open": { "click": "#menubar-edit-trigger" }, "close": { "leave": true, "keys": ["Escape"] } }
   ],
-  "textOnly": ["[data-slot=\"menubar\"] [data-slot=\"menu-trigger\"]:not([data-open])"],
+  "textOnly": [
+    "[data-slot=\"menubar\"] [data-slot=\"menu-trigger\"]:not([data-open])",
+    "[data-slot=\"menu-item\"]:not([data-highlighted])",
+    "[data-slot=\"menu-item\"][data-disabled]"
+  ],
   "notCovered": [
     { "name": "submenus", "why": "A ui-menu-sub opens a second list from an item, and Right on its trigger enters it rather than the next menu. The menus here hold one level, so no second list is drawn." },
     { "name": "checkbox and radio items", "why": "UI SDK draws their check as a masked box, and a mask on the page changes how the hosted browser draws text elsewhere on it. The menus here hold none." },

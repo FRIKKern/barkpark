@@ -1,10 +1,15 @@
 <div data-demo-row inert>
-  <span data-demo-label>Triggers: rest, hover, focus, open; disabled, and disabled with focus</span>
+  <span data-demo-label>Triggers: rest, hover, focus, open</span>
   <span id="menubar-pin-bar" data-slot="menubar" role="menubar" aria-label="Pinned triggers" aria-orientation="horizontal" data-orientation="horizontal">
     <button id="menubar-pin-rest" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="">Rest</button>
     <button id="menubar-pin-hover" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="" data-pin="hover">Hover</button>
     <button id="menubar-pin-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="" data-pin="focus-visible">Focus</button>
     <button id="menubar-pin-open" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="true" data-open="">Open</button>
+  </span>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>A disabled trigger: at rest, and with focus</span>
+  <span id="menubar-pin-off-bar" data-slot="menubar" role="menubar" aria-label="Pinned disabled triggers" aria-orientation="horizontal" data-orientation="horizontal">
     <button id="menubar-pin-disabled" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" aria-disabled="true" data-closed="" data-disabled="">Disabled</button>
     <button id="menubar-pin-disabled-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" aria-disabled="true" data-closed="" data-disabled="" data-pin="focus-visible">Disabled focus</button>
   </span>
