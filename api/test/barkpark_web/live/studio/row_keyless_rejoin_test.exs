@@ -29,26 +29,50 @@ defmodule BarkparkWeb.Studio.RowKeylessRejoinTest do
     doc.content["rows"]
   end
 
-  # `_bp_seen` as the page reports it: the old socket's birth numbers, with
-  # none for `drop`; then the new socket's (`onBorn`) where the input shows
-  # the pushed value.
+  # `_bp_seen` as the page reports it (bp-array-focus.js): the `ok`
+  # digests drawn with the form, then the old socket's birth numbers, each
+  # with its digest where the input shows the value (`onBorn`, `takeOk`),
+  # with none for `drop`; then the new socket's.
   defp old_seen(view, inputs, drop) do
-    assert_push_event(view, "bp:form-born", %{values: values, seqs: seqs}, 3_000)
+    drawn = drawn_oks(view)
+    assert_push_event(view, "bp:form-born", %{values: values, seqs: seqs, oks: oks}, 3_000)
 
-    seqs
-    |> Map.new(fn {name, seq} -> {name, if(inputs[name] == values[name], do: seq, else: 0)} end)
-    |> Map.drop(drop)
+    seen =
+      Map.new(seqs, fn {name, seq} ->
+        {name, if(inputs[name] == values[name], do: seq, else: 0)}
+      end)
+
+    taken = Map.merge(drawn, Map.take(oks, for({n, v} <- values, inputs[n] == v, do: n)))
+    seen |> Map.drop(drop) |> Map.put("ok", Map.drop(taken, drop))
+  end
+
+  defp drawn_oks(view) do
+    [raw] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s(#editor-form input[name="_bp_seen"]))
+      |> LazyHTML.attribute("value")
+
+    Map.get(Jason.decode!(raw), "ok", %{})
   end
 
   defp new_seen(view, old, inputs) do
-    assert_push_event(view, "bp:form-born", %{values: values, seqs: seqs}, 3_000)
+    assert_push_event(view, "bp:form-born", %{values: values, seqs: seqs, oks: oks}, 3_000)
 
     seqs
     |> Enum.reduce(old, fn {name, seq}, acc ->
       cond do
-        is_nil(inputs[name]) or inputs[name] == values[name] -> Map.put(acc, name, seq)
-        Map.has_key?(acc, name) -> acc
-        true -> Map.put(acc, name, 0)
+        is_nil(inputs[name]) or inputs[name] == values[name] ->
+          acc
+          |> Map.put(name, seq)
+          |> then(&if(oks[name], do: put_in(&1, ["ok", name], oks[name]), else: &1))
+
+        Map.has_key?(acc, name) ->
+          acc
+
+        true ->
+          Map.put(acc, name, 0)
       end
     end)
     |> Map.put("v", 2)
