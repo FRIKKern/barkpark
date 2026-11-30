@@ -8,9 +8,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
   `%{field, rule, fix}` map in English, and the API's 422 body keeps those
   words. Here each rule the spine can break has its own msgid, and the numbers,
   the entry index and the tag it named are read back out of its English
-  (task-235ae87650420855). A rule this module does not know is shown as the
-  spine wrote it, so a reworded rule degrades to English, never to nothing;
-  `wall_text_locale_test.exs` counts the spine's `fail(` sites to catch it.
+  (task-235ae87650420855). The translation is used only when its English
+  msgids give back the spine's rule and fix exactly; a rule this module does
+  not know, or a reworded rule or fix, falls back to the spine's English,
+  never to nothing and never to a stale translation.
+  `wall_text_locale_test.exs` counts the spine's `fail(` sites to catch a new
+  rule.
   The field stays as the spine names it: it is the document's key.
   """
 
@@ -67,7 +70,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
         inspect(detail)
 
       _ ->
-        {rule, fix} = (rule && fix && spine(rule, fix)) || {rule, fix}
+        {rule, fix} = (rule && fix && localised(rule, fix)) || {rule, fix}
         Enum.join(Enum.reject([field, rule, fix], &is_nil/1), " — ")
     end
   end
@@ -81,7 +84,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
     end
   end
 
-  # `{rule, fix}` in the page's locale, or nil for a rule this does not know.
+  # `{rule, fix}` in the page's locale, or nil, and then the spine's English
+  # stands. Only when the same msgids, said in English, give back the spine's
+  # rule and fix byte for byte: a reworded rule or fix (a new sentence, a lost
+  # number, entry or tag) is never said with an old translation.
+  defp localised(rule, fix) do
+    english = Gettext.with_locale(BarkparkWeb.Gettext, "en", fn -> spine(rule, fix) end)
+    if english == {rule, fix}, do: spine(rule, fix)
+  catch
+    :reworded -> nil
+  end
+
   # One clause per rule in `LabelSpine`, in its order.
   defp spine(rule, fix) do
     i = entry(fix)
@@ -101,11 +114,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
       rule == "A published document requires a description." ->
         {gettext("A published document requires a description."),
          gettext("Add a `description` string of at least %{n} characters.",
-           n: match(~r/at least (\d+) characters/, fix)
+           n: need(match(~r/at least (\d+) characters/, fix))
          )}
 
       rule == "A published document requires a `tags` array." ->
-        [min, max] = matches(~r/^Add (\d+)–(\d+) weighted tags/, fix)
+        [min, max] = need(matches(~r/^Add (\d+)–(\d+) weighted tags/, fix))
 
         {gettext("A published document requires a `tags` array."),
          gettext("Add %{min}–%{max} weighted tags: [{tag, strength, rationale}].",
@@ -126,19 +139,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
       rule == "Each tag must be a {tag, strength, rationale} object." ->
         {gettext("Each tag must be a {tag, strength, rationale} object."),
          gettext("Replace entry #%{i} with an object carrying tag, strength and rationale.",
-           i: i
+           i: need(i)
          )}
 
       rule == "A tag must match ^[a-z0-9-]+$ (lowercase letters, digits, hyphens)." ->
         {gettext("A tag must match ^[a-z0-9-]+$ (lowercase letters, digits, hyphens)."),
          gettext("Rewrite tag #%{i} %{tag} using only a-z, 0-9 and hyphens.",
-           i: i,
-           tag: match(~r/^Rewrite tag #\d+ (.*) using only/, fix)
+           i: need(i),
+           tag: need(match(~r/^Rewrite tag #\d+ (.*) using only/, fix))
          )}
 
       rule == "Each tag entry requires a `tag` string." ->
         {gettext("Each tag entry requires a `tag` string."),
-         gettext("Add a `tag` string to entry #%{i}.", i: i)}
+         gettext("Add a `tag` string to entry #%{i}.", i: need(i))}
 
       m = matches(~r/^Strength must be an integer (\d+)–(\d+) \(got (-?\d+)\)\.$/, rule) ->
         [min, max, got] = m
@@ -147,14 +160,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
            min: min,
            max: max,
            got: got
-         ), gettext("Set entry #%{i} strength within %{min}–%{max}.", i: i, min: min, max: max)}
+         ),
+         gettext("Set entry #%{i} strength within %{min}–%{max}.", i: need(i), min: min, max: max)}
 
       m = matches(~r/^Strength must be an integer (\d+)–(\d+)\.$/, rule) ->
         [min, max] = m
 
         {gettext("Strength must be an integer %{min}–%{max}.", min: min, max: max),
          gettext("Set entry #%{i} strength to a whole number between %{min} and %{max}.",
-           i: i,
+           i: need(i),
            min: min,
            max: max
          )}
@@ -164,15 +178,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
            n: n
          ),
          gettext("Explain in entry #%{i} why this tag earns its strength (≥%{n} chars).",
-           i: i,
+           i: need(i),
            n: n
          )}
 
       rule == "Each tag entry requires a `rationale` string." ->
         {gettext("Each tag entry requires a `rationale` string."),
          gettext("Add a `rationale` (≥%{n} chars) to entry #%{i}.",
-           n: match(~r/\(≥(\d+) chars\)/, fix),
-           i: i
+           n: need(match(~r/\(≥(\d+) chars\)/, fix)),
+           i: need(i)
          )}
 
       String.starts_with?(rule, "Every tag must carry a distinct strength") ->
@@ -195,6 +209,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.WallText do
   end
 
   defp entry(fix), do: match(~r/#(\d+)/, fix)
+
+  defp need(nil), do: throw(:reworded)
+  defp need(value), do: value
 
   defp match(regex, text) do
     case Regex.run(regex, text, capture: :all_but_first) do

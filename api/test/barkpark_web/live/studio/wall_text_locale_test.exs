@@ -99,6 +99,27 @@ defmodule BarkparkWeb.Studio.WallTextLocaleTest do
     end
   end
 
+  test "a reworded rule or fix falls back to the spine's English" do
+    [_, _, _, short | _] = refusals()
+
+    for d <- [
+          %{short | rule: "A description must say something (at least 20 characters)."},
+          %{short | fix: "Write a better description."},
+          %{short | rule: "A description must be non-trivial (at least 20 characters)!"},
+          %{field: "tags", rule: "A brand-new rule.", fix: "A brand-new fix for entry #2."}
+        ] do
+      assert nb(fn -> Shared.format_wall_details(d) end) ==
+               Enum.join([d.field, d.rule, d.fix], " — ")
+    end
+
+    # A known rule whose fix lost the entry the Norwegian needs.
+    [_, _, _, _, _, _, _, _, not_object | _] = refusals()
+    lost = %{not_object | fix: "Replace that entry with an object."}
+
+    assert nb(fn -> Shared.format_wall_details(lost) end) ==
+             Enum.join([lost.field, lost.rule, lost.fix], " — ")
+  end
+
   test "the unknown-tag and duplicate frames say it in Norwegian" do
     nb(fn ->
       assert Shared.format_wall_details(%{
