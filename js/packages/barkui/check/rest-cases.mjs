@@ -582,9 +582,10 @@ const firstShotMoves = () =>
     return after === before + 21 && read === 'read' && shots.length > 1 && !wrong.length
   })
 
-/** A stage that does not fit a phone's view, read with focus in a text box inside it. A phone's browser scrolls a
-    focused text box into view when its view changes size, and Chromium's full-page shot changes it, so the shot can
-    move the page (the trigger menu read at 390px with focus in its Note). The button's stage is planted 1200px taller
+/** A stage that does not fit a phone's view, read with focus in a text box inside it. A phone's browser moves the
+    page to keep a focused text box in view when its view changes size, and Chromium's full-page shot changes it, so
+    the shot can move the page, and moves it again from the same place every time (the trigger menu read at 390px
+    with focus in its Note). The button's stage is planted 1200px taller
     and given a text box, and is read at 390px as a phone shows it, with focus in the box, from four places of the
     page: the box in the middle of the view, at its top, just under its foot and just over its top. The page's scroll
     is read before and straight after every shot. The browser moves the page during the first full-page shot from at
