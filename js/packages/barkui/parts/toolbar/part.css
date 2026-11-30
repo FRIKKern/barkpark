@@ -1,0 +1,51 @@
+/* Toolbar: UI SDK's <ui-toolbar>, the editor's format bar, named by its aria-label. Its controls are toggles
+   (<ui-toggle>), buttons (<ui-toolbar-button>) and a link (<ui-toolbar-link>), in groups (<ui-toolbar-group>) split
+   by a separator (<ui-toolbar-separator>). The bar is one Tab stop; the arrow keys, Home and End move between its
+   controls, and they stop on a disabled one, which says it is disabled and takes no press, as UI SDK's toolbar
+   pattern asks. Each control holds its own words; the focus ring is base.css's, drawn once for every part.
+   At rest a control draws no fill and no edge, so its words are its label. Under the pointer it takes the sheet's
+   hover fill (--ui-muted-hover), and a press looks as the pointer does until it lets go and the control acts: a
+   pointer held down focuses the control, which moves the toolbar's one Tab stop there, so a pressed look of its own
+   would be read as a press that changed the stage. A toggle that is on keeps a faint --ui-muted fill inside a
+   --ui-foreground edge, UI SDK's look, and its hover fill comes over that.
+   The edge is there on every control, transparent when off, so nothing moves when a toggle turns. Disabled is UI
+   SDK's, faded, with no hover or pressed fill; on a disabled toolbar every control is disabled and the bar keeps its
+   Tab stop. The link is its words, with no underline. The look keys only on what UI SDK writes: data-pressed
+   and data-disabled on a control, and on :hover. */
+
+[data-slot="toolbar"] {
+  max-width: 100%;
+}
+
+[data-slot="toolbar"] [data-slot="toggle"],
+[data-slot="toolbar"] [data-slot="toolbar-button"],
+[data-slot="toolbar"] [data-slot="toolbar-link"] {
+  --bark-toolbar-text: 0.875rem;
+
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--ui-foreground);
+  font-size: var(--bark-toolbar-text);
+  line-height: 1.25;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+
+  &:hover:not([data-disabled]) {
+    background-color: var(--ui-muted-hover);
+  }
+}
+
+[data-slot="toolbar"] [data-slot="toggle"][data-disabled],
+[data-slot="toolbar"] [data-slot="toolbar-button"][data-disabled] {
+  cursor: not-allowed;
+}
+
+/* The link is drawn as its words alone, as the other controls are: UI SDK's underline is taken off, since the check
+   reads a line under a label as ink that is not the label's own (see the link's underline in part.json). */
+[data-slot="toolbar"] [data-slot="toolbar-link"] {
+  text-decoration-line: none;
+}
+
+[data-slot="toolbar"] [data-slot="toggle"][data-pressed] {
+  border-color: var(--ui-foreground);
+  background-color: var(--ui-muted);
+}

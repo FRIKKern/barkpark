@@ -106,7 +106,10 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       |> Map.put(:title, title_for(assigns.field))
       |> Map.put(:description, CompositeField.description_for(assigns.field))
       |> Map.put(:ordered?, true)
-      |> Map.put(:rows, typed_rows(assigns.field, types, assigns[:value] || [], path))
+      |> Map.put(
+        :rows,
+        typed_rows(assigns.field, types, assigns[:value] || [], path, item_path(assigns, path))
+      )
       |> Map.put(:members, member_choices(assigns.field, types))
       |> Map.put(:dom_id, "bp-array-" <> sanitize_id("#{assigns.field.name}#{path}"))
 
@@ -577,7 +580,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           row_id:
             item_row_id(
               assigns.field.name,
-              assigns.path,
+              item_path(assigns, assigns.path),
               idx,
               row_value,
               Map.get(assigns, :dup_keys, %{})
@@ -608,7 +611,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           row_id:
             item_row_id(
               assigns.field.name,
-              assigns.path,
+              item_path(assigns, assigns.path),
               idx,
               row_value,
               Map.get(assigns, :dup_keys, %{})
@@ -791,7 +794,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
     ArrayItemDialog.row(%{
       stem: stem,
-      row_id: item_row_id(assigns.field.name, assigns.path, idx, row_value, dupes),
+      row_id:
+        item_row_id(assigns.field.name, item_path(assigns, assigns.path), idx, row_value, dupes),
       idx: idx,
       key: row_key(row_value),
       count: length(assigns.rows),
@@ -1096,7 +1100,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # kept on the element LiveView matches by id, so the id follows the row's
   # `_key` when it has one: after a move or a remove, the open state stays with
   # the row, not with the position. A row without a key, or whose key another
-  # row shares, keeps its index id: two elements never share an id.
+  # row shares, keeps its index id: two elements never share an id. `path`
+  # names each outer row by its key too (`item_path/2`), so an inner item
+  # keeps its id when another editor moves the outer rows.
   defp item_row_id(field_name, path, idx, row, dupes) do
     case is_map(row) && row["_key"] do
       key when is_binary(key) and key != "" and not is_map_key(dupes, key) ->
@@ -1106,6 +1112,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         "bp-item-" <> sanitize_id("#{field_name}#{path}[#{idx}]")
     end
   end
+
+  # The array's path for its item ids: each outer row by its key
+  # (`CompositeField.outer_keyed_path/3`, task-8fcca3149813ccb9).
+  defp item_path(assigns, path),
+    do: CompositeField.outer_keyed_path(path, assigns[:root], assigns[:row_mounts] || %{})
 
   # The `_key`s more than one row of `list` carries.
   defp dup_keys(list) when is_list(list) do
@@ -1301,7 +1312,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   defp leaf_display(v) when is_number(v) or is_boolean(v) or is_atom(v), do: to_string(v)
   defp leaf_display(v), do: Jason.encode!(v)
 
-  defp typed_rows(field, types, value, path) when is_list(value) do
+  defp typed_rows(field, types, value, path, id_path) when is_list(value) do
     dupes = dup_keys(value)
 
     value
@@ -1321,13 +1332,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         value: row_map,
         path: row_path,
         preview: %{preview | title: typed_title(member, row_map, preview.title)},
-        row_id: item_row_id(field.name, path, idx, row_map, dupes),
+        row_id: item_row_id(field.name, id_path, idx, row_map, dupes),
         fresh?: fresh_row?(member, row_map)
       }
     end)
   end
 
-  defp typed_rows(_field, _types, _value, _path), do: []
+  defp typed_rows(_field, _types, _value, _path, _id_path), do: []
 
   # A just-added item holds only `_type`, `_key` and its declared defaults: it
   # opens, so the editor can fill it in at once.

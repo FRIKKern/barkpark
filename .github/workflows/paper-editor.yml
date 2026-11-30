@@ -292,6 +292,7 @@ jobs:
           node ../paper-editor-host-tests/__rt_remote_born.test.mjs
           node ../paper-editor-host-tests/__rt_remote_drew.test.mjs
           node ../paper-editor-host-tests/__rt_rename.test.mjs
+          node ../paper-editor-host-tests/__rt_leaving.test.mjs
           node ../paper-editor-host-tests/__paper_export.test.mjs
           node ../paper-editor-host-tests/__rte_move_focus.test.mjs
           node ../paper-editor-host-tests/__rte_pt_blocks.test.mjs

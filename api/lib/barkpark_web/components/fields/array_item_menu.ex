@@ -40,7 +40,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
 
   attr :key, :string,
     default: nil,
-    doc: "the row's `_key`: Remove names the row by it (task-76af545f9570d19e)"
+    doc:
+      "the row's `_key`: Remove, Duplicate and the two adds name the row by it (task-76af545f9570d19e, task-5511cbc0ab5e6011)"
 
   attr :readonly, :boolean, default: false
   attr :on_reorder, :string, default: "array_op"
@@ -124,6 +125,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-value-field={@field}
           phx-value-path={@path}
           phx-value-index={@index}
+          phx-value-key={@key}
           phx-value-open={@opens_copy && "item"}
           data-desk-item-action="duplicate"
         >{gettext("Duplicate")}</Menu.item>
@@ -139,6 +141,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-value-field={@field}
           phx-value-path={@path}
           phx-value-index={@index}
+          phx-value-key={@key}
           phx-value-open="item"
           data-desk-item-action="add-before"
         >{gettext("Add item before")}</Menu.item>
@@ -154,6 +157,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayItemMenu do
           phx-value-field={@field}
           phx-value-path={@path}
           phx-value-index={@index + 1}
+          phx-value-key={@key}
+          phx-value-place="after"
           phx-value-open="item"
           data-desk-item-action="add-after"
         >{gettext("Add item after")}</Menu.item>

@@ -244,7 +244,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
     if (Barkpark.Content.PortableText.value?(value) or value in [nil, "", []]) and
          Barkpark.Content.RichTextFormat.format(Map.get(sub, :raw) || %{}) != :portable_doc do
       owner_key = get_value(assigns.value, "_key", nil)
-      input_id = rt_input_id(assigns, sub.name, owner_key)
+      input_id = rt_editor_id(assigns, sub.name, owner_key)
       outer = outer_keys(assigns, sub.name)
 
       rich_text_subfield_input(%{
@@ -966,13 +966,51 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   defp label_for(assigns, sub), do: row_leaf_id(assigns, sub.name)
 
+  # A row's rich text editor. In the desk's dialog a key rows share was
+  # named by the row's index (`ArrayField.item_stem/4`), so another editor's
+  # save that added or dropped a copy of A's row flipped the editor's id
+  # and the page drew it anew without A's last words
+  # (task-65892f12368a60c3). It is told apart by its copy there too, the
+  # first under the id the key has alone: `rows[_key=="k"]`, then
+  # `rows[_key=="k"]~1`. Its text inputs keep the dialog's paths. A page
+  # drawn before this (`dialog_index_ids`) keeps the index.
+  defp rt_editor_id(%{id_base: base} = assigns, child, key) when is_binary(base) do
+    case dialog_copy_base(assigns, base, key) do
+      nil -> sub_id(assigns, child)
+      copy -> copy <> "." <> to_string(child)
+    end
+  end
+
+  defp rt_editor_id(assigns, child, key), do: rt_input_id(assigns, child, key)
+
+  defp dialog_copy_base(%{root: %{} = root, path: path} = assigns, base, key)
+       when is_binary(path) and is_binary(key) and key != "" do
+    at = FieldPath.parse_path(path)
+
+    with false <- match?(%{dialog_index_ids: true}, Map.get(assigns, :row_mounts)),
+         [_ | _] <- at,
+         i when is_integer(i) <- List.last(at),
+         rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
+         %{"_key" => ^key} <- Enum.at(rows, i),
+         true <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) > 1,
+         true <- String.ends_with?(base, "[#{i}]") do
+      n = rows |> Enum.take(i) |> Enum.count(&match?(%{"_key" => ^key}, &1))
+      stem = String.replace_suffix(base, "[#{i}]", ~s([_key=="#{key}"]))
+      if n == 0, do: stem, else: "#{stem}~#{n}"
+    else
+      _ -> nil
+    end
+  end
+
+  defp dialog_copy_base(_assigns, _base, _key), do: nil
+
   # A keyed row's rich text keeps its ids wherever the row goes
   # (task-3b4ece996f6d66fe). With the row's index in them, another editor's
   # move gave the moved row's editor a new id, so the page drew a new editor
   # with the form's text: A's words the form had not taken yet were gone
   # from A's page, and A's next keystroke saved over them. A row another
-  # comes to sit under still gets a new id (another key), and a key two rows
-  # share (a Duplicate's copy) keeps the index. The desk's dialog names its
+  # comes to sit under still gets a new id (another key); a key two rows
+  # share is told apart by its copy (`row_token/3`). The desk's dialog names its
   # inputs by key already (`id_base`).
   defp rt_input_id(%{id_base: base} = assigns, child, _key) when is_binary(base),
     do: sub_id(assigns, child)
@@ -981,15 +1019,28 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   defp rt_input_id(%{row_mounts: %{index_ids: true}} = assigns, child, _key),
     do: sub_id(assigns, child)
 
+  #
+  # Each row the path goes through is named by its key too, where the key is
+  # that row's alone (task-7955122ee0f2522c): with the outer row's index in
+  # it, another editor's move of the outer rows gave an inner row's editor a
+  # new id, and A's words in it went the same way. An outer row with no key
+  # keeps its index. A page drawn before this, rejoined
+  # after a deploy (`outer_index_ids`, `RejoinForm.loaded/1`), keeps the
+  # outer indexes it drew.
   defp rt_input_id(%{root: %{} = root, path: path} = assigns, child, key)
        when is_binary(path) and is_binary(key) and key != "" do
     at = FieldPath.parse_path(path)
+    mounts = Map.get(assigns, :row_mounts) || %{}
 
     with [_ | _] <- at,
          i when is_integer(i) <- List.last(at),
          rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
-         1 <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) do
-      keyed = String.replace(path, ~r/\[#{i}\]$/, "[k#{:erlang.phash2(key)}]")
+         own when is_binary(own) <- row_token(rows, i, mounts) do
+      keyed =
+        if match?(%{outer_index_ids: true}, mounts),
+          do: String.replace(path, ~r/\[#{i}\]$/, own),
+          else: keyed_path(path, at, root, mounts, own)
+
       input_id(keyed, assigns.field.name, child)
     else
       _ -> sub_id(assigns, child)
@@ -997,6 +1048,75 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   end
 
   defp rt_input_id(assigns, child, _key), do: sub_id(assigns, child)
+
+  # The row at `i` of `rows` by its `_key`: `[k<hash>]`. A key other rows
+  # have too is told apart by which copy of it the row is, `[k<hash>_<n>]`
+  # for the n-th after the first (task-11d684cdb7f6fdaa): by its index, the
+  # id flipped when another editor added or dropped a copy, and A's editor
+  # was drawn anew without A's last words. The first copy keeps the id it
+  # had alone, so a copy put after A's row leaves A's editor be. nil for a
+  # row with no key, and for a shared key on a page drawn before this
+  # (`shared_index_ids`, `RejoinForm.loaded/1`), which drew it by index.
+  defp row_token(rows, i, mounts) do
+    case Enum.at(rows, i) do
+      %{"_key" => k} when is_binary(k) and k != "" ->
+        n = rows |> Enum.take(i) |> Enum.count(&match?(%{"_key" => ^k}, &1))
+        shared? = n > 0 or Enum.count(rows, &match?(%{"_key" => ^k}, &1)) > 1
+
+        cond do
+          shared? and match?(%{shared_index_ids: true}, mounts) -> nil
+          n == 0 -> "[k#{:erlang.phash2(k)}]"
+          true -> "[k#{:erlang.phash2(k)}_#{n}]"
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # `path` with each row index it holds put as its row's token
+  # (`row_token/3`), or the index for a row with none; `own` is the last
+  # row's, or nil (then a path that does not parse so is nil). Each `[n]` of
+  # the path is one integer of `at`, in order.
+  defp keyed_path(path, at, root, mounts, own) do
+    tokens =
+      for {i, n} <- Enum.with_index(at), is_integer(i) do
+        rows = FormPath.get(root, Enum.take(at, n))
+        (is_list(rows) && row_token(rows, i, mounts)) || "[#{i}]"
+      end
+
+    parts = Regex.split(~r/\[\d+\]/, path, include_captures: true)
+    slots = Enum.count(parts, &Regex.match?(~r/^\[\d+\]$/, &1))
+
+    if slots == length(tokens) do
+      parts
+      |> Enum.map_reduce(tokens, fn part, left ->
+        if Regex.match?(~r/^\[\d+\]$/, part), do: {hd(left), tl(left)}, else: {part, left}
+      end)
+      |> elem(0)
+      |> Enum.join()
+    else
+      own && String.replace(path, ~r/\[#{List.last(at)}\]$/, own)
+    end
+  end
+
+  @doc """
+  An array's `path` with each row index it holds put as its row's token
+  (`row_token/3`), or the index for a row with none, for the ids of the
+  array's item containers (`ArrayField`, task-8fcca3149813ccb9): an inner
+  item keeps its container, and the open state the browser keeps on it,
+  when another editor moves the outer rows. A page drawn before this
+  (`item_index_ids`, `RejoinForm.loaded/1`) keeps the indexes it drew.
+  """
+  def outer_keyed_path(path, root, mounts) when is_binary(path) and is_map(root) do
+    at = FieldPath.parse_path(path)
+
+    if match?(%{item_index_ids: true}, mounts) or not Enum.any?(at, &is_integer/1),
+      do: path,
+      else: keyed_path(path, at, root, mounts || %{}, nil) || path
+  end
+
+  def outer_keyed_path(path, _root, _mounts), do: path
 
   defp child_id_base(%{id_base: base}, child) when is_binary(base),
     do: base <> "." <> to_string(child)

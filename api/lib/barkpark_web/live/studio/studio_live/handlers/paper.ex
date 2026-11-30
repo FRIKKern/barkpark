@@ -1145,7 +1145,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Paper do
                  Map.put(
                    panel,
                    :error,
-                   "Publish blocked — " <> Shared.format_wall_details(wall_reason(reason))
+                   gettext("Publish blocked — %{detail}",
+                     detail: Shared.format_wall_details(wall_reason(reason))
+                   )
                  )
              )}
 
