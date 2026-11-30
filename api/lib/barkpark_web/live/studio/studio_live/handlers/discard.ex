@@ -9,6 +9,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
   import Phoenix.LiveView
 
   alias Barkpark.Content
+  alias Barkpark.Content.DraftId
+  alias BarkparkWeb.Studio.StudioLive.Handlers.{Fields, Lifecycle}
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
 
@@ -37,7 +39,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
     if doc && type && is_draft && has_published do
       pub_id = Content.published_id(doc.doc_id)
 
-      case Content.discard_draft(pub_id, type, socket.assigns.dataset, Shared.hook_opts(socket)) do
+      opts = shown_rev(socket) ++ Shared.hook_opts(socket)
+
+      case Content.discard_draft(pub_id, type, socket.assigns.dataset, opts) do
         {:ok, _} ->
           base = Enum.take(socket.assigns.nav_path, length(socket.assigns.nav_path) - 1)
           new_path = base ++ [pub_id]
@@ -49,6 +53,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
            |> Paper.push_published_blocks(pub_id, type)
            |> push_patch(to: Shared.studio_path(socket, new_path, socket.assigns.dataset))}
 
+        {:error, {:rev_mismatch, _}} ->
+          {:noreply, socket} = Fields.reload_remote_doc(assign(socket, show_discard: false))
+
+          {:noreply,
+           put_flash(
+             socket,
+             :error,
+             gettext("The document changed since you loaded it — reload and retry.")
+           )}
+
         {:error, _} ->
           {:noreply,
            socket
@@ -57,6 +71,20 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Discard do
       end
     else
       {:noreply, assign(socket, show_discard: false)}
+    end
+  end
+
+  # Fenced on the draft this page shows: a newer one (a save this page never
+  # heard) is kept, and the page reads it (task-1c2abacebe9e2402). The page
+  # shows the newest draft this tab has seen (`Lifecycle.base_doc/1`): its own
+  # last save, or another editor's frame it took in.
+  defp shown_rev(socket) do
+    case Lifecycle.base_doc(socket) do
+      %{doc_id: id, rev: rev} when is_binary(rev) ->
+        if DraftId.draft?(id), do: [expected_rev: rev], else: []
+
+      _ ->
+        []
     end
   end
 end
