@@ -4,8 +4,8 @@ defmodule BarkparkWeb.Studio.BulkFlashLocaleTest do
   flash was English ("Published 1 of 3. 1 blocked by the publish wall — …
   (1 failed)"), apart from the slug-owner note task-dde11dc316d0267b
   translated. `Shared.BulkTally` now says every sentence of its own in the
-  page's locale. The wall's detail (field, rule, fix) is the label spine's
-  server text, as in the desk's summary, and stays as it is.
+  page's locale, and the wall's detail too (`Shared.WallText`,
+  task-235ae87650420855).
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -123,12 +123,12 @@ defmodule BarkparkWeb.Studio.BulkFlashLocaleTest do
     assert flash =~ "Publiserte 1 av 3. 1 stoppet av publiseringsveggen — "
     assert flash =~ ~r/ \(1 mislyktes\)$/
 
-    # The wall's detail is the label spine's own text; the rest is ours.
-    [_, detail] = Regex.run(~r/publiseringsveggen — (.*) \(1 mislyktes\)$/, flash)
-    ours = String.replace(flash, detail, "")
+    assert flash =~
+             "publiseringsveggen — description — Et publisert dokument må ha en " <>
+               "beskrivelse. — Legg til en `description`-tekst på minst 20 tegn. (1 mislyktes)"
 
     for word <- @english,
-        do: refute(ours =~ word, "English #{inspect(word)} in #{inspect(flash)}")
+        do: refute(flash =~ word, "English #{inspect(word)} in #{inspect(flash)}")
   end
 
   test "the plugin, unpublish and skip notes say it in Norwegian" do

@@ -55,8 +55,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.BulkTally do
 
   @doc """
   The flash for `total` documents asked for, `kind` being `:publish` or
-  `:unpublish`, in the page's locale (task-94302ea02230b040). The wall's
-  detail is the label spine's own text. The documents left alone
+  `:unpublish`, in the page's locale (task-94302ea02230b040), the wall's
+  detail included (`WallText`). The documents left alone
   (`unchanged`) are `skip_note/3`'s.
   """
   @spec flash(t(), :publish | :unpublish, non_neg_integer()) :: String.t()
