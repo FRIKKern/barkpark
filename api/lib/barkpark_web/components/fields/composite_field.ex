@@ -971,8 +971,8 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # move gave the moved row's editor a new id, so the page drew a new editor
   # with the form's text: A's words the form had not taken yet were gone
   # from A's page, and A's next keystroke saved over them. A row another
-  # comes to sit under still gets a new id (another key), and a key two rows
-  # share (a Duplicate's copy) keeps the index. The desk's dialog names its
+  # comes to sit under still gets a new id (another key); a key two rows
+  # share is told apart by its copy (`row_token/3`). The desk's dialog names its
   # inputs by key already (`id_base`).
   defp rt_input_id(%{id_base: base} = assigns, child, _key) when is_binary(base),
     do: sub_id(assigns, child)
@@ -985,22 +985,23 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
   # Each row the path goes through is named by its key too, where the key is
   # that row's alone (task-7955122ee0f2522c): with the outer row's index in
   # it, another editor's move of the outer rows gave an inner row's editor a
-  # new id, and A's words in it went the same way. An outer row with no key,
-  # or one it shares, keeps its index. A page drawn before this, rejoined
+  # new id, and A's words in it went the same way. An outer row with no key
+  # keeps its index. A page drawn before this, rejoined
   # after a deploy (`outer_index_ids`, `RejoinForm.loaded/1`), keeps the
   # outer indexes it drew.
   defp rt_input_id(%{root: %{} = root, path: path} = assigns, child, key)
        when is_binary(path) and is_binary(key) and key != "" do
     at = FieldPath.parse_path(path)
+    mounts = Map.get(assigns, :row_mounts) || %{}
 
     with [_ | _] <- at,
          i when is_integer(i) <- List.last(at),
          rows when is_list(rows) <- FormPath.get(root, Enum.drop(at, -1)),
-         1 <- Enum.count(rows, &match?(%{"_key" => ^key}, &1)) do
+         own when is_binary(own) <- row_token(rows, i, mounts) do
       keyed =
-        if match?(%{outer_index_ids: true}, Map.get(assigns, :row_mounts)),
-          do: String.replace(path, ~r/\[#{i}\]$/, "[k#{:erlang.phash2(key)}]"),
-          else: keyed_path(path, at, root, key)
+        if match?(%{outer_index_ids: true}, mounts),
+          do: String.replace(path, ~r/\[#{i}\]$/, own),
+          else: keyed_path(path, at, root, mounts, own)
 
       input_id(keyed, assigns.field.name, child)
     else
@@ -1010,18 +1011,39 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   defp rt_input_id(assigns, child, _key), do: sub_id(assigns, child)
 
-  # `path` with each row index it holds put as its row's key (`k<hash>`),
-  # where that row's key is unique among its rows; else the index. Each
-  # `[n]` of the path is one integer of `at`, in order.
-  defp keyed_path(path, at, root, key) do
+  # The row at `i` of `rows` by its `_key`: `[k<hash>]`. A key other rows
+  # have too is told apart by which copy of it the row is, `[k<hash>_<n>]`
+  # for the n-th after the first (task-11d684cdb7f6fdaa): by its index, the
+  # id flipped when another editor added or dropped a copy, and A's editor
+  # was drawn anew without A's last words. The first copy keeps the id it
+  # had alone, so a copy put after A's row leaves A's editor be. nil for a
+  # row with no key, and for a shared key on a page drawn before this
+  # (`shared_index_ids`, `RejoinForm.loaded/1`), which drew it by index.
+  defp row_token(rows, i, mounts) do
+    case Enum.at(rows, i) do
+      %{"_key" => k} when is_binary(k) and k != "" ->
+        n = rows |> Enum.take(i) |> Enum.count(&match?(%{"_key" => ^k}, &1))
+        shared? = n > 0 or Enum.count(rows, &match?(%{"_key" => ^k}, &1)) > 1
+
+        cond do
+          shared? and match?(%{shared_index_ids: true}, mounts) -> nil
+          n == 0 -> "[k#{:erlang.phash2(k)}]"
+          true -> "[k#{:erlang.phash2(k)}_#{n}]"
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  # `path` with each row index it holds put as its row's token
+  # (`row_token/3`), or the index for a row with none; `own` is the last
+  # row's. Each `[n]` of the path is one integer of `at`, in order.
+  defp keyed_path(path, at, root, mounts, own) do
     tokens =
       for {i, n} <- Enum.with_index(at), is_integer(i) do
         rows = FormPath.get(root, Enum.take(at, n))
-        rk = is_list(rows) && match?(%{}, Enum.at(rows, i)) && Enum.at(rows, i)["_key"]
-
-        if is_binary(rk) and rk != "" and Enum.count(rows, &match?(%{"_key" => ^rk}, &1)) == 1,
-          do: "[k#{:erlang.phash2(rk)}]",
-          else: "[#{i}]"
+        (is_list(rows) && row_token(rows, i, mounts)) || "[#{i}]"
       end
 
     parts = Regex.split(~r/\[\d+\]/, path, include_captures: true)
@@ -1035,7 +1057,7 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
       |> elem(0)
       |> Enum.join()
     else
-      String.replace(path, ~r/\[#{List.last(at)}\]$/, "[k#{:erlang.phash2(key)}]")
+      String.replace(path, ~r/\[#{List.last(at)}\]$/, own)
     end
   end
 

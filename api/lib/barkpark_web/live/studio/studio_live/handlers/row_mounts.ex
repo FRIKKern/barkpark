@@ -104,15 +104,24 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
 
     # A page drawn before outer rows took their keys too
     # (task-7955122ee0f2522c): its inner ids keep the outer indexes.
-    if assigns[:editor_outer_index_ids] == true,
-      do: Map.put(counts, :outer_index_ids, true),
+    counts =
+      if assigns[:editor_outer_index_ids] == true,
+        do: Map.put(counts, :outer_index_ids, true),
+        else: counts
+
+    # A page drawn before a key two rows share was told apart by its copy
+    # (task-11d684cdb7f6fdaa): those rows keep their indexes.
+    if assigns[:editor_shared_index_ids] == true,
+      do: Map.put(counts, :shared_index_ids, true),
       else: counts
   end
 
   @doc """
-  `data-bp-rt-ids` on the editor form: \"paths\" when a row's rich text
+  `data-bp-rt-ids` on the editor form: \"copies\" when a row's rich text
   and its text inputs are drawn under the keys of the row and of each row
-  it sits in (task-7955122ee0f2522c), \"rows\" when under the row's key only
+  it sits in, a key rows share told apart by its copy
+  (task-11d684cdb7f6fdaa), \"paths\" when so but a shared key by index
+  (task-7955122ee0f2522c), \"rows\" when under the row's key only
   and the outer rows' indexes (task-7fbf731712a3ab96),
   \"key\" when only its rich text is (a page drawn before), nil when
   neither is.
@@ -122,7 +131,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
       assigns[:editor_rt_index_ids] == true -> nil
       assigns[:editor_row_index_ids] == true -> "key"
       assigns[:editor_outer_index_ids] == true -> "rows"
-      true -> "paths"
+      assigns[:editor_shared_index_ids] == true -> "paths"
+      true -> "copies"
     end
   end
 
