@@ -363,9 +363,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
-      # A row the other editor removed stays removed, and one it added
-      # stays; A's words in a removed one A changed go to the banner
-      # (`RemovedRows`, task-4e5a5f644b7c38cc, task-12aac8153ae09b62).
+      # A row the other editor removed stays removed, one it added stays,
+      # and its move stands; A's words in a removed one A changed go to the
+      # banner (`RemovedRows`, task-4e5a5f644b7c38cc, task-12aac8153ae09b62,
+      # task-f9073c4c560099a3).
       {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
 
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
@@ -415,7 +416,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
       {b, t} = {Map.get(base, key), Map.get(theirs, key)}
       {rows, words} = RemovedRows.drop(key, value, b, t)
 
-      case RemovedRows.add(rows, b, t) do
+      case rows |> RemovedRows.add(b, t) |> RemovedRows.order(b, t) do
         ^value ->
           {mine, clashed, lost}
 
