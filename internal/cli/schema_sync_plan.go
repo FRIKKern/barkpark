@@ -223,6 +223,9 @@ func schemaPushBody(raw json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
+	if schemaVisibilityUnset(obj) {
+		delete(obj, "visibility") // null or "" would reach the server as a value
+	}
 	for _, k := range schemaEchoKeys {
 		if k.echo == "title" {
 			continue // required; the server names it when it is missing
@@ -237,6 +240,13 @@ func schemaPushBody(raw json.RawMessage) (json.RawMessage, error) {
 		obj[name] = k.def
 	}
 	return json.Marshal(obj)
+}
+
+// schemaVisibilityUnset reports a file that leaves visibility to the server:
+// the key is missing, null, or "".
+func schemaVisibilityUnset(obj map[string]any) bool {
+	v, ok := obj["visibility"]
+	return !ok || v == nil || v == ""
 }
 
 func schemaCanon(v any) string {
@@ -334,7 +344,7 @@ func buildSchemaPlan(scope, dir string, local map[string]json.RawMessage, server
 		// Visibility is access control. A file that does not set it keeps the
 		// server's value: the push does not send the key, and the plan says so
 		// when that value is not the default.
-		if v, ok := lobj["visibility"]; !ok || v == nil {
+		if schemaVisibilityUnset(lobj) {
 			lobj["visibility"] = obj["visibility"]
 			if vis, _ := obj["visibility"].(string); vis != "" && vis != "public" {
 				p.VisibilityKept = append(p.VisibilityKept, name)
