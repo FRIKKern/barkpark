@@ -135,8 +135,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
     # is held as a keyed row's is.
     plain = PlainRowText.units(schema, new_form)
 
+    # A top-level row's strings only: a string in a row inside a row has no
+    # row `key` to name here (`with_row_key/3`), so the page would set it in
+    # whatever input sits at its place (#31279 review, task-7248f171e93b95db).
+    top = Enum.filter(row_units(schema, new_form), &match?([_, _, _], &1))
+
     changed =
-      for path <- row_units(schema, new_form) ++ plain,
+      for path <- top ++ plain,
           old = value_at(old_form, path),
           new = value_at(new_form, path),
           is_binary(old) and is_binary(new) and old != new,
