@@ -1,7 +1,7 @@
 // The selftest's rows for a look read only at rest (the gate in check/probes.mjs, the door in check/capture.mjs):
 // the checker's own changes start nothing, it adds no animation, every way it reads a look is gated, and a page that
 // moves by its own rule is read as it truly is or is red by name as the check's own red, never read mid-way.
-import { cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -582,6 +582,80 @@ const firstShotMoves = () =>
     return after === before + 21 && read === 'read' && shots.length > 1 && !wrong.length
   })
 
+/** A stage that does not fit a phone's view, read with focus in a text box inside it. A phone's browser moves the
+    page to keep a focused text box in view when its view changes size, and Chromium's full-page shot changes it, so
+    the shot can move the page, and moves it again from the same place every time (the trigger menu read at 390px
+    with focus in its Note). The button's stage is planted 1200px taller
+    and given a text box, and is read at 390px as a phone shows it, with focus in the box, from four places of the
+    page: the box in the middle of the view, at its top, just under its foot and just over its top. The page's scroll
+    is read before and straight after every shot. The browser moves the page during the first full-page shot from at
+    least one of the places; from every place, every shot after the first leaves the page where it was, the reading
+    reads with focus kept in the box, and the page is where it was after it. */
+const focusMoves = async () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    appendFileSync(join(dir, 'button', 'example.html'), `
+<div data-demo-row>
+  <span data-demo-label>Note</span>
+  <input id="button-focus-note" data-slot="input" placeholder="Add a note">
+</div>
+`)
+    const css = '.sr-stage[data-part="button"] { padding-bottom: 1200px; }'
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { ...PHONE, motion: 'reduce' })
+    const where = () => page.barkCheck(() => scrollY)
+    // The page's first full-page shot, taken with no focus in the box: it lays the page out again (reading.mjs).
+    await capture(page, page.barkCheck, { x: 0, y: 0, w: 8, h: await page.barkCheck(() => innerHeight + 8) })
+    const geo = await page.barkCheck(() => {
+      const [s, t] = [document.querySelector('[data-part="button"]').getBoundingClientRect(), document.getElementById('button-focus-note').getBoundingClientRect()]
+      return { stage: s.height, h: innerHeight, top: t.top + scrollY, foot: t.bottom + scrollY, most: document.documentElement.scrollHeight - innerHeight }
+    })
+    const places = {
+      'the box in the middle of the view': (geo.top + geo.foot - geo.h) / 2,
+      'the box at the top of the view': geo.top - 4,
+      'the box just under the view': geo.foot - geo.h + 40,
+      'the box just over the view': geo.foot + 40,
+    }
+    let moves = 0
+    let held = geo.stage > geo.h
+    for (const [name, y] of Object.entries(places)) {
+      const at = Math.max(0, Math.min(geo.most, Math.round(y)))
+      await page.barkCheck((top) => {
+        document.getElementById('button-focus-note').focus({ preventScroll: true })
+        scrollTo({ left: 0, top, behavior: 'instant' })
+        return window.__barkCheck.still('the page scrolled for the row')
+      }, at)
+      const before = await where()
+      const shots = []
+      const fake = {
+        ...Object.fromEntries(['barkCdp', 'barkCensus', 'barkCheck', 'barkCover', 'barkRef', 'barkScale'].map((k) => [k, page[k]])),
+        screenshot: async (o) => {
+          const from = await where()
+          const png = await page.screenshot(o)
+          shots.push({ full: o.fullPage, from, to: await where() })
+          return png
+        },
+      }
+      const read = await readView(fake, part).then(() => 'read', (e) => String(e.message))
+      const after = await where()
+      const focused = await page.barkCheck(() => document.activeElement?.id === 'button-focus-note')
+      if (shots.length && shots[0].from !== shots[0].to) moves++
+      const still = shots.length > 1 && shots.slice(1).every((s) => s.from === s.to)
+      console.log(`    ${name}, the page at ${before}px of ${geo.most}px, the stage ${Math.round(geo.stage)}px tall in a ${geo.h}px view: ${shots.length} shot(s), ${shots.map((s) => `${s.full ? 'full page' : 'view'} ${s.from}px to ${s.to}px`).join(', ')}; the reading ${read.slice(0, 200)}; the page at ${after}px after it; focus ${focused ? 'kept' : 'lost'}`)
+      held = held && read === 'read' && still && after === before && focused
+    }
+    console.log(`    the first full-page shot moved the page from ${moves} of ${Object.keys(places).length} places`)
+    return held && moves > 0
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 export const REST_CASES = [
   {
     name: 'at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation',
@@ -613,5 +687,9 @@ export const REST_CASES = [
   {
     name: 'at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot',
     direct: firstShotMoves,
+  },
+  {
+    name: 'at rest: a stage that does not fit the phone view, read with focus in a text box inside it, is captured without the page moving',
+    direct: focusMoves,
   },
 ]
