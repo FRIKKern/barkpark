@@ -13,12 +13,13 @@
   </div>
 </div>
 <div data-demo-row inert>
-  <span data-demo-label>A command at rest, highlighted, disabled</span>
+  <span data-demo-label>A command at rest, highlighted, disabled, running (pending)</span>
   <div id="command-pin-states" data-slot="command">
     <div id="command-pin-states-list" data-slot="command-list" role="listbox" aria-label="Command states" data-command-row>
       <div id="command-pin-rest" data-slot="command-item" role="option" aria-selected="false">Bold</div>
       <div id="command-pin-highlighted" data-slot="command-item" role="option" aria-selected="true" data-highlighted="">Italic</div>
       <div id="command-pin-disabled" data-slot="command-item" role="option" aria-selected="false" aria-disabled="true" data-disabled="">Image</div>
+      <div id="command-pin-pending" data-slot="command-item" role="option" aria-selected="true" aria-disabled="true" aria-busy="true" data-pending="" data-highlighted="">Table</div>
     </div>
   </div>
 </div>
