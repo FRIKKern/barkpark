@@ -23,6 +23,13 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   each keyed row theirs holds and the base did not (`add/3`), placed after
   the row in front of it in theirs, or first.
 
+  And a move (task-f9073c4c560099a3): B moves a row and saves. A's form kept
+  A's list in the old order, and A's next post wrote it back, with no banner.
+  So when A's list holds the rows it shares with the base in the base's
+  order (A moved none), the rows it shares with theirs take theirs' order
+  (`order/3`). A's words stay in A's rows; a row only A holds keeps its
+  place. A list A reordered itself keeps A's order.
+
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
   """
@@ -80,6 +87,42 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   end
 
   def add(mine, _base, _theirs), do: mine
+
+  @doc """
+  `mine` with the rows it shares with `theirs` in theirs' order, when `mine`
+  holds the rows it shares with `base` in base's order. Each such row keeps
+  A's version; the places of rows `theirs` does not hold do not move.
+  """
+  def order(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
+    if Enum.all?([mine, base, theirs], &keyed?/1) and same_order?(mine, base) do
+      theirs_keys = MapSet.new(theirs, & &1["_key"])
+      {shared, _} = Enum.split_with(mine, &MapSet.member?(theirs_keys, &1["_key"]))
+      mine_by_key = by_key(shared)
+      queue = for %{"_key" => k} <- theirs, Map.has_key?(mine_by_key, k), do: mine_by_key[k]
+
+      {rows, []} =
+        Enum.map_reduce(mine, queue, fn row, queue ->
+          if MapSet.member?(theirs_keys, row["_key"]),
+            do: {hd(queue), tl(queue)},
+            else: {row, queue}
+        end)
+
+      rows
+    else
+      mine
+    end
+  end
+
+  def order(mine, _base, _theirs), do: mine
+
+  # The rows `mine` and `base` both hold come in the same order in each.
+  defp same_order?(mine, base) do
+    in_base = MapSet.new(base, & &1["_key"])
+    in_mine = MapSet.new(mine, & &1["_key"])
+
+    for(%{"_key" => k} <- mine, MapSet.member?(in_base, k), do: k) ==
+      for(%{"_key" => k} <- base, MapSet.member?(in_mine, k), do: k)
+  end
 
   defp insert_after(rows, nil, row), do: [row | rows]
 
