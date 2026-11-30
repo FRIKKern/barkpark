@@ -249,55 +249,60 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert Jason.decode!(under.resp_body)["html"] =~ "deep"
     end
 
-    test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
-         %{token: token} do
+    test "the four fuzz shapes render or are refused, never raise", %{token: token} do
+      # {type, path, bad value, text from the rest of the block that must still show}
       shapes = [
-        {"field-select", ["options", 1], true, "BadMapError"},
-        {"paragraph", ["content", 5, "children"], true, "Protocol.UndefinedError"},
-        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
-        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
+        {"field-select", ["options", 1], true, "Status"},
+        {"field-select", ["options", 1], 1, "Status"},
+        {"field-select", ["options", 1], "x", "Status"},
+        {"paragraph", ["content", 5, "children"], true, "bold emphasis"},
+        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "Elixir"},
+        {"chat-question", ["questions", 0, "question"], %{"type" => "SENTINEL-x"}, "Elixir"},
+        {"composite", ["fields", 1, "name"], [nil, "SENTINEL-n"], "Field notes"},
+        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Field notes"}
       ]
 
-      for {type, path, value, raised} <- shapes do
+      for {type, path, value, kept} <- shapes do
         block = put_at(golden(type), path, value)
-        assert Validate.validate([block]) == :ok
+        resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
 
-        log =
-          capture_log(fn ->
-            resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
-            assert resp.status == 422, "#{type}: #{resp.resp_body}"
+        case resp.status do
+          200 ->
+            html = Jason.decode!(resp.resp_body)["html"]
+            assert html =~ kept, "#{type} #{inspect(value)}: #{html}"
+            refute html =~ "SENTINEL"
 
-            assert error(resp)["violations"] == [
-                     %{"code" => "unrenderable", "path" => "/blocks/1"}
-                   ]
-          end)
+          422 ->
+            assert {:error, [_ | _]} = Validate.validate([block])
+            assert error(resp)["code"] == "validation_failed"
 
-        assert log =~ "bulldocs render: /blocks/1 (#{type}) raised #{raised}"
-        refute log =~ "SENTINEL"
+          other ->
+            flunk("#{type} #{inspect(value)}: #{other} #{resp.resp_body}")
+        end
       end
     end
 
-    test "that validates but the renderer cannot draw gets 422 unrenderable", %{token: token} do
+    test "that validates but the renderer cannot draw gets 422 unrenderable, logged by type and path without content",
+         %{token: token} do
       ok = %{
         "id" => "p",
         "type" => "paragraph",
         "content" => [%{"type" => "text", "value" => "x"}]
       }
 
-      bad = %{
-        "id" => "f",
-        "type" => "field-select",
-        "label" => "Status",
-        "options" => [1],
-        "value" => "live"
-      }
+      bad = put_at(golden("chat-question"), ["questions", 0, "options"], [%{"l" => "SENTINEL"}])
 
       assert Validate.validate([ok, bad]) == :ok
 
-      resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
+      log =
+        capture_log(fn ->
+          resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
+          assert resp.status == 422
+          assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+        end)
 
-      assert resp.status == 422
-      assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+      assert log =~ "bulldocs render: /blocks/1 (chat-question) raised Protocol.UndefinedError"
+      refute log =~ "SENTINEL"
     end
 
     test "a field of every JSON type in every golden never gets a 500" do
