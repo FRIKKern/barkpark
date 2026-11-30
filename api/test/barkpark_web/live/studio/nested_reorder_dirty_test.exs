@@ -227,5 +227,23 @@ defmodule BarkparkWeb.Studio.NestedReorderDirtyTest do
       only_a = [n("t", [n("a", []), n("b", [])])]
       assert RemovedRows.order(only_a ++ base, base, theirs) |> hd() == hd(only_a)
     end
+
+    # A row's rich text is Portable Text: its blocks and spans are left as A
+    # has them, never moved in A's open editor.
+    test "a row's Portable Text is not reordered" do
+      sp = fn k, t -> %{"_type" => "span", "_key" => k, "text" => t, "marks" => []} end
+
+      blk = fn k, kids ->
+        %{"_type" => "block", "_key" => k, "markDefs" => [], "children" => kids}
+      end
+
+      row = fn body -> %{"_key" => "r1", "v" => "r1", "body" => body} end
+
+      base = [row.([blk.("k1", [sp.("s1", "one "), sp.("s2", "two")]), blk.("k2", [])])]
+      mine = [row.([blk.("k1", [sp.("s1", "one A "), sp.("s2", "two")]), blk.("k2", [])])]
+      theirs = [row.([blk.("k2", []), blk.("k1", [sp.("s2", "two"), sp.("s1", "one ")])])]
+
+      assert RemovedRows.order(mine, base, theirs) == mine
+    end
   end
 end
