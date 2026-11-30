@@ -295,9 +295,7 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
     end
 
     # B's note edit in P, beside A's note in Q: A's note is written and
-    # nothing is read as lost. P's note is not pinned: A's stale post carries
-    # P's untouched "p" and it is written over B's "p B", on main as well
-    # (task-8b04763e8a5a4696).
+    # nothing is read as lost. P's note: the next test.
     test "#{surface} #{how}: rows of #{tx} rich text; B edits P's note and removes R; A's note in Q is written",
          c do
       store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), r(@rt, "z")]})
@@ -312,7 +310,71 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
 
       assert lost(a) == []
     end
+
+    # task-8b04763e8a5a4696. The same, with the page's numbers (`_bp_seen`,
+    # as bp-array-focus.js posts them): A's stale post carries P's untouched
+    # "p", numbered from before B's save, so it is held and B's "p B" stays.
+    # Before #30544 it was written over "p B" with no word.
+    test "#{surface} #{how}: rows of #{tx} rich text; B edits P's note and removes R; A's stale post keeps B's note in P",
+         c do
+      store(c, %{"rows" => [r(@rt, "p"), r(@rt, "q"), r(@rt, "z")]})
+      a = tab(c, @surface)
+      seen = born_seen(a)
+      m = seqs(a)
+      d = with_seen(draw(a), seen)
+      b_saves(c, a, %{"rows" => [r(@rt, "p B"), r(@rt, "q")]})
+      a_posts(a, d, [{"doc[rows][1].note", "q A"}], @how, seenl(m))
+
+      assert eventually(fn -> match?([_, {nil, _, "q A", true}], rows(stored(c))) end),
+             "stored #{inspect(rows(stored(c)))}"
+
+      assert [{nil, _, "p B", true}, _] = rows(stored(c))
+    end
   end
+
+  # task-b4a4696c218170da (#29390 review). B reverses the keyless rows
+  # inside A's debounce; A's post, typed on its first draw, never writes
+  # over the text of another row now at that index.
+  for surface <- [:desk, :studio], how <- ["autosave", "save"], at <- ["rt", "note"] do
+    @surface surface
+    @how how
+    @at at
+
+    test "#{surface} #{how}: B reverses keyless rows; A's stale #{at} post in row 0 writes over no other row",
+         c do
+      one = rown(nil, "one", "n1", true)
+      two = rown(nil, "two", "n2", true)
+      three = rown(nil, "three", "n3", true)
+      store(c, %{"rows" => [one, two, three]})
+      a = tab(c, @surface)
+      seen = born_seen(a)
+      m = seqs(a)
+      d = with_seen(draw(a), seen)
+      b_saves(c, a, %{"rows" => [three, two, one]})
+
+      edit = if @at == "rt", do: "<p>one A</p>", else: "n1 A"
+      a_posts(a, d, [{"doc[rows][0].#{@at}", edit}], @how, seenl(m))
+      render(a)
+      Process.sleep(300)
+
+      stored = rows(stored(c))
+      others = Enum.reject(stored, fn {_, _, note, _} -> note in ["n1", "n1 A"] end)
+
+      assert Enum.sort(others) == [{nil, ["three"], "n3", true}, {nil, ["two"], "n2", true}],
+             "stored #{inspect(stored)}"
+
+      assert length(stored) == 3, "stored #{inspect(stored)}"
+    end
+  end
+
+  # The page's `_bp_seen` after its birth push (`RowConfirmedDigestTest`).
+  defp born_seen(a) do
+    assert_push_event(a, "bp:form-born", %{seqs: seqs, oks: oks}, 3_000)
+    seqs |> Map.put("v", 2) |> Map.put("ok", oks) |> Jason.encode!()
+  end
+
+  defp with_seen({inputs, owners, row_drew}, seen),
+    do: {Map.put(inputs, "_bp_seen", seen), owners, row_drew}
 
   defp r(nil, note), do: Map.put(row(nil, [], note), "done", true)
   defp r(text, note), do: rown(nil, text, note, true)

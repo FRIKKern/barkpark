@@ -84,6 +84,12 @@ defmodule Barkpark.Content.Document do
     # Set only on the document that save returns; never persisted.
     field :saved_over, :any, virtual: true
 
+    # The `mutation_events` id of the save that returned this document
+    # (`Broadcast.tap_broadcast/8`): its place in commit order, which the
+    # Studio compares with another editor's frame (task-52abb7dd314336e1).
+    # Set only on a write's result; nil on a read. Never persisted.
+    field :event_id, :integer, virtual: true
+
     belongs_to :workspace, Barkpark.Tenancy.Workspace, type: :binary_id
     belongs_to :project, Barkpark.Tenancy.Project, type: :binary_id
     belongs_to :current_revision, Barkpark.Content.Revision, type: :binary_id

@@ -7545,7 +7545,9 @@
           window.BarkparkRejoinWords?.(fromEl, toEl);
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
-        onNodeAdded: (node) => window.BarkparkPreviewDay.within(node)
+        onNodeAdded: (node) => window.BarkparkPreviewDay.within(node),
+        onPatchStart: () => window.BarkparkRtLeaving?.start(),
+        onPatchEnd: () => window.BarkparkRtLeaving?.end(liveSocket)
       }
     });
     liveSocket.connect();

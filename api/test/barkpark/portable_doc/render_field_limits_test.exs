@@ -1,7 +1,7 @@
 defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
   use ExUnit.Case, async: true
 
-  alias Barkpark.PortableDoc.{Render, Spec, Validate}
+  alias Barkpark.PortableDoc.{Render, Spec, TextDiff, Validate}
   alias Barkpark.PortableDoc.Render.DataViz
   alias Barkpark.PortableDoc.Render.InlineDepth
 
@@ -39,16 +39,30 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
         {_name, block} = List.keyfind(limit_docs(), @name, 0)
         %{"old_string" => old, "new_string" => new} = tool_diff_input()
 
+        # Cost is counted in reductions, the work units a process spends, not in
+        # wall time. Other tests on a loaded runner stretch the time of one run
+        # (CI once read 886 ms against a 438 ms diff) but not its reductions. Both
+        # sides run in a fresh process, and the least of three drops first-call
+        # module loads.
         {cap, doc} =
           Enum.reduce(1..3, {nil, nil}, fn _, {cap, doc} ->
-            {base, _} = :timer.tc(fn -> Barkpark.PortableDoc.TextDiff.diff_lines(old, new) end)
-            {us, html} = bounded(fn -> Render.render_block(block, %{style: @style}) end)
+            {_, {base, _}} = bounded(fn -> work(fn -> TextDiff.diff_lines(old, new) end) end)
+            {_, {reds, html}} = bounded(fn -> work(fn -> render(block, @style) end) end)
             assert is_binary(html)
-            {min(cap, base), min(doc, us)}
+            {min(cap, base), min(doc, reds)}
           end)
 
-        assert doc < 2 * cap, "#{@name} took #{div(doc, 1000)} ms, one diff #{div(cap, 1000)} ms"
+        assert doc < 2 * cap, "#{@name} cost #{doc} reductions, one diff #{cap}"
       end
+    end
+
+    defp render(block, style), do: Render.render_block(block, %{style: style})
+
+    defp work(fun) do
+      {:reductions, before} = Process.info(self(), :reductions)
+      result = fun.()
+      {:reductions, now} = Process.info(self(), :reductions)
+      {now - before, result}
     end
 
     defp tool_diff_input do
@@ -535,7 +549,7 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
   describe "multi edit diffs" do
     test "share one cell budget: an edit past it shows the plain before and after" do
       text = String.duplicate("c\n", 1500)
-      [first, second] = Barkpark.PortableDoc.TextDiff.diff_many([{text, text}, {text, text}])
+      [first, second] = TextDiff.diff_many([{text, text}, {text, text}])
 
       assert Enum.all?(first, &(&1.op == "="))
       assert Enum.map(second, & &1.op) == List.duplicate("-", 1500) ++ List.duplicate("+", 1500)
@@ -559,9 +573,9 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
     test "edits within the budget each get the line diff" do
       pairs = [{"a\nb\n", "a\nc\n"}, {"x\ny\n", "y\n"}]
 
-      assert Barkpark.PortableDoc.TextDiff.diff_many(pairs) ==
+      assert TextDiff.diff_many(pairs) ==
                Enum.map(pairs, fn {old, new} ->
-                 Barkpark.PortableDoc.TextDiff.diff_lines(old, new)
+                 TextDiff.diff_lines(old, new)
                end)
     end
   end

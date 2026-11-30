@@ -12,7 +12,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
-  alias BarkparkWeb.Studio.StudioLive.{LeaveScope, PaperCanvas, PostedEdits, PostPath, Shared}
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    LeaveScope,
+    PaperCanvas,
+    PostedEdits,
+    PostPath,
+    RemovedRows,
+    Shared
+  }
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
@@ -133,7 +141,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   #
   # A frame older than this tab's own last save is read as that save
   # (`fresher/2`): the save was written over it, so the store already holds
-  # what it carried.
+  # what it carried. "Older" is commit order here too (task-52abb7dd314336e1).
+  #
+  # A frame older than another editor's frame already taken is dropped
+  # (`older_than_taken?/2`, task-5c066a1b55cba8bf): each writer broadcasts
+  # from its own process, so two writers' frames can come in either order,
+  # and the older one put its text back over the newer one the store holds.
+  # "Older" is commit order, the saves' event ids (`committed_before?/2`,
+  # task-15ca503f7a4656a0), not the writers' clocks.
   #
   # A frame of another document is dropped (`open_doc?/2`,
   # task-fbca0f0b3a10ba35). The topic alone does not say whose it is: a
@@ -141,13 +156,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # or one from a topic held for a read that failed, put that document's
   # content in the open form.
   def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
-    doc_data = fresher(with_rev(frame, msg), socket.assigns[:editor_doc])
+    frame = frame |> with_rev(msg) |> with_event(msg)
+    doc_data = fresher(frame, socket.assigns[:editor_doc])
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
         {:noreply, socket}
 
       not open_doc?(frame, socket.assigns.editor_doc) ->
+        {:noreply, socket}
+
+      older_than_taken?(frame, socket) ->
         {:noreply, socket}
 
       other_project?(msg, socket.assigns) ->
@@ -248,17 +267,58 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # was busy saving). The frame still carries B's text alone; put in the form
   # and told to the page, it replaced the text both saves left with B's post
   # until the next change (task-e7088bb3b4139db7). `editor_doc` is this tab's
-  # last save, so a frame stamped before it is stale and that save stands.
-  defp fresher(%{updated_at: %DateTime{} = sent} = frame, %{updated_at: %DateTime{} = own} = doc),
-    do: if(DateTime.compare(sent, own) == :lt, do: doc, else: frame)
-
+  # last save, so a frame committed before it is stale and that save stands.
+  # Commit order is the saves' event ids, which a save's own result carries
+  # (`Document.event_id`), not the stamps (`committed_before?/2`,
+  # task-52abb7dd314336e1): B stamps first, waits for A's row lock and
+  # commits last, so the store holds B's.
+  defp fresher(frame, %{} = doc), do: if(committed_before?(frame, doc), do: doc, else: frame)
   defp fresher(frame, _doc), do: frame
+
+  # The frame is stamped before another editor's frame this tab already took
+  # in (`editor_store_doc`), over the row it still holds: the same rule as
+  # `base_doc/1`, so a read, a write, a Discard or a Publish of this tab's
+  # since then lets any frame in again.
+  defp older_than_taken?(frame, socket) do
+    case {socket.assigns[:editor_store_doc], socket.assigns[:editor_doc]} do
+      {%{doc_id: id} = seen, %{doc_id: own_id} = own} ->
+        Content.published_id(id) == Content.published_id(own_id) and
+          socket.assigns[:editor_store_over] == row_key(own) and
+          committed_before?(frame, seen)
+
+      _ ->
+        false
+    end
+  end
+
+  # Whether save `a` committed before save `b` (task-15ca503f7a4656a0). Two
+  # saves of one row are ordered by their `mutation_events` ids: the event
+  # is a bigserial inserted in the save's own transaction, after the UPDATE
+  # that holds the row's lock to commit (`Broadcast.write_atomically/1`,
+  # `tap_broadcast/8`), so a later commit always draws a higher id.
+  # `updated_at` is not: Ecto stamps it in the writer before the UPDATE
+  # waits for that lock, so a save stamped first can commit last, on one
+  # node as across two. Only a frame without an id falls back to the stamp.
+  defp committed_before?(%{event_id: a}, %{event_id: b}) when is_integer(a) and is_integer(b),
+    do: a < b
+
+  defp committed_before?(%{updated_at: %DateTime{} = a}, %{updated_at: %DateTime{} = b}),
+    do: DateTime.compare(a, b) == :lt
+
+  defp committed_before?(_a, _b), do: false
 
   # The frame's own rev, which the message carries beside it: the draft rev
   # this tab shows once it takes the frame in (`base_doc/1`), which Discard
   # is fenced on (task-1c2abacebe9e2402).
   defp with_rev(%{} = frame, %{rev: rev}) when is_binary(rev), do: Map.put_new(frame, :rev, rev)
   defp with_rev(frame, _msg), do: frame
+
+  # The save's `mutation_events` id, which the message carries beside the
+  # frame: its place in commit order (`committed_before?/2`).
+  defp with_event(%{} = frame, %{event_id: id}) when is_integer(id),
+    do: Map.put_new(frame, :event_id, id)
+
+  defp with_event(frame, _msg), do: frame
 
   # The frame is of the document the editor holds: the same published id, a
   # draft's or the published version's.
@@ -305,6 +365,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
+      # A row the other editor removed stays removed, one it added stays,
+      # and its move stands; A's words in a removed one A changed go to the
+      # banner (`RemovedRows`, task-4e5a5f644b7c38cc, task-12aac8153ae09b62,
+      # task-f9073c4c560099a3).
+      {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
+
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
       changed? = Shared.widget_values_changed?(schema, local, form)
       # The page's next post of an unsaved field is made on the stored value
@@ -338,9 +404,29 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         )
         |> RichTextRemote.push_held(base, theirs)
         |> TextConfirmed.redrawn(socket)
+        |> then(&if(lost == [], do: &1, else: RichTextRemote.DroppedRows.keep(&1, lost)))
 
       {socket, clashed}
     end
+  end
+
+  # A list that, without the rows theirs removed and with the rows it
+  # added, is theirs no longer clashes: A's words in the removed rows are
+  # in `lost`.
+  defp removed_rows(mine, clashed, base, theirs) do
+    Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
+      {b, t} = {Map.get(base, key), Map.get(theirs, key)}
+      {rows, words} = RemovedRows.drop(key, value, b, t)
+
+      case rows |> RemovedRows.add(b, t) |> RemovedRows.order(b, t) do
+        ^value ->
+          {mine, clashed, lost}
+
+        rows ->
+          clashed = if rows == Map.get(theirs, key), do: List.delete(clashed, key), else: clashed
+          {Map.put(mine, key, rows), clashed, lost ++ words}
+      end
+    end)
   end
 
   defp field_clash(typed, base, mine_value, theirs_value, schema, key, {mine, clashed, kept}) do
@@ -504,13 +590,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   row, older than that draft's frame (task-e82f6c625819d4f5, pinned in
   `desk_remote_title_header_test.exs`).
   """
-  def base_doc(socket) do
-    own = socket.assigns[:editor_doc]
+  def base_doc(socket), do: seen_doc(socket.assigns)
 
-    case socket.assigns[:editor_store_doc] do
+  @doc "`base_doc/1` from the assigns, for a render (`Desk.DocFooter`)."
+  def seen_doc(assigns) do
+    own = assigns[:editor_doc]
+
+    case assigns[:editor_store_doc] do
       %{doc_id: id} = seen when is_map(own) ->
         if Content.published_id(id) == Content.published_id(own.doc_id) and
-             socket.assigns[:editor_store_over] == row_key(own),
+             assigns[:editor_store_over] == row_key(own),
            do: fresher(seen, own),
            else: own
 

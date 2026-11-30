@@ -151,4 +151,84 @@ defmodule BarkparkWeb.Studio.DocUpdatedOpenDocTest do
     assert Content.published_id(assigns(a).editor_doc.doc_id) == c.x, "the editor holds X"
     assert title(a) == "T " <> c.x, "X's form took #{inspect(title(a))}"
   end
+
+  # Rich text inside an object: a remote save of it is sent to the open
+  # editor in place and logged (`RichTextRemote`); a top-level one remounts.
+  defp rich(text), do: %{"meta" => %{"rt" => [BarkparkWeb.ObjectRichText.block("k1", text)]}}
+
+  # task-cf41ae313bed0ef8: the rich text log too. A frame of the document
+  # the editor left (X, after a switch to Y) changes neither Y's form nor
+  # the change log its rich text editors read (`RichTextRemote`,
+  # `editor_rt_log`).
+  test "after a switch from X to Y, X's frame leaves Y's form and rich text log", c do
+    type = c.type <> "_rt"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Open doc rich posts",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "meta",
+              "title" => "Meta",
+              "type" => "composite",
+              "fields" => [%{"name" => "rt", "title" => "Rt", "type" => "richText"}]
+            }
+          ]
+        },
+        @dataset
+      )
+
+    for id <- [c.x, c.y],
+        do:
+          {:ok, _} =
+            Content.create_document(
+              type,
+              %{"doc_id" => id, "title" => "T " <> id, "content" => rich("body " <> id)},
+              @dataset
+            )
+
+    c = %{c | type: type, base: String.replace_suffix(c.base, c.type, type)}
+    a = open(c, c.x)
+    render_patch(a, "#{c.base};#{c.y}")
+    assert eventually(fn -> title(a) == "T " <> c.y end), "A never opened Y: no test"
+
+    form = assigns(a).editor_form
+    log = assigns(a)[:editor_rt_log] || %{}
+
+    send(a.pid, b_rich_frame(c, c.x, "X by B"))
+    render(a)
+
+    assert (assigns(a)[:editor_rt_log] || %{}) == log, "Y's rich text log took X's frame"
+    assert assigns(a).editor_form == form, "Y's form took X's frame"
+
+    # Control: Y's own frame is taken, its rich text logged.
+    send(a.pid, b_rich_frame(c, c.y, "Y by B"))
+    assert eventually(fn -> title(a) == "Y by B" end)
+
+    assert (assigns(a)[:editor_rt_log] || %{}) != log,
+           "Y's own rich text frame logged nothing: the check above proves nothing"
+  end
+
+  defp b_rich_frame(c, id, title) do
+    topic = Content.doc_topic(id, c.type, c.ws_id, @dataset)
+    :ok = Phoenix.PubSub.subscribe(Barkpark.PubSub, topic)
+
+    {:ok, _} =
+      Task.async(fn ->
+        Content.upsert_document(
+          c.type,
+          %{"doc_id" => id, "title" => title, "content" => rich(title <> " body")},
+          @dataset
+        )
+      end)
+      |> Task.await(5_000)
+
+    assert_receive {:doc_updated, _msg} = frame, 5_000
+    :ok = Phoenix.PubSub.unsubscribe(Barkpark.PubSub, topic)
+    frame
+  end
 end
