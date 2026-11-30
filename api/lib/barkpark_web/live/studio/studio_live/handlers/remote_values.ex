@@ -141,7 +141,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
         Enum.reduce(changed, {socket, %{}, %{}}, fn {path, old, new}, {s, values, seqs} ->
           {s, pair} = remember(s, path, old, new)
           name = input_name(path)
-          {s, Map.put(values, name, %{value: new, was: old}), Map.put(seqs, name, pair)}
+          value = with_row_key(%{value: new, was: old}, new_form, path)
+          {s, Map.put(values, name, value), Map.put(seqs, name, pair)}
         end)
 
       # Each digest bound to its row (`RowConfirmed`), as the birth push's.
@@ -151,6 +152,18 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   end
 
   def push_rows(socket, _old_form, _new_form), do: socket
+
+  # task-7fbf731712a3ab96: the row's `_key`, so the page sets only the input
+  # of that row (bp-array-focus.js `takeFocused`), never the one of another
+  # row that sat at this place before the page drew the move.
+  defp with_row_key(value, form, [key, i, _sub]) do
+    case row_key(form, key, i) do
+      k when is_binary(k) -> Map.put(value, :key, k)
+      _ -> value
+    end
+  end
+
+  defp with_row_key(value, _form, _path), do: value
 
   @doc """
   For a dirty form that kept A's unsaved row strings over another editor's
