@@ -4,12 +4,13 @@
 
 /** How many times a capture is taken before the check gives up on it: the first and two more. */
 export const TRIES = 3
-const shots = { taken: 0, again: 0, moved: 0 }
+const shots = { taken: 0, again: 0, moved: 0, followed: 0 }
 /** The run's line: how many captures were taken again because the page moved while they were taken, as a shot of the
     view or with a box placed against the view in the clip, and how many full-page ones moved with no such box in the
-    clip and were read as taken. */
+    clip and were read as taken, and how many full-page ones the browser moved to bring a focused text box into view
+    and were taken again from there. */
 export const captureSentence = () =>
-  `capture: ${shots.taken} captures, ${shots.again} taken again (the page moved during a shot of the view, or during a full-page shot with a box placed against the view in the clip), ${shots.moved} moved during a full-page shot with no such box in the clip and read as taken`
+  `capture: ${shots.taken} captures, ${shots.again} taken again (the page moved during a shot of the view, or during a full-page shot with a box placed against the view in the clip), ${shots.moved} moved during a full-page shot with no such box in the clip and read as taken, ${shots.followed} moved by the browser during a full-page shot to bring a focused text box into view and taken again from there`
 
 /** A PNG (base64) of `clip` on `page`, once `world` (the check's own isolated world of that page) finds it at rest.
     Playwright keeps the page's pixel ratio (a capture from a CDP session of our own resets the emulated ratio to 1
@@ -25,7 +26,13 @@ export const captureSentence = () =>
     is, but a box placed against the view (position fixed or sticky) is drawn where the move put it: a capture during
     which the page moved with such a box in the clip is not read but taken again, up to TRIES times, and then the
     capture is red by name as the check's own. A shot of the view draws the view wherever the move put it, so one
-    taken when the page moved after the view was read, whatever is in the clip, is taken again the same way. */
+    taken when the page moved after the view was read, whatever is in the clip, is taken again the same way.
+    A phone's browser scrolls a focused text box into view when its view changes size, and a full-page shot changes
+    it: with focus in a text box, a full-page shot can move the page, and a shot taken again from where it was moves
+    it again, every time. So the first full-page shot of a capture that moved the page, with focus in a text box that
+    lies in the view after the move, is followed once: the page stays where the browser put it, comes to rest there,
+    and the shot is taken again from there; any move after that one is a move like any other. The page is then left
+    where the browser keeps it, and the reading that took the capture puts it back once it is done (reading.mjs). */
 export async function capture(page, world, clip) {
   await world(() => window.__barkCheck.still('a capture'))
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
@@ -39,12 +46,20 @@ export async function capture(page, world, clip) {
     ? { clip: { x: clip.x - vx, y: clip.y - vy, width: clip.w, height: clip.h }, fullPage: false }
     : { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h }, fullPage: true }
   shots.taken++
+  let follow = !inView
   for (let n = 1; ; n++) {
     const png = await page.screenshot({ ...shot, scale: 'device', caret: 'initial' })
     if (!inView && !drawn) await world(() => (window.__barkFullShot = true))
-    const moved = await world(async ([left, top, c]) => {
+    const moved = await world(async ([left, top, c, follow]) => {
       if (scrollX === left && scrollY === top) return null
       const was = [scrollX, scrollY]
+      // The browser's own move: focus in a text box, which lies in the view once the page is at rest where it was put.
+      const f = document.activeElement
+      if (follow && f?.matches(':read-write')) {
+        await window.__barkCheck.still('the page after a capture')
+        const r = f.getBoundingClientRect()
+        if (scrollX === was[0] && scrollY === was[1] && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth) return { was, followed: true }
+      }
       scrollTo({ left, top, behavior: 'instant' })
       await window.__barkCheck.still('the page after a capture')
       // A box placed against the view in the clip lies in the view: what the browser draws at every 8th pixel of
@@ -56,8 +71,14 @@ export async function capture(page, world, clip) {
       for (let y = t; y < b; y += 8) for (let x = l; x < r; x += 8) for (const n of document.elementsFromPoint(x - scrollX, y - scrollY)) hit.add(n)
       const placed = (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement))
       return { was, pinned: [...hit].some(placed) }
-    }, [left, top, clip])
+    }, [left, top, clip, follow])
     if (!moved) return png.toString('base64')
+    follow = false
+    if (moved.followed) {
+      ;[left, top] = moved.was
+      shots.followed++
+      continue
+    }
     if (!inView && !moved.pinned) {
       shots.moved++
       return png.toString('base64')

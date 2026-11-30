@@ -5,8 +5,29 @@ import { capture } from './capture.mjs'
 import { UNNAMED } from './layers.mjs'
 const fmt = (n) => n.toFixed(2)
 
-/** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. */
+/** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. The
+    page is where it was once the reading is done: a capture with focus in a text box leaves it where the browser keeps
+    that box in view (capture.mjs), and it is put back, and comes to rest, here. */
 export async function readView(page, part, waits = []) {
+  const at = await page.barkCheck(() => [scrollX, scrollY])
+  const back = () =>
+    page.barkCheck(async ([left, top]) => {
+      if (scrollX === left && scrollY === top) return
+      scrollTo({ left, top, behavior: 'instant' })
+      await window.__barkCheck.still('the page after a capture')
+    }, at)
+  let read
+  try {
+    read = await readPlaced(page, part, waits)
+  } catch (e) {
+    await back().catch(() => {})
+    throw e
+  }
+  await back()
+  return read
+}
+
+async function readPlaced(page, part, waits) {
   // A judged moment: first note which of the part's rules apply now (coverage.mjs).
   if (page.barkCover) await page.barkCover()
   const sel = `[data-part="${part.name}"]`
@@ -22,7 +43,9 @@ export async function readView(page, part, waits = []) {
   // A page's first shot is a full-page one (capture.mjs), and that shot lays the page out again: Playwright's drops a
   // phone's coarse pointer, and text above the stage can take another height, so the stage can stand elsewhere after
   // it. On a page with no such shot yet, one is taken of the stage first and thrown away; everything is measured after.
-  if (!(await world(() => window.__barkFullShot === true))) {
+  // So is one with focus in a text box: a full-page shot can move the page to keep that box in view, and the capture
+  // leaves the page there (capture.mjs), so the stage, its layers and its clip are measured where the page then is.
+  if (!(await world(() => window.__barkFullShot === true && !document.activeElement?.matches(':read-write')))) {
     await shoot(await world((s) => {
       const r = document.querySelector(s).getBoundingClientRect()
       const [x, y] = [Math.floor(r.left + scrollX), Math.floor(r.top + scrollY)]
