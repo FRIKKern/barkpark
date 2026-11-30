@@ -56,10 +56,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Components
   alias BarkparkWeb.Studio.StudioLive.DocActions
+  alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
   alias BarkparkWeb.Studio.StudioLive.Handlers.Scope
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
+  alias BarkparkWeb.Studio.StudioLive.Shared
   alias Phoenix.LiveView.JS
 
   @doc """
@@ -170,6 +172,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   def edit(%{assigns: %{pending: target}} = socket, target) do
     %{chain: panes, desk: desk, dataset: dataset, desk_uri: uri} = socket.assigns
     path = Tree.edit_path(panes, desk.root)
+    # Its topic before its read: a save while the read is out is heard.
+    socket = DocTopic.early(socket, target)
 
     try do
       {:noreply, loaded} =
@@ -192,6 +196,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           "desk: the editor could not read #{inspect(target)}: #{Exception.message(error)}"
         )
 
+        # The topic goes back to the document the Studio still holds.
+        socket = Shared.subscribe_to_doc(socket)
         {:noreply, assign(socket, active: length(panes) - 1, editing: nil, edit_failed: true)}
     end
   end
