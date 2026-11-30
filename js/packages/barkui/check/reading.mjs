@@ -19,6 +19,17 @@ export async function readView(page, part, waits = []) {
   // With a box of the part's layers open in the top layer, the capture covers that box too, and what the page draws
   // behind it is captured first with the open boxes hidden (layers.mjs).
   await world(() => window.__barkCheck.still('a reading'))
+  // A page's first shot is a full-page one (capture.mjs), and that shot lays the page out again: Playwright's drops a
+  // phone's coarse pointer, and text above the stage can take another height, so the stage can stand elsewhere after
+  // it. On a page with no such shot yet, one is taken of the stage first and thrown away; everything is measured after.
+  if (!(await world(() => window.__barkFullShot === true))) {
+    await shoot(await world((s) => {
+      const r = document.querySelector(s).getBoundingClientRect()
+      const [x, y] = [Math.floor(r.left + scrollX), Math.floor(r.top + scrollY)]
+      return { x, y, w: Math.max(1, Math.ceil(r.right + scrollX) - x), h: Math.max(1, Math.ceil(r.bottom + scrollY) - y) }
+    }, sel))
+    await world(() => window.__barkCheck.still('a reading'))
+  }
   // A checked page holds no shadow root of its own (no part makes one): one found, of any mode, is red by name, as
   // the check does not read inside it. The browser's own roots (an input's, a select's) are not the page's.
   if (page.barkCdp) {
