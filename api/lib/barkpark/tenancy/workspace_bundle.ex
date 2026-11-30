@@ -788,9 +788,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # any trigger/constraint DDL, so the empty-shell delete's FK cascades
         # AND teardown triggers (workspaces_teardown_cycle_ledger) fire with
         # everything live.
-        # Returns :seat_evicted when the empty shell it deleted was the row
-        # holding `is_default` — the seat must then be TRANSFERRED to the
-        # imported workspace once its row lands (settle_default_seat!/2 below).
+        # :seat_evicted (the deleted shell held the seat) or :seat_kept (the
+        # bundle's own row holds it): settle_default_seat!/2 seats the import.
         adopted =
           if mode == :merge, do: adopt_or_refuse_root_slug!(manifest), else: :ok
 
@@ -2360,7 +2359,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
            [slug, bundle_id]
          ).rows do
       [] ->
-        :ok
+        own_seat(bundle_id)
 
       [[existing_id]] ->
         if empty_shell?(existing_id) do
@@ -2371,7 +2370,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
 
           case Tenancy.delete_workspace(existing_id) do
             {:ok, _} ->
-              if held_seat?, do: :seat_evicted, else: :ok
+              if held_seat?, do: :seat_evicted, else: own_seat(bundle_id)
 
             {:error, reason} ->
               Repo.rollback(
@@ -2404,6 +2403,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
     document_count == 0 and media_count == 0
   end
 
+  # The bundle's own row holds the seat (a Default restored from its backup).
+  defp own_seat(ws_id), do: if(holds_default_seat?(ws_id), do: :seat_kept, else: :ok)
+
   defp holds_default_seat?(ws_id) do
     Repo.query!("SELECT is_default FROM workspaces WHERE id = $1::text::uuid", [ws_id]).rows ==
       [[true]]
@@ -2411,30 +2413,27 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
 
   # ── The instance-default seat, across an import (task-566dc5be4871353b) ──────
   #
-  # `Tenancy.get_default_workspace/0` no longer resolves the singleton by the
-  # `default` slug; it reads `workspaces.is_default`, a column no changeset casts
-  # and a PARTIAL UNIQUE INDEX (`workspaces_single_default_index`) keeps to at
-  # most one row. Import is the ONE path that must move it, and the one path that
-  # must never let a caller move it, so both halves live here:
+  # `Tenancy.get_default_workspace/0` reads `workspaces.is_default`, a column no
+  # changeset casts, kept to one row by `workspaces_single_default_index`. Import
+  # is the ONE path that must move it and must never let a caller move it:
   #
-  # CLEAR, unconditionally and first. The root `workspaces` member arrives by raw
-  # `COPY` off a caller-supplied tar, reaching neither `Workspace.changeset/2`
-  # nor `Tenancy`'s seat guard. `select_expr/3` exports the column as `false`,
-  # so no bundle THIS instance produced carries a claim; a crafted one can, and
-  # with the seat vacant (the adopt branch's own delete makes it so) it would
+  # CLEAR, unconditionally and first. The root `workspaces` member is a raw
+  # `COPY` off a caller-supplied tar, past `Workspace.changeset/2` and `Tenancy`'s
+  # seat guard. `select_expr/3` exports `false`, but a crafted bundle can claim
+  # the seat, and with it vacant (the adopt branch's delete makes it so) it would
   # CAPTURE the instance default. Clearing first also keeps the SET below from
   # colliding with the row it replaces.
   #
-  # SET only on `:seat_evicted`: the adopt branch deleted an empty shell that
-  # was ITSELF holding the seat. That is the supported flow `bp cloud support
-  # add --ws default` drives (SupportResetDefaultWorkspaceStep →
+  # SET only on `:seat_evicted` or `:seat_kept`. `:seat_evicted`: the adopt
+  # branch deleted an empty shell that held the seat, the supported flow `bp
+  # cloud support add --ws default` drives (SupportResetDefaultWorkspaceStep →
   # SupportAdminTokenStep re-mints an empty default → merge-import replaces the
-  # shell), the only shape in which the instance gave the seat away by its own
-  # hand, in this transaction. Any other import leaves the seat where it was.
+  # shell). `:seat_kept`: the bundle's own row held the seat before the import,
+  # the Default restored from its own backup (task-bbb670b769b4d676); the seat
+  # stays on that row. Any other import leaves the seat where it was.
   #
   # DEGRADES TO VACANCY, NEVER TO CAPTURE: a skipped transfer leaves no default
-  # (`get_default_workspace/0` → nil, unscoped writes stamp NULL, bounded),
-  # never a default the importer chose.
+  # (nil; unscoped writes stamp NULL), never a default the importer chose.
   defp settle_default_seat!(manifest, adopted) do
     ws_id = manifest["workspace_id"]
 
@@ -2443,7 +2442,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
       [ws_id]
     )
 
-    if adopted == :seat_evicted do
+    if adopted in [:seat_evicted, :seat_kept] do
       Repo.query!("UPDATE workspaces SET is_default = true WHERE id = $1::text::uuid", [ws_id])
     end
 
