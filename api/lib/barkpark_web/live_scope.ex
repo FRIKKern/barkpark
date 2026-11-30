@@ -50,11 +50,20 @@ defmodule BarkparkWeb.LiveScope do
   # last admitted. Written ONLY there; `reauthorize/3` compares the URL with it.
   @authorized_scope :live_scope_authorized_scope
 
+  # How `resolve_and_authorize/2` admitted that scope (`authorize_read/4`'s
+  # grade). Written with `@authorized_scope`, only there.
+  @authorized_grade :live_scope_authorized_grade
+
+  # Set by `on_mount/4`, taken by the first `reauthorize/3`: the mount's own
+  # handle_params needs no second seat check, the admission just ran.
+  @admitted_at_mount :live_scope_admitted_at_mount
+
   def on_mount(:resolve, params, _session, socket) do
     case resolve_and_authorize(socket, params) do
       {:ok, socket} ->
         {:cont,
          socket
+         |> assign(@admitted_at_mount, true)
          |> attach_hook(:live_scope_reauth, :handle_params, &reauthorize/3)
          |> arm_seat_watch()}
 
@@ -96,7 +105,10 @@ defmodule BarkparkWeb.LiveScope do
       socket.assigns[@authorized_scope] ==
         {params["workspace_slug"], params["project_slug"], params["dataset"]}
 
-    if same_scope? do
+    mounted_now? = socket.assigns[@admitted_at_mount] == true
+    socket = if mounted_now?, do: assign(socket, @admitted_at_mount, false), else: socket
+
+    if same_scope? and (mounted_now? or seat_kept?(socket)) do
       {:cont, socket}
     else
       case resolve_and_authorize(socket, params) do
@@ -109,6 +121,30 @@ defmodule BarkparkWeb.LiveScope do
       end
     end
   end
+
+  # task-37f642733136b783: a same-scope patch re-checks a seat too. The seats
+  # topic tells an open socket of a removal (`seat_changed/2`), but a seat that
+  # goes without that message (a PubSub message lost between nodes, a repair
+  # script or raw SQL that deletes the row) kept reading on every next click
+  # until the browser reconnected. A socket admitted on its seat (`:member`)
+  # asks the same `Tenancy.Auth.authorize/3` again, for the workspace it was
+  # admitted to: one query (workspace_memberships), not the slug lookups of
+  # `resolve_and_authorize/2`. A refusal re-runs that in full, so a seat lost
+  # under a share or a grant falls to that grade, and anything else to /login.
+  # A share, a grant or the Default allowance holds no seat to lose here.
+  defp seat_kept?(socket) do
+    with :member <- socket.assigns[@authorized_grade],
+         %{id: ws_id} <- socket.assigns[:current_workspace] do
+      Tenancy.Auth.authorize(seat_principal(socket.assigns), ws_id, :read) == :ok
+    else
+      _ -> true
+    end
+  end
+
+  # The principal `authorize_read/4` admitted on its seat: the token when the
+  # socket has one, else the signed-in user.
+  defp seat_principal(%{api_token: %Barkpark.Auth.ApiToken{} = token}), do: token
+  defp seat_principal(assigns), do: assigns[:current_user]
 
   defp resolve_and_authorize(
          socket,
@@ -129,6 +165,7 @@ defmodule BarkparkWeb.LiveScope do
           share_access: if(grade == :share_read, do: :read, else: nil)
         )
         |> assign(@authorized_scope, {ws_slug, proj_slug, params["dataset"]})
+        |> assign(@authorized_grade, grade_name(grade))
         |> assign_grant_scope(grade)
 
       {:ok, maybe_attach_readonly_gate(socket, grade)}
@@ -551,6 +588,9 @@ defmodule BarkparkWeb.LiveScope do
   end
 
   defp assign_grant_scope(socket, _grade), do: socket
+
+  defp grade_name({:grant, _ctx}), do: :grant
+  defp grade_name(grade), do: grade
 
   defp deny(socket, message \\ "Not authorized for that workspace") do
     {:halt,
