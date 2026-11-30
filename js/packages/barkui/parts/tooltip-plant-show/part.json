@@ -1,0 +1,16 @@
+{
+  "name": "tooltip-plant-show",
+  "family": "overlay",
+  "element": "ui-tooltip",
+  "imports": ["@ui-sdk/web/tooltip"],
+  "summary": "Names a button in a short label over the page, with its key shortcut where it has one: shown at once when the button takes focus by Tab or comes under the pointer (the showroom sets UI SDK's open delay to 0, delay=\"0\", since a layer must be open once its input settles), and hidden by Escape with focus kept on the button, or when focus or the pointer moves on.",
+  "layers": [
+    { "box": "#tooltip-plant-show-bold-content", "open": { "hover": "#tooltip-plant-show-bold-trigger" }, "close": { "leave": true } },
+    { "box": "#tooltip-plant-show-italic-content", "open": { "hover": "#tooltip-plant-show-italic-trigger" }, "close": { "leave": true } }
+  ],
+  "notCovered": [
+    { "name": "the arrow", "why": "A ui-tooltip-arrow points from the label to its button. The stage holds none, so no light reads it." },
+    { "name": "press-to-show tooltips", "why": "UI SDK's toggleable tooltip opens by a press, for touch screens. The stage shows tooltips that open on focus and under the pointer only." },
+    { "name": "one tooltip for many triggers", "why": "A tooltip controller lets triggers outside the tooltip share it, each with its own payload. The stage gives each button its own tooltip." }
+  ]
+}
