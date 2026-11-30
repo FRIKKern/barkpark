@@ -141,7 +141,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # or one from a topic held for a read that failed, put that document's
   # content in the open form.
   def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
-    doc_data = fresher(frame, socket.assigns[:editor_doc])
+    doc_data = fresher(with_rev(frame, msg), socket.assigns[:editor_doc])
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
@@ -253,6 +253,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     do: if(DateTime.compare(sent, own) == :lt, do: doc, else: frame)
 
   defp fresher(frame, _doc), do: frame
+
+  # The frame's own rev, which the message carries beside it: the draft rev
+  # this tab shows once it takes the frame in (`base_doc/1`), which Discard
+  # is fenced on (task-1c2abacebe9e2402).
+  defp with_rev(%{} = frame, %{rev: rev}) when is_binary(rev), do: Map.put_new(frame, :rev, rev)
+  defp with_rev(frame, _msg), do: frame
 
   # The frame is of the document the editor holds: the same published id, a
   # draft's or the published version's.
