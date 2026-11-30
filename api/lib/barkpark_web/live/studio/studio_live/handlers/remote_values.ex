@@ -153,6 +153,44 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   def push_rows(socket, _old_form, _new_form), do: socket
 
   @doc """
+  For a dirty form that kept A's unsaved row strings over another editor's
+  save (`Lifecycle.keep_unsaved_fields/2`, task-976a2908795ae677): each row
+  string the save changed (`base` to `theirs`, the row found by `_key`)
+  that `form` still shows as A's is remembered as pushed under A's input,
+  and the page is told nothing: it keeps A's words, as the title does. A
+  post still numbered from before carries another number and is held with
+  the banner (`row_lagging?/4`), so it never writes over the save.
+  """
+  def note_rows(socket, base, theirs, form)
+      when is_map(base) and is_map(theirs) and is_map(form) do
+    for [key, i, sub] = at <- row_units(socket.assigns[:editor_schema], form),
+        k = row_key(form, key, i),
+        old = keyed_sub(base, key, k, sub),
+        new = keyed_sub(theirs, key, k, sub),
+        is_binary(old) and is_binary(new) and old != new and value_at(form, at) != new,
+        reduce: socket,
+        do: (s -> s |> remember(at, old, new) |> elem(0))
+  end
+
+  def note_rows(socket, _base, _theirs, _form), do: socket
+
+  defp row_key(form, key, i) do
+    case Enum.at(Map.get(form, key) || [], i) do
+      %{"_key" => k} when is_binary(k) and k != "" -> k
+      _ -> nil
+    end
+  end
+
+  defp keyed_sub(_form, _key, nil, _sub), do: nil
+
+  defp keyed_sub(form, key, k, sub) do
+    case Enum.filter(List.wrap(Map.get(form, key)), &match?(%{"_key" => ^k}, &1)) do
+      [%{} = row] -> Map.get(row, sub)
+      _ -> nil
+    end
+  end
+
+  @doc """
   Whether the post of a row string (`posted`, its path as the page posted
   it) was typed on an older value than the one this socket last pushed
   there (`push_rows/3`), while the store still holds that one (`stored`):
