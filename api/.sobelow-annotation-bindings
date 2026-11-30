@@ -186,6 +186,7 @@ lib/barkpark/tenancy/workspace_bundle/janitor.ex	remove
 lib/barkpark/tenancy/workspace_bundle/link_href_check.ex	source
 lib/barkpark/tenancy/workspace_bundle/link_href_check.ex	write!
 lib/barkpark/tenancy/workspace_bundle/local_only.ex	release!
+lib/barkpark/tenancy/workspace_bundle/paper_slug_check.ex	source
 lib/barkpark_web/controllers/cycle_fleet_controller.ex	release_paper_render
 lib/barkpark_web/controllers/ecosystem_panel_frame_controller.ex	serve
 lib/barkpark_web/controllers/error_html.ex	render

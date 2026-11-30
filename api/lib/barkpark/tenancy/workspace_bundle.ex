@@ -803,11 +803,11 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           |> Enum.map(& &1["name"])
           |> Enum.filter(&table_exists?/1)
 
-        # No try/after: every statement below runs inside THIS transaction, so
-        # a member failure rolls back the DDL together with the data and the
-        # ORIGINAL exception propagates untouched (no after-clause exists to
-        # replace it with a 25P02 — the blindfold class of
-        # task-63a199c0a0ce2a06 cannot recur).
+        __MODULE__.PaperSlugCheck.restore!(manifest, dumps)
+
+        # No try/after: every statement below runs inside THIS transaction, so a
+        # member failure rolls back DDL and data alike, and the ORIGINAL exception
+        # propagates untouched (no after-clause makes it a 25P02, task-63a199c0a0ce2a06).
         # BRACKETED BY A BOUNDED lock_timeout — see with_ddl_lock_timeout/2.
         # These two passes are the only statements in the import that need
         # AccessExclusiveLock, and they are where a background session holding
