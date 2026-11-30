@@ -1,0 +1,17 @@
+<div data-demo-row inert>
+  <span data-demo-label>Trigger: rest, hover, focus</span>
+  <button id="tooltip-pin-rest" type="button" data-slot="tooltip-trigger" aria-label="Bold, at rest"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M7 4h7a4 4 0 0 1 0 8H7zM7 12h8a4 4 0 0 1 0 8H7z"/></svg></button>
+  <button id="tooltip-pin-hover" type="button" data-slot="tooltip-trigger" aria-label="Bold, under the pointer" data-pin="hover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M7 4h7a4 4 0 0 1 0 8H7zM7 12h8a4 4 0 0 1 0 8H7z"/></svg></button>
+  <button id="tooltip-pin-focus" type="button" data-slot="tooltip-trigger" aria-label="Bold, focused" data-pin="focus-visible"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M7 4h7a4 4 0 0 1 0 8H7zM7 12h8a4 4 0 0 1 0 8H7z"/></svg></button>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Names each button of a format bar, with its key shortcut</span>
+  <ui-tooltip id="tooltip-bold" delay="0" shortcut="mod+b">
+    <ui-tooltip-trigger><button id="tooltip-bold-trigger" type="button" data-slot="tooltip-trigger" aria-labelledby="tooltip-bold-content"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M7 4h7a4 4 0 0 1 0 8H7zM7 12h8a4 4 0 0 1 0 8H7z"/></svg></button></ui-tooltip-trigger>
+    <ui-tooltip-content id="tooltip-bold-content" data-slot="tooltip-content" role="tooltip" aria-label="Bold">Bold<ui-tooltip-shortcut id="tooltip-bold-shortcut" data-slot="tooltip-shortcut" aria-hidden="true" translate="no"></ui-tooltip-shortcut></ui-tooltip-content>
+  </ui-tooltip>
+  <ui-tooltip id="tooltip-italic" delay="0">
+    <ui-tooltip-trigger><button id="tooltip-italic-trigger" type="button" data-slot="tooltip-trigger" aria-labelledby="tooltip-italic-content"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M19 4h-9M14 20H5M15 4 9 20"/></svg></button></ui-tooltip-trigger>
+    <ui-tooltip-content id="tooltip-italic-content" data-slot="tooltip-content" role="tooltip">Italic</ui-tooltip-content>
+  </ui-tooltip>
+</div>

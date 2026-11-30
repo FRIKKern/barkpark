@@ -1,0 +1,24 @@
+/* Tooltip: UI SDK's <ui-tooltip>, a trigger (a native button, here an icon button of a format bar) and the short
+   label that names it, shown over the page in the top layer. The trigger is UI SDK's own, square, its icon printed
+   as an inline SVG in currentColor, so no mask is on the page. The label is UI SDK's: --ui-background text on a
+   --ui-foreground ground, which stands at 4.5:1 on every skin and surface, with the button's key shortcut after its
+   words, as UI SDK writes it for the platform. The showroom sets UI SDK's open delay to 0, so the label shows as its
+   button takes focus or comes under the pointer. With no script, each label is printed beside its button. The focus
+   ring is base.css's, drawn once for every part. */
+
+[data-slot="tooltip-trigger"] {
+  width: calc(var(--ui-spacing) * 8);
+  padding-inline: 0;
+}
+
+[data-slot="tooltip-content"] {
+  --bark-tooltip-text: 0.8125rem;
+
+  font-size: var(--bark-tooltip-text);
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+[data-slot="tooltip-shortcut"] {
+  margin-inline-start: calc(var(--ui-spacing) * 2);
+}

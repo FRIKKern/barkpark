@@ -29,6 +29,7 @@ import { LAYER_CASES } from './layer-cases.mjs'
 import { PLACEMENT_CASES } from './placement-cases.mjs'
 import { NUMBER_CASES } from './number-cases.mjs'
 import { INDICATOR_CASES } from './indicator-cases.mjs'
+import { GUARD_CASES } from './guard-cases.mjs'
 import { SLIDER_CASES } from './slider-cases.mjs'
 import { REST_CASES } from './rest-cases.mjs'
 import { POINTER_CASES } from './pointer-cases.mjs'
@@ -620,6 +621,7 @@ steps.push({
   ...SLIDER_CASES,
   ...NUMBER_CASES,
   ...INDICATOR_CASES,
+  ...GUARD_CASES,
   ...REST_CASES,
   ...POINTER_CASES,
   ...PAGE_CASES,
