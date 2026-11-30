@@ -869,12 +869,19 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # patch to another workspace's desk URL with the same dataset slug kept the
   # old workspace's tree, menus and forms (task-15bd2128c7dbcd2a).
   # Keyed on the workspace and project only (`Bulk` keys the same): the
-  # caller context in `scope` is rebuilt per call.
-  defp desk(%{dataset: dataset, scope: key} = desk, dataset, scope, assigns) do
-    if key == tree_scope(scope), do: desk, else: desk(nil, dataset, scope, assigns)
+  # caller context in `scope` is rebuilt per call. And while no schema was
+  # saved since (`EditorBuild.schema_version/1`, task-048d164f3ecb4edd): a
+  # type added or changed mid-session shows at the next click.
+  defp desk(%{dataset: dataset, scope: key, schema: version} = desk, dataset, scope, assigns) do
+    if key == tree_scope(scope) and version == EditorBuild.schema_version(scope),
+      do: desk,
+      else: desk(nil, dataset, scope, assigns)
   end
 
   defp desk(_stale, dataset, scope, assigns) do
+    # Read before the build: a schema saved during it moves the version.
+    version = EditorBuild.schema_version(scope)
+
     # The Studio's pane walk builds this same tree for the editor; it takes
     # this one when the key matches (`EditorBuild`).
     gated =
@@ -887,6 +894,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     %{
       dataset: dataset,
       scope: tree_scope(scope),
+      schema: version,
       root: root,
       gated: EditorBuild.keep(gated, dataset, scope, assigns),
       nodes: Tree.index(root),
