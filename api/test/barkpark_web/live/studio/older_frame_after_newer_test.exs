@@ -16,12 +16,20 @@ defmodule BarkparkWeb.Studio.OlderFrameAfterNewerTest do
   can commit last, on one node. The frames below carry both, and where the
   two orders disagree the editor ends on the save that committed last. A
   frame with no event id falls back to the stamp.
+
+  task-52abb7dd314336e1: the same holds between another editor's frame and
+  this tab's own last save. A's save carries its event id
+  (`Document.event_id`), so a frame that committed after it is taken though
+  it was stamped before it, and one that committed before it is dropped
+  though it was stamped after it.
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Content.Broadcast
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
+  import Ecto.Query, only: [from: 2]
 
   @dataset "production"
 
@@ -104,6 +112,41 @@ defmodule BarkparkWeb.Studio.OlderFrameAfterNewerTest do
 
   defp title(a), do: assigns(a).editor_form["title"]
 
+  # A's own save of "From A", and its `mutation_events` id.
+  defp own_save(a) do
+    BarkparkWeb.EditorPost.hook(a, "autosave", %{
+      "doc" => %{"title" => "From A"},
+      "_target" => ["doc", "title"]
+    })
+
+    render(a)
+    own = assigns(a).editor_doc
+    assert own.title == "From A"
+
+    ev =
+      Barkpark.Repo.one(from(e in "mutation_events", where: e.rev == ^own.rev, select: max(e.id)))
+
+    assert is_integer(ev)
+    {own, ev}
+  end
+
+  # B's save as its frame would carry it: event id `ev`, stamped `secs`
+  # seconds from A's own save.
+  defp b_frame(base, own, ev, secs, title) do
+    %{
+      base
+      | rev: "#{base.rev}-b",
+        event_id: ev,
+        doc: %{
+          base.doc
+          | title: title,
+            updated_at: DateTime.add(own.updated_at, secs, :second)
+        }
+    }
+  end
+
+  defp seen_title(a), do: Lifecycle.seen_doc(assigns(a)).title
+
   for surface <- [:desk, :studio] do
     @surface surface
 
@@ -182,6 +225,52 @@ defmodule BarkparkWeb.Studio.OlderFrameAfterNewerTest do
       render(a)
 
       assert title(a) == "From B2", "B1's older stamp put #{inspect(title(a))} back"
+    end
+
+    # task-52abb7dd314336e1: the same disagreement between B's frame and this
+    # tab's own last save (`fresher/2`). B stamped first and waited for A's
+    # row lock, so B committed after A: the store holds B's.
+    test "#{surface}: B's frame committed after A's own save but stamped before it: B's text",
+         c do
+      a = open(c, @surface)
+      base = b0(c, a)
+      {own, ev} = own_save(a)
+
+      send(a.pid, {:doc_updated, b_frame(base, own, ev + 1, -1, "From B late")})
+      render(a)
+
+      assert title(a) == "From B late",
+             "B committed last but A's own save put #{inspect(title(a))} over it"
+
+      assert seen_title(a) == "From B late"
+    end
+
+    # The mirror: A stamped first and committed last.
+    test "#{surface}: B's frame committed before A's own save but stamped after it: A's text",
+         c do
+      a = open(c, @surface)
+      base = b0(c, a)
+      {own, ev} = own_save(a)
+
+      send(a.pid, {:doc_updated, b_frame(base, own, ev - 1, 1, "From B early")})
+      render(a)
+
+      assert title(a) == "From A",
+             "A committed last but B's later stamp put #{inspect(title(a))} over it"
+
+      assert seen_title(a) == "From A"
+    end
+
+    test "#{surface}: control: B's frame with no event id, stamped before A's own save: A's text",
+         c do
+      a = open(c, @surface)
+      base = b0(c, a)
+      {own, _ev} = own_save(a)
+
+      send(a.pid, {:doc_updated, b_frame(base, own, nil, -1, "From B stale")})
+      render(a)
+
+      assert title(a) == "From A", "B's older stamp put #{inspect(title(a))} over A's save"
     end
   end
 end

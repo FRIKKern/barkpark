@@ -246,7 +246,9 @@ defmodule Barkpark.Content.Broadcast do
           project_id: doc.project_id
         )
 
-        {:ok, doc}
+        # The writer learns the save's place in commit order, as the frame
+        # carries it (task-52abb7dd314336e1).
+        {:ok, %{doc | event_id: ev.id}}
 
       error ->
         error

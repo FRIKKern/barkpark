@@ -118,13 +118,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
 
     # A page drawn before the desk's dialog told a shared key apart by its
     # copy (task-65892f12368a60c3): its dialog keeps the index.
-    if assigns[:editor_dialog_index_ids] == true,
-      do: Map.put(counts, :dialog_index_ids, true),
+    counts =
+      if assigns[:editor_dialog_index_ids] == true,
+        do: Map.put(counts, :dialog_index_ids, true),
+        else: counts
+
+    # A page drawn before inner item containers took the outer rows' keys
+    # (task-8fcca3149813ccb9): its item ids keep the outer indexes.
+    if assigns[:editor_item_index_ids] == true,
+      do: Map.put(counts, :item_index_ids, true),
       else: counts
   end
 
   @doc """
-  `data-bp-rt-ids` on the editor form: \"dialogs\" when so and the desk's
+  `data-bp-rt-ids` on the editor form: \"items\" when so and the ids of
+  inner item containers name their outer rows by key too
+  (task-8fcca3149813ccb9), \"dialogs\" when so but those by the outer
+  indexes and the desk's
   dialog tells a shared key apart by its copy too (task-65892f12368a60c3),
   \"copies\" when a row's rich text
   and its text inputs are drawn under the keys of the row and of each row
@@ -142,7 +152,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RowMounts do
       assigns[:editor_outer_index_ids] == true -> "rows"
       assigns[:editor_shared_index_ids] == true -> "paths"
       assigns[:editor_dialog_index_ids] == true -> "copies"
-      true -> "dialogs"
+      assigns[:editor_item_index_ids] == true -> "dialogs"
+      true -> "items"
     end
   end
 
