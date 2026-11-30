@@ -717,7 +717,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
         sent = doc
 
         {doc, typed} =
-          TextRejoin.split(socket, units, params["_bp_seen"], doc, targets, :autosave)
+          TextRejoin.split(
+            socket,
+            units,
+            params["_bp_seen"],
+            doc,
+            targets ++ TextRejoin.row_targets(rows, path),
+            :autosave
+          )
 
         based =
           socket
