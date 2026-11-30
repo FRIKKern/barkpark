@@ -1295,10 +1295,16 @@ customElements.define("bp-rich-text-editor", BpRichTextEditor);
 // Another editor's save of a rich text in an object, put into this page's
 // editor in place: bp-rt-remote.js, served next to this file. And a row's
 // editor posting under the row's place after a reorder: bp-rt-rename.js.
+// And words still waiting to post when a patch takes a row's editor off the
+// page: bp-rt-leaving.js.
 (() => {
   const self = document.currentScript;
   if (!self || !self.src) return;
-  for (const [file, mark] of [["bp-rt-remote.js", "bpRtRemote"], ["bp-rt-rename.js", "bpRtRename"]]) {
+  for (const [file, mark] of [
+    ["bp-rt-remote.js", "bpRtRemote"],
+    ["bp-rt-rename.js", "bpRtRename"],
+    ["bp-rt-leaving.js", "bpRtLeaving"],
+  ]) {
     const attr = "data-" + mark.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
     if (document.querySelector(`script[${attr}]`)) continue;
     const s = document.createElement("script");
