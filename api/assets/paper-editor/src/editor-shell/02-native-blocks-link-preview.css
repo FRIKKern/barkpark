@@ -213,7 +213,7 @@
       --paper-font-mono:   var(--font-mono);
 
       position: fixed; z-index: 200;
-      width: 280px;
+      width: 280px; max-width: calc(100vw - 12px); box-sizing: border-box;
       display: flex; flex-direction: column;
       padding: 6px 0 4px;
       background: var(--paper-chrome-bg);
@@ -294,11 +294,13 @@
       text-transform: uppercase; letter-spacing: 0.1em; font-size: 10px;
       opacity: 0.85;
     }
-    /* Footer hint bar with <kbd> chips for the keyboard contract. */
+    /* Footer hint bar with <kbd> chips for the keyboard contract. One line at
+       any width, like the [[ picker: a host's longer words end in an ellipsis. */
     .bp-slash-foot {
       border-top: 1px solid var(--paper-rule-soft);
       margin-top: 4px; padding: 8px 14px 4px;
       font-size: 10.5px; color: var(--paper-ink-faint); letter-spacing: 0.04em;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .bp-slash-foot-sep { opacity: 0.6; margin: 0 2px; }
     .bp-slash-foot kbd {
