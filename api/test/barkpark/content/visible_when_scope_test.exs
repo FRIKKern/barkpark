@@ -45,6 +45,29 @@ defmodule Barkpark.Content.VisibleWhenScopeTest do
     end
   end
 
+  describe "count operators" do
+    test "count_eq 2.0 counts like count_eq 2" do
+      field = fn op, n ->
+        %{"name" => "x", "visibleWhen" => %{"field" => "tags", "operator" => op, "value" => n}}
+      end
+
+      two = %{"tags" => ["a", "b"]}
+      one = %{"tags" => ["a"]}
+
+      cases = [{"count_eq", 2.0}, {"count_neq", 1.0}, {"count_gt", 1.0}, {"count_lt", 3.0}]
+
+      for {op, n} <- cases do
+        assert FieldVisibility.visible?(field.(op, n), two), "#{op} #{n}"
+        assert FieldVisibility.visible?(field.(op, trunc(n)), two), "#{op} #{trunc(n)}"
+      end
+
+      refute FieldVisibility.visible?(field.("count_eq", 2.0), one)
+      refute FieldVisibility.visible?(field.("count_gt", 1.0), one)
+      # a fractional count stays unevaluable, so the field shows
+      assert FieldVisibility.visible?(field.("count_eq", 1.5), one)
+    end
+  end
+
   # Ruling on task-9905a69475b1ff3b, option (b): scope changes what Studio shows,
   # not what the server checks. A required field a parent-scoped predicate hides
   # is still validated, as in Sanity; skipping it is a separate owner question.

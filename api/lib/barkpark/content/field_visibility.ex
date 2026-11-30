@@ -211,6 +211,13 @@ defmodule Barkpark.Content.FieldVisibility do
   defp walk_path(_, _), do: nil
 
   defp apply_op("eq", value, expected), do: value == expected
+
+  # A whole float (2.0, as JSON may carry it) counts like its integer, as the
+  # Studio reads it; a fractional one stays unevaluable and holds.
+  defp apply_op(op, value, n)
+       when op in ~w(count_eq count_neq count_gt count_lt) and is_float(n) and n == trunc(n),
+       do: apply_op(op, value, trunc(n))
+
   defp apply_op("count_eq", value, n) when is_integer(n), do: count_of(value) == n
   defp apply_op("count_neq", value, n) when is_integer(n), do: count_of(value) != n
   defp apply_op("count_gt", value, n) when is_integer(n), do: count_of(value) > n
