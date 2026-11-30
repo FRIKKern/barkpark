@@ -3,8 +3,8 @@
 // alone, so it may not reach anything else in this file. An expect returns true or a reason. Keys go through the
 // browser's own input pipeline, one key per entry, on a US layout. The check focuses the part's heading first; the
 // first Tab lands on the menubar's File trigger (the pinned rows are inert). Its triggers, in order: File, Edit and
-// the disabled Share, which has no menu. File's items: New, Save, Export (disabled). Edit's: Undo, Redo (disabled),
-// Paste. UI SDK's menubar stops on a disabled trigger, which stays focusable and says it is disabled.
+// the disabled Share, which has no menu. File's items: New, Export (disabled).
+// Edit's: Undo, Paste. UI SDK's menubar stops on a disabled trigger, which stays focusable and says it is disabled.
 
 export function setup() {}
 
