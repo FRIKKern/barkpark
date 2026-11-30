@@ -12,7 +12,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
-  alias BarkparkWeb.Studio.StudioLive.{LeaveScope, PaperCanvas, PostedEdits, PostPath, Shared}
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    LeaveScope,
+    PaperCanvas,
+    PostedEdits,
+    PostPath,
+    RemovedRows,
+    Shared
+  }
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
@@ -282,6 +290,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
+      # A row the other editor removed stays removed; A's words in one A
+      # changed go to the banner (`RemovedRows`, task-4e5a5f644b7c38cc).
+      {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
+
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
       changed? = Shared.widget_values_changed?(schema, local, form)
       # The page's next post of an unsaved field is made on the stored value
@@ -315,9 +327,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         )
         |> RichTextRemote.push_held(base, theirs)
         |> TextConfirmed.redrawn(socket)
+        |> then(&if(lost == [], do: &1, else: RichTextRemote.DroppedRows.keep(&1, lost)))
 
       {socket, clashed}
     end
+  end
+
+  # A list that, without the rows theirs removed, is theirs no longer
+  # clashes: A's words in those rows are in `lost`.
+  defp removed_rows(mine, clashed, base, theirs) do
+    Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
+      case RemovedRows.drop(key, value, Map.get(base, key), Map.get(theirs, key)) do
+        {^value, _} ->
+          {mine, clashed, lost}
+
+        {rows, words} ->
+          clashed = if rows == Map.get(theirs, key), do: List.delete(clashed, key), else: clashed
+          {Map.put(mine, key, rows), clashed, lost ++ words}
+      end
+    end)
   end
 
   defp field_clash(typed, base, mine_value, theirs_value, schema, key, {mine, clashed, kept}) do
