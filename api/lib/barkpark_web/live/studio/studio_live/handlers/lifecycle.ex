@@ -313,8 +313,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           end
         end)
 
-      # A row the other editor removed stays removed; A's words in one A
-      # changed go to the banner (`RemovedRows`, task-4e5a5f644b7c38cc).
+      # A row the other editor removed stays removed, and one it added
+      # stays; A's words in a removed one A changed go to the banner
+      # (`RemovedRows`, task-4e5a5f644b7c38cc, task-12aac8153ae09b62).
       {mine, clashed, lost} = removed_rows(mine, clashed, base, theirs)
 
       form = Map.merge(theirs, Map.filter(mine, fn {key, _} -> Map.has_key?(local, key) end))
@@ -356,15 +357,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
     end
   end
 
-  # A list that, without the rows theirs removed, is theirs no longer
-  # clashes: A's words in those rows are in `lost`.
+  # A list that, without the rows theirs removed and with the rows it
+  # added, is theirs no longer clashes: A's words in the removed rows are
+  # in `lost`.
   defp removed_rows(mine, clashed, base, theirs) do
     Enum.reduce(mine, {mine, clashed, []}, fn {key, value}, {mine, clashed, lost} ->
-      case RemovedRows.drop(key, value, Map.get(base, key), Map.get(theirs, key)) do
-        {^value, _} ->
+      {b, t} = {Map.get(base, key), Map.get(theirs, key)}
+      {rows, words} = RemovedRows.drop(key, value, b, t)
+
+      case RemovedRows.add(rows, b, t) do
+        ^value ->
           {mine, clashed, lost}
 
-        {rows, words} ->
+        rows ->
           clashed = if rows == Map.get(theirs, key), do: List.delete(clashed, key), else: clashed
           {Map.put(mine, key, rows), clashed, lost ++ words}
       end
