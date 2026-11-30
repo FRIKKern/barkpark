@@ -1,0 +1,34 @@
+/* Popover: UI SDK's <ui-popover>, a trigger (a native button) and the small panel it opens under it in the top layer,
+   not modal: Tab moves from the panel's field to its close button and on out of it, and focus leaving, Escape or the
+   close button closes it with focus back on the trigger. The trigger and the close button keep UI SDK's own look,
+   the dialog's trigger's, plain at rest and on the muted fill under the pointer and when pressed. The panel takes the
+   text field's --ui-input edge, so it stands at 3:1 against the page; its ground, shadow and type are UI SDK's. The
+   address field inside is the text field part's. The close button sits in the panel's top corner, its cross printed as
+   an inline SVG in currentColor, so no mask is on the page. Printed with no script, the panel is drawn in place under
+   its trigger, so every word of it is read. The focus ring is base.css's, drawn once for every part. */
+
+[data-slot="popover-content"] {
+  border-color: var(--ui-input);
+}
+
+/* Only printed with no script: an open panel carries data-open, and a closed one is hidden. */
+[data-slot="popover-content"]:not([data-open]) {
+  position: relative;
+}
+
+/* The title's line is as tall as the close button and leaves room beside it, so the focus ring drawn round the
+   button, its gap and halo, falls on the panel's ground and never on the title or the description. */
+[data-slot="popover-title"] {
+  min-height: calc(var(--ui-spacing) * 8);
+  padding-inline-end: calc(var(--ui-spacing) * 10);
+}
+
+[data-slot="popover-content"] [data-slot="field"] {
+  width: auto;
+}
+
+[data-popover-corner] {
+  position: absolute;
+  top: calc(var(--ui-spacing) * 3);
+  right: calc(var(--ui-spacing) * 3);
+}

@@ -1,0 +1,30 @@
+<div data-demo-row inert>
+  <span data-demo-label>Trigger: rest, hover, pressed, focus, open</span>
+  <button id="popover-plant-space-pin-trigger-rest" data-slot="popover-trigger" aria-haspopup="dialog" aria-expanded="false" type="button" data-closed="">Rest</button>
+  <button id="popover-plant-space-pin-trigger-hover" data-slot="popover-trigger" aria-haspopup="dialog" aria-expanded="false" type="button" data-closed="" data-pin="hover">Hover</button>
+  <button id="popover-plant-space-pin-trigger-pressed" data-slot="popover-trigger" aria-haspopup="dialog" aria-expanded="false" type="button" data-closed="" data-pin="hover active">Pressed</button>
+  <button id="popover-plant-space-pin-trigger-focus" data-slot="popover-trigger" aria-haspopup="dialog" aria-expanded="false" type="button" data-closed="" data-pin="focus-visible">Focus</button>
+  <button id="popover-plant-space-pin-trigger-open" data-slot="popover-trigger" aria-haspopup="dialog" aria-expanded="true" type="button" data-open="">Open</button>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Inside the open popover, the close button: rest, hover, pressed, focus</span>
+  <button id="popover-plant-space-pin-close-rest" type="button" aria-label="Close, at rest" data-slot="popover-close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <button id="popover-plant-space-pin-close-hover" type="button" aria-label="Close, under the pointer" data-slot="popover-close" data-pin="hover"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <button id="popover-plant-space-pin-close-pressed" type="button" aria-label="Close, pressed" data-slot="popover-close" data-pin="hover active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+  <button id="popover-plant-space-pin-close-focus" type="button" aria-label="Close, reached by the keys" data-slot="popover-close" data-pin="focus-visible"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Opens under its trigger</span>
+  <ui-popover id="popover-plant-space-link">
+    <ui-popover-trigger><button id="popover-plant-space-link-trigger" type="button" data-slot="popover-trigger" aria-haspopup="dialog" aria-expanded="false" data-closed="">Add link</button></ui-popover-trigger>
+    <ui-popover-content id="popover-plant-space-link-content" data-slot="popover-content" side="bottom" align="start" side-offset="8">
+      <ui-popover-title id="popover-plant-space-link-title" role="heading" aria-level="2" data-slot="popover-title">Add a link</ui-popover-title>
+      <ui-popover-description id="popover-plant-space-link-description" role="paragraph" data-slot="popover-description">The selected words link to this address.</ui-popover-description>
+      <ui-field id="popover-plant-space-link-address-field" data-slot="field">
+        <ui-field-label id="popover-plant-space-link-address-field-label" data-slot="field-label">Address</ui-field-label>
+        <ui-input><input id="popover-plant-space-link-address" data-slot="input" type="url" placeholder="https://example.com"></ui-input>
+      </ui-field>
+      <ui-popover-close><button id="popover-plant-space-link-close" type="button" aria-label="Close" data-slot="popover-close" data-popover-corner=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></ui-popover-close>
+    </ui-popover-content>
+  </ui-popover>
+</div>
