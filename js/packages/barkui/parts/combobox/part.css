@@ -7,7 +7,7 @@
    pointer, --ui-muted when disabled. UI SDK sits the button inside the box's end with no edge or fill of its own;
    here box and button stand side by side in a plain [data-combobox-row] flex row, as the password input's field and
    button do, so the button marks itself at 3:1 with the same --ui-input edge, and base.css's ring around the box is
-   not covered by it. The button takes no look under the pointer: a click on it opens the list, which leaves the
+   drawn whole beside it. The button takes no look under the pointer: a click on it opens the list, which leaves the
    pointer resting there. It holds the chevron as an inline SVG in --ui-muted-foreground, turned while the list is
    open, as the select's trigger does. The list takes the select's look: the text field's --ui-input edge, so it
    stands at 3:1 against the page, the highlighted option drawn on --ui-primary, so it stands at 3:1 like a filled
