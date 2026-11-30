@@ -216,5 +216,18 @@ await check("mouseover shows after the delay, mouseout hides after its delay; a 
   assert.equal(document.body.querySelector(".bp-link-preview"), null, "card removed on disconnect");
 });
 
+await check("over, out, over within the hide delay opens the card", async () => {
+  const { canvas, a } = await mount();
+  const lp = canvas._linkPreview;
+  lp._delay = 40; lp._hideDelay = 10;
+  a.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+  a.dispatchEvent(new window.MouseEvent("mouseout", { bubbles: true, relatedTarget: document.body }));
+  a.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+  await tick(80);
+  assert.equal(lp.isOpen(), true, "the earlier hide did not cancel the new show");
+  canvas.remove();
+  await tick(0);
+});
+
 if (failures) { console.log(`\n${failures} failing`); process.exit(1); }
 console.log("\nOK");

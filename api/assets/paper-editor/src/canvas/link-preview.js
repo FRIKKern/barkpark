@@ -121,6 +121,8 @@ export class LinkPreview {
       this._cancelHide();
       return;
     }
+    // A hide left by a quick out-and-back would fire later and cancel this show.
+    this._cancelHide();
     this._cancelShow();
     this._showTimer = setTimeout(() => this.showFor(info.el), this._delay);
   }
