@@ -44,6 +44,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
   alias Barkpark.Content.PortableTextMerge
   alias BarkparkWeb.Components.Fields.CompositeField
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
+  alias BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText
   alias BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowConfirmed
   alias BarkparkWeb.Studio.StudioLive.RejoinForm
@@ -74,6 +75,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed do
     )
     |> Map.merge(rich_drawn(schema, form))
     |> Map.merge(RowConfirmed.drawn(schema, form))
+    |> Map.merge(PlainRowText.drawn(schema, form))
   end
 
   def drawn(_schema, _form), do: %{}

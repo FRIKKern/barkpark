@@ -30,7 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
   alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
   alias BarkparkWeb.Studio.StudioLive.MergedRows
-  alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper}
 
   @doc false
   def maybe_open_shares(socket, %{"shares" => "open"}) do
@@ -1259,84 +1259,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             {ids, []}
         end
 
-      # `walled` tracks label-spine rejections separately from plugin halts and
-      # generic failures (authoring-excellence D14): a wall rejection carries a
-      # fix and must say so — "cancelled by plugin rules" would misattribute
-      # it, "failed" would hide it. The first rejection's detail rides the
-      # flash so the author sees a concrete field/rule/fix, not just a count.
-      {{ok, halted, err, walled, wall_detail}, unchanged} =
-        Enum.reduce(ids_to_run, {{0, 0, 0, 0, nil}, 0}, fn id, {acc, unchanged} ->
-          {ok, halted, err, walled, wall_detail} = acc
-
+      tally =
+        Enum.reduce(ids_to_run, %BulkTally{}, fn id, tally ->
           result =
             case kind do
               :publish -> Content.publish_document(id, type, dataset, opts)
               :unpublish -> Content.unpublish_document(id, type, dataset, opts)
             end
 
-          step =
-            case result do
-              {:ok, _} ->
-                {ok + 1, halted, err, walled, wall_detail}
-
-              {:error, {:halted, _}} ->
-                {ok, halted + 1, err, walled, wall_detail}
-
-              {:error, {:label_spine, details}} ->
-                {ok, halted, err, walled + 1, wall_detail || format_wall_details(details)}
-
-              # The E3/E4 wall shapes (authoring-excellence D80): an unknown-tag or
-              # near-duplicate rejection is a WALL block, not a generic failure —
-              # fold both into the `walled` accumulator (first-wall_detail idiom) so
-              # the batch flash attributes them to the wall with a concrete fix.
-              {:error, {:unknown_tag, payload}} ->
-                {ok, halted, err, walled + 1, wall_detail || format_wall_details(payload)}
-
-              {:error, {:duplicate_of, payload}} ->
-                {ok, halted, err, walled + 1, wall_detail || format_wall_details(payload)}
-
-              # Nothing to do is not a failure: publishing a document with no
-              # draft (already published, no pending changes) or unpublishing one
-              # that is not published. It used to be counted "failed".
-              {:error, :not_found} ->
-                :unchanged
-
-              _ ->
-                {ok, halted, err + 1, walled, wall_detail}
-            end
-
-          case step do
-            :unchanged -> {acc, unchanged + 1}
-            next -> {next, unchanged}
-          end
+          BulkTally.add(tally, result)
         end)
 
       verb = if kind == :publish, do: "Published", else: "Unpublished"
       advisories = Warnings.drain()
+      flash = BulkTally.flash(tally, verb, length(ids))
 
       flash =
-        cond do
-          walled > 0 ->
-            "#{verb} #{ok} of #{length(ids)}. #{walled} blocked by the publish wall — " <>
-              "#{wall_detail}" <>
-              if(halted > 0, do: " (#{halted} cancelled by plugin rules)", else: "") <>
-              if(err > 0, do: " (#{err} failed)", else: "")
-
-          halted > 0 and err == 0 ->
-            "#{verb} #{ok} of #{length(ids)}. #{halted} cancelled by plugin rules."
-
-          halted > 0 and err > 0 ->
-            "#{verb} #{ok} of #{length(ids)}. #{halted} cancelled by plugin rules (#{err} failed)."
-
-          err == 0 ->
-            "#{verb} #{ok} of #{length(ids)}"
-
-          true ->
-            "#{verb} #{ok} of #{length(ids)} (#{err} failed)"
-        end
-
-      flash =
-        case bulk_skip_note(kind, unchanged, length(referenced)) do
+        case bulk_skip_note(kind, tally.unchanged, length(referenced)) do
           "" -> flash
           note -> String.trim_trailing(flash, ".") <> "." <> note
         end
