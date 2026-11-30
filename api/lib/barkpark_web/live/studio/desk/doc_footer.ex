@@ -43,6 +43,7 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
   alias Phoenix.LiveView.JS
 
@@ -153,10 +154,17 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
     """
   end
 
-  @doc "The footer's words for the open document."
+  @doc """
+  The footer's words for the open document. The time is the newest stored
+  version this tab has seen (`Lifecycle.seen_doc/1`): its own row, or
+  another editor's save taken in since, as TanStack's DocFooter counts from
+  the document it holds (task-762917dbb9ef6000). `editor_doc` alone stays
+  this tab's own row, so after another editor's save the footer counted from
+  when this page opened the document.
+  """
   @spec status(map(), DateTime.t()) :: String.t()
   def status(assigns, now \\ DateTime.utc_now()) do
-    doc = assigns[:editor_doc] || %{}
+    doc = Lifecycle.seen_doc(assigns) || %{}
     at = Map.get(doc, :updated_at)
 
     cond do
