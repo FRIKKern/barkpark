@@ -9,10 +9,10 @@
       "source": "js/packages/core",
       "tarball": "barkpark-core.tgz",
       "version": "1.0.0-preview.3",
-      "source_digest": "sha256:fb042768e3bfa92e09063fdb9fb1b77589a48c18266cc3f70b4afd0e5a1998d0",
-      "tarball_digest": "sha256:52ebfbbb67df598e0d9b5fbb003f5c5e64be9113b4404e078c327456855ed7f6",
-      "cut_at": "2026-11-22",
-      "cut_from_commit": "a3b4672016e76038e3365d92cebe40851048b5e8"
+      "source_digest": "sha256:ce2ad7c9d1213d1b1c410bcfcf0011d291ffc8df458faab9dbc96a2e3130fdb1",
+      "tarball_digest": "sha256:73bf6e04587a0ff02e4993777fa35278fb2bc77b5cbc2c79ad2edb2b3a340594",
+      "cut_at": "2026-11-30",
+      "cut_from_commit": "8b7323e25b1fd6a06c4c3a38a8283e9447b17c2f"
     },
     "@barkpark/react": {
       "source": "js/packages/react",

@@ -68,6 +68,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
   alias BarkparkWeb.Studio.StudioLive.LeaveAsk
+  alias BarkparkWeb.Studio.StudioLive.LeftPost
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.RejoinForm
 
@@ -535,11 +536,15 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   # A typed edit of the form: the editor's, and a step of the document's
   # undo when it landed (`DocUndo`).
-  def handle_event("autosave" = event, params, socket),
-    do:
-      DocUndo.around(event, params, socket, fn socket ->
-        EditorHost.handle_event(event, params, socket)
-      end)
+  # A reading of the page before a patch took a row's rich text editor off
+  # it comes decoded (`LeftPost`).
+  def handle_event("autosave" = event, params, socket) do
+    params = LeftPost.params(params)
+
+    DocUndo.around(event, params, socket, fn socket ->
+      EditorHost.handle_event(event, params, socket)
+    end)
+  end
 
   # The document's undo and redo, Mod+Z and Shift+Mod+Z (`DocUndo`).
   def handle_event("desk-undo", params, socket), do: DocUndo.handle_event(params, socket)

@@ -18,7 +18,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
     * on a rejoin, a post the page typed on a value this socket never sent
       (`RemoteValues.born_untaken?/3`) is held unless the page's digest is
       the stored string's (`untaken?/4`): B swapped, replaced or wrote the
-      row while the page was away.
+      row while the page was away;
+    * on a live socket, B's save that changes it is pushed and numbered
+      (`RemoteValues.push_rows/3`, or remembered under A's kept words on a
+      dirty form, `note_rows/4`), and a post still numbered from before is
+      held (`RemoteValues.row_lagging?/4`, task-f05ca7af500ceee6).
 
   The digest of one family never matches another's: a keyed row's
   (`RowConfirmed.digest/3`) or a top-level string's.
@@ -70,6 +74,40 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
       Enum.any?(subs, &(is_map(&1) and &1["name"] == sub)) and
         RemoteValues.free_text?(%{fields: subs}, sub)
 
+  @doc """
+  How many rows at the head of the list at `key` sit at the same index in
+  `base`, `theirs` and `form` (task-8527909c476dd3ef). A side with as many
+  rows as `base` shifts none. One that added or dropped rows shifts from
+  the first index whose row differs from `base` and is found at another
+  index of the other list (a row put in front, or one dropped); with no
+  such row, rows were only added or dropped at the end, so every row both
+  hold stays where it was. Rows from there on are paired by index with
+  another row on some side, so B's change there is noted nowhere
+  (task-f8b0e61c798e9f49).
+  """
+  def aligned(base, theirs, form, key) do
+    rows = List.wrap(Map.get(base, key))
+
+    min(
+      unshifted(rows, List.wrap(Map.get(theirs, key))),
+      unshifted(rows, List.wrap(Map.get(form, key)))
+    )
+  end
+
+  defp unshifted(base, side) when length(base) == length(side), do: length(side)
+
+  defp unshifted(base, side) do
+    base
+    |> Enum.zip(side)
+    |> Enum.with_index()
+    |> Enum.find_value(min(length(base), length(side)), fn {{b, s}, i} ->
+      if b != s and (elsewhere?(b, side, i) or elsewhere?(s, base, i)), do: i
+    end)
+  end
+
+  defp elsewhere?(row, rows, i),
+    do: rows |> Enum.with_index() |> Enum.any?(fn {r, j} -> j != i and r == row end)
+
   @doc "The digest of `value`, the string `sub` of a row that names no one row."
   def digest(sub, value) when is_binary(sub) and is_binary(value),
     do: TextConfirmed.digest(Enum.join(["plain", sub, value], <<0>>))
@@ -94,8 +132,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.PlainRowText do
   not the stored string's.
   """
   def untaken?(socket, seen, [_key, _i, sub] = path, stored) when is_binary(stored) do
-    RemoteValues.born_untaken?(socket, path, seen) and
-      Map.get(seen_oks(seen), RemoteValues.input_name(path)) != digest(sub, stored)
+    RemoteValues.row_lagging?(socket, path, seen, stored) or
+      (RemoteValues.born_untaken?(socket, path, seen) and
+         Map.get(seen_oks(seen), RemoteValues.input_name(path)) != digest(sub, stored))
   end
 
   def untaken?(_socket, _seen, _path, _stored), do: false

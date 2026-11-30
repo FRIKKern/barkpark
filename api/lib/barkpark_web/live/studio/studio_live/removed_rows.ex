@@ -1,7 +1,8 @@
 defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   @moduledoc """
   A row another editor removed stays removed on a dirty form
-  (task-4e5a5f644b7c38cc).
+  (task-4e5a5f644b7c38cc), and a row it added stays added
+  (task-12aac8153ae09b62).
 
   A's save of a change in a list did not land, so the list is one of A's
   unsaved fields. B removes a row of it and saves. The list clashes
@@ -17,6 +18,31 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   (`DroppedRows.keep/2`); a later post of the row is dropped by the fold
   and its words go to the banner as well (`DroppedRows.plain/5`).
 
+  The mirror: B adds a row and saves. A's form kept A's list without it,
+  and A's next post deleted it, with no banner. So the list A keeps takes
+  each keyed row theirs holds and the base did not (`add/3`), placed after
+  the row in front of it in theirs, or first.
+
+  And a move (task-f9073c4c560099a3): B moves a row and saves. A's form kept
+  A's list in the old order, and A's next post wrote it back, with no banner.
+  So when A's list holds the rows it shares with the base in the base's
+  order (A moved none), the rows it shares with theirs take theirs' order
+  (`order/3`). A's words stay in A's rows; a row only A holds keeps its
+  place. A list A reordered itself keeps A's order. A list inside a row A,
+  the base and theirs all hold is read the same way, as its own list
+  (task-8174ce427cd803b3): B's move of the items in a section stands.
+
+  Each list inside a row A, the base and theirs all hold loses the rows
+  theirs dropped and takes the ones it added, as the outer list does
+  (task-31ae84365977189e): A's words in an item B removed go to the banner
+  under the item's input.
+
+  When in doubt the field keeps its clash, as before the walk (#31264
+  review): a row B removed that A changed where the banner cannot say it
+  (below its own strings, as in a sub-item or its rich text) stays as A has
+  it, and a key that sits in more than one list of the field (B or A moved
+  it between sections) is neither added nor dropped.
+
   Rows are read by `_key`, as `MergedRows` reads them: only a list whose
   `_key`s are unique in all three, and never a keyless row.
   """
@@ -26,8 +52,16 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   `theirs` dropped, and A's words in the ones A changed, `{name, [text]}`
   with `name` the row's input under `key` at its index in `mine`.
   """
-  def drop(key, mine, base, theirs)
-      when is_list(mine) and is_list(base) and is_list(theirs) do
+  def drop(key, mine, base, theirs),
+    do: drop_at("doc[#{key}]", mine, base, theirs, moved(mine, base, theirs))
+
+  # `drop/4` of the list A's page names `at`: each row it keeps that base and
+  # theirs hold too loses, in each list inside it, the rows theirs dropped
+  # (task-31ae84365977189e), A's words named under the row's input. A row
+  # whose key is `moved`, or that A changed where the banner cannot say it,
+  # stays as A has it: the field keeps its clash, as before the walk.
+  defp drop_at(at, mine, base, theirs, moved)
+       when is_list(mine) and is_list(base) and is_list(theirs) do
     if Enum.all?([mine, base, theirs], &keyed?/1) do
       was = by_key(base)
       now = by_key(theirs)
@@ -36,9 +70,18 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
         mine
         |> Enum.with_index()
         |> Enum.reduce({[], []}, fn {%{"_key" => k} = row, i}, {rows, lost} ->
-          case {Map.fetch(was, k), Map.has_key?(now, k)} do
-            {{:ok, b}, false} -> {rows, lost ++ words(key, i, row, b)}
-            _ -> {[row | rows], lost}
+          case {Map.fetch(was, k), Map.fetch(now, k)} do
+            {{:ok, b}, :error} ->
+              if MapSet.member?(moved, k) or not said?(row, b),
+                do: {[row | rows], lost},
+                else: {rows, lost ++ words("#{at}[#{i}]", row, b)}
+
+            {{:ok, b}, {:ok, t}} ->
+              {row, words} = inner_drop("#{at}[#{i}]", row, b, t, moved)
+              {[row | rows], lost ++ words}
+
+            _ ->
+              {[row | rows], lost}
           end
         end)
 
@@ -48,7 +91,139 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     end
   end
 
-  def drop(_key, mine, _base, _theirs), do: {mine, []}
+  defp drop_at(_at, mine, _base, _theirs, _moved), do: {mine, []}
+
+  defp inner_drop(at, row, b, t, moved) do
+    row
+    |> Enum.sort()
+    |> Enum.map_reduce([], fn
+      {k, v}, lost when is_list(v) ->
+        if rows?(v, b[k], t[k]) do
+          {v, words} = drop_at("#{at}.#{k}", v, b[k], t[k], moved)
+          {{k, v}, lost ++ words}
+        else
+          {{k, v}, lost}
+        end
+
+      kv, lost ->
+        {kv, lost}
+    end)
+    |> then(fn {kvs, lost} -> {Map.new(kvs), lost} end)
+  end
+
+  @doc """
+  `mine` with each keyed row `theirs` holds and `base` and `mine` do not,
+  after the row in front of it in `theirs` that `mine` holds, or first.
+  """
+  def add(mine, base, theirs), do: add_in(mine, base, theirs, moved(mine, base, theirs))
+
+  # A `moved` key is never added: B put it here from another list of the
+  # field, and A's copy of it (or A's removal) stands, with the clash.
+  defp add_in(mine, base, theirs, moved)
+       when is_list(mine) and is_list(base) and is_list(theirs) do
+    if Enum.all?([mine, base, theirs], &keyed?/1) do
+      was = by_key(base)
+
+      {rows, _} =
+        Enum.reduce(theirs, {mine, nil}, fn %{"_key" => k} = row, {rows, prev} ->
+          cond do
+            Enum.any?(rows, &(&1["_key"] == k)) -> {rows, k}
+            Map.has_key?(was, k) or MapSet.member?(moved, k) -> {rows, prev}
+            true -> {insert_after(rows, prev, row), k}
+          end
+        end)
+
+      now = by_key(theirs)
+      add = fn v, b, t -> add_in(v, b, t, moved) end
+      Enum.map(rows, &inner(&1, was[&1["_key"]], now[&1["_key"]], add))
+    else
+      mine
+    end
+  end
+
+  defp add_in(mine, _base, _theirs, _moved), do: mine
+
+  @doc """
+  `mine` with the rows it shares with `theirs` in theirs' order, when `mine`
+  holds the rows it shares with `base` in base's order. Each such row keeps
+  A's version; the places of rows `theirs` does not hold do not move. Each
+  list inside a row all three hold is ordered so too, by itself.
+  """
+  def order(mine, base, theirs) when is_list(mine) and is_list(base) and is_list(theirs) do
+    if Enum.all?([mine, base, theirs], &keyed?/1) do
+      rows = if same_order?(mine, base), do: theirs_order(mine, theirs), else: mine
+      {was, now} = {by_key(base), by_key(theirs)}
+
+      Enum.map(
+        rows,
+        &inner(&1, was[&1["_key"]], now[&1["_key"]], fn v, b, t -> order(v, b, t) end)
+      )
+    else
+      mine
+    end
+  end
+
+  def order(mine, _base, _theirs), do: mine
+
+  defp theirs_order(mine, theirs) do
+    theirs_keys = MapSet.new(theirs, & &1["_key"])
+    {shared, _} = Enum.split_with(mine, &MapSet.member?(theirs_keys, &1["_key"]))
+    mine_by_key = by_key(shared)
+    queue = for %{"_key" => k} <- theirs, Map.has_key?(mine_by_key, k), do: mine_by_key[k]
+
+    {rows, []} =
+      Enum.map_reduce(mine, queue, fn row, queue ->
+        if MapSet.member?(theirs_keys, row["_key"]),
+          do: {hd(queue), tl(queue)},
+          else: {row, queue}
+      end)
+
+    rows
+  end
+
+  # A row base and theirs hold too: each list in it is read as its own list
+  # (`fun`, task-8174ce427cd803b3, task-31ae84365977189e), so B's move, add
+  # or removal inside a section stands.
+  defp inner(row, %{} = b, %{} = t, fun) do
+    Map.new(row, fn
+      {k, v} when is_list(v) ->
+        if rows?(v, b[k], t[k]), do: {k, fun.(v, b[k], t[k])}, else: {k, v}
+
+      kv ->
+        kv
+    end)
+  end
+
+  defp inner(row, _b, _t, _fun), do: row
+
+  # A list of rows the walk reads inside a row: in all three, and not a rich
+  # text's Portable Text, whose blocks and spans `RichTextRemote` reads. Its
+  # spans are re-keyed as they are typed, so taking B's and dropping A's
+  # would splice two editors' words into one sentence.
+  defp rows?(mine, base, theirs) do
+    lists = [mine, base, theirs]
+
+    Enum.all?(lists, &is_list/1) and
+      not Enum.any?(lists, fn l -> Enum.any?(l, &match?(%{"_type" => "block"}, &1)) end)
+  end
+
+  # The rows `mine` and `base` both hold come in the same order in each.
+  defp same_order?(mine, base) do
+    in_base = MapSet.new(base, & &1["_key"])
+    in_mine = MapSet.new(mine, & &1["_key"])
+
+    for(%{"_key" => k} <- mine, MapSet.member?(in_base, k), do: k) ==
+      for(%{"_key" => k} <- base, MapSet.member?(in_mine, k), do: k)
+  end
+
+  defp insert_after(rows, nil, row), do: [row | rows]
+
+  defp insert_after(rows, prev, row) do
+    case Enum.find_index(rows, &(&1["_key"] == prev)) do
+      nil -> [row | rows]
+      i -> List.insert_at(rows, i + 1, row)
+    end
+  end
 
   defp keyed?(rows) do
     keys = for %{"_key" => k} when is_binary(k) and k != "" <- rows, do: k
@@ -57,14 +232,66 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
 
   defp by_key(rows), do: Map.new(rows, &{&1["_key"], &1})
 
+  # The keys that sit in more than one list of the field, in any of the
+  # three: a row B (or A) moved from one section to another. Neither side's
+  # add or removal of it is taken; the field keeps its clash.
+  defp moved(mine, base, theirs) do
+    [mine, base, theirs]
+    |> Enum.flat_map(&homes(&1, []))
+    |> Enum.uniq()
+    |> Enum.group_by(&elem(&1, 0))
+    |> Enum.filter(fn {_k, homes} -> length(homes) > 1 end)
+    |> MapSet.new(&elem(&1, 0))
+  end
+
+  # {key, the list it sits in} for each keyed row in `rows` and below it.
+  defp homes(rows, at) when is_list(rows) do
+    Enum.flat_map(rows, fn
+      %{"_key" => k} = row when is_binary(k) ->
+        here = [{k, at}]
+
+        below =
+          Enum.flat_map(row, fn
+            {f, v} when is_list(v) or is_map(v) -> homes(v, at ++ [k, f])
+            _ -> []
+          end)
+
+        here ++ below
+
+      _ ->
+        []
+    end)
+  end
+
+  defp homes(%{} = object, at),
+    do: Enum.flat_map(object, fn {f, v} -> homes(v, at ++ [f]) end)
+
+  defp homes(_value, _at), do: []
+
+  # Every change A made to `row` from `base` is a string the banner can show
+  # (`words/3`); one below it (a nested row, a rich text) or of another kind
+  # is not, so the row is not dropped unseen (task-31ae84365977189e).
+  defp said?(row, base) do
+    row
+    |> Map.keys()
+    |> Enum.concat(Map.keys(base))
+    |> Enum.uniq()
+    |> Enum.all?(fn k ->
+      v = Map.get(row, k)
+
+      v == Map.get(base, k) or
+        (is_binary(v) and String.trim(v) != "" and is_binary(Map.get(base, k, "")))
+    end)
+  end
+
   # The string subfields of `row` A changed from `base`'s, as A's page
   # names their inputs.
-  defp words(key, i, row, base) do
+  defp words(at, row, base) do
     for {sub, value} <- Enum.sort(row),
         sub not in ["_key", "_type"],
         is_binary(value),
         value != Map.get(base, sub),
         (text = String.trim(value)) != "",
-        do: {"doc[#{key}][#{i}].#{sub}", [text]}
+        do: {"#{at}.#{sub}", [text]}
   end
 end

@@ -30,7 +30,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
   alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
   alias BarkparkWeb.Studio.StudioLive.MergedRows
-  alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper}
+  alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper, WallText}
 
   @doc false
   def maybe_open_shares(socket, %{"shares" => "open"}) do
@@ -1001,9 +1001,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
            )}
 
         # Another project owns this public /papers/<slug> (`Papers.SlugOwner`).
-        {:error, {:slug_taken, %{message: message}}} ->
-          {:noreply,
-           put_flash(socket, :error, gettext("Publish blocked: %{reason}", reason: message))}
+        {:error, {:slug_taken, %{slug: slug}}} ->
+          {:noreply, put_flash(socket, :error, BulkTally.publish_blocked(slug))}
 
         # ── the four NON-WALL rejection shapes (ae-nonwall-rejection-render) ──
         #
@@ -1150,59 +1149,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   defp inspect_scalar(_), do: "?"
 
   @doc """
-  Render the publish wall's documentation-grade rejection details
-  (`{:label_spine, details}`) into one flash-sized line. The validator emits a
-  violation as a `%{field, rule, fix}` map (or a list of them); anything else
-  is inspected verbatim so a shape drift degrades loudly, not into "Action
-  failed".
+  The publish wall's rejection details as one flash-sized line, in the page's
+  locale: `Shared.WallText.detail/1`.
   """
-  def format_wall_details(details) when is_list(details) do
-    details |> Enum.map(&format_wall_details/1) |> Enum.join(" · ")
-  end
-
-  # The E3 tag-registry rejection (authoring-excellence D80/D81): each
-  # unregistered tag names itself with its best-first trgm suggestions — "unknown
-  # tag 'serach' — did you mean 'search'?". Bounded upstream (≤12 names via the
-  # label-spine `@max_tags`, ≤3 suggestions/name via `@suggestion_limit`), so no
-  # truncation is needed here. Ordered BEFORE the generic `%{}` clause below —
-  # this payload has no field/rule/fix, so it must not fall through to it.
-  def format_wall_details(%{unknown: unknown, suggestions: suggestions})
-      when is_list(unknown) and is_map(suggestions) do
-    unknown
-    |> Enum.map(fn name ->
-      case Map.get(suggestions, name, []) do
-        [] ->
-          "unknown tag '#{name}'"
-
-        names ->
-          "unknown tag '#{name}' — did you mean #{Enum.map_join(names, ", ", &"'#{&1}'")}?"
-      end
-    end)
-    |> Enum.join(" · ")
-  end
-
-  # The E4 dedup rejection (authoring-excellence D81): the payload's `:message`
-  # is FIXED generic prose that lacks the one actionable datum — the incumbent's
-  # published id lives in `:duplicate_of`. So the flash composes fresh from that
-  # id plus guidance consistent with the wall's @hints prose. `:similar`/`:advise`
-  # are UNCAPPED upstream and deliberately NOT rendered here — only the incumbent
-  # id. Ordered BEFORE the generic `%{}` clause below.
-  def format_wall_details(%{duplicate_of: incumbent}) when is_binary(incumbent) do
-    "duplicate of #{incumbent} — extend that document, or declare content.supersedes: \"#{incumbent}\" if this one replaces it"
-  end
-
-  def format_wall_details(%{} = detail) do
-    field = wall_detail(detail, :field)
-    rule = wall_detail(detail, :rule)
-    fix = wall_detail(detail, :fix)
-
-    case {field, rule, fix} do
-      {nil, nil, nil} -> inspect(detail)
-      _ -> Enum.join(Enum.reject([field, rule, fix], &is_nil/1), " — ")
-    end
-  end
-
-  def format_wall_details(other), do: inspect(other)
+  defdelegate format_wall_details(details), to: WallText, as: :detail
 
   # Append the publish wall's drained advisory messages (authoring-excellence
   # D5 — the 2–4 tag-count norm, the dedup advise band) to a success flash. Each
@@ -1213,13 +1163,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   def with_advisories(msg, warnings) when is_list(warnings) do
     msg <> " · " <> Enum.map_join(warnings, " · ", & &1.message)
-  end
-
-  defp wall_detail(detail, key) do
-    case detail[key] || detail[to_string(key)] do
-      value when is_binary(value) and value != "" -> value
-      _ -> nil
-    end
   end
 
   @doc false
@@ -1270,12 +1213,11 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           BulkTally.add(tally, result)
         end)
 
-      verb = if kind == :publish, do: "Published", else: "Unpublished"
       advisories = Warnings.drain()
-      flash = BulkTally.flash(tally, verb, length(ids))
+      flash = BulkTally.flash(tally, kind, length(ids))
 
       flash =
-        case bulk_skip_note(kind, tally.unchanged, length(referenced)) do
+        case BulkTally.skip_note(kind, tally.unchanged, length(referenced)) do
           "" -> flash
           note -> String.trim_trailing(flash, ".") <> "." <> note
         end
@@ -1286,26 +1228,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
       |> rebuild_panes()
       |> TextConfirmed.redrawn(socket)
     end
-  end
-
-  # The sentences a bulk flash adds for documents it did not act on — never
-  # counted as failures, always saying why.
-  defp bulk_skip_note(kind, unchanged, referenced) do
-    nothing =
-      cond do
-        unchanged == 0 -> ""
-        kind == :publish -> " #{unchanged} had no draft changes to publish."
-        true -> " #{unchanged} #{if unchanged == 1, do: "was", else: "were"} not published."
-      end
-
-    refs =
-      if referenced == 0,
-        do: "",
-        else:
-          " #{referenced} skipped: still referenced by other documents — open " <>
-            "#{if referenced == 1, do: "it", else: "each"} to review the references before unpublishing."
-
-    nothing <> refs
   end
 
   @doc false

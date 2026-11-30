@@ -549,6 +549,39 @@ const captureViewMoves = () =>
     return most >= 100 && once.shot === 'read' && once.n === 2 && MOVED.test(always.shot) && always.n === 3 && once.sound && always.sound
   })
 
+/** A stage that moves when the page's first full-page shot lays the page out again, as Playwright's does (it drops a
+    phone's coarse pointer, and text in the showroom's header can take another height): the page is handed a
+    screenshot that, on its first full-page shot, sets a mark on the page's root under which the stage stands 21px
+    lower. Every shot after that one is taken where the stage stands after it, and the reading reads. */
+const MOVES = 'html[data-laid-out-again] body { padding-top: 21px }'
+const firstShotMoves = () =>
+  onPage(MOVES, 'reduce', async (page, part) => {
+    const top = () => page.barkCheck(() => Math.floor(document.querySelector('[data-part="button"]').getBoundingClientRect().top + scrollY))
+    const before = await top()
+    const shots = []
+    let laid = false
+    const fake = {
+      ...Object.fromEntries(['barkCdp', 'barkCensus', 'barkCheck', 'barkCover', 'barkRef', 'barkScale'].map((k) => [k, page[k]])),
+      screenshot: async (o) => {
+        // Where the stage stands as the shot is taken: the capture has found the page at rest.
+        const at = await top()
+        if (o.fullPage && !laid) {
+          laid = true
+          await page.barkCheck(() => window.__barkCheck.restyle('pins set or taken off', () => document.documentElement.setAttribute('data-laid-out-again', '')))
+        }
+        const png = await page.screenshot(o)
+        const y = o.fullPage ? o.clip.y : o.clip.y + (await page.barkCheck(() => visualViewport.pageTop))
+        shots.push({ y, top: at })
+        return png
+      },
+    }
+    const read = await readView(fake, part).then(() => 'read', (e) => String(e.message))
+    const after = await top()
+    const wrong = shots.slice(1).filter((s) => s.y !== s.top)
+    console.log(`    the stage stood at ${before}px, ${after}px after the first full-page shot; ${shots.length} shot(s), at ${shots.map((s) => `${s.y}px (stage ${s.top}px)`).join(', ')}; the reading ${read.slice(0, 200)}`)
+    return after === before + 21 && read === 'read' && shots.length > 1 && !wrong.length
+  })
+
 export const REST_CASES = [
   {
     name: 'at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation',
@@ -576,5 +609,9 @@ export const REST_CASES = [
   {
     name: "at rest: a shot of the view taken when the page moved after the view was read, with no box placed against the view in the clip, is taken again, and red by name as the check's own red when the page moves before every shot",
     direct: captureViewMoves,
+  },
+  {
+    name: 'at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot',
+    direct: firstShotMoves,
   },
 ]

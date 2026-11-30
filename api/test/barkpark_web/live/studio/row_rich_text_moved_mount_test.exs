@@ -12,7 +12,8 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
   editor a new id. Each keyed row's rich text now keeps its ids wherever the
   row goes, as the desk's map-of dialog already did: the page moves the
   editor with what A typed in it. Another row under that place still gets a
-  new editor (another key), and two rows that share a key keep the index.
+  new editor (another key), and two rows that share a key are told apart
+  by which copy each is (`SharedKeyRichTextMountTest`).
 
   A page drawn before this has its editors under the index ids. Its rejoin
   after the deploy sends no `ids`, so that socket draws them by index as
@@ -129,7 +130,7 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
     assert w3 != w1
   end
 
-  test "Studio: two rows that share a key keep apart by index", c do
+  test "Studio: two rows that share a key keep apart by their copy", c do
     schema(c, @row)
     store(c, [row("r1", "one"), row("r1", "copy")])
     a = tab(c, :studio)
@@ -190,7 +191,7 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
       schema(c, if(@shape == :map, do: @row, else: [@row]))
       store(c, [row("r1", "one"), row("r2", "three")])
       a = tab(c, @surface)
-      assert ids_attr(a) == ["rows"]
+      assert ids_attr(a) == ["items"]
 
       old = rejoined(c, @surface, join_params(a, false))
       [{"r1", w1, h1}, {"r2", w2, h2}] = mounts(old)
@@ -207,7 +208,7 @@ defmodule BarkparkWeb.Studio.RowRichTextMovedMountTest do
       a = tab(c, @surface)
       again = rejoined(c, @surface, join_params(a, true))
       assert mounts(again) == mounts(a)
-      assert ids_attr(again) == ["rows"]
+      assert ids_attr(again) == ["items"]
     end
   end
 end

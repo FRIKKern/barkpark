@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
   alias BarkparkWeb.Studio.StudioLive.{DocActions, Mount, Path, PostIdentity, Shared}
 
   alias BarkparkWeb.Studio.StudioLive.LeaveAsk
+  alias BarkparkWeb.Studio.StudioLive.LeftPost
 
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     AccessPanel,
@@ -608,8 +609,10 @@ defmodule BarkparkWeb.Studio.StudioLive do
   def handle_event("slug-generate", params, socket),
     do: PostIdentity.pressed(params, socket, &Fields.slug_generate/2)
 
+  # A reading of the page before a patch took a row's rich text editor off
+  # it comes decoded (`LeftPost`).
   def handle_event("autosave", params, socket),
-    do: params |> Fields.autosave(socket) |> Scope.settle_group()
+    do: params |> LeftPost.params() |> Fields.autosave(socket) |> Scope.settle_group()
 
   def handle_event("toggle-content-preview", _params, socket),
     do: Fields.toggle_content_preview(socket)

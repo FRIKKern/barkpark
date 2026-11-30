@@ -34,10 +34,20 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
   The page's form from the connect params of a rejoin: `{doc, gen}`, with
   the page's row mounts as a third element when it sent any, or nil (a
   first join, no form, or a value that is not one). A page whose row rich
-  text editors and text inputs were drawn under their rows' keys
-  (`ids: "rows"`, `RowMounts.ids_attr/1`) gives `{doc, gen, rows, :key_ids}`;
-  one whose rich text only was (`ids: "key"`, drawn before
-  task-7fbf731712a3ab96) gives `{doc, gen, rows, :rt_key_ids}`.
+  text editors and text inputs were drawn under the keys of their rows and
+  of the rows those sit in, a key rows share by its copy also in the desk's
+  dialog, and its inner item containers under the outer rows' keys (`ids:
+  "items"`, `RowMounts.ids_attr/1`) gives `{doc, gen, rows, :item_ids}`;
+  one so drawn but its item containers under the outer indexes (`ids:
+  "dialogs"`, before task-8fcca3149813ccb9) gives
+  `{doc, gen, rows, :dialog_ids}`; one so drawn but the dialog's by index
+  (`ids: "copies"`, before task-65892f12368a60c3) gives
+  `{doc, gen, rows, :copy_ids}`; one so drawn but a key rows share by index
+  (`ids: "paths"`, before task-11d684cdb7f6fdaa) gives
+  `{doc, gen, rows, :path_ids}`; one drawn under their own row's key and the
+  outer rows' indexes (`ids: "rows"`, before task-7955122ee0f2522c) gives
+  `{doc, gen, rows, :key_ids}`; one whose rich text only was (`ids: "key"`,
+  drawn before task-7fbf731712a3ab96) gives `{doc, gen, rows, :rt_key_ids}`.
   """
   def from_params(%{@key => %{"doc" => doc, "gen" => gen}} = params)
       when is_binary(doc) and byte_size(doc) <= 2048 and (is_binary(gen) or is_integer(gen)) do
@@ -45,6 +55,10 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
          {n, ""} when n >= 0 and n <= @max_gen <- Integer.parse(to_string(gen)) do
       # The row mounts its editors were drawn at (`RowMounts`), when sent.
       case {RowMounts.parse(params[@key]["rows"]), params[@key]["ids"]} do
+        {rows, "items"} -> {doc, n, rows, :item_ids}
+        {rows, "dialogs"} -> {doc, n, rows, :dialog_ids}
+        {rows, "copies"} -> {doc, n, rows, :copy_ids}
+        {rows, "paths"} -> {doc, n, rows, :path_ids}
         {rows, "rows"} -> {doc, n, rows, :key_ids}
         {rows, "key"} -> {doc, n, rows, :rt_key_ids}
         {rows, _} when map_size(rows) > 0 -> {doc, n, rows}
@@ -74,13 +88,23 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
       assign(socket,
         editor_rejoin_form: nil,
         editor_rt_index_ids: false,
-        editor_row_index_ids: false
+        editor_row_index_ids: false,
+        editor_outer_index_ids: false,
+        editor_shared_index_ids: false,
+        editor_dialog_index_ids: false,
+        editor_item_index_ids: false
       )
 
     case page do
       {doc, gen} when is_binary(doc) ->
         if doc == PostIdentity.of(socket),
-          do: assign(socket, editor_form_gen: gen, editor_rt_index_ids: true),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_rt_index_ids: true,
+              editor_dialog_index_ids: true,
+              editor_item_index_ids: true
+            ),
           else: socket
 
       {doc, gen, rows} when is_binary(doc) ->
@@ -89,7 +113,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
             assign(socket,
               editor_form_gen: gen,
               editor_row_mounts: rows,
-              editor_rt_index_ids: true
+              editor_rt_index_ids: true,
+              editor_dialog_index_ids: true,
+              editor_item_index_ids: true
             ),
           else: socket
 
@@ -101,11 +127,69 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
             assign(socket,
               editor_form_gen: gen,
               editor_row_mounts: rows,
-              editor_row_index_ids: true
+              editor_row_index_ids: true,
+              editor_outer_index_ids: true,
+              editor_shared_index_ids: true,
+              editor_dialog_index_ids: true,
+              editor_item_index_ids: true
             ),
           else: socket
 
+      # Its rows by key, the rows they sit in by index (task-7955122ee0f2522c):
+      # drawn so again.
       {doc, gen, rows, :key_ids} when is_binary(doc) ->
+        if doc == PostIdentity.of(socket),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_row_mounts: rows,
+              editor_outer_index_ids: true,
+              editor_shared_index_ids: true,
+              editor_dialog_index_ids: true,
+              editor_item_index_ids: true
+            ),
+          else: socket
+
+      # Its rows by key, a key rows share by index (task-11d684cdb7f6fdaa):
+      # drawn so again.
+      {doc, gen, rows, :path_ids} when is_binary(doc) ->
+        if doc == PostIdentity.of(socket),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_row_mounts: rows,
+              editor_shared_index_ids: true,
+              editor_dialog_index_ids: true,
+              editor_item_index_ids: true
+            ),
+          else: socket
+
+      # Its rows by their copy, the desk's dialog by index
+      # (task-65892f12368a60c3): drawn so again.
+      {doc, gen, rows, :copy_ids} when is_binary(doc) ->
+        if doc == PostIdentity.of(socket),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_row_mounts: rows,
+              editor_dialog_index_ids: true,
+              editor_item_index_ids: true
+            ),
+          else: socket
+
+      # Its item containers under the outer indexes (task-8fcca3149813ccb9):
+      # drawn so again.
+      {doc, gen, rows, :dialog_ids} when is_binary(doc) ->
+        if doc == PostIdentity.of(socket),
+          do:
+            assign(socket,
+              editor_form_gen: gen,
+              editor_row_mounts: rows,
+              editor_item_index_ids: true
+            ),
+          else: socket
+
+      {doc, gen, rows, :item_ids} when is_binary(doc) ->
         if doc == PostIdentity.of(socket),
           do: assign(socket, editor_form_gen: gen, editor_row_mounts: rows),
           else: socket
@@ -121,6 +205,10 @@ defmodule BarkparkWeb.Studio.StudioLive.RejoinForm do
       assign(socket,
         editor_rejoin_form: nil,
         editor_rt_index_ids: false,
-        editor_row_index_ids: false
+        editor_row_index_ids: false,
+        editor_outer_index_ids: false,
+        editor_shared_index_ids: false,
+        editor_dialog_index_ids: false,
+        editor_item_index_ids: false
       )
 end
