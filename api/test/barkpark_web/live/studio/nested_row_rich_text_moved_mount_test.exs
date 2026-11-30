@@ -186,9 +186,9 @@ defmodule BarkparkWeb.Studio.NestedRowRichTextMovedMountTest do
 
       assert ids_attr(old) == ["rows"]
 
-      again = rejoined(c, @surface, join_params(a, "items"))
+      again = rejoined(c, @surface, join_params(a, "dialogs"))
       assert mounts(again) == mounts(a)
-      assert ids_attr(again) == ["items"]
+      assert ids_attr(again) == ["dialogs"]
     end
 
     # Control: an outer row with no `_key` names no one row: its index, as

@@ -755,10 +755,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # the same reason. SET LOCAL, so it cannot leak past the COMMIT.
         Repo.set_local_statement_timeout!(0)
 
-        # FIRST OF ALL: refuse any manifest table the export could never have
-        # written, before ANY write — the shell-adopt delete, the FK/trigger
-        # DDL and every COPY/INSERT run only over membership-checked names.
+        # FIRST OF ALL, before ANY write (the shell-adopt delete, the DDL, every
+        # COPY): only tables the export writes, and one root row, the manifest's.
         assert_member_tables!(manifest)
+        __MODULE__.RootRow.check!(manifest, dumps)
 
         # THEN: drain the deferred-trigger queue, or the DDL below cannot run.
         # The epic-ledger FKs into `documents` are DEFERRABLE INITIALLY

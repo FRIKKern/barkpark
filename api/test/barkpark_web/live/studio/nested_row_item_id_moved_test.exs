@@ -169,7 +169,7 @@ defmodule BarkparkWeb.Studio.NestedRowItemIdMovedTest do
       assert ids(a) == Enum.uniq(ids(a)), "every id is one element's"
     end
 
-    # The deploy: a page drawn before (`ids: "copies"`, its inner item ids
+    # The deploy: a page drawn before (`ids: "dialogs"`, its inner item ids
     # under the outer index) rejoins and is drawn so again, so the items it
     # has open stay open; a page drawn now keeps its ids.
     @tag shape: shape
@@ -179,7 +179,7 @@ defmodule BarkparkWeb.Studio.NestedRowItemIdMovedTest do
       a = tab(c, @surface)
       assert ids_attr(a) == ["items"]
 
-      for older <- ~w(copies paths rows key) do
+      for older <- ~w(dialogs copies paths rows key) do
         old = rejoined(c, @surface, join_params(a, older))
         [{"li1", id1}, {"li2", id2}] = items(old)
         assert id1 =~ ~r/sections-0-items/ and id2 =~ ~r/sections-1-items/, older

@@ -29,7 +29,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DefaultSeat do
   row is the seated Default but carries another slug would rename the instance
   Default through the `COPY`, which no changeset path allows. `own!/1` refuses
   the slug the manifest declares, before the adopt branch deletes anything.
-  `settle!/2` refuses the slug the row actually landed with. Either refusal
+  `settle!/2` refuses the slug the row actually landed with, on the support
+  flow too (`:seat_evicted`; `RootRow` holds the row to the manifest before
+  any write, this re-reads what landed). Either refusal
   raises `InvalidBundleError` `invalid_bundle`, and the transaction writes
   nothing.
 
@@ -68,8 +70,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DefaultSeat do
 
   @doc """
   After the members land: clear the root row's seat, and seat it again on
-  `:seat_evicted` or `:seat_kept`. On `:seat_kept` the landed row must still
-  carry the slug `own!/1` checked.
+  `:seat_evicted` or `:seat_kept`. Either way the landed row must carry the
+  slug the manifest declared: the seat's slug (task-b642dffa1c3b313f).
   """
   @spec settle!(map(), atom()) :: :ok
   def settle!(manifest, adopted) do
@@ -80,16 +82,14 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.DefaultSeat do
       [ws_id]
     )
 
-    if adopted == :seat_kept do
+    if adopted in [:seat_evicted, :seat_kept] do
       declared = manifest["workspace_slug"]
 
       case Repo.query!("SELECT slug FROM workspaces WHERE id = $1::text::uuid", [ws_id]).rows do
         [[^declared]] -> :ok
         [[landed]] -> refuse!(declared, landed)
       end
-    end
 
-    if adopted in [:seat_evicted, :seat_kept] do
       Repo.query!("UPDATE workspaces SET is_default = true WHERE id = $1::text::uuid", [ws_id])
     end
 
