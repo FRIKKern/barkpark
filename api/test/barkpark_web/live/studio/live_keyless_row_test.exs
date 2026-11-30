@@ -222,4 +222,76 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
       refute told?(a)
     end
   end
+
+  # task-f8b0e61c798e9f49 (#30544 review, Q6). Keyless rows are paired by
+  # index, so B's change was noted against A's row at that index although
+  # A's dirty form held another row count: n1, which no one changed, went.
+  for surface <- [:desk, :studio] do
+    @surface surface
+
+    test "#{surface} dirty: A's unsaved row in front, B writes r1: n1 survives, B's change is noted at no index",
+         c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &[keyless("A-new") | &1])
+
+      store(c, rows(:keyless, "n1", "nB"))
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+      assert noted(a) == []
+
+      {_, seen} = remote_taken(a, inputs, seen, nil)
+      page = Map.merge(shift(inputs), %{"doc[rows][0]._type" => "row", @n0 => "A-new"})
+      a_posts(a, page, seen, "A-new!", @n0)
+
+      # On main: ["A-new!", "nB", "n2"]; A's banner held "n1".
+      assert eventually(fn -> Enum.take(doc_notes(c), 2) == ["A-new!", "n1"] end),
+             inspect(doc_notes(c))
+    end
+
+    test "#{surface} dirty: A typed in r1, B adds a row in front: B's change is noted at no index",
+         c do
+      {a, _inputs, _seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 1, fn r -> Map.put(r, "note", "n2 A") end))
+
+      store(c, [keyless("nB") | rows(:keyless, "n1", "n2")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      # On main: r0 noted n1 -> nB, r1 noted n2 -> n1.
+      assert noted(a) == []
+    end
+  end
+
+  defp dirty(a, rows_fun) do
+    :sys.replace_state(a.pid, fn state ->
+      s = state.socket
+      form = update_in(s.assigns.editor_form, ["rows"], rows_fun)
+
+      assigns =
+        Map.merge(s.assigns, %{
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["rows"]),
+          editor_form: form
+        })
+
+      %{state | socket: %{s | assigns: assigns}}
+    end)
+  end
+
+  # The row strings this socket remembered as another editor's write.
+  defp noted(a) do
+    {_doc, history} = assigns(a)[:editor_remote_history] || {nil, %{}}
+
+    for {[_, _, _] = path, entries} <- history,
+        Enum.any?(entries, &match?({_, _, :push}, &1)),
+        do: path
+  end
+
+  # A's page after the row A added in front: each row input one place on.
+  defp shift(inputs) do
+    Map.new(inputs, fn {name, v} ->
+      case Regex.run(~r/^doc\[rows\]\[(\d+)\](.*)$/, name) do
+        [_, i, rest] -> {"doc[rows][#{String.to_integer(i) + 1}]#{rest}", v}
+        _ -> {name, v}
+      end
+    end)
+  end
 end
