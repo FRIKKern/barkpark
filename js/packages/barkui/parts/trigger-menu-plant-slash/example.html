@@ -1,0 +1,55 @@
+<div data-demo-row inert>
+  <span data-demo-label>Text box: rest, focus</span>
+  <textarea id="trigger-menu-plant-slash-pin-rest" data-slot="trigger-menu-input" aria-label="At rest" rows="1" data-closed="">At rest</textarea>
+  <textarea id="trigger-menu-plant-slash-pin-focus" data-slot="trigger-menu-input" aria-label="With focus" rows="1" data-closed="" data-pin="focus-visible">With focus</textarea>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>The open list: a group label, an item at rest and highlighted, a disabled item at rest and highlighted, a separator; and nothing matches</span>
+  <div id="trigger-menu-plant-slash-pin-list" data-slot="trigger-menu-content" data-open="">
+    <div id="trigger-menu-plant-slash-pin-listbox" data-slot="trigger-menu-list" role="listbox" aria-label="Pinned block kinds">
+      <div id="trigger-menu-plant-slash-pin-text" data-slot="trigger-menu-group" role="group" aria-labelledby="trigger-menu-plant-slash-pin-text-label">
+        <div id="trigger-menu-plant-slash-pin-text-label" data-slot="trigger-menu-group-label">Writing</div>
+        <div id="trigger-menu-plant-slash-pin-callout" data-slot="trigger-menu-item" role="option" aria-selected="false">Callout</div>
+        <div id="trigger-menu-plant-slash-pin-code" data-slot="trigger-menu-item" role="option" aria-selected="true" data-highlighted="">Code block</div>
+      </div>
+      <div id="trigger-menu-plant-slash-pin-separator" data-slot="trigger-menu-separator" role="none" aria-hidden="true"></div>
+      <div id="trigger-menu-plant-slash-pin-media" data-slot="trigger-menu-group" role="group" aria-labelledby="trigger-menu-plant-slash-pin-media-label">
+        <div id="trigger-menu-plant-slash-pin-media-label" data-slot="trigger-menu-group-label">Embeds</div>
+        <div id="trigger-menu-plant-slash-pin-audio" data-slot="trigger-menu-item" role="option" aria-selected="false" aria-disabled="true" data-disabled="">Audio</div>
+        <div id="trigger-menu-plant-slash-pin-gallery" data-slot="trigger-menu-item" role="option" aria-selected="true" aria-disabled="true" data-disabled="" data-highlighted="">Gallery</div>
+      </div>
+    </div>
+  </div>
+  <div id="trigger-menu-plant-slash-pin-none" data-slot="trigger-menu-content" data-open="">
+    <div id="trigger-menu-plant-slash-pin-empty" data-slot="trigger-menu-empty" role="status" data-empty="">No block kind matches</div>
+  </div>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Type / in the note for a block kind</span>
+  <ui-trigger-menu id="trigger-menu-plant-slash-blocks">
+    <ui-field id="trigger-menu-plant-slash-note-field" data-slot="field">
+      <ui-field-label id="trigger-menu-plant-slash-note-label" data-slot="field-label">Note</ui-field-label>
+      <ui-trigger-menu-input><textarea id="trigger-menu-plant-slash-note" data-slot="trigger-menu-input" rows="2" placeholder="Type / for a block kind" aria-autocomplete="list" aria-haspopup="listbox" data-closed=""></textarea></ui-trigger-menu-input>
+    </ui-field>
+    <ui-trigger-menu-status id="trigger-menu-plant-slash-blocks-status" data-slot="trigger-menu-status" role="status" aria-live="polite" aria-atomic="true">Type / for a block kind</ui-trigger-menu-status>
+    <ui-trigger-menu-content id="trigger-menu-plant-slash-blocks-content" data-slot="trigger-menu-content">
+      <ui-trigger-menu-empty id="trigger-menu-plant-slash-blocks-empty" data-slot="trigger-menu-empty" role="status" aria-live="polite" aria-atomic="true">Nothing matches</ui-trigger-menu-empty>
+      <ui-trigger-menu-list id="trigger-menu-plant-slash-blocks-list" data-slot="trigger-menu-list" role="listbox">
+        <ui-trigger-menu-group id="trigger-menu-plant-slash-blocks-text" data-slot="trigger-menu-group" role="group" aria-labelledby="trigger-menu-plant-slash-blocks-text-label">
+          <ui-trigger-menu-group-label id="trigger-menu-plant-slash-blocks-text-label" data-slot="trigger-menu-group-label">Text</ui-trigger-menu-group-label>
+          <ui-trigger-menu-item id="trigger-menu-plant-slash-blocks-paragraph" value="paragraph" data-slot="trigger-menu-item" role="option" aria-selected="false">Paragraph</ui-trigger-menu-item>
+          <ui-trigger-menu-item id="trigger-menu-plant-slash-blocks-heading" value="heading" data-slot="trigger-menu-item" role="option" aria-selected="false">Heading</ui-trigger-menu-item>
+          <ui-trigger-menu-item id="trigger-menu-plant-slash-blocks-quote" value="quote" data-slot="trigger-menu-item" role="option" aria-selected="false">Quote</ui-trigger-menu-item>
+        </ui-trigger-menu-group>
+        <ui-trigger-menu-separator id="trigger-menu-plant-slash-blocks-separator" data-slot="trigger-menu-separator" role="none" aria-hidden="true"></ui-trigger-menu-separator>
+        <ui-trigger-menu-group id="trigger-menu-plant-slash-blocks-media" data-slot="trigger-menu-group" role="group" aria-labelledby="trigger-menu-plant-slash-blocks-media-label">
+          <ui-trigger-menu-group-label id="trigger-menu-plant-slash-blocks-media-label" data-slot="trigger-menu-group-label">Media</ui-trigger-menu-group-label>
+          <ui-trigger-menu-item id="trigger-menu-plant-slash-blocks-image" value="image" data-slot="trigger-menu-item" role="option" aria-selected="false">Image</ui-trigger-menu-item>
+          <ui-trigger-menu-item id="trigger-menu-plant-slash-blocks-video" value="video" disabled="" data-slot="trigger-menu-item" role="option" aria-selected="false" aria-disabled="true" data-disabled="">Video</ui-trigger-menu-item>
+          <ui-trigger-menu-item id="trigger-menu-plant-slash-blocks-file" value="file" data-slot="trigger-menu-item" role="option" aria-selected="false">File</ui-trigger-menu-item>
+        </ui-trigger-menu-group>
+      </ui-trigger-menu-list>
+    </ui-trigger-menu-content>
+  </ui-trigger-menu>
+  <span id="trigger-menu-plant-slash-blocks-chosen" role="status">No block inserted yet</span>
+</div>
