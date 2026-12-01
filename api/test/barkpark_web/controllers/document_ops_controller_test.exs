@@ -286,4 +286,109 @@ defmodule BarkparkWeb.DocumentOpsControllerTest do
       assert current_rev!(conn, "ops-batch-6") == rev
     end
   end
+
+  describe "the field ops door and the field vocabulary" do
+    setup do
+      Content.upsert_schema(
+        %{
+          "name" => "opsvocab",
+          "title" => "Ops vocabulary",
+          "visibility" => "public",
+          "fields" => [
+            # A narrow vocabulary: no `em`, no document links.
+            %{
+              "name" => "narrow",
+              "type" => "richText",
+              "editor" => "blocks",
+              "blocks" => %{"styles" => ["normal"], "marks" => ["strong"]}
+            },
+            # No declared vocabulary: the block editor's default.
+            %{"name" => "body", "type" => "richText", "editor" => "blocks"}
+          ]
+        },
+        "test"
+      )
+
+      :ok
+    end
+
+    defp prose(id, inline),
+      do: %{"id" => id, "type" => "paragraph", "content" => [inline]}
+
+    defp wikilink,
+      do: %{
+        "type" => "wikilink",
+        "target" => "author-ada",
+        "docId" => "author-ada",
+        "children" => [%{"type" => "text", "value" => "Ada"}]
+      }
+
+    defp mutate_vocab_doc(id, content) do
+      body =
+        Jason.encode!(%{
+          "mutations" => [
+            %{"createOrReplace" => Map.merge(%{"_id" => id, "_type" => "opsvocab"}, content)}
+          ]
+        })
+
+      scoped_conn() |> as("ops-write-token") |> post("/v1/data/mutate/test", body)
+    end
+
+    defp vocab_rev!(id) do
+      resp =
+        scoped_conn()
+        |> as("ops-write-token")
+        |> get("/v1/data/doc/test/opsvocab/#{id}?perspective=raw")
+
+      assert resp.status == 200, resp.resp_body
+      Jason.decode!(resp.resp_body)["result"]["_rev"]
+    end
+
+    defp post_field_ops(id, field, body) do
+      scoped_conn()
+      |> as("ops-write-token")
+      |> post("/v1/data/doc/test/opsvocab/#{id}/fields/#{field}/ops", Jason.encode!(body))
+    end
+
+    test "stale ifRev answers 412 before vocabulary" do
+      resp = mutate_vocab_doc("ops-vocab-1", %{"title" => "Vocab"})
+      assert resp.status == 200, resp.resp_body
+      rev = vocab_rev!("ops-vocab-1")
+
+      em = %{"type" => "em", "children" => [%{"type" => "text", "value" => "x"}]}
+      ops = [%{"op" => "append-block", "block" => prose("e1", em)}]
+
+      # A sync client tells a conflict from a bad payload by the status.
+      resp = post_field_ops("ops-vocab-1", "narrow", %{"ops" => ops, "ifRev" => rev <> "-stale"})
+      assert resp.status == 412, resp.resp_body
+      error = Jason.decode!(resp.resp_body)["error"]
+      assert error["code"] == "precondition_failed"
+      assert error["details"]["actual"] == rev
+
+      # Control: on the current rev the same batch is the vocabulary refusal.
+      resp = post_field_ops("ops-vocab-1", "narrow", %{"ops" => ops, "ifRev" => rev})
+      assert resp.status == 422, resp.resp_body
+      assert Jason.decode!(resp.resp_body)["error"]["code"] == "invalid_op"
+      assert vocab_rev!("ops-vocab-1") == rev
+    end
+
+    test "mutate and field ops share the vocabulary" do
+      # Mutate takes a wikilink in a field with no declared vocabulary.
+      resp = mutate_vocab_doc("ops-vocab-2", %{"body" => [prose("w1", wikilink())]})
+      assert resp.status == 200, resp.resp_body
+      rev = vocab_rev!("ops-vocab-2")
+
+      # The field ops door takes it in the same field.
+      resp =
+        post_field_ops("ops-vocab-2", "body", %{
+          "ops" => [%{"op" => "append-block", "block" => prose("w2", wikilink())}],
+          "ifRev" => rev
+        })
+
+      assert resp.status == 200, resp.resp_body
+      blocks = Jason.decode!(resp.resp_body)["result"]["blocks"]
+      assert Enum.map(blocks, & &1["id"]) == ["w1", "w2"]
+      assert get_in(List.last(blocks), ["content", Access.at(0), "type"]) == "wikilink"
+    end
+  end
 end
