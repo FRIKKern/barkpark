@@ -77,6 +77,8 @@ export function installLayers() {
       hide.textContent = `@layer barkui-check { :is(${h.TOP}) { opacity: 0 !important; } :is(${h.TOP})::backdrop { background: transparent !important; } }`
       document.head.prepend(hide)
     })
+  /** Whether the open boxes are hidden now (a capture taken in pieces asks, capture.mjs). */
+  const layersHidden = () => hide !== null
   /** Keeps the page as drawn behind the open boxes; state.under(el) is then its colour where el stands (the middle
       of the samples across its box), and null outside the capture. `null` forgets it. */
   const under = async (png, clip, scale) => {
@@ -102,7 +104,7 @@ export function installLayers() {
       return [mid(0), mid(1), mid(2), 1]
     }
   }
-  Object.assign(h, { layers, unnamed, behind, hideLayers, under })
+  Object.assign(h, { layers, unnamed, behind, hideLayers, layersHidden, under })
 }
 
 /** Real input on the page: focus, the pointer moved away (`leave`), a click or the pointer at a control's centre
