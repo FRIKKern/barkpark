@@ -2,6 +2,8 @@
 // A capture is a read of the look, so it passes the same door as every other: the page comes to rest inside the
 // bound, or the capture is red by name (still, in probes.mjs).
 
+import { deflateSync, inflateSync } from 'node:zlib'
+
 /** How many times a capture is taken before the check gives up on it: the first and two more. */
 export const TRIES = 3
 const shots = { taken: 0, again: 0, moved: 0, pieces: 0, ms: 0 }
@@ -193,16 +195,18 @@ async function inPieces(page, world, clip, at, first) {
     // A scroll's event comes a frame after it, and a script may place a box a frame after a scroll: a read after a
     // scroll waits a frame and for the page at rest.
     const settled = async () => {
-      await h.frame()
+      await new Promise((r) => requestAnimationFrame(r))
       await h.still('a capture in pieces of the view')
     }
     const now = async () => {
       await settled()
       return read()
     }
-    // Once the page is back: the boxes once they have stood still for a frame.
-    const steady = async () => {
+    // Once the page is back: the boxes where they stood on the first try, or, if they stand elsewhere, once they
+    // have stood still for a frame.
+    const steady = async (first) => {
       let was = await now()
+      if (!stood(first, was)) return was
       for (let i = 0; i < 10; i++) {
         const here = await now()
         if (!stood(was, here) && was.backdrop === here.backdrop) return here
@@ -302,25 +306,93 @@ async function inPieces(page, world, clip, at, first) {
         k.hiding = false
       }
       if (scrollX !== at[0] || scrollY !== at[1]) scrollTo({ left: at[0], top: at[1], behavior: 'instant' })
-      return k.stood(k.first, await k.steady())
+      return k.stood(k.first, await k.steady(k.first))
     }, at)
     if (back && !ended?.was) ended = { stood: back }
   }
   if (ended) return ended
-  // The pieces drawn into one picture of the clip, at the scale they were taken at, read as drawn.mjs reads a capture.
-  return {
-    png: await world(async ([c, pieces]) => {
-      const read = (b64) => createImageBitmap(new Blob([Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))], { type: 'image/png' }))
-      const bitmaps = await Promise.all(pieces.map((p) => read(p.png)))
-      const k = bitmaps[0].width / pieces[0].w
-      const canvas = new OffscreenCanvas(Math.round(c.w * k), Math.round(c.h * k))
-      const g = canvas.getContext('2d')
-      g.imageSmoothingEnabled = false
-      for (const [i, p] of pieces.entries()) g.drawImage(bitmaps[i], Math.round((p.x - c.x) * k), Math.round((p.y - c.y) * k))
-      const bytes = new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer())
-      let s = ''
-      for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-      return btoa(s)
-    }, [clip, taken]),
+  // The pieces drawn into one picture of the clip, at the scale they were taken at.
+  return { png: join(clip, taken) }
+}
+
+// PNG, as the browser writes a shot: 8 bits a channel, RGB or RGBA, not interlaced. The pieces are read and the
+// picture written here, byte for byte, with the colour chunks of the first piece, so the picture reads as a shot does.
+const CRC = Array.from({ length: 256 }, (_, n) => {
+  let c = n
+  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1
+  return c >>> 0
+})
+const crc = (b) => {
+  let c = 0xffffffff
+  for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8)
+  return (c ^ 0xffffffff) >>> 0
+}
+const COLOUR = ['sRGB', 'gAMA', 'cHRM', 'iCCP']
+function readPng(b64) {
+  const buf = Buffer.from(b64, 'base64')
+  const chunks = []
+  for (let i = 8; i < buf.length; ) {
+    const n = buf.readUInt32BE(i)
+    chunks.push({ type: buf.toString('latin1', i + 4, i + 8), data: buf.subarray(i + 8, i + 8 + n) })
+    i += 12 + n
   }
+  const head = chunks.find((c) => c.type === 'IHDR').data
+  const [w, h, depth, type, laced] = [head.readUInt32BE(0), head.readUInt32BE(4), head[8], head[9], head[12]]
+  if (depth !== 8 || ![2, 6].includes(type) || laced) throw new Error(`the check could not read (not a fault of the part): a shot of the view is a PNG of ${depth} bits, colour type ${type}${laced ? ', interlaced' : ''}, which a capture in pieces does not join`)
+  const bpp = type === 6 ? 4 : 3
+  const raw = inflateSync(Buffer.concat(chunks.filter((c) => c.type === 'IDAT').map((c) => c.data)))
+  const stride = w * bpp
+  const px = Buffer.alloc(stride * h)
+  for (let y = 0; y < h; y++) {
+    const [f, src, dst] = [raw[y * (stride + 1)], y * (stride + 1) + 1, y * stride]
+    for (let x = 0; x < stride; x++) {
+      const a = x >= bpp ? px[dst + x - bpp] : 0
+      const b = y ? px[dst - stride + x] : 0
+      const c = x >= bpp && y ? px[dst - stride + x - bpp] : 0
+      let v = raw[src + x]
+      if (f === 1) v += a
+      else if (f === 2) v += b
+      else if (f === 3) v += (a + b) >> 1
+      else if (f === 4) {
+        const p = a + b - c
+        const [pa, pb, pc] = [Math.abs(p - a), Math.abs(p - b), Math.abs(p - c)]
+        v += pa <= pb && pa <= pc ? a : pb <= pc ? b : c
+      }
+      px[dst + x] = v & 255
+    }
+  }
+  return { w, h, type, bpp, px, colour: chunks.filter((c) => COLOUR.includes(c.type)) }
+}
+function join(clip, pieces) {
+  const read = pieces.map((p) => readPng(p.png))
+  const [{ type, bpp, colour }] = read
+  const k = read[0].w / pieces[0].w
+  const [W, H] = [Math.round(clip.w * k), Math.round(clip.h * k)]
+  const rows = Buffer.alloc((W * bpp + 1) * H)
+  for (const [i, p] of pieces.entries()) {
+    const r = read[i]
+    if (r.type !== type) throw new Error('the check could not read (not a fault of the part): the shots of a capture in pieces are PNGs of two colour types')
+    const [x0, y0] = [Math.round((p.x - clip.x) * k), Math.round((p.y - clip.y) * k)]
+    for (let y = 0; y < r.h && y0 + y < H; y++) r.px.copy(rows, (y0 + y) * (W * bpp + 1) + 1 + x0 * bpp, y * r.w * bpp, Math.min(r.w, W - x0) * bpp + y * r.w * bpp)
+  }
+  const chunk = (t, data) => {
+    const body = Buffer.concat([Buffer.from(t, 'latin1'), data])
+    const out = Buffer.alloc(body.length + 8)
+    out.writeUInt32BE(data.length, 0)
+    body.copy(out, 4)
+    out.writeUInt32BE(crc(body), body.length + 4)
+    return out
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(W, 0)
+  head.writeUInt32BE(H, 4)
+  head[8] = 8
+  head[9] = type
+  return Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk('IHDR', head),
+    ...colour.map((c) => chunk(c.type, c.data)),
+    chunk('IDAT', deflateSync(rows, { level: 1 })),
+    chunk('IEND', Buffer.alloc(0)),
+  ]).toString('base64')
 }

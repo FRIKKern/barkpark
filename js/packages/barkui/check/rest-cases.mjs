@@ -706,6 +706,52 @@ const phonePieces = () =>
     return held && moves && closes
   }, PHONE)
 
+/** A capture in pieces that is not sound falls back to the full-page shot, under its guard. At 1440px, the stage of
+    the row above (1200px taller, the magenta box open in the top layer) and the page's first button planted fixed to
+    the view, outside the top layer (the index's list, the page's one sticky box, planted static): once the page is
+    scrolled for a piece below the view, that button stands in it, and the check hides no such box, so the capture is
+    taken as a full-page shot. With the page left alone it reads as that shot, the last of its shots; with a page that
+    moves 40px before every full-page shot it is red by name as the check's own red. The page is where it was after
+    both. */
+const FALLBACK = `${PIECES} .sr-index ul { position: static; } html[data-pin] #button-primary { position: fixed; top: 300px; left: 200px; }`
+const piecesFallback = () =>
+  onPage(FALLBACK, 'reduce', async (page) => {
+    const W = page.barkCheck
+    const where = () => W(() => scrollY)
+    await capture(page, W, { x: 0, y: 0, w: 8, h: 8 })
+    await W(() => (document.getElementById('button-pop').showPopover(), window.__barkCheck.still('the box opened for the row')))
+    await W(() => window.__barkCheck.restyle('pins set or taken off', () => document.documentElement.setAttribute('data-pin', '')))
+    const top = await W(() => Math.round(document.querySelector('[data-part="button"]').getBoundingClientRect().top + scrollY) + 100)
+    await W((top) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row')), top)
+    const before = await where()
+    const clip = await W(() => {
+      const [stage, box] = ['[data-part="button"]', '#button-pop'].map((s) => document.querySelector(s).getBoundingClientRect())
+      const [x, y] = [Math.floor(Math.min(stage.left, box.left) + scrollX), Math.floor(Math.min(stage.top, box.top) + scrollY)]
+      return { x, y, w: Math.ceil(Math.max(stage.right, box.right) + scrollX) - x, h: Math.ceil(Math.max(stage.bottom, box.bottom) + scrollY) - y }
+    })
+    const take = async (what, moves) => {
+      const shots = []
+      const fake = {
+        screenshot: async (o) => {
+          if (moves && o.fullPage) await W((top) => scrollTo({ left: 0, top, behavior: 'instant' }), before + 40)
+          const png = await page.screenshot(o)
+          shots.push(o.fullPage ? 'full page' : 'view')
+          return png
+        },
+      }
+      const got = await capture(fake, W, clip).then(() => 'read', (e) => String(e.message))
+      const after = await where()
+      console.log(`    ${what}, the page at ${before}px, the clip ${clip.h}px tall: ${shots.length} shot(s), ${shots.join(', ')}; the capture ${got.slice(0, 300)}; the page at ${after}px after it`)
+      return { got, shots, back: after === before }
+    }
+    const still = await take('the page left alone', false)
+    const moving = await take('the page moved 40px before every full-page shot', true)
+    return (
+      still.got === 'read' && still.back && still.shots.at(-1) === 'full page' &&
+      MOVED.test(moving.got) && moving.back && moving.shots.filter((s) => s === 'full page').length === 3
+    )
+  })
+
 export const REST_CASES = [
   {
     name: 'at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation',
@@ -741,5 +787,9 @@ export const REST_CASES = [
   {
     name: 'at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name',
     direct: phonePieces,
+  },
+  {
+    name: 'at rest: a capture not sound in pieces of the view, a box placed against the view outside the top layer standing in a piece once scrolled, is taken as a full-page shot, read as taken when the page stays and red by name when it moves during every shot',
+    direct: piecesFallback,
   },
 ]
