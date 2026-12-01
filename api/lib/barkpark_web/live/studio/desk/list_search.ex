@@ -55,9 +55,25 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   def term(_q), do: nil
 
-  @doc "The id of row `i` of a pane (0-based): what `aria-activedescendant` names."
-  @spec item_id(String.t(), non_neg_integer()) :: String.t()
-  def item_id(pane_id, i), do: "#{pane_id}-item-#{i}"
+  @doc """
+  The id of a pane's row for document `doc_id`: what `aria-activedescendant`
+  names. Keyed by the document, not the row's place, so a re-sort moves the
+  id with its row and LiveView never patches one document's row into
+  another's. The document id is percent-encoded: an id holds no space, and
+  two documents never share one.
+  """
+  @spec item_id(String.t(), String.t()) :: String.t()
+  def item_id(pane_id, doc_id),
+    do: "#{pane_id}-item-#{URI.encode(doc_id, &URI.char_unreserved?/1)}"
+
+  @doc "The id of the lit row, or nil when no row is lit."
+  @spec active_id(map()) :: String.t() | nil
+  def active_id(assigns) do
+    case searching?(assigns) && Enum.at(entries(assigns), assigns[:lit] || 0) do
+      %{next: %{id: id}} when is_binary(id) -> item_id(assigns.id, id)
+      _ -> nil
+    end
+  end
 
   @doc "The id of a pane's rows: what the box `aria-controls`."
   @spec rows_id(String.t()) :: String.t()
@@ -81,7 +97,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   attr :id, :string, required: true, doc: "the pane's id"
   attr :q, :string, required: true
-  attr :lit, :integer, required: true
+  attr :active, :string, default: nil, doc: "the lit row's id (`active_id/1`)"
   attr :searching, :boolean, required: true
   attr :myself, :any, required: true
 
@@ -119,7 +135,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           aria-autocomplete="list"
           aria-expanded={to_string(@searching)}
           aria-controls={rows_id(@id)}
-          aria-activedescendant={@searching && item_id(@id, @lit)}
+          aria-activedescendant={@active}
           phx-keydown="list-search-key"
           phx-target={@myself}
         />
@@ -253,10 +269,12 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   defp drawn(%{assigns: %{data: %{ok?: true, result: result}}}), do: result[:searched]
   defp drawn(_socket), do: nil
 
-  defp rows(%{assigns: %{data: %{ok?: true, result: %{entries: entries}}}}),
+  defp rows(socket), do: entries(socket.assigns)
+
+  defp entries(%{data: %{ok?: true, result: %{entries: entries}}}),
     do: Enum.filter(entries, &is_map/1)
 
-  defp rows(_socket), do: []
+  defp entries(_assigns), do: []
 
   # ── the read ───────────────────────────────────────────────────────────────
 
