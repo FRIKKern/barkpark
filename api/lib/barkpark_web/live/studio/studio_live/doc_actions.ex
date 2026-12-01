@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
   require Logger
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias Barkpark.Content.FixedDocuments
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.StudioComponents.EditorFields
 
@@ -43,7 +44,9 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
     baseline = default_doc_actions(assigns, ctx)
     disabled = disabled_action_names(ctx)
 
-    withheld = withheld_action_names(assigns[:editor_schema])
+    withheld =
+      withheld_action_names(assigns[:editor_schema]) ++
+        withheld_for_doc(assigns[:editor_schema], assigns[:editor_doc])
 
     [baseline: baseline, ctx: ctx]
     |> Barkpark.Plugins.Registry.collect_doc_actions()
@@ -65,13 +68,17 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
   The built-in action names Studio withholds for `schema`. A singleton
   withholds Unpublish, Duplicate and Delete. A type whose desk block says
   `authorCreatable: false` withholds Duplicate: a copy is a new document, and
-  an author may not make one of that type (#25897 review). Any other type
-  withholds nothing.
+  an author may not make one of that type (#25897 review). So does a type
+  with `fixed_documents`: Barkpark refuses the copy (`Content.FixedDocuments`).
+  Any other type withholds nothing.
   """
   def withheld_action_names(schema) do
     cond do
       singleton_schema?(schema) ->
         @singleton_withheld
+
+      is_list(fixed_ids(schema)) ->
+        ["duplicate-doc"]
 
       is_map(schema) and not BarkparkWeb.Studio.PaneBuilder.author_creatable?(schema) ->
         ["duplicate-doc"]
@@ -90,6 +97,21 @@ defmodule BarkparkWeb.Studio.StudioLive.DocActions do
     assigns = socket_to_assigns(socket_or_assigns)
     name not in withheld_action_names(assigns[:editor_schema])
   end
+
+  # A listed fixed document has no Delete: Barkpark refuses it with 409
+  # `fixed_document`. Only the drawn actions read the document; the events stay
+  # open, so a stale page meets the refusal and its sentence (`Handlers.Delete`).
+  defp withheld_for_doc(schema, %{doc_id: id}) do
+    case FixedDocuments.answer(fixed_ids(schema), :delete, id, fn -> true end) do
+      :refused -> ["delete-doc"]
+      :ok -> []
+    end
+  end
+
+  defp withheld_for_doc(_schema, _doc), do: []
+
+  defp fixed_ids(%{fixed_documents: ids}) when is_list(ids), do: ids
+  defp fixed_ids(_schema), do: nil
 
   defp singleton_schema?(schema) when is_map(schema),
     do: Map.get(schema, :singleton) == true or Map.get(schema, "singleton") == true
