@@ -2183,6 +2183,11 @@ defmodule Barkpark.Content.Writer do
 
   @reserved_in ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt doc_id type dataset rev title status content)
 
+  # The keys `Envelope.render/3` lays over a stored row's content on every read.
+  # A value stored under one of them inside `content` is never shown, so the
+  # nested-content branch drops them, as the flat branch's fold already does.
+  @envelope_keys ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt)
+
   @doc false
   def from_envelope(attrs, own_status? \\ false) do
     cond do
@@ -2191,6 +2196,8 @@ defmodule Barkpark.Content.Writer do
       # used to silently DROP the supplied id (create fell back to a generated
       # task-### id), which broke every doc example that followed the id.
       Map.has_key?(attrs, "content") and is_map(Map.get(attrs, "content")) ->
+        attrs = Map.update!(attrs, "content", &Map.drop(&1, @envelope_keys))
+
         case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
           {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
           _ -> attrs

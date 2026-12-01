@@ -26,6 +26,8 @@ defmodule BarkparkWeb.Integration.MutationsTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.Content
+  alias Barkpark.Content.Document
+  alias Barkpark.Repo
 
   setup do
     Barkpark.Auth.create_token(
@@ -77,6 +79,11 @@ defmodule BarkparkWeb.Integration.MutationsTest do
 
   defp mutate(conn, body) do
     conn |> authed() |> post(~p"/v1/data/mutate/test", Jason.encode!(body))
+  end
+
+  defp stored_content(doc_id) do
+    doc = Repo.get_by!(Document, doc_id: doc_id, type: "post", dataset: "test")
+    doc.content
   end
 
   defp create_draft!(id) do
@@ -310,6 +317,68 @@ defmodule BarkparkWeb.Integration.MutationsTest do
 
       assert resp.status == 412
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
+    end
+  end
+
+  # The envelope lays `_createdAt`, `_draft` and the rest over content on every
+  # read, so a value stored under one of them is never seen. Read the ROW, not
+  # the envelope, to prove nothing was stored.
+  describe "reserved envelope keys are never stored in content" do
+    test "a patch setting _createdAt leaves the stored content without that key",
+         %{conn: conn} do
+      _ = create_draft!("rk-1")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "patch" => %{
+                "id" => "rk-1",
+                "type" => "post",
+                "set" => %{
+                  "_createdAt" => "1999-01-01T00:00:00Z",
+                  "_updatedAt" => "1999-01-01T00:00:00Z",
+                  "_draft" => false,
+                  "_publishedId" => "other",
+                  "kept" => "yes"
+                }
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200, resp.resp_body
+      content = stored_content("drafts.rk-1")
+      assert content["kept"] == "yes"
+
+      for key <- ~w(_createdAt _updatedAt _draft _publishedId) do
+        refute Map.has_key?(content, key), "#{key} was stored: #{inspect(content)}"
+      end
+    end
+
+    test "a create with a nested content map leaves the reserved keys out", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "create" => %{
+                "_id" => "rk-2",
+                "_type" => "post",
+                "content" => %{
+                  "_createdAt" => "1999-01-01T00:00:00Z",
+                  "_publishedId" => "other",
+                  "kept" => "yes"
+                }
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200, resp.resp_body
+      content = stored_content("drafts.rk-2")
+      assert content["kept"] == "yes"
+      refute Map.has_key?(content, "_createdAt")
+      refute Map.has_key?(content, "_publishedId")
     end
   end
 end
