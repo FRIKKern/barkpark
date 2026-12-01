@@ -6,8 +6,8 @@
 //
 //   - it measures a row's pitch (its height with its gap) from the rows drawn;
 //   - on a scroll, a resize or a patch, it works out which rows are in view,
-//     and once the view comes within 15 rows of an edge of the window (half
-//     the 30 drawn past each edge) it tells the pane (`rows-window`, with
+//     and once the view comes within 30 rows of an edge of the window (half
+//     the 60 drawn past each edge) it tells the pane (`rows-window`, with
 //     the first and last row in view, 0-based, and the pitch);
 //   - each frame of a scroll may push: the answers come in order, and a fast
 //     scroll draws the rows it passes (a push held back until the last one is
@@ -26,7 +26,7 @@
   if (window.BarkparkDeskRowWindow) return;
 
   var doc = window.document;
-  var OVERSCAN = 30;
+  var OVERSCAN = 60;
   var NEAR = OVERSCAN / 2;
   var LIST = "[data-row-window]";
   var frame = 0;

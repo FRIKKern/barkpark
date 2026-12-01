@@ -7,8 +7,10 @@ defmodule BarkparkWeb.Studio.Desk.RowWindow do
 
   The window is the pane's state, like its `limit`. The browser
   (`bp-desk-row-window.js`) says which rows are in view (`rows-window`, with
-  the measured row pitch); the window is those rows and 30 more past each
-  edge. A read that lands (a live insert, a sort, the rest of the list) keeps
+  the measured row pitch); the window is those rows and 60 more past each
+  edge. TanStack draws 30, in the same frame as the scroll; this window lands
+  a round trip after it, and with 30 a scroll of a screen a frame (the spec's
+  3,000 px steps) ran past rows that were never drawn. A read that lands (a live insert, a sort, the rest of the list) keeps
   the window, so the rows in view stay drawn and the scroll stays where it
   was; a window past the end of a shorter list moves back inside it.
 
@@ -22,7 +24,7 @@ defmodule BarkparkWeb.Studio.Desk.RowWindow do
   import Phoenix.Component, only: [assign: 3, assign_new: 3]
 
   @from 150
-  @overscan 30
+  @overscan 60
   @start 2 * @overscan
   # The most rows a view may ask for; past it the window is cut at its top.
   @most_in_view 300
@@ -78,7 +80,7 @@ defmodule BarkparkWeb.Studio.Desk.RowWindow do
 
   @doc """
   The list grew from `held` rows to more (the scroll reached its end, or a
-  keyboard walk did): the window keeps every row it drew and 30 more, so the
+  keyboard walk did): the window keeps every row it drew and 60 more, so the
   patch only adds rows. A row the patch dropped above the one with focus would
   move it in the DOM (morphdom moves each kept row past a dropped one), and a
   moved row loses the focus, and with it the steps a held ArrowDown owes.

@@ -122,14 +122,14 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     view |> tap(&scroll_to_bottom/1) |> grown()
 
     # The view was at row 100 (scrolled, or walked there with the keys): the
-    # rows drawn stay, and 30 more come below, so the patch only adds rows
+    # rows drawn stay, and 60 more come below, so the patch only adds rows
     # and the one with focus keeps it. From the first row: no spacer before.
-    assert drawn(view) == Enum.to_list(1..130)
+    assert drawn(view) == Enum.to_list(1..160)
     html = view |> element(@list) |> render()
-    assert length(Regex.scan(~r/role="listitem"/, html)) == 130
-    assert length(Regex.scan(~r/aria-setsize="300"/, html)) == 130
+    assert length(Regex.scan(~r/role="listitem"/, html)) == 160
+    assert length(Regex.scan(~r/aria-setsize="300"/, html)) == 160
     refute html =~ "data-rw-before"
-    assert spacer(view, "after") == 170 * 49.0
+    assert spacer(view, "after") == 140 * 49.0
     # Its scroller does not anchor on a spacer (`overflow-anchor: none`).
     assert has_element?(view, ~s(#{@pane} .list-rows[data-windowed]))
     # The spacer after the rows is the list's last child: LiveView's scroll
@@ -137,30 +137,30 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     assert html =~ ~r/data-rw-after[^>]*><\/div>\s*<\/div>\s*\z/
   end
 
-  test "the rows in view and 30 past each edge are drawn; ids count from the top", %{view: view} do
+  test "the rows in view and 60 past each edge are drawn; ids count from the top", %{view: view} do
     view |> tap(&scroll_to_bottom/1) |> grown()
 
     in_view(view, %{"first" => 200, "last" => 215, "pitch" => 52.5})
 
-    # Rows 201 to 216 are in view (0-based 200..215): 171 to 246 are drawn.
-    assert drawn(view) == Enum.to_list(171..246)
+    # Rows 201 to 216 are in view (0-based 200..215): 141 to 276 are drawn.
+    assert drawn(view) == Enum.to_list(141..276)
     # The rows above are a spacer now, the first child.
     assert view |> element(@list) |> render() =~ ~r/^<div[^>]*>\s*<div data-rw-before/
     refute has_element?(view, @list <> ~s( [aria-posinset="1"]))
 
     assert has_element?(
              view,
-             ~s(#{@pane} [id$="-item-170"][aria-posinset="171"]),
-             "Window item 0130"
+             ~s(#{@pane} [id$="-item-140"][aria-posinset="141"]),
+             "Window item 0160"
            )
 
-    assert spacer(view, "before") == 170 * 52.5
-    assert spacer(view, "after") == 54 * 52.5
+    assert spacer(view, "before") == 140 * 52.5
+    assert spacer(view, "after") == 24 * 52.5
 
     # The end of the list: the window stops at its last row, and still
-    # holds 60 rows.
+    # holds 120 rows.
     in_view(view, %{"first" => 285, "last" => 299, "pitch" => 52.5})
-    assert drawn(view) == Enum.to_list(241..300)
+    assert drawn(view) == Enum.to_list(181..300)
     assert spacer(view, "after") == 0.0
     assert has_element?(view, @list <> ~s( [aria-posinset="300"]), "Window item 0001")
   end
@@ -176,18 +176,18 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
           %{}
         ] do
       in_view(view, bad)
-      assert drawn(view) == Enum.to_list(1..130)
+      assert drawn(view) == Enum.to_list(1..160)
     end
 
     # A pitch out of reason keeps the one before.
     in_view(view, %{"first" => 100, "last" => 110, "pitch" => 9_999})
-    assert spacer(view, "before") == 70 * 49.0
+    assert spacer(view, "before") == 40 * 49.0
   end
 
   test "a view asking for more than 300 rows is cut at its top" do
     socket = %Phoenix.LiveView.Socket{assigns: %{__changed__: %{}}}
     moved = RowWindow.move(socket, %{"first" => 0, "last" => 1_000})
-    assert moved.assigns.row_window == {670, 1_031}
+    assert moved.assigns.row_window == {640, 1_061}
 
     # A whole list of 300 in view is drawn whole.
     moved = RowWindow.move(socket, %{"first" => 0, "last" => 299})
@@ -197,7 +197,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
 
     # A list of 150 rows draws every row: no window.
     assert RowWindow.drawn(%{pane: %{kind: :list}, data: list(150)}) == nil
-    assert RowWindow.drawn(%{pane: %{kind: :list}, data: list(151)}).stop == 60
+    assert RowWindow.drawn(%{pane: %{kind: :list}, data: list(151)}).stop == 120
   end
 
   defp list(n), do: %{ok?: true, result: %{entries: List.duplicate(%{}, n)}}
@@ -229,7 +229,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     %{view: view} = c
     view |> tap(&scroll_to_bottom/1) |> grown()
     in_view(view, %{"first" => 200, "last" => 215})
-    assert drawn(view) == Enum.to_list(171..246)
+    assert drawn(view) == Enum.to_list(141..276)
 
     # Someone saves a new document: it reads in at the top, and the rows in
     # view stay drawn where they were.
@@ -238,17 +238,17 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     changed(view, "drw-new")
 
     eventually(fn ->
-      has_element?(view, @list <> ~s( [aria-posinset="171"]), "Window item 0131")
+      has_element?(view, @list <> ~s( [aria-posinset="141"]), "Window item 0161")
     end)
 
-    assert drawn(view) == Enum.to_list(171..246)
+    assert drawn(view) == Enum.to_list(141..276)
     assert has_element?(view, @list <> ~s( [aria-setsize="300"]))
 
     # Most of the list goes: a window past the new end moves back inside it.
     Repo.delete_all(from d in Document, where: d.type == @type_name and d.doc_id < "drw-0120")
     changed(view, "drw-0001")
     grown(view, 182)
-    assert drawn(view) == Enum.to_list(123..182)
+    assert drawn(view) == Enum.to_list(63..182)
     assert spacer(view, "after") == 0.0
   end
 

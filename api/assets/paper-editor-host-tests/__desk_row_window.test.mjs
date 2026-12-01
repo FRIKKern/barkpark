@@ -3,7 +3,7 @@
 //
 //   - The rows in view are worked out from the spacers and the drawn rows'
 //     pitch, and the pane is told (`rows-window`) only once the view is within
-//     15 rows of an edge of the window, or outside it.
+//     30 rows of an edge of the window, or outside it.
 //   - The same rows asked for again from the same window are not asked twice;
 //     other rows are asked at once, an answer or not (a fast scroll draws the
 //     rows it passes); an answer looks at the view again.
@@ -66,9 +66,9 @@ assert.ok(W, "the script registers itself");
   assert.equal(pushes.length, 0);
 }
 
-// 31 rows down: rows 31..40 in view, 19 rows left below. Still not near.
+// 31 rows down in a window of 120: rows 31..40 in view, 79 rows left below. Not near.
 {
-  const { rows, pushes } = list(0, 60, 31);
+  const { rows, pushes } = list(0, 120, 31);
   W.place(rows);
   assert.equal(pushes.length, 0);
 }
