@@ -871,6 +871,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       data-desk-lang-tabs={BarkparkWeb.StaticAssets.path("bp-desk-lang-tabs.js")}
       data-desk-validation={BarkparkWeb.StaticAssets.path("bp-desk-validation.js")}
       data-desk-bulk={BarkparkWeb.StaticAssets.path("bp-desk-bulk.js")}
+      data-desk-row-window={BarkparkWeb.StaticAssets.path("bp-desk-row-window.js")}
       data-desk-array-menu={BarkparkWeb.StaticAssets.path("bp-desk-array-menu.js")}
       data-desk-image={BarkparkWeb.StaticAssets.path("bp-desk-image.js")}
       data-desk-navbar={BarkparkWeb.StaticAssets.path("bp-desk-navbar.js")}

@@ -769,11 +769,12 @@
       deskScript("data-desk-codelist", window.BarkparkDeskCodelist);
       // A localized text's language tabs (bp-desk-lang-tabs.js).
       deskScript("data-desk-lang-tabs", window.BarkparkDeskLangTabs);
-      root.bpPush = function (event, payload) { hook.pushEvent(event, payload); };
+      root.bpPush = function (event, payload, reply, to) { to ? hook.pushEventTo(to, event, payload, reply) : hook.pushEvent(event, payload, reply); };
       // The Validation panel's jump to a field (bp-desk-validation.js).
       deskScript("data-desk-validation", window.BarkparkDeskValidation);
       // A list's selection (bp-desk-bulk.js): the modified clicks, Escape, the toast.
       deskScript("data-desk-bulk", window.BarkparkDeskBulk);
+      deskScript("data-desk-row-window", window.BarkparkDeskRowWindow); // a long list's rows near the view
       // An array item's handle, "…" menu and dialog (bp-desk-array-menu.js).
       deskScript("data-desk-array-menu", window.BarkparkDeskArrayMenu);
       // An image's hotspot and crop dialog and its fields (bp-desk-image.js).

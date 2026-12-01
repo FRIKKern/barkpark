@@ -1,0 +1,140 @@
+// __desk_row_window.test.mjs: a long desk list's window in the browser
+// (bp-desk-row-window.js, `Desk.RowWindow`, task-28da93746e6618e8).
+//
+//   - The rows in view are worked out from the spacers and the drawn rows'
+//     pitch, and the pane is told (`rows-window`) only once the view is within
+//     15 rows of an edge of the window, or outside it.
+//   - One push at a time per list; the answer lets the next one go.
+//   - The same rows asked for again from the same window are not asked twice.
+//   - bp-desk.js's `bpPush` sends to the list's own pane (`pushEventTo`) with
+//     the reply, and loads the script from `data-desk-row-window`.
+//
+// Runs the TRACKED static assets api/priv/static/assets/bp-desk-row-window.js
+// and bp-desk.js under jsdom, which lays nothing out: each box is stubbed.
+//
+// Run: node ../paper-editor-host-tests/__desk_row_window.test.mjs
+import assert from "node:assert/strict";
+import { JSDOM } from "./jsdom.mjs";
+
+const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
+  url: "http://localhost/w/a/p/b/d/production/studio/_desk/post",
+  pretendToBeVisual: true,
+});
+const { window } = dom;
+globalThis.window = window;
+globalThis.document = window.document;
+const doc = window.document;
+
+// A pane whose list (300 rows) draws rows `start` to `end` at a pitch of 50
+// px; the view is 500 px high and scrolled `scrolled` rows down.
+function list(start, end, scrolled) {
+  doc.body.innerHTML =
+    `<div id="desk-panes"><section data-pane-index="1"><div class="pane-body list-rows" id="pane">` +
+    `<div id="rows" class="dk-rows" role="list" data-row-window="300" data-rw-first="${start}" data-rw-stop="${end}">` +
+    `<div id="before" data-rw-before role="none"></div>` +
+    Array.from({ length: end - start }, (_, i) => `<div role="listitem" aria-posinset="${start + i + 1}"></div>`).join("") +
+    `<div id="after" data-rw-after role="none"></div></div></div></section></div>`;
+  const pane = doc.getElementById("pane");
+  const rowsTop = 100 + (start - scrolled) * 50;
+  pane.getBoundingClientRect = () => ({ top: 100, bottom: 600 });
+  Object.defineProperty(pane, "clientHeight", { get: () => 500 });
+  doc.getElementById("before").getBoundingClientRect = () => ({ top: rowsTop, bottom: rowsTop });
+  const afterTop = rowsTop + (end - start) * 50;
+  doc.getElementById("after").getBoundingClientRect = () => ({ top: afterTop, bottom: afterTop });
+  const pushes = [];
+  doc.getElementById("desk-panes").bpPush = (event, payload, reply, to) => pushes.push({ event, payload, reply, to });
+  return { rows: doc.getElementById("rows"), pushes };
+}
+
+await import("../../priv/static/assets/bp-desk-row-window.js");
+const W = window.BarkparkDeskRowWindow;
+assert.ok(W, "the script registers itself");
+
+// At the top, rows 1 to 10 in view of 1..60 drawn: nothing to ask.
+{
+  const { rows, pushes } = list(0, 60, 0);
+  const at = W.inView(rows);
+  assert.deepEqual([at.first, at.last, at.pitch], [0, 9, 50]);
+  assert.equal(W.near(at), false);
+  W.place(rows);
+  assert.equal(pushes.length, 0);
+}
+
+// 31 rows down: rows 31..40 in view, 19 rows left below. Still not near.
+{
+  const { rows, pushes } = list(0, 60, 31);
+  W.place(rows);
+  assert.equal(pushes.length, 0);
+}
+
+// 45 rows down: rows 45..54 in view, 5 left below the view: the pane is told,
+// on the list itself, with the measured pitch.
+{
+  const { rows, pushes } = list(0, 60, 45);
+  W.place(rows);
+  assert.equal(pushes.length, 1);
+  assert.equal(pushes[0].event, "rows-window");
+  assert.deepEqual(pushes[0].payload, { first: 45, last: 54, pitch: 50 });
+  assert.equal(pushes[0].to, rows);
+
+  // One at a time: a second scroll before the answer asks nothing.
+  W.place(rows);
+  assert.equal(pushes.length, 1);
+
+  // The answer came, but drew the same window: the same rows are not asked again.
+  pushes[0].reply();
+  W.place(rows);
+  assert.equal(pushes.length, 1);
+}
+
+// Near the top edge of a window drawn lower: asked.
+{
+  const { rows, pushes } = list(100, 200, 105);
+  W.place(rows);
+  assert.deepEqual(pushes.map((p) => p.payload), [{ first: 105, last: 114, pitch: 50 }]);
+}
+
+// A jump far past the window (End, a scrollbar drag): the rows in view are
+// worked out from the pitch, and asked.
+{
+  const { rows, pushes } = list(0, 60, 290);
+  W.place(rows);
+  assert.deepEqual(pushes.map((p) => p.payload), [{ first: 290, last: 299, pitch: 50 }]);
+}
+
+// At the list's end, nothing below to draw: not near.
+{
+  const { rows, pushes } = list(240, 300, 290);
+  W.place(rows);
+  assert.equal(pushes.length, 0);
+}
+
+// bp-desk.js: `bpPush` with a target goes to that element's pane with the
+// reply; without one it goes to the page, as before. The script's address is
+// read from `data-desk-row-window`.
+{
+  doc.body.innerHTML = `<div id="desk-panes" data-desk-row-window="/assets/bp-desk-row-window.js"><div id="t"></div></div>`;
+  await import("../../priv/static/assets/bp-desk.js");
+  const el = doc.getElementById("desk-panes");
+  const sent = [];
+  const hook = Object.assign(Object.create(window.BarkparkDesk), {
+    el,
+    pushEvent: (...args) => sent.push(["page", ...args]),
+    pushEventTo: (...args) => sent.push(["to", ...args]),
+    handleEvent() {},
+  });
+  hook.mounted();
+  const reply = () => {};
+  const t = doc.getElementById("t");
+  el.bpPush("rows-window", { first: 1 }, reply, t);
+  el.bpPush("desk-undo", { redo: false });
+  assert.deepEqual(sent, [
+    ["to", t, "rows-window", { first: 1 }, reply],
+    ["page", "desk-undo", { redo: false }, undefined],
+  ]);
+  // Already on the page (loaded above): not loaded twice.
+  assert.equal(doc.querySelectorAll("script[data-desk-row-window]").length, 0);
+  hook.destroyed();
+}
+
+console.log("desk row window: ok");

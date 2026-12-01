@@ -31,6 +31,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.NewDocMenu
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Refs
+  alias BarkparkWeb.Studio.Desk.RowWindow
   alias BarkparkWeb.Studio.Desk.Rows
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
@@ -110,6 +111,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign_new(:again, fn -> false end)
       |> assign_new(:more_out, fn -> false end)
       |> ListSearch.init()
+      |> RowWindow.init()
 
     key = data_key(assigns.pane, assigns.dataset, assigns.node)
     same? = socket.assigns[:data_key] == key
@@ -193,6 +195,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       {:noreply, socket |> assign(:sort, sort) |> load()}
     end
   end
+
+  # A long list's rows in view (`RowWindow`, bp-desk-row-window.js).
+  def handle_event("rows-window", params, socket),
+    do: {:noreply, RowWindow.move(socket, params)}
 
   # A row's tick, or a Shift-click on a row (`Bulk`): the page keeps the selection.
   def handle_event("bulk-pick", params, socket), do: Bulk.pick(socket, params)
@@ -297,6 +303,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   @impl true
   def render(assigns) do
+    assigns = assign(assigns, :rw, RowWindow.drawn(assigns))
+
     ~H"""
     <section
       id={@id}
@@ -419,7 +427,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
             aria-label={@pane.kind == :list && title(assigns)}
             phx-viewport-bottom={@pane.kind == :list && "more"}
             phx-target={@pane.kind == :list && @myself}
+            data-row-window={@rw && @rw.n}
+            data-rw-first={@rw && @rw.first}
+            data-rw-stop={@rw && @rw.stop}
           >
+            <%!-- A long list's rows not drawn (`RowWindow`): the spacers keep
+                 the scroll height, and the one after stays the last child, so
+                 LiveView's scroll hook still asks for more at the list's end. --%>
+            <div :if={@rw} data-rw-before role="none" style={elem(RowWindow.spacers(@rw), 0)}></div>
             <%= for {entry, pos, row} <- rows(assigns) do %>
               <div :if={entry == :divider} class="pane-divider"></div>
               <%!-- A titled divider, as the TanStack root's "Settings": no row,
@@ -433,6 +448,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                 data-picked={row.tick && Bulk.picked?(@bulk, entry.next.id)}
                 role={@pane.kind == :list && "listitem"}
                 aria-posinset={@pane.kind == :list && pos}
+                aria-setsize={@rw && @rw.n}
               >
                 <div :if={is_nil(entry.next)} class="pane-item">
                   <span class="pane-item-label">{entry.title}</span>
@@ -502,6 +518,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                 </.link>
               </div>
             <% end %>
+            <div :if={@rw} data-rw-after role="none" style={elem(RowWindow.spacers(@rw), 1)}></div>
           </div>
           <%!-- Room below the last row while there are more. LiveView's scroll
                hook asks for more once the last row is wholly inside the pane,
@@ -715,8 +732,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # loop's own values, so LiveView's comprehension tracking sends a row again
   # only when one of them changed: a held title's keystroke re-sends the open
   # row alone, not every row of the list (task-dfd5b9df60547682).
+  # A long list draws only its window's rows (`RowWindow`).
   defp rows(assigns) do
-    for {entry, pos} <- placed(assigns.data.result.entries) do
+    placed = placed(assigns.data.result.entries)
+
+    placed =
+      if rw = assigns[:rw], do: Enum.slice(placed, rw.first..(rw.stop - 1)//1), else: placed
+
+    for {entry, pos} <- placed do
       row =
         is_map(entry) &&
           %{
