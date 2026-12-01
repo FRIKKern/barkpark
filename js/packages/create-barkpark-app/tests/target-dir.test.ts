@@ -2,7 +2,13 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { ensureTargetEmpty, cleanupPartialScaffold } from '../src/target-dir'
+import { fileURLToPath } from 'node:url'
+import { AVAILABLE_TEMPLATES, SHARED_TEMPLATE_DIR } from '../src/constants'
+import {
+  ALLOWED_EXISTING_ENTRIES,
+  ensureTargetEmpty,
+  cleanupPartialScaffold,
+} from '../src/target-dir'
 
 /**
  * Proven against the real binary before this module existed: an EACCES on one
@@ -50,14 +56,54 @@ describe('ensureTargetEmpty', () => {
 
   it('reports createdByRun for an absent path and not for one the user made', async () => {
     const absent = path.join(tmp, 'absent')
-    expect(await ensureTargetEmpty(absent)).toEqual({ targetDir: absent, createdByRun: true })
+    expect(await ensureTargetEmpty(absent)).toEqual({
+      targetDir: absent,
+      createdByRun: true,
+      keep: [],
+    })
 
     const preexisting = path.join(tmp, 'preexisting')
     await fs.mkdir(preexisting)
     expect(await ensureTargetEmpty(preexisting)).toEqual({
       targetDir: preexisting,
       createdByRun: false,
+      keep: [],
     })
+  })
+
+  it('accepts a folder holding only allowed entries such as .git and records them', async () => {
+    // `git init my-site && npx create-barkpark-app my-site`, plus Finder litter.
+    const target = path.join(tmp, 'my-site')
+    await fs.mkdir(path.join(target, '.git'), { recursive: true })
+    await fs.writeFile(path.join(target, '.DS_Store'), '')
+
+    const state = await ensureTargetEmpty(target)
+    expect(state.createdByRun).toBe(false)
+    expect([...state.keep].sort()).toEqual(['.DS_Store', '.git'])
+  })
+
+  it('still refuses a folder with an allowed entry next to anything else', async () => {
+    const target = path.join(tmp, 'my-site')
+    await fs.mkdir(path.join(target, '.git'), { recursive: true })
+    await fs.writeFile(path.join(target, 'index.html'), '<p>mine</p>')
+
+    await expect(ensureTargetEmpty(target)).rejects.toThrow('is not empty.')
+  })
+
+  it('no template writes an allowed entry name at its top level, so the user copy is kept', async () => {
+    // The choice for a kept LICENSE or .gitattributes: the user's copy wins.
+    // scaffold() overwrites, so this holds only while no template ships one.
+    const templatesDir = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '..',
+      'templates',
+    )
+    for (const name of [SHARED_TEMPLATE_DIR, ...AVAILABLE_TEMPLATES]) {
+      const written = (await fs.readdir(path.join(templatesDir, name))).map((entry) =>
+        entry === '_gitignore' ? '.gitignore' : entry.replace(/\.tmpl$/, ''),
+      )
+      expect(written.filter((entry) => ALLOWED_EXISTING_ENTRIES.includes(entry))).toEqual([])
+    }
   })
 })
 
@@ -77,6 +123,7 @@ describe('cleanupPartialScaffold', () => {
     await expect(ensureTargetEmpty(target)).resolves.toEqual({
       targetDir: target,
       createdByRun: true,
+      keep: [],
     })
   })
 
@@ -96,6 +143,7 @@ describe('cleanupPartialScaffold', () => {
     await expect(ensureTargetEmpty(link)).resolves.toEqual({
       targetDir: link,
       createdByRun: false,
+      keep: [],
     })
   })
 
@@ -137,5 +185,24 @@ describe('cleanupPartialScaffold', () => {
 
     await expect(cleanupPartialScaffold(state)).resolves.toBeUndefined()
     await expect(fs.stat(target)).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('leaves the user .git in place while removing what the failed scaffold wrote', async () => {
+    const target = path.join(tmp, 'my-site')
+    await fs.mkdir(path.join(target, '.git'), { recursive: true })
+    await fs.writeFile(path.join(target, '.git', 'HEAD'), 'ref: refs/heads/main\n')
+    await fs.writeFile(path.join(target, 'LICENSE'), 'MIT, mine')
+
+    const state = await ensureTargetEmpty(target)
+    await writePartialScaffold(target)
+
+    await cleanupPartialScaffold(state)
+
+    expect((await fs.readdir(target)).sort()).toEqual(['.git', 'LICENSE'])
+    expect(await fs.readFile(path.join(target, '.git', 'HEAD'), 'utf8')).toBe(
+      'ref: refs/heads/main\n',
+    )
+    expect(await fs.readFile(path.join(target, 'LICENSE'), 'utf8')).toBe('MIT, mine')
+    await expect(ensureTargetEmpty(target)).resolves.toMatchObject({ createdByRun: false })
   })
 })
