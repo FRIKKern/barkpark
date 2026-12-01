@@ -250,6 +250,29 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # the next pane, as the strip's links were. Not a single reference field's:
   # its card in the form is that link (TanStack's RefInput), and a hidden
   # twin here would answer for it first. An array's rows are not links yet.
+  # The header menu's items, none over a document that could not be read or
+  # was deleted.
+  defp header_items(%{edit_failed: true}), do: []
+
+  defp header_items(assigns) do
+    if gone?(assigns) do
+      []
+    else
+      %{chain: chain, view: view, base: base} = assigns
+      perspective = Panes.perspective(assigns[:desk_uri])
+
+      assigns
+      |> DocMenu.items()
+      |> NewDoc.offered(assigns)
+      |> DocMenu.with_incoming(IncomingRefs.menu_item(chain, view.index, base, perspective))
+      |> DocMenu.with_refs(ref_items(assigns))
+      |> DocClip.with_items()
+      |> HistoryPanel.with_item(chain, view.index, base, perspective)
+      |> RevisionView.menu(assigns)
+      |> PublishedView.menu(assigns)
+    end
+  end
+
   defp ref_items(%{active_refs: refs, chain: chain, view: view, base: base} = assigns) do
     carded = for {name, :one} <- Refs.fields(assigns[:editor_schema] || %{}), do: name
 
@@ -729,8 +752,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             document while a field is held (`Desk.LeaveGuard`). --%>
       <%!-- The same header row the read-only panes have, so the close link
             covers none of the Studio's toolbar and the narrow layout's Back
-            (`bp-desk.js`) finds it. --%>
-      <div class="pane-header">
+            (`bp-desk.js`) finds it. It takes the focus the page gives the
+            document's header (`bp:focus-doc-header`): the form's own is hidden. --%>
+      <div class="pane-header" tabindex="-1" data-focus-doc-header>
         <%!-- The TanStack Studio's Published / Draft pills (`DocStatus`). With
               the form's big title drawn (`Desk.DocStyle`), the title below is
               for screen readers only, unless it holds focus mode's way back. --%>
@@ -793,35 +817,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               read or was deleted. --%>
         <%!-- The document's references are in it too, each a link that opens
               the next pane: the TanStack Studio has no row of them. --%>
-        <DocMenu.menu
-          id={"#{@view.id}-actions"}
-          items={
-            if @edit_failed or gone?(assigns),
-              do: [],
-              else:
-                assigns
-                |> DocMenu.items()
-                |> NewDoc.offered(assigns)
-                |> DocMenu.with_incoming(
-                  IncomingRefs.menu_item(
-                    @chain,
-                    @view.index,
-                    @base,
-                    Panes.perspective(assigns[:desk_uri])
-                  )
-                )
-                |> DocMenu.with_refs(ref_items(assigns))
-                |> DocClip.with_items()
-                |> HistoryPanel.with_item(
-                  @chain,
-                  @view.index,
-                  @base,
-                  Panes.perspective(assigns[:desk_uri])
-                )
-                |> RevisionView.menu(assigns)
-                |> PublishedView.menu(assigns)
-          }
-        />
+        <%!-- Its list is drawn after the inspectors, below (`DocMenu.list/1`). --%>
+        <DocMenu.menu id={"#{@view.id}-actions"} items={header_items(assigns)} with_list={false} />
         <%!-- Sanity's "Split pane right": the same document again, beside
               this pane in its group (`Panes.split_right/3`). The desk edits
               the last pane, so the editor moves to the new one and this pane
@@ -1046,6 +1043,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           nav_group={assigns[:nav_group]}
           form={assigns[:editor_form]}
         />
+        <%!-- The header menu's list, after the inspectors: the open panel's
+              heading comes first in the page (`DocMenu.list/1`). --%>
+        <DocMenu.list id={"#{@view.id}-actions"} items={header_items(assigns)} />
         <%!-- The desk's own dialogs for the Studio's document actions
               (`DocDialog`): the Studio's handlers open and close them. The
               holder is always here, as the notes' is. --%>

@@ -898,7 +898,9 @@ defmodule BarkparkWeb.Studio.DeskLiveTest do
       # A single reference's link is its card in the form, drawn in the
       # browser (`bp-reference-picker.js`) and sent its target; the "…" menu
       # holds no hidden anchor for it.
-      ref = ~s([data-pane-index="2"] .pane-header a[data-desk-doc-action="open-reference"])
+      ref =
+        ~s([data-pane-index="2"] [role="menu"][id$="-editor-actions"] a[data-desk-doc-action="open-reference"])
+
       refute has_element?(view, ~s([data-pane-index="2"] a[href$="parentRefPath=note"]))
 
       assert_push_event(view, "desk:ref-targets", %{refs: targets}, 1_000)
