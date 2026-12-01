@@ -124,8 +124,30 @@ describe('generateTypes — field-type mappings', () => {
     expect(out).toContain('t: Partial<Record<"eng" | "nob", string>>')
   })
 
+  it('integer and float → number', async () => {
+    expect(await genField({ name: 'n', type: 'integer', required: true })).toContain('n: number')
+    expect(await genField({ name: 'f', type: 'float', required: true })).toContain('f: number')
+  })
+
+  it('date, time, url, email and markdown → string', async () => {
+    for (const type of ['date', 'time', 'url', 'email', 'markdown']) {
+      expect(await genField({ name: 's', type, required: true })).toContain('s: string')
+    }
+  })
+
+  it('geopoint → BarkparkGeopoint, declared in the prelude', async () => {
+    const out = await genField({ name: 'where', type: 'geopoint', required: true })
+    expect(out).toContain('where: BarkparkGeopoint')
+    expect(out).toContain('export interface BarkparkGeopoint {')
+    expect(out).toContain('lat: number')
+    expect(out).toContain('lng: number')
+    expect(out).toContain('alt?: number')
+  })
+
   it('an unrecognized type → unknown (surfaced, never silently dropped)', async () => {
-    expect(await genField({ name: 'x', type: 'geopoint', required: true })).toContain('x: unknown')
+    expect(await genField({ name: 'x', type: 'notARealType', required: true })).toContain(
+      'x: unknown',
+    )
   })
 
   it('optionality: required → no `?`; absent/`required?` honored both ways', async () => {

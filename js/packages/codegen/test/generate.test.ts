@@ -168,13 +168,13 @@ describe('generateTypes — completeness', () => {
     }
   })
 
-  it('produces exactly one interface per schema plus the five fixed interfaces', () => {
+  it('produces exactly one interface per schema plus the six fixed interfaces', () => {
     const interfaceCount = (output.match(/export interface /g) ?? []).length
     // 45 schemas + BarkparkSystemFields + BarkparkSlug + BarkparkImage
-    // + BarkparkReference + BarkparkPortableTextBlock = 50. BarkparkTypeMap is a
-    // `type` (not interface), so it satisfies typedClient<TMap>'s Record
-    // constraint; counted separately.
-    expect(interfaceCount).toBe(envelope.schemas.length + 5)
+    // + BarkparkReference + BarkparkGeopoint + BarkparkPortableTextBlock = 51.
+    // BarkparkTypeMap is a `type` (not interface), so it satisfies
+    // typedClient<TMap>'s Record constraint; counted separately.
+    expect(interfaceCount).toBe(envelope.schemas.length + 6)
     expect(output).toContain('export type BarkparkTypeMap = {')
   })
 })

@@ -118,8 +118,15 @@ function mapField(field: FieldDef, depth: number): string {
     case 'text':
     case 'color':
     case 'datetime':
+    case 'date':
+    case 'time':
+    case 'url':
+    case 'email':
+    case 'markdown':
       return 'string'
     case 'number':
+    case 'integer':
+    case 'float':
       return 'number'
     case 'boolean':
       return 'boolean'
@@ -127,6 +134,8 @@ function mapField(field: FieldDef, depth: number): string {
       return 'BarkparkSlug'
     case 'image':
       return 'BarkparkImage'
+    case 'geopoint':
+      return 'BarkparkGeopoint'
 
     // ENUMS
     case 'select': {
@@ -282,6 +291,14 @@ export interface BarkparkImage {
 export interface BarkparkReference {
   _ref: string
   _type: 'reference'
+}
+
+/** A geopoint value: latitude and longitude in degrees, optional altitude. */
+export interface BarkparkGeopoint {
+  _type?: 'geopoint'
+  lat: number
+  lng: number
+  alt?: number
 }
 
 /** A PortableText / rich-text block. */

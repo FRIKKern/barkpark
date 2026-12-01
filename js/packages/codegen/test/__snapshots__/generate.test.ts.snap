@@ -44,6 +44,14 @@ export interface BarkparkReference {
   _type: "reference";
 }
 
+/** A geopoint value: latitude and longitude in degrees, optional altitude. */
+export interface BarkparkGeopoint {
+  _type?: "geopoint";
+  lat: number;
+  lng: number;
+  alt?: number;
+}
+
 /** A PortableText / rich-text block. */
 export interface BarkparkPortableTextBlock {
   _type: string;
