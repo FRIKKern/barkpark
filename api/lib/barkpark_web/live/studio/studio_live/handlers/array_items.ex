@@ -59,7 +59,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
       when is_list(current) and idx >= 0 and idx <= length(current) do
     case Fields.add_row(current, field, params["member"], keyed?) do
       added when length(added) == length(current) + 1 ->
-        List.insert_at(current, idx, blank(typed(List.last(added), field, params["kind"]), field))
+        List.insert_at(current, idx, typed(List.last(added), field, params["kind"]))
 
       _ ->
         current
@@ -91,9 +91,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   end
 
   defp typed(row, _field, _kind), do: row
-
-  defp blank(nil, %{"of" => %{"type" => type}}) when type in ["string", "text"], do: ""
-  defp blank(row, _field), do: row
 
   # A copy keeps everything but its `_key`, which is new.
   defp rekey(%{"_key" => _} = item), do: Map.put(item, "_key", StudioLive.Path.new_key())
