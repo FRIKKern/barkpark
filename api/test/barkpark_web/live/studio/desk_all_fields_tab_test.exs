@@ -131,6 +131,39 @@ defmodule BarkparkWeb.Studio.DeskAllFieldsTabTest do
     assert shown(view) == ~w(slug)
   end
 
+  test "another document of the same type opens on its default group", c do
+    {type, id} = doc!(c)
+    other = id <> "-b"
+    {:ok, _} = Content.create_document(type, %{"doc_id" => other, "title" => "Other"}, @dataset)
+    view = open(c, "#{c.scope}/_desk/#{type};#{id}")
+
+    view |> element("#{@pane} #bp-group-tab-meta") |> render_click()
+    assert shown(view) == ~w(slug)
+
+    # A save of the same document keeps the chosen group.
+    view |> element("#{@pane} #editor-form") |> render_change(%{"doc" => %{"slug" => "kept"}})
+    render_async(view, 5_000)
+
+    assert eventually(fn ->
+             match?(
+               {:ok, %{content: %{"slug" => "kept"}}},
+               Content.get_document("drafts." <> id, type, @dataset)
+             )
+           end)
+
+    assert has_element?(view, ~s(#{@pane} #bp-group-tab-meta[aria-selected="true"]))
+    assert shown(view) == ~w(slug)
+
+    render_patch(view, "#{c.scope}/_desk/#{type};#{other}")
+
+    assert eventually(fn ->
+             has_element?(view, ~s(#{@pane} #editor-form [name="doc[title]"][value="Other"]))
+           end)
+
+    assert has_element?(view, ~s(#{@all}[aria-selected="true"]))
+    assert shown(view) == ~w(title body slug note)
+  end
+
   # Control: the old Studio has no All fields tab and opens on the first group.
   test "the old Studio keeps its tabs and opens on the first group", c do
     {type, id} = doc!(c)

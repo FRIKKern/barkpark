@@ -201,10 +201,12 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
   # An array whose `of` names no type (`of: {"name": "w"}`, or not a map),
   # or whose `of` is a list of one member that names no type
-  # (`of: [{"name": "w"}]`): what an item is cannot be told, so the stored
-  # items are drawn as they are, read-only, one chip each, as TanStack's
-  # `Fields.tsx` draws them (task-04004b6d634dd535). Nothing is posted for
-  # it, so a save keeps what the store holds.
+  # (`of: [{"name": "w"}]`), or that has no `of` at all: what an item is
+  # cannot be told, so the stored items are drawn as they are, read-only,
+  # one chip each, as TanStack's `Fields.tsx` draws them
+  # (task-04004b6d634dd535). Nothing is posted for it, so a save keeps what
+  # the store holds. A field built in code with `of:` set beside a `raw`
+  # that holds only a description stays typed: only a nil `of` counts.
   defp untyped?(field) do
     case subfield_attr(field, :raw) do
       %{"of" => [member]} ->
@@ -212,6 +214,10 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
       %{"of" => of} when not is_nil(of) and not is_list(of) ->
         not typed_member?(of)
+
+      %{} = raw ->
+        is_nil(raw["of"] || raw[:of]) and is_nil(Map.get(field, :of)) and
+          not typed_members?(field)
 
       _ ->
         false

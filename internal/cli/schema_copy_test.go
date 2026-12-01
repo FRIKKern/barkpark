@@ -28,6 +28,37 @@ type schemaFakeServer struct {
 	order    []string // "schema:<name>" or "mutate", per write
 	throttle int      // answer this many schema writes with 429 first
 	missing  bool     // every schema route answers 404, as for a missing workspace
+	old      bool     // ignores ?definition=stored, as a server without that read
+}
+
+// schemaServedField is a field as the default list serves it: each member of
+// `of` is cut down to type, to and name, as the real server does.
+func schemaServedField(f any) any {
+	m, ok := f.(map[string]any)
+	if !ok {
+		return f
+	}
+	of, ok := m["of"].([]any)
+	if !ok {
+		return m
+	}
+	out := map[string]any{}
+	for k, v := range m {
+		out[k] = v
+	}
+	cut := []any{}
+	for _, member := range of {
+		mm, _ := member.(map[string]any)
+		c := map[string]any{}
+		for _, k := range []string{"type", "to", "name"} {
+			if v, ok := mm[k]; ok {
+				c[k] = v
+			}
+		}
+		cut = append(cut, c)
+	}
+	out["of"] = cut
+	return out
 }
 
 func newSchemaFakeServer(t *testing.T) *schemaFakeServer {
@@ -49,6 +80,7 @@ func (s *schemaFakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": "not_found", "message": "workspace not found"}})
 	case r.Method == http.MethodGet && r.URL.Path == route:
+		stored := r.URL.Query().Get("definition") == "stored" && !s.old
 		s.mu.Lock()
 		list := []map[string]any{}
 		for name, def := range s.schemas {
@@ -56,10 +88,21 @@ func (s *schemaFakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			for k, v := range def {
 				out[k] = v
 			}
+			if fields, ok := def["fields"].([]any); ok && !stored {
+				served := make([]any, 0, len(fields))
+				for _, f := range fields {
+					served = append(served, schemaServedField(f))
+				}
+				out["fields"] = served
+			}
 			list = append(list, out)
 		}
 		s.mu.Unlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"schemas": list, "datasetSchemaHash": "dataset-hash", "_schemaVersion": 1})
+		env := map[string]any{"schemas": list, "datasetSchemaHash": "dataset-hash", "_schemaVersion": 1}
+		if stored {
+			env["definition"] = "stored"
+		}
+		_ = json.NewEncoder(w).Encode(env)
 	case r.Method == http.MethodPost && r.URL.Path == route:
 		s.mu.Lock()
 		if s.throttle > 0 {
@@ -404,5 +447,68 @@ func TestExportTypedSchemasIncludeEverySchemaTheTypesUse(t *testing.T) {
 	sc, _ = readSchemaCopy(schemasPath)
 	if len(sc.Schemas) != 1 || strings.Contains(se2.String(), "more schema") {
 		t.Errorf("pensumCatalogue alone wrote %d schemas; stderr=%s", len(sc.Schemas), se2.String())
+	}
+}
+
+// The default schema list cuts each array member down to type, to and name.
+// Export reads the stored form, so a copy keeps a member's nested fields, and
+// a server that cannot send the stored form fails the export.
+func TestExportImportSchemasKeepsNestedMemberFields(t *testing.T) {
+	src := newSchemaFakeServer(t)
+	src.schemas["page"] = map[string]any{"name": "page", "fields": []any{
+		map[string]any{"name": "sections", "type": "array", "of": []any{
+			map[string]any{"type": "object", "name": "hero", "fields": []any{
+				map[string]any{"name": "heading", "type": "string"},
+				map[string]any{"name": "cta", "type": "url"},
+			}},
+		}},
+		map[string]any{"name": "seo", "type": "seo"},
+	}}
+	src.schemas["seo"] = map[string]any{"name": "seo", "kind": "object", "fields": []any{map[string]any{"name": "title", "type": "string"}}}
+	src.schemas["other"] = map[string]any{"name": "other", "fields": []any{}}
+	src.seed("page-1", "page", map[string]any{"title": "Home"})
+
+	dir := t.TempDir()
+	backup := filepath.Join(dir, "backup.ndjson")
+	schemasPath := filepath.Join(dir, "schemas.json")
+	var so, se strings.Builder
+	if code := runExport(newWriter(&so, &se), globals{}, src.ctx(), []string{"--out", backup, "--schemas", schemasPath, "--type", "page"}); code != exitOK {
+		t.Fatalf("export exit = %d; stderr=%s", code, se.String())
+	}
+	sc, err := readSchemaCopy(schemasPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, s := range sc.Schemas {
+		names = append(names, schemaCopyName(s))
+	}
+	sort.Strings(names)
+	if strings.Join(names, ",") != "page,seo" {
+		t.Errorf("schema file holds %v, want page and the seo object it uses", names)
+	}
+
+	dst := newSchemaFakeServer(t)
+	if code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{}, backup, "--schemas", schemasPath); code != exitOK {
+		t.Fatalf("import exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	got, _ := json.Marshal(dst.schemas["page"]["fields"])
+	want, _ := json.Marshal(src.schemas["page"]["fields"])
+	if string(got) != string(want) {
+		t.Errorf("target page fields = %s, want the source's %s", got, want)
+	}
+
+	old := newSchemaFakeServer(t)
+	old.old = true
+	old.schemas["page"] = src.schemas["page"]
+	var so2, se2 strings.Builder
+	if code := runExport(newWriter(&so2, &se2), globals{}, old.ctx(), []string{"--out", filepath.Join(dir, "old.ndjson"), "--schemas", filepath.Join(dir, "old.json")}); code == exitOK {
+		t.Fatalf("export from a server without the stored read exit = 0, want a refusal")
+	}
+	if !strings.Contains(se2.String(), "did not send the schemas as stored") {
+		t.Errorf("stderr = %s, want the stored-form refusal", se2.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "old.json")); err == nil {
+		t.Error("the refused export wrote a schema file")
 	}
 }

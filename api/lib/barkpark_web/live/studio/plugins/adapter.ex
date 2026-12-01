@@ -373,13 +373,10 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
     end
   end
 
-  # The item of a single-shape array. No `of` is an array of strings. An
-  # `of` that names no type (`of: {"name": "w"}`) has no item to draw: nil,
-  # and `ArrayField` draws the stored items read-only, as TanStack does. It
-  # crashed the editor before (task-04004b6d634dd535).
-  defp item_struct(nil, name),
-    do: to_field_struct(%{"type" => "string", "name" => "#{name}[item]"})
-
+  # The item of a single-shape array. No `of`, or an `of` that names no type
+  # (`of: {"name": "w"}`), has no item to draw: nil, and `ArrayField` draws
+  # the stored items read-only, as TanStack does. An untyped `of` crashed
+  # the editor before (task-04004b6d634dd535).
   defp item_struct(%{} = of, name) do
     case of |> stringify() |> Map.put_new("name", "#{name}[item]") do
       %{"type" => type} = of when is_binary(type) -> to_field_struct(of)

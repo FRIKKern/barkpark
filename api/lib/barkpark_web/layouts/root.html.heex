@@ -3549,11 +3549,11 @@
     .profile-color-input:checked + .profile-color-swatch { border-color: var(--fg); transform: scale(1.15); }
     .profile-color-input:focus-visible + .profile-color-swatch { outline: 2px solid var(--ring); outline-offset: 2px; }
     .profile-color-option.selected .profile-color-swatch { border-color: var(--fg); transform: scale(1.15); }
-    .profile-color-swatch {
-      display: block; width: 28px; height: 28px; border-radius: 50%;
-      border: 3px solid transparent; transition: all var(--dur-1);
-    }
+    .profile-color-swatch { display: block; width: 28px; height: 28px; border-radius: 50%;
+      border: 3px solid transparent; transition: all var(--dur-1); }
     .profile-color-swatch:hover { border-color: var(--fg-muted); }
+    /* Touch: a 44px hit area round the 28px dot; the row still wraps at 360px. */
+    @media (pointer: coarse) { .profile-color-option { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; } }
 
     /* Validation */
     .field-required { color: var(--destructive); margin-left: 2px; }
