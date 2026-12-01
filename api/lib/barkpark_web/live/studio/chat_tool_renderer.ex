@@ -182,11 +182,12 @@ defmodule BarkparkWeb.Studio.ChatToolRenderer do
 
   # Stack each edit's hunk, separated by a faint gap row. Defensive: MultiEdit is
   # unverified on this host, so a malformed edit entry contributes an empty hunk
-  # instead of raising.
+  # instead of raising. A side that is not a string (a number, a list) diffs
+  # as empty, since TextDiff splits only strings.
   defp multi_edit_lines(edits) when is_list(edits) do
     edits
     |> Enum.filter(&is_map/1)
-    |> Enum.map(&{&1["old_string"], &1["new_string"]})
+    |> Enum.map(&{text_side(&1["old_string"]), text_side(&1["new_string"])})
     |> TextDiff.diff_many()
     |> Enum.reject(&(&1 == []))
     |> Enum.intersperse([%{op: "gap", text: ""}])
@@ -194,6 +195,9 @@ defmodule BarkparkWeb.Studio.ChatToolRenderer do
   end
 
   defp multi_edit_lines(_), do: []
+
+  defp text_side(text) when is_binary(text), do: text
+  defp text_side(_), do: nil
 
   defp row_style("+"),
     do:
