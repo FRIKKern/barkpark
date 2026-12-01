@@ -1508,7 +1508,7 @@ defmodule Barkpark.PortableDoc.Render.Components do
       end
 
     ~s|<div style="margin-top: 4px;"><div style="overflow-wrap: anywhere;">| <>
-      ~s|#{escape_html(to_string(question))}</div>#{chips}</div>|
+      ~s|#{escape_html(stringish(question))}</div>#{chips}</div>|
   end
 
   # The card status words — pending, or a terminal decision glyph. Reused by all

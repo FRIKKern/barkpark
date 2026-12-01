@@ -186,6 +186,6 @@
     "test/support/fixtures/portable-doc-limits.json"
   ],
   "inputs_sha256": "0648d300e378ecc17b34ddab73b0d52288793f4496e265688d12df3c17dcac07",
-  "render_version": "e0ab3b1a131fcf757eeffcc150e7e3a753f3094786ceec5d317f58696401bdbf",
+  "render_version": "46491849d025511a39a44c5f25122f2ec630f09e003b4606d6f27a0525225334",
   "stylesheet_sha256": "2c4e6c236de276d47b285258d0800aba079c05de4b4934cfda1c111baf5bd01d"
 }

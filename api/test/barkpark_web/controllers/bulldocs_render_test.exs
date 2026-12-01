@@ -168,8 +168,11 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       bodies = [
         {Jason.encode!(%{"blocks" => golden_blocks()}), 200},
         {Jason.encode!(%{"blocks" => [%{"type" => "nope"}]}), 422},
-        {Jason.encode!(%{"blocks" => [put_at(golden("field-select"), ["options", 0], true)]}),
-         422}
+        {Jason.encode!(%{
+           "blocks" => [
+             put_at(golden("chat-question"), ["questions", 0, "options"], [%{"type" => "x"}])
+           ]
+         }), 422}
       ]
 
       before = row_counts()
@@ -249,55 +252,53 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert Jason.decode!(under.resp_body)["html"] =~ "deep"
     end
 
-    test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
-         %{token: token} do
+    test "the four fuzz shapes render or are refused, never raise", %{token: token} do
+      # {type, where the bad value goes, the bad values, words the rest still shows}
       shapes = [
-        {"field-select", ["options", 1], true, "BadMapError"},
-        {"paragraph", ["content", 5, "children"], true, "Protocol.UndefinedError"},
-        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
-        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
+        {"field-select", ["options", 0], [true, 1, "x"], "Status"},
+        {"field-select", ["options", 1], [true, 1, "x"], "Status"},
+        {"paragraph", ["content", 5, "children"], [true, %{"type" => "x"}], "bold emphasis"},
+        {"chat-question", ["questions", 0, "question"], [[nil], %{"type" => "x"}], "Elixir"},
+        {"composite", ["fields", 1, "name"], [[nil], %{"type" => "x"}], "Field notes"}
       ]
 
-      for {type, path, value, raised} <- shapes do
+      for {type, path, values, kept} <- shapes, value <- values do
         block = put_at(golden(type), path, value)
-        assert Validate.validate([block]) == :ok
+        assert Validate.validate([block]) == :ok, "#{type} #{inspect(path)}"
 
         log =
           capture_log(fn ->
             resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
-            assert resp.status == 422, "#{type}: #{resp.resp_body}"
-
-            assert error(resp)["violations"] == [
-                     %{"code" => "unrenderable", "path" => "/blocks/1"}
-                   ]
+            assert resp.status == 200, "#{type} #{inspect(value)}: #{resp.resp_body}"
+            assert Jason.decode!(resp.resp_body)["html"] =~ kept
           end)
 
-        assert log =~ "bulldocs render: /blocks/1 (#{type}) raised #{raised}"
-        refute log =~ "SENTINEL"
+        refute log =~ "bulldocs render:", "#{type} #{inspect(value)}: #{log}"
       end
     end
 
-    test "that validates but the renderer cannot draw gets 422 unrenderable", %{token: token} do
+    test "that validates but the renderer cannot draw gets 422 unrenderable, logged by type and path without content",
+         %{token: token} do
       ok = %{
         "id" => "p",
         "type" => "paragraph",
         "content" => [%{"type" => "text", "value" => "x"}]
       }
 
-      bad = %{
-        "id" => "f",
-        "type" => "field-select",
-        "label" => "Status",
-        "options" => [1],
-        "value" => "live"
-      }
+      bad =
+        put_at(golden("chat-question"), ["questions", 0, "options"], [%{"type" => "SENTINEL"}])
 
       assert Validate.validate([ok, bad]) == :ok
 
-      resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
+      log =
+        capture_log(fn ->
+          resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
+          assert resp.status == 422
+          assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+        end)
 
-      assert resp.status == 422
-      assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+      assert log =~ "bulldocs render: /blocks/1 (chat-question) raised Protocol.UndefinedError"
+      refute log =~ "SENTINEL"
     end
 
     test "a field of every JSON type in every golden never gets a 500" do
