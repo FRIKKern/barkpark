@@ -327,6 +327,13 @@ defmodule Barkpark.Content.Mutations do
           Broadcast.clear_deferred_broadcasts()
           {:ok, would_be}
 
+        # A 412 may have compared against a rev an earlier mutation in this batch
+        # wrote, which the rollback just undid: name the committed rev (nil when
+        # no row survived), the one a retry must send.
+        {:error, {:rev_mismatch, %{id: id} = details}} when is_binary(id) ->
+          Broadcast.clear_deferred_broadcasts()
+          {:error, {:rev_mismatch, Map.put(details, :actual, committed_rev(id, dataset, opts))}}
+
         # A failed dry run answers the real error, but never runs the
         # compensating discard: that is a write of its own.
         _ when dry_run? ->
@@ -638,6 +645,15 @@ defmodule Barkpark.Content.Mutations do
     case Barkpark.Content.Query.document_type(id, dataset, opts) do
       {:ok, type} -> type
       :error -> nil
+    end
+  end
+
+  defp committed_rev(id, dataset, opts) do
+    with type when is_binary(type) <- type_of(id, dataset, opts),
+         {:ok, %{doc_id: ^id, rev: rev}} <- Content.get_document(id, type, dataset, opts) do
+      rev
+    else
+      _ -> nil
     end
   end
 
