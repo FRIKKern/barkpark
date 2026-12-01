@@ -146,44 +146,22 @@ defmodule BarkparkWeb.Components.FieldInputs do
     """
   end
 
-  def input(%{field: %{"type" => "select", "name" => name, "options" => opts} = f} = assigns)
-      when is_list(opts) do
-    val = scalar_text(Map.get(assigns.editor_form, name, ""))
-    options = Barkpark.Content.SelectOptions.normalize(opts)
-    has_selection = val in Enum.map(options, & &1.value)
-    required = get_in(f, ["validation", "required"]) == true
-
-    assigns =
-      assign(assigns,
-        n: name,
-        opts: options,
-        v: val,
-        show_placeholder: not has_selection,
-        required: required,
-        radio: Barkpark.Content.SelectOptions.radio?(f)
+  # Sanity's own shape, `"options": {"list": […], "layout": "radio"}`: a
+  # select draws its list (a dropdown, or radios on `layout: "radio"`), and a
+  # string, number or integer field asking for radios draws them too.
+  def input(
+        %{field: %{"type" => t, "name" => name, "options" => %{"list" => list} = o} = f} =
+          assigns
       )
+      when is_list(list) and
+             (t == "select" or
+                (t in ~w(string number integer) and is_map_key(o, "layout") and
+                   :erlang.map_get("layout", o) == "radio")),
+      do: choice_input(assigns, f, name, list)
 
-    ~H"""
-    <%!-- Gyldendal parity E1.5 — options normalise through
-         `Barkpark.Content.SelectOptions` (bare values or {value,title} pairs;
-         the TITLE is shown, the VALUE stored) and `"layout": "radio"` renders
-         Sanity's radio list. An optional radio group with no stored value has
-         NO checked input: nothing serialises, so the field stays absent — the
-         same "no selection" idiom the placeholder <option> gives the <select>. --%>
-    <div :if={@radio} class="form-radio-group" role="radiogroup" data-field={@n}>
-      <%= for o <- @opts do %>
-        <label class="form-radio">
-          <input type="radio" name={"doc[#{@n}]"} value={o.value} checked={o.value == @v} required={@required} phx-debounce="100" />
-          <span><%= o.label %></span>
-        </label>
-      <% end %>
-    </div>
-    <select :if={not @radio} id={@id_prefix && @id_prefix <> @n} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} phx-debounce="300">
-      <option :if={@show_placeholder} value="" selected disabled={@required}><%= gettext("Select…") %></option>
-      <%= for o <- @opts do %><option value={o.value} selected={o.value == @v}><%= o.label %></option><% end %>
-    </select>
-    """
-  end
+  def input(%{field: %{"type" => "select", "name" => name, "options" => opts} = f} = assigns)
+      when is_list(opts),
+      do: choice_input(assigns, f, name, opts)
 
   # richText: bp-rich-text-editor Web Component (Task #11 WI4) bridged
   # via the hidden input + BarkparkFieldBridge hook (root.html.heex).
@@ -600,6 +578,45 @@ defmodule BarkparkWeb.Components.FieldInputs do
     """
   end
 
+  # The select and radio markup the two choice clauses of `input/1` draw.
+  defp choice_input(assigns, f, name, opts) do
+    val = scalar_text(Map.get(assigns.editor_form, name, ""))
+    options = Barkpark.Content.SelectOptions.normalize(opts)
+    has_selection = val in Enum.map(options, & &1.value)
+    required = get_in(f, ["validation", "required"]) == true
+
+    assigns =
+      assign(assigns,
+        n: name,
+        opts: options,
+        v: val,
+        show_placeholder: not has_selection,
+        required: required,
+        radio: Barkpark.Content.SelectOptions.radio?(f)
+      )
+
+    ~H"""
+    <%!-- Gyldendal parity E1.5 — options normalise through
+         `Barkpark.Content.SelectOptions` (bare values or {value,title} pairs;
+         the TITLE is shown, the VALUE stored) and `"layout": "radio"` renders
+         Sanity's radio list. An optional radio group with no stored value has
+         NO checked input: nothing serialises, so the field stays absent — the
+         same "no selection" idiom the placeholder <option> gives the <select>. --%>
+    <div :if={@radio} class="form-radio-group" role="radiogroup" data-field={@n}>
+      <%= for o <- @opts do %>
+        <label class="form-radio">
+          <input type="radio" name={"doc[#{@n}]"} value={o.value} checked={o.value == @v} required={@required} phx-debounce="100" />
+          <span><%= o.label %></span>
+        </label>
+      <% end %>
+    </div>
+    <select :if={not @radio} id={@id_prefix && @id_prefix <> @n} name={"doc[#{@n}]"} class="form-input" aria-required={aria_required(@field)} phx-debounce="300">
+      <option :if={@show_placeholder} value="" selected disabled={@required}><%= gettext("Select…") %></option>
+      <%= for o <- @opts do %><option value={o.value} selected={o.value == @v}><%= o.label %></option><% end %>
+    </select>
+    """
+  end
+
   # The block canvas markup the richText `"editor" => "blocks"` clause renders.
   defp field_canvas(assigns) do
     ~H"""
@@ -848,12 +865,13 @@ defmodule BarkparkWeb.Components.FieldInputs do
   def label_target(%{"type" => t, "name" => name} = field, form, prefix)
       when is_binary(name) and is_binary(prefix) do
     value = Map.get(form || %{}, name)
+    radio = Barkpark.Content.SelectOptions.radio?(field)
 
     cond do
       t not in @structured_value_types and (is_map(value) or is_list(value)) -> nil
       t in ~w(richText reference image source array object) -> nil
       t in ~w(arrayOf composite codelist localizedText) -> nil
-      t == "select" and Barkpark.Content.SelectOptions.radio?(field) -> nil
+      t in ~w(select string number integer) and radio -> nil
       true -> prefix <> name
     end
   end

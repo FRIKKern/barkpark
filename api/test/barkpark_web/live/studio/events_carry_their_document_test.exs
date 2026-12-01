@@ -138,7 +138,7 @@ defmodule BarkparkWeb.Studio.EventsCarryTheirDocumentTest do
   defp presses(c) do
     [
       {"array_op add", "array_op", %{"action" => "add_row", "field" => "tags", "path" => ""},
-       &Map.put(&1, "tags", &1["tags"] ++ [nil])},
+       &Map.put(&1, "tags", &1["tags"] ++ [""])},
       {"array_op remove", "array_op",
        %{"action" => "remove_row", "field" => "tags", "path" => "", "index" => "0"},
        &Map.put(&1, "tags", tl(&1["tags"]))},
@@ -244,7 +244,7 @@ defmodule BarkparkWeb.Studio.EventsCarryTheirDocumentTest do
         element(view, ~s(#{sel} [phx-value-action="add_row"][phx-value-field="tags"]))
       )
 
-      assert stored(c, c.a)["tags"] == ["one 1", "two 1", nil]
+      assert stored(c, c.a)["tags"] == ["one 1", "two 1", ""]
     end
   end
 

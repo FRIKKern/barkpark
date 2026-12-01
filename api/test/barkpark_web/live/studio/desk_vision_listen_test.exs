@@ -389,6 +389,18 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
     assert_receive {:DOWN, ^ref, :process, ^third, _}, 1_000
   end
 
+  test "a killed stream process shows the listener closed", c do
+    {:ok, view, _html} = live(signed_in(c), c.vision)
+    listen(view, %{"type" => "post", "qs" => ""})
+    assert_push_event(view, @event, %{id: 7, kind: "open"})
+    pid = stream_pid(view)
+
+    # Killed, it says nothing first: the LiveView's monitor is all the page hears.
+    Process.exit(pid, :kill)
+    assert_push_event(view, @event, %{id: 7, kind: "closed"}, 1_000)
+    assert stream_pid(view) == nil
+  end
+
   test "GROQ follows the types it names, with its filter and Params; a query naming none is refused",
        c do
     {:ok, view, _html} = live(signed_in(c), c.vision)
@@ -443,6 +455,17 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
       %{kind: "mutation", event: %{result: %{"title" => "Heard"}}},
       2_000
     )
+  end
+
+  test "long param names count toward the size cap", c do
+    {:ok, view, _html} = live(signed_in(c), c.vision)
+    name = String.duplicate("n", 32_800)
+
+    listen(view, %{"query" => ~s(*[_type == "post"]), "params" => %{name => "x"}})
+
+    assert_push_event(view, @event, %{kind: "error", message: message})
+    assert message =~ "too long to send"
+    assert stream_pid(view) == nil
   end
 
   test "an operator filter is refused, as the listen stream refuses it", c do

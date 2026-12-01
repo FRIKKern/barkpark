@@ -6,12 +6,17 @@ defmodule BarkparkWeb.Studio.StudioLive.NavGroup do
   The Studio opens a schema on its first group and keeps the chosen group
   while the schema stays. The desk opens it as the TanStack Studio and Sanity
   do: on the group marked `default: true`, else on All fields (`nil`), and
-  keeps the choice, All fields included, while the schema stays.
+  keeps the choice, All fields included, while the same document stays open
+  (a save, a live refresh). Another document of the same type opens on its
+  own default group.
   """
 
   alias BarkparkWeb.StudioComponents
 
-  @doc "The group to show. `opts[:desk?]` picks the desk's rule."
+  @doc """
+  The group to show. `opts[:desk?]` picks the desk's rule; `opts[:same_doc?]`
+  says the editor still shows the same document.
+  """
   def resolve(current, old, new_schema, opts \\ [])
   def resolve(_current, _old, nil, _opts), do: nil
 
@@ -19,7 +24,7 @@ defmodule BarkparkWeb.Studio.StudioLive.NavGroup do
     same? = old != nil and schema_id(new_schema) == schema_id(old)
 
     cond do
-      opts[:desk?] == true and same? -> current
+      opts[:desk?] == true and same? and opts[:same_doc?] == true -> current
       opts[:desk?] == true -> default_group_name(new_schema)
       same? and current != nil -> current
       true -> first_group_name(new_schema)

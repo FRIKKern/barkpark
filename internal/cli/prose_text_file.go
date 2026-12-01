@@ -390,6 +390,21 @@ func proseFileScopeForCommand(cmd manifest.Command) map[string]bool {
 	return scope
 }
 
+// manifestValueFlags is the set of `--name` flags a MANIFEST command declares
+// that take the next argument as their value: every flag but a switch. The
+// prose scan reads it to end the flags where splitArgs does, so after
+// `--perspective --` the "--" is that flag's value and a later
+// `--description-file` is still read. A switch never takes "--" as its value.
+func manifestValueFlags(cmd manifest.Command) map[string]bool {
+	out := map[string]bool{}
+	for _, f := range cmd.Flags {
+		if !f.IsSwitch() {
+			out["--"+f.Name] = true
+		}
+	}
+	return out
+}
+
 // proseFileHelpLines is the `--help` block for the client-side door. The
 // manifest cannot declare these flags (they are resolved and consumed entirely
 // in this process, exactly like `--criterion-text-file` and `task ls --match`),

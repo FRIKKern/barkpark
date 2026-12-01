@@ -754,6 +754,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_info({:vision_listen, _ref, _message} = message, socket),
     do: VisionListen.handle_info(message, socket)
 
+  # Vision's Listen stream died without a word; any other :DOWN goes on.
+  def handle_info({:DOWN, monitor, :process, _pid, _reason} = message, socket) do
+    case socket.assigns[:vision_listen] do
+      %{monitor: ^monitor} -> VisionListen.handle_info(message, socket)
+      _ -> EditorHost.handle_info(message, socket)
+    end
+  end
+
   # A pick or a Remove in a tree codelist (`TreeCodelistField`) comes as a
   # message, and is a step of the document's undo when it landed, as a typed
   # edit is (`DocUndo`, task-a895a60bcc1302d9).

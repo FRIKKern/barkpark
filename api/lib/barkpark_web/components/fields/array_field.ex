@@ -82,13 +82,24 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # (`Desk.ItemRefs`): an item preview's reference reads as its title.
   attr :ref_titles, :map, default: %{}
 
+  def array_field(assigns) do
+    cond do
+      untyped?(assigns.field) -> read_only_list(assigns)
+      typed_members?(assigns.field) -> typed_list(assigns)
+      # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
+      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
+      select_list?(assigns.field) -> select_list(assigns)
+      true -> row_list(assigns)
+    end
+  end
+
   # Several named member types (`field.of_types`, Sanity's page-builder
   # array, such as `page.landingPageSections`). Each row opens in the form of
   # the member its `_type` names (`ObjectForm`), with `_type` and `_key` as
   # hidden inputs beside the fields. Rows move up and down, are removed, and
   # "Add item" asks which member to add (task-e24e33a2a1a4fe10). A row whose
   # `_type` names no declared member shows its JSON and is saved unchanged.
-  def array_field(%{field: %{of_types: %{} = types}} = assigns) when map_size(types) > 0 do
+  defp typed_list(%{field: %{of_types: types}} = assigns) do
     path = assigns[:path] || ""
 
     assigns =
@@ -188,30 +199,36 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     """
   end
 
-  def array_field(assigns) do
-    cond do
-      untyped?(assigns.field) -> read_only_list(assigns)
-      # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
-      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
-      select_list?(assigns.field) -> select_list(assigns)
-      true -> row_list(assigns)
-    end
-  end
-
-  # An array whose `of` names no type (`of: {"name": "w"}`, or not a map):
-  # what an item is cannot be told, so the stored items are drawn as they
-  # are, read-only, one chip each, as TanStack's `Fields.tsx` draws them
+  # An array whose `of` names no type (`of: {"name": "w"}`, or not a map),
+  # or whose `of` is a list of one member that names no type
+  # (`of: [{"name": "w"}]`), or that has no `of` at all: what an item is
+  # cannot be told, so the stored items are drawn as they are, read-only,
+  # one chip each, as TanStack's `Fields.tsx` draws them
   # (task-04004b6d634dd535). Nothing is posted for it, so a save keeps what
-  # the store holds.
+  # the store holds. A field built in code with `of:` set beside a `raw`
+  # that holds only a description stays typed: only a nil `of` counts.
   defp untyped?(field) do
     case subfield_attr(field, :raw) do
+      %{"of" => [member]} ->
+        not typed_member?(member)
+
       %{"of" => of} when not is_nil(of) and not is_list(of) ->
-        not (is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type)))
+        not typed_member?(of)
+
+      %{} = raw ->
+        is_nil(raw["of"] || raw[:of]) and is_nil(Map.get(field, :of)) and
+          not typed_members?(field)
 
       _ ->
         false
     end
   end
+
+  defp typed_member?(of),
+    do: is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type))
+
+  defp typed_members?(%{of_types: %{} = types}), do: map_size(types) > 0
+  defp typed_members?(_field), do: false
 
   defp read_only_list(assigns) do
     path = Map.get(assigns, :path, "")
@@ -664,6 +681,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           errors: row_subfield_errors(assigns.errors, idx),
           on_change: assigns.on_change,
           path: row_path,
+          row_id: localized_row_id(assigns, row_path, idx),
           readonly: assigns.readonly
         })
 
@@ -1296,6 +1314,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # its index, `highlights[3]` as Sanity's Studio names it; elsewhere the old id.
   defp leaf_id(%{id_base: base}, idx) when is_binary(base), do: "#{base}[#{idx}]"
   defp leaf_id(assigns, idx), do: "f-#{assigns.field.name}-#{idx}"
+
+  # A localizedText row's id stem: the field's name alone is the same in
+  # every row (`f-locs[item]-nob` twice), so the row's path tells them apart.
+  defp localized_row_id(%{id_base: base}, _row_path, idx) when is_binary(base),
+    do: "#{base}[#{idx}]"
+
+  defp localized_row_id(_assigns, row_path, _idx), do: "f-" <> sanitize_id(row_path)
 
   # A row's own name: the fieldset legend names the group, not each input,
   # so a screen reader heard only "edit text" per row.

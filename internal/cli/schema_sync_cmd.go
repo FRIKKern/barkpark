@@ -9,7 +9,7 @@ package cli
 //     the server schemas the folder does not have.
 //
 // The comparison and the plan are in schema_sync_plan.go. Reading the list and
-// applying a schema reuse fetchDatasetSchemas and applySchemas from
+// applying a schema reuse fetchSchemaList and applySchemas from
 // schema_copy.go, the same code `bp export --schemas` and `bp import
 // --schemas` run.
 

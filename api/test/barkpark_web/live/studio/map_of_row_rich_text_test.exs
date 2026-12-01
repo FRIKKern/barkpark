@@ -52,7 +52,6 @@ defmodule BarkparkWeb.Studio.MapOfRowRichTextTest do
 
   defp it(text), do: %{"_type" => "item", "rt" => [block("k" <> text, text)]}
   defp itk(text), do: %{"_type" => "item", "rt" => [block("b0", text)]}
-  defp itk2(t1, t2), do: %{"_type" => "item", "rt" => [block("b0", t1), block("b1", t2)]}
   defp empty_it, do: %{"_type" => "item", "rt" => []}
 
   defp put_items(c, items) do
@@ -140,18 +139,6 @@ defmodule BarkparkWeb.Studio.MapOfRowRichTextTest do
         else: params
 
     render_hook(a, "autosave", params)
-  end
-
-  # After a Reload that replaced A's held words in row 0: written on a post
-  # with seen numbers; held with none (control J2R).
-  defp reloaded(c, a, true) do
-    assert items_words(stored(c)) == [["zed B", "new A"], ["alpha"]]
-    assert held(a) == []
-  end
-
-  defp reloaded(c, a, false) do
-    assert items_words(stored(c)) == [["zed B"], ["alpha"]]
-    assert held(a) == ["doc[sections][0].items[0].rt"]
   end
 
   # Every bp:rt-remote push so far: the last number per input name.
