@@ -516,7 +516,11 @@ defmodule Barkpark.Content.Writer do
     # HERE, after the refusal above rather than before it, so the refusal path
     # keeps costing zero Repo reads (a property `writer_test` states in prose
     # and relies on: those cases run with no sandbox at all).
-    attrs = from_envelope(attrs, declared_status_field?(type, attrs, dataset, opts))
+    attrs =
+      attrs
+      |> from_envelope(declared_status_field?(type, attrs, dataset, opts))
+      |> drop_derived_content_keys()
+
     # Gyldendal parity E1.8 — a type with no `title` field fills the column from
     # `list_preview.title`; costs a schema read only when the title is blank.
     # A restore (`restore: true` on the mutate door) keeps the row's title as
@@ -2180,6 +2184,20 @@ defmodule Barkpark.Content.Writer do
   defp maybe_encrypt_marked_fields(attrs, _type, _dataset, _doc_id), do: {:ok, attrs}
 
   # ── Envelope coercion + id/rev generation ─────────────────────────────────
+
+  # A create whose nested `content` names a key the read derives from the row
+  # (`_draft`, `_publishedId`, `_createdAt`, `_updatedAt`) stored a value
+  # `Envelope.render/3` always drops, so no read could show it. The flat branch
+  # of `from_envelope/2` already drops these through `@reserved_in`; this drops
+  # them from the nested map too. Only the create door calls it: a patch keeps
+  # them out through `Mutations`' protected list, and an update never strips a
+  # key a row already holds.
+  @derived_content_keys ~w(_draft _publishedId _createdAt _updatedAt)
+
+  defp drop_derived_content_keys(%{"content" => content} = attrs) when is_map(content),
+    do: Map.put(attrs, "content", Map.drop(content, @derived_content_keys))
+
+  defp drop_derived_content_keys(attrs), do: attrs
 
   @reserved_in ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt doc_id type dataset rev title status content)
 

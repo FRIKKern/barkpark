@@ -257,6 +257,50 @@ defmodule BarkparkWeb.Integration.MutationsTest do
     end
   end
 
+  describe "reserved envelope keys never reach stored content" do
+    @derived ~w(_draft _publishedId _createdAt _updatedAt)
+
+    defp stored_content(doc_id) do
+      Barkpark.Repo.get_by!(Barkpark.Content.Document,
+        doc_id: doc_id,
+        type: "post",
+        dataset: "test"
+      ).content
+    end
+
+    test "a patch setting _createdAt leaves the stored content without that key", %{conn: conn} do
+      _ = create_draft!("rk-1")
+
+      set = Map.new(@derived, &{&1, "forged"}) |> Map.put("body", "kept")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [%{"patch" => %{"id" => "rk-1", "type" => "post", "set" => set}}]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rk-1")
+      assert content["body"] == "kept"
+      for key <- @derived, do: refute(Map.has_key?(content, key), "#{key} was stored")
+    end
+
+    test "a create with those keys in nested content stores none of them", %{conn: conn} do
+      nested = Map.new(@derived, &{&1, "forged"}) |> Map.put("body", "kept")
+
+      for {op, id} <- [{"create", "rk-2"}, {"createOrReplace", "rk-3"}] do
+        resp =
+          mutate(conn, %{
+            "mutations" => [%{op => %{"_id" => id, "_type" => "post", "content" => nested}}]
+          })
+
+        assert resp.status == 200, "#{op}: #{resp.resp_body}"
+        content = stored_content("drafts.#{id}")
+        assert content["body"] == "kept"
+        for key <- @derived, do: refute(Map.has_key?(content, key), "#{op} stored #{key}")
+      end
+    end
+  end
+
   describe "delete with ifExists (task-60a5883edeb49cbe)" do
     test "without the flag one missing id refuses the whole batch 404", %{conn: conn} do
       _ = create_draft!("ifx-1")
