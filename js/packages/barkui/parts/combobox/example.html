@@ -1,3 +1,11 @@
+<div data-demo-row inert>
+  <span data-demo-label>Hover, focus, empty, read-only, invalid</span>
+  <div data-combobox-row><input id="combobox-pin-hover" data-slot="combobox-input" type="text" role="combobox" aria-label="Under the pointer" aria-expanded="false" value="Hover" data-closed="" data-pin="hover"></div>
+  <div data-combobox-row><input id="combobox-pin-focus" data-slot="combobox-input" type="text" role="combobox" aria-label="With focus" aria-expanded="false" value="Focus" data-closed="" data-pin="focus-visible"></div>
+  <div data-combobox-row><input id="combobox-pin-empty-box" data-slot="combobox-input" type="text" role="combobox" aria-label="Empty" aria-expanded="false" value="" placeholder="Find a section" data-closed=""></div>
+  <div data-combobox-row><input id="combobox-pin-readonly" data-slot="combobox-input" type="text" role="combobox" aria-label="Read-only" aria-expanded="false" value="Read-only" readonly="" data-closed="" data-readonly=""></div>
+  <div data-combobox-row><input id="combobox-pin-invalid" data-slot="combobox-input" type="text" role="combobox" aria-label="Invalid" aria-expanded="false" aria-invalid="true" value="Invalid" data-closed="" data-invalid=""></div>
+</div>
 <div data-demo-row>
   <ui-field id="combobox-section-field" data-slot="field">
     <ui-field-label id="combobox-section-field-label" data-slot="field-label" for="combobox-section-input">Section</ui-field-label>
@@ -31,14 +39,6 @@
       </ui-combobox-content>
     </ui-combobox>
   </ui-field>
-</div>
-<div data-demo-row inert>
-  <span data-demo-label>Hover, focus, empty, read-only, invalid</span>
-  <div data-combobox-row><input id="combobox-pin-hover" data-slot="combobox-input" type="text" role="combobox" aria-label="Under the pointer" aria-expanded="false" value="Hover" data-closed="" data-pin="hover"></div>
-  <div data-combobox-row><input id="combobox-pin-focus" data-slot="combobox-input" type="text" role="combobox" aria-label="With focus" aria-expanded="false" value="Focus" data-closed="" data-pin="focus-visible"></div>
-  <div data-combobox-row><input id="combobox-pin-empty-box" data-slot="combobox-input" type="text" role="combobox" aria-label="Empty" aria-expanded="false" value="" placeholder="Find a section" data-closed=""></div>
-  <div data-combobox-row><input id="combobox-pin-readonly" data-slot="combobox-input" type="text" role="combobox" aria-label="Read-only" aria-expanded="false" value="Read-only" readonly="" data-closed="" data-readonly=""></div>
-  <div data-combobox-row><input id="combobox-pin-invalid" data-slot="combobox-input" type="text" role="combobox" aria-label="Invalid" aria-expanded="false" aria-invalid="true" value="Invalid" data-closed="" data-invalid=""></div>
 </div>
 <div data-demo-row inert>
   <span data-demo-label>Open list: highlighted, chosen, both; no match</span>
