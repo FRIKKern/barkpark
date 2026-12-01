@@ -249,35 +249,36 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert Jason.decode!(under.resp_body)["html"] =~ "deep"
     end
 
-    test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
-         %{token: token} do
-      shapes = [
-        {"field-select", ["options", 1], true, "BadMapError"},
-        {"paragraph", ["content", 5, "children"], true, "Protocol.UndefinedError"},
-        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
-        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
-      ]
+    test "the four fuzz shapes render or are refused, never raise", %{token: token} do
+      # Each validates, then renders (200) with the rest of the block still drawn;
+      # the bad value draws as nothing, never as the raw term.
+      shapes =
+        for(v <- [true, 1, "x"], do: {"field-select", ["options", 1], v, "Status"}) ++
+          [{"paragraph", ["content", 5, "children"], true, "A body paragraph with"}] ++
+          for(
+            v <- [[nil], [nil, "SENTINEL-q"], %{"type" => "SENTINEL-q"}],
+            do: {"chat-question", ["questions", 0, "question"], v, "Elixir"}
+          ) ++
+          for(
+            v <- [[nil], %{"type" => "SENTINEL-c"}],
+            do: {"composite", ["fields", 1, "name"], v, "Meta title"}
+          )
 
-      for {type, path, value, raised} <- shapes do
+      for {type, path, value, kept} <- shapes do
         block = put_at(golden(type), path, value)
-        assert Validate.validate([block]) == :ok
+        assert Validate.validate([block]) == :ok, "#{type} #{inspect(value)}"
 
-        log =
-          capture_log(fn ->
-            resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
-            assert resp.status == 422, "#{type}: #{resp.resp_body}"
+        resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
+        assert resp.status == 200, "#{type} #{inspect(value)}: #{resp.resp_body}"
 
-            assert error(resp)["violations"] == [
-                     %{"code" => "unrenderable", "path" => "/blocks/1"}
-                   ]
-          end)
-
-        assert log =~ "bulldocs render: /blocks/1 (#{type}) raised #{raised}"
-        refute log =~ "SENTINEL"
+        html = Jason.decode!(resp.resp_body)["html"]
+        assert html =~ kept, "#{type} #{inspect(value)}: #{html}"
+        refute html =~ "SENTINEL"
       end
     end
 
-    test "that validates but the renderer cannot draw gets 422 unrenderable", %{token: token} do
+    test "that validates but the renderer cannot draw gets 422 unrenderable, logged by type and path without content",
+         %{token: token} do
       ok = %{
         "id" => "p",
         "type" => "paragraph",
@@ -285,19 +286,24 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       }
 
       bad = %{
-        "id" => "f",
-        "type" => "field-select",
-        "label" => "Status",
-        "options" => [1],
-        "value" => "live"
+        "id" => "q",
+        "type" => "chat-question",
+        "questions" => [1],
+        "summary" => "SENTINEL-q"
       }
 
       assert Validate.validate([ok, bad]) == :ok
 
-      resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
+      log =
+        capture_log(fn ->
+          resp = post_render(Jason.encode!(%{"blocks" => [ok, bad]}), token)
 
-      assert resp.status == 422
-      assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+          assert resp.status == 422
+          assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+        end)
+
+      assert log =~ "bulldocs render: /blocks/1 (chat-question) raised BadMapError"
+      refute log =~ "SENTINEL"
     end
 
     test "a field of every JSON type in every golden never gets a 500" do

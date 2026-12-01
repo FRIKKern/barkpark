@@ -1490,7 +1490,7 @@ defmodule Barkpark.PortableDoc.Render.Components do
   # One question row: the prompt over its option chips (labels only — the visual,
   # not the interactive form).
   defp chat_question_item_html(q) do
-    question = Map.get(q, "question", "")
+    question = q |> Map.get("question", "") |> chat_text()
     options = q |> Map.get("options") |> as_list()
 
     chips =
@@ -1508,8 +1508,13 @@ defmodule Barkpark.PortableDoc.Render.Components do
       end
 
     ~s|<div style="margin-top: 4px;"><div style="overflow-wrap: anywhere;">| <>
-      ~s|#{escape_html(to_string(question))}</div>#{chips}</div>|
+      ~s|#{escape_html(question)}</div>#{chips}</div>|
   end
+
+  # A question's prompt as text: a string, number or atom prints as before;
+  # a list or map (which `to_string/1` raises on) prints nothing.
+  defp chat_text(v) when is_binary(v) or is_number(v) or is_atom(v), do: to_string(v)
+  defp chat_text(_), do: ""
 
   # The card status words — pending, or a terminal decision glyph. Reused by all
   # three interactive cards (the block's own read-only badge; the TUI footer's
