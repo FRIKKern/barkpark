@@ -181,7 +181,22 @@ export function toggleList(editor, kind) {
 
 // ── state ──────────────────────────────────────────────────────────────────
 
-export const emptyToolbarState = () => ({ marks: [], blockStyle: null, list: null, link: null, wikilink: null, selection: { empty: true, inBlockType: null } });
+export const emptyToolbarState = () => ({ marks: [], blockStyle: null, list: null, link: null, wikilink: null, wikilinkAtCaret: null, selection: { empty: true, inBlockType: null } });
+
+const wikilinkOf = (attrs) => ({ target: attrs.target || "", docId: attrs.docId || null });
+
+// 1.24.0: the document link a collapsed caret touches. A painted link is stepped over
+// as one unit, so the caret only ever sits at its edges, where the link is not active:
+// the text right before the caret first, then the text right after it.
+function wikilinkBesideCaret(selection) {
+  if (!selection.empty) return null;
+  const { $from } = selection;
+  for (const node of [$from.nodeBefore, $from.nodeAfter]) {
+    const mark = node && node.isText ? node.marks.find((m) => m.type.name === "wikilink") : null;
+    if (mark) return wikilinkOf(mark.attrs);
+  }
+  return null;
+}
 
 export function toolbarState(editor) {
   const { state } = editor;
@@ -196,12 +211,14 @@ export function toolbarState(editor) {
   const top = $from.depth >= 1 ? $from.node(1) : selection.node || null;
   const href = editor.isActive("link") ? editor.getAttributes("link").href : null;
   const doc = editor.isActive("wikilink") ? editor.getAttributes("wikilink") : null;
+  const wikilink = doc ? wikilinkOf(doc) : null;
   return {
     marks,
     blockStyle,
     list: listKindAt(state),
     link: typeof href === "string" ? { href } : null,
-    wikilink: doc ? { target: doc.target || "", docId: doc.docId || null } : null,
+    wikilink,
+    wikilinkAtCaret: wikilink || wikilinkBesideCaret(selection),
     selection: { empty: selection.empty, inBlockType: top ? pdTypeOf({ type: top.type.name, attrs: top.attrs }) : null },
   };
 }
