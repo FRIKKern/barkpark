@@ -1,9 +1,6 @@
 <div data-demo-row inert>
-  <span data-demo-label>Text box: focus, invalid, read-only, disabled</span>
+  <span data-demo-label>Text box: focus</span>
   <textarea id="trigger-menu-pin-focus" data-slot="trigger-menu-input" aria-label="With focus" rows="1" data-closed="" data-pin="focus-visible">With focus</textarea>
-  <textarea id="trigger-menu-pin-invalid" data-slot="trigger-menu-input" aria-label="Invalid" aria-invalid="true" rows="1" data-closed="" data-invalid="">Invalid</textarea>
-  <textarea id="trigger-menu-pin-readonly" data-slot="trigger-menu-input" aria-label="Read-only" rows="1" data-closed="" readonly>Read-only</textarea>
-  <textarea id="trigger-menu-pin-disabled" data-slot="trigger-menu-input" aria-label="Disabled" rows="1" data-closed="" data-disabled="" disabled>Disabled</textarea>
 </div>
 <div data-demo-row inert>
   <span data-demo-label>The open list: a group label, an item highlighted, a disabled item at rest and highlighted, a separator; and nothing matches</span>
@@ -32,7 +29,7 @@
       <ui-field-label id="trigger-menu-note-label" data-slot="field-label">Note</ui-field-label>
       <ui-trigger-menu-input><textarea id="trigger-menu-note" data-slot="trigger-menu-input" rows="2" placeholder="Type / for a block kind" aria-autocomplete="list" aria-haspopup="listbox" data-closed=""></textarea></ui-trigger-menu-input>
     </ui-field>
-    <ui-trigger-menu-status id="trigger-menu-blocks-status" data-slot="trigger-menu-status" role="status" aria-live="polite" aria-atomic="true"></ui-trigger-menu-status>
+    <ui-trigger-menu-status id="trigger-menu-blocks-status" data-slot="trigger-menu-status" role="status" aria-live="polite" aria-atomic="true">No block kinds listed</ui-trigger-menu-status>
     <ui-trigger-menu-content id="trigger-menu-blocks-content" data-slot="trigger-menu-content">
       <ui-trigger-menu-empty id="trigger-menu-blocks-empty" data-slot="trigger-menu-empty" role="status" aria-live="polite" aria-atomic="true">Nothing matches</ui-trigger-menu-empty>
       <ui-trigger-menu-list id="trigger-menu-blocks-list" data-slot="trigger-menu-list" role="listbox">
