@@ -38,7 +38,6 @@ jobs:
       SANITY_PROJECT: zp7mbokg
       SANITY_DATASET: production
       BP_BASE: http://localhost:4000/w/default/p/default
-      WORK: ${{ runner.temp }}/groq-bench
       COMPOSE_PROJECT_NAME: groq-bench
     steps:
       - uses: actions/checkout@v7
@@ -48,7 +47,9 @@ jobs:
           node-version: '22'
 
       - name: Export the public Sanity dataset (one anonymous query)
-        run: node bench/groq-vs-sanity/export-sanity.mjs "$WORK"
+        run: |
+          echo "WORK=$RUNNER_TEMP/groq-bench" >> "$GITHUB_ENV"
+          node bench/groq-vs-sanity/export-sanity.mjs "$RUNNER_TEMP/groq-bench"
 
       - name: Start Barkpark from this commit (compose, fresh database)
         run: |
