@@ -394,6 +394,30 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
       assert listed(view) == MapSet.new(["dts-p1-#{c.n}", "dts-p1b-#{c.n}", "dts-p1d-#{c.n}"])
     end
 
+    test "a patch to another dataset's desk with the sidebar open lists its tasks", c do
+      {ws_id, proj_id} = c.scope
+      {:ok, _} = Tenancy.get_or_create_dataset(Tenancy.get_project_by_id(proj_id), "staging")
+
+      Repo.insert!(%Document{
+        doc_id: "dts-st-#{c.n}",
+        type: "task",
+        dataset: "staging",
+        status: "published",
+        title: "Staging task",
+        rev: "rev-dts-st-#{c.n}",
+        workspace_id: ws_id,
+        project_id: proj_id,
+        content: %{"lifecycle_status" => "open"}
+      })
+
+      {:ok, view, _html} = live(c.conn, c.p1_base)
+      open_sidebar(view)
+      assert MapSet.member?(listed(view), "dts-p1-#{c.n}")
+
+      render_patch(view, String.replace(c.p1_base, "/d/#{@dataset}/", "/d/staging/"))
+      assert listed(view) == MapSet.new(["dts-st-#{c.n}"])
+    end
+
     test "the sidebar lists the ids /v1/tasks gives the same admin", c do
       api =
         scoped_conn()
