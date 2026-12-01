@@ -11,8 +11,6 @@ name: groq-bench
 # Dispatch only: it runs when someone asks, and that person reads the result.
 
 on:
-  push:
-    branches: [bench/groq-vs-sanity]
   workflow_dispatch:
     inputs:
       warm:
@@ -37,7 +35,7 @@ concurrency:
 jobs:
   bench:
     name: GROQ bench (Barkpark vs Sanity)
-    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'summarize'
+    if: inputs.mode != 'summarize'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -139,7 +137,7 @@ jobs:
 
   summarize:
     name: GROQ bench summary (committed runs)
-    if: github.event_name == 'push' || inputs.mode == 'summarize'
+    if: inputs.mode == 'summarize'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -159,13 +157,6 @@ jobs:
             if [ -f "bench/groq-vs-sanity/results/$f" ] && ! cmp -s "$RUNNER_TEMP/summary/$f" "bench/groq-vs-sanity/results/$f"; then
               echo "::warning::bench/groq-vs-sanity/results/$f differs from what summarize.mjs produces"
             fi
-          done
-
-      - name: Render charts to PNG (dev only)
-        run: |
-          for f in "$RUNNER_TEMP"/summary/*.svg; do
-            google-chrome --headless=new --disable-gpu --screenshot="${f%.svg}-light.png" --window-size=780,560 "file://$f" || true
-            google-chrome --headless=new --disable-gpu --force-dark-mode --blink-settings=preferredColorScheme=0 --screenshot="${f%.svg}-dark.png" --window-size=780,560 "file://$f" || true
           done
 
       - uses: actions/upload-artifact@v4
