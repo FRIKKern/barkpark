@@ -1,25 +1,19 @@
 <div data-demo-row inert>
-  <span data-demo-label>Triggers: hover, focus, open (File and Edit below are at rest)</span>
+  <span data-demo-label>Triggers: hover, focus, open, disabled with focus</span>
   <span id="menubar-pin-bar" data-slot="menubar" role="menubar" aria-label="Pinned triggers" aria-orientation="horizontal" data-orientation="horizontal">
     <button id="menubar-pin-hover" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="" data-pin="hover">Hover</button>
     <button id="menubar-pin-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" data-closed="" data-pin="focus-visible">Focus</button>
     <button id="menubar-pin-open" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="true" data-open="">Open</button>
+    <button id="menubar-pin-disabled-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" aria-disabled="true" data-closed="" data-disabled="" data-pin="focus-visible">Disabled</button>
   </span>
 </div>
 <div data-demo-row inert>
-  <span data-demo-label>A disabled trigger with focus (Share below is one at rest)</span>
-  <span id="menubar-pin-off-bar" data-slot="menubar" role="menubar" aria-label="Pinned disabled triggers" aria-orientation="horizontal" data-orientation="horizontal">
-    <button id="menubar-pin-disabled-focus" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" tabindex="-1" aria-expanded="false" aria-disabled="true" data-closed="" data-disabled="" data-pin="focus-visible">Disabled focus</button>
-  </span>
-</div>
-<div data-demo-row inert>
-  <span data-demo-label>Inside an open menu: an item under the pointer, one reached by the keys, a disabled one reached by the keys (the menus below hold items at rest and disabled)</span>
-  <ui-menu-item id="menubar-pin-item-hover" data-slot="menu-item" role="menuitem" tabindex="-1" data-highlighted="">Duplicate</ui-menu-item>
+  <span data-demo-label>Items reached by the keys: enabled, disabled</span>
   <ui-menu-item id="menubar-pin-item-focus" data-slot="menu-item" role="menuitem" tabindex="-1" data-highlighted="" data-pin="focus-visible">Archive</ui-menu-item>
   <ui-menu-item id="menubar-pin-off-focus" data-slot="menu-item" role="menuitem" tabindex="-1" aria-disabled="true" data-disabled="" data-highlighted="" data-pin="focus-visible">Delete</ui-menu-item>
 </div>
 <div data-demo-row>
-  <span data-demo-label>The app's menus, one Tab stop</span>
+  <span data-demo-label>App menus</span>
   <ui-menubar id="menubar-app" aria-label="Application" data-slot="menubar" role="menubar" aria-orientation="horizontal" data-orientation="horizontal">
     <ui-menu id="menubar-file" role="none">
       <ui-menu-trigger role="none"><button id="menubar-file-trigger" type="button" data-slot="menu-trigger" role="menuitem" aria-haspopup="menu" aria-expanded="false" tabindex="0" data-closed="">File</button></ui-menu-trigger>

@@ -29,7 +29,7 @@ export const steps = [
     },
   },
   {
-    name: 'ArrowRight moves from the File trigger to Edit, no menu opening',
+    name: 'ArrowRight moves from the File trigger to Edit, focus-visible, no menu opening',
     keys: ['ArrowRight'],
     expect: (root, h) => {
       const edit = root.querySelector('#menubar-edit-trigger')
@@ -40,17 +40,18 @@ export const steps = [
     },
   },
   {
-    name: 'ArrowLeft moves from the Edit trigger back to File, no menu opening',
+    name: 'ArrowLeft moves from the Edit trigger back to File, focus-visible, no menu opening',
     keys: ['ArrowLeft'],
     expect: (root, h) => {
       const file = root.querySelector('#menubar-file-trigger')
       if (document.activeElement !== file) return `focus is on ${h.describe(document.activeElement)}`
+      if (!file.matches(':focus-visible')) return 'not :focus-visible'
       const open = root.querySelectorAll('#menubar-app [data-slot="menu-content"]:popover-open')
       return open.length === 0 || `open: ${[...open].map((e) => h.describe(e)).join(', ')}`
     },
   },
   {
-    name: 'Enter opens the File menu over the page, focus on its first item, New',
+    name: 'Enter opens the File menu over the page, its trigger saying so, focus and the one highlight on its first item, New',
     keys: ['Enter'],
     wait: 300,
     expect: (root, h) => {
@@ -64,7 +65,7 @@ export const steps = [
     ax: { '#menubar-file-content': { role: 'menu', name: 'File' }, '#menubar-file-new': { role: 'menuitem', name: 'New' } },
   },
   {
-    name: 'Escape closes the File menu, focus back on the File trigger',
+    name: 'Escape closes the File menu, focus back on the File trigger, which says it is closed',
     keys: ['Escape'],
     wait: 300,
     expect: (root, h) => {
@@ -75,7 +76,7 @@ export const steps = [
     },
   },
   {
-    name: 'ArrowDown opens the File menu again, focus on its first item, New',
+    name: 'ArrowDown opens the File menu again, focus and the one highlight on its first item, New',
     keys: ['ArrowDown'],
     wait: 300,
     expect: (root, h) => {
@@ -87,7 +88,7 @@ export const steps = [
     },
   },
   {
-    name: 'ArrowRight in the open File menu closes it and opens the Edit menu, focus on its first item, Undo',
+    name: 'ArrowRight in the open File menu closes it and opens the Edit menu, its trigger saying so, focus on its first item, Undo',
     keys: ['ArrowRight'],
     wait: 300,
     expect: (root, h) => {
@@ -100,7 +101,7 @@ export const steps = [
     ax: { '#menubar-edit-content': { role: 'menu', name: 'Edit' }, '#menubar-edit-undo': { role: 'menuitem', name: 'Undo' } },
   },
   {
-    name: 'Escape closes the Edit menu, focus back on the Edit trigger',
+    name: 'Escape closes the Edit menu, focus back on the Edit trigger, which says it is closed',
     keys: ['Escape'],
     wait: 300,
     expect: (root, h) => {
