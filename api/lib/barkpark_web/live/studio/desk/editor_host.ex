@@ -730,8 +730,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             document while a field is held (`Desk.LeaveGuard`). --%>
       <%!-- The same header row the read-only panes have, so the close link
             covers none of the Studio's toolbar and the narrow layout's Back
-            (`bp-desk.js`) finds it. --%>
-      <div class="pane-header">
+            (`bp-desk.js`) finds it. It takes the focus the page gives the
+            document's header (`bp:focus-doc-header`): the form's own is hidden. --%>
+      <div class="pane-header" tabindex="-1" data-focus-doc-header>
         <%!-- The TanStack Studio's Published / Draft pills (`DocStatus`). With
               the form's big title drawn (`Desk.DocStyle`), the title below is
               for screen readers only, unless it holds focus mode's way back. --%>

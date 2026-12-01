@@ -25,7 +25,7 @@ The schema save stores both of these as `richText` with `format: "portableText"`
 
 A `blocks.of` or `blocks.inline` entry that names an object type and declares no `fields` (`{"name": "mediaModule"}`) is read with that type's fields (`Schema.get_schema/3`), one level deep: a richText inside those fields keeps its entries as names.
 
-The block editor's default, when a field declares no `blocks`: `styles` normal, h1 to h6, blockquote; `lists` bullet, number; `marks` strong, em, strikethrough, underline, code; `annotations` link; `of` image, divider, code, diagram. Its block writes outside the vocabulary are refused.
+The block editor's default, when a field declares no `blocks`: `styles` normal, h1 to h6, blockquote; `lists` bullet, number; `marks` strong, em, strikethrough, underline, code; `annotations` link, internalLink (the `wikilink` document link, which plain mutate also takes); `of` image, divider, code, diagram. Its block writes outside the vocabulary are refused.
 
 ## Portable Text checks
 
