@@ -197,6 +197,7 @@ jobs:
           node ../paper-editor-host-tests/__card_title_contextual_inline.test.mjs
           node ../paper-editor-host-tests/__collection_focus.test.mjs
           node ../paper-editor-host-tests/__desk_codelist_keys.test.mjs
+          node ../paper-editor-host-tests/__desk_datetime_text.test.mjs
           node ../paper-editor-host-tests/__desk_drawer_tab_trap.test.mjs
           node ../paper-editor-host-tests/__desk_lang_tabs_keys.test.mjs
           node ../paper-editor-host-tests/__desk_leave.test.mjs
