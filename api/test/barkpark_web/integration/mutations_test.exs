@@ -312,4 +312,87 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "read-derived envelope keys are never stored in content" do
+    @derived ~w(_draft _publishedId _createdAt _updatedAt)
+
+    defp stored_content(doc_id) do
+      Barkpark.Repo.get_by!(Barkpark.Content.Document, doc_id: doc_id, dataset: "test").content
+    end
+
+    defp derived_values do
+      %{
+        "_createdAt" => "1999-01-01T00:00:00Z",
+        "_updatedAt" => "1999-01-02T00:00:00Z",
+        "_draft" => false,
+        "_publishedId" => "someone-else"
+      }
+    end
+
+    test "a patch setting _createdAt leaves the stored content without that key", %{conn: conn} do
+      _ = create_draft!("rk-patch")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "patch" => %{
+                "id" => "rk-patch",
+                "type" => "post",
+                "set" => Map.put(derived_values(), "body", "kept")
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rk-patch")
+      assert content["body"] == "kept"
+      assert Map.take(content, @derived) == %{}
+    end
+
+    test "a create with a nested content map leaves the stored content without those keys",
+         %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "create" => %{
+                "_id" => "rk-nested",
+                "_type" => "post",
+                "title" => "nested",
+                "content" => Map.put(derived_values(), "body", "kept")
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rk-nested")
+      assert content["body"] == "kept"
+      assert Map.take(content, @derived) == %{}
+    end
+
+    test "a flat createOrReplace leaves the stored content without those keys", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "createOrReplace" =>
+                Map.merge(derived_values(), %{
+                  "_id" => "rk-flat",
+                  "_type" => "post",
+                  "title" => "flat",
+                  "body" => "kept"
+                })
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rk-flat")
+      assert content["body"] == "kept"
+      assert Map.take(content, @derived) == %{}
+    end
+  end
 end
