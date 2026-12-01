@@ -21,7 +21,7 @@ Or: [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md) · [your own server](docs/s
 
 [![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) starts a hosted instance with the blog starter ([what it does](docs/setup/DEPLOY-WITH-BARKPARK.md)).
 
-## What you can build
+## What it does
 
 | Write | Work | Run |
 |---|---|---|
@@ -39,15 +39,15 @@ browser, CLI, MCP        Elixir, Postgres       HTTP, @barkpark/core
 
 ## Where we're going
 
-As of 26 November: alpha in December; the focus now is good and stable.
+Alpha in December. The focus now is good and stable. Counts below are from each project's board on 1 December.
 
-| Pillar | Now |
+| Pillar | Done |
 |---|---|
-| UI kit: [BarkUI](js/packages/barkui) | Building. 14 parts |
-| Next-gen editor: [Fluid editor][fe] | Advanced. 3 of 7 milestones |
-| [BarkBot][bb] | Building. 1 of 8 slices |
-| Apps in use: [Studio][st], Papers, Sheets | Early. Studio: 51 of 66 journeys signed off |
-| Invisible Barkpark: [Barkdown][bd], [Barkever][be] | Partial. Barkever: 3 of 8 milestones |
+| UI kit: [BarkUI](js/packages/barkui) | 19 parts in the showroom |
+| Next-gen editor: [Fluid editor][fe] | 3 of 7 milestones |
+| [BarkBot][bb] | 1 of 8 slices |
+| Apps in use: [Studio][st] | 51 of 66 journeys signed off |
+| Invisible Barkpark: [Barkever][be] | 3 of 8 milestones |
 
 ## The family
 
