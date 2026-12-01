@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.StudioComponents.Nav
 
@@ -35,6 +36,10 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   attr :admin?, :boolean, default: false
   attr :ops?, :boolean, default: true
   attr :workspace_id, :string, default: nil
+
+  attr :desk_uri, :string,
+    default: nil,
+    doc: "the page's URL: the desk's tools keep its perspective"
 
   def tabs(assigns) do
     {main, more} = split(assigns)
@@ -141,10 +146,21 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       test_id: nil
     }
 
-    case Enum.split_with(main, &(&1.href == assigns.desk_base)) do
-      {[structure], rest} -> {[structure, tool | rest], more}
-      _ -> {[tool | main], more}
-    end
+    main =
+      case Enum.split_with(main, &(&1.href == assigns.desk_base)) do
+        {[structure], rest} -> [structure, tool | rest]
+        _ -> [tool | main]
+      end
+
+    {Enum.map(main, &in_perspective(&1, assigns)), more}
+  end
+
+  # The desk's own tools (Structure, Vision) keep the page's perspective, as
+  # the TanStack Studio's tool links (`Navbar.tsx`).
+  defp in_perspective(%{href: href} = tab, assigns) do
+    if href in [assigns.desk_base, vision_path(assigns)],
+      do: %{tab | href: Panes.keep_perspective(href, Panes.perspective(assigns[:desk_uri]))},
+      else: tab
   end
 
   @doc "The desk's Vision tool, beside the desk: `…/studio/_desk/_tools/vision`."

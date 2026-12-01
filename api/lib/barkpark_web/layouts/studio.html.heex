@@ -67,6 +67,7 @@
               api_token={assigns[:api_token]}
               workspace={assigns[:current_workspace]}
               tasks?={assigns[:desk_tasks?] == true}
+              desk_uri={assigns[:desk_uri]}
             />
             <span class="logo" aria-hidden="true">{BarkparkWeb.Studio.Desk.ScopeSwitch.brand_initials(assigns[:current_workspace].name)}</span>
             <BarkparkWeb.Studio.Desk.ScopeSwitch.switcher
@@ -126,6 +127,7 @@
         admin?={assigns[:shares_admin?] == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
+        desk_uri={assigns[:desk_uri]}
       />
       <.studio_tabs
         :if={!is_binary(assigns[:desk_base])}

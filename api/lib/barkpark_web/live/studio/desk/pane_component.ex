@@ -370,7 +370,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         <FocusMode.button :if={@focus} id={"#{@id}-focus"} index={@index} on={@focus.on} />
         <.link
           :if={@index > 0}
-          patch={Panes.close_from(@panes, @index, @base)}
+          patch={@panes |> Panes.close_from(@index, @base) |> Panes.in_perspective(@panes)}
           class={["dk-close", @pane.kind == :doc && "icon-btn"]}
           aria-label={gettext("Close %{title}", title: title(assigns))}
         >
@@ -550,7 +550,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                     <span :if={!ref.type} class="dk-ref-missing">{ref.title}</span>
                     <.link
                       :if={ref.type}
-                      patch={Panes.open_after(@panes, @index, ref_pane(ref, field.path), @base)}
+                      patch={
+                        @panes
+                        |> Panes.open_after(@index, ref_pane(ref, field.path), @base)
+                        |> Panes.in_perspective(@panes)
+                      }
                       class="dk-ref ref-box ref-row"
                       aria-current={selected?(@panes, @index, ref_pane(ref, field.path)) && "true"}
                       data-desk-ref
@@ -670,10 +674,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp selected?(panes, index, next), do: same?(Enum.at(panes, index + 1), next)
 
   # A row opens its pane in the page's perspective (`Panes.with_perspective/2`).
-  defp row_href(panes, index, next, base) do
-    perspective = if match?(%{perspective: :published}, Enum.at(panes, index)), do: :published
-    panes |> Panes.open_after(index, next, base) |> Panes.keep_perspective(perspective)
-  end
+  defp row_href(panes, index, next, base),
+    do: panes |> Panes.open_after(index, next, base) |> Panes.in_perspective(panes)
 
   # Whether the list's "Create new" is offered: its read is in and allows it.
   defp creatable?(%{data: data}), do: data.ok? and data.result[:creatable] == true
@@ -871,9 +873,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp synthesized_divider?(_), do: false
 
   @doc false
-  def read(%{kind: :list, type: type, search: q}, node, dataset, scope, provisional)
+  def read(%{kind: :list, type: type, search: q} = pane, node, dataset, scope, provisional)
       when is_binary(q),
-      do: ListSearch.read(type, q, node, dataset, scope, provisional)
+      do:
+        ListSearch.read(type, q, node, dataset, scope, provisional, pane[:perspective] || :drafts)
 
   def read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional) do
     rows = pane[:query] && Rows.read(type, pane.query, dataset, scope, node)

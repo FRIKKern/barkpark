@@ -243,7 +243,8 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
     case searching?(socket.assigns) && Enum.at(rows(socket), lit) do
       %{next: %{} = next} ->
-        Phoenix.LiveView.push_patch(socket, to: Panes.open_after(panes, index, next, base))
+        to = panes |> Panes.open_after(index, next, base) |> Panes.in_perspective(panes)
+        Phoenix.LiveView.push_patch(socket, to: to)
 
       _ ->
         socket
@@ -262,16 +263,26 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   @doc """
   The rows of the `type` list whose documents match `q`, best title matches
-  first. Read in the pane's own task, as its other reads are.
+  first, in the page's perspective. Read in the pane's own task, as its
+  other reads are.
   """
-  @spec read(String.t(), String.t(), struct() | nil, String.t(), keyword(), String.t()) :: map()
-  def read(type, q, node, dataset, scope, provisional) do
+  @spec read(
+          String.t(),
+          String.t(),
+          struct() | nil,
+          String.t(),
+          keyword(),
+          String.t(),
+          :drafts | :published
+        ) :: map()
+  def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts) do
     case Content.resolve_schema(type, dataset, scope) do
       {:ok, schema} ->
         opts =
           [
             type: type,
-            perspective: :drafts,
+            # The page's perspective: published versions only at `?perspective=published`.
+            perspective: perspective,
             limit: Rows.page(),
             engine: "postgres",
             suggest: true,
