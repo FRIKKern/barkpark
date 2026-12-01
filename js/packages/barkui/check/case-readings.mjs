@@ -159,7 +159,7 @@ export const CASE_READINGS = {
       "the style guard: a UI SDK tooltip woken by a press step grows UI SDK's own reset sheet after the page was read, and that passes": 3.0,
       "the style guard: a rule the page writes into UI SDK's reset sheet once UI SDK grew it fails by the sheet's name": 3.0,
       "at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot": 0.9,
-      "at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured without the page moving, in pieces of the view once a full-page shot moves it; a page that moves or closes the box during those pieces is red by name": 20.0,
+      "at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name": 20.0,
     },
   },
   open: {
