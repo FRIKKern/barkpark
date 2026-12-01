@@ -75,7 +75,7 @@ defmodule Barkpark.Chat.ToolRows do
     |> Enum.filter(&is_map/1)
     |> Enum.map(fn t ->
       %{
-        content: to_string(t["content"] || ""),
+        content: todo_content(t["content"]),
         status: normalize_status(t["status"]),
         active_form: active_form(t)
       }
@@ -83,6 +83,11 @@ defmodule Barkpark.Chat.ToolRows do
   end
 
   def parse_todos(_), do: []
+
+  # Only a string is todo text; a map or list in `content` would raise in
+  # `to_string/1`, so it shows as an empty item instead.
+  defp todo_content(content) when is_binary(content), do: content
+  defp todo_content(_), do: ""
 
   defp normalize_status("in_progress"), do: :in_progress
   defp normalize_status("completed"), do: :completed

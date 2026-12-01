@@ -316,6 +316,8 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
+      result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)
+
       case result do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
