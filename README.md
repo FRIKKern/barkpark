@@ -1,4 +1,4 @@
-<!-- doc-tier: human | canonical-for: project-overview | budget: 6000tok -->
+<!-- doc-tier: human | canonical-for: project-overview | budget: 5750tok -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-night.svg">
   <img src="docs/readme/banner-paper.svg" width="768" alt="Barkpark: the knitted park band, and Maske the sitting spitz beside the name">
@@ -6,13 +6,13 @@
 
 **The open-source CMS you run yourself. Your fields, your server, a Studio that opens fast, and an API for your site and your agents.**
 
-Barkpark is one Elixir server on one Postgres database. Run it on your laptop, where it works offline, or on a server, where several people share it. Sanity Cloud keeps your content in Sanity's hosted Content Lake. Barkpark keeps it on the machine you choose, under Apache-2.0, and it still speaks GROQ: it passes Sanity's own GROQ test suite, 7,731 of 7,731.
+Barkpark is one Elixir server on one Postgres database. Run it on your laptop, where it works offline, or on a server, where several people share it. Sanity Cloud keeps your content in Sanity's hosted Content Lake. Barkpark keeps it on the machine you choose, under Apache-2.0, and it still speaks GROQ: it passes Sanity's own GROQ test suite, 7,731 of 7,731, run without the suite's external movies dataset.
 
 Three things matter most:
 
 1. **[Yours to run](#1-yours-to-run).** Two commands give you a server on your laptop, and one more puts it on a server you own.
 2. **[Fast to edit in](#2-fast-to-edit-in).** Barkpark Studio's desk was usable in 154 ms, against 1,162 ms for Sanity Studio. It sent 254 KB of JavaScript, against 1,975 KB. Both were production builds on one machine, measured on 15 October 2026.
-3. **[Agents included](#3-agents-included).** `bp mcp serve` gives a coding agent the same task queue your team uses. There are ready setups for 9 agent tools, from Claude Code to Cursor.
+3. **[Agents included](#3-agents-included).** `bp mcp serve` gives a coding agent the same task queue your team uses. There are ready setups for 10 agent tools, from Claude Code to ChatGPT.
 
 > [!NOTE]
 > Barkpark is heading for its first alpha in December 2026 and changes every day. The `@barkpark/*` npm packages are previews. Pin `bp` with `BARKPARK_CLI_VERSION`.
@@ -34,7 +34,7 @@ Three things matter most:
 | [Fluid editor][fe] | 3 of 7 milestones | A page editor where you place blocks freely on a grid |
 | [Barkever][be] | 3 of 8 milestones | Notes and projects for visual thinkers |
 | [BarkBot][bb] | 1 of 8 slices | An AI agent with its own computer |
-| [Barkdown][bd] | 0 of 5 [milestones](https://github.com/FRIKKern/barkdown/milestones) | A desktop app for notes, agents and browsing |
+| [Barkdown][bd] | Profiles accepted; Paper migration in progress ([roadmap](https://github.com/FRIKKern/barkdown/blob/main/docs/ROADMAP.md)) | A desktop app for notes, agents and browsing |
 | [PortableDoc][pd] | In use; its 8 renderers still differ ([conformance](https://github.com/FRIKKern/portable-doc/blob/main/conformance/CONFORMANCE.md)) | One document format for every app |
 
 ### Contents
@@ -78,7 +78,7 @@ More from the same rig, measured on 11 October 2026 at normal CPU, 4× slower CP
 ### 3. Agents included
 
 - **One MCP server.** `bp mcp serve` gives an agent the task tools: find ready work, claim it, report, close. The same queue shows in Studio, so people and agents share one board.
-- **Nine ready setups.** [Agent onramps](docs/setup/AGENT-ONRAMPS.md) cover Cursor, Cursor Cloud, Claude Code, Codex, Windsurf, Gemini CLI, VS Code with Copilot, Zed, and any `AGENTS.md` agent. ChatGPT and Claude.ai are [in progress](docs/setup/REMOTE.md).
+- **Ten ready setups.** [Agent onramps](docs/setup/AGENT-ONRAMPS.md) cover Cursor, Cursor Cloud, Claude Code, Codex, Windsurf, Gemini CLI, VS Code with Copilot, Zed, and any `AGENTS.md` agent. ChatGPT works through Custom GPT Actions ([remote](docs/setup/REMOTE.md)). Claude.ai still waits on its invite-gated connector auth.
 - **Work leaves a trail.** A claimed task has a lease, a heartbeat and acceptance criteria, and it closes with evidence, so a lost session can be picked up from the record.
 
 ### Barkpark and Sanity, side by side
@@ -91,7 +91,7 @@ More from the same rig, measured on 11 October 2026 at normal CPU, 4× slower CP
 | Editing | The built-in Studio, and Barkpark Studio (51 of 66 journeys) | Sanity Studio |
 | Offline | A local server works without a network | Needs Sanity's API |
 
-**Trade-offs.** Sanity is mature: versioned releases, a large plugin ecosystem, a global CDN, and many teams in production. Barkpark is pre-alpha. It changes daily, its npm packages are previews, and Barkpark Studio still has 15 journeys to sign off. You also run the server yourself, which means updates and backups are yours. The speed numbers above are seven weeks old, and both Studios have changed since.
+**Trade-offs.** Sanity is mature: versioned releases, a large plugin ecosystem, a global CDN, and many teams in production. Barkpark is pre-alpha. It changes daily, its npm packages are previews, and Barkpark Studio still has 15 journeys to sign off. You also run the server yourself, which means updates and backups are yours. The speed numbers above are from October, and both Studios have changed since.
 
 ---
 
@@ -102,7 +102,7 @@ These steps target macOS and Linux. Windows has its own installer: see [WINDOWS.
 ### 1. Prerequisites
 
 - **git**, to clone the server.
-- **Elixir 1.15 or newer** (tested on 1.19.5 with Erlang/OTP 28).
+- **Elixir 1.15 or newer.** The repo pins 1.18.4, and SETUP.md was verified on 1.19.5.
 - **PostgreSQL 14 or newer on :5432**, with a `postgres` role whose password is `postgres`. The dev config uses that role ([the role gotcha](docs/setup/SETUP.md#the-postgres-role-gotcha-verified-real)).
 - **libvips** for media (`brew install vips`). Without it, `bp` warns and image derivatives are degraded.
 
@@ -173,7 +173,7 @@ A complete site is the blog starter in [`js/packages/create-barkpark-app/templat
 2. **`bp` ([`cmd/barkpark`](cmd/barkpark), [`internal/`](internal)).** The Go CLI and terminal Studio. It handles setup, deploys, tasks and the MCP server.
 3. **JavaScript ([`js/packages`](js/packages)).** `core`, `react`, `nextjs`, `codegen`, BarkUI, and `create-barkpark-app`.
 4. **Starters ([`templates/`](templates)).** Most carry a `barkpark.template.json` manifest that the Deploy button reads.
-5. **PortableDoc.** One document format with one block list. It is rendered by the server (`api/lib/barkpark/portable_doc`) and by `@barkpark/react`, and the [portable-doc][pd] repo carries its pack.
+5. **PortableDoc.** A document is one ordered list of blocks. The server renders it (`api/lib/barkpark/portable_doc`), and so does `@barkpark/react`. The [portable-doc][pd] repo holds the goldens that every renderer must pass.
 6. **Cloud ([`cloud/`](cloud)).** Barkpark Cloud: hosted instances and the Deploy flow.
 
 ---
