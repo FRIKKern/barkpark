@@ -116,7 +116,7 @@ defmodule BarkparkWeb.Studio.DeskPresenceFieldTest do
     assert String.ends_with?(assert_patch(va), ";#{@type_name};#{a}")
   end
 
-  test "a field is kept only for the open document, and only as one short line", c do
+  test "a field is kept only for the open document, and only as a path of its schema", c do
     %{conn: conn, base: base, a: a, b: b} = c
     vb = open(person(conn, "b"), "#{base};#{a}")
 
@@ -129,12 +129,18 @@ defmodule BarkparkWeb.Studio.DeskPresenceFieldTest do
           %{"doc" => a, "path" => String.duplicate("x", 257)},
           %{"doc" => a, "path" => "ex\ncerpt"},
           %{"doc" => a, "path" => ""},
+          %{"doc" => a, "path" => "nope"},
           %{"doc" => a, "path" => %{"x" => 1}},
           %{"path" => "excerpt"}
         ] do
       render_hook(vb, "desk-presence-field", bad)
       assert own_meta(vb)[:field] == "title", inspect(bad)
     end
+
+    # The meta holds the path as the schema prints it, never the text sent.
+    render_hook(vb, "desk-presence-field", %{"doc" => a, "path" => "excerpt<b>x</b>"})
+    assert own_meta(vb)[:field] == "excerpt"
+    render_hook(vb, "desk-presence-field", %{"doc" => a, "path" => "title"})
 
     # The draft id names the same document.
     render_hook(vb, "desk-presence-field", %{"doc" => "drafts." <> a, "path" => "excerpt"})
