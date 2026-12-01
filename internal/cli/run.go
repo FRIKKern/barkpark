@@ -431,7 +431,7 @@ func runCommand(out *writer, g globals, ctx manifest.Context, m *manifest.Manife
 	// command actually declares, so a command with no `--title` does not grow a
 	// `--title-file`. The same pass screens an implausible INLINE payload.
 	if scope := proseFileScopeForCommand(cmd); scope != nil {
-		resolved, perr := resolveProseTextFiles(tail, scope, out.errf)
+		resolved, perr := resolveProseTextFilesFor(tail, scope, manifestValueFlags(cmd), out.errf)
 		if perr != nil {
 			return useError(out, proseTextSourceCode, perr.Error(), exitValidation)
 		}
