@@ -126,28 +126,31 @@ async function inPieces(page, world, clip, at, first) {
     if (c.x < 0 || c.y < 0 || c.x + c.w > root.scrollWidth || c.y + c.h > root.scrollHeight) return { unsound: 'the clip reaches beyond the page' }
     const name = (el) => h.describe(el).replace(/\s+/g, ' ')
     const where = (s) => (s ? `${s.x}, ${s.y} to ${s.r}, ${s.b}` : 'nowhere')
+    // What the browser draws, walked from the root: an element with no box (display none) holds nothing drawn,
+    // nor do a closed details' content and what content-visibility skips. Only what is drawn is asked for its style
+    // or its box, so a box the browser skips is not brought up to date by the question (a style brought up to date
+    // can start a transition of the page's own).
+    const drawn = (el, each) => {
+      const s = getComputedStyle(el)
+      if (s.display === 'none' || each(el, s) === false || s.contentVisibility !== 'visible') return
+      for (const c of el.children) if (!(el.localName === 'details' && !el.open && c !== el.querySelector(':scope > summary'))) drawn(c, each)
+    }
     // Every box placed against the view that holds no other (its own boxes go with it), and where it and all it
     // holds stand on the page.
     const roots = () => {
       const out = []
-      const under = new Set()
-      for (const el of document.querySelectorAll('*')) {
-        if (el.parentElement && under.has(el.parentElement)) under.add(el)
-        else if (['fixed', 'sticky'].includes(getComputedStyle(el).position)) {
-          out.push(el)
-          under.add(el)
-        }
-      }
+      drawn(root, (el, s) => (['fixed', 'sticky'].includes(s.position) ? (out.push(el), false) : true))
       return out
     }
     const stands = (el) => {
       let s = null
-      for (const n of [el, ...el.querySelectorAll('*')]) {
+      drawn(el, (n) => {
         const r = n.getBoundingClientRect()
-        if (!r.width || !r.height) continue
+        // A box of a pixel or less draws next to nothing (a status only a screen reader hears).
+        if (r.width * r.height <= 1) return
         const p = { x: r.left + scrollX, y: r.top + scrollY, r: r.right + scrollX, b: r.bottom + scrollY }
         s = s ? { x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), r: Math.max(s.r, p.r), b: Math.max(s.b, p.b) } : p
-      }
+      })
       return s
     }
     // A backdrop is drawn over the whole view, wherever it is; the check hides one drawn in a colour alone.
@@ -165,15 +168,19 @@ async function inPieces(page, world, clip, at, first) {
       const gone = then.open.find((b) => !here.open.includes(b)) ?? here.open.find((b) => !then.open.includes(b))
       return gone ? `${name(gone)} is ${here.open.includes(gone) ? 'open' : 'closed'}` : null
     }
+    // What differs between two reads for the capture: a top-layer box opened or closed, or a box placed against
+    // the view, in the clip in either read, that stands elsewhere, is placed no longer or is new.
     const stood = (then, here) => {
       const gone = opened(then, here)
       if (gone) return `${gone} now`
       for (const [i, el] of then.boxes.entries()) {
         const j = here.boxes.indexOf(el)
+        const there = j < 0 ? null : here.at[j]
+        if (!meets(then.at[i], c) && !meets(there, c)) continue
         if (j < 0) return `${name(el)} is no longer placed against the view`
-        if (!same(then.at[i], here.at[j])) return `${name(el)} stood at ${where(then.at[i])} and stands at ${where(here.at[j])}`
+        if (!same(then.at[i], there)) return `${name(el)} stood at ${where(then.at[i])} and stands at ${where(there)}`
       }
-      const added = here.boxes.find((el, j) => !then.boxes.includes(el) && here.at[j])
+      const added = here.boxes.find((el, j) => !then.boxes.includes(el) && meets(here.at[j], c))
       return added ? `${name(added)} is new` : null
     }
     const read = () => {
