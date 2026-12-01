@@ -13,6 +13,8 @@
 //     the patch is in; a focus the editor took away is not taken back.
 //   - bp-desk.js's `bpPush` sends to the list's own pane (`pushEventTo`) with
 //     the reply, and loads the script from `data-desk-row-window`.
+//   - Home and End go to the list's own first and last row: a row not drawn
+//     is asked for, and takes the focus once drawn.
 //
 // Runs the TRACKED static assets api/priv/static/assets/bp-desk-row-window.js
 // and bp-desk.js under jsdom, which lays nothing out: each box is stubbed.
@@ -186,6 +188,60 @@ assert.ok(W, "the script registers itself");
   ]);
   // Already on the page (loaded above): not loaded twice.
   assert.equal(doc.querySelectorAll("script[data-desk-row-window]").length, 0);
+  hook.destroyed();
+}
+
+// Home and End on a long list (bp-desk.js's row keys): the list's own first
+// and last row, not the window's. Row 1 not drawn is asked for alone, and
+// takes the focus once the answer has drawn it; row 300 the same. A list
+// whose first row is drawn takes the walk's own step, with no ask.
+{
+  const keyOn = (el, key) => el.dispatchEvent(new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+  // The answer: rows `start` to `end` drawn in the same list element.
+  const redraw = (rows, start, end) => {
+    rows.setAttribute("data-rw-first", start);
+    rows.setAttribute("data-rw-stop", end);
+    rows.innerHTML =
+      (start > 0 ? `<div data-rw-before role="none"></div>` : "") +
+      Array.from({ length: end - start }, (_, i) => `<div role="listitem" id="r-${start + i}" aria-posinset="${start + i + 1}"><a href="#${start + i}" data-desk-row>Row</a></div>`).join("") +
+      `<div data-rw-after role="none"></div>`;
+  };
+  const mount = () => {
+    const el = doc.getElementById("desk-panes");
+    const hook = Object.assign(Object.create(window.BarkparkDesk), { el, pushEvent() {}, pushEventTo() {}, handleEvent() {} });
+    hook.mounted();
+    const pushes = [];
+    el.bpPush = (event, payload, reply, to) => pushes.push({ event, payload, reply, to });
+    return { hook, pushes };
+  };
+
+  // Rows 201..280 of 300 drawn, the focus on row 241.
+  let { rows } = list(200, 280, 230);
+  let { hook, pushes } = mount();
+  doc.querySelector("#r-240 a").focus();
+  keyOn(doc.activeElement, "Home");
+  assert.equal(pushes.length, 1, "Home on a row past the window asks for row 1");
+  assert.deepEqual([pushes[0].event, pushes[0].payload, pushes[0].to], ["rows-window", { first: 0, last: 0 }, rows]);
+  redraw(rows, 0, 61);
+  doc.dispatchEvent(new window.Event("phx:update"));
+  pushes[0].reply();
+  assert.equal(doc.activeElement, doc.querySelector("#r-0 a"), "Home lands on row 1, not the window's first row");
+
+  keyOn(doc.activeElement, "End");
+  assert.deepEqual(pushes[1].payload, { first: 299, last: 299 });
+  redraw(rows, 180, 300);
+  doc.dispatchEvent(new window.Event("phx:update"));
+  pushes[1].reply();
+  assert.equal(doc.activeElement, doc.querySelector("#r-299 a"), "End lands on row 300");
+  hook.destroyed();
+
+  // Row 1 drawn: Home is the walk's own step, nothing asked.
+  ({ rows } = list(0, 120, 50));
+  ({ hook, pushes } = mount());
+  doc.querySelector("#r-50 a").focus();
+  keyOn(doc.activeElement, "Home");
+  assert.equal(pushes.length, 0);
+  assert.equal(doc.activeElement, doc.querySelector("#r-0 a"));
   hook.destroyed();
 }
 

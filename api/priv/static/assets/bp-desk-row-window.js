@@ -18,7 +18,10 @@
 //   - the focus stays on its row. A window that drops rows above the rows it
 //     keeps has LiveView's morphdom move each kept row, and a moved row loses
 //     the focus to the page; once the patch is in (`phx:update`, in the same
-//     task, so no key is lost) it goes back to that row, without a scroll.
+//     task, so no key is lost) it goes back to that row, without a scroll;
+//   - Home and End go to the list's own first and last row, drawn or not
+//     (`edge`, from bp-desk.js's row keys): a row not drawn is asked for and
+//     takes the focus once the answer has drawn it, as TanStack's `GO_END`.
 //
 // Loaded by bp-desk.js from the address the page gives (`data-desk-row-window`).
 (function () {
@@ -85,6 +88,32 @@
     push("rows-window", { first: at.first, last: at.last, pitch: at.pitch }, schedule, rows);
   }
 
+  // Home (`last` false) or End from `row`: true when this takes the key, a
+  // row past the window. False when the walk's own step does: the list is
+  // not windowed, or its first or last row is drawn.
+  function edge(row, last) {
+    var rows = row.closest(LIST);
+    var push = rows && pusher(rows);
+    if (!push) return false;
+    var at = last ? Number(rows.getAttribute("data-row-window")) - 1 : 0;
+    var link = function () {
+      return rows.querySelector(':scope > [aria-posinset="' + (at + 1) + '"] a[data-desk-row]');
+    };
+    if (link()) return false;
+    push(
+      "rows-window",
+      { first: at, last: at },
+      function () {
+        var to = link();
+        if (!to) return schedule();
+        to.focus({ preventScroll: true });
+        if (to.scrollIntoView) to.scrollIntoView({ block: "nearest" });
+      },
+      rows
+    );
+    return true;
+  }
+
   function placeAll() {
     frame = 0;
     var lists = doc.querySelectorAll(LIST);
@@ -135,6 +164,6 @@
     if (to) to.focus({ preventScroll: true });
   });
 
-  window.BarkparkDeskRowWindow = { inView: inView, near: near, place: place };
+  window.BarkparkDeskRowWindow = { inView: inView, near: near, place: place, edge: edge };
   schedule();
 })();
