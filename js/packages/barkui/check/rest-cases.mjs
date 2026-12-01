@@ -582,6 +582,127 @@ const firstShotMoves = () =>
     return after === before + 21 && read === 'read' && shots.length > 1 && !wrong.length
   })
 
+/** A stage taller than a phone's view with a box open in the top layer, placed against the view, in its clip: the
+    trigger menu's list, the combobox's and the autocomplete's at 390px. Chromium's full-page shot at phone width moves
+    the page from most scroll spots (by 1px to 100px and more, with focus in a text box or not), the same way from the
+    same spot every time, and a capture during which the page moved with such a box in the clip is taken again, so
+    every try moved and the capture was red by name. The button's stage is planted 1200px taller, with a blue band
+    along its top and a green one along its foot, and the named popover is opened as a plain magenta box, 200px by
+    100px, 120px down the view. At 390px as a phone shows it, from six places of the page, the stage and the box are
+    captured as a reading clips them; the page's scroll is read before and straight after every shot. From every place
+    the capture reads, the page is where it was after it, the box is drawn once, whole, where it stands at that scroll,
+    and both bands are drawn where the stage stands; from at least one place a full-page shot moved the page, and the
+    capture there was taken in pieces of the view. Then, from that place, a page that moves before every shot of the
+    view is red by name as the check's own red, and so is one that closes the box while the capture scrolls through
+    the stage, the page back where it was both times. */
+const PIECES = '.sr-stage[data-part="button"] { padding-bottom: 1200px; border-top: 40px solid rgb(0, 0, 200); border-bottom: 40px solid rgb(0, 160, 0); border-radius: 0; } #button-pop { inset: auto; top: 120px; left: 40px; width: 200px; height: 100px; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; outline: none; background: rgb(255, 0, 255); color: rgb(255, 0, 255); font-size: 0; }'
+const STOOD = /the check could not read \(not a fault of the part\): the capture was taken \d+ times, and the last time, taken in pieces of the view, a box placed against the view stood elsewhere once the page was put back: /
+const phonePieces = () =>
+  onPage(PIECES, 'reduce', async (page) => {
+    const W = page.barkCheck
+    const where = () => W(() => scrollY)
+    // The page's first full-page shot, with nothing open (reading.mjs).
+    await capture(page, W, { x: 0, y: 0, w: 8, h: 8 })
+    await W(() => (document.getElementById('button-pop').showPopover(), window.__barkCheck.still('the box opened for the row')))
+    const geo = await W(() => {
+      const s = document.querySelector('[data-part="button"]').getBoundingClientRect()
+      return { top: s.top + scrollY, foot: s.bottom + scrollY, h: innerHeight, most: document.documentElement.scrollHeight - innerHeight }
+    })
+    const go = (top) => W((top) => (scrollTo({ left: 0, top, behavior: 'instant' }), window.__barkCheck.still('the page scrolled for the row')), top)
+    // The stage and the open box, as a reading clips them (reading.mjs).
+    const clipNow = () =>
+      W(() => {
+        const [stage, box] = ['[data-part="button"]', '#button-pop'].map((s) => {
+          const r = document.querySelector(s).getBoundingClientRect()
+          return { x: r.left + scrollX, y: r.top + scrollY, r: r.right + scrollX, b: r.bottom + scrollY }
+        })
+        const [x, y] = [Math.floor(Math.min(stage.x, box.x)), Math.floor(Math.min(stage.y, box.y))]
+        return { x, y, w: Math.ceil(Math.max(stage.r, box.r)) - x, h: Math.ceil(Math.max(stage.b, box.b)) - y, stage, box }
+      })
+    // What the capture draws: its size, every magenta pixel's count and bounds, and the bands 30px in from the
+    // stage's right edge, outside the box's columns.
+    const drawnIn = (png, c) =>
+      W(async ([png, c]) => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (ch) => ch.charCodeAt(0))], { type: 'image/png' }))
+        const g = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d', { willReadFrequently: true })
+        g.drawImage(bitmap, 0, 0)
+        const { data } = g.getImageData(0, 0, bitmap.width, bitmap.height)
+        const k = bitmap.width / c.w
+        let [n, x0, y0, x1, y1] = [0, Infinity, Infinity, -1, -1]
+        for (let y = 0; y < bitmap.height; y++)
+          for (let x = 0; x < bitmap.width; x++) {
+            const i = (y * bitmap.width + x) * 4
+            if (data[i] !== 255 || data[i + 1] !== 0 || data[i + 2] !== 255) continue
+            n++
+            ;[x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)]
+          }
+        const at = (x, y) => {
+          const i = (Math.floor((y - c.y) * k) * bitmap.width + Math.floor((x - c.x) * k)) * 4
+          return `${data[i]}, ${data[i + 1]}, ${data[i + 2]}`
+        }
+        const col = c.stage.r - 30
+        return {
+          size: bitmap.height === Math.round(c.h * k) && bitmap.width === Math.round(c.w * k),
+          box: n ? { n: n / (k * k), x: x0 / k + c.x, y: y0 / k + c.y, w: (x1 + 1 - x0) / k, h: (y1 + 1 - y0) / k } : null,
+          blue: [2, 20, 38].map((d) => at(col, c.stage.y + d)),
+          green: [2, 20, 38].map((d) => at(col, c.stage.b - d)),
+        }
+      }, [png, c])
+    // The page's scroll before and straight after every shot.
+    const watched = (before = async () => {}) => {
+      const shots = []
+      return {
+        shots,
+        screenshot: async (o) => {
+          await before(o)
+          const from = await where()
+          const png = await page.screenshot(o)
+          shots.push({ full: o.fullPage, from, to: await where() })
+          return png
+        },
+      }
+    }
+    const places = [...new Set([geo.top + 100, 300, 656, 1022, 1128, geo.foot - geo.h - 100].map((y) => Math.max(0, Math.min(geo.most, Math.round(y)))))]
+    let [held, moving] = [geo.foot - geo.top > geo.h + 400, null]
+    for (const y of places) {
+      await go(y)
+      const before = await where()
+      const c = await clipNow()
+      const fake = watched()
+      const png = await capture(fake, W, { x: c.x, y: c.y, w: c.w, h: c.h }).catch((e) => String(e.message))
+      const after = await where()
+      const seen = png.startsWith('the check') ? null : await drawnIn(png, c)
+      const moved = fake.shots.some((s) => s.full && s.from !== s.to)
+      const views = fake.shots.filter((s) => !s.full)
+      if (moved && views.length > 1 && moving === null) moving = before
+      const box = seen?.box
+      const right = seen && seen.size && box && box.n === 200 * 100 && box.x === c.box.x && box.y === c.box.y && box.w === 200 && box.h === 100 && seen.blue.every((p) => p === '0, 0, 200') && seen.green.every((p) => p === '0, 160, 0')
+      console.log(`    the page at ${before}px of ${geo.most}px, the stage ${Math.round(geo.foot - geo.top)}px tall in a ${geo.h}px view, the box at ${c.box.y}px: ${fake.shots.length} shot(s), ${fake.shots.map((s) => `${s.full ? 'full page' : 'view'} ${s.from}px to ${s.to}px`).join(', ')}; the capture ${seen ? `read: the box ${box ? `${box.n}px² at ${box.x}, ${box.y}, ${box.w} by ${box.h}` : 'not drawn'}, the top band ${seen.blue.join(' / ')}, the foot band ${seen.green.join(' / ')}` : png.slice(0, 200)}; the page at ${after}px after it`)
+      held = held && Boolean(right) && after === before && views.every((s) => s.from === s.to)
+    }
+    console.log(`    a full-page shot moved the page, and the capture was taken in pieces of the view, ${moving === null ? 'from no place' : `from ${moving}px among others`}`)
+    if (moving === null) return false
+    // From a place where a full-page shot moves the page: a page that moves before every shot of the view, and one
+    // that closes the box while the capture scrolls through the stage.
+    const red = async (what, re, before) => {
+      await go(moving)
+      const c = await clipNow()
+      const fake = watched(before)
+      const got = await capture(fake, W, { x: c.x, y: c.y, w: c.w, h: c.h }).then(() => 'read', (e) => String(e.message))
+      const after = await where()
+      console.log(`    ${what}: ${fake.shots.length} shot(s), ${fake.shots.filter((s) => !s.full).length} of the view; the capture ${got.slice(0, 300)}; the page at ${after}px after it, ${moving}px before`)
+      return re.test(got) && after === moving
+    }
+    const moves = await red('the page moves 40px before every shot of the view', MOVED, async (o) => {
+      if (!o.fullPage) await W((top) => scrollTo({ left: 0, top, behavior: 'instant' }), moving + 40)
+    })
+    let views = 0
+    const closes = await red('the page closes the box before the second shot of the view', STOOD, async (o) => {
+      if (!o.fullPage && ++views === 2) await W(() => document.getElementById('button-pop').hidePopover())
+    })
+    return held && moves && closes
+  }, PHONE)
+
 export const REST_CASES = [
   {
     name: 'at rest: a box hidden for the capture behind it and drawn again reads at its new opacity at once; the change starts no transition and the checker adds no animation',
@@ -613,5 +734,9 @@ export const REST_CASES = [
   {
     name: 'at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot',
     direct: firstShotMoves,
+  },
+  {
+    name: 'at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured without the page moving, in pieces of the view once a full-page shot moves it; a page that moves or closes the box during those pieces is red by name',
+    direct: phonePieces,
   },
 ]
