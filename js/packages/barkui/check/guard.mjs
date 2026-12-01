@@ -22,10 +22,28 @@ export const UI_SDK_SHEETS = {
   ],
 }
 
-// Runs in the isolated world. Rule text is read wherever the world may read it;
-// a linked sheet it may not read counts by its file name. A <style> is named by
-// its id, if it has one, so a fail says which sheet changed.
-function snapshot(own) {
+// UI SDK writes a sheet at once only while the page has not yet painted. Once it has, a popup prepared then (the
+// demo script runs after the first paint on a loaded runner) has its reset and hidden sheet written in an idle
+// callback with no time limit (`ahead` in foundation/platform/style.js), and nothing waits for it: the page may be
+// ready, and at rest, before that write. So every read first waits for an idle callback of its own, asked for in the
+// guard's world. Idle callbacks run in the order they were asked for, and the page's worlds share the one list, so
+// when the guard's has run, every write UI SDK put off before the read has been made. No sheet is let through for
+// it: a sheet still missing after that is gone, as before. A page never idle within the bound is red by this name.
+export const IDLE_MS = 5000
+export const NOT_IDLE = `the style guard could not read the page: it was not idle once in ${IDLE_MS / 1000} s, so a sheet UI SDK writes when the page is idle may not be written yet`
+
+// Runs in the isolated world: once the page has been idle (or null, past the bound), the page's styling. Rule text
+// is read wherever the world may read it; a linked sheet it may not read counts by its file name. A <style> is named
+// by its id, if it has one, so a fail says which sheet changed.
+async function snapshot([own, ms]) {
+  const idle = await new Promise((done) => {
+    const late = setTimeout(() => done(false), ms)
+    requestIdleCallback(() => {
+      clearTimeout(late)
+      done(true)
+    })
+  })
+  if (!idle) return null
   const rules = (s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\n') } catch { return null } }
   const tag = (e) => e.localName + (e.id ? '#' + e.id : '')
   // Text as this browser reads it back, from a sheet of the isolated world's own.
@@ -66,10 +84,14 @@ export async function isolate(page, name) {
   }
 }
 
-/** A reader of the page's styling, in an isolated world of its own. */
+/** A reader of the page's styling, in an isolated world of its own, each read made once the page has been idle. */
 export async function styleReader(page) {
   const run = await isolate(page, 'barkui-guard')
-  return () => run(snapshot, UI_SDK_SHEETS)
+  return async () => {
+    const read = await run(snapshot, [UI_SDK_SHEETS, IDLE_MS])
+    if (!read) throw new Error(NOT_IDLE)
+    return read
+  }
 }
 
 /** Whether a sheet left over after the pairing is UI SDK's own write since the baseline: its hidden sheet, or its

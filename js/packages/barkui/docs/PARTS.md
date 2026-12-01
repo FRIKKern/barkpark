@@ -244,7 +244,11 @@ matches; a rule or a pair nobody judges fails the part by name.
   text and never by an id a page could also give; a reset must still hold every selector the baseline's had. Any
   other rule, in those sheets or in a sheet of the page's own, fails as before. A page that writes UI SDK's
   exact text itself passes too, since it reads the same: the reset only clears a popover's look, which part.css
-  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`.
+  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`. UI SDK writes
+  these sheets at once only before the page first paints; after that, it writes them in an idle callback with no
+  time limit, which can come after the page is ready and at rest. So every read, the baseline's too, first waits for
+  an idle callback of the guard's own: idle callbacks run in the order they were asked for, so UI SDK's earlier ones
+  have run by then, and a sheet still missing is gone, as before. A page not idle once in 5 s is red by name.
 
 ## Surfaces
 
