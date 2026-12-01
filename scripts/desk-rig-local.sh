@@ -62,7 +62,13 @@ export PGPASSWORD=${PGPASSWORD:-postgres}
 
 say() { printf 'desk-rig: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
-listener() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
+# The first pid listening on a port, or nothing. No pipe: a `| head` here could kill lsof
+# with SIGPIPE under pipefail (scripts/pipefail-sigpipe-scan.sh).
+listener() {
+  local pids
+  pids=$(lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null) || true
+  printf '%s' "${pids%%$'\n'*}"
+}
 sessions() { "${PSQL[@]}" -c "select count(*) from pg_stat_activity where datname = '$DB'"; }
 # "absent", "ours" (it carries this run's COMMENT) or "foreign".
 db_state() {
