@@ -464,6 +464,7 @@ defmodule BarkparkWeb.Studio.StudioLive.RefusedSave do
   defp reason_text({:rev_mismatch, _}),
     do: gettext("The document changed since you loaded it — reload and retry.")
 
+  defp reason_text({:document_too_large, _limit, _size}), do: tag(:document_too_large)
   defp reason_text({:halted, reason}), do: reason_text(reason)
   defp reason_text(reason) when is_binary(reason), do: clip(reason)
   defp reason_text(reason) when is_atom(reason) and not is_nil(reason), do: tag(reason)
