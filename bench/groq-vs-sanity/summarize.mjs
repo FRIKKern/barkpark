@@ -109,7 +109,7 @@ lines.push(
     `${src ? `${src.documents} published documents (${Object.entries(src.byType).map(([k, v]) => `${v} ${k}`).join(', ')}); ` : ''}` +
     `image asset documents left out. The same documents were imported into a fresh Barkpark dataset; every query is the same text on both sides, ` +
     `GET \`/${m0.method.apiVersion}/data/query\`, published perspective, and its result was checked equal (ignoring \`_rev\`, \`_createdAt\`, \`_updatedAt\`) before it was timed. ` +
-    `Per query and target: ${warmN} warm requests on one keep-alive connection and ${coldN} cold ones, one request at a time, at least ${m0.method.gapMs} ms apart, round-robin across targets. ` +
+    `Per run, query and target: ${warmN} warm requests on one keep-alive connection and ${coldN} cold ones${meta.length > 1 ? ` (pooled here: ${warmN * meta.length} warm and ${coldN * meta.length} cold)` : ''}, one request at a time, at least ${m0.method.gapMs} ms apart, round-robin across targets. ` +
     `Server time is the \`ms\` each API reports in its response body (whole milliseconds). ` +
     `Sanity: anonymous reads${shards.length ? ` (answered by \`${shards.join('`, `')}\`)` : ''} of \`${m0.targets[1].endpoint}\` (live API) and \`${m0.targets[2].endpoint}\` (CDN, which may answer warm requests from cache). ` +
     `Barkpark: version ${m0.barkpark.version}, built on the runner from ${[...new Set(meta.map((m) => `\`${(m.barkpark.commit || '').slice(0, 9)}\``))].join(', ')}` +
