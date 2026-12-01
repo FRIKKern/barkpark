@@ -183,5 +183,5 @@ const meta = {
   source: process.env.SOURCE_JSON ? JSON.parse(fs.readFileSync(process.env.SOURCE_JSON, 'utf8')) : null,
   sanityRequests: results.reduce((a, r) => a + r.samples.filter((s) => s.target !== 'barkpark').length, 0) + results.length * 2 + 2,
 }
-fs.writeFileSync(out, JSON.stringify({meta, queries: results}, null, 1))
+fs.writeFileSync(out, JSON.stringify({meta, queries: results}))
 console.log(`wrote ${out}`)

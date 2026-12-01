@@ -21,6 +21,11 @@ on:
       cold:
         description: Cold samples per query and target
         default: "3"
+      mode:
+        description: "measure: a new run. summarize: rebuild the table and charts from the committed raw runs"
+        type: choice
+        options: [measure, summarize]
+        default: measure
 
 permissions:
   contents: read
@@ -32,6 +37,7 @@ concurrency:
 jobs:
   bench:
     name: GROQ bench (Barkpark vs Sanity)
+    if: github.event_name == 'workflow_dispatch' && inputs.mode != 'summarize'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -115,14 +121,6 @@ jobs:
           node bench/groq-vs-sanity/summarize.mjs --out "$WORK/summary" "$WORK/raw-$stamp.json"
           cat "$WORK/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Render charts to PNG (dev only)
-        if: always()
-        run: |
-          for f in "$WORK"/summary/*.svg; do
-            google-chrome --headless=new --disable-gpu --screenshot="${f%.svg}-light.png" --window-size=780,520 "file://$f" || true
-            google-chrome --headless=new --disable-gpu --force-dark-mode --blink-settings=preferredColorScheme=0 --screenshot="${f%.svg}-dark.png" --window-size=780,520 "file://$f" || true
-          done
-
       - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
@@ -138,3 +136,39 @@ jobs:
       - name: Stop Barkpark
         if: always()
         run: docker compose down -v --remove-orphans || true
+
+  summarize:
+    name: GROQ bench summary (committed runs)
+    if: github.event_name == 'push' || inputs.mode == 'summarize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Summarize bench/groq-vs-sanity/results/raw-*.json
+        run: |
+          set -euo pipefail
+          node bench/groq-vs-sanity/summarize.mjs --out "$RUNNER_TEMP/summary" bench/groq-vs-sanity/results/raw-*.json
+          cat "$RUNNER_TEMP/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          # The committed files must be what the raw runs produce.
+          for f in summary.md server-time.svg round-trip.svg; do
+            if [ -f "bench/groq-vs-sanity/results/$f" ] && ! cmp -s "$RUNNER_TEMP/summary/$f" "bench/groq-vs-sanity/results/$f"; then
+              echo "::warning::bench/groq-vs-sanity/results/$f differs from what summarize.mjs produces"
+            fi
+          done
+
+      - name: Render charts to PNG (dev only)
+        run: |
+          for f in "$RUNNER_TEMP"/summary/*.svg; do
+            google-chrome --headless=new --disable-gpu --screenshot="${f%.svg}-light.png" --window-size=780,560 "file://$f" || true
+            google-chrome --headless=new --disable-gpu --force-dark-mode --blink-settings=preferredColorScheme=0 --screenshot="${f%.svg}-dark.png" --window-size=780,560 "file://$f" || true
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: groq-bench-summary-${{ github.run_id }}
+          path: ${{ runner.temp }}/summary/
