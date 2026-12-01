@@ -112,19 +112,25 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     String.to_float(px)
   end
 
-  test "a list grown past 150 rows draws its first 60, with a spacer for the rest", %{view: view} do
+  test "a list grown past 150 rows draws the rows about its old end, between spacers", %{
+    view: view
+  } do
     # A first page draws all its rows, with no window.
     assert drawn(view) == Enum.to_list(1..100)
     refute render(view) =~ "data-row-window"
 
     view |> tap(&scroll_to_bottom/1) |> grown()
 
-    assert drawn(view) == Enum.to_list(1..60)
+    # The view was at row 100 (scrolled, or walked there with the keys): the
+    # rows about it stay drawn, so the one with focus keeps it.
+    assert drawn(view) == Enum.to_list(11..130)
     html = view |> element(@list) |> render()
-    assert length(Regex.scan(~r/role="listitem"/, html)) == 60
-    assert length(Regex.scan(~r/aria-setsize="300"/, html)) == 60
-    assert spacer(view, "before") == 0.0
-    assert spacer(view, "after") == 240 * 49.0
+    assert length(Regex.scan(~r/role="listitem"/, html)) == 120
+    assert length(Regex.scan(~r/aria-setsize="300"/, html)) == 120
+    assert spacer(view, "before") == 10 * 49.0
+    assert spacer(view, "after") == 170 * 49.0
+    # Its scroller does not anchor on a spacer (`overflow-anchor: none`).
+    assert has_element?(view, ~s(#{@pane} .list-rows[data-windowed]))
     # The spacer after the rows is the list's last child: LiveView's scroll
     # hook reads its bottom as the list's end.
     assert html =~ ~r/data-rw-after[^>]*><\/div>\s*<\/div>\s*\z/
@@ -167,7 +173,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
           %{}
         ] do
       in_view(view, bad)
-      assert drawn(view) == Enum.to_list(1..60)
+      assert drawn(view) == Enum.to_list(11..130)
     end
 
     # A pitch out of reason keeps the one before.
@@ -197,6 +203,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     view |> tap(&scroll_to_bottom/1) |> grown()
 
     render_click(view, "bulk-select", %{"pane" => pane_id(view), "on" => "true"})
+    in_view(view, %{"first" => 0, "last" => 15})
     tick(view, "drw-0300")
     assert has_element?(view, ~s(#{@bar} [role="status"]), "1 selected")
 

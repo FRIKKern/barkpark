@@ -9,7 +9,12 @@
 //     and once the view comes within 15 rows of an edge of the window (half
 //     the 30 drawn past each edge) it tells the pane (`rows-window`, with
 //     the first and last row in view, 0-based, and the pitch);
-//   - one push at a time per list: the next waits for the answer.
+//   - each frame of a scroll may push: the answers come in order, and a fast
+//     scroll draws the rows it passes (a push held back until the last one is
+//     answered skipped them, and a spec scrolling to a row never saw it drawn);
+//   - the list scroller does not anchor its scroll (`overflow-anchor: none`,
+//     `Desk.Style`): a view in a spacer would be anchored on it, and the
+//     window moving would scroll the list.
 //
 // Loaded by bp-desk.js from the address the page gives (`data-desk-row-window`).
 (function () {
@@ -61,7 +66,6 @@
   }
 
   function place(rows) {
-    if (rows.__rwOut) return;
     var at = inView(rows);
     var push = pusher(rows);
     if (!at || !push || !near(at)) return;
@@ -70,17 +74,8 @@
     if (rows.__rwAsked === ask && rows.__rwFrom === at.start + ":" + at.end) return;
     rows.__rwAsked = ask;
     rows.__rwFrom = at.start + ":" + at.end;
-    var token = (rows.__rwToken || 0) + 1;
-    rows.__rwToken = token;
-    rows.__rwOut = true;
-    var done = function () {
-      if (!rows.__rwOut || rows.__rwToken !== token) return;
-      rows.__rwOut = false;
-      schedule();
-    };
-    // An answer that never comes (a lost socket) does not stop the list.
-    window.setTimeout(done, 3000);
-    push("rows-window", { first: at.first, last: at.last, pitch: at.pitch }, done, rows);
+    // Once answered, the view is looked at again: it may have moved on.
+    push("rows-window", { first: at.first, last: at.last, pitch: at.pitch }, schedule, rows);
   }
 
   function placeAll() {

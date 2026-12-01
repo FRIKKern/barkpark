@@ -4,8 +4,9 @@
 //   - The rows in view are worked out from the spacers and the drawn rows'
 //     pitch, and the pane is told (`rows-window`) only once the view is within
 //     15 rows of an edge of the window, or outside it.
-//   - One push at a time per list; the answer lets the next one go.
-//   - The same rows asked for again from the same window are not asked twice.
+//   - The same rows asked for again from the same window are not asked twice;
+//     other rows are asked at once, an answer or not (a fast scroll draws the
+//     rows it passes); an answer looks at the view again.
 //   - bp-desk.js's `bpPush` sends to the list's own pane (`pushEventTo`) with
 //     the reply, and loads the script from `data-desk-row-window`.
 //
@@ -77,14 +78,24 @@ assert.ok(W, "the script registers itself");
   assert.deepEqual(pushes[0].payload, { first: 45, last: 54, pitch: 50 });
   assert.equal(pushes[0].to, rows);
 
-  // One at a time: a second scroll before the answer asks nothing.
+  // The same view again, before the answer or after one that drew the same
+  // window: not asked twice.
   W.place(rows);
   assert.equal(pushes.length, 1);
+  assert.equal(typeof pushes[0].reply, "function");
+  W.place(rows);
+  assert.equal(pushes.length, 1);
+}
 
-  // The answer came, but drew the same window: the same rows are not asked again.
-  pushes[0].reply();
+// The view moved on before the answer: the new rows are asked at once.
+{
+  const { rows, pushes } = list(0, 60, 45);
   W.place(rows);
-  assert.equal(pushes.length, 1);
+  const before = doc.getElementById("before");
+  before.getBoundingClientRect = () => ({ top: 100 - 52 * 50, bottom: 100 - 52 * 50 });
+  doc.getElementById("after").getBoundingClientRect = () => ({ top: 100 + 8 * 50, bottom: 100 + 8 * 50 });
+  W.place(rows);
+  assert.deepEqual(pushes.map((p) => p.payload), [{ first: 45, last: 54, pitch: 50 }, { first: 52, last: 61, pitch: 50 }]);
 }
 
 // Near the top edge of a window drawn lower: asked.

@@ -237,7 +237,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       {:noreply, socket}
     else
       data = AsyncResult.ok(%{held | entries: held.entries ++ rows, more?: more?})
-      {:noreply, assign(socket, data: data, limit: limit + length(rows))}
+
+      {:noreply,
+       socket
+       |> assign(data: data, limit: limit + length(rows))
+       |> RowWindow.grown(length(held.entries))}
     end
   end
 
@@ -390,6 +394,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       <div
         class={["pane-body", @pane.kind == :list && "list-rows"]}
         data-selecting={Bulk.active?(@bulk)}
+        data-windowed={@rw != nil}
       >
         <%!-- A document loads in its type's form (`DocFrame`), the frame
               `bp-desk.js` drew at the click from the list's template. --%>

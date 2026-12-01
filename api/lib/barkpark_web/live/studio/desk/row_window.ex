@@ -68,6 +68,17 @@ defmodule BarkparkWeb.Studio.Desk.RowWindow do
   defp height(px), do: "height: #{:erlang.float_to_binary(px * 1.0, decimals: 2)}px"
 
   @doc """
+  The list grew from `held` rows to more (the scroll reached its end, or a
+  keyboard walk did): the window is drawn about the old end, where the view
+  is, so the rows in view (and the one with focus) stay drawn.
+  """
+  @spec grown(Phoenix.LiveView.Socket.t(), non_neg_integer()) :: Phoenix.LiveView.Socket.t()
+  def grown(socket, held) when held <= @from,
+    do: assign(socket, :row_window, {max(held - @start - @overscan, 0), held + @overscan})
+
+  def grown(socket, _held), do: socket
+
+  @doc """
   The browser's `rows-window`: rows `first` to `last` (0-based, both drawn)
   are in view, and a row with its gap is `pitch` pixels high. A payload that
   is not that is ignored.
