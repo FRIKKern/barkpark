@@ -453,7 +453,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
               <div :if={match?({:divider, _}, entry)} class="desk-divider">{elem(entry, 1)}</div>
               <div
                 :if={is_map(entry)}
-                id={@pane.kind == :list && ListSearch.item_id(@id, entry, pos - 1)}
+                id={row.id}
                 class={["dk-row", row.lit && "dk-lit", row.tick && "bulk-row"]}
                 data-lit={row.lit}
                 data-picked={row.tick && Bulk.picked?(@bulk, entry.next.id)}
@@ -471,9 +471,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                   checked={Bulk.picked?(@bulk, entry.next.id)}
                   active={Bulk.active?(@bulk)}
                   target={@myself}
+                  dom_id={row.id && row.id <> "-tick"}
                 />
+                <%!-- The link and the tick have ids of their row's: without
+                     one, LiveView keys a node by its place in the loop, and a
+                     window's move hands row 400's link to row 440. --%>
                 <.link
                   :if={entry.next}
+                  id={row.id && row.id <> "-open"}
                   patch={Panes.open_after(@panes, @index, entry.next, @base)}
                   class={["pane-item", selected?(@panes, @index, entry.next) && "selected"]}
                   aria-current={selected?(@panes, @index, entry.next) && "true"}
@@ -754,6 +759,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       row =
         is_map(entry) &&
           %{
+            id: assigns.pane.kind == :list && ListSearch.item_id(assigns.id, entry, pos - 1),
             title: row_title(entry, assigns.held),
             lit: ListSearch.lit?(assigns, pos - 1),
             tick: tick?(assigns, entry)

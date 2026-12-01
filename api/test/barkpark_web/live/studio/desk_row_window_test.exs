@@ -137,7 +137,9 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     assert html =~ ~r/data-rw-after[^>]*><\/div>\s*<\/div>\s*\z/
   end
 
-  test "the rows in view and 60 past each edge are drawn; ids count from the top", %{view: view} do
+  test "the rows in view and 60 past each edge are drawn; a row's id names its document", %{
+    view: view
+  } do
     view |> tap(&scroll_to_bottom/1) |> grown()
 
     in_view(view, %{"first" => 200, "last" => 215, "pitch" => 52.5})
@@ -150,12 +152,18 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
 
     assert has_element?(
              view,
-             ~s(#{@pane} [id$="-item-140"][aria-posinset="141"]),
+             ~s(#{@pane} [id$="-item-drw-0160"][aria-posinset="141"]),
              "Window item 0160"
            )
 
     assert spacer(view, "before") == 140 * 52.5
     assert spacer(view, "after") == 24 * 52.5
+
+    # A row's link has an id of its row's: LiveView keys a node without one
+    # by its place in the loop, and a move would hand it to another row.
+    row = view |> element(@list <> ~s( [aria-posinset="141"])) |> render()
+    [_, id] = Regex.run(~r/^<div[^>]*\bid="([^"]+)"/, row)
+    assert row =~ ~r/<a [^>]*\bid="#{Regex.escape(id)}-open"/
 
     # The end of the list: the window stops at its last row, and still
     # holds 120 rows.
@@ -207,6 +215,8 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
 
     render_click(view, "bulk-select", %{"pane" => pane_id(view), "on" => "true"})
     in_view(view, %{"first" => 0, "last" => 15})
+    # The tick too.
+    assert has_element?(view, @list <> ~s( [aria-posinset="1"] .bulk-check input[id$="-tick"]))
     tick(view, "drw-0300")
     assert has_element?(view, ~s(#{@bar} [role="status"]), "1 selected")
 
