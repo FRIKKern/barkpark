@@ -99,6 +99,46 @@ defmodule BarkparkWeb.DocumentSizeCapTest do
     assert doc.content["body"] == "small"
   end
 
+  test "an oversized document that also breaks an error-level rule on an enforcing dataset is refused 413 document_too_large, not 422",
+       %{conn: conn} do
+    previous = Application.get_env(:barkpark, Barkpark.Content.Validation, [])
+    Application.put_env(:barkpark, Barkpark.Content.Validation, enforce_datasets: [@ds])
+    on_exit(fn -> Application.put_env(:barkpark, Barkpark.Content.Validation, previous) end)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "strictpost",
+          "title" => "Strict post",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "headline", "type" => "string", "validation" => %{"required" => true}},
+            %{"name" => "body", "type" => "text"}
+          ]
+        },
+        @ds
+      )
+
+    # Under the cap, the missing required field is the 422 it always was.
+    small =
+      mutate(conn, [
+        %{"create" => %{"_id" => "strict-small", "_type" => "strictpost", "body" => "x"}}
+      ])
+
+    assert small.status == 422, small.resp_body
+
+    resp =
+      mutate(conn, [
+        %{"create" => %{"_id" => "strict-big", "_type" => "strictpost", "body" => big(5_000)}}
+      ])
+
+    assert resp.status == 413, resp.resp_body
+    error = Jason.decode!(resp.resp_body)["error"]
+    assert error["code"] == "document_too_large"
+    assert error["details"]["limit_bytes"] == @cap
+    assert {:error, :not_found} = Content.get_document("drafts.strict-big", "strictpost", @ds)
+  end
+
   test "a document under the cap is written as before", %{conn: conn} do
     resp =
       mutate(conn, [%{"create" => %{"_id" => "fits-1", "_type" => "post", "body" => big(1_000)}}])

@@ -20,6 +20,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.Content.{
     Broadcast,
     Document,
+    DocumentSize,
     DraftId,
     Encryption,
     LabelSpine,
@@ -798,7 +799,11 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              # The size cap is measured first: an oversized document is
+              # refused 413 before the schema walk (which would answer 422 on
+              # an enforcing dataset). The changeset guard stays the backstop.
+              with :ok <- DocumentSize.check(existing, attrs, :update),
+                   :ok <- check_document_schema(type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
                 enc_attrs =
@@ -853,7 +858,8 @@ defmodule Barkpark.Content.Writer do
               # `initial_values` default or a projected layout field SATISFIES a
               # `required` rule, so checking the pre-scaffold attrs would warn
               # about fields the schema itself just filled in.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- DocumentSize.check(%Document{}, attrs, :insert),
+                   :ok <- check_document_schema(type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, Map.get(attrs, "doc_id")) do
                 enc_attrs = maybe_render_paper_body_html(enc_attrs, type, dataset)
