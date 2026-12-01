@@ -214,7 +214,8 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
     given = if is_map(params["params"]), do: params["params"], else: %{}
     sent = Map.new(given, fn {key, value} -> {"$" <> to_string(key), Jason.encode!(value)} end)
 
-    with :ok <- small(query <> Enum.join(Map.values(sent))) do
+    # The cap counts every Param's "$name" and its encoded value, not the values alone.
+    with :ok <- small(query <> Enum.map_join(sent, fn {key, value} -> key <> value end)) do
       case groq_types(query) do
         [] ->
           {:error, type_error()}
