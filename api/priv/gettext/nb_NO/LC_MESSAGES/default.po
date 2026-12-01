@@ -16261,3 +16261,18 @@ msgstr "Publiseringen kunne ikke planlegges."
 #, elixir-autogen, elixir-format
 msgid "The schedule could not be cancelled."
 msgstr "Den planlagte publiseringen kunne ikke avbrytes."
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Document unavailable"
+msgstr "Dokument ikke tilgjengelig"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Not found"
+msgstr "Ikke funnet"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
+msgstr "Det refererte dokumentet eksisterer ikke (ID: %{id}). Du kan enten fjerne referansen eller erstatte den med et annet dokument."
