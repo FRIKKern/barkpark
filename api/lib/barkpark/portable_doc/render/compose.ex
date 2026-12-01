@@ -859,7 +859,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
     label =
       Map.get(b, "options", [])
-      |> Enum.find(fn opt -> Map.get(opt, "value") == value end)
+      |> Enum.find(fn opt -> is_map(opt) and Map.get(opt, "value") == value end)
       |> case do
         nil -> field_value_text(b)
         opt -> stringish(Map.get(opt, "label", Map.get(opt, "value", "")))
@@ -990,8 +990,8 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
     rows =
       Enum.map_join(subfields, "", fn sub ->
-        name = Map.get(sub, "name", "")
-        sub_label = Map.get(sub, "title") || name
+        name = stringish(Map.get(sub, "name", ""))
+        sub_label = stringish(Map.get(sub, "title") || name)
         sub_value = composite_scalar(get_in_value(value, name))
 
         ~s|<div class="bp-field__sub"><b>#{Util.escape_html(stringish(sub_label))}</b><span>#{Util.escape_html(sub_value)}</span></div>|
@@ -1006,8 +1006,8 @@ defmodule Barkpark.PortableDoc.Render.Compose do
 
     rows =
       Enum.map(subfields, fn sub ->
-        name = Map.get(sub, "name", "")
-        sub_label = Map.get(sub, "title") || name
+        name = stringish(Map.get(sub, "name", ""))
+        sub_label = stringish(Map.get(sub, "title") || name)
         sub_value = composite_scalar(get_in_value(value, name))
 
         %{
