@@ -316,7 +316,7 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
-      case result do
+      case committed_rev_in_412(result, mutations, dataset, opts) do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
           if audit_owner?, do: Barkpark.Audit.finish_deferred(:committed)
@@ -521,6 +521,50 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # When an earlier mutation in the batch wrote the same document, the rev the
+  # 412 compared was written inside the transaction that just rolled back, and
+  # a client retrying with it gets another 412. Name the committed rev instead
+  # (nil when the document does not exist). A document untouched earlier in the
+  # batch answers as before.
+  defp committed_rev_in_412(
+         {:error, {:rev_mismatch, %{index: index, id: id} = details}} = result,
+         mutations,
+         dataset,
+         opts
+       )
+       when is_integer(index) and index > 0 and is_binary(id) do
+    if not Repo.in_transaction?() and touched_earlier?(mutations, index, id) do
+      committed =
+        case Content.get_documents_by_ids([id], dataset, opts) do
+          %{^id => %{rev: rev}} -> rev
+          _ -> nil
+        end
+
+      {:error, {:rev_mismatch, Map.put(details, :actual, committed)}}
+    else
+      result
+    end
+  end
+
+  defp committed_rev_in_412(result, _mutations, _dataset, _opts), do: result
+
+  defp touched_earlier?(mutations, index, id) do
+    bare = DraftId.published_id(id)
+
+    mutations
+    |> Enum.take(index)
+    |> Enum.any?(fn m -> Enum.any?(mutation_ids(m), &(DraftId.published_id(&1) == bare)) end)
+  end
+
+  defp mutation_ids(%{} = m) do
+    for {_verb, %{} = body} <- m,
+        key <- ["_id", "doc_id", "id"],
+        is_binary(body[key]),
+        do: body[key]
+  end
+
+  defp mutation_ids(_), do: []
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
