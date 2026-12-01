@@ -49,8 +49,10 @@ export const steps = [
     expect: (root, h) => {
       const t = root.querySelector('#tooltip-clear')
       if (document.activeElement !== t) return `focus is on ${h.describe(document.activeElement)}`
+      if (t.closest('ui-tooltip, ui-tooltip-trigger')) return 'the Clear formatting button has a tooltip'
       if (root.querySelector('#tooltip-italic-content').matches(':popover-open')) return 'the Italic tooltip is still shown'
-      return !root.querySelector('#tooltip-bold-content').matches(':popover-open') || 'the Bold tooltip is shown'
+      const open = root.querySelector(':popover-open')
+      return !open || `${h.describe(open)} is shown`
     },
     ax: { '#tooltip-clear': { role: 'button', name: 'Clear formatting' } },
   },
