@@ -312,4 +312,67 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "reserved envelope keys never reach stored content" do
+    @reserved_keys ~w(_draft _publishedId _createdAt _updatedAt)
+
+    defp stored_content(doc_id) do
+      Barkpark.Repo.get_by!(Barkpark.Content.Document, doc_id: doc_id, dataset: "test").content
+    end
+
+    test "a patch setting _createdAt leaves the stored content without that key", %{conn: conn} do
+      draft = create_draft!("rk-patch")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "patch" => %{
+                "id" => draft.doc_id,
+                "type" => "post",
+                "set" => %{
+                  "_createdAt" => "1999-01-01T00:00:00Z",
+                  "_updatedAt" => "1999-01-01T00:00:00Z",
+                  "_draft" => false,
+                  "_publishedId" => "elsewhere",
+                  "kept" => "yes"
+                }
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rk-patch")
+      assert content["kept"] == "yes"
+      for key <- @reserved_keys, do: refute(Map.has_key?(content, key), "stored #{key}")
+    end
+
+    test "a create with a nested content map leaves those keys out of stored content", %{
+      conn: conn
+    } do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "create" => %{
+                "_id" => "rk-create",
+                "_type" => "post",
+                "title" => "t",
+                "content" => %{
+                  "_createdAt" => "1999-01-01T00:00:00Z",
+                  "_publishedId" => "elsewhere",
+                  "kept" => "yes"
+                }
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rk-create")
+      assert content["kept"] == "yes"
+      for key <- @reserved_keys, do: refute(Map.has_key?(content, key), "stored #{key}")
+    end
+  end
 end
