@@ -29,6 +29,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   require Logger
 
   alias BarkparkWeb.Studio.Desk.DeleteDialog
+  alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
   alias BarkparkWeb.Studio.Desk.DocDialog
   alias BarkparkWeb.Studio.Desk.DocClip
@@ -1014,7 +1015,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             <% true -> %>
               {shell(
                 assigns
-                |> assign(show_delete: false, show_unpublish_guard: false)
+                |> assign(show_delete: false, show_unpublish_guard: false, show_discard: false)
                 |> HistoryPanel.waiting()
               )}
           <% end %>
@@ -1091,6 +1092,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             title={@page_title}
             error={@desk_schedule.error}
             zone={assigns[:time_zone]}
+          />
+          <DiscardDialog.dialog
+            :if={assigns[:show_discard] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-discard-dialog"}
+            return_to={"#{@view.id}-actions-button"}
           />
         </div>
       </div>
