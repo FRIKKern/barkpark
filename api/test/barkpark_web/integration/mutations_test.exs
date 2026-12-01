@@ -312,4 +312,59 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "a 412 in a batch names the committed rev" do
+    test "a 412 after an earlier patch of the same doc in the batch names the committed rev",
+         %{conn: conn} do
+      draft = create_draft!("rev412-1")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"patch" => %{"id" => "rev412-1", "type" => "post", "set" => %{"title" => "a"}}},
+            %{
+              "patch" => %{
+                "id" => "rev412-1",
+                "type" => "post",
+                "ifRevisionID" => "stale",
+                "set" => %{"title" => "b"}
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 412
+      details = json_response(resp, 412)["error"]["details"]
+      assert details["expected"] == "stale"
+      assert details["id"] == "drafts.rev412-1"
+      assert details["index"] == 1
+      assert details["actual"] == draft.rev
+      assert {:ok, %{rev: rev}} = Content.get_document("drafts.rev412-1", "post", "test")
+      assert rev == draft.rev
+    end
+
+    test "a 412 on a doc the rolled-back batch created names no rev", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"create" => %{"_id" => "rev412-2", "_type" => "post", "title" => "a"}},
+            %{
+              "patch" => %{
+                "id" => "rev412-2",
+                "type" => "post",
+                "ifRevisionID" => "stale",
+                "set" => %{"title" => "b"}
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 412
+      details = json_response(resp, 412)["error"]["details"]
+      assert details["id"] == "drafts.rev412-2"
+      assert details["index"] == 1
+      assert Map.has_key?(details, "actual")
+      assert details["actual"] == nil
+    end
+  end
 end
