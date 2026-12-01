@@ -16,10 +16,29 @@
    written as the list opens and closes, not UI SDK's count (see notCovered); it is for screen readers only, a 1px
    box that clips its words. At phone width an item keeps UI SDK's touch height whatever the pointer, and the
    typed text is 1rem, the size UI SDK gives a coarse pointer.
+   The pinned states sit in one row of two columns, the text boxes beside the printed lists, and the live Note last,
+   one line tall, so the stage stays short: at phone width the Note, centred in the view, has the whole stage above
+   it and its open list below it inside the view, and nothing pinned under the list.
    With no script, the list is printed under the text box, so every item is read.
    The look keys only on what UI SDK and the field write (data-highlighted, data-disabled, data-invalid) and on the
    textarea's own readonly. The focus ring is base.css's, drawn once for every part; UI SDK's own sheet also turns
    the text box's edge to --ui-ring-border on :focus-visible. */
+
+[data-trigger-menu-pins] {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: calc(var(--ui-spacing) * 4);
+  width: 100%;
+}
+
+[data-trigger-menu-pin-column] {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: calc(var(--ui-spacing) * 2);
+  min-width: 0;
+}
 
 [data-slot="trigger-menu-input"] {
   --bark-trigger-menu-input-width: calc(var(--ui-spacing) * 64);

@@ -25,7 +25,7 @@ export const steps = [
   {
     name: 'Typing / in the Note opens the list of block kinds over the page, Paragraph highlighted, focus kept in the Note',
     keys: ['/'],
-    wait: 300,
+    wait: 100,
     expect: (root, h) => {
       const note = root.querySelector('#trigger-menu-note')
       if (!root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list is not open'
@@ -55,7 +55,7 @@ export const steps = [
   {
     name: 'Enter on the disabled Video chooses nothing, the list stays open',
     keys: ['Enter'],
-    wait: 300,
+    wait: 100,
     expect: (root, h) => {
       if (!root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list closed'
       const note = root.querySelector('#trigger-menu-note')
@@ -77,7 +77,7 @@ export const steps = [
   {
     name: 'Enter chooses Image: the list closes, the typed / leaves the Note, focus kept in it, the choice shown',
     keys: ['Enter'],
-    wait: 500,
+    wait: 100,
     expect: (root, h) => {
       if (root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list is still open'
       const note = root.querySelector('#trigger-menu-note')
@@ -90,7 +90,7 @@ export const steps = [
   {
     name: 'Typing /he opens the list narrowed to Heading, highlighted',
     keys: ['/', 'h', 'e'],
-    wait: 300,
+    wait: 100,
     expect: (root, h) => {
       if (!root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list is not open'
       const shown = [...root.querySelectorAll('#trigger-menu-blocks-content [data-slot="trigger-menu-item"]:not([hidden])')]
@@ -102,7 +102,7 @@ export const steps = [
   {
     name: 'Escape closes the list and keeps the typed /he in the Note, focus kept in it, nothing more chosen',
     keys: ['Escape'],
-    wait: 300,
+    wait: 100,
     expect: (root, h) => {
       if (root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list is still open'
       const note = root.querySelector('#trigger-menu-note')
@@ -115,7 +115,7 @@ export const steps = [
   {
     name: 'Typing a space and /zz opens the list on its empty line, Nothing matches, no kind shown',
     keys: ['Space', '/', 'z', 'z'],
-    wait: 300,
+    wait: 100,
     expect: (root, h) => {
       if (!root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list is not open'
       const empty = root.querySelector('#trigger-menu-blocks-empty')
