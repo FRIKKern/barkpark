@@ -4,6 +4,16 @@
   <input id="autocomplete-pin-focus" data-slot="autocomplete-input" role="combobox" aria-label="With focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-pin="focus-visible" value="/docs/">
 </div>
 <div data-demo-row inert>
+  <span data-demo-label>Link box: invalid, and invalid with focus</span>
+  <input id="autocomplete-pin-invalid" data-slot="autocomplete-input" role="combobox" aria-label="Invalid" aria-autocomplete="list" aria-expanded="false" data-closed="" data-invalid="" aria-invalid="true" value="docs links">
+  <input id="autocomplete-pin-invalid-focus" data-slot="autocomplete-input" role="combobox" aria-label="Invalid, with focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-invalid="" aria-invalid="true" data-pin="focus-visible" value="docs/">
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Link box: read-only, and disabled</span>
+  <input id="autocomplete-pin-readonly" data-slot="autocomplete-input" role="combobox" aria-label="Read-only" aria-autocomplete="list" aria-expanded="false" data-closed="" data-readonly="" readonly value="/docs/install">
+  <input id="autocomplete-pin-disabled" data-slot="autocomplete-input" role="combobox" aria-label="Disabled" aria-autocomplete="list" aria-expanded="false" data-closed="" data-disabled="" disabled value="/blog/spring">
+</div>
+<div data-demo-row inert>
   <span data-demo-label>Suggestions: at rest and highlighted; and nothing matches</span>
   <div id="autocomplete-pin-list" data-slot="autocomplete-content" data-open="">
     <div id="autocomplete-pin-listbox" data-slot="autocomplete-list" role="listbox" aria-label="Pinned suggestions">
