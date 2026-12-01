@@ -3,7 +3,8 @@
    as an inline SVG in currentColor, so no mask is on the page. The label is UI SDK's: --ui-background text on a
    --ui-foreground ground, which stands at 4.5:1 on every skin and surface, with the button's key shortcut after its
    words, as UI SDK writes it for the platform. The showroom sets UI SDK's open delay to 0, so the label shows as its
-   button takes focus or comes under the pointer. With no script, each label is printed beside its button. The focus
+   button takes focus or comes under the pointer. The Clear formatting button after the bar names itself, so it has
+   no tooltip; its look is the button part's. With no script, each label is printed beside its button. The focus
    ring is base.css's, drawn once for every part. */
 
 [data-slot="tooltip-trigger"] {
