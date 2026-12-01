@@ -316,7 +316,7 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
-      case result do
+      case committed_rev_on_mismatch(result, dataset, opts) do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
           if audit_owner?, do: Barkpark.Audit.finish_deferred(:committed)
@@ -521,6 +521,34 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # The rev a 412 compared was read inside the transaction, so after an earlier
+  # mutation in the batch wrote the same doc it is a rev the rollback discarded,
+  # and a retry with it is refused again. Re-read the committed row: nil when
+  # it does not exist. Inside an enclosing transaction the read would not see
+  # the commit, so the details stay as they are.
+  defp committed_rev_on_mismatch(
+         {:error, {:rev_mismatch, %{id: id} = details}} = result,
+         dataset,
+         opts
+       )
+       when is_binary(id) do
+    if Repo.in_transaction?() do
+      result
+    else
+      actual =
+        with {:ok, type} <- Content.Query.document_type(id, dataset, opts),
+             {:ok, doc} <- Content.get_document(id, type, dataset, opts) do
+          doc.rev
+        else
+          _ -> nil
+        end
+
+      {:error, {:rev_mismatch, %{details | actual: actual}}}
+    end
+  end
+
+  defp committed_rev_on_mismatch(result, _dataset, _opts), do: result
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #

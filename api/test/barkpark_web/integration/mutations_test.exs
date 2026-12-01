@@ -257,6 +257,31 @@ defmodule BarkparkWeb.Integration.MutationsTest do
     end
   end
 
+  describe "412 inside a batch" do
+    test "a 412 after an earlier patch of the same doc in the batch names the committed rev",
+         %{conn: conn} do
+      d = create_draft!("rev-committed")
+      patch = %{"id" => "rev-committed", "type" => "post", "ifRevisionID" => d.rev}
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"patch" => Map.put(patch, "set", %{"title" => "first"})},
+            %{"patch" => Map.put(patch, "set", %{"title" => "second"})}
+          ]
+        })
+
+      assert resp.status == 412
+
+      assert %{"expected" => expected, "actual" => actual, "id" => id, "index" => 1} =
+               json_response(resp, 412)["error"]["details"]
+
+      assert expected == d.rev
+      assert id == d.doc_id
+      assert {:ok, %{rev: ^actual}} = Content.get_document(d.doc_id, "post", "test")
+    end
+  end
+
   describe "delete with ifExists (task-60a5883edeb49cbe)" do
     test "without the flag one missing id refuses the whole batch 404", %{conn: conn} do
       _ = create_draft!("ifx-1")
