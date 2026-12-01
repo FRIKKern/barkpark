@@ -3,7 +3,7 @@
    layer, at the caret, in two groups with a label each and a separator between them; typing on narrows them, and an
    empty line says when nothing matches. Focus stays in the text box while the arrows move the highlight.
    The text box is the textarea part's: its --ui-input edge, the sheet's ground and text, the rows it is given, the
-   resize handle off, and the textarea's field states. Invalid takes the --bark-danger-text edge, with focus too;
+   resize handle off, and the textarea's field states. Invalid takes the --bark-danger-text edge;
    read-only and disabled sit on --ui-muted, disabled with --ui-muted-foreground text at full opacity. The list takes
    the text field's --ui-input edge, so it stands at 3:1 against the page, and the menu's type. The highlighted item
    is drawn on --ui-primary, so it stands at 3:1 like a filled button; every other item is text only. A disabled
