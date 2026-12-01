@@ -4,15 +4,29 @@
   <img src="docs/readme/banner-paper.svg" width="768" alt="Barkpark: a knitted park band, and Maske the dog beside the name">
 </picture>
 
-**An open-source CMS you can run on your own computer or a server.**
-Define your own fields, edit content visually, and publish it through an API.
-Build a website or keep a recipe collection. Use only what you need.
+**An open-source CMS you run on your own computer or a server.**
+Define your fields, write in Studio, read it back through an API.
+For developers who want a content API they own, and teams who want a calm place to write.
 
-[![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter)
+<img src="docs/readme/paper-dark.webp" width="768" alt="A Paper in the reader">
 
-[What the button does](docs/setup/DEPLOY-WITH-BARKPARK.md), and how to add it to your template.
+## Run it
 
-## What you can do
+```sh
+curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/install-cli.sh | sh
+bp setup --target local --yes   # clone, reset the dev database, start on :4000
+```
+
+It prints an admin token once; keep it. Then open `localhost:4000/studio` to edit, and `/papers/welcome` to read the first Paper.
+Needs git, Elixir and Postgres on :5432; `bp` prints the install command for anything missing. `--dry-run` shows the steps first.
+
+A site that reads from it: `npx create-barkpark-app my-site` (Next.js, [blog or website](js/packages/create-barkpark-app)).
+
+Or: [Barkpark Cloud](docs/setup/CLOUD-QUICKSTART.md) · [your own server](docs/setup/SELF-HOST.md) · [an agent](docs/setup/AGENT-ONRAMPS.md) · [every route](docs/setup/QUICKSTART.md)
+
+[![Deploy with Barkpark](https://barkpark.cloud/button.svg)](https://barkpark.cloud/new?template=blog-starter) starts a hosted instance with the blog starter ([what it does](docs/setup/DEPLOY-WITH-BARKPARK.md)).
+
+## What you can build
 
 | Write | Work | Run |
 |---|---|---|
@@ -21,17 +35,20 @@ Build a website or keep a recipe collection. Use only what you need.
 | Sheets: formulas, Excel | Search with facets | Tokens, sharing, sign-on |
 | Media: tags, rights | Quizzes, ONIX book data | Revisions to go back to |
 
-In the browser, the terminal, the CLI or through an agent.
+## How it fits
 
-<img src="docs/readme/paper-dark.webp" width="768" alt="A Paper in the reader">
+```text
+Studio, bp, agents  -->  Barkpark server   -->  /v1 API  -->  your site or app
+browser, CLI, MCP        Elixir, Postgres       HTTP, @barkpark/core
+```
 
 ## Where we're going
 
-As of 26 November: an alpha in December, and the focus now is good and stable.
+As of 26 November: alpha in December; the focus now is good and stable.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/progress-night.svg">
-  <img src="docs/readme/progress-paper.svg" width="768" alt="Paws walk toward the bone, one row for each pillar in the table's order; the further along, the more is done. BarkUI's row only marks it as building.">
+  <img src="docs/readme/progress-paper.svg" width="768" alt="Paws walk toward the bone, one row per pillar, in the table's order.">
 </picture>
 
 | Pillar | Now |
@@ -42,22 +59,9 @@ As of 26 November: an alpha in December, and the focus now is good and stable.
 | Apps in use: [Studio][st], Papers, Sheets | Early. Studio: 51 of 66 journeys signed off |
 | Invisible Barkpark: [Barkdown][bd], [Barkever][be] | Partial. Barkever: 3 of 8 milestones |
 
-<img src="docs/readme/barkui-dark.webp" width="768" alt="BarkUI's buttons, in the showroom">
-
 ## The family
 
-- **Barkpark**, here: the core, the API, Papers, Sheets, the CLI, BarkUI.
-- **[Studio][st]**: the editing room, fast and calm.
-- **[Barkdown][bd]**: a desktop app for notes, agents and browsing.
-- **[Barkever][be]**: notes and projects for visual thinkers.
-- **[PortableDoc][pd]**: one document format for every app.
-- **[Fluid editor][fe]**: a grid editor where you place blocks freely.
-- **[BarkBot][bb]**: an AI agent with its own computer.
-
-## Local or remote
-
-On your computer it all stays with you and works offline; on a server, several people share it.
-Each holds its own data, and you move it between them on purpose.
+[Studio][st], the editing room · [Barkdown][bd], a desktop app · [Barkever][be], for visual thinkers · [PortableDoc][pd], one document format · [Fluid editor][fe], free-placed blocks · [BarkBot][bb], an agent with its own computer.
 
 ## News
 
@@ -75,18 +79,11 @@ Each holds its own data, and you move it between them on purpose.
 
 Earlier: [weekly editions](CHANGELOG.md)
 
-## Get started
+## Learn more
 
-[Run locally](docs/setup/QUICKSTART.md) · [Open Studio](https://api.barkpark.cloud/studio) · [Deploy a server](docs/setup/SELF-HOST.md) · [Connect an agent](docs/setup/AGENT-ONRAMPS.md)
-
-[Documentation](docs/INDEX.md) · [JavaScript docs site](js/docs/README.md) · [Build a plugin](docs/cards/plugins.md) · [Principles](docs/PHILOSOPHY.md)
+[Docs](docs/INDEX.md) · [API](docs/api-v1.md) · [JavaScript](js/docs/README.md) · [Plugins](docs/cards/plugins.md) · [Principles](docs/PHILOSOPHY.md)
 
 [Apache-2.0 licensed](LICENSE). Optional [Barkpark Cloud](https://barkpark.cloud) hosting funds development.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/rib-night.svg">
-  <img src="docs/readme/rib-paper.svg" width="768" alt="">
-</picture>
 
 [st]: https://github.com/FRIKKern/barkpark-studio
 [bd]: https://github.com/FRIKKern/barkdown
