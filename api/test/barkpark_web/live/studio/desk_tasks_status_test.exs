@@ -1,0 +1,219 @@
+defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
+  @moduledoc """
+  The desk's Tasks sidebar changes a task's status through the task verbs,
+  never by writing `lifecycle_status` (task-e9d318ece27b4906). TanStack's
+  "Change status" toggle (`TasksPanel.tsx` `StatusToggle`), in the task view
+  and on each row:
+
+    * not done -> Done: the desk claims the task as `desk:<principal>` and
+      closes it on that claim's epoch, in one action.
+    * Done -> open: `Tasks.stage/3`, the reopen edge.
+
+  A refusal is shown in the API's own words, and leaves the row as it was:
+  another worker's claim is never released or taken, and a claim the desk
+  took for a close that was refused is released again.
+  """
+  use BarkparkWeb.ConnCase, async: false
+
+  import Ecto.Query, only: [from: 2]
+  import Phoenix.LiveViewTest
+
+  alias Barkpark.Auth
+  alias Barkpark.Content.Document
+  alias Barkpark.Repo
+  alias Barkpark.Tasks
+  alias Barkpark.Tenancy
+
+  @dataset "production"
+  @bar ~s(#studio-bar .studio-bar-right > button#dk-tasks-btn)
+  @panel ~s(aside#dk-tasks.tasks-panel)
+  @toggle ~s(button.task-status[role="checkbox"][aria-label="Change status"])
+
+  setup %{conn: conn} do
+    Repo.delete_all(from(d in Document, where: d.type == "task"))
+
+    {ws, proj} = Barkpark.TenancyFixtures.ensure_default_scope!()
+    ws_id = Tenancy.get_default_workspace().id
+    raw = "desk-tasks-status-" <> Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "desk-tasks-status", @dataset, ~w(read write admin), ws_id)
+
+    {:ok,
+     conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),
+     base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
+     ws: ws,
+     scope: {ws_id, proj.id},
+     worker: "desk:token-#{token_id(token)}",
+     n: System.unique_integer([:positive])}
+  end
+
+  defp token_id({:ok, %{id: id}}), do: id
+  defp token_id(%{id: id}), do: id
+
+  defp task(doc_id, title, {ws_id, project_id}, content) do
+    Repo.insert!(%Document{
+      doc_id: doc_id,
+      type: "task",
+      dataset: @dataset,
+      status: "published",
+      title: title,
+      rev: "rev-#{doc_id}",
+      workspace_id: ws_id,
+      project_id: project_id,
+      content: Map.put_new(content, "kind", "task")
+    })
+  end
+
+  defp criterion(met?),
+    do: [
+      %{
+        "criterion" => "The thing works",
+        "met" => met?,
+        "evidence" => if(met?, do: "run 1", else: "")
+      }
+    ]
+
+  defp stored(doc_id) do
+    Repo.one!(from(d in Document, where: d.type == "task" and d.doc_id == ^doc_id))
+  end
+
+  defp claim_opts({ws_id, project_id}),
+    do: [workspace_id: ws_id, project_id: project_id, dataset: @dataset]
+
+  defp open_view(c, doc_id) do
+    {:ok, view, _html} = live(c.conn, c.base)
+    view |> element(@bar) |> render_click()
+    view |> element("#dk-task-#{doc_id}") |> render_click()
+    assert has_element?(view, "#{@panel} .tasks-crumbs")
+    view
+  end
+
+  test "Change status in a task's view closes it done through a desk claim", c do
+    id = "dts-s-#{c.n}"
+
+    task(id, "Close me", c.scope, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    view = open_view(c, id)
+
+    assert has_element?(view, ~s(#{@panel} .task-view-title #{@toggle}[aria-checked="false"]))
+    view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+    row = stored(id)
+    assert row.content["lifecycle_status"] == "done"
+    assert row.content["claim"]["worker"] == c.worker
+    assert row.content["claim"]["closed_by"] == c.worker
+    assert has_element?(view, ~s(#{@panel} .task-view-title #{@toggle}[aria-checked="true"]))
+    assert has_element?(view, "#{@panel} .task-facts dd", "Done")
+    refute has_element?(view, "#{@panel} [role=alert]")
+  end
+
+  test "Change status on a done task reopens it through the stage verb", c do
+    id = "dts-r-#{c.n}"
+
+    task(id, "Reopen me", c.scope, %{
+      "lifecycle_status" => "done",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    view = open_view(c, id)
+
+    view
+    |> element("#{@panel} .task-view-title #{@toggle}[aria-checked=\"true\"]")
+    |> render_click()
+
+    assert stored(id).content["lifecycle_status"] == "open"
+    assert has_element?(view, ~s(#{@panel} .task-view-title #{@toggle}[aria-checked="false"]))
+  end
+
+  test "a row's Change status moves it between To Do and Done", c do
+    id = "dts-l-#{c.n}"
+
+    task(id, "Row task", c.scope, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    {:ok, view, _html} = live(c.conn, c.base)
+    view |> element(@bar) |> render_click()
+
+    view |> element(~s(#{@panel} ul[aria-label="To Do"] li.task-row #{@toggle})) |> render_click()
+    assert stored(id).content["lifecycle_status"] == "done"
+    assert has_element?(view, ~s(#{@panel} ul[aria-label="Done"] #dk-task-#{id}))
+
+    view |> element(~s(#{@panel} ul[aria-label="Done"] li.task-row #{@toggle})) |> render_click()
+    assert stored(id).content["lifecycle_status"] == "open"
+    assert has_element?(view, ~s(#{@panel} ul[aria-label="To Do"] #dk-task-#{id}))
+  end
+
+  test "an unmet criterion refuses the close in the API's words and releases the desk's claim",
+       c do
+    id = "dts-u-#{c.n}"
+
+    task(id, "Not yet", c.scope, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(false)
+    })
+
+    view = open_view(c, id)
+
+    view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+    assert has_element?(view, "#{@panel} [role=alert]", "criteria_unmet:0")
+    row = stored(id)
+    assert row.content["lifecycle_status"] == "open"
+    # The desk's own claim, taken for this close, is released again.
+    assert row.content["claim"]["released_by"] == c.worker or
+             is_nil(row.content["claim"]["worker"])
+
+    refute has_element?(view, ~s(#{@panel} .task-view-title #{@toggle}[aria-checked="true"]))
+  end
+
+  test "another worker's live claim is refused in the API's words and left as it was", c do
+    id = "dts-o-#{c.n}"
+
+    task(id, "Theirs", c.scope, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    {:ok, _} = Tasks.claim_by_id(id, "other-worker", claim_opts(c.scope))
+    before = stored(id)
+    view = open_view(c, id)
+
+    view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+    assert has_element?(view, "#{@panel} [role=alert]", "other-worker")
+    row = stored(id)
+    assert row.rev == before.rev
+    assert row.content["claim"] == before.content["claim"]
+    assert row.content["lifecycle_status"] == "in_progress"
+  end
+
+  test "a task of another project forged into status is refused and not written", c do
+    {ws_id, _} = c.scope
+    p2 = Barkpark.TenancyFixtures.create_project!(c.ws)
+    mine = "dts-m-#{c.n}"
+    theirs = "dts-p2-#{c.n}"
+
+    task(mine, "Mine", c.scope, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    task(theirs, "Project two's", {ws_id, p2.id}, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    {:ok, view, _html} = live(c.conn, c.base)
+    view |> element(@bar) |> render_click()
+    render_click(with_target(view, "#dk-tasks"), "status", %{"id" => theirs})
+
+    assert stored(theirs).content["lifecycle_status"] == "open"
+    assert is_nil(stored(theirs).content["claim"])
+  end
+end
