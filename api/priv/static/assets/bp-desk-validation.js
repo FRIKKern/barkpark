@@ -93,8 +93,12 @@
     if (!dialog.open && dialog.showModal) dialog.showModal();
   }
 
+  var ROW = "details.bp-array-item, li[data-row-index]";
+
   // What the jump aims at, in order of preference, or null while nothing of
-  // the field is drawn yet. `item`: the row's index in its array.
+  // the field is drawn yet. `item`: the index of the field's outermost row.
+  // The field itself, by its id; when it is not drawn (a kind that hides
+  // it), the row it sits in, then its array's Add.
   function targets(path, item) {
     var exact = byId(path);
     if (exact) return [exact];
@@ -102,27 +106,42 @@
     if (cut < 0) return null;
     var list = byId(path.slice(0, cut));
     if (!list) return null;
-    var name = path.slice(path.lastIndexOf(".") + 1);
-    var rows = list.querySelectorAll("details.bp-array-item, li[data-row-index]");
-    var row = null;
-    for (var i = 0; i < rows.length; i++) {
-      if (rows[i].getAttribute("data-row-index") === String(item)) {
-        row = rows[i];
-        break;
-      }
-    }
-    var field = null;
-    if (row && path.indexOf("].") > 0) {
-      var inputs = row.querySelectorAll("input:not([type=hidden]), textarea, select");
-      for (var j = 0; j < inputs.length; j++) {
-        if (inputs[j].id.slice(-name.length - 1) === "-" + name) {
-          field = inputs[j];
-          break;
-        }
-      }
-    }
+    var row = rowOf(path) || outerRow(list, item);
     var add = (list.closest(".field") || list.parentElement || list).querySelector(".bp-array-btn-add, [data-add-member-menu] > summary, button[phx-value-op='add']");
-    return [field, row && row.querySelector(":scope > summary, :scope > [data-desk-item-open]"), add, list].filter(Boolean);
+    return [row && row.querySelector(":scope > summary, :scope > [data-desk-item-open]"), add, list].filter(Boolean);
+  }
+
+  // The deepest row on the path that is drawn. A row's inputs are named by
+  // its own path and more (`rows[_key=="a"].items[1].url`), and its rows
+  // sit in each other, so the row at the path's depth around such an input
+  // is it: never a row of an array inside it, never one of the same index
+  // in another array.
+  function rowOf(path) {
+    for (var end = path.lastIndexOf("]"); end > 0; end = path.lastIndexOf("]", end - 1)) {
+      var stem = path.slice(0, end + 1);
+      var inside = startingWith(stem + ".") || startingWith(stem + "[");
+      if (!inside) continue;
+      var around = [];
+      for (var node = inside; node; node = node.parentElement) if (node.matches && node.matches(ROW)) around.unshift(node);
+      var depth = stem.split("[").length - 1;
+      if (around[depth - 1]) return around[depth - 1];
+    }
+    return null;
+  }
+
+  function startingWith(prefix) {
+    var found = pane().querySelectorAll("[id]");
+    for (var i = 0; i < found.length; i++) if (found[i].id.indexOf(prefix) === 0) return found[i];
+    return null;
+  }
+
+  // The array's own row at `item`, not a row of an array inside one.
+  function outerRow(list, item) {
+    var rows = list.querySelectorAll(ROW);
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-row-index") === String(item) && rows[i].parentElement.closest(ROW) === list.closest(ROW)) return rows[i];
+    }
+    return null;
   }
 
   function focusOn(list) {
