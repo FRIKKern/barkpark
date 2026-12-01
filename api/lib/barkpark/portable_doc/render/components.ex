@@ -1508,8 +1508,14 @@ defmodule Barkpark.PortableDoc.Render.Components do
       end
 
     ~s|<div style="margin-top: 4px;"><div style="overflow-wrap: anywhere;">| <>
-      ~s|#{escape_html(to_string(question))}</div>#{chips}</div>|
+      ~s|#{escape_html(chat_question_text(question))}</div>#{chips}</div>|
   end
+
+  # A question prompt as text: a string or a scalar reads as before; a list or a
+  # map (which `to_string/1` raises on) draws an empty prompt, never a crash.
+  defp chat_question_text(q) when is_binary(q), do: q
+  defp chat_question_text(q) when is_number(q) or is_atom(q), do: to_string(q)
+  defp chat_question_text(_), do: ""
 
   # The card status words — pending, or a terminal decision glyph. Reused by all
   # three interactive cards (the block's own read-only badge; the TUI footer's
