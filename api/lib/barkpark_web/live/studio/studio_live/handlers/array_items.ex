@@ -12,8 +12,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   only says what the new list is (`apply_op/6`).
 
     * `duplicate_row`: a copy of the item at `index` after it. A copy of an
-      object with a `_key` gets a new one, so the list keeps one key per
-      item; everything else in it is kept as it is, as Sanity's does.
+      object with a `_key` gets a new one, and so does every keyed row
+      inside it (a nested list, an object's list, a rich text's blocks,
+      spans and markDefs, with the spans' marks following), so no `_key`
+      in the field names two rows; everything else is kept as it is.
     * `insert_row`: a new empty item at `index`, the one Add item makes
       (`Fields.add_row/4`), so it has the same `_key` and `_type` rule. In
       a list of strings it is the empty string, the TanStack Studio's
@@ -95,9 +97,39 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   defp blank(nil, %{"of" => %{"type" => type}}) when type in ["string", "text"], do: ""
   defp blank(row, _field), do: row
 
-  # A copy keeps everything but its `_key`, which is new.
-  defp rekey(%{"_key" => _} = item), do: Map.put(item, "_key", StudioLive.Path.new_key())
-  defp rekey(item), do: item
+  # A copy keeps everything but its `_key`s. The copy and every keyed row
+  # inside it, at any depth (a list in it, an object in it, a rich text's
+  # blocks, spans and markDefs), get fresh ones, so no `_key` in the field
+  # names two rows (task-26571dd8ab2894be). A block's spans name its
+  # markDefs by key in `marks`; they follow.
+  defp rekey(%{} = item) do
+    item = item |> Map.new(fn {k, v} -> {k, rekey(v)} end) |> remark(Map.get(item, "markDefs"))
+
+    if Map.has_key?(item, "_key"),
+      do: Map.put(item, "_key", StudioLive.Path.new_key()),
+      else: item
+  end
+
+  defp rekey(list) when is_list(list), do: Enum.map(list, &rekey/1)
+  defp rekey(value), do: value
+
+  # `block` with its markDefs re-keyed: each span's `marks` names the new
+  # key of the markDef it named (`old`, the block's markDefs before), and
+  # keeps a decorator (`strong`, `em`) as it is.
+  defp remark(%{"markDefs" => defs, "children" => spans} = block, old)
+       when is_list(defs) and is_list(old) and is_list(spans) do
+    new =
+      for {%{"_key" => was}, %{"_key" => now}} <- Enum.zip(old, defs), into: %{}, do: {was, now}
+
+    Map.put(block, "children", Enum.map(spans, &span_marks(&1, new)))
+  end
+
+  defp remark(item, _old), do: item
+
+  defp span_marks(%{"marks" => marks} = span, new) when is_list(marks),
+    do: Map.put(span, "marks", Enum.map(marks, &Map.get(new, &1, &1)))
+
+  defp span_marks(span, _new), do: span
 
   @doc """
   `Fields.array_op/2`, then, for a press that asked for it (`open=item`)
