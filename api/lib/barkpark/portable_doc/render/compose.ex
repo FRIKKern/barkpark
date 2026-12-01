@@ -2463,8 +2463,10 @@ defmodule Barkpark.PortableDoc.Render.Compose do
       when type in ["list", "ordered-list", "numbered_list"] or type in @unordered_list_aliases ->
         if is_list(items), do: [compose_block(child, style)], else: []
 
+      # Any other block a list item holds (a paragraph, a code block, the depth
+      # notice) draws in stored order, like the item's nested lists.
       child ->
-        Barkpark.PortableDoc.Render.BlockDepth.keep(child, &compose_block(&1, style))
+        [compose_block(child, style)]
     end)
   end
 
