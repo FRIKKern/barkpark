@@ -1111,6 +1111,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           perspective={footer_perspective(assigns)}
           published?={DocStatus.state(assigns).published?}
           blocked={ValidationPanel.blocking(@desk_problems)}
+          seen_at={BarkparkWeb.Studio.Desk.DocFooter.seen_at(assigns)}
           review={
             HistoryPanel.path(@chain, @view.index, @base, Panes.perspective(assigns[:desk_uri]), %{
               inspect: "review",

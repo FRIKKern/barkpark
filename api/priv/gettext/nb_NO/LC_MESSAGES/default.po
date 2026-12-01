@@ -16181,3 +16181,13 @@ msgstr "Fjern den doble taggen, og behold den ene oppføringen med styrken du me
 #, elixir-autogen, elixir-format
 msgid "Publish blocked — %{detail}"
 msgstr "Publisering blokkert — %{detail}"
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr "Publisert %{ago}"
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr "Ingen upubliserte endringer"

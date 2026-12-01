@@ -23,6 +23,7 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
   @button ~s(#{@pane} .pane-header button.validation-btn[aria-label="Validation"])
   @panel ~s(#{@pane} aside.inspector.validation[aria-label="Validation"])
   @publish ~s(#{@pane} .doc-footer button[data-desk-publish])
+  @tip ~s(#{@pane} .doc-footer span.publish-tip)
   @inspect_param "inspect=sanity%2Fstructure%2Fvalidation"
   @blocked "There are validation errors that need to be fixed before this document can be published"
 
@@ -309,12 +310,15 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
 
   test "an error greys Publish out and says why; a warning does not", c do
     blocked = open(c, draft(c, "blocked", %{"rating" => 9}))
-    assert has_element?(blocked, ~s(#{@publish}[disabled][title="#{@blocked}"]))
+    assert has_element?(blocked, ~s(#{@publish}[disabled]))
+    # Sanity's tooltip says why (TanStack's `span.publish-tip`), not a title.
+    assert has_element?(blocked, ~s(#{@tip}[data-tip="#{@blocked}"] > button[data-desk-publish]))
+    refute has_element?(blocked, ~s(#{@publish}[title]))
 
     warned = open(c, draft(c, "warned", %{"excerpt" => "longer than ten"}))
     assert has_element?(warned, ~s(#{@button}[data-level="warning"]))
     refute has_element?(warned, ~s(#{@publish}[disabled]))
-    refute has_element?(warned, ~s(#{@publish}[title]))
+    refute has_element?(warned, ~s(#{@tip}[data-tip]))
 
     warned |> element(@button) |> render_click()
     assert has_element?(warned, ~s(#{@panel} button.problem[data-level="warning"]))
