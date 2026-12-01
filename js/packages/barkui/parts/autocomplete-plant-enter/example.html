@@ -1,0 +1,35 @@
+<div data-demo-row inert>
+  <span data-demo-label>Link box: with text, and focus</span>
+  <input id="autocomplete-plant-enter-pin-text" data-slot="autocomplete-input" role="combobox" aria-label="With text" aria-autocomplete="list" aria-expanded="false" data-closed="" value="/docs/links">
+  <input id="autocomplete-plant-enter-pin-focus" data-slot="autocomplete-input" role="combobox" aria-label="With focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-pin="focus-visible" value="/docs/">
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Suggestions: at rest and highlighted; and nothing matches</span>
+  <div id="autocomplete-plant-enter-pin-list" data-slot="autocomplete-content" data-open="">
+    <div id="autocomplete-plant-enter-pin-listbox" data-slot="autocomplete-list" role="listbox" aria-label="Pinned suggestions">
+      <div id="autocomplete-plant-enter-pin-install" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/install</div>
+      <div id="autocomplete-plant-enter-pin-links" data-slot="autocomplete-item" role="option" aria-selected="true" data-highlighted="">/docs/links</div>
+    </div>
+  </div>
+  <div id="autocomplete-plant-enter-pin-none" data-slot="autocomplete-content" data-open="">
+    <div id="autocomplete-plant-enter-pin-empty" data-slot="autocomplete-empty" role="status" data-empty="">No page matches</div>
+  </div>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Type in the Link box for a page</span>
+  <ui-field id="autocomplete-plant-enter-link-field" data-slot="field">
+    <ui-field-label id="autocomplete-plant-enter-link-label" data-slot="field-label" for="autocomplete-plant-enter-link-input">Link</ui-field-label>
+    <ui-autocomplete id="autocomplete-plant-enter-link">
+      <ui-autocomplete-input><input id="autocomplete-plant-enter-link-input" data-slot="autocomplete-input" placeholder="Type a page address" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" autocapitalize="none" spellcheck="false" data-closed=""></ui-autocomplete-input>
+      <ui-autocomplete-content id="autocomplete-plant-enter-link-content" data-slot="autocomplete-content">
+        <ui-autocomplete-empty id="autocomplete-plant-enter-link-empty" data-slot="autocomplete-empty" role="status" aria-live="polite" aria-atomic="true">No page matches</ui-autocomplete-empty>
+        <ui-autocomplete-list id="autocomplete-plant-enter-link-list" data-slot="autocomplete-list" role="listbox">
+          <ui-autocomplete-item id="autocomplete-plant-enter-link-option-docs-install" value="docs-install" label="/docs/install" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/install</ui-autocomplete-item>
+          <ui-autocomplete-item id="autocomplete-plant-enter-link-option-docs-links" value="docs-links" label="/docs/links" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/links</ui-autocomplete-item>
+          <ui-autocomplete-item id="autocomplete-plant-enter-link-option-docs-images" value="docs-images" label="/docs/images" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/images</ui-autocomplete-item>
+          <ui-autocomplete-item id="autocomplete-plant-enter-link-option-blog-spring" value="blog-spring" label="/blog/spring" data-slot="autocomplete-item" role="option" aria-selected="false">/blog/spring</ui-autocomplete-item>
+        </ui-autocomplete-list>
+      </ui-autocomplete-content>
+    </ui-autocomplete>
+  </ui-field>
+</div>

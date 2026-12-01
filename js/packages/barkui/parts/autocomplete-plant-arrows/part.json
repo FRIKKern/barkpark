@@ -1,0 +1,56 @@
+{
+  "name": "autocomplete-plant-arrows",
+  "family": "form",
+  "element": "ui-autocomplete",
+  "imports": [
+    "@ui-sdk/web/field",
+    "@ui-sdk/web/autocomplete"
+  ],
+  "summary": "An editor's link box: typing in it opens the page addresses that hold the typed text over the page, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter takes the highlighted address into the box, and Escape closes the list with the typed text kept, so any address may be written.",
+  "layers": [
+    {
+      "box": "#autocomplete-plant-arrows-link-content",
+      "open": {
+        "focus": "#autocomplete-plant-arrows-link-input",
+        "keys": [
+          "d"
+        ]
+      },
+      "close": {
+        "keys": [
+          "Backspace",
+          "Escape"
+        ]
+      }
+    }
+  ],
+  "textOnly": [
+    "[data-slot=\"autocomplete-item\"]:not([data-highlighted])"
+  ],
+  "notCovered": [
+    {
+      "name": "inline completion",
+      "why": "With inline-complete UI SDK writes the rest of the first match into the box as selected text, and the check does not read the colour of selected text. The stage leaves it off: the box holds only what was typed or taken."
+    },
+    {
+      "name": "the clear and trigger buttons",
+      "why": "ui-autocomplete-clear and ui-autocomplete-trigger are optional buttons beside the box. The stage holds neither, so no light reads them."
+    },
+    {
+      "name": "disabled and read-only boxes and suggestions",
+      "why": "The text field shows a disabled and a read-only box, in the same field; this stage holds every suggestion enabled and the box editable, so no light reads them here."
+    },
+    {
+      "name": "groups, separators, item icons and marked matches",
+      "why": "ui-autocomplete-group, -separator, -item-icon and -item-text (which marks the matched text in <mark>) are UI SDK's own looks; the stage holds none, so no light reads them."
+    },
+    {
+      "name": "suggestions as data and loading",
+      "why": "Suggestions can be set as items or loaded, with a loading status. Every suggestion here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads."
+    },
+    {
+      "name": "the sheet",
+      "why": "presentation=\"sheet\" slides the suggestions up from the bottom with the box in its header; UI SDK writes its drawer variables into the sheet's style attribute. The stage keeps UI SDK's popover."
+    }
+  ]
+}
