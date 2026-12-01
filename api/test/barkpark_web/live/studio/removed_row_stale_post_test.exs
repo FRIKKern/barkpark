@@ -11,6 +11,10 @@ defmodule BarkparkWeb.Studio.RemovedRowStalePostTest do
   - in flight: A heard B's save, but the post left the page first;
   - dirty: A's own save did not land, so A's form keeps A's rows over B's
     (`Lifecycle.keep_unsaved_fields`).
+
+  And the mirror (task-12aac8153ae09b62): on a dirty list, a row B added
+  stays. A's form takes it, at its place in B's list, and A's next post
+  does not delete it.
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -153,6 +157,71 @@ defmodule BarkparkWeb.Studio.RemovedRowStalePostTest do
              "A's unsaved words not in the banner"
 
       assert notes(c) == [{"r2", "n2"}]
+    end
+  end
+
+  for shape <- [:list, :map], surface <- [:desk, :studio] do
+    @surface surface
+
+    @tag shape: shape
+    test "#{shape} #{surface}: dirty in r2, B added r9 in front, A types in r2: r9 stays", c do
+      store(c, [row("r1", "n1"), row("r2", "n2")])
+      a = tab(c, @surface)
+      inputs = drawn(a) |> Map.put(@n1, "n2 A")
+      s = seen(a)
+      dirty(a, 1, "n2 A")
+
+      store(c, [row("r9", "n9 B"), row("r1", "n1"), row("r2", "n2")])
+
+      assert eventually(fn -> render(a) && form_keys(a) == ["r9", "r1", "r2"] end),
+             "form #{inspect(form_keys(a))}"
+
+      post(a, inputs, s, @n1, "n2 AX")
+      render(a)
+
+      assert notes(c) == [{"r9", "n9 B"}, {"r1", "n1"}, {"r2", "n2 AX"}],
+             "stored #{inspect(notes(c))}"
+    end
+
+    @tag shape: shape
+    test "#{shape} #{surface}: dirty in r1, B added r9 behind r2, A types in r1: r9 stays", c do
+      store(c, [row("r1", "n1"), row("r2", "n2")])
+      a = tab(c, @surface)
+      inputs = drawn(a) |> Map.put(@n0, "n1 A")
+      s = seen(a)
+      dirty(a, 0, "n1 A")
+
+      store(c, [row("r1", "n1"), row("r2", "n2"), row("r9", "n9 B")])
+
+      assert eventually(fn -> render(a) && form_keys(a) == ["r1", "r2", "r9"] end),
+             "form #{inspect(form_keys(a))}"
+
+      post(a, inputs, s, @n0, "n1 AX")
+      render(a)
+
+      assert notes(c) == [{"r1", "n1 AX"}, {"r2", "n2"}, {"r9", "n9 B"}],
+             "stored #{inspect(notes(c))}"
+    end
+
+    # B adds one row and removes another in one save: both stand.
+    @tag shape: shape
+    test "#{shape} #{surface}: dirty in r2, B swapped r1 for r9, A types in r2: [r9, r2 A's words]",
+         c do
+      store(c, [row("r1", "n1"), row("r2", "n2")])
+      a = tab(c, @surface)
+      inputs = drawn(a) |> Map.put(@n1, "n2 A")
+      s = seen(a)
+      dirty(a, 1, "n2 A")
+
+      store(c, [row("r9", "n9 B"), row("r2", "n2")])
+
+      assert eventually(fn -> render(a) && form_keys(a) == ["r9", "r2"] end),
+             "form #{inspect(form_keys(a))}"
+
+      post(a, inputs, s, @n1, "n2 AX")
+      render(a)
+
+      assert notes(c) == [{"r9", "n9 B"}, {"r2", "n2 AX"}], "stored #{inspect(notes(c))}"
     end
   end
 end

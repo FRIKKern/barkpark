@@ -8,17 +8,46 @@
 // looks (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
 import { source } from './probes.mjs'
 
+// UI SDK's own sheets (@ui-sdk/core 0.1.0-beta.10, writeStyle in foundation/platform/style.js): it writes them when a
+// popup is prepared or first wakes, which may come after the baseline was read, and grows its reset as more popups
+// wake. They are known by their text alone, never by an id a page could also give: a <style> whose rules read back
+// exactly as UI SDK's hidden sheet (enforceHidden), or as its popover reset (resetPopoverStyles in
+// foundation/popups/popup.js) over a list of `[data-slot="…"]` selectors, each with [popover]. Any other rule in
+// such a sheet, a reset that lost a selector the baseline had, or a rule in any other sheet is a change, as before.
+export const UI_SDK_SHEETS = {
+  hidden: '@layer ui-sdk { :where([data-slot][hidden]:not([hidden="until-found"])) { display: none !important } }',
+  reset: [
+    '@layer ui-sdk { :where(',
+    ') { inset: auto; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; overflow: visible; color: inherit; background: none } }',
+  ],
+}
+
 // Runs in the isolated world. Rule text is read wherever the world may read it;
-// a linked sheet it may not read counts by its file name.
-const SNAPSHOT = `(() => {
-  const rules = (s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\\n') } catch { return null } }
+// a linked sheet it may not read counts by its file name. A <style> is named by
+// its id, if it has one, so a fail says which sheet changed.
+function snapshot(own) {
+  const rules = (s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\n') } catch { return null } }
   const tag = (e) => e.localName + (e.id ? '#' + e.id : '')
-  const sheets = [...document.styleSheets].map((s) => ({ name: s.href ? s.href.split('/').pop() : '<' + (s.ownerNode ? s.ownerNode.localName : 'constructed') + '>', rules: rules(s) }))
+  // Text as this browser reads it back, from a sheet of the isolated world's own.
+  const read = (css) => { const s = new CSSStyleSheet(); s.replaceSync(css); return rules(s) }
+  const hidden = read(own.hidden)
+  const ownSheet = (s, text) => {
+    if (!s.ownerNode || s.ownerNode.localName !== 'style' || text === null) return null
+    if (text === hidden) return { hidden: true }
+    const slots = [...text.matchAll(/\[data-slot="((?:[^"\\]|\\.)*)"\]\[popover\]/g)].map((m) => m[1])
+    if (!slots.length) return null
+    const reset = own.reset[0] + slots.map((v) => `[data-slot="${v}"][popover]`).join(', ') + own.reset[1]
+    return text === read(reset) ? { slots } : null
+  }
+  const sheets = [...document.styleSheets].map((s) => {
+    const text = rules(s)
+    return { name: s.href ? s.href.split('/').pop() : '<' + (s.ownerNode ? tag(s.ownerNode) : 'constructed') + '>', rules: text, uiSdk: ownSheet(s, text) }
+  })
   const roots = [document, ...[...document.querySelectorAll('*')].map((e) => e.shadowRoot).filter(Boolean)]
   const adopted = roots.flatMap((r) => [...r.adoptedStyleSheets].map(rules))
   const animated = document.getAnimations().filter((a) => !(a instanceof CSSTransition || a instanceof CSSAnimation)).map((a) => (a.effect && a.effect.target ? tag(a.effect.target) : 'the page'))
   return { sheets, adopted, animated }
-})()`
+}
 
 /** Runs functions in an isolated world of the page's main frame: it shares the DOM with the page but
     none of its script, so nothing the page (a demo) does to its globals or prototypes reaches it.
@@ -40,7 +69,20 @@ export async function isolate(page, name) {
 /** A reader of the page's styling, in an isolated world of its own. */
 export async function styleReader(page) {
   const run = await isolate(page, 'barkui-guard')
-  return () => run(new Function(`return ${SNAPSHOT}`))
+  return () => run(snapshot, UI_SDK_SHEETS)
+}
+
+/** Whether a sheet left over after the pairing is UI SDK's own write since the baseline: its hidden sheet, or its
+    reset holding every selector of a reset the baseline had (which it then stands for) or of none. */
+function uiSdkWrote(sh, left) {
+  if (!sh.uiSdk) return false
+  if (sh.uiSdk.hidden) return true
+  const i = left.findIndex((b) => b.uiSdk?.slots && b.uiSdk.slots.every((v) => sh.uiSdk.slots.includes(v)))
+  if (i >= 0) {
+    left.splice(i, 1)
+    return true
+  }
+  return !left.some((b) => b.uiSdk?.slots)
 }
 
 /** What changed between the baseline and now, in plain words, or null. */
@@ -55,6 +97,7 @@ export function styleChange(base, now) {
     else extra.push(sh)
   }
   for (const sh of extra) {
+    if (uiSdkWrote(sh, left)) continue
     if (left.some((b) => b.name === sh.name)) return `the rules changed in ${sh.name.startsWith('<') ? `a ${sh.name} sheet` : sh.name}`
     return `a stylesheet the build did not put there (${sh.name}${sh.rules ? `: ${sh.rules.slice(0, 60)}` : ''})`
   }

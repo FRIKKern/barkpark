@@ -126,13 +126,26 @@ export function imageUrl(
 
   const inline = assetUrl(asset)
   if (inline) {
-    // A single leading '/' is a path on our own origin; '//host' is scheme-relative
-    // and escapes it, so it goes through the scheme allowlist like any absolute URL.
-    if (inline.startsWith('/') && inline[1] !== '/') return `${base}${inline}`
+    // A single leading '/' is a path on our own origin. '//host' is
+    // scheme-relative and escapes it, and so do '/\host' and '/<tab>/host': a
+    // browser reads a backslash as '/' and drops tabs and newlines. Those go to
+    // the scheme allowlist, which refuses them.
+    if (inline.startsWith('/') && ownPath(inline)) return `${base}${inline}`
     return isHttpUrl(inline) ? inline : null
   }
   if (id) return `${base}${prefix}/images/${encodeURIComponent(id)}`
   return typeof asset === 'object' ? refUrl(asset.asset, base, prefix, opts) : null
+}
+
+// Whether a '/'-path stays on the page's own host once a browser parses it
+// against an http(s) page (WHATWG URL: a backslash is '/', tab and newline are dropped).
+const OWN = 'http://own.invalid'
+function ownPath(path: string): boolean {
+  try {
+    return new URL(path, OWN).origin === OWN
+  } catch {
+    return false
+  }
 }
 
 // The reference shape: an expanded `asset.url` as any inline url, else the

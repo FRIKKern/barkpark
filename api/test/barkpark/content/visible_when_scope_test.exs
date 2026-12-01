@@ -9,8 +9,12 @@ defmodule Barkpark.Content.VisibleWhenScopeTest do
   """
   use Barkpark.DataCase, async: true
 
+  alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Content.FieldVisibility
+  alias Barkpark.Content.ReadOnlyFields
   alias Barkpark.Content.SchemaDefinition
+  alias Barkpark.TenancyFixtures
 
   @url_when_kind_url %{
     "field" => "kind",
@@ -42,6 +46,70 @@ defmodule Barkpark.Content.VisibleWhenScopeTest do
       field = %{"name" => "url", "visibleWhen" => @url_when_kind_url}
       assert FieldVisibility.visible?(field, %{"kind" => "url"})
       refute FieldVisibility.visible?(field, %{"kind" => "doc"})
+    end
+
+    test "count_eq 2.0 counts like count_eq 2" do
+      f = fn op, n ->
+        %{"visibleWhen" => %{"field" => "banners", "operator" => op, "value" => n}}
+      end
+
+      two = %{"banners" => [%{}, %{}]}
+      one = %{"banners" => [%{}]}
+
+      assert FieldVisibility.visible?(f.("count_eq", 2.0), two)
+      refute FieldVisibility.visible?(f.("count_eq", 2.0), one)
+      refute FieldVisibility.visible?(f.("count_neq", 2.0), two)
+      assert FieldVisibility.visible?(f.("count_gt", 1.0), two)
+      refute FieldVisibility.visible?(f.("count_lt", 2.0), two)
+      # a non-whole float stays unevaluable, so the field shows
+      assert FieldVisibility.visible?(f.("count_eq", 2.5), one)
+    end
+
+    test "a condition whose field is not a string holds and never raises" do
+      for ref <- [1, 2.5, %{"a" => 1}, ["a"]] do
+        string_keyed = %{"field" => ref, "operator" => "eq", "value" => "x"}
+        assert FieldVisibility.visible?(%{"visibleWhen" => string_keyed}, %{"a" => "y"})
+        assert FieldVisibility.visible?(%{"visibleWhen" => %{"all" => [string_keyed]}}, %{})
+
+        atom_keyed = %{field: ref, operator: "eq", value: "x"}
+        assert FieldVisibility.visible?(%{visibleWhen: atom_keyed}, %{"a" => "y"})
+
+        # The readOnly door reads the same condition: it holds, so the field is locked.
+        field = %{"name" => "note", "readOnly" => string_keyed}
+        assert ReadOnlyFields.resolve_for(field, %{"a" => "y"})["readOnly"] == true
+      end
+    end
+
+    test "the readOnly write door refuses a change under a non-string condition" do
+      ws_id = TenancyFixtures.default_workspace_id!()
+      type = "nonstrcond#{System.unique_integer([:positive])}"
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => type,
+            "title" => "Non-string condition",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{
+                "name" => "note",
+                "type" => "string",
+                "readOnly" => %{"field" => 1, "operator" => "eq", "value" => "x"}
+              }
+            ]
+          },
+          "test",
+          workspace_id: ws_id
+        )
+
+      opts = [caller_context: %CallerContext{is_admin: false}, workspace_id: ws_id]
+
+      base = %{"note" => "a"}
+
+      assert {:error, {:read_only_fields, ["note"]}} =
+               ReadOnlyFields.check(type, base, %{"note" => "b"}, "test", opts)
+
+      assert :ok = ReadOnlyFields.check(type, base, Map.put(base, "title", "t"), "test", opts)
     end
   end
 

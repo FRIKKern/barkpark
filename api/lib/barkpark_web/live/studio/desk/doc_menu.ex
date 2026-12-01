@@ -175,6 +175,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   attr :id, :string, required: true
   attr :items, :list, required: true
   attr :place, :atom, default: :header, values: [:header, :footer]
+  attr :with_list, :boolean, default: true, doc: "false: the button only; `list/1` draws the list"
 
   @doc "The \"…\" button and its menu."
   def menu(assigns) do
@@ -195,43 +196,63 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
       >
         <span aria-hidden="true">…</span>
       </button>
-      <div
-        id={@id}
-        popover
-        role="menu"
-        aria-labelledby={"#{@id}-button"}
-        class="dk-doc-menu-list dk-menu"
-        style={"position-anchor: #{@anchor}; inset: auto; #{@at}; right: anchor(right); #{@margin}"}
-      >
-        <%= for {item, at} <- Enum.with_index(@items) do %>
-          <Menu.separator :if={at > 0 and separated?(item, Enum.at(@items, at - 1))} />
-          <Menu.item
-            :if={item[:href]}
-            href={item.href}
-            target={item[:target]}
-            rel={item[:rel]}
-            role="menuitem"
-            tabindex="-1"
-            icon={icon(item.name)}
-            data-desk-doc-action={item.name}
-            data-phx-link={item[:patch] && "patch"}
-            data-phx-link-state={item[:patch] && "push"}
-          >{item.label}</Menu.item>
-          <Menu.item
-            :if={!item[:href]}
-            role="menuitem"
-            tabindex="-1"
-            icon={icon(item.name)}
-            danger={item.name == "delete-doc"}
-            popovertarget={@id}
-            popovertargetaction="hide"
-            phx-click={item.event}
-            data-desk-doc-action={item.name}
-            {values(item)}
-            {item[:data] || []}
-          >{item.label}</Menu.item>
-        <% end %>
-      </div>
+      <.list :if={@with_list} id={@id} items={@items} place={@place} />
+    </div>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :items, :list, required: true
+  attr :place, :atom, default: :header, values: [:header, :footer]
+
+  @doc """
+  The menu's list, a popover the button opens by id. The header's is drawn
+  after the pane's inspectors (`EditorHost`): TanStack's menu is not in the
+  page while closed, and a page read for "Incoming references" finds the
+  open panel's heading first, not the closed menu's item
+  (task-215245f89d52a1d7). Anchored to its button, it opens where it did.
+  """
+  def list(assigns) do
+    assigns = assign(assigns, place(assigns.place))
+
+    ~H"""
+    <div
+      :if={@items != []}
+      id={@id}
+      popover
+      role="menu"
+      aria-labelledby={"#{@id}-button"}
+      class="dk-doc-menu-list dk-menu"
+      style={"position-anchor: #{@anchor}; inset: auto; #{@at}; right: anchor(right); #{@margin}"}
+    >
+      <%= for {item, at} <- Enum.with_index(@items) do %>
+        <Menu.separator :if={at > 0 and separated?(item, Enum.at(@items, at - 1))} />
+        <Menu.item
+          :if={item[:href]}
+          href={item.href}
+          target={item[:target]}
+          rel={item[:rel]}
+          role="menuitem"
+          tabindex="-1"
+          icon={icon(item.name)}
+          data-desk-doc-action={item.name}
+          data-phx-link={item[:patch] && "patch"}
+          data-phx-link-state={item[:patch] && "push"}
+        >{item.label}</Menu.item>
+        <Menu.item
+          :if={!item[:href]}
+          role="menuitem"
+          tabindex="-1"
+          icon={icon(item.name)}
+          danger={item.name == "delete-doc"}
+          popovertarget={@id}
+          popovertargetaction="hide"
+          phx-click={item.event}
+          data-desk-doc-action={item.name}
+          {values(item)}
+          {item[:data] || []}
+        >{item.label}</Menu.item>
+      <% end %>
     </div>
     """
   end

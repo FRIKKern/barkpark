@@ -10,6 +10,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
 
   alias Barkpark.Content
   alias Barkpark.Content.Edges
+  alias Barkpark.Content.FixedDocuments
   alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.PaneComponent
@@ -75,7 +76,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
     doc = socket.assigns[:editor_doc]
     type = socket.assigns[:editor_type]
 
-    disconnect? = doc && type && params["disconnect"] == "true"
+    # A listed fixed document is not deleted, so its referrers are left as
+    # they are: the delete below meets the same refusal and says so.
+    disconnect? = doc && type && params["disconnect"] == "true" && deletable?(socket, doc, type)
 
     # What the disconnect is about to rewrite, read first: a field in each
     # stored row, a referring draft's included (the edge index has none), so
@@ -107,6 +110,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
     end
   end
 
+  defp deletable?(socket, doc, type) do
+    opts = Shared.hook_opts(socket)
+    FixedDocuments.check_delete(doc.doc_id, type, socket.assigns.dataset, opts) == :ok
+  end
+
+  @doc false
+  def fixed_sentence(doc) do
+    title = PaneBuilder.display_title(doc)
+    gettext("“%{title}” is a fixed document of its type and cannot be deleted.", title: title)
+  end
+
   defp references_held(socket, doc),
     do:
       Edges.referencing_fields(
@@ -133,6 +147,13 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Delete do
            |> put_flash(:info, deleted_sentence(doc, params["disconnect"] == "true", removed))
            |> push_patch(to: Shared.studio_path(socket, new_path, socket.assigns.dataset))
            |> focus_after_delete(doc, type)}
+
+        # One of the type's fixed documents (409 `fixed_document`): name it.
+        {:error, {:fixed_document, :delete, _type, _id}} ->
+          {:noreply,
+           socket
+           |> assign(show_delete: false, delete_refs: [])
+           |> put_flash(:error, fixed_sentence(doc))}
 
         # A generic failure (not_found, rev_mismatch, …) must NOT be mistaken
         # for success: the doc still exists, so close the modal but stay put

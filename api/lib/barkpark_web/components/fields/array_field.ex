@@ -82,13 +82,24 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # (`Desk.ItemRefs`): an item preview's reference reads as its title.
   attr :ref_titles, :map, default: %{}
 
+  def array_field(assigns) do
+    cond do
+      untyped?(assigns.field) -> read_only_list(assigns)
+      typed_members?(assigns.field) -> typed_list(assigns)
+      # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
+      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
+      select_list?(assigns.field) -> select_list(assigns)
+      true -> row_list(assigns)
+    end
+  end
+
   # Several named member types (`field.of_types`, Sanity's page-builder
   # array, such as `page.landingPageSections`). Each row opens in the form of
   # the member its `_type` names (`ObjectForm`), with `_type` and `_key` as
   # hidden inputs beside the fields. Rows move up and down, are removed, and
   # "Add item" asks which member to add (task-e24e33a2a1a4fe10). A row whose
   # `_type` names no declared member shows its JSON and is saved unchanged.
-  def array_field(%{field: %{of_types: %{} = types}} = assigns) when map_size(types) > 0 do
+  defp typed_list(%{field: %{of_types: types}} = assigns) do
     path = assigns[:path] || ""
 
     assigns =
@@ -106,7 +117,10 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       |> Map.put(:title, title_for(assigns.field))
       |> Map.put(:description, CompositeField.description_for(assigns.field))
       |> Map.put(:ordered?, true)
-      |> Map.put(:rows, typed_rows(assigns.field, types, assigns[:value] || [], path))
+      |> Map.put(
+        :rows,
+        typed_rows(assigns.field, types, assigns[:value] || [], path, item_path(assigns, path))
+      )
       |> Map.put(:members, member_choices(assigns.field, types))
       |> Map.put(:dom_id, "bp-array-" <> sanitize_id("#{assigns.field.name}#{path}"))
 
@@ -185,30 +199,36 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     """
   end
 
-  def array_field(assigns) do
-    cond do
-      untyped?(assigns.field) -> read_only_list(assigns)
-      # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
-      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
-      select_list?(assigns.field) -> select_list(assigns)
-      true -> row_list(assigns)
-    end
-  end
-
-  # An array whose `of` names no type (`of: {"name": "w"}`, or not a map):
-  # what an item is cannot be told, so the stored items are drawn as they
-  # are, read-only, one chip each, as TanStack's `Fields.tsx` draws them
+  # An array whose `of` names no type (`of: {"name": "w"}`, or not a map),
+  # or whose `of` is a list of one member that names no type
+  # (`of: [{"name": "w"}]`), or that has no `of` at all: what an item is
+  # cannot be told, so the stored items are drawn as they are, read-only,
+  # one chip each, as TanStack's `Fields.tsx` draws them
   # (task-04004b6d634dd535). Nothing is posted for it, so a save keeps what
-  # the store holds.
+  # the store holds. A field built in code with `of:` set beside a `raw`
+  # that holds only a description stays typed: only a nil `of` counts.
   defp untyped?(field) do
     case subfield_attr(field, :raw) do
+      %{"of" => [member]} ->
+        not typed_member?(member)
+
       %{"of" => of} when not is_nil(of) and not is_list(of) ->
-        not (is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type)))
+        not typed_member?(of)
+
+      %{} = raw ->
+        is_nil(raw["of"] || raw[:of]) and is_nil(Map.get(field, :of)) and
+          not typed_members?(field)
 
       _ ->
         false
     end
   end
+
+  defp typed_member?(of),
+    do: is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type))
+
+  defp typed_members?(%{of_types: %{} = types}), do: map_size(types) > 0
+  defp typed_members?(_field), do: false
 
   defp read_only_list(assigns) do
     path = Map.get(assigns, :path, "")
@@ -577,7 +597,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           row_id:
             item_row_id(
               assigns.field.name,
-              assigns.path,
+              item_path(assigns, assigns.path),
               idx,
               row_value,
               Map.get(assigns, :dup_keys, %{})
@@ -608,7 +628,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           row_id:
             item_row_id(
               assigns.field.name,
-              assigns.path,
+              item_path(assigns, assigns.path),
               idx,
               row_value,
               Map.get(assigns, :dup_keys, %{})
@@ -661,6 +681,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           errors: row_subfield_errors(assigns.errors, idx),
           on_change: assigns.on_change,
           path: row_path,
+          row_id: localized_row_id(assigns, row_path, idx),
           readonly: assigns.readonly
         })
 
@@ -791,7 +812,8 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
 
     ArrayItemDialog.row(%{
       stem: stem,
-      row_id: item_row_id(assigns.field.name, assigns.path, idx, row_value, dupes),
+      row_id:
+        item_row_id(assigns.field.name, item_path(assigns, assigns.path), idx, row_value, dupes),
       idx: idx,
       key: row_key(row_value),
       count: length(assigns.rows),
@@ -1096,7 +1118,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # kept on the element LiveView matches by id, so the id follows the row's
   # `_key` when it has one: after a move or a remove, the open state stays with
   # the row, not with the position. A row without a key, or whose key another
-  # row shares, keeps its index id: two elements never share an id.
+  # row shares, keeps its index id: two elements never share an id. `path`
+  # names each outer row by its key too (`item_path/2`), so an inner item
+  # keeps its id when another editor moves the outer rows.
   defp item_row_id(field_name, path, idx, row, dupes) do
     case is_map(row) && row["_key"] do
       key when is_binary(key) and key != "" and not is_map_key(dupes, key) ->
@@ -1106,6 +1130,11 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         "bp-item-" <> sanitize_id("#{field_name}#{path}[#{idx}]")
     end
   end
+
+  # The array's path for its item ids: each outer row by its key
+  # (`CompositeField.outer_keyed_path/3`, task-8fcca3149813ccb9).
+  defp item_path(assigns, path),
+    do: CompositeField.outer_keyed_path(path, assigns[:root], assigns[:row_mounts] || %{})
 
   # The `_key`s more than one row of `list` carries.
   defp dup_keys(list) when is_list(list) do
@@ -1286,6 +1315,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   defp leaf_id(%{id_base: base}, idx) when is_binary(base), do: "#{base}[#{idx}]"
   defp leaf_id(assigns, idx), do: "f-#{assigns.field.name}-#{idx}"
 
+  # A localizedText row's id stem: the field's name alone is the same in
+  # every row (`f-locs[item]-nob` twice), so the row's path tells them apart.
+  defp localized_row_id(%{id_base: base}, _row_path, idx) when is_binary(base),
+    do: "#{base}[#{idx}]"
+
+  defp localized_row_id(_assigns, row_path, _idx), do: "f-" <> sanitize_id(row_path)
+
   # A row's own name: the fieldset legend names the group, not each input,
   # so a screen reader heard only "edit text" per row.
   defp row_label(assigns, idx),
@@ -1301,7 +1337,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   defp leaf_display(v) when is_number(v) or is_boolean(v) or is_atom(v), do: to_string(v)
   defp leaf_display(v), do: Jason.encode!(v)
 
-  defp typed_rows(field, types, value, path) when is_list(value) do
+  defp typed_rows(field, types, value, path, id_path) when is_list(value) do
     dupes = dup_keys(value)
 
     value
@@ -1321,13 +1357,13 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
         value: row_map,
         path: row_path,
         preview: %{preview | title: typed_title(member, row_map, preview.title)},
-        row_id: item_row_id(field.name, path, idx, row_map, dupes),
+        row_id: item_row_id(field.name, id_path, idx, row_map, dupes),
         fresh?: fresh_row?(member, row_map)
       }
     end)
   end
 
-  defp typed_rows(_field, _types, _value, _path), do: []
+  defp typed_rows(_field, _types, _value, _path, _id_path), do: []
 
   # A just-added item holds only `_type`, `_key` and its declared defaults: it
   # opens, so the editor can fill it in at once.

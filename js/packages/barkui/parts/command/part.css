@@ -1,0 +1,122 @@
+/* Command list: UI SDK's <ui-command>, the editor's command palette. A native <input> in <ui-command-input> takes
+   the typing; under it, <ui-command-list> holds the commands in groups, each a <ui-command-item>, with a label for
+   each group and a separator between them. UI SDK hides every command the typed text does not match, and a group
+   with none left; <ui-command-empty> shows its line only when nothing matches. Focus stays in the search box while
+   the arrows move the highlight, so the list is pointed at by aria-activedescendant, never focused.
+   The palette is one box with the text field's --ui-input edge, the sheet's ground and text. The search box inside
+   it carries the same edge of its own, so it stands at 3:1 as a control. The list keeps UI SDK's 18rem cap and
+   scrolls past it; the stage's list fits under it. The highlighted command is drawn on --ui-primary, so it stands
+   at 3:1 like a filled button; every other command is text only. A disabled command keeps UI SDK's faded look, as
+   the menu's does; it never takes the highlight, since UI SDK's arrows pass over it and the pointer does not land
+   on it. A pending command (its action still running) keeps its label at full strength, UI SDK's fade off, with
+   three still dots after it, drawn as background layers; UI SDK refuses a second run while it is pending. A turning
+   spinner drawn as a pseudo-element read as cut (77% of it drawn) on the hosted check. Group labels and the empty line are
+   --ui-foreground. At phone width a command keeps UI SDK's touch height whatever the pointer, and the typed text is
+   1rem, the size UI SDK gives a coarse pointer.
+   The palette fills its row up to its own width, never a fixed width, so a narrow window never sizes the page to
+   it. The two pinned samples (a filtered list, a list with nothing matching) are narrower boxes, so they sit side by
+   side at phone width; the pinned command states are laid in a row.
+   With no script, UI SDK's elements are not defined yet and lay out inline; the list, its groups, labels,
+   separator and empty line stand as blocks.
+   The look keys only on what UI SDK writes: data-highlighted, data-disabled, data-pending. The focus ring is base.css's,
+   drawn once for every part. */
+
+[data-slot="command"] {
+  --bark-command-width: calc(var(--ui-spacing) * 88);
+  --bark-command-sample-width: calc(var(--ui-spacing) * 38);
+  --bark-command-text: 0.875rem;
+
+  width: 100%;
+  max-width: var(--bark-command-width);
+  border-color: var(--ui-input);
+  font-size: var(--bark-command-text);
+  line-height: 1.25;
+}
+
+[data-slot="command"][data-command-sample] {
+  max-width: var(--bark-command-sample-width);
+}
+
+ui-command-list:not(:defined),
+ui-command-group:not(:defined),
+ui-command-group-label:not(:defined),
+ui-command-separator:not(:defined),
+ui-command-empty:not(:defined) {
+  display: block;
+}
+
+[data-slot="command-input"] {
+  --bark-command-input-height: calc(var(--ui-spacing) * 9);
+  --bark-command-input-text: 0.875rem;
+  --bark-command-input-phone-text: 1rem;
+
+  box-sizing: border-box;
+  width: calc(100% - var(--ui-spacing) * 3);
+  height: var(--bark-command-input-height);
+  margin: calc(var(--ui-spacing) * 1.5);
+  padding-inline: calc(var(--ui-spacing) * 3);
+  border: 1px solid var(--ui-input);
+  border-radius: var(--ui-radius);
+  background: var(--ui-background);
+  color: var(--ui-foreground);
+  caret-color: var(--ui-foreground);
+  font-size: var(--bark-command-input-text);
+  line-height: 1.25;
+}
+
+[data-slot="command-list"] {
+  padding-top: 0;
+}
+
+[data-slot="command-list"][data-command-row] {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-spacing);
+}
+
+[data-slot="command-group-label"] {
+  --bark-command-label-text: 0.75rem;
+
+  color: var(--ui-foreground);
+  font-size: var(--bark-command-label-text);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+[data-slot="command-empty"] {
+  color: var(--ui-foreground);
+}
+
+[data-slot="command-item"][data-highlighted]:not([data-disabled]) {
+  background: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+}
+
+[data-slot="command-item"][data-pending] {
+  filter: none;
+  cursor: progress;
+}
+
+[data-slot="command-item"][data-pending]::after {
+  width: 1rem;
+  height: 0.25rem;
+  margin-inline-start: auto;
+  background-image:
+    radial-gradient(circle closest-side, currentColor 90%, transparent),
+    radial-gradient(circle closest-side, currentColor 90%, transparent),
+    radial-gradient(circle closest-side, currentColor 90%, transparent);
+  background-position: left center, center, right center;
+  background-size: 0.25rem 0.25rem;
+  background-repeat: no-repeat;
+  content: "";
+}
+
+@media (max-width: 600px) {
+  [data-slot="command-input"] {
+    font-size: var(--bark-command-input-phone-text);
+  }
+
+  [data-slot="command-item"] {
+    min-height: 2.75rem;
+  }
+}

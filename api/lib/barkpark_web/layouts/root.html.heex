@@ -3549,11 +3549,11 @@
     .profile-color-input:checked + .profile-color-swatch { border-color: var(--fg); transform: scale(1.15); }
     .profile-color-input:focus-visible + .profile-color-swatch { outline: 2px solid var(--ring); outline-offset: 2px; }
     .profile-color-option.selected .profile-color-swatch { border-color: var(--fg); transform: scale(1.15); }
-    .profile-color-swatch {
-      display: block; width: 28px; height: 28px; border-radius: 50%;
-      border: 3px solid transparent; transition: all var(--dur-1);
-    }
+    .profile-color-swatch { display: block; width: 28px; height: 28px; border-radius: 50%;
+      border: 3px solid transparent; transition: all var(--dur-1); }
     .profile-color-swatch:hover { border-color: var(--fg-muted); }
+    /* Touch: a 44px hit area round the 28px dot; the row still wraps at 360px. */
+    @media (pointer: coarse) { .profile-color-option { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; } }
 
     /* Validation */
     .field-required { color: var(--destructive); margin-left: 2px; }
@@ -3868,12 +3868,12 @@
       border: 1px solid var(--border-muted); border-radius: var(--radius-sm);
       background: var(--bg-card); padding: 12px 14px; margin-bottom: 12px;
     }
-    .bp-field-title {
-      padding: 0 6px; margin-left: -6px;
-      font-size: var(--text-xs); font-weight: 600; text-transform: uppercase;
-      letter-spacing: 0.04em; color: var(--fg-muted);
-    }
+    .bp-field-title { padding: 0 6px; margin-left: -6px; font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
     .bp-field-body { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+    /* An arrayOf whose `of` names no type: its items as read-only chips, spaced and
+       wrapping long JSON items (ArrayField). The desk draws its own under `.dk`. */
+    .bp-array-read-only-items { display: flex; flex-wrap: wrap; gap: 4px; }
+    .bp-array-read-only-items .tag { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--bg-muted); color: var(--fg); font-size: var(--text-sm); overflow-wrap: anywhere; }
     .bp-subfield { display: flex; flex-direction: column; gap: 4px; }
     .bp-field-label {
       font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase;
@@ -5700,7 +5700,7 @@
     // focus: the target a desk row open uses. The join re-renders the panes
     // once the width bucket arrives, which moves the header and blurs it, so
     // keep it focused for a second while focus is idle on <body>; a key or a
-    // press means the user has moved on.
+    // press means the user has moved on. The desk hides that header: its own takes it.
     window.addEventListener("phx:bp:focus-doc-header", () => {
       let interrupted = false;
       const interrupt = () => (interrupted = true);
@@ -5709,7 +5709,7 @@
       const until = Date.now() + 1000;
       const settle = () => {
         if (interrupted) return;
-        const header = document.querySelector(".pane-header.editor-header");
+        const header = [...document.querySelectorAll(".pane-header.editor-header, .dk-edit > .pane-header[data-focus-doc-header]")].find((h) => getComputedStyle(h).visibility !== "hidden");
         const idle = !document.activeElement || document.activeElement === document.body;
         if (header && idle) header.focus();
         if (Date.now() < until) {
@@ -7545,7 +7545,9 @@
           window.BarkparkRejoinWords?.(fromEl, toEl);
           return window.BarkparkPaperEditorBeforeElUpdated?.(fromEl, toEl);
         },
-        onNodeAdded: (node) => window.BarkparkPreviewDay.within(node)
+        onNodeAdded: (node) => window.BarkparkPreviewDay.within(node),
+        onPatchStart: () => window.dispatchEvent(new CustomEvent("bp:patch-start")),
+        onPatchEnd: () => window.dispatchEvent(new CustomEvent("bp:patch-end", { detail: { liveSocket } }))
       }
     });
     liveSocket.connect();

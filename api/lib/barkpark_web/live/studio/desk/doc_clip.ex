@@ -18,8 +18,10 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   Sanity item. Every field of the open document is filled from the copied
   field of the same name when its value fits, read exactly as Paste field
   reads one (`Handlers.FieldPaste.value/5`); the rest are left alone, so a
-  post pasted into an author moves only what fits. Nothing fits: the editor
-  is told, with Sanity's words, and nothing is written.
+  post pasted into an author moves only what fits. A field whose copied
+  value is over Paste field's own cap (`FieldPaste.max_bytes/0`) is skipped
+  and named in a toast; the rest still paste. Nothing fits: the editor is
+  told, with Sanity's words, and nothing is written.
 
   THE CLIPBOARD IS NOT TRUSTED. The fields written are this document's own:
   a top-level field of its schema (never `_id`, `_type`, `_rev` or another
@@ -157,27 +159,48 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
 
   defp paste(clip, socket) do
     case read(clip) do
-      {:ok, copied} -> write(planned(copied, socket), socket)
+      {:ok, copied} -> copied |> planned(socket) |> write(socket)
       :nothing -> toast(socket, "default", gettext("Nothing to paste"), nil)
       :invalid -> toast(socket, "critical", gettext("Invalid clipboard item"), nil)
     end
   end
 
   # Each field this editor may write here that the copy fills, with the
-  # value it takes, in the schema's order.
+  # value it takes, in the schema's order; and the fields skipped because
+  # their copied value is over Paste field's cap.
   defp planned(copied, socket) do
     assigns = socket.assigns
     ref? = &FieldActions.ref?(socket, &1, &2)
 
-    for %{"name" => name} <- fields(assigns),
-        {sig, value} <- [copied[name]],
-        %{} = field <- [FieldActions.target(assigns, name)],
-        current <- [FieldActions.stored(assigns.editor_doc, name)],
-        {:ok, clean} <- [FieldPaste.value(field, current, sig, value, ref?)],
-        do: {name, field, clean}
+    held =
+      for %{"name" => name} <- fields(assigns),
+          {sig, value} <- [copied[name]],
+          %{} = field <- [FieldActions.target(assigns, name)],
+          do: {name, field, sig, value}
+
+    {over, fits} = Enum.split_with(held, fn {_n, _f, _sig, value} -> over_cap?(value) end)
+
+    writes =
+      for {name, field, sig, value} <- fits,
+          current <- [FieldActions.stored(assigns.editor_doc, name)],
+          {:ok, clean} <- [FieldPaste.value(field, current, sig, value, ref?)],
+          do: {name, field, clean}
+
+    {writes, for({name, field, _sig, _value} <- over, do: label(field, name))}
   end
 
-  defp write([], socket) do
+  defp label(%{"title" => title}, _name) when is_binary(title) and title != "", do: title
+  defp label(_field, name), do: name
+
+  # The value as its own clipboard item's JSON would hold it.
+  defp over_cap?(value) do
+    case Jason.encode(value) do
+      {:ok, json} -> byte_size(json) > FieldPaste.max_bytes()
+      _ -> true
+    end
+  end
+
+  defp write({[], []}, socket) do
     toast(
       socket,
       "critical",
@@ -186,7 +209,14 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
     )
   end
 
-  defp write(writes, socket) do
+  defp write({[], skipped}, socket), do: skipped(socket, "critical", skipped)
+
+  defp write({writes, skipped}, socket) do
+    {:noreply, socket} = save(writes, socket)
+    if skipped == [], do: {:noreply, socket}, else: skipped(socket, "default", skipped)
+  end
+
+  defp save(writes, socket) do
     saved =
       Enum.reduce(writes, socket, fn {name, _field, value}, acc ->
         params = %{"doc" => %{name => value}, "_target" => ["doc", name]}
@@ -203,6 +233,11 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
          |> assign(:editor_form_gen, Shared.next_form_gen(saved, true))
          |> BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed.redrawn(saved)},
       else: {:noreply, saved}
+  end
+
+  defp skipped(socket, tone, names) do
+    title = gettext("%{count} skipped", count: length(names))
+    toast(socket, tone, title, Enum.join(names, ", "))
   end
 
   defp toast(socket, tone, title, description) do

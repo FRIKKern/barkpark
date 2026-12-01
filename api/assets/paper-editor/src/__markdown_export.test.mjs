@@ -76,7 +76,7 @@ check("lists: bullets, numbers from their start, a checklist, and a nested list 
       { type: "list", ordered: false, items: [[t("One")], { content: [t("Two")], children: [{ type: "list", ordered: true, start: 3, items: ["Deep"] }] }] },
       { type: "list", task: true, items: [{ content: [t("Done")], checked: true }, { content: [t("Open")], checked: false }] },
     ]),
-    "- One\n- Two\n  3. Deep\n\n- [x] Done\n- [ ] Open",
+    "- One\n- Two\n\n  3. Deep\n\n<!-- -->\n\n- [x] Done\n- [ ] Open",
   );
 });
 
@@ -178,6 +178,34 @@ check("nothing rides an HTML comment, an empty paragraph is left out, and a line
   ]);
   assert.equal(out, "\\- not a list\n\n1\\. not a list either\n\n## Aligned\n\n> [Embed: not included in Markdown export]\n> Field notes");
   assert.ok(!out.includes("<!--"));
+});
+
+// Each shape below read back wrong under CommonMark before. The rules each
+// expected string leans on: two same-kind lists with only a blank line between
+// them are one list, and an empty HTML comment splits them (spec, list items);
+// an ordered list starting at another number than 1 cannot interrupt a
+// paragraph; a pipe splits a GFM table cell even inside a code span unless
+// escaped; and text opening with "- ", "1. " or a lone "===" line is a list or
+// a setext heading unless escaped.
+check("adjacent lists, code pipes and leading markers round-trip", () => {
+  const list = (items, extra) => ({ type: "list", items, ...extra });
+  // A bullet list then a checklist, two numbered lists: two lists each.
+  assert.equal(md([list([[t("Milk")]]), list([{ content: [t("Eggs")], checked: false }], { task: true })]), "- Milk\n\n<!-- -->\n\n- [ ] Eggs");
+  assert.equal(md([list(["a"], { ordered: true }), { type: "ordered-list", start: 5, items: ["b"] }]), "1. a\n\n<!-- -->\n\n5. b");
+  // Lists of different kinds already part: no comment between them.
+  assert.equal(md([list(["a"]), list(["b"], { ordered: true })]), "- a\n\n1. b");
+  // A nested numbered list starting at 3 needs a blank line; one starting at 1 does not.
+  assert.equal(md([list([{ content: [t("Two")], children: [list(["Deep"], { ordered: true, start: 3 })] }])]), "- Two\n\n  3. Deep");
+  assert.equal(md([list([{ content: [t("Two")], children: [list(["Deep"], { ordered: true })] }])]), "- Two\n  1. Deep");
+  // A pipe in inline code in a table cell stays in its cell.
+  assert.equal(md([{ type: "table", rows: [[[{ type: "code", value: "a|b" }], [t("x")]]] }]), "|  |  |\n| --- | --- |\n| `a\\|b` | x |");
+  // List and quote text opening with a marker stays text.
+  assert.equal(md([list([[t("- not nested")], [t("1. not numbered")]])]), "- \\- not nested\n- 1\\. not numbered");
+  assert.equal(md([{ type: "blockquote", content: [t("- not a list")] }]), "> \\- not a list");
+  // A line break then === is not a setext heading, in a paragraph, a list item or a quote.
+  assert.equal(md([{ type: "paragraph", content: [t("Title\n===")] }]), "Title  \n\\===");
+  assert.equal(md([list([[t("a\n===")]])]), "- a  \n  \\===");
+  assert.equal(md([{ type: "blockquote", content: [t("a\n===")] }]), "> a  \n> \\===");
 });
 
 check("source mode's serializer is unchanged: a table still rides its sentinel and parses back", () => {

@@ -138,9 +138,10 @@ defmodule BarkparkWeb.Studio.SchemaWatchTest do
 
     assert reads == 0, "#{reads} version reads in a Studio patch (1 before)"
 
-    # 14, as before #29820 (a heartbeat's `pulse_events` write may land too).
+    # 15: 14 as before #29820, + 1 for LiveScope's seat re-check
+    # (task-37f642733136b783). A heartbeat's `pulse_events` write may land too.
     queries = count(:query, 0)
-    assert queries <= 15, "#{queries} queries in a Studio patch (15 before)"
+    assert queries <= 16, "#{queries} queries in a Studio patch (15 before the seat re-check)"
   end
 
   test "a schema write that announced nothing shows once the TTL has run", ctx do

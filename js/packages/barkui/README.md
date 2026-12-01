@@ -32,13 +32,13 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Monday 30 November.** The toolbar, the editor's format bar, and the popover, the editor's link box, joined the BarkUI showroom, each with its keyboard rows red on a planted break. The tabs and the segmented control now show UI SDK's own sliding indicator. The check measures a stage where it stands after the page's first full-page shot, and its style guard lets through the sheets UI SDK writes itself. [The full day](../../../docs/news/2026-11-30.md)
+- **Showroom:** the toolbar and the popover, read in every skin, scheme and at phone width; the tabs' and segmented control's indicator slides to the chosen item ([#30686](https://github.com/FRIKKern/barkpark/pull/30686), [#30545](https://github.com/FRIKKern/barkpark/pull/30545), [#29024](https://github.com/FRIKKern/barkpark/pull/29024))
+- **Check:** a stage moved by the first full-page shot is shot where it stands; UI SDK's own hidden and popover sheets pass, a rule written into them fails by name ([#30938](https://github.com/FRIKKern/barkpark/pull/30938), [#30939](https://github.com/FRIKKern/barkpark/pull/30939))
+
 **Thursday 26 November.** The number input joined the BarkUI showroom, with its five keyboard rows red on a planted break, and the password input's eye now carries a slash across the eye while the password is shown. The check deals radio and select, its two slowest parts, to different jobs, and holds the tabs' and segmented control's sliding indicators to the six places UI SDK writes on them. [The full day](../../../docs/news/2026-11-26.md)
 - **Showroom:** the number input, read in every skin, scheme, surface and at phone width; the shown password eye's slash crosses the eye ([#28878](https://github.com/FRIKKern/barkpark/pull/28878), [#28903](https://github.com/FRIKKern/barkpark/pull/28903))
 - **Check:** the heaviest parts go to different jobs; each sliding indicator may carry only its own six places, each a number of pixels ([#28912](https://github.com/FRIKKern/barkpark/pull/28912), [#28995](https://github.com/FRIKKern/barkpark/pull/28995))
-
-**Wednesday 25 November.** Two parts joined the BarkUI showroom: the password input and the slider, each with its keyboard rows red on a planted break. The check now holds a slider's pieces, and a number input's step buttons and scrub area, to the style properties UI SDK writes on them, each only as UI SDK writes it. [The full day](../../../docs/news/2026-11-25.md)
-- **Showroom:** the password input and the slider, read in every skin, scheme, surface and at phone width ([#28685](https://github.com/FRIKKern/barkpark/pull/28685), [#28901](https://github.com/FRIKKern/barkpark/pull/28901))
-- **Check:** a slider's pieces and a number input's step buttons carry only what UI SDK writes there; a slider's hidden input is read on its thumb ([#28674](https://github.com/FRIKKern/barkpark/pull/28674), [#28777](https://github.com/FRIKKern/barkpark/pull/28777))
 <!-- news:end -->
 
 ## Where things stand

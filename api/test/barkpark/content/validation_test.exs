@@ -237,6 +237,20 @@ defmodule Barkpark.Content.ValidationTest do
       assert "Must be at least 3 characters" in msgs
       assert "Does not match required format" in msgs
     end
+
+    test "a pattern rule ^a with invert true refuses abc and passes xyz" do
+      for rule <- [
+            %{"pattern" => "^a", "invert" => true},
+            %{"pattern" => "^a", "options" => %{"invert" => true}}
+          ] do
+        schema = %{"fields" => [%{"name" => "code", "type" => "string", "validation" => rule}]}
+
+        assert {:error, %{"code" => ["Does not match required format"]}} =
+                 Validation.validate(%{"code" => "abc"}, "T", schema)
+
+        assert {:ok, _} = Validation.validate(%{"code" => "xyz"}, "T", schema)
+      end
+    end
   end
 
   # ─── v2 recursion — composite ─────────────────────────────────────────────
@@ -738,6 +752,59 @@ defmodule Barkpark.Content.ValidationTest do
 
       assert {:ok, _} =
                Validation.validate(%{"ratio" => 1.0, "meta" => %{"n" => "x"}}, nil, schema)
+    end
+  end
+
+  # ─── v2 — text in a number field is a finding, not a silent string ────────
+
+  describe "v2 — a number leaf holding a non-number" do
+    defp number_kind_schema do
+      %{
+        "fields" => [
+          %{"name" => "priority", "type" => "number"},
+          %{"name" => "count", "type" => "integer"},
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "note", "type" => "string"}]
+          }
+        ]
+      }
+    end
+
+    test "a number field holding abc gives a not_a_number finding" do
+      content = %{"priority" => "abc", "meta" => %{"note" => "ok"}}
+
+      assert %{errors: errors} = Validation.check_findings(content, nil, number_kind_schema())
+
+      assert [%{code: :not_a_number, params: %{expected: "number"}}] =
+               Enum.filter(errors, &(&1.path == "/priority"))
+
+      assert {:error, %{"priority" => [_]}} =
+               Validation.validate(content, nil, number_kind_schema())
+    end
+
+    test "an integer field holding a fraction gives a not_a_number finding" do
+      content = %{"count" => 1.5, "meta" => %{"note" => "ok"}}
+
+      assert %{errors: [%{path: "/count", code: :not_a_number}]} =
+               Validation.check_findings(content, nil, number_kind_schema())
+    end
+
+    test "numbers, whole numbers and unset values pass" do
+      for content <- [%{"priority" => 2.5, "count" => 3}, %{"priority" => nil, "count" => nil}] do
+        content = Map.put(content, "meta", %{"note" => "ok"})
+        assert {:ok, ^content} = Validation.validate(content, nil, number_kind_schema())
+      end
+    end
+
+    test "a cleared number or integer field (\"\") gives no finding" do
+      content = %{"priority" => "", "count" => "", "meta" => %{"note" => "ok"}}
+
+      assert %{errors: [], warnings: []} =
+               Validation.check_findings(content, nil, number_kind_schema())
+
+      assert {:ok, ^content} = Validation.validate(content, nil, number_kind_schema())
     end
   end
 

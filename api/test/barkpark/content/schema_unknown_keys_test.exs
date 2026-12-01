@@ -23,6 +23,27 @@ defmodule Barkpark.Content.SchemaUnknownKeysTest do
     assert paths(attrs) == ["/singelton", "/fields/0/requred", "/fields/1/validation/requird"]
   end
 
+  test "a pattern rule's invert, beside pattern or under options, is not named" do
+    attrs = %{
+      "name" => "post",
+      "title" => "Post",
+      "fields" => [
+        %{
+          "name" => "a",
+          "type" => "string",
+          "validation" => %{"pattern" => "^a", "invert" => true}
+        },
+        %{
+          "name" => "b",
+          "type" => "string",
+          "validation" => %{"pattern" => "^a", "options" => %{"invert" => true}}
+        }
+      ]
+    }
+
+    assert paths(attrs) == []
+  end
+
   test "nested positions: composite fields, rule lists, arrayOf of map and list, image fields, blocks.of, blocks.inline" do
     attrs = %{
       "name" => "post",
