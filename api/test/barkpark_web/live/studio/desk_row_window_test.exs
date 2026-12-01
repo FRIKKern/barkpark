@@ -3,7 +3,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
   A desk list longer than 150 rows draws only the rows near the view
   (`Desk.RowWindow`), as the TanStack Studio's `RowWindow` does: a window
   between two spacers that keep the scroll height. The browser says which
-  rows are in view (`rows-window`); the server draws them and 30 past each
+  rows are in view (`rows-window`); the server draws them and 60 past each
   edge. big-list.spec.ts:128 scrolls to row 400 and expects row 1 gone.
   """
   use BarkparkWeb.ConnCase, async: false
