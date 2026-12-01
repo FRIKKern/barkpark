@@ -143,6 +143,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # plugin is on for the workspace, closed until its button is pressed.
       |> assign(:desk_tasks?, TasksRead.available?(socket.assigns[:current_workspace]))
       |> assign(:desk_tasks_open?, false)
+      |> assign(:desk_tasks_refresh, nil)
       # The search's hits: up to 50, as the TanStack Studio's text search,
       # the first 40 drawn, then more as the list's end scrolls near (`Search`).
       |> assign(desk_search_limit: Search.limit(), desk_search_drawn: Search.step())
@@ -686,8 +687,15 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> update(:warm, &HoverRead.drop_doc(&1, doc_id))
       |> update(:desk_opened, &KeptOpens.drop_doc(&1, doc_id))
       |> ListFrame.take(msg)
+      |> tasks_changed(msg)
 
     {:noreply, LiveRefresh.changed(socket, msg)}
+  end
+
+  # The open Tasks sidebar reads again, once for a burst of task saves.
+  def handle_info(:desk_tasks_refresh, socket) do
+    if socket.assigns.desk_tasks_open?, do: TasksPanel.refresh()
+    {:noreply, assign(socket, :desk_tasks_refresh, nil)}
   end
 
   # The editor may have taken this save from its list frame (`ListFrame`).
@@ -936,6 +944,17 @@ defmodule BarkparkWeb.Studio.DeskLive do
     do: Barkpark.Content.published_id(id)
 
   defp active_doc_id(_active, _doc), do: nil
+
+  # A task saved elsewhere, the Tasks sidebar open: it reads again a moment
+  # later, so a burst of saves (an import, a bulk close) is one read
+  # (task-e9d318ece27b4906). The read keeps to the desk's scope (`TasksRead`).
+  defp tasks_changed(%{assigns: %{desk_tasks_open?: true, desk_tasks_refresh: nil}} = socket, %{
+         type: "task"
+       }),
+       do:
+         assign(socket, :desk_tasks_refresh, Process.send_after(self(), :desk_tasks_refresh, 120))
+
+  defp tasks_changed(socket, _msg), do: socket
 
   # The tree is the same for every click in a dataset: build it once.
   # Kept while the dataset AND the scope (workspace, project) match: a live
