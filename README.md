@@ -24,22 +24,6 @@ Three things matter most:
 
 <sub>Barkpark Studio, the Sanity-style editor in <a href="https://github.com/FRIKKern/barkpark-studio">barkpark-studio</a>. Two editors in one post: the other's avatar sits on the title and their typing arrives live while you type in the excerpt. Filmed from journey J05/J06 (two browsers, one post) in dark mode, on a GitHub Actions runner on 1 December 2026: real app, fixture data, 1440×900 at 2x, 8 seconds. <a href="https://github.com/FRIKKern/barkpark-studio/actions/runs/46763350031">Capture run</a>. Click for the still.</sub>
 
-### Where each part stands
-
-| Part | Status, 1 December 2026 | What it is |
-|---|---|---|
-| Server and `/v1` API | Works | Elixir and Postgres: content, GROQ, live updates, media, plugins |
-| `bp` | Works. `cli-v1.26.29` | The CLI and terminal Studio: setup, deploy, tasks, MCP |
-| Built-in Studio | Works | Editing in the browser at `/studio`, with Papers, Sheets and Tasks |
-| [Barkpark Studio][st] | 51 of 66 journeys signed off | A Studio held to Sanity Studio's feel, side by side |
-| JS SDK | Preview: core and nextjs `1.0.0-preview.3`, react `1.0.0-preview.1` | `@barkpark/core`, `@barkpark/react`, `@barkpark/nextjs` |
-| [BarkUI](js/packages/barkui) | 19 parts in the showroom | One UI kit for every Barkpark app |
-| [Fluid editor][fe] | 3 of 7 milestones | A page editor where you place blocks freely on a grid |
-| [Barkever][be] | 3 of 8 milestones | Notes and projects for visual thinkers |
-| [BarkBot][bb] | 1 of 8 slices | An AI agent with its own computer |
-| [Barkdown][bd] | Profiles accepted; Paper migration in progress ([roadmap](https://github.com/FRIKKern/barkdown/blob/main/docs/ROADMAP.md)) | A desktop app for notes, agents and browsing |
-| [PortableDoc][pd] | In use; its 8 renderers still differ ([conformance](https://github.com/FRIKKern/portable-doc/blob/main/conformance/CONFORMANCE.md)) | One document format for every app |
-
 ### Contents
 
 - [Why Barkpark](#why-barkpark)
@@ -218,6 +202,22 @@ A complete site is the blog starter in [`js/packages/create-barkpark-app/templat
 - **Stable npm packages:** `@barkpark/*` are previews, and `@barkpark/groq` is a placeholder.
 - **A current `create-barkpark-app` on npm:** the published `1.0.0-preview.1` (April) lags the starters in this repo.
 - **Measured first-run time,** and fresh Studio numbers against Sanity.
+
+**Where each part stands**
+
+| Part | Status, 1 December 2026 | What it is |
+|---|---|---|
+| Server and `/v1` API | Works | Elixir and Postgres: content, GROQ, live updates, media, plugins |
+| `bp` | Works. `cli-v1.26.29` | The CLI and terminal Studio: setup, deploy, tasks, MCP |
+| Built-in Studio | Works | Editing in the browser at `/studio`, with Papers, Sheets and Tasks |
+| [Barkpark Studio][st] | 51 of 66 journeys signed off | A Studio held to Sanity Studio's feel, side by side |
+| JS SDK | Preview: core and nextjs `1.0.0-preview.3`, react `1.0.0-preview.1` | `@barkpark/core`, `@barkpark/react`, `@barkpark/nextjs` |
+| [BarkUI](js/packages/barkui) | 19 parts in the showroom | One UI kit for every Barkpark app |
+| [Fluid editor][fe] | 3 of 7 milestones | A page editor where you place blocks freely on a grid |
+| [Barkever][be] | 3 of 8 milestones | Notes and projects for visual thinkers |
+| [BarkBot][bb] | 1 of 8 slices | An AI agent with its own computer |
+| [Barkdown][bd] | Profiles accepted; Paper migration in progress ([roadmap](https://github.com/FRIKKern/barkdown/blob/main/docs/ROADMAP.md)) | A desktop app for notes, agents and browsing |
+| [PortableDoc][pd] | In use; its 8 renderers still differ ([conformance](https://github.com/FRIKKern/portable-doc/blob/main/conformance/CONFORMANCE.md)) | One document format for every app |
 
 ---
 
