@@ -33,6 +33,9 @@
 # Env (all optional; one RIG_NAME per concurrent run):
 #   RIG_NAME=local          names the database, the run dir and the barkpark-studio worktree
 #   RIG_PORT=4637           Phoenix         RIG_DESK_PORT=3237   the desk proxy (/structure)
+#   RIG_POOL_SIZE=5         Phoenix's Repo pool, a plain one (scripts/desk-rig-local/serve.exs), not
+#                           the test Sandbox. Small on purpose: several rigs at once ran the Mini's
+#                           Postgres out of clients.
 #   RIG_DATASET=e2e-local-desk              an e2e-* dataset (seed-bulk wants e2e-local or e2e-local-*)
 #   RIG_DIR=<api>/_build/desk-rig-<RIG_NAME>               logs, token, report.json
 #   STUDIO_REPO=<checkout>/../barkpark-studio              the clone the worktree is made from
@@ -103,6 +106,8 @@ done
 
 # ── 2. Phoenix on a fresh database ──────────────────────────────────────────
 export MIX_ENV=test MIX_TEST_PARTITION="_deskrig_$NAME" CC=${CC:-/usr/bin/clang}
+export RIG_POOL_SIZE=${RIG_POOL_SIZE:-5}
+export BARKPARK_TEST_POOL_SIZE=$RIG_POOL_SIZE
 (umask 077; printf 'bpdeskrig_%s' "$(openssl rand -hex 24)" > "$RIG_DIR/token")
 RIG_TOKEN=$(cat "$RIG_DIR/token")
 export RIG_TOKEN RIG_DATASET=$DATASET
@@ -122,8 +127,8 @@ done
 [[ -n $scope ]] || { tail -30 "$RIG_DIR/seed.log" >&2; die "the scope seed failed (log: $RIG_DIR/seed.log)"; }
 read -r _ WORKSPACE PROJECT <<<"$scope"
 
-say "starting Phoenix on :$PORT, database $DB (log: $RIG_DIR/phoenix.log)"
-(cd "$API" && PORT=$PORT PHX_SERVER=true nohup mix phx.server >"$RIG_DIR/phoenix.log" 2>&1 &)
+say "starting Phoenix on :$PORT, database $DB, pool $RIG_POOL_SIZE (log: $RIG_DIR/phoenix.log)"
+(cd "$API" && PORT=$PORT PHX_SERVER=true nohup mix run --no-start --no-halt ../scripts/desk-rig-local/serve.exs >"$RIG_DIR/phoenix.log" 2>&1 &)
 for _ in $(seq 1 120); do [[ -n $(listener "$PORT") ]] && break; sleep 1; done
 pid=$(listener "$PORT")
 [[ -n $pid ]] || { tail -30 "$RIG_DIR/phoenix.log" >&2; die "Phoenix did not listen on :$PORT within 120 s"; }
