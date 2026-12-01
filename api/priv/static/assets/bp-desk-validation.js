@@ -20,8 +20,10 @@
 // the focus. A field in an item's dialog opens the dialog first, as the
 // item's preview does.
 //
-// UNDER 600 PX the panel covers the form, so the jump closes the panel first
-// (its own close button) and then focuses the field.
+// UNDER 600 PX the open panel covers the form, as the TanStack Studio's
+// does: a pick keeps it open (the group and path= still follow), and the
+// focus stays on the problem picked, as TanStack's jump finds the field
+// hidden. Closing the panel brings the form back.
 //
 // THE CLOSE. The close button, and the header's Validation button while the
 // panel is open, dispatch `desk:validation-close`. Once the
@@ -42,7 +44,7 @@
   var STEP_MS = 50;
   var jump = 0;
   var lastField = null;
-  var quiet = false;
+  var picking = null;
 
   // The pane that edits: the form's fields are in it.
   function pane() {
@@ -166,37 +168,35 @@
   }
 
   function goTo(path, item) {
+    picking = path;
     wait(
       function () {
         return targets(path, item);
       },
       function (found) {
-        var close = narrow() && panel() && panel().querySelector("[data-desk-validation-close]");
-        if (!close) return focusOn(found);
-        // The panel covers the form: it closes, then the field is focused.
-        // The click runs the close's own dispatch before it returns, so
-        // `quiet` is held for that call alone.
-        quiet = true;
-        try {
-          close.click();
-        } finally {
-          quiet = false;
-        }
-        wait(
-          function () {
-            return !panel();
-          },
-          function () {
-            focusOn(targets(path, item) || found);
-          }
-        );
+        // Under 600 px the open panel covers the form, as TanStack's
+        // (`.panes[data-narrow] .doc-split:has(> .inspector) > .doc-column`):
+        // a pick keeps it open, and its jump finds the field hidden, so the
+        // focus stays on the problem picked. Never a hidden field, never the body.
+        if (narrow() && panel()) return keepOnPick();
+        return focusOn(found);
       }
     );
   }
 
+  // The picked problem keeps the focus. A patch that drew its button again
+  // left the focus on the body: the button with the same path takes it.
+  function keepOnPick() {
+    var active = document.activeElement;
+    if (active && active !== document.body && shown(active)) return;
+    var picked = picking && panel() && panel().querySelectorAll("button.problem");
+    for (var i = 0; picked && i < picked.length; i++) {
+      if (picked[i].getAttribute("data-desk-problem") === picking && shown(picked[i])) return picked[i].focus();
+    }
+  }
+
   // The panel is closing: once it is gone, the focus is somewhere drawn.
   function closed(buttonId) {
-    if (quiet) return;
     wait(
       function () {
         return !panel();
