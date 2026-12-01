@@ -738,6 +738,16 @@
     return null;
   }
 
+  // A paper-ops reply that resending the same batch can never turn into a save:
+  // the server answered THIS batch and refused it, not as a revision conflict
+  // and not with a refusal that opens the review banner (validation, outdated
+  // Terminal/Stage canvas). A transport failure has no reply and stays retryable.
+  function bpPaperOpsRefusedForGood(reply, requestId) {
+    return reply != null && reply.saved === false && reply.request_id === requestId &&
+      reply.conflict !== true &&
+      !["validation", "outdated_terminal_canvas", "outdated_stage_canvas"].includes(reply.rejected);
+  }
+
   function bpPaperReplyFrom(results) {
     if (!Array.isArray(results) || results.length === 0) return null;
     const replies = results
@@ -1692,8 +1702,9 @@
       // master refusal above; the canvas adapter (terminalOnHalt) resyncs its
       // run to the stored blocks the reply carries.
       coordinator._terminalHaltFailure = (entry, reply) => {
-        if (!entry.terminalOnHalt || reply?.request_id !== entry.requestId) return false;
-        if (reply?.rejected !== "halted") return false;
+        // Any other refusal of a canvas batch is final too (duplicate_id,
+        // block_not_found, a constraint): the canvas drops it and re-diffs.
+        if (!entry.terminalOnHalt || !bpPaperOpsRefusedForGood(reply, entry.requestId)) return false;
         mutationQueue.shift();
         mutationById.delete(entry.requestId);
         mutationPaused = false;
@@ -4087,6 +4098,27 @@
                     bubbles: true,
                     composed: true,
                   }));
+                  sendNextOps();
+                  return;
+                }
+                // Any other refusal the server gave THIS batch is just as final:
+                // a byte-for-byte resend is refused again and every later edit
+                // waits behind it. Drop it; the canvas keeps the edit on screen
+                // and its next diff from the saved baseline carries it with any
+                // later typing. Only a transport failure (no reply) is resent.
+                if (!saved && bpPaperOpsRefusedForGood(result, entry.requestId)) {
+                  this._sendingOps = false;
+                  this._opsFailed = false;
+                  this._opsReconnectRetryRequested = false;
+                  entry.transportRetryable = false;
+                  if (this._opsQueue[0] === entry) this._opsQueue.shift();
+                  refreshLeasePending();
+                  if (entry.seq != null) {
+                    this.el.querySelector("bp-paper-canvas")?.discardInflightOps?.(
+                      entry.seq,
+                      result.reason ? { reason: result.reason } : undefined,
+                    );
+                  }
                   sendNextOps();
                   return;
                 }

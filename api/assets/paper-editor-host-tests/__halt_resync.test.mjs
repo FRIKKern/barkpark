@@ -58,7 +58,10 @@ const log = [];
 let pending = false;
 canvas.acknowledgedSaves = true;
 canvas.acknowledgeOps = (seq, saved) => log.push(["ack", seq, saved]);
-canvas.discardInflightOps = (seq) => { log.push(["discard", seq]); return true; };
+canvas.discardInflightOps = (seq, refusal) => {
+  log.push(refusal ? ["discard", seq, refusal] : ["discard", seq]);
+  return true;
+};
 canvas.hasPendingChanges = () => pending;
 canvas.applyServerBlocks = () => {};
 canvas.resolveConflictWithServerBlocks = (blocks) => log.push(["resync", blocks]);
@@ -136,16 +139,49 @@ assert.deepEqual(
   "with newer local edits pending the run is NOT reset under the author",
 );
 
-// ── 3. A plain failure keeps the existing retry contract ────────────────────
+// ── 3. Any other refusal is final too: dropped, never resent ───────────────
+// A deterministic refusal (duplicate_id, block_not_found, a constraint) comes
+// back as {saved:false} for this request. Resending it byte for byte is refused
+// again, and every later edit waited behind it until a reload.
 log.length = 0;
 pending = false;
 send("b-body", 4);
-const plain = calls.at(-1);
-replies.shift()({ saved: false, request_id: plain.request_id });
+const refused = calls.at(-1);
+replies.shift()({ saved: false, request_id: refused.request_id, reason: "content: not allowed" });
+await tick();
+assert.deepEqual(
+  JSON.parse(JSON.stringify(log.filter(([kind]) => kind !== "ack"))),
+  [["discard", 4, { reason: "content: not allowed" }]],
+  "a refused batch is dropped from the canvas with the server's reason",
+);
+const sentBeforeFlush = calls.length;
+el.dispatchEvent(new window.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
+await tick();
+assert.equal(calls.length, sentBeforeFlush, "the refused batch is never resent verbatim");
+
+// The canvas re-diffs from its saved baseline: one fresh batch carries the
+// refused edit and the typing after it, and it goes out at once.
+const rediff = [
+  { op: "patch-block", id: "b-body", patch: { content: [] } },
+  { op: "patch-block", id: "b-next", patch: { content: [] } },
+];
+el.dispatchEvent(new window.CustomEvent("bp-canvas-ops", { bubbles: true, detail: { ops: rediff, seq: 5 } }));
+assert.equal(calls.length, sentBeforeFlush + 1, "the next diff is not stuck behind the refusal");
+assert.notEqual(calls.at(-1).request_id, refused.request_id, "it is a new batch");
+assert.deepEqual(JSON.parse(JSON.stringify(calls.at(-1).ops)), rediff);
+replies.shift()({ saved: true, request_id: calls.at(-1).request_id, rev: 9 });
+await tick();
+
+// ── 4. A transport failure keeps the verbatim retry ─────────────────────────
+log.length = 0;
+send("b-body", 6);
+const lost = calls.at(-1);
+replies.shift()(null);
 await tick();
 assert.equal(log.some(([kind]) => kind === "resync" || kind === "discard"), false,
-  "a non-halt failure is not treated as final");
+  "a batch with no reply is not treated as final");
 el.dispatchEvent(new window.CustomEvent("bp-flush-pending", { detail: { waitUntil() {} } }));
-assert.equal(calls.at(-1).request_id, plain.request_id, "it is retried with the same identity");
+assert.equal(calls.at(-1).request_id, lost.request_id, "it is retried with the same identity");
+assert.deepEqual(calls.at(-1).ops, lost.ops, "and the same ops");
 
 console.log("halt resync: ok");

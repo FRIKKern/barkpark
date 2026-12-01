@@ -141,7 +141,7 @@ window.dispatchEvent(cleanUnload);
 assert.equal(cleanUnload.defaultPrevented, false, "matching native acknowledgement clears dirty state");
 
 // A native source needs a reload to consume Use latest, but that reload must
-// wait for unrelated retained work. A failed retained save remains retryable
+// wait for unrelated retained work. A retained save lost in transport remains retryable
 // and guarded without navigating away from its local content.
 checkbox.checked = false;
 checkbox.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -162,7 +162,7 @@ const retainedBehindNative = calls.at(-1);
 assert.equal(retainedBehindNative.payload.ops[0].id, "retained-behind-native");
 assert.equal(retainedBehindNative.payload.if_rev, 16);
 assert.equal(reloads, 0, "Use latest cannot reload while another source is unsaved");
-replies.shift().resolve({ saved: false, request_id: retainedBehindNative.payload.request_id });
+replies.shift().resolve(null);
 await tick();
 const failedRetainedUnload = new window.Event("beforeunload", { cancelable: true });
 window.dispatchEvent(failedRetainedUnload);
