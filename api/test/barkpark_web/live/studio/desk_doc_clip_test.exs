@@ -355,6 +355,42 @@ defmodule BarkparkWeb.Studio.DeskDocClipTest do
              }
     end
 
+    test "paste document skips a field over the 256 KiB field cap", c do
+      view = open(c, c.to)
+      long = String.duplicate("x", 300 * 1024)
+
+      clip =
+        doc_clip([
+          %{"name" => "title", "sig" => "string", "value" => "Short"},
+          %{"name" => "excerpt", "sig" => "string", "value" => long}
+        ])
+
+      assert changes(c, view, clip) == %{"title" => {"Target title", "Short"}}
+
+      assert_push_event(view, @toast, %{
+        tone: "default",
+        title: "1 skipped",
+        description: "excerpt"
+      })
+    end
+
+    test "a copy whose only field is over the field cap writes nothing and says so", c do
+      view = open(c, c.to)
+
+      clip =
+        doc_clip([
+          %{"name" => "excerpt", "sig" => "string", "value" => String.duplicate("x", 300 * 1024)}
+        ])
+
+      assert changes(c, view, clip) == %{}
+
+      assert_push_event(view, @toast, %{
+        tone: "critical",
+        title: "1 skipped",
+        description: "excerpt"
+      })
+    end
+
     test "pressed in another document's form, it writes nothing", c do
       %{json: json} = copy(c, c.from)
       view = open(c, c.to)
