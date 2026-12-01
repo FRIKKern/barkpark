@@ -4,7 +4,7 @@ defmodule Barkpark.Content.MutateSchemaReadBudgetTest do
   documents it writes.
 
   Validation (`Writer.do_check_document_schema/4`) and publish
-  (`Lifecycle.ensure_no_empty_list_members/4`) passed bare scope keys, so the
+  (`Lifecycle.ensure_publishable_content/4`) passed bare scope keys, so the
   per-request memo never applied and each document re-read its schema and
   re-expanded its named object types: up to three queries per named type, per
   read, per document. The batch now runs under the process memo.
