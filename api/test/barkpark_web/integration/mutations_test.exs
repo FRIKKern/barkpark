@@ -313,6 +313,33 @@ defmodule BarkparkWeb.Integration.MutationsTest do
     end
   end
 
+  describe "a 412 in a batch" do
+    test "a 412 after an earlier patch of the same doc in the batch names the committed rev",
+         %{conn: conn} do
+      %{rev: committed} = create_draft!("rev-412")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"patch" => %{"id" => "rev-412", "type" => "post", "set" => %{"mood" => "a"}}},
+            %{
+              "patch" => %{
+                "id" => "rev-412",
+                "type" => "post",
+                "ifRevisionID" => "stale",
+                "set" => %{"mood" => "b"}
+              }
+            }
+          ]
+        })
+
+      details = json_response(resp, 412)["error"]["details"]
+      assert details["actual"] == committed
+      assert %{"expected" => "stale", "id" => "drafts.rev-412", "index" => 1} = details
+      assert {:ok, %{rev: ^committed}} = Content.get_document("drafts.rev-412", "post", "test")
+    end
+  end
+
   # A read derives these four from the row and drops any stored copy, so a
   # stored one is invisible to every read. The tests read the row from the Repo.
   @derived ~w(_draft _publishedId _createdAt _updatedAt)

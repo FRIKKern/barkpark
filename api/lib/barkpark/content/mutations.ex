@@ -331,11 +331,14 @@ defmodule Barkpark.Content.Mutations do
         # compensating discard: that is a write of its own.
         _ when dry_run? ->
           Broadcast.clear_deferred_broadcasts()
-          result
+          committed_actual(result, dataset, opts)
 
         _ ->
           Broadcast.clear_deferred_broadcasts()
-          compensating_discard(result, mutations, dataset, opts)
+
+          result
+          |> committed_actual(dataset, opts)
+          |> compensating_discard(mutations, dataset, opts)
       end
     rescue
       # task-f8233616de3513d4 — a refused or lost DB checkout on the BATCH'S own
@@ -521,6 +524,27 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # A 412's `actual` is the rev a retry sends. When an earlier mutation in the
+  # batch wrote the same document, the rev read in the transaction is that
+  # write's, rolled back with the batch, so the committed row is read instead
+  # (nil when there is none). The first mutation already read the committed row.
+  defp committed_actual({:error, {:rev_mismatch, %{id: id, index: i} = details}}, dataset, opts)
+       when is_binary(id) and is_integer(i) and i > 0 do
+    if Repo.in_transaction?() do
+      {:error, {:rev_mismatch, details}}
+    else
+      actual =
+        case Content.get_document(id, type_of(id, dataset, opts), dataset, opts) do
+          {:ok, doc} -> doc.rev
+          _ -> nil
+        end
+
+      {:error, {:rev_mismatch, Map.put(details, :actual, actual)}}
+    end
+  end
+
+  defp committed_actual(result, _dataset, _opts), do: result
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
