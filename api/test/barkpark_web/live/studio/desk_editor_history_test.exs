@@ -173,7 +173,7 @@ defmodule BarkparkWeb.Studio.DeskEditorHistoryTest do
       assert editor_shows?(view, "title", "Post draft")
 
       BarkparkWeb.EditorPost.press(view, "discard-draft", %{})
-      assert has_element?(view, ~s([data-test-id="discard-draft-modal"]))
+      assert has_element?(view, ~s([data-desk-dialog="discard"]))
       BarkparkWeb.EditorPost.press(view, "confirm-discard", %{})
 
       # The store is right...
