@@ -237,6 +237,20 @@ defmodule Barkpark.Content.ValidationTest do
       assert "Must be at least 3 characters" in msgs
       assert "Does not match required format" in msgs
     end
+
+    test "a pattern rule ^a with invert true refuses abc and passes xyz" do
+      for rule <- [
+            %{"pattern" => "^a", "invert" => true},
+            %{"pattern" => "^a", "options" => %{"invert" => true}}
+          ] do
+        schema = %{"fields" => [%{"name" => "code", "type" => "string", "validation" => rule}]}
+
+        assert {:error, %{"code" => ["Does not match required format"]}} =
+                 Validation.validate(%{"code" => "abc"}, "T", schema)
+
+        assert {:ok, _} = Validation.validate(%{"code" => "xyz"}, "T", schema)
+      end
+    end
   end
 
   # ─── v2 recursion — composite ─────────────────────────────────────────────
