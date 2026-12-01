@@ -906,25 +906,36 @@ defmodule BarkparkWeb.StudioComponents.Nav do
   switcher, the tool tabs and the presence avatars then sit in a landmark, and a
   screen reader jumps to them like any other region (task-6e6de3764438c5cf).
   Studio renders no other banner.
+
+  ## The desk's bar
+
+  On the desk the bar is the TanStack Studio's `<nav class="navbar">`, with
+  `data-perspective="published"` at `?perspective=published` (`Navbar.tsx`,
+  rig J63): a labelled navigation landmark, so its avatars still sit in one.
   """
   attr :class, :any, default: nil, doc: "a class beside `studio-bar` (the desk's `navbar`)"
+  attr :tag, :string, default: "div", values: ~w(div nav), doc: "`nav` on the desk"
+  attr :perspective, :atom, default: nil, doc: "the desk's perspective (`Panes.perspective/1`)"
   slot :brand
   slot :tabs
   slot :actions
 
   def studio_topbar(assigns) do
     ~H"""
-    <div
+    <.dynamic_tag
+      tag_name={@tag}
       class={if @class, do: "studio-bar #{@class}", else: "studio-bar"}
       id="studio-bar"
-      role="banner"
+      role={@tag == "div" && "banner"}
+      aria-label={@tag == "nav" && gettext("Studio")}
+      data-perspective={@perspective == :published && "published"}
       phx-hook="PressAnswer"
       data-press-strings={press_answer_strings()}
     >
       <%= render_slot(@brand) %>
       <%= render_slot(@tabs) %>
       <%= for a <- @actions do %><%= render_slot(a) %><% end %>
-    </div>
+    </.dynamic_tag>
     """
   end
 
