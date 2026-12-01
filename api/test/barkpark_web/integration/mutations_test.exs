@@ -312,4 +312,61 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  @derived %{
+    "_createdAt" => "2001-01-01T00:00:00Z",
+    "_updatedAt" => "2001-01-01T00:00:00Z",
+    "_draft" => false,
+    "_publishedId" => "someone-else"
+  }
+
+  # The envelope drops these keys on every read, so read the stored row itself.
+  defp stored_content(doc_id) do
+    doc = Barkpark.Repo.get_by!(Barkpark.Content.Document, doc_id: doc_id, dataset: "test")
+    doc.content
+  end
+
+  describe "reserved envelope keys are never stored in content" do
+    test "a patch setting _createdAt leaves the stored content without that key", %{conn: conn} do
+      _ = create_draft!("rsv-1")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "patch" => %{
+                "id" => "rsv-1",
+                "type" => "post",
+                "set" => Map.put(@derived, "body", "kept")
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rsv-1")
+      assert content["body"] == "kept"
+      for key <- Map.keys(@derived), do: refute(Map.has_key?(content, key), key)
+    end
+
+    test "a create with a nested content naming them stores none of them", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "create" => %{
+                "_id" => "rsv-2",
+                "_type" => "post",
+                "content" => Map.put(@derived, "body", "kept")
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200
+      content = stored_content("drafts.rsv-2")
+      assert content["body"] == "kept"
+      for key <- Map.keys(@derived), do: refute(Map.has_key?(content, key), key)
+    end
+  end
 end

@@ -1224,7 +1224,8 @@ defmodule Barkpark.Content.Mutations do
   # and falls through to it. Order: setIfMissing fills absent defaults → set
   # merges (overriding) → inc/dec adjust the merged numeric values →
   # append/prepend extend list fields → unset removes. Promoted/system fields
-  # (title/status/_id/_type/_rev) stay protected in `content`; an unset of
+  # (title/status/_id/_type/_rev and the read-derived _draft/_publishedId/
+  # _createdAt/_updatedAt) stay protected in `content`; an unset of
   # `title` clears the title COLUMN, as `set {title: ""}` does; malformed ops (a
   # non-map setIfMissing/inc/dec/append/prepend, a non-list unset, a non-numeric
   # delta, non-list append/prepend items) are ignored, not fatal.
@@ -2066,7 +2067,7 @@ defmodule Barkpark.Content.Mutations do
   # different one (a declaring type's `content["title"]` shadowing the column)
   # with a different remedy, and it is not this row.
   defp patch_protected_keys(patch, type, dataset, opts) do
-    base = ~w(title status _id _type _rev)
+    base = ~w(title status _id _type _rev _draft _publishedId _createdAt _updatedAt)
 
     if patch_mentions_status?(patch) and is_binary(type) and
          Writer.schema_declares_status?(type, dataset, opts) do
