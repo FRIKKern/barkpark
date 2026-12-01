@@ -13,7 +13,6 @@ defmodule BarkparkWeb.Studio.RowNoNumberMovedTest do
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
-  import BarkparkWeb.ObjectRichText
   import BarkparkWeb.RowRejoinPage
   alias BarkparkWeb.EditorPost
 
