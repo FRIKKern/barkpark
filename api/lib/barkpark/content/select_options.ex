@@ -14,9 +14,9 @@ defmodule Barkpark.Content.SelectOptions do
       "options": [{"value": "equal", "label": "Lik bredde"}, …]   # legacy key
 
   Every shape normalises to `[%{value: String.t(), label: String.t()}]`.
-  A `"layout": "radio"` on the field (Sanity's `options.layout`) asks for a
-  radio group instead of a `<select>`; `radio?/1` reads it from a raw
-  string-keyed field map or a `%Field{}` struct.
+  A `"layout": "radio"` on the field, or Sanity's own `options.layout:
+  "radio"`, asks for a radio group instead of a `<select>`; `radio?/1` reads
+  either from a raw field map or a `%Field{}` struct.
   """
 
   @type option :: %{value: String.t(), label: String.t()}
@@ -46,12 +46,31 @@ defmodule Barkpark.Content.SelectOptions do
   @spec values(term()) :: [String.t()]
   def values(opts), do: opts |> normalize() |> Enum.map(& &1.value)
 
-  @doc "True when the field asks for Sanity's `layout: \"radio\"`."
+  @doc """
+  True when the field asks for a radio group: `layout: "radio"` on the field,
+  or Sanity's own `options: %{layout: "radio"}` (string or atom keys, on the
+  field or inside a `%Field{}`'s `raw`).
+  """
   @spec radio?(map()) :: boolean()
-  def radio?(%{"layout" => "radio"}), do: true
-  def radio?(%{layout: "radio"}), do: true
-  def radio?(%{raw: %{} = raw}), do: radio?(raw)
+  def radio?(%{raw: %{} = raw} = field) do
+    radio_here?(field) or radio_here?(raw)
+  end
+
+  def radio?(%{} = field), do: radio_here?(field)
   def radio?(_), do: false
+
+  defp radio_here?(map) do
+    get(map, "layout", :layout) == "radio" or options_layout(map) == "radio"
+  end
+
+  defp options_layout(map) do
+    case get(map, "options", :options) do
+      %{} = options -> get(options, "layout", :layout)
+      _ -> nil
+    end
+  end
+
+  defp get(map, string_key, atom_key), do: Map.get(map, string_key) || Map.get(map, atom_key)
 
   defp label_of(o, v) do
     Map.get(o, "title") || Map.get(o, :title) || Map.get(o, "label") || Map.get(o, :label) || v
