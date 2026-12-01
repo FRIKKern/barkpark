@@ -246,10 +246,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   defp strip(socket), do: socket
 
-  # The references as menu items, "Open reference: <title>", each a patch to
-  # the next pane, as the strip's links were. Not a single reference field's:
-  # its card in the form is that link (TanStack's RefInput), and a hidden
-  # twin here would answer for it first. An array's rows are not links yet.
   # The header menu's items, none over a document that could not be read or
   # was deleted.
   defp header_items(%{edit_failed: true}), do: []
@@ -273,6 +269,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     end
   end
 
+  # The references as menu items, "Open reference: <title>", each a patch to
+  # the next pane, as the strip's links were. Not a single reference field's:
+  # its card in the form is that link (TanStack's RefInput), and a hidden
+  # twin here would answer for it first. An array's rows are not links yet.
   defp ref_items(%{active_refs: refs, chain: chain, view: view, base: base} = assigns) do
     carded = for {name, :one} <- Refs.fields(assigns[:editor_schema] || %{}), do: name
 
@@ -1043,9 +1043,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           nav_group={assigns[:nav_group]}
           form={assigns[:editor_form]}
         />
-        <%!-- The header menu's list, after the inspectors: the open panel's
-              heading comes first in the page (`DocMenu.list/1`). --%>
-        <DocMenu.list id={"#{@view.id}-actions"} items={header_items(assigns)} />
         <%!-- The desk's own dialogs for the Studio's document actions
               (`DocDialog`): the Studio's handlers open and close them. The
               holder is always here, as the notes' is. --%>
@@ -1068,6 +1065,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           />
         </div>
       </div>
+      <%!-- The header menu's list, after the inspectors: the open panel's
+            heading comes first in the page (`DocMenu.list/1`). Outside the
+            edit body, so the body's narrow-History rule (`HistoryPanel`:
+            under 600 px only the inspector shows) never hides it. --%>
+      <DocMenu.list id={"#{@view.id}-actions"} items={header_items(assigns)} />
       <%!-- Sanity's pane footer: what happened last, Publish, and the same
             actions behind its own "…" ("Open document actions"),
             `Desk.DocFooter`. It is the pane's last child, so its coming and

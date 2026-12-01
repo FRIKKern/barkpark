@@ -185,6 +185,20 @@ defmodule BarkparkWeb.Studio.DeskIncomingRefsTest do
     assert has_element?(view, ~s([data-pane-editing] [id="#{target}"][popover][role="menu"]))
   end
 
+  # Under 600 px an open History takes the edit body: every child of it that
+  # is not an inspector is hidden (`HistoryPanel`'s narrow rule). The header
+  # menu's list sits outside the body, so it still opens there (#32745 review).
+  test "the header menu's list is not a child of the edit body, which narrow History hides", c do
+    view = open(c, "#{c.author};#{c.ada},#{@inspect_param}")
+    assert has_element?(view, @header_menu)
+    refute has_element?(view, ~s([data-pane-editing] .dk-edit-body > [role="menu"][popover]))
+
+    refute has_element?(
+             view,
+             ~s([data-pane-editing] .dk-edit-body [id$="-editor-actions"][popover])
+           )
+  end
+
   test "a row opens the referring document in the next pane, at the field that refers", c do
     view = open(c, "#{c.author};#{c.ada},#{@inspect_param}")
     assert has_element?(view, row("inc-post-1-#{c.n}"), "Post One")
