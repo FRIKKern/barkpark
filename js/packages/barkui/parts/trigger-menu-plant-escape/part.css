@@ -1,0 +1,136 @@
+/* Trigger menu: UI SDK's <ui-trigger-menu>, an editor's slash menu. A native <textarea> in <ui-trigger-menu-input>
+   (inside a <ui-field> with its label) takes the typing; "/" there opens the block kinds over the page in the top
+   layer, at the caret, in two groups with a label each and a separator between them; typing on narrows them, and an
+   empty line says when nothing matches. Focus stays in the text box while the arrows move the highlight.
+   The text box is the textarea part's: its --ui-input edge, the sheet's ground and text, the rows it is given, the
+   resize handle off, and the textarea's field states. Invalid takes the --bark-danger-text edge, with focus too;
+   read-only and disabled sit on --ui-muted, disabled with --ui-muted-foreground text at full opacity. The list takes
+   the text field's --ui-input edge, so it stands at 3:1 against the page, and the menu's type. The highlighted item
+   is drawn on --ui-primary, so it stands at 3:1 like a filled button; every other item is text only. A disabled
+   item keeps UI SDK's faded look at rest, as the menu's and the command list's do; the arrows stop on it, as the
+   listbox pattern asks, and Enter there chooses nothing. Focus never leaves the text box, so no ring can show where
+   the arrows are on it: a highlighted disabled item takes no fill, and its edge turns --ui-foreground instead. An
+   edge at UI SDK's half opacity would not stand at 3:1, so there the fade lifts and its text is
+   --ui-muted-foreground at full opacity. Each item keeps a 1px edge at rest, in its ground, so nothing moves when
+   the highlight lands. Group labels and the empty line are --ui-foreground. The status is left empty, so UI SDK
+   writes the count of matches and the keys in it a moment after typing pauses; it is for screen readers only, a
+   1px box that clips its words. At phone width an item keeps UI SDK's touch height whatever the pointer, and the
+   typed text is 1rem, the size UI SDK gives a coarse pointer.
+   With no script, the list is printed under the text box, so every item is read.
+   The look keys only on what UI SDK and the field write (data-highlighted, data-disabled, data-invalid) and on the
+   textarea's own readonly. The focus ring is base.css's, drawn once for every part; UI SDK's own sheet also turns
+   the text box's edge to --ui-ring-border on :focus-visible. */
+
+[data-slot="trigger-menu-input"] {
+  --bark-trigger-menu-input-width: calc(var(--ui-spacing) * 64);
+  --bark-trigger-menu-input-text: 0.875rem;
+  --bark-trigger-menu-input-phone-text: 1rem;
+  --bark-trigger-menu-input-phone-width: calc(var(--ui-spacing) * 40);
+
+  box-sizing: border-box;
+  display: block;
+  width: var(--bark-trigger-menu-input-width);
+  max-width: 100%;
+  min-height: 0;
+  padding-inline: calc(var(--ui-spacing) * 3);
+  caret-color: var(--ui-foreground);
+  font-size: var(--bark-trigger-menu-input-text);
+  line-height: 1.25;
+  resize: none;
+
+  &[readonly] {
+    background: var(--ui-muted);
+  }
+
+  &[data-invalid] {
+    border-color: var(--bark-danger-text);
+  }
+
+  &[data-disabled] {
+    background: var(--ui-muted);
+    color: var(--ui-muted-foreground);
+    opacity: 1;
+  }
+}
+
+[data-slot="trigger-menu-content"] {
+  border-color: var(--ui-input);
+}
+
+/* A list printed in place (the pinned rows) casts no shadow: UI SDK's --ui-shadow is one black in every skin, which
+   no skin variable carries. The live list, over the page in the top layer, keeps UI SDK's. */
+[data-slot="trigger-menu-content"]:not([popover]) {
+  box-shadow: none;
+}
+
+/* With no script UI SDK's elements are not defined yet and lay out inline; the list stands as a block under the
+   text box, and so do its empty line, list and groups, so nothing in it is cut off by it. */
+ui-trigger-menu-content:not(:defined),
+ui-trigger-menu-empty:not(:defined),
+ui-trigger-menu-list:not(:defined),
+ui-trigger-menu-group:not(:defined) {
+  display: block;
+}
+
+[data-slot="trigger-menu-content"],
+[data-slot="trigger-menu-item"] {
+  --bark-trigger-menu-text: 0.875rem;
+
+  font-size: var(--bark-trigger-menu-text);
+  line-height: 1.25;
+}
+
+[data-slot="trigger-menu-group-label"] {
+  --bark-trigger-menu-label-text: 0.75rem;
+
+  padding: calc(var(--ui-spacing) * 1.5) calc(var(--ui-spacing) * 2) calc(var(--ui-spacing) * 1);
+  color: var(--ui-foreground);
+  font-size: var(--bark-trigger-menu-label-text);
+  font-weight: 600;
+  line-height: 1.25;
+}
+
+[data-slot="trigger-menu-separator"] {
+  height: 1px;
+  margin: calc(var(--ui-spacing) * 1) calc(var(--ui-spacing) * -1);
+  background: var(--ui-border);
+}
+
+[data-slot="trigger-menu-empty"] {
+  color: var(--ui-foreground);
+}
+
+[data-slot="trigger-menu-item"] {
+  border: 1px solid transparent;
+}
+
+[data-slot="trigger-menu-item"][data-highlighted]:not([data-disabled]) {
+  background: var(--ui-primary);
+  color: var(--ui-primary-foreground);
+}
+
+[data-slot="trigger-menu-item"][data-highlighted][data-disabled] {
+  border-color: var(--ui-foreground);
+  background: transparent;
+  color: var(--ui-muted-foreground);
+  opacity: 1;
+}
+
+[data-slot="trigger-menu-status"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  [data-slot="trigger-menu-input"] {
+    width: var(--bark-trigger-menu-input-phone-width);
+    font-size: var(--bark-trigger-menu-input-phone-text);
+  }
+
+  [data-slot="trigger-menu-item"] {
+    min-height: 2.75rem;
+  }
+}
