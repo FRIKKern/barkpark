@@ -1,7 +1,7 @@
 // The selftest's cases for UI SDK's own sheets (check/guard.mjs UI_SDK_SHEETS): a UI SDK tooltip woken by a press
 // step after the page was read grows UI SDK's reset sheet, and that passes; a rule the page writes into that sheet,
 // or a sheet of the page's own in UI SDK's form with one value changed, fails by the sheet's name; and a reset UI SDK
-// puts off to an idle moment that comes after the page is ready is waited for, by the baseline and the first read.
+// puts off to an idle moment that comes after the page is ready is waited for by the page's first read.
 import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -86,7 +86,7 @@ const LATE = `(() => {
     until = performance.now() + ${HOLD_MS}
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-ready'] })
 })()`
-/** The browser, but the first page of each context it makes runs LATE first (the reference page does not). */
+/** The browser, but the first page of the context it makes runs LATE first (the reference page does not). */
 const lateBrowser = (browser) => ({
   newContext: async (options) => {
     const context = await browser.newContext(options)
@@ -110,9 +110,9 @@ const lateBrowser = (browser) => ({
 /** Whether a read of the page's styling holds UI SDK's reset, with the popover in it. */
 const holdsReset = (read) => read.sheets.some((s) => s.uiSdk?.slots?.some((v) => v.startsWith('popover-')))
 
-/** The button's stage with the popover, built with no demo, read three ways: the baseline as the check reads it, the
-    baseline on a page whose reset UI SDK writes only when it is idle, after HOLD_MS past ready, and that page opened
-    as a light opens it, its first read against the first baseline. Each holds UI SDK's reset, and none is red. */
+/** The button's stage with the popover, built with no demo: its baseline, as the check reads it, holds UI SDK's reset;
+    the same page, whose reset UI SDK writes only when it is idle, HOLD_MS past ready, opened as a light opens it, has
+    no reset when it is ready, and its first read against that baseline passes, and a later one. */
 async function lateReset() {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
   const browser = await launch()
@@ -126,15 +126,14 @@ async function lateReset() {
     const url = pathToFileURL(built.file).href
     const base = await styleBaseline(browser, url)
     rows["the baseline holds UI SDK's reset"] = holdsReset(base)
-    const said = (e) => (console.log(`    ${String(e.message).split('\n')[0]}`), false)
-    rows["the baseline read on a page whose reset UI SDK writes when idle, after the page is ready, holds it"] = await styleBaseline(lateBrowser(browser), url).then(holdsReset, said)
+    const told = (e) => (console.log(`    ${String(e.message).split('\n')[0]}`), false)
     const ctx = { browser: lateBrowser(browser), url, part: 'button', errors: [], styles: base }
-    const page = await open(ctx).catch(said)
+    const page = await open(ctx).catch(told)
     if (page) {
       const seen = await page.evaluate(() => ({ ...globalThis.__lateReset, now: !!document.getElementById('ui-sdk-popover-reset') }))
       rows['UI SDK had not written its reset when the page was ready, and has by the first read'] = seen.atReady === false && seen.now
-      rows['the first read passes, and a later one'] = await assertStyles(page, base, 'at the end').then(() => true, said)
-      rows['no page error'] = !ctx.errors.length || said(new Error(ctx.errors[0]))
+      rows['the first read passes, and a later one'] = await assertStyles(page, base, 'at the end').then(() => true, told)
+      rows['no page error'] = !ctx.errors.length || told(new Error(ctx.errors[0]))
       await page.context().close()
     } else rows['the first read passes, and a later one'] = false
   } finally {
@@ -172,7 +171,7 @@ export const GUARD_CASES = [
     expect: failedSay(/styled outside part\.css once the demo ran: a stylesheet the build did not put there \(<style>: @layer ui-sdk/),
   },
   {
-    name: "the style guard: UI SDK's popover reset, put off to an idle moment that comes after the page is ready, is waited for: the baseline holds it, and the page's first read passes",
+    name: "the style guard: UI SDK's popover reset, put off to an idle moment that comes after the page is ready, is waited for, and the page's first read passes",
     direct: lateReset,
   },
 ]

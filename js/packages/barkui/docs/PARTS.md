@@ -246,9 +246,10 @@ matches; a rule or a pair nobody judges fails the part by name.
   exact text itself passes too, since it reads the same: the reset only clears a popover's look, which part.css
   wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`. UI SDK writes
   these sheets at once only before the page first paints; after that, it writes them in an idle callback with no
-  time limit, which can come after the page is ready and at rest. So every read, the baseline's too, first waits for
-  an idle callback of the guard's own: idle callbacks run in the order they were asked for, so UI SDK's earlier ones
-  have run by then, and a sheet still missing is gone, as before. A page not idle once in 5 s is red by name.
+  time limit, which can come after the page is ready and at rest. So a read that finds a UI SDK sheet of the
+  baseline's missing waits for an idle callback of the guard's own and reads again: idle callbacks run in the order
+  they were asked for, so UI SDK's earlier ones have run by then, and a sheet still missing is gone, as before. If
+  the page is not idle once in 10 s, the fail says so too.
 
 ## Surfaces
 

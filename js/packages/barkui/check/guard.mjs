@@ -23,27 +23,30 @@ export const UI_SDK_SHEETS = {
 }
 
 // UI SDK writes a sheet at once only while the page has not yet painted. Once it has, a popup prepared then (the
-// demo script runs after the first paint on a loaded runner) has its reset and hidden sheet written in an idle
-// callback with no time limit (`ahead` in foundation/platform/style.js), and nothing waits for it: the page may be
-// ready, and at rest, before that write. So every read first waits for an idle callback of its own, asked for in the
-// guard's world. Idle callbacks run in the order they were asked for, and the page's worlds share the one list, so
-// when the guard's has run, every write UI SDK put off before the read has been made. No sheet is let through for
-// it: a sheet still missing after that is gone, as before. A page never idle within the bound is red by this name.
-export const IDLE_MS = 5000
-export const NOT_IDLE = `the style guard could not read the page: it was not idle once in ${IDLE_MS / 1000} s, so a sheet UI SDK writes when the page is idle may not be written yet`
+// showroom's script can run after the first paint on a loaded runner) has its reset and hidden sheet written in an
+// idle callback with no time limit (`ahead` in foundation/platform/style.js), which may come after the page is ready
+// and at rest. So a read that finds a UI SDK sheet of the baseline's missing waits for an idle callback of the guard's
+// own, asked for after UI SDK's, and reads again. Idle callbacks run in the order they were asked for, and the page's
+// worlds share the one list, so by then every write UI SDK put off before the first read has been made: a sheet
+// still missing is gone, as before. No sheet is let through for it. Only that read waits: a page with many others in
+// its renderer can go long without an idle moment, and UI SDK's own write waits for the same moment.
+export const IDLE_MS = 10000
+export const NOT_IDLE = `the page was not idle once in ${IDLE_MS / 1000} s, when UI SDK would write its own sheets`
 
-// Runs in the isolated world: once the page has been idle (or null, past the bound), the page's styling. Rule text
-// is read wherever the world may read it; a linked sheet it may not read counts by its file name. A <style> is named
-// by its id, if it has one, so a fail says which sheet changed.
+// Runs in the isolated world: the page's styling, read at once (ms 0) or once the page has been idle (null when it
+// has not been within ms). Rule text is read wherever the world may read it; a linked sheet it may not read counts by
+// its file name. A <style> is named by its id, if it has one, so a fail says which sheet changed.
 async function snapshot([own, ms]) {
-  const idle = await new Promise((done) => {
-    const late = setTimeout(() => done(false), ms)
-    requestIdleCallback(() => {
-      clearTimeout(late)
-      done(true)
+  if (ms) {
+    const idle = await new Promise((done) => {
+      const late = setTimeout(() => done(false), ms)
+      requestIdleCallback(() => {
+        clearTimeout(late)
+        done(true)
+      })
     })
-  })
-  if (!idle) return null
+    if (!idle) return null
+  }
   const rules = (s) => { try { return [...s.cssRules].map((r) => r.cssText).join('\n') } catch { return null } }
   const tag = (e) => e.localName + (e.id ? '#' + e.id : '')
   // Text as this browser reads it back, from a sheet of the isolated world's own.
@@ -84,15 +87,15 @@ export async function isolate(page, name) {
   }
 }
 
-/** A reader of the page's styling, in an isolated world of its own, each read made once the page has been idle. */
+/** A reader of the page's styling, in an isolated world of its own: at once, or with `idle` once the page has been
+    idle (null when it has not been within IDLE_MS). */
 export async function styleReader(page) {
   const run = await isolate(page, 'barkui-guard')
-  return async () => {
-    const read = await run(snapshot, [UI_SDK_SHEETS, IDLE_MS])
-    if (!read) throw new Error(NOT_IDLE)
-    return read
-  }
+  return (idle = false) => run(snapshot, [UI_SDK_SHEETS, idle ? IDLE_MS : 0])
 }
+
+/** Whether a UI SDK sheet the baseline holds is missing from the page: one UI SDK may not have written yet. */
+export const uiSdkMissing = (base, now) => base.sheets.some((b) => b.uiSdk && !now.sheets.some((s) => s.name === b.name))
 
 /** Whether a sheet left over after the pairing is UI SDK's own write since the baseline: its hidden sheet, or its
     reset holding every selector of a reset the baseline had (which it then stands for) or of none. */
@@ -134,6 +137,14 @@ export function styleChange(base, now) {
 export async function assertStyles(page, base, when) {
   const placed = page.barkPlacement ? await page.barkPlacement() : []
   // The placement fails first: a sheet's rule text may run over lines.
-  const change = [...placed, styleChange(base, await page.barkStyles())].filter(Boolean).join('; ')
+  let now = await page.barkStyles()
+  let late = null
+  if (uiSdkMissing(base, now)) {
+    const idle = await page.barkStyles(true)
+    if (idle) now = idle
+    else late = NOT_IDLE
+  }
+  const said = styleChange(base, now)
+  const change = [...placed, said, said && late].filter(Boolean).join('; ')
   if (change) throw new Error(`styled outside part.css ${when}: ${change}`)
 }
