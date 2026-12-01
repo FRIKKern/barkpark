@@ -77,8 +77,11 @@ defmodule Barkpark.PortableDoc.FieldVocabulary do
   # two halves of the moduledoc mapping that have no table of their own.
   @list_kinds ~w(bullet number)
   @of_types ~w(image divider code diagram)
-  # `link` is the only annotation portable-doc carries (moduledoc).
-  @annotation_types ~w(link)
+  # The two links portable-doc carries (moduledoc): `link`, and `internalLink`,
+  # which admits the `wikilink` document link. A field with no declared
+  # vocabulary takes both, as plain mutate does, so the field ops door does not
+  # refuse a wikilink the mutate door accepts in the same field.
+  @annotation_types ~w(link internalLink)
 
   @type vocabulary :: map()
 

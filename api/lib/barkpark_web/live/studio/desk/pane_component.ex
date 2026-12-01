@@ -387,7 +387,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         :if={@pane.kind == :list}
         id={@id}
         q={@q}
-        lit={@lit}
+        active={ListSearch.lit_id(assigns)}
         searching={ListSearch.searching?(assigns)}
         myself={@myself}
       />
@@ -453,7 +453,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
               <div :if={match?({:divider, _}, entry)} class="desk-divider">{elem(entry, 1)}</div>
               <div
                 :if={is_map(entry)}
-                id={@pane.kind == :list && ListSearch.item_id(@id, pos - 1)}
+                id={@pane.kind == :list && ListSearch.item_id(@id, entry, pos - 1)}
                 class={["dk-row", row.lit && "dk-lit", row.tick && "bulk-row"]}
                 data-lit={row.lit}
                 data-picked={row.tick && Bulk.picked?(@bulk, entry.next.id)}
