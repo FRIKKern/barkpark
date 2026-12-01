@@ -161,5 +161,7 @@ defmodule BarkparkWeb.Studio.DeskPresenceFieldTest do
   test "a link with a field opens its pane on it", %{conn: conn, base: base, a: a} do
     va = open(person(conn, "a"), "#{base};#{a},path=excerpt")
     assert has_element?(va, ~s([data-pane-editing][data-desk-path="excerpt"]))
+    # The script that focuses it, and sends the field this tab is in.
+    assert has_element?(va, ~s(#desk-panes[data-desk-presence*="bp-desk-presence.js"]))
   end
 end

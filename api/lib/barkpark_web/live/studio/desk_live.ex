@@ -891,6 +891,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       data-desk-vision-js={BarkparkWeb.StaticAssets.path("bp-desk-vision.js")}
       data-desk-new-doc={BarkparkWeb.StaticAssets.path("bp-desk-new-doc.js")}
       data-desk-leave={BarkparkWeb.StaticAssets.path("bp-desk-leave.js")}
+      data-desk-presence={BarkparkWeb.StaticAssets.path("bp-desk-presence.js")}
       style="flex: 1 1 auto; min-height: 0"
       phx-hook="Desk"
     >
