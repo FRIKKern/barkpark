@@ -71,12 +71,43 @@ defmodule Barkpark.Groq.PortableText do
     do: [inline_text(content)]
 
   defp doc_block_texts(%{"type" => "list", "items" => items}) when is_list(items),
-    do: Enum.map(items, &list_item_text/1)
+    do: list_texts(items)
 
   defp doc_block_texts(_block), do: []
 
-  defp list_item_text(%{"content" => content}), do: inline_text(content)
-  defp list_item_text(content), do: inline_text(content)
+  # A list item reads as the reader draws it: its `content`, else its `text`
+  # when `content` is missing or empty, then the items of each nested list
+  # under `children`, at any depth, each item its own block.
+  @list_types ~w(list ordered-list numbered_list bulletList bullet_list bulleted-list bulleted_list)
+
+  defp list_texts(items), do: Enum.flat_map(items, &list_item_texts/1)
+
+  defp list_item_texts(%{} = item), do: [item_text(item) | nested_list_texts(item)]
+
+  defp list_item_texts(item) when is_binary(item) do
+    case Jason.decode(item) do
+      {:ok, [%{} | _] = nodes} -> [inline_text(nodes)]
+      _ -> [item]
+    end
+  end
+
+  defp list_item_texts(content), do: [inline_text(content)]
+
+  defp item_text(%{"content" => [_ | _] = content}), do: inline_text(content)
+  defp item_text(%{"text" => text}) when is_binary(text), do: text
+  defp item_text(_item), do: ""
+
+  defp nested_list_texts(%{"children" => children}) when is_list(children) do
+    Enum.flat_map(children, fn
+      %{"type" => type, "items" => items} when type in @list_types and is_list(items) ->
+        list_texts(items)
+
+      _child ->
+        []
+    end)
+  end
+
+  defp nested_list_texts(_item), do: []
 
   defp inline_text(nodes) when is_list(nodes), do: Enum.map_join(nodes, &inline_text/1)
   defp inline_text(%{"type" => "text", "value" => v}) when is_binary(v), do: v

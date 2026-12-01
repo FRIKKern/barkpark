@@ -197,10 +197,11 @@ defmodule Barkpark.Content.Forms do
       # "Select…" placeholder (value "") — the only choice that posts "". So a
       # posted "" beside a non-empty stored value means "never touched": keep
       # the stored value instead of letting an edit of ANOTHER field erase it.
+      # Sanity's `options: {list: […]}` draws the same <select>.
       %{"type" => "select", "name" => key, "options" => opts}, acc
-      when is_binary(key) and is_list(opts) ->
+      when is_binary(key) and (is_list(opts) or is_map(opts)) ->
         stored = Map.get(base_content, key)
-        valid = Enum.map(Barkpark.Content.SelectOptions.normalize(opts), & &1.value)
+        valid = Barkpark.Content.SelectOptions.values(Barkpark.Content.SelectOptions.list(opts))
 
         case Map.fetch(acc, key) do
           {:ok, ""} when is_binary(stored) and stored != "" ->

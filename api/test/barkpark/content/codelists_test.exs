@@ -342,6 +342,23 @@ defmodule Barkpark.Content.CodelistsTest do
     end
   end
 
+  describe "memberships/1" do
+    test "memberships/1 skips a code holding a NUL byte without a query error" do
+      {:ok, _} =
+        Codelists.register("plugin-a", "plugin-a:nul", %{
+          issue: "1",
+          values: [%{code: "A01", translations: [%{language: "eng", label: "A"}]}]
+        })
+
+      good = {"plugin-a", "plugin-a:nul", "A01"}
+      nul = {"plugin-a", "plugin-a:nul", "A0\0"}
+
+      assert Codelists.memberships([good, nul]) == %{good => true}
+      assert Codelists.memberships([nul]) == %{}
+      assert {:ok, _} = Barkpark.Repo.query("SELECT 1")
+    end
+  end
+
   describe "list/1" do
     test "returns codelists registered under a plugin" do
       {:ok, _} = Codelists.register("plugin-a", "plugin-a:one", %{issue: "1", values: []})

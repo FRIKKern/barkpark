@@ -257,6 +257,46 @@ defmodule BarkparkWeb.Studio.DeskNewDocTest do
       assert stored.content["note"] == "Read the terms"
     end
 
+    # The LiveView reads the wall clock, so the editor's zone is one a day
+    # away from UTC right now: +14 from 10:00 UTC, -11 before it.
+    test "a shared schema's new document gets $today in the editor's workspace zone", c do
+      day = "nd_day_#{System.unique_integer([:positive])}"
+      zone = if DateTime.utc_now().hour >= 10, do: "Pacific/Kiritimati", else: "Pacific/Pago_Pago"
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => day,
+            "title" => "New doc day",
+            "visibility" => "public",
+            "initial_values" => %{"day" => "$today"},
+            "fields" => [
+              %{"name" => "title", "title" => "Title", "type" => "string"},
+              %{"name" => "day", "title" => "Day", "type" => "string"}
+            ]
+          },
+          @dataset
+        )
+
+      # Shared: no workspace, project or dataset of its own.
+      {1, _} =
+        Repo.update_all(from(s in Content.SchemaDefinition, where: s.name == ^day),
+          set: [workspace_id: nil, project_id: nil, dataset_id: nil]
+        )
+
+      {:ok, _} = Tenancy.set_workspace_time_zone(Tenancy.get_default_workspace(), zone)
+
+      view = open(c.conn, "#{c.base}/#{day}")
+      id = day |> then(&create(view, &1, &1)) |> id_of()
+      EditorPost.change(view, %{"doc" => %{"title" => "Today probe"}})
+
+      {:ok, stored} = Content.get_document("drafts." <> id, day, @dataset)
+      now = DateTime.utc_now()
+      expected = Barkpark.Content.Today.date(%{now: now, zone: zone})
+      refute expected == Date.to_iso8601(DateTime.to_date(now))
+      assert stored.content["day"] == expected
+    end
+
     test "its URL opens the same new document again before the first edit", c do
       view = open(c.conn, "#{c.base}/#{c.post}")
       landed = create(view, c.post, "nd-by-alan")

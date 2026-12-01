@@ -6,7 +6,8 @@
 // reading as the form's `autosave` under `_bp_left`.
 //
 // Runs the TRACKED asset api/priv/static/assets/bp-rt-leaving.js under jsdom,
-// with root.html.heex's own onPatchStart / onPatchEnd callbacks.
+// with root.html.heex's own onPatchStart / onPatchEnd callbacks, which send
+// the bp:patch-start and bp:patch-end window events it listens to.
 // Run: node ../paper-editor-host-tests/__rt_leaving.test.mjs
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -94,10 +95,21 @@ const check = async (name, fn) => {
   }
 };
 
-await check("root.html.heex hands every patch to bp-rt-leaving.js, and the editor loads it", async () => {
-  assert.match(START, /BarkparkRtLeaving\?\.start\(\)/);
-  assert.match(END, /BarkparkRtLeaving\?\.end\(liveSocket\)/);
+await check("root.html.heex sends every patch as window events, and the editor loads bp-rt-leaving.js", async () => {
+  assert.match(START, /dispatchEvent\(new CustomEvent\("bp:patch-start"\)\)/);
+  assert.match(END, /dispatchEvent\(new CustomEvent\("bp:patch-end", \{ detail: \{ liveSocket \} \}\)\)/);
+  assert.doesNotMatch(START + END, /BarkparkRtLeaving/, "the root names no consumer");
   assert.match(RTE, /\["bp-rt-leaving\.js", "bpRtLeaving"\]/);
+});
+
+await check("any script can listen to the patch events: start, then end with the liveSocket (task-3469c917634da9d3)", async () => {
+  const { window, patch } = setup();
+  const seen = [];
+  window.addEventListener("bp:patch-start", (e) => seen.push(["start", e.detail]));
+  window.addEventListener("bp:patch-end", (e) => seen.push(["end", e.detail.liveSocket]));
+  patch((doc) => seen.push(["patch", doc.getElementById("w1") != null]));
+  assert.deepEqual(seen.map(([k]) => k), ["start", "patch", "end"]);
+  assert.equal(seen[2][1], window.liveSocket);
 });
 
 await check("an editor a patch removes while A's words wait posts the form as the page held it", async () => {

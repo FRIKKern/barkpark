@@ -54,7 +54,7 @@ func refsSource(t *testing.T) (*mediaFakeServer, manifest.Context) {
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == "/w/ws/p/proj/v1/schemas/production" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"schemas": schemas})
+			_ = json.NewEncoder(w).Encode(map[string]any{"schemas": schemas, "definition": "stored"})
 			return
 		}
 		m.handle(w, r)
