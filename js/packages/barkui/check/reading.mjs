@@ -12,17 +12,17 @@ export async function readView(page, part, waits = []) {
   const sel = `[data-part="${part.name}"]`
   const world = page.barkCheck
   const scale = page.barkScale
-  const frame = () => world(() => window.__barkCheck.frame())
   // Every capture goes through capture.mjs: the page at rest, or red by name.
   const shoot = (clip) => capture(page, world, clip)
   // The stage's box, widened to whole CSS pixels (so whole device pixels too): a capture's pixels are the page's own.
   // With a box of the part's layers open in the top layer, the capture covers that box too, and what the page draws
   // behind it is captured first with the open boxes hidden (layers.mjs).
-  await world(() => window.__barkCheck.still('a reading'))
+  // One call to the page asks both, in this order: rest first, then whether its first full-page shot is taken.
+  const shotOnce = await world(async () => (await window.__barkCheck.still('a reading'), window.__barkFullShot === true))
   // A page's first shot is a full-page one (capture.mjs), and that shot lays the page out again: Playwright's drops a
   // phone's coarse pointer, and text above the stage can take another height, so the stage can stand elsewhere after
   // it. On a page with no such shot yet, one is taken of the stage first and thrown away; everything is measured after.
-  if (!(await world(() => window.__barkFullShot === true))) {
+  if (!shotOnce) {
     await shoot(await world((s) => {
       const r = document.querySelector(s).getBoundingClientRect()
       const [x, y] = [Math.floor(r.left + scrollX), Math.floor(r.top + scrollY)]
@@ -52,24 +52,22 @@ export async function readView(page, part, waits = []) {
   }, [sel, open.boxes])
   if (open.boxes.length) {
     try {
-      await world(() => window.__barkCheck.hideLayers(true))
-      await frame()
+      await world(async () => (window.__barkCheck.hideLayers(true), await window.__barkCheck.frame()))
       const behind = await shoot(clip)
       await world(([png, c, k]) => window.__barkCheck.under(png, c, k), [behind, clip, scale])
     } finally {
-      await world(() => window.__barkCheck.hideLayers(false))
-      await frame()
+      await world(async () => (window.__barkCheck.hideLayers(false), await window.__barkCheck.frame()))
     }
   }
   try {
     const can = page.barkCensus ? await page.barkCensus(part) : []
-    return { ...(await readNow(page, part, waits, { sel, world, scale, frame, shoot, clip })), unnamed: open.unnamed, can }
+    return { ...(await readNow(page, part, waits, { sel, world, scale, shoot, clip })), unnamed: open.unnamed, can }
   } finally {
     if (open.boxes.length) await world(() => window.__barkCheck.under(null))
   }
 }
 
-async function readNow(page, part, waits, { sel, world, scale, frame, shoot, clip }) {
+async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
@@ -77,8 +75,11 @@ async function readNow(page, part, waits, { sel, world, scale, frame, shoot, cli
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
-    const at = await ref.world((list) => window.__barkCheck.alone(list), specs)
-    await ref.world(() => window.__barkCheck.frame())
+    const at = await ref.world(async (list) => {
+      const at = window.__barkCheck.alone(list)
+      await window.__barkCheck.frame()
+      return at
+    }, specs)
     const png = await capture(ref.page, ref.world, at)
     await world((list) => window.__barkCheck.keep(list), await ref.world(([p, c, k]) => window.__barkCheck.measureAlone(p, c, k), [png, at, scale]))
   }
@@ -87,22 +88,24 @@ async function readNow(page, part, waits, { sel, world, scale, frame, shoot, cli
   let drawn
   const without = {}
   try {
-    await world(() => window.__barkCheck.caret(false))
-    await world(() => window.__barkCheck.selection(false))
-    await frame()
+    // Each change of the checker's and the frame after it go to the page in one call, in the order they always ran.
+    await world(async () => {
+      window.__barkCheck.caret(false)
+      window.__barkCheck.selection(false)
+      await window.__barkCheck.frame()
+    })
     drawn = await shoot(clip)
     for (const what of ['glyphs', 'graphics']) {
-      await world((w) => window.__barkCheck.unpaint(w), what)
-      await frame()
+      await world(async (w) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame()), what)
       without[what] = await shoot(clip)
     }
   } finally {
-    await world(() => {
+    await world(async () => {
       window.__barkCheck.unpaint(null)
       window.__barkCheck.caret(true)
       window.__barkCheck.selection(true)
+      await window.__barkCheck.frame()
     })
-    await frame()
   }
   const pairs = waits.map((w) => [w.text, w.ground])
   const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics, clip, scale, sel, pairs])
