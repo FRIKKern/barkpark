@@ -55,9 +55,28 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   def term(_q), do: nil
 
-  @doc "The id of row `i` of a pane (0-based): what `aria-activedescendant` names."
-  @spec item_id(String.t(), non_neg_integer()) :: String.t()
-  def item_id(pane_id, i), do: "#{pane_id}-item-#{i}"
+  @doc """
+  The id of a pane's row: what `aria-activedescendant` names. A row that
+  opens a document is keyed by that document (percent-encoded), so a re-sort
+  moves the id with its row and a focused row still names its own document;
+  a row that opens nothing keeps its place `i` (0-based).
+  """
+  @spec item_id(String.t(), map(), non_neg_integer()) :: String.t()
+  def item_id(pane_id, %{next: %{id: id}}, _i) when is_binary(id),
+    do: "#{pane_id}-doc-#{URI.encode(id, &URI.char_unreserved?/1)}"
+
+  def item_id(pane_id, _entry, i), do: "#{pane_id}-item-#{i}"
+
+  @doc "The lit row's id, or nil when no row is lit."
+  @spec lit_id(map()) :: String.t() | nil
+  def lit_id(%{id: pane_id, lit: lit} = assigns) do
+    with true <- searching?(assigns),
+         %{} = entry <- assigns.data.result.entries |> Enum.filter(&is_map/1) |> Enum.at(lit) do
+      item_id(pane_id, entry, lit)
+    else
+      _ -> nil
+    end
+  end
 
   @doc "The id of a pane's rows: what the box `aria-controls`."
   @spec rows_id(String.t()) :: String.t()
@@ -81,7 +100,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   attr :id, :string, required: true, doc: "the pane's id"
   attr :q, :string, required: true
-  attr :lit, :integer, required: true
+  attr :lit, :string, required: true, doc: "the lit row's id (`lit_id/1`), or nil"
   attr :searching, :boolean, required: true
   attr :myself, :any, required: true
 
@@ -119,7 +138,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           aria-autocomplete="list"
           aria-expanded={to_string(@searching)}
           aria-controls={rows_id(@id)}
-          aria-activedescendant={@searching && item_id(@id, @lit)}
+          aria-activedescendant={@searching && @lit}
           phx-keydown="list-search-key"
           phx-target={@myself}
         />
