@@ -25,6 +25,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias BarkparkWeb.Studio.StudioLive.Handlers.{
     RemoteValues,
     RichTextRemote,
+    ShiftedRows,
     TextConfirmed,
     UnsavedBases,
     UnsavedObjects
@@ -392,6 +393,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         # it kept as A's, numbered past A's post (task-976a2908795ae677).
         |> RemoteValues.push_rows(local, form)
         |> RemoteValues.note_rows(base, theirs, form)
+        |> ShiftedRows.mark(keys, base, theirs, form)
         |> RichTextRemote.push(local, form)
         |> PostedEdits.remote(local, form)
         |> assign(

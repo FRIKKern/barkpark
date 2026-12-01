@@ -290,7 +290,91 @@ defmodule BarkparkWeb.Studio.LiveKeylessRowTest do
 
       assert noted(a) == []
     end
+
+    # task-01c8574be60eee39 (#30935 review, Q11). In one save B puts nX in
+    # front and edits the row it pushed down. A's dirty form still holds 2
+    # rows, so A's post wrote them over B's 3: "n1 B" and nX were lost.
+    test "#{surface} dirty: A typed in r0, one B save puts a row in front and edits the row it pushed down: the list is held whole",
+         c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, [keyless("nX"), keyless("n1 B"), keyless("n2")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+
+      {_, seen} = remote_taken(a, inputs, seen, nil)
+      a_posts(a, Map.put(drawn(a), @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      # On main: ["nX", "n2"].
+      assert eventually(fn -> doc_notes(c) == ["nX", "n1 B", "n2"] end), inspect(doc_notes(c))
+      assert told?(a)
+      # A's words wait in the form, unsaved, the list's autosave paused.
+      assert form_notes(a) == ["n1 AX", "n2"]
+      assert held?(a)
+    end
+
+    # The hold leaves the list out of A's post: B's save during the hold
+    # is kept, not the list A's socket last drew.
+    test "#{surface} dirty: the list B shifted stays held, and B's next save in it is kept",
+         c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, [keyless("nX"), keyless("n1 B"), keyless("n2")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+      {_, seen} = remote_taken(a, inputs, seen, nil)
+      a_posts(a, Map.put(drawn(a), @n0, "n1 A"), seen, "n1 AX", @n0)
+      assert eventually(fn -> doc_notes(c) == ["nX", "n1 B", "n2"] end), inspect(doc_notes(c))
+
+      # B's second save; A posts before and after its frame lands.
+      store(c, [keyless("nX"), keyless("n1 B"), keyless("n2 B")])
+      a_posts(a, drawn(a), seen, "n1 AXY", @n0)
+      assert eventually(fn -> form_notes(a) == ["n1 AXY", "n2"] end), inspect(form_notes(a))
+      a_posts(a, drawn(a), seen, "n1 AXYZ", @n0)
+
+      assert doc_notes(c) == ["nX", "n1 B", "n2 B"]
+      assert told?(a) and held?(a)
+    end
+
+    # An explicit Save writes A's list, as it writes every field the banner
+    # names; the banner ends with it.
+    test "#{surface} dirty: the list B shifted is written by an explicit Save, which ends the banner",
+         c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, [keyless("nX"), keyless("n1 B"), keyless("n2")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+      {_, seen} = remote_taken(a, inputs, seen, nil)
+      a_posts(a, Map.put(drawn(a), @n0, "n1 A"), seen, "n1 AX", @n0)
+      assert eventually(fn -> doc_notes(c) == ["nX", "n1 B", "n2"] end), inspect(doc_notes(c))
+
+      EditorPost.hook(a, "save", Map.put(drawn(a), "_bp_seen", Jason.encode!(seen)))
+      render(a)
+
+      assert eventually(fn -> doc_notes(c) == ["n1 AX", "n2"] end), inspect(doc_notes(c))
+      refute told?(a)
+    end
+
+    # Control: B only appends a row. Rows pair by index as before, and the
+    # list is not held whole.
+    test "#{surface} dirty control: B appends a row: the list is not held whole", c do
+      {a, inputs, seen} = live_page(c, @surface, rows(:keyless, "n1", "n2"))
+      dirty(a, &List.update_at(&1, 0, fn r -> Map.put(r, "note", "n1 A") end))
+
+      store(c, rows(:keyless, "n1", "n2") ++ [keyless("n3")])
+      assert eventually(fn -> told?(a) end), "B's frame raised no banner: no test"
+      {_, seen} = remote_taken(a, inputs, seen, nil)
+      a_posts(a, Map.put(drawn(a), @n0, "n1 A"), seen, "n1 AX", @n0)
+
+      # A's words are written at r0, and the list's autosave is not paused.
+      # (B's appended row is lost: task-04dde6cc65825a60.)
+      assert eventually(fn -> hd(doc_notes(c)) == "n1 AX" end), inspect(doc_notes(c))
+      refute held?(a)
+    end
   end
+
+  defp form_notes(a), do: Enum.map(assigns(a).editor_form["rows"], & &1["note"])
 
   defp dirty(a, rows_fun) do
     :sys.replace_state(a.pid, fn state ->

@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowAt
   alias BarkparkWeb.Studio.StudioLive.Handlers.RowMounts
   alias BarkparkWeb.Studio.StudioLive.Handlers.SaveTells
+  alias BarkparkWeb.Studio.StudioLive.Handlers.ShiftedRows
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextRejoin
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextUnderLock
@@ -730,6 +731,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
             :autosave
           )
 
+        # A list B shifted under A's dirty form is left as stored (`ShiftedRows`).
+        {doc, shifted} = ShiftedRows.split(socket, doc)
+
         based =
           socket
           |> RemoteValues.put_bases(keys, params["_bp_seen"], path)
@@ -771,6 +775,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           |> settle_dirty(keys)
           |> TextUnderLock.hold(text_held, doc)
           |> TextRejoin.hold(typed)
+          |> ShiftedRows.hold(shifted, sent)
           |> TextConfirmed.confirm(targets, posted)
           |> RowConfirmed.confirm(rows, sent, params["_bp_seen"])
           |> PlainRowText.confirm(plain, sent, params["_bp_seen"])
