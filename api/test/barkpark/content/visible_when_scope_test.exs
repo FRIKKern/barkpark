@@ -43,6 +43,23 @@ defmodule Barkpark.Content.VisibleWhenScopeTest do
       assert FieldVisibility.visible?(field, %{"kind" => "url"})
       refute FieldVisibility.visible?(field, %{"kind" => "doc"})
     end
+
+    test "count_eq 2.0 counts like count_eq 2" do
+      f = fn op, n ->
+        %{"visibleWhen" => %{"field" => "banners", "operator" => op, "value" => n}}
+      end
+
+      two = %{"banners" => [%{}, %{}]}
+      one = %{"banners" => [%{}]}
+
+      assert FieldVisibility.visible?(f.("count_eq", 2.0), two)
+      refute FieldVisibility.visible?(f.("count_eq", 2.0), one)
+      refute FieldVisibility.visible?(f.("count_neq", 2.0), two)
+      assert FieldVisibility.visible?(f.("count_gt", 1.0), two)
+      refute FieldVisibility.visible?(f.("count_lt", 2.0), two)
+      # a non-whole float stays unevaluable, so the field shows
+      assert FieldVisibility.visible?(f.("count_eq", 2.5), one)
+    end
   end
 
   # Ruling on task-9905a69475b1ff3b, option (b): scope changes what Studio shows,

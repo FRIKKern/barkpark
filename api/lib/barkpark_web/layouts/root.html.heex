@@ -3868,12 +3868,12 @@
       border: 1px solid var(--border-muted); border-radius: var(--radius-sm);
       background: var(--bg-card); padding: 12px 14px; margin-bottom: 12px;
     }
-    .bp-field-title {
-      padding: 0 6px; margin-left: -6px;
-      font-size: var(--text-xs); font-weight: 600; text-transform: uppercase;
-      letter-spacing: 0.04em; color: var(--fg-muted);
-    }
+    .bp-field-title { padding: 0 6px; margin-left: -6px; font-size: var(--text-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-muted); }
     .bp-field-body { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+    /* An arrayOf whose `of` names no type: its items as read-only chips, spaced and
+       wrapping long JSON items (ArrayField). The desk draws its own under `.dk`. */
+    .bp-array-read-only-items { display: flex; flex-wrap: wrap; gap: 4px; }
+    .bp-array-read-only-items .tag { padding: 2px 8px; border-radius: var(--radius-sm); background: var(--bg-muted); color: var(--fg); font-size: var(--text-sm); overflow-wrap: anywhere; }
     .bp-subfield { display: flex; flex-direction: column; gap: 4px; }
     .bp-field-label {
       font-size: var(--text-2xs); font-weight: 600; text-transform: uppercase;
