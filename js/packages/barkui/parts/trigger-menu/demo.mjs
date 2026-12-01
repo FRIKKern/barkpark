@@ -1,15 +1,10 @@
 // Showroom only: "/" in the Note opens the block kinds. Choosing one takes the "/" and what was typed after it out of
 // the Note, as an editor's slash menu does, and the block chosen is written out beside it, so a choice can be seen.
+// The status is left empty, so UI SDK says the count and the keys in it a moment after typing pauses.
 export default function demo(root) {
   const menu = root.querySelector('#trigger-menu-blocks')
   const out = root.querySelector('#trigger-menu-blocks-chosen')
-  const status = root.querySelector('#trigger-menu-blocks-status')
   menu.triggers = [{ char: '/', insert: () => '' }]
-  // The status has words of its own, so UI SDK leaves it alone and nothing in it changes on a timer; it is written
-  // here, as the list opens and closes, for screen readers.
-  menu.addEventListener('openchange', (event) => {
-    status.textContent = event.detail.value ? 'Block kinds listed. Up and Down to choose, Enter to insert, Escape to close' : 'Type / for a block kind'
-  })
   menu.addEventListener('itemselect', (event) => {
     const item = root.querySelector(`#trigger-menu-blocks-content [data-slot="trigger-menu-item"][value="${event.detail.value}"]`)
     out.textContent = `Inserted ${item ? item.textContent.trim() : event.detail.value}`

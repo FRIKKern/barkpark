@@ -3,7 +3,7 @@
 // alone, so it may not reach anything else in this file. An expect returns true or a reason. Keys go through the
 // browser's own input pipeline, one key per entry, on a US layout. The check focuses the part's heading first; the
 // first Tab lands on the Note (the pinned rows are inert), which is empty. The block kinds, in order: Paragraph,
-// Heading, Quote (Text), then Image, Video (disabled), File (Media). UI SDK highlights the first kind when the list
+// Heading (Text), then Image and the disabled Video (Media). UI SDK highlights the first kind when the list
 // opens; its arrows stop on a disabled kind, as the listbox pattern asks, and Enter there chooses nothing. Focus
 // stays in the Note throughout: the list is pointed at by aria-controls, never focused.
 
@@ -32,15 +32,15 @@ export const steps = [
       if (document.activeElement !== note) return `focus is on ${h.describe(document.activeElement)}`
       if (note.value !== '/') return `the Note holds ${JSON.stringify(note.value)}`
       const shown = [...root.querySelectorAll('#trigger-menu-blocks-content [data-slot="trigger-menu-item"]:not([hidden])')]
-      if (shown.length !== 6) return `${shown.length} block kinds are shown, not 6`
+      if (shown.length !== 4) return `${shown.length} block kinds are shown, not 4`
       const lit = root.querySelectorAll('#trigger-menu-blocks-content [data-highlighted]')
       return (lit.length === 1 && lit[0] === root.querySelector('#trigger-menu-blocks-paragraph')) || `highlighted: ${[...lit].map((e) => h.describe(e)).join(', ') || 'nothing'}`
     },
     ax: { '#trigger-menu-blocks-list': { role: 'listbox' }, '#trigger-menu-blocks-paragraph': { role: 'option', name: 'Paragraph' } },
   },
   {
-    name: 'Four ArrowDown presses move the highlight from Paragraph to the disabled Video, focus kept in the Note',
-    keys: ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown'],
+    name: 'Three ArrowDown presses move the highlight from Paragraph to the disabled Video, focus kept in the Note',
+    keys: ['ArrowDown', 'ArrowDown', 'ArrowDown'],
     expect: (root, h) => {
       if (!root.querySelector('#trigger-menu-blocks-content').matches(':popover-open')) return 'the list is not open'
       const note = root.querySelector('#trigger-menu-note')
