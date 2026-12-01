@@ -1508,8 +1508,12 @@ defmodule Barkpark.PortableDoc.Render.Components do
       end
 
     ~s|<div style="margin-top: 4px;"><div style="overflow-wrap: anywhere;">| <>
-      ~s|#{escape_html(to_string(question))}</div>#{chips}</div>|
+      ~s|#{escape_html(question_text(question))}</div>#{chips}</div>|
   end
+
+  # A question that is a list or a map passes Validate; draw it as no text.
+  defp question_text(q) when is_binary(q) or is_number(q) or is_atom(q), do: to_string(q)
+  defp question_text(_), do: ""
 
   # The card status words — pending, or a terminal decision glyph. Reused by all
   # three interactive cards (the block's own read-only badge; the TUI footer's
