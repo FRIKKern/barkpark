@@ -2182,6 +2182,7 @@ defmodule Barkpark.Content.Writer do
   # ── Envelope coercion + id/rev generation ─────────────────────────────────
 
   @reserved_in ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt doc_id type dataset rev title status content)
+  @derived_envelope_keys ~w(_draft _publishedId _createdAt _updatedAt)
 
   @doc false
   def from_envelope(attrs, own_status? \\ false) do
@@ -2191,6 +2192,10 @@ defmodule Barkpark.Content.Writer do
       # used to silently DROP the supplied id (create fell back to a generated
       # task-### id), which broke every doc example that followed the id.
       Map.has_key?(attrs, "content") and is_map(Map.get(attrs, "content")) ->
+        # The derived envelope keys never belong in content: a read drops them
+        # (`Envelope.render/3`), so a stored copy is invisible and stale.
+        attrs = Map.update!(attrs, "content", &Map.drop(&1, @derived_envelope_keys))
+
         case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
           {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
           _ -> attrs

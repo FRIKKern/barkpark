@@ -312,4 +312,67 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "reserved envelope keys never reach stored content" do
+    # Read the row from the Repo: the envelope drops these keys on read, so a
+    # read through it could never see the stored copy.
+    defp stored_content(doc_id) do
+      Barkpark.Repo.get_by!(Barkpark.Content.Document, doc_id: doc_id, dataset: "test").content
+    end
+
+    @reserved_set %{
+      "_createdAt" => "2001-01-01T00:00:00Z",
+      "_updatedAt" => "2001-01-01T00:00:00Z",
+      "_draft" => false,
+      "_publishedId" => "someone-else"
+    }
+
+    test "a patch setting _createdAt leaves the stored content without that key", %{conn: conn} do
+      doc = create_draft!("rk-patch")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "patch" => %{
+                "id" => doc.doc_id,
+                "type" => "post",
+                "set" => Map.put(@reserved_set, "note", "kept")
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200, resp.resp_body
+      content = stored_content(doc.doc_id)
+      assert content["note"] == "kept"
+
+      for key <- Map.keys(@reserved_set) do
+        refute Map.has_key?(content, key), "#{key} was stored in content: #{inspect(content)}"
+      end
+    end
+
+    test "a create with a content map drops the reserved keys", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{
+              "create" => %{
+                "_id" => "rk-create",
+                "_type" => "post",
+                "content" => Map.put(@reserved_set, "note", "kept")
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 200, resp.resp_body
+      content = stored_content("drafts.rk-create")
+      assert content["note"] == "kept"
+
+      for key <- Map.keys(@reserved_set) do
+        refute Map.has_key?(content, key), "#{key} was stored in content: #{inspect(content)}"
+      end
+    end
+  end
 end
