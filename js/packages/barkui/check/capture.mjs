@@ -16,13 +16,32 @@ export const captureSentence = () =>
 /** Whether a box placed against the view (position fixed or sticky, or inside one) is drawn in `c` where it lies in
     the view: what the browser draws at every 8th pixel of the clip inside the view, and the boxes that hold it, are
     asked for their position. Only what is drawn is asked, so a box the browser skips (a closed details' content) is
-    not brought up to date by the question. Runs in the check's world; it is sent alone. */
+    not brought up to date by the question. Runs in the check's world; it is sent alone.
+    The boxes placed against the view are found first, by one walk of what the page draws (the walk inPieces makes):
+    each element whose position is fixed or sticky, its own content not walked further, as being inside one is the
+    same answer. Everything the browser draws at a point is in that walk, and so is each box that holds it, so with
+    none found nothing at any point can be one, and no point is asked; otherwise each element drawn at a point is
+    looked up among them and its holders. Where the walk meets content the browser may skip (content-visibility other
+    than visible, a closed details' content), which it does not walk, it asks every point and every holder's position
+    as before. */
 function pinnedIn(c) {
+  const placedHere = new Set()
+  let skips = false
+  const walk = (el) => {
+    const s = getComputedStyle(el)
+    if (s.display === 'none') return
+    if (['fixed', 'sticky'].includes(s.position)) return void placedHere.add(el)
+    if (s.contentVisibility !== 'visible') return void (skips = true)
+    for (const k of el.children) if (el.localName === 'details' && !el.open && k !== el.querySelector(':scope > summary')) skips = true
+    else walk(k)
+  }
+  walk(document.documentElement)
+  if (!skips && !placedHere.size) return false
   const [l, t] = [Math.max(c.x, scrollX), Math.max(c.y, scrollY)]
   const [r, b] = [Math.min(c.x + c.w, scrollX + innerWidth), Math.min(c.y + c.h, scrollY + innerHeight)]
   const hit = new Set()
   for (let y = t; y < b; y += 8) for (let x = l; x < r; x += 8) for (const n of document.elementsFromPoint(x - scrollX, y - scrollY)) hit.add(n)
-  const placed = (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement))
+  const placed = skips ? (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement)) : (n) => n && (placedHere.has(n) || placed(n.parentElement))
   return [...hit].some(placed)
 }
 
