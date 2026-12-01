@@ -4,7 +4,7 @@
 // a side-effect `import "@portable-doc/editor"`) registers two custom
 // elements on `customElements`. These declarations type those elements, their
 // attributes, events, globals, public classes and theme tokens. EMBED-CONTRACT.md
-// (v1.23.0) is the normative spec for both elements; these types follow
+// (v1.24.0) is the normative spec for both elements; these types follow
 // src/index.js and src/canvas/index.js. src/__contract_truth.test.mjs fails when
 // this file, EMBED-CONTRACT.md's surface index and the element classes disagree.
 
@@ -498,6 +498,8 @@ export interface ToolbarState {
   list: ToolbarList | null;
   link: { href: string } | null;
   wikilink: { target: string; docId: string | null } | null;
+  /** 1.24.0. The document link the caret is in; else, for a collapsed caret, the one just before it, then the one just after. */
+  wikilinkAtCaret: { target: string; docId: string | null } | null;
   selection: { empty: boolean; inBlockType: string | null };
 }
 
