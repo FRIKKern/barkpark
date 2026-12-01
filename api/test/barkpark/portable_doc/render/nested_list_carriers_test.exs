@@ -69,12 +69,12 @@ defmodule Barkpark.PortableDoc.Render.NestedListCarriersTest do
     end
   end
 
+  # A paragraph held in `children` is drawn now (render_list_children_test.exs).
   test "invalid nested fields remain opaque and do not alter the flat reader" do
     for children <- [
           nil,
           "not a list",
           %{},
-          [%{"type" => "paragraph", "text" => "opaque"}],
           [%{"type" => "list", "items" => "invalid"}]
         ] do
       item = %{"id" => "item", "text" => "Flat", "audit" => true}
