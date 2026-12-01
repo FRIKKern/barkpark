@@ -12,7 +12,8 @@ defmodule Barkpark.Content.DocumentSize do
   `Barkpark.Content.Document.changeset/2`, the one changeset every write door
   goes through (mutate, Studio save, paper and block ops, plugins), and only
   when `title` or `content` changes, so a status-only update to an old large
-  row is never blocked.
+  row is never blocked. `Barkpark.Content.Writer` also runs `check/2` before
+  its schema check, so the size refusal comes first.
 
   Default 10 MB (`@default_max_bytes`). Set `config :barkpark,
   :max_document_bytes, n` or `BARKPARK_MAX_DOCUMENT_BYTES` (runtime.exs) to
@@ -62,17 +63,49 @@ defmodule Barkpark.Content.DocumentSize do
          true <- Map.has_key?(cs.changes, :content) or Map.has_key?(cs.changes, :title),
          size when size > limit <-
            measure(Ecto.Changeset.get_field(cs, :title), Ecto.Changeset.get_field(cs, :content)) do
-      Ecto.Changeset.add_error(
-        cs,
-        :content,
-        "document is %{size} bytes, over the %{limit}-byte limit",
-        validation: :document_too_large,
-        size: size,
-        limit: limit
-      )
+      too_large(cs, size, limit)
     else
       _ -> cs
     end
+  end
+
+  @doc """
+  The same guard, run on a document and the attrs about to be written,
+  before the changeset exists. `Barkpark.Content.Writer` calls it ahead of
+  the schema check, so an oversized document is refused 413 without walking
+  every field rule first (and not 422 on an enforcing dataset). Returns
+  `{:error, changeset}` carrying the error `validate/1` adds, else `:ok`. A
+  title and content equal to the stored ones are not measured, as in
+  `validate/1`.
+  """
+  @spec check(struct(), map()) :: :ok | {:error, Ecto.Changeset.t()}
+  def check(%{title: old_title, content: old_content} = doc, attrs) when is_map(attrs) do
+    title = attr(attrs, :title, old_title)
+    content = attr(attrs, :content, old_content)
+
+    with limit when is_integer(limit) <- max_bytes(),
+         true <- title != old_title or content != old_content,
+         size when size > limit <- measure(title, content) do
+      {:error, doc |> Ecto.Changeset.change() |> too_large(size, limit)}
+    else
+      _ -> :ok
+    end
+  end
+
+  def check(_doc, _attrs), do: :ok
+
+  defp attr(attrs, key, default),
+    do: Map.get(attrs, Atom.to_string(key), Map.get(attrs, key, default))
+
+  defp too_large(cs, size, limit) do
+    Ecto.Changeset.add_error(
+      cs,
+      :content,
+      "document is %{size} bytes, over the %{limit}-byte limit",
+      validation: :document_too_large,
+      size: size,
+      limit: limit
+    )
   end
 
   @doc """

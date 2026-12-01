@@ -137,6 +137,66 @@ defmodule BarkparkWeb.DocumentSizeCapTest do
     assert cs.valid?, inspect(cs.errors)
   end
 
+  test "an oversized document that also breaks an error-level rule on an enforcing dataset is refused 413 document_too_large, not 422",
+       %{conn: conn} do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "rulepost",
+          "title" => "Rule post",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "must", "type" => "string", "validation" => %{"required" => true}}
+          ]
+        },
+        @ds
+      )
+
+    # Stored while the dataset still advises: no `must`.
+    assert mutate(conn, [
+             %{"create" => %{"_id" => "rule-old", "_type" => "rulepost", "body" => "small"}}
+           ]).status == 200
+
+    previous = Application.get_env(:barkpark, Barkpark.Content.Validation)
+    Application.put_env(:barkpark, Barkpark.Content.Validation, enforce_datasets: [@ds])
+
+    on_exit(fn ->
+      if previous,
+        do: Application.put_env(:barkpark, Barkpark.Content.Validation, previous),
+        else: Application.delete_env(:barkpark, Barkpark.Content.Validation)
+    end)
+
+    # The rule alone is a 422 here, so the 413s below come from the size check.
+    assert mutate(conn, [
+             %{"create" => %{"_id" => "rule-small", "_type" => "rulepost", "body" => "x"}}
+           ]).status == 422
+
+    create =
+      mutate(conn, [
+        %{"create" => %{"_id" => "rule-big", "_type" => "rulepost", "body" => big(5_000)}}
+      ])
+
+    assert create.status == 413, create.resp_body
+    assert Jason.decode!(create.resp_body)["error"]["code"] == "document_too_large"
+    assert {:error, :not_found} = Content.get_document("drafts.rule-big", "rulepost", @ds)
+
+    patch =
+      mutate(conn, [
+        %{
+          "patch" => %{
+            "id" => "drafts.rule-old",
+            "type" => "rulepost",
+            "set" => %{"body" => big(5_000)}
+          }
+        }
+      ])
+
+    assert patch.status == 413, patch.resp_body
+    assert Jason.decode!(patch.resp_body)["error"]["code"] == "document_too_large"
+    assert {:ok, doc} = Content.get_document("drafts.rule-old", "rulepost", @ds)
+    assert doc.content["body"] == "small"
+  end
+
   test "the data routes cap the request body at three documents", %{conn: conn} do
     resp =
       conn
