@@ -22,6 +22,7 @@ Short alias: `pnpm dlx cba my-site`
 | `-y, --yes` | Accept all defaults. |
 | `--skip-install` | Do not run pnpm/npm install. |
 | `--skip-git` | Do not git init. |
+| `--use-npm`, `--use-pnpm`, `--use-yarn`, `--use-bun` | Install and print next steps with this package manager instead of the one that ran the CLI. Give at most one. |
 
 ## Templates
 
