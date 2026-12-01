@@ -17,9 +17,12 @@ Three things matter most:
 > [!NOTE]
 > Barkpark is heading for its first alpha in December 2026 and changes every day. The `@barkpark/*` npm packages are previews. Pin `bp` with `BARKPARK_CLI_VERSION`.
 
-<img src="docs/readme/studio-panes.png" width="768" alt="Barkpark Studio: a post open in the editor, with the panes that led to it folded into strips on the left">
+<a href="docs/readme/studio-live-dark.png"><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/studio-live-dark.webp">
+  <img src="docs/readme/studio-live-dark.webp" width="768" alt="Barkpark Studio in dark mode, two editors in one post: the other editor's avatar sits on the Title field while their words arrive, as this editor types in the Excerpt, then both edits save">
+</picture></a>
 
-<sub>Barkpark Studio, the Sanity-style editor in <a href="https://github.com/FRIKKern/barkpark-studio">barkpark-studio</a>. Each reference you follow opens a pane to the right, and the panes behind fold into strips. This is the panes journey's own test baseline, captured by Playwright at 1440×900.</sub>
+<sub>Barkpark Studio, the Sanity-style editor in <a href="https://github.com/FRIKKern/barkpark-studio">barkpark-studio</a>. Two editors in one post: the other's avatar sits on the title and their typing arrives live while you type in the excerpt. Filmed from journey J05/J06 (two browsers, one post) in dark mode, on a GitHub Actions runner on 1 December 2026: real app, fixture data, 1440×900 at 2x, 8 seconds. <a href="https://github.com/FRIKKern/barkpark-studio/actions/runs/46763350031">Capture run</a>. Click for the still.</sub>
 
 ### Where each part stands
 
