@@ -62,17 +62,51 @@ defmodule Barkpark.Content.DocumentSize do
          true <- Map.has_key?(cs.changes, :content) or Map.has_key?(cs.changes, :title),
          size when size > limit <-
            measure(Ecto.Changeset.get_field(cs, :title), Ecto.Changeset.get_field(cs, :content)) do
-      Ecto.Changeset.add_error(
-        cs,
-        :content,
-        "document is %{size} bytes, over the %{limit}-byte limit",
-        validation: :document_too_large,
-        size: size,
-        limit: limit
-      )
+      too_large(cs, size, limit)
     else
       _ -> cs
     end
+  end
+
+  @doc """
+  Pre-write check for the Writer doors: the refusal `validate/1` gives, as
+  `{:error, changeset}`, but before schema validation walks every field of an
+  oversized document (and on an enforcing dataset answers 422 instead of 413).
+  `prev` is the stored row or `nil`; a write that leaves its title and content
+  as they are is not measured, as in `validate/1`. The changeset guard stays
+  the backstop for what is added after this point (rendered paper HTML).
+  """
+  @spec check(map(), struct() | nil) :: :ok | {:error, Ecto.Changeset.t()}
+  def check(attrs, prev \\ nil) when is_map(attrs) do
+    title = attr(attrs, "title", :title, prev && prev.title)
+    content = attr(attrs, "content", :content, prev && prev.content)
+
+    with limit when is_integer(limit) <- max_bytes(),
+         false <- prev != nil and title == prev.title and content == prev.content,
+         size when size > limit <- measure(title, content) do
+      cs = Ecto.Changeset.change(prev || %Barkpark.Content.Document{})
+      {:error, too_large(cs, size, limit)}
+    else
+      _ -> :ok
+    end
+  end
+
+  defp attr(attrs, string_key, atom_key, default) do
+    case Map.fetch(attrs, string_key) do
+      {:ok, value} -> value
+      :error -> Map.get(attrs, atom_key, default)
+    end
+  end
+
+  defp too_large(cs, size, limit) do
+    Ecto.Changeset.add_error(
+      cs,
+      :content,
+      "document is %{size} bytes, over the %{limit}-byte limit",
+      validation: :document_too_large,
+      size: size,
+      limit: limit
+    )
   end
 
   @doc """

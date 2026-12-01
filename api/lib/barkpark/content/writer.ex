@@ -20,6 +20,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.Content.{
     Broadcast,
     Document,
+    DocumentSize,
     DraftId,
     Encryption,
     LabelSpine,
@@ -798,7 +799,8 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- DocumentSize.check(attrs, existing),
+                   :ok <- check_document_schema(type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
                 enc_attrs =
@@ -853,7 +855,8 @@ defmodule Barkpark.Content.Writer do
               # `initial_values` default or a projected layout field SATISFIES a
               # `required` rule, so checking the pre-scaffold attrs would warn
               # about fields the schema itself just filled in.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- DocumentSize.check(attrs),
+                   :ok <- check_document_schema(type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, Map.get(attrs, "doc_id")) do
                 enc_attrs = maybe_render_paper_body_html(enc_attrs, type, dataset)
@@ -1566,7 +1569,9 @@ defmodule Barkpark.Content.Writer do
     # all ran in `upsert_document/4`), so there is no pre-merge shape to warn
     # about. Placed before `:before_save` fires so an enforcing refusal is
     # side-effect-free — the pre-write check position precedent.
-    with :ok <- check_document_schema(type, attrs, dataset) do
+    # An oversized document is refused 413 before the schema walk reads it.
+    with :ok <- DocumentSize.check(attrs, prev_doc),
+         :ok <- check_document_schema(type, attrs, dataset) do
       do_upsert_after_gate(type, attrs, dataset, ctx, prev_doc, opts)
     end
   end

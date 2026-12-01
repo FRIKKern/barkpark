@@ -137,6 +137,44 @@ defmodule BarkparkWeb.DocumentSizeCapTest do
     assert cs.valid?, inspect(cs.errors)
   end
 
+  test "an oversized document that also breaks an error-level rule on an enforcing dataset is refused 413 document_too_large, not 422",
+       %{conn: conn} do
+    previous = Application.get_env(:barkpark, Barkpark.Content.Validation, [])
+    Application.put_env(:barkpark, Barkpark.Content.Validation, enforce_datasets: [@ds])
+    on_exit(fn -> Application.put_env(:barkpark, Barkpark.Content.Validation, previous) end)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "ruled_post",
+          "title" => "Ruled post",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "slug", "type" => "string", "validation" => %{"required" => true}},
+            %{"name" => "body", "type" => "string"}
+          ]
+        },
+        @ds
+      )
+
+    # Control: under the cap, the missing slug is the enforcing 422.
+    small =
+      mutate(conn, [
+        %{"create" => %{"_id" => "ruled-small", "_type" => "ruled_post", "body" => "x"}}
+      ])
+
+    assert small.status == 422, small.resp_body
+
+    resp =
+      mutate(conn, [
+        %{"create" => %{"_id" => "ruled-big", "_type" => "ruled_post", "body" => big(5_000)}}
+      ])
+
+    assert resp.status == 413, resp.resp_body
+    assert Jason.decode!(resp.resp_body)["error"]["code"] == "document_too_large"
+    assert {:error, :not_found} = Content.get_document("drafts.ruled-big", "ruled_post", @ds)
+  end
+
   test "the data routes cap the request body at three documents", %{conn: conn} do
     resp =
       conn
