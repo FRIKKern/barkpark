@@ -316,6 +316,8 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
+      result = committed_rev_in_mismatch(result, dataset, opts)
+
       case result do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
@@ -521,6 +523,23 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # The rev read inside the batch may be one an earlier mutation of the same
+  # batch wrote, and the rollback threw it away: a client resending with it
+  # gets another 412. So the 412 names the rev that is committed now, read
+  # after the rollback; nil when the row does not exist.
+  defp committed_rev_in_mismatch({:error, {:rev_mismatch, %{id: id} = details}}, dataset, opts)
+       when is_binary(id) do
+    actual =
+      case Content.get_documents_by_ids([id], dataset, opts) do
+        %{^id => doc} -> doc.rev
+        _ -> nil
+      end
+
+    {:error, {:rev_mismatch, Map.put(details, :actual, actual)}}
+  end
+
+  defp committed_rev_in_mismatch(result, _dataset, _opts), do: result
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
