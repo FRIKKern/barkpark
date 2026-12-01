@@ -316,6 +316,8 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
+      result = committed_rev_on_412(result, mutations, dataset, opts)
+
       case result do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
@@ -521,6 +523,61 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # When an earlier mutation in the batch wrote the same document, the rev the
+  # 412 compared is one the rollback threw away; a client retrying with it gets
+  # another 412. Name the committed rev instead, read after the rollback (nil
+  # when the document does not exist). Skipped inside an enclosing transaction,
+  # which the rollback has already doomed.
+  defp committed_rev_on_412(
+         {:error, {:rev_mismatch, %{id: id, index: index} = details}} = result,
+         mutations,
+         dataset,
+         opts
+       )
+       when is_binary(id) and is_integer(index) do
+    if not Repo.in_transaction?() and touched_earlier?(mutations, index, id) do
+      actual = committed_rev(id, dataset, opts)
+      {:error, {:rev_mismatch, Map.put(details, :actual, actual)}}
+    else
+      result
+    end
+  end
+
+  defp committed_rev_on_412(result, _mutations, _dataset, _opts), do: result
+
+  defp touched_earlier?(mutations, index, id) do
+    target = DraftId.published_id(id)
+
+    mutations
+    |> Enum.take(index)
+    |> Enum.any?(fn m ->
+      case mutation_doc_id(m) do
+        nil -> false
+        other -> DraftId.published_id(other) == target
+      end
+    end)
+  end
+
+  defp mutation_doc_id(%{} = m) do
+    Enum.find_value(m, fn
+      {_verb, %{"_id" => id}} when is_binary(id) -> id
+      {_verb, %{"id" => id}} when is_binary(id) -> id
+      {_verb, %{"doc_id" => id}} when is_binary(id) -> id
+      _ -> nil
+    end)
+  end
+
+  defp mutation_doc_id(_), do: nil
+
+  defp committed_rev(id, dataset, opts) do
+    with type when is_binary(type) <- type_of(id, dataset, opts),
+         {:ok, %{doc_id: ^id, rev: rev}} <- Content.get_document(id, type, dataset, opts) do
+      rev
+    else
+      _ -> nil
+    end
+  end
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
