@@ -194,7 +194,11 @@ defmodule BarkparkWeb.Studio.Caps do
   # item of the open document's array, read from this socket's own editor
   # buffer (`Handlers.ArrayItems.copy/2`), for the clipboard. So does
   # `desk-doc-copy`, with the open document (`Desk.DocClip`).
-  @read_events ~w(airdrop-open airdrop-create paper-selection desk-item-copy desk-doc-copy)
+  # `desk-presence-field` is the desk's `paper-selection` for a form: the
+  # path of the field this socket's user has focused, put into its own
+  # presence meta (`LiveRefresh.put_field/2`), for the others' who-is-here.
+  @read_events ~w(airdrop-open airdrop-create paper-selection desk-item-copy desk-doc-copy
+                  desk-presence-field)
 
   # Admin (tenant-control): the network-shares panel + per-item share popover,
   # plus STRUCTURAL mutation — schema-declared doc actions and bulk

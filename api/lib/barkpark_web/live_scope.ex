@@ -368,7 +368,13 @@ defmodule BarkparkWeb.LiveScope do
     toggle-content-preview toggle-diff toggle-category
     editor-set-mode search
     desk-leave-stay desk-leave-go studio-leave
+    desk-presence-field
   )
+
+  # `desk-presence-field` fires on every focus, with no press: it writes the
+  # focused field's path into this socket's own presence meta and nothing
+  # else (`LiveRefresh.put_field/2`). Halted, a read-only viewer got the
+  # read-only flash for clicking into a field.
 
   # `desk-leave-stay` only closes the leave question, and `desk-leave-go`
   # only moves the page: a press it replays runs every handle_event hook

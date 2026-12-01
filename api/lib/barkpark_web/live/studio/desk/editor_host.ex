@@ -706,6 +706,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-testid="document-pane"
       data-pane={"doc:#{@view.pane.id}"}
       data-pane-editing
+      data-desk-path={@view.pane[:path]}
       data-desk-focused={assigns[:desk_focus] == @view.index}
       data-desk-document={document_node?(@view.pane)}
       data-desk-save={BarkparkWeb.Studio.StudioLive.RefusedSave.token(assigns)}
@@ -718,6 +719,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-desk-held-doc={BarkparkWeb.Studio.Desk.LeaveGuard.doc(assigns)}
       aria-label={@page_title}
     >
+      <%!-- `data-desk-path`: the field the URL names (`,path=`), which
+            `bp-desk-presence.js` focuses once per document and path. --%>
       <%!-- `data-desk-save`: the save token (`SaveStatus`), not its words;
             `bp-desk.js` asks before the tab closes over "Save failed".
             `data-desk-conflict`: another user saved over edits not saved
