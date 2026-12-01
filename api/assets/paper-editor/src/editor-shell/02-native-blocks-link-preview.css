@@ -213,7 +213,9 @@
       --paper-font-mono:   var(--font-mono);
 
       position: fixed; z-index: 200;
-      width: 280px;
+      /* Never wider than the viewport, less the 6 px margin _position keeps
+         on each side, so a 280 px phone shows the whole menu. */
+      width: 280px; max-width: calc(100vw - 12px); box-sizing: border-box;
       display: flex; flex-direction: column;
       padding: 6px 0 4px;
       background: var(--paper-chrome-bg);
@@ -299,6 +301,8 @@
       border-top: 1px solid var(--paper-rule-soft);
       margin-top: 4px; padding: 8px 14px 4px;
       font-size: 10.5px; color: var(--paper-ink-faint); letter-spacing: 0.04em;
+      /* One line even with a host's longer words; the overflow ends in "…". */
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     }
     .bp-slash-foot-sep { opacity: 0.6; margin: 0 2px; }
     .bp-slash-foot kbd {
