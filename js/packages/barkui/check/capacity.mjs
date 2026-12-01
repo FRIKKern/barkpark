@@ -67,7 +67,7 @@ export function plan(i = INPUT) {
   let held = 0
   while (ceilingFor(held + 1) < i.STEP_MINUTES * 60) held++
   const SELFTEST_CEILINGS = Object.fromEntries(Object.entries(i.READINGS.selftest).map(([k, r]) => [k, Math.ceil(i.HEADROOM * r.seconds)]))
-  return { ...i, largest, ceilingFor, PER_JOB: held, SELFTEST_CEILINGS }
+  return { ...i, largest, ceilingFor, PER_JOB: Math.min(held, 4), SELFTEST_CEILINGS }
 }
 
 /** What is wrong with the selftest's readings against the ceilings that stand, each by its job; empty when no
