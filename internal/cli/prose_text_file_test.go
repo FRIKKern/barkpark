@@ -263,6 +263,37 @@ func TestProseFileScopeFollowsTheManifest(t *testing.T) {
 	}
 }
 
+// TestManifestProseScanReadsDeclaredValueFlags: a "--" given as a declared
+// string flag's value is that value, not the end of the flags, so a later
+// --description-file is read; after a bool flag the "--" ends the flags and
+// the file flag is forwarded unread. FAILS IF run.go's prose pass stops
+// passing the command's value flags.
+func TestManifestProseScanReadsDeclaredValueFlags(t *testing.T) {
+	cmd := manifest.Command{Flags: []manifest.Flag{
+		{Name: "description", Type: "string"},
+		{Name: "perspective", Type: "string"},
+		{Name: "force", Type: "bool"},
+	}}
+	scope, values := proseFileScopeForCommand(cmd), manifestValueFlags(cmd)
+	p := writeSpecimen(t, "d.txt", "from the file\n")
+
+	got, err := resolveProseTextFilesFor([]string{"--perspective", "--", "--description-file", p}, scope, values, nil)
+	if err != nil {
+		t.Fatalf("after --perspective --: %v", err)
+	}
+	if v := resolvedValue(t, got, "description"); v != "from the file" {
+		t.Fatalf("after --perspective --: description = %q", v)
+	}
+
+	got, err = resolveProseTextFilesFor([]string{"--force", "--", "--description-file", p}, scope, values, nil)
+	if err != nil {
+		t.Fatalf("after --force --: %v", err)
+	}
+	if want := "--force -- --description-file " + p; strings.Join(got, " ") != want {
+		t.Fatalf("after --force -- the file was read: %q", got)
+	}
+}
+
 // ── c3: THE UNSATISFIABLE REMEDY STAYS WRITTEN DOWN ─────────────────────────
 //
 // A WRITTEN FINDING DOES NOT FIRE BY ITSELF. The whole load-bearing point of

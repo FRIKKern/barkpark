@@ -82,13 +82,24 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   # (`Desk.ItemRefs`): an item preview's reference reads as its title.
   attr :ref_titles, :map, default: %{}
 
+  def array_field(assigns) do
+    cond do
+      untyped?(assigns.field) -> read_only_list(assigns)
+      typed_members?(assigns.field) -> typed_list(assigns)
+      # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
+      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
+      select_list?(assigns.field) -> select_list(assigns)
+      true -> row_list(assigns)
+    end
+  end
+
   # Several named member types (`field.of_types`, Sanity's page-builder
   # array, such as `page.landingPageSections`). Each row opens in the form of
   # the member its `_type` names (`ObjectForm`), with `_type` and `_key` as
   # hidden inputs beside the fields. Rows move up and down, are removed, and
   # "Add item" asks which member to add (task-e24e33a2a1a4fe10). A row whose
   # `_type` names no declared member shows its JSON and is saved unchanged.
-  def array_field(%{field: %{of_types: %{} = types}} = assigns) when map_size(types) > 0 do
+  defp typed_list(%{field: %{of_types: types}} = assigns) do
     path = assigns[:path] || ""
 
     assigns =
@@ -188,30 +199,30 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     """
   end
 
-  def array_field(assigns) do
-    cond do
-      untyped?(assigns.field) -> read_only_list(assigns)
-      # `options.layout: "tags"` in the desk: one input, Enter adds (`TagsField`).
-      TagsField.tags?(assigns) -> TagsField.tags_field(assigns)
-      select_list?(assigns.field) -> select_list(assigns)
-      true -> row_list(assigns)
-    end
-  end
-
-  # An array whose `of` names no type (`of: {"name": "w"}`, or not a map):
-  # what an item is cannot be told, so the stored items are drawn as they
-  # are, read-only, one chip each, as TanStack's `Fields.tsx` draws them
-  # (task-04004b6d634dd535). Nothing is posted for it, so a save keeps what
-  # the store holds.
+  # An array whose `of` names no type (`of: {"name": "w"}`, or not a map),
+  # or whose `of` is a list of one member that names no type
+  # (`of: [{"name": "w"}]`): what an item is cannot be told, so the stored
+  # items are drawn as they are, read-only, one chip each, as TanStack's
+  # `Fields.tsx` draws them (task-04004b6d634dd535). Nothing is posted for
+  # it, so a save keeps what the store holds.
   defp untyped?(field) do
     case subfield_attr(field, :raw) do
+      %{"of" => [member]} ->
+        not typed_member?(member)
+
       %{"of" => of} when not is_nil(of) and not is_list(of) ->
-        not (is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type)))
+        not typed_member?(of)
 
       _ ->
         false
     end
   end
+
+  defp typed_member?(of),
+    do: is_map(of) and is_binary(Map.get(of, "type") || Map.get(of, :type))
+
+  defp typed_members?(%{of_types: %{} = types}), do: map_size(types) > 0
+  defp typed_members?(_field), do: false
 
   defp read_only_list(assigns) do
     path = Map.get(assigns, :path, "")
