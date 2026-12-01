@@ -33,6 +33,8 @@
 # Env (all optional; one RIG_NAME per concurrent run):
 #   RIG_NAME=local          names the database, the run dir and the barkpark-studio worktree
 #   RIG_PORT=4637           Phoenix         RIG_DESK_PORT=3237   the desk proxy (/structure)
+#   RIG_CODELISTS=1         the boot codelist seeders (ONIX, Thema), off in config/test.exs; 0 skips
+#                           them (a few seconds faster; codelist specs then fail).
 #   RIG_POOL_SIZE=5         Phoenix's Repo pool, a plain one (scripts/desk-rig-local/serve.exs), not
 #                           the test Sandbox. Small on purpose: several rigs at once ran the Mini's
 #                           Postgres out of clients.
