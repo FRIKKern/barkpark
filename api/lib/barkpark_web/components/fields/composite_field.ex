@@ -804,8 +804,10 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   # Normalize `options` list (raw strings or `%{value, label}` maps) into
   # `[%{value, label}]` for select rendering.
-  defp select_options(%{options: opts}) when is_list(opts),
-    do: Barkpark.Content.SelectOptions.normalize(opts)
+  # Sanity's `options: {list: […]}` carries the same list.
+  defp select_options(%{options: opts}) when is_list(opts) or is_map(opts),
+    do:
+      opts |> Barkpark.Content.SelectOptions.list() |> Barkpark.Content.SelectOptions.normalize()
 
   defp select_options(_), do: []
 

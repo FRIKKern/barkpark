@@ -51,7 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   references could not be taken out first.
   """
   def work(socket, pane, state, action, plan, cut) do
-    dataset = socket.assigns.dataset
+    %{dataset: dataset, scope: scope} = socket.assigns
     type = state.type
     opts = Shared.hook_opts(socket)
     cut_opts = Shared.disconnect_opts(socket)
@@ -72,9 +72,16 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
               result =
                 case what do
-                  :write -> outcome(action, write(action, id, type, dataset, opts))
-                  :skipped -> :skipped
-                  :gone -> gone()
+                  :write ->
+                    action
+                    |> outcome(write(action, id, type, dataset, opts))
+                    |> settled(fn -> there?(id, type, dataset, scope) end)
+
+                  :skipped ->
+                    :skipped
+
+                  :gone ->
+                    gone()
                 end
 
               {{id, result}, if(due?, do: now, else: told)}
@@ -109,8 +116,8 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
   end
 
   defp outcome(_action, {:ok, _doc}), do: :done
-  # It was there when the action started (`stored/2`) and is not now.
-  defp outcome(_action, {:error, :not_found}), do: gone()
+  # Nothing to write now: gone, or done already by another tab (`settled/2`).
+  defp outcome(_action, {:error, :not_found}), do: :not_found
 
   defp outcome(:publish, {:error, {wall, details}})
        when wall in [:label_spine, :unknown_tag, :duplicate_of],
@@ -118,6 +125,18 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
   defp outcome(_action, {:error, reason}), do: {:failed, reason(reason)}
   defp outcome(_action, _other), do: {:failed, reason(nil)}
+
+  # A publish finds no draft, an unpublish no published row. Still stored
+  # (another tab published or unpublished it since `stored/2`): nothing was
+  # left to do. Not stored at all: it is gone.
+  defp settled(:not_found, there?), do: if(there?.(), do: :skipped, else: gone())
+  defp settled(result, _there?), do: result
+
+  defp there?(id, type, dataset, scope) do
+    [id, DraftId.draft_id(id)]
+    |> Content.resolvable_doc_ids(type, dataset, scope)
+    |> Enum.any?()
+  end
 
   defp reason({:halted, why}) when is_binary(why), do: why
   # Another project owns the paper's public URL (`Papers.SlugOwner`).

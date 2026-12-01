@@ -122,7 +122,7 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
          true <- PaneBuilder.author_creatable?(schema) and deferred?(schema),
          %{} = choice <- choice(schema, template),
          {nil, _draft?, _published?} <- Content.fetch_doc_with_draft(type, id, dataset, opts) do
-      %{id: id, type: type, content: content(schema, choice)}
+      %{id: id, type: type, content: content(schema, choice, socket)}
     else
       _ -> nil
     end
@@ -132,12 +132,21 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
 
   # What the form shows before the first edit, and what the first write
   # starts from: the type's initial values, then the template's, each in the
-  # stored shape (a reference by id is stored as `{_ref, _type}`).
-  defp content(schema, choice) do
+  # stored shape (a reference by id is stored as `{_ref, _type}`). `$today`
+  # is today in the editor's workspace, else the schema's, as `Writer` does:
+  # a shared schema has no workspace of its own.
+  defp content(schema, choice, socket) do
+    editor_ws =
+      case socket.assigns[:current_workspace] do
+        %{id: id} -> id
+        _ -> nil
+      end
+
     initial =
-      Today.resolve(schema.initial_values || %{}, fn ->
-        Today.clock(Map.get(schema, :workspace_id))
-      end)
+      Today.resolve(
+        schema.initial_values || %{},
+        Today.later([editor_ws, Map.get(schema, :workspace_id)], [])
+      )
 
     Writer.deep_merge(initial, Forms.coerce_params(choice.value, schema))
   end

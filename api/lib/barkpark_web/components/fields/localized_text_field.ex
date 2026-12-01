@@ -52,6 +52,9 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
   # This field's bare path (`blurb`), in the desk only: a language's input
   # is then `id="blurb.nob"`, as Sanity's Studio names it. nil keeps `f-…`.
   attr :id_base, :string, default: nil
+  # An array row's own id stem (`ArrayField`), so each row's language inputs
+  # differ; nil keeps `f-<field name>`, which every row of an array shares.
+  attr :row_id, :string, default: nil
 
   def localized_text_field(%{id_base: id_base} = assigns) when is_binary(id_base),
     do: BarkparkWeb.Components.Fields.LocalizedTabs.localized_tabs(defaults(assigns))
@@ -83,7 +86,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
       |> Map.put(:value_map, value_map)
       |> Map.put(:warning, warning)
       |> Map.put(:resolution, resolution)
-      |> Map.put(:base_id, "f-#{field.name}")
+      |> Map.put(:base_id, assigns.row_id || "f-#{field.name}")
       |> Map.put(:base_path, assigns.path)
 
     ~H"""
@@ -111,7 +114,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
               do: " " <> gettext("(primary, missing)") %>
           </label>
           <.lang_control
-            field_name={@field.name}
+            field_name={@row_id || @field.name}
             lang={lang}
             format={@format}
             value={Map.get(@value_map, lang, "")}
@@ -196,6 +199,7 @@ defmodule BarkparkWeb.Components.Fields.LocalizedTextField do
     |> Map.put_new(:readonly, false)
     |> Map.put_new(:wrap_key, "")
     |> Map.put_new(:id_base, nil)
+    |> Map.put_new(:row_id, nil)
   end
 
   # ─── private ────────────────────────────────────────────────────────────────

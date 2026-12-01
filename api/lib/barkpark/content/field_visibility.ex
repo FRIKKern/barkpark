@@ -163,12 +163,16 @@ defmodule Barkpark.Content.FieldVisibility do
 
   defp extract_visible_when(_), do: nil
 
-  defp evaluate(%{"field" => field_ref, "operator" => op} = cond, doc) do
+  # A field that is not a path string falls to the catch-all: an unevaluable
+  # condition holds, as an unknown operator does.
+  defp evaluate(%{"field" => field_ref, "operator" => op} = cond, doc)
+       when is_binary(field_ref) do
     value = walk_path(doc, String.split(field_ref, "."))
     apply_op(op, value, expected(cond, doc))
   end
 
-  defp evaluate(%{field: field_ref, operator: op} = cond, doc) do
+  defp evaluate(%{field: field_ref, operator: op} = cond, doc)
+       when is_binary(field_ref) or is_atom(field_ref) do
     value = walk_path(doc, String.split(to_string(field_ref), "."))
     apply_op(to_string(op), value, expected(cond, doc))
   end

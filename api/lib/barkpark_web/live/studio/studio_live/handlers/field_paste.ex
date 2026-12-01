@@ -117,6 +117,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
 
   def value(_field, _current, _sig, _value, _ref?), do: {:error, nil}
 
+  @doc "The most bytes a pasted field takes, for Paste field and each field of Paste document."
+  @spec max_bytes() :: pos_integer()
+  def max_bytes, do: @max_bytes
+
   # ── The item ────────────────────────────────────────────────────────────
 
   defp read(clip) when byte_size(clip) > @max_bytes, do: {:invalid, nil}

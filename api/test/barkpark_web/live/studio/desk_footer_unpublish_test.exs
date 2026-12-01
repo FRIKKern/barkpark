@@ -195,7 +195,9 @@ defmodule BarkparkWeb.Studio.DeskFooterUnpublishTest do
     inspect = "inspect=sanity%2Fstructure%2Fincoming-references"
 
     view
-    |> element(~s(#{@pane} .pane-header [data-desk-doc-action="incoming-references"]))
+    |> element(
+      ~s(#{@pane} [role="menu"][id$="-editor-actions"] [data-desk-doc-action="incoming-references"])
+    )
     |> render_click()
 
     assert_patch(view, "#{c.base}/#{c.type};#{c.id},#{inspect}?perspective=published")
@@ -210,7 +212,9 @@ defmodule BarkparkWeb.Studio.DeskFooterUnpublishTest do
     view = open(c, "#{c.type};#{c.id}")
 
     view
-    |> element(~s(#{@pane} .pane-header [data-desk-doc-action="incoming-references"]))
+    |> element(
+      ~s(#{@pane} [role="menu"][id$="-editor-actions"] [data-desk-doc-action="incoming-references"])
+    )
     |> render_click()
 
     assert_patch(view, "#{c.base}/#{c.type};#{c.id},#{inspect}")

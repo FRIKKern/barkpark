@@ -457,6 +457,17 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
     )
   end
 
+  test "long param names count toward the size cap", c do
+    {:ok, view, _html} = live(signed_in(c), c.vision)
+    name = String.duplicate("n", 32_800)
+
+    listen(view, %{"query" => ~s(*[_type == "post"]), "params" => %{name => "x"}})
+
+    assert_push_event(view, @event, %{kind: "error", message: message})
+    assert message =~ "too long to send"
+    assert stream_pid(view) == nil
+  end
+
   test "an operator filter is refused, as the listen stream refuses it", c do
     {:ok, view, _html} = live(signed_in(c), c.vision)
     listen(view, %{"type" => "post", "qs" => "filter%5Btitle%5D%5Bcontains%5D=x"})

@@ -110,7 +110,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStripTest do
     end
   end
 
-  @ref ~s(section[data-pane-editing] > .pane-header a[data-desk-doc-action="open-reference"])
+  @ref ~s(section[data-pane-editing] [role="menu"][id$="-editor-actions"] a[data-desk-doc-action="open-reference"])
 
   # The single reference's target, as last pushed to its card.
   defmacrop assert_target(view, id, title) do
@@ -178,7 +178,7 @@ defmodule BarkparkWeb.Studio.DeskEditorStripTest do
     view |> form("#editor-form") |> render_change(%{"doc" => %{"author" => ""}})
     assert_push_event(view, "desk:ref-targets", %{refs: []}, 5_000)
 
-    assert has_element?(view, ~s(#{pane} > .pane-header [role="menu"][id$="-actions"]))
+    assert has_element?(view, ~s(#{pane} [role="menu"][id$="-editor-actions"]))
     assert has_element?(view, "#{pane} > .pane-body[id] #editor-form")
   end
 

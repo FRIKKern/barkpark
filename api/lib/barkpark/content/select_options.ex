@@ -14,9 +14,11 @@ defmodule Barkpark.Content.SelectOptions do
       "options": [{"value": "equal", "label": "Lik bredde"}, …]   # legacy key
 
   Every shape normalises to `[%{value: String.t(), label: String.t()}]`.
-  A `"layout": "radio"` on the field (Sanity's `options.layout`) asks for a
-  radio group instead of a `<select>`; `radio?/1` reads it from a raw
-  string-keyed field map or a `%Field{}` struct.
+  Sanity's own shape, `"options": {"list": […], "layout": "radio"}`, carries
+  the same list; `list/1` reads it from either shape. A `"layout": "radio"`
+  on the field, or Sanity's `options.layout: "radio"`, asks for a radio group
+  instead of a `<select>`; `radio?/1` reads both from a raw field map or a
+  `%Field{}` struct.
   """
 
   @type option :: %{value: String.t(), label: String.t()}
@@ -46,10 +48,21 @@ defmodule Barkpark.Content.SelectOptions do
   @spec values(term()) :: [String.t()]
   def values(opts), do: opts |> normalize() |> Enum.map(& &1.value)
 
-  @doc "True when the field asks for Sanity's `layout: \"radio\"`."
+  @doc "The declared option list: a bare list, or the `list` inside Sanity's options map."
+  @spec list(term()) :: list()
+  def list(opts) when is_list(opts), do: opts
+  def list(%{"list" => l}) when is_list(l), do: l
+  def list(%{list: l}) when is_list(l), do: l
+  def list(_), do: []
+
+  @doc "True when the field asks for a radio group: `layout` on the field or in its options."
   @spec radio?(map()) :: boolean()
   def radio?(%{"layout" => "radio"}), do: true
   def radio?(%{layout: "radio"}), do: true
+  def radio?(%{"options" => %{"layout" => "radio"}}), do: true
+  def radio?(%{"options" => %{layout: "radio"}}), do: true
+  def radio?(%{options: %{"layout" => "radio"}}), do: true
+  def radio?(%{options: %{layout: "radio"}}), do: true
   def radio?(%{raw: %{} = raw}), do: radio?(raw)
   def radio?(_), do: false
 
