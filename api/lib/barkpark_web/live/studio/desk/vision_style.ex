@@ -90,6 +90,7 @@ defmodule BarkparkWeb.Studio.Desk.VisionStyle do
       .dk .dk-vision-save { display: inline-flex; align-items: center; gap: 8px; }
       .dk .dk-vision-save-btn { display: inline-flex; align-items: center; gap: 4px; padding: 5px 10px 5px 6px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-field-ring); color: var(--dk-fg); font-size: 13px; line-height: 19px; text-decoration: none; }
       .dk .dk-vision-save-btn:hover { background: var(--dk-icon-btn-hover); }
+      .dk .dk-vision-save-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; background: none; }
       .dk .dk-vision-save-btn:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 1px; }
       .dk .dk-vision-save-btn svg { width: 21px; height: 21px; }
       .dk .json-tree, .dk .json-tree ul { list-style: none; margin: 0; padding: 0 0 0 20px; }

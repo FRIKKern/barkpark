@@ -15585,6 +15585,11 @@ msgstr "Lagre resultatet som"
 
 #: lib/barkpark_web/live/studio/desk/vision.ex
 #, elixir-autogen, elixir-format
+msgid "Only a list of objects can be saved as CSV"
+msgstr "Bare en liste med objekter kan lagres som CSV"
+
+#: lib/barkpark_web/live/studio/desk/vision.ex
+#, elixir-autogen, elixir-format
 msgctxt "json tree"
 msgid "1 item"
 msgstr "1 element"

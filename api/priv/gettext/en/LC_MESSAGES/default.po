@@ -15583,6 +15583,11 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/vision.ex
 #, elixir-autogen, elixir-format
+msgid "Only a list of objects can be saved as CSV"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision.ex
+#, elixir-autogen, elixir-format
 msgctxt "json tree"
 msgid "1 item"
 msgstr ""

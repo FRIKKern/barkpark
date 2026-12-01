@@ -1,7 +1,7 @@
 // The desk's Vision (Desk.Vision), as the TanStack Studio's Vision.tsx (J37):
 // a query is fetched by the browser with the editor's own session, and its
 // result drawn as a folding JSON tree, with the query URL to copy, the
-// timings and Save result as JSON. The words are the page's (data-t-*).
+// timings and Save result as JSON or CSV. The words are the page's (data-t-*).
 //
 // A query is Barkpark's older form, a type and a query string
 // (`post?filter[title][contains]=x&limit=5`, GET …/v1/data/query/<ds>/<type>),
@@ -122,7 +122,9 @@
     };
 
     var pickDataset = function (root) {
-      part(root, "[data-vision-json]").setAttribute("download", "vision-" + part(root, "[data-vision-dataset]").value + ".json");
+      var ds = part(root, "[data-vision-dataset]").value;
+      part(root, "[data-vision-json]").setAttribute("download", "vision-" + ds + ".json");
+      part(root, "[data-vision-csv]").setAttribute("download", "vision-" + ds + ".csv");
     };
 
     // A picker changed, or "Other"'s version was typed.
@@ -180,6 +182,33 @@
       if (said) said.textContent = text;
     };
 
+    // Save result as CSV, as TanStack's: only a non-empty array of objects is rows. The
+    // header is every key, in the order first met; a nested value is its JSON text.
+    var isRows = function (value) {
+      return Array.isArray(value) && value.length > 0 && value.every(function (row) {
+        return row !== null && typeof row === "object" && !Array.isArray(row);
+      });
+    };
+    var csv = function (rows) {
+      var keys = [], seen = Object.create(null);
+      rows.forEach(function (row) {
+        Object.keys(row).forEach(function (k) { if (!seen[k]) (seen[k] = true), keys.push(k); });
+      });
+      var cell = function (v) {
+        var text = v === undefined || v === null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
+        return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+      };
+      var line = function (cells) { return cells.map(cell).join(","); };
+      return [line(keys)].concat(rows.map(function (row) { return line(keys.map(function (k) { return row[k]; })); })).join("\r\n") + "\r\n";
+    };
+    var csvLink = function (root, rows) {
+      var link = part(root, "[data-vision-csv]");
+      root.__rows = rows;
+      link.setAttribute("aria-disabled", rows ? "false" : "true");
+      if (rows) link.removeAttribute("title");
+      else link.setAttribute("title", word(root, "csv-off"));
+    };
+
     var show = function (root, run, answer) {
       var doc = root.ownerDocument;
       var out = part(root, "[data-vision-out]");
@@ -188,6 +217,7 @@
       var save = part(root, "[data-vision-save]");
       save.hidden = true;
       root.__saved = null;
+      csvLink(root, null);
       var na = word(root, "na");
       var ms = answer.ms === undefined ? na : answer.ms + "ms";
       part(root, "[data-vision-ms]").textContent = word(root, "execution", { time: answer.error ? na : ms });
@@ -218,6 +248,7 @@
       } else {
         out.appendChild(tree(root, value, run.groq ? OPEN_GROQ : OPEN_STRING));
         root.__saved = JSON.stringify(value, null, 2);
+        csvLink(root, isRows(value) ? value : null);
         save.hidden = false;
       }
       var rows = run.groq ? value : value && value.result && value.result.documents;
@@ -338,6 +369,12 @@
         if (root.__saved === null || root.__saved === undefined) return e.preventDefault();
         if (hit.href.indexOf("blob:") === 0) URL.revokeObjectURL(hit.href);
         hit.href = URL.createObjectURL(new Blob([root.__saved], { type: "application/json;charset=utf-8" }));
+      }
+      // Save result as CSV: made from the last result's rows when asked for; off otherwise.
+      if (hit.hasAttribute("data-vision-csv")) {
+        if (!root.__rows) return e.preventDefault();
+        if (hit.href.indexOf("blob:") === 0) URL.revokeObjectURL(hit.href);
+        hit.href = URL.createObjectURL(new Blob([csv(root.__rows)], { type: "text/csv;charset=utf-8" }));
       }
     });
 

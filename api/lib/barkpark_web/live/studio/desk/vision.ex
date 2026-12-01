@@ -216,6 +216,18 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
               <a class="dk-vision-save-btn" href="#" download={"vision-#{@dataset}.json"} data-vision-json>
                 <Icons.desk_icon name="document" size={21} />JSON
               </a>
+              <%!-- CSV, as TanStack's: rows only from an array of objects. Off
+                    (aria-disabled, its title says why) for any other result. --%>
+              <a
+                class="dk-vision-save-btn"
+                href="#"
+                download={"vision-#{@dataset}.csv"}
+                aria-disabled="true"
+                title={gettext("Only a list of objects can be saved as CSV")}
+                data-vision-csv
+              >
+                <Icons.desk_icon name="document" size={21} />CSV
+              </a>
             </span>
           </footer>
         </section>
@@ -273,6 +285,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   defp words do
     %{
       "data-t-na" => gettext("n/a"),
+      "data-t-csv-off" => gettext("Only a list of objects can be saved as CSV"),
       "data-t-execution" => gettext("Execution: %{time}", time: "%{time}"),
       "data-t-total" => gettext("End-to-end: %{time}", time: "%{time}"),
       "data-t-item" => pgettext("json tree", "1 item"),

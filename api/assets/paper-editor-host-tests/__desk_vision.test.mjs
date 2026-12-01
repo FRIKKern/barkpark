@@ -5,7 +5,7 @@
 // anything typed that is not a type and a query string goes as GROQ, in the
 // query parameter, so it never reaches Barkpark as a path. The result is a
 // folding JSON tree (a folded branch's contents leave the page), with the query
-// URL to copy, the timings, Save result as JSON, and a word for screen readers.
+// URL to copy, the timings, Save result as JSON or CSV, and a word for screen readers.
 //
 // Listen (§9) asks the desk's socket through the desk hook's bpPush, and hears its
 // changes as the `phx:desk-vision-listen` window event; both are stubbed here.
@@ -41,6 +41,7 @@ const words = {
   "params-missing": "Param $%{name} referenced, but not provided",
   listen: "Listen", stop: "Stop", connecting: "Connecting…", listening: "Listening for changes…",
   "listen-closed": "The listener closed", "listen-skipped": "%{count} changes not shown: more than 20 a second",
+  "csv-off": "Only a list of objects can be saved as CSV",
 };
 const attrs = Object.entries(words).map(([k, v]) => `data-t-${k}="${v}"`).join(" ");
 const TODAY = `v${new Date().toISOString().split("T")[0]}`;
@@ -58,7 +59,7 @@ doc.body.innerHTML = `<div data-phx-main><div id="desk-panes"><div id="dk-vision
   <button type="button" aria-pressed="false" data-vision-listen><span data-vision-listen-play></span><span data-vision-listen-stop hidden></span><span data-vision-listen-word>Listen</span></button>
   <section class="dk-vision-result" aria-label="Result" aria-busy="false"><div data-vision-out></div>
     <footer><span data-vision-ms>Execution: n/a</span><span data-vision-total>End-to-end: n/a</span>
-    <span data-vision-save hidden><a href="#" download="vision-production.json" data-vision-json>JSON</a></span></footer></section>
+    <span data-vision-save hidden><a href="#" download="vision-production.json" data-vision-json>JSON</a><a href="#" download="vision-production.csv" aria-disabled="true" title="Only a list of objects can be saved as CSV" data-vision-csv>CSV</a></span></footer></section>
   <div role="status" data-testid="announcer" data-vision-said></div>
 </div></div></div>`;
 // The desk hook's push (bp-desk.js sets it on #desk-panes): every event the page sends the socket.
@@ -198,6 +199,39 @@ const fold = (name) => [...out.querySelectorAll("button.json-toggle")].find((b) 
   assert.equal(row.tabIndex, -1);
 }
 
+// 4c. Save result as CSV, as TanStack's: an array-of-objects result offers a CSV blob of its rows
+// (the union of keys, quoted where it must be, nested values as JSON); anything else leaves it off.
+{
+  const made = [];
+  window.URL.createObjectURL = (blob) => (made.push(blob), `blob:http://localhost/csv${made.length}`);
+  window.URL.revokeObjectURL = () => {};
+  const read = (blob) => new Promise((resolve) => { const reader = new window.FileReader(); reader.onload = () => resolve(reader.result); reader.readAsText(blob); });
+  const link = $("[data-vision-csv]");
+  link.addEventListener("click", (e) => e.preventDefault());
+  answer = { status: 200, body: { query: "*", result: [{ _id: "a", title: 'Say "hi", then\nleave' }, { _id: "b", tags: ["x", "y"], n: 2 }], ms: 1 } };
+  query.value = '*[_type == "post"]';
+  click($("[data-vision-fetch]"));
+  await settle();
+  assert.equal(link.getAttribute("aria-disabled"), "false", "an array of objects can be saved as CSV");
+  assert.equal(link.hasAttribute("title"), false);
+  click(link);
+  assert.equal(made.length, 1);
+  assert.equal(link.getAttribute("href"), "blob:http://localhost/csv1");
+  assert.match(made[0].type, /^text\/csv/);
+  assert.equal(await read(made[0]), '_id,title,tags,n\r\na,"Say ""hi"", then\nleave",,\r\nb,,"[""x"",""y""]",2\r\n');
+
+  // A scalar result: CSV is off, says why, and makes no file.
+  answer = { status: 200, body: { query: "count(*)", result: 3, ms: 1 } };
+  query.value = "count(*)";
+  click($("[data-vision-fetch]"));
+  await settle();
+  assert.equal($("[data-vision-save]").hidden, false, "JSON still saves it");
+  assert.equal(link.getAttribute("aria-disabled"), "true");
+  assert.equal(link.getAttribute("title"), "Only a list of objects can be saved as CSV");
+  click(link);
+  assert.equal(made.length, 1, "no CSV blob for a scalar");
+}
+
 // 5. An empty query is refused here; Copy says it copied.
 {
   asked.length = 0;
@@ -258,6 +292,7 @@ const fold = (name) => [...out.querySelectorAll("button.json-toggle")].find((b) 
   const custom = field.querySelector("input");
   change(ds, "staging");
   assert.equal($("[data-vision-json]").getAttribute("download"), "vision-staging.json", "Save names the dataset picked");
+  assert.equal($("[data-vision-csv]").getAttribute("download"), "vision-staging.csv");
   change(pick, "v2025-02-19");
   query.value = "*[0...1]";
   click($("[data-vision-fetch]"));
