@@ -180,11 +180,17 @@ async function inPieces(page, world, clip, at, first) {
       const boxes = roots()
       return { boxes, at: boxes.map(stands), open: [...document.querySelectorAll(h.TOP)], backdrop: backdrop() }
     }
-    // The boxes once they have stood still for a frame: a script may place one a frame after a scroll.
+    // The boxes once they have stood still for a frame: a script may place one a frame after a scroll. A scroll's
+    // event comes a frame after it, so every read waits a frame and for the page at rest.
+    const settled = async () => {
+      await h.frame()
+      await h.still('a capture in pieces of the view')
+    }
     const now = async () => {
+      await settled()
       let was = read()
       for (let i = 0; i < 10; i++) {
-        await h.frame()
+        await settled()
         const here = read()
         if (!stood(was, here) && was.backdrop === here.backdrop) return here
         was = here
@@ -193,7 +199,7 @@ async function inPieces(page, world, clip, at, first) {
     }
     const here = await now()
     // The boxes as they stood on this capture's first try in pieces; a capture before this one kept its own.
-    window.__barkPieces = { now, same, meets, opened, stood, name, first: keep ? here : window.__barkPieces.first }
+    window.__barkPieces = { now, settled, same, meets, opened, stood, name, first: keep ? here : window.__barkPieces.first }
     const differs = stood(window.__barkPieces.first, here)
     if (differs) return { stood: differs }
     if (here.backdrop === 'other') return { unsound: 'a backdrop drawn other than in a colour alone' }
@@ -233,7 +239,7 @@ async function inPieces(page, world, clip, at, first) {
             // Along each axis the page keeps its scroll if the piece fits there, and is otherwise scrolled to it.
             const to = (lo, size, from, span, most) => (lo >= from && lo + size <= from + span ? from : Math.max(0, Math.min(lo, most)))
             scrollTo({ left: to(p.x, p.w, v.pageLeft, v.width, most[0]), top: to(p.y, p.h, v.pageTop, v.height, most[1]), behavior: 'instant' })
-            await h.still('the page scrolled for a piece of a capture')
+            await k.settled()
             if (p.x < v.pageLeft || p.y < v.pageTop || p.x + p.w > v.pageLeft + v.width || p.y + p.h > v.pageTop + v.height) return { unsound: 'a piece does not fit in the view' }
             const then = k.first
             const here = await k.now()
@@ -256,8 +262,7 @@ async function inPieces(page, world, clip, at, first) {
             if (hide && show) return { unsound: 'the top layer would be hidden over a box that stands where it stood' }
             if (hide) {
               h.hideLayers(true)
-              await h.frame()
-              await h.still('the page scrolled for a piece of a capture')
+              await k.settled()
             }
             return { view: [v.pageLeft, v.pageTop], scroll: [scrollX, scrollY], hide }
           }, [p, plan.most, plan.hidden])
@@ -270,7 +275,7 @@ async function inPieces(page, world, clip, at, first) {
         const now = [scrollX, scrollY]
         if (hide) {
           window.__barkCheck.hideLayers(false)
-          await window.__barkCheck.frame()
+          await window.__barkPieces.settled()
         }
         return now[0] === scroll[0] && now[1] === scroll[1] ? null : now
       }, [place.scroll ?? at, place.hide])
@@ -285,7 +290,7 @@ async function inPieces(page, world, clip, at, first) {
     const back = await world(async (at) => {
       if (scrollX !== at[0] || scrollY !== at[1]) {
         scrollTo({ left: at[0], top: at[1], behavior: 'instant' })
-        await window.__barkCheck.still('the page after a capture')
+        await window.__barkPieces.settled()
       }
       const k = window.__barkPieces
       return k.stood(k.first, await k.now())

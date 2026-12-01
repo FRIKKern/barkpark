@@ -677,7 +677,7 @@ const phonePieces = () =>
       const fake = watched()
       const png = await capture(fake, W, { x: c.x, y: c.y, w: c.w, h: c.h }).catch((e) => String(e.message))
       const after = await where()
-      const seen = png.startsWith('the check') ? null : await drawnIn(png, c)
+      const seen = /^[A-Za-z0-9+/]+=*$/.test(png) ? await drawnIn(png, c) : null
       const box = seen?.box
       const right = seen && seen.size && box && box.n === 200 * 100 && box.x === c.box.x && box.y === c.box.y && box.w === 200 && box.h === 100 && seen.blue.every((p) => p === '0, 0, 200') && seen.green.every((p) => p === '0, 160, 0')
       console.log(`    the page at ${before}px of ${geo.most}px, the stage ${Math.round(geo.foot - geo.top)}px tall in a ${geo.h}px view, the box at ${c.box.y}px: a full-page shot of the clip moves the page to ${full}px; the capture: ${fake.shots.length} shot(s), ${fake.shots.map((s) => `${s.full ? 'full page' : 'view'} ${s.from}px to ${s.to}px`).join(', ')}; ${seen ? `read: the box ${box ? `${box.n}px² at ${box.x}, ${box.y}, ${box.w} by ${box.h}` : 'not drawn'}, the top band ${seen.blue.join(' / ')}, the foot band ${seen.green.join(' / ')}` : png.slice(0, 300)}; the page at ${after}px after it`)
