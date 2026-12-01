@@ -1490,7 +1490,13 @@ defmodule Barkpark.PortableDoc.Render.Components do
   # One question row: the prompt over its option chips (labels only — the visual,
   # not the interactive form).
   defp chat_question_item_html(q) do
-    question = Map.get(q, "question", "")
+    question =
+      case Map.get(q, "question") do
+        s when is_binary(s) -> s
+        v when is_number(v) or is_boolean(v) -> to_string(v)
+        _ -> ""
+      end
+
     options = q |> Map.get("options") |> as_list()
 
     chips =
@@ -1508,7 +1514,7 @@ defmodule Barkpark.PortableDoc.Render.Components do
       end
 
     ~s|<div style="margin-top: 4px;"><div style="overflow-wrap: anywhere;">| <>
-      ~s|#{escape_html(to_string(question))}</div>#{chips}</div>|
+      ~s|#{escape_html(question)}</div>#{chips}</div>|
   end
 
   # The card status words — pending, or a terminal decision glyph. Reused by all

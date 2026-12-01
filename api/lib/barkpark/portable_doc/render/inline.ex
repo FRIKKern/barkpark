@@ -164,8 +164,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "weight" => "bold",
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -173,8 +172,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "italic" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -183,8 +181,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "strike" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -192,8 +189,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "underline" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -204,8 +200,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "highlight" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -215,8 +210,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "sub" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -224,8 +218,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "sup" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -257,8 +250,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   end
 
   defp compose_inline(%{"type" => "link"} = n, inside_link, depth) do
-    children =
-      Enum.map(Map.get(n, "children", []), &compose_inline_for_link_children(&1, true, depth + 1))
+    children = Enum.map(inline_kids(n), &compose_inline_for_link_children(&1, true, depth + 1))
 
     if inside_link do
       # Nested link — flatten to a plain text wrapper to keep links non-recursive.
@@ -272,7 +264,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   # Markdown). Targets are UNRESOLVED here; a render-time resolver task turns
   # them into hrefs/titles. Renderers degrade gracefully (raw target/name text).
   defp compose_inline(%{"type" => "wikilink"} = n, inside_link, depth) do
-    children = Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+    children = Enum.map(inline_kids(n), &compose_inline(&1, inside_link, depth + 1))
     base = %{"kind" => "PdWikilink", "target" => Map.get(n, "target", ""), "children" => children}
 
     base =
@@ -406,6 +398,16 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   # Final catch-all — nil / booleans / anything else compose to "" (matches Go
   # pdrender's degrade), so a poisoned inline node never sinks its siblings.
   defp compose_inline(_, _inside_link, _depth), do: ""
+
+  # A wrapper's `children` when it is a list; any other stored value (a raw
+  # mutate can persist `true` or a map there) composes as no children, so the
+  # paragraph keeps its siblings instead of raising on Enum.map.
+  defp inline_kids(n) do
+    case Map.get(n, "children") do
+      kids when is_list(kids) -> kids
+      _ -> []
+    end
+  end
 
   # Link children are PdText | string only.
   defp compose_inline_for_link_children(node, inside_link, depth) do
