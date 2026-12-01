@@ -137,6 +137,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
 
     changed =
       for path <- row_units(schema, new_form) ++ plain,
+          outer_kept?(old_form, new_form, path),
           old = value_at(old_form, path),
           new = value_at(new_form, path),
           is_binary(old) and is_binary(new) and old != new,
@@ -168,6 +169,40 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.RemoteValues do
   end
 
   def push_rows(socket, _old_form, _new_form), do: socket
+
+  # A string in a row inside a row is pushed only while each row it sits in
+  # is the same row (`_key`) at its place in both forms. Its key names the
+  # innermost row alone (`with_row_key/3`), and Duplicate copies a row's
+  # items with their `_key`s: after B moved the outer rows, a push named A's
+  # item for B's copy (#31729 review). The patch moves the inputs then.
+  defp outer_kept?(old_form, new_form, [_key, _i | _] = path) do
+    path
+    |> Enum.with_index()
+    |> Enum.filter(fn {seg, _n} -> is_integer(seg) end)
+    |> Enum.drop(-1)
+    |> Enum.all?(fn {_i, n} ->
+      at = Enum.take(path, n + 1)
+      k = key_at(old_form, at)
+      is_binary(k) and k == key_at(new_form, at)
+    end)
+  end
+
+  defp outer_kept?(_old_form, _new_form, _path), do: true
+
+  defp key_at(form, at) do
+    {parent, [i]} = Enum.split(at, -1)
+
+    case value_at(form, parent) do
+      rows when is_list(rows) ->
+        case Enum.at(rows, i) do
+          %{"_key" => k} -> k
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
+  end
 
   # task-7fbf731712a3ab96: the row's `_key`, so the page sets only the input
   # of that row (bp-array-focus.js `takeFocused`), never the one of another

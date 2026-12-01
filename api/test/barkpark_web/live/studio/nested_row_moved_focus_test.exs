@@ -58,6 +58,32 @@ defmodule BarkparkWeb.Studio.NestedRowMovedFocusTest do
           "production"
         )
 
+  # Sections of their own keys (#31729 review: Duplicate copies a section's
+  # items with their `_key`s).
+  defp sec(k, items),
+    do: %{"_type" => "section", "_key" => k, "note" => "n" <> k, "items" => items}
+
+  defp store_secs(c, secs) do
+    doc = %{"doc_id" => "drafts." <> c.id, "title" => "T0", "content" => %{"sections" => secs}}
+    {:ok, _} = Content.upsert_document(c.type, doc, "production")
+  end
+
+  defp by_section(c) do
+    {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
+    for s <- doc.content["sections"], i <- s["items"], do: {s["_key"], i["_key"], i["label"]}
+  end
+
+  defp keys(secs),
+    do: Enum.map(secs || [], &{&1["_key"], Enum.map(&1["items"] || [], fn i -> i["_key"] end)})
+
+  defp b_stores(c, a, secs) do
+    store_secs(c, secs)
+
+    assert eventually(fn ->
+             render(a) && keys(assigns(a).editor_form["sections"]) == keys(secs)
+           end)
+  end
+
   defp labels(c) do
     {doc, _, _} = Content.fetch_doc_with_draft(c.type, c.id, "production")
     for s <- doc.content["sections"], i <- s["items"], do: {i["_key"], i["label"]}
@@ -87,12 +113,14 @@ defmodule BarkparkWeb.Studio.NestedRowMovedFocusTest do
     Jason.decode!(value)
   end
 
-  defp opened(c, surface, key) do
+  defp opened(c, surface, key), do: opened_where(c, surface, &(&1.key == key))
+
+  defp opened_where(c, surface, mine?) do
     a = tab(c, surface)
     assert_push_event(a, "bp:form-born", %{seqs: seqs}, 3_000)
     seen = Enum.reduce(seqs, Map.put(seen(a), "v", 2), fn {n, s}, acc -> Map.put(acc, n, s) end)
-    {id, el} = Enum.find(label_inputs(a), fn {_id, el} -> el.key == key end)
-    {a, %{id: id, name: el.name, value: el.value, key: key, seen: seen, pushes: []}}
+    {id, el} = Enum.find(label_inputs(a), fn {_id, el} -> mine?.(el) end)
+    {a, %{id: id, name: el.name, value: el.value, key: el.key, seen: seen, pushes: []}}
   end
 
   defp patched(a, focus) do
@@ -195,6 +223,41 @@ defmodule BarkparkWeb.Studio.NestedRowMovedFocusTest do
       assert focus.key == "i1"
       types(a, focus, "X")
       assert eventually(fn -> labels(c) == [{"i0", "l0"}, {"i1", "l1X"}] end), inspect(labels(c))
+    end
+  end
+
+  @copies [
+    swap: "B swaps two sections that hold copies of i1",
+    front: "B puts a new section with a copy of i1 in front"
+  ]
+
+  defp copies(:swap),
+    do:
+      {[sec("s1", [item("i1", "a")]), sec("s2", [item("i1", "b")])],
+       [sec("s2", [item("i1", "b")]), sec("s1", [item("i1", "a")])],
+       [{"s2", "i1", "b"}, {"s1", "i1", "aX"}]}
+
+  defp copies(:front),
+    do:
+      {[sec("s1", [item("i1", "a")])],
+       [sec("s0", [item("i1", "z")]), sec("s1", [item("i1", "a")])],
+       [{"s0", "i1", "z"}, {"s1", "i1", "aX"}]}
+
+  # The push of a nested string names its innermost row alone, so it is
+  # sent only while the rows it sits in stayed in place (#31729 review).
+  for surface <- [:desk, :studio], {kind, name} <- @copies do
+    @surface surface
+    @kind kind
+    test "#{surface}: #{name}: A's input keeps A's words", c do
+      {before, b_after, want} = copies(@kind)
+      store_secs(c, before)
+      {a, focus} = opened_where(c, @surface, &(&1.name == "doc[sections][0].items[0].label"))
+      b_stores(c, a, b_after)
+      focus = pushes(a, focus)
+      shown = focus.value
+      assert shown == "a", "A's focused input took #{inspect(shown)}: #{inspect(focus.pushes)}"
+      types(a, patched(a, focus), "X")
+      assert eventually(fn -> by_section(c) == want end), inspect(by_section(c))
     end
   end
 end
