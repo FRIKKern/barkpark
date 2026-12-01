@@ -93,7 +93,7 @@
     var m = String(text).trim().match(TYPED);
     if (!m) return null;
     var d = new Date(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
-    if (isNaN(d.getTime()) || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3] || +m[4] > 23) return null;
+    if (isNaN(d.getTime()) || d.getMonth() !== +m[2] - 1 || d.getDate() !== +m[3] || +m[4] > 23 || +m[5] > 59) return null;
     return d;
   }
 
