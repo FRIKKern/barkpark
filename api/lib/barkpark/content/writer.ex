@@ -20,6 +20,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.Content.{
     Broadcast,
     Document,
+    DocumentSize,
     DraftId,
     Encryption,
     LabelSpine,
@@ -797,8 +798,10 @@ defmodule Barkpark.Content.Writer do
               # that cannot be sealed REJECTS the write (HIGH-3, fail closed).
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
-              # PLAINTEXT content the caller actually sent.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              # PLAINTEXT content the caller actually sent. The size cap goes
+              # first, so an oversized document answers 413, never a schema 422.
+              with :ok <- DocumentSize.check(existing, attrs),
+                   :ok <- check_document_schema(type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
                 enc_attrs =
@@ -853,7 +856,8 @@ defmodule Barkpark.Content.Writer do
               # `initial_values` default or a projected layout field SATISFIES a
               # `required` rule, so checking the pre-scaffold attrs would warn
               # about fields the schema itself just filled in.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- DocumentSize.check(%Document{}, attrs),
+                   :ok <- check_document_schema(type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, Map.get(attrs, "doc_id")) do
                 enc_attrs = maybe_render_paper_body_html(enc_attrs, type, dataset)
@@ -1565,8 +1569,10 @@ defmodule Barkpark.Content.Writer do
     # FINAL whole-document content (patch merging, projection and block-id fill
     # all ran in `upsert_document/4`), so there is no pre-merge shape to warn
     # about. Placed before `:before_save` fires so an enforcing refusal is
-    # side-effect-free — the pre-write check position precedent.
-    with :ok <- check_document_schema(type, attrs, dataset) do
+    # side-effect-free — the pre-write check position precedent. The size cap
+    # goes first, so an oversized document answers 413, never a schema 422.
+    with :ok <- DocumentSize.check(prev_doc || %Document{}, attrs),
+         :ok <- check_document_schema(type, attrs, dataset) do
       do_upsert_after_gate(type, attrs, dataset, ctx, prev_doc, opts)
     end
   end

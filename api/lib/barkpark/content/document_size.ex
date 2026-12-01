@@ -76,6 +76,27 @@ defmodule Barkpark.Content.DocumentSize do
   end
 
   @doc """
+  Pre-write check for the write doors: `{:error, changeset}` carrying the same
+  refusal `validate/1` adds when `attrs` would put `data` over the cap, else
+  `:ok`. It runs before schema validation, so an oversized document is never
+  walked by every field rule first and always answers 413, also on an
+  enforcing dataset. Only `title` and `content` are cast, so the other attrs
+  (and their key style) are left to the real changeset, which keeps
+  `validate/1` as the backstop.
+  """
+  @spec check(struct(), map()) :: :ok | {:error, Ecto.Changeset.t()}
+  def check(%{__struct__: _} = data, attrs) when is_map(attrs) do
+    params =
+      [title: "title", content: "content"]
+      |> Enum.map(fn {key, str} -> {str, Map.get(attrs, str, Map.get(attrs, key, :absent))} end)
+      |> Enum.reject(fn {_str, value} -> value == :absent end)
+      |> Map.new()
+
+    cs = data |> Ecto.Changeset.cast(params, [:title, :content]) |> validate()
+    if refusal(cs), do: {:error, cs}, else: :ok
+  end
+
+  @doc """
   `{limit, size}` when the changeset was refused by `validate/1`, else `nil`.
   `Barkpark.Content.Errors` uses it to answer 413 instead of a generic 422.
   """
