@@ -312,4 +312,33 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "a 412 inside a batch" do
+    test "a 412 after an earlier patch of the same doc in the batch names the committed rev",
+         %{conn: conn} do
+      d = create_draft!("rev412-1")
+      patch = %{"id" => "rev412-1", "type" => "post", "set" => %{"title" => "first"}}
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"patch" => Map.put(patch, "ifRevisionID", d.rev)},
+            %{"patch" => Map.put(patch, "ifRevisionID", "stale")}
+          ]
+        })
+
+      assert resp.status == 412
+      details = Jason.decode!(resp.resp_body)["error"]["details"]
+      assert details["index"] == 1
+      assert details["expected"] == "stale"
+      assert details["actual"] == d.rev
+      assert {:ok, %{rev: rev}} = Content.get_document(d.doc_id, "post", "test")
+      assert rev == d.rev
+
+      retry =
+        mutate(conn, %{"mutations" => [%{"patch" => Map.put(patch, "ifRevisionID", rev)}]})
+
+      assert retry.status == 200
+    end
+  end
 end

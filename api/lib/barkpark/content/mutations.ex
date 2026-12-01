@@ -315,6 +315,7 @@ defmodule Barkpark.Content.Mutations do
           # transaction is thrown away.
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
+        |> committed_rev(mutations, dataset, opts)
 
       case result do
         {:ok, _} ->
@@ -521,6 +522,54 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # When an earlier mutation in the batch wrote the same document, the 412's
+  # `actual` is the rev that write minted inside the transaction, which then
+  # rolled back: a client retrying with it gets another 412. So it is read again
+  # after the rollback and names the committed rev (nil when the document does
+  # not exist). Inside an enclosing transaction the connection is rolling back
+  # and cannot be read, so that answer stays as it was.
+  defp committed_rev(
+         {:error, {:rev_mismatch, %{id: id, index: index} = details}} = result,
+         mutations,
+         dataset,
+         opts
+       )
+       when is_binary(id) and is_integer(index) do
+    if touched_earlier?(mutations, id, index) and not Repo.in_transaction?() do
+      actual =
+        with {:ok, type} <- Barkpark.Content.Query.document_type(id, dataset, opts),
+             {:ok, %{rev: rev}} <- Content.get_document(id, type, dataset, opts) do
+          rev
+        else
+          _ -> nil
+        end
+
+      {:error, {:rev_mismatch, Map.put(details, :actual, actual)}}
+    else
+      result
+    end
+  end
+
+  defp committed_rev(result, _mutations, _dataset, _opts), do: result
+
+  defp touched_earlier?(mutations, id, index) do
+    pub_id = DraftId.published_id(id)
+
+    mutations
+    |> Enum.take(index)
+    |> Enum.flat_map(fn m -> if is_map(m), do: Map.values(m), else: [] end)
+    |> Enum.any?(fn
+      %{} = op ->
+        Enum.any?(
+          [op["id"], op["_id"], op["doc_id"]],
+          &(is_binary(&1) and DraftId.published_id(&1) == pub_id)
+        )
+
+      _ ->
+        false
+    end)
+  end
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
