@@ -99,6 +99,33 @@ defmodule BarkparkWeb.DocumentSizeCapTest do
     assert doc.content["body"] == "small"
   end
 
+  test "an oversized document that also breaks an error-level rule on an enforcing dataset is refused 413 document_too_large, not 422",
+       %{conn: conn} do
+    previous = Application.get_env(:barkpark, Barkpark.Content.Validation, [])
+    Application.put_env(:barkpark, Barkpark.Content.Validation, enforce_datasets: [@ds])
+
+    on_exit(fn ->
+      Application.put_env(:barkpark, Barkpark.Content.Validation, previous)
+    end)
+
+    # No schema declares this type, so on an enforcing dataset every write of
+    # it breaks an error-level rule (`unknown_type`).
+    type = "undeclared_#{System.unique_integer([:positive])}"
+
+    # Control: under the cap, the rule refuses it 422.
+    small = mutate(conn, [%{"create" => %{"_id" => "rule-1", "_type" => type, "body" => "x"}}])
+    assert small.status == 422, small.resp_body
+
+    resp =
+      mutate(build_conn(), [
+        %{"create" => %{"_id" => "rule-big-1", "_type" => type, "body" => big(5_000)}}
+      ])
+
+    assert resp.status == 413, resp.resp_body
+    assert Jason.decode!(resp.resp_body)["error"]["code"] == "document_too_large"
+    assert {:error, :not_found} = Content.get_document("drafts.rule-big-1", type, @ds)
+  end
+
   test "a document under the cap is written as before", %{conn: conn} do
     resp =
       mutate(conn, [%{"create" => %{"_id" => "fits-1", "_type" => "post", "body" => big(1_000)}}])
