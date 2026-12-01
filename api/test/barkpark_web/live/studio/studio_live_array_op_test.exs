@@ -201,8 +201,13 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
   # ── Pure unit tests: empty_for_of/1 ─────────────────────────────────────
 
   describe "empty_for_of/1" do
-    test "string element → nil" do
-      assert StudioLive.empty_for_of(%{"of" => %{"type" => "string"}}) == nil
+    test "string or text element → empty string" do
+      assert StudioLive.empty_for_of(%{"of" => %{"type" => "string"}}) == ""
+      assert StudioLive.empty_for_of(%{"of" => %{"type" => "text"}}) == ""
+    end
+
+    test "number element → nil" do
+      assert StudioLive.empty_for_of(%{"of" => %{"type" => "number"}}) == nil
     end
 
     test "composite element → empty map with subfield slots" do
@@ -298,7 +303,7 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
           socket
         )
 
-      assert new_socket.assigns.editor_form["tags"] == ["a", "b", "c", nil]
+      assert new_socket.assigns.editor_form["tags"] == ["a", "b", "c", ""]
     end
 
     test "remove_row drops the indexed row", %{socket: socket} do
@@ -335,7 +340,7 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
       {:noreply, new_socket} =
         array_op(%{"action" => "add_row", "field" => "tags"}, socket)
 
-      assert new_socket.assigns.editor_form["tags"] == ["a", "b", "c", nil]
+      assert new_socket.assigns.editor_form["tags"] == ["a", "b", "c", ""]
     end
 
     test "out-of-bounds remove → list unchanged", %{socket: socket} do
@@ -460,8 +465,8 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
         )
 
       # The deep path initializes the intermediate `publisher` map and lands
-      # one nil row in `imprints`. This is the exact regression 0901066 fixed.
-      assert new_socket.assigns.editor_form["publisher"] == %{"imprints" => [nil]}
+      # one empty row in `imprints`. This is the exact regression 0901066 fixed.
+      assert new_socket.assigns.editor_form["publisher"] == %{"imprints" => [""]}
     end
 
     test "add_row twice appends two rows under the same nested path", %{socket: socket} do
@@ -477,7 +482,7 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
           after1
         )
 
-      assert after2.assigns.editor_form["publisher"]["imprints"] == [nil, nil]
+      assert after2.assigns.editor_form["publisher"]["imprints"] == ["", ""]
     end
   end
 
@@ -636,7 +641,9 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
       {:ok, socket: socket}
     end
 
-    test "add_row at productSupplies[0].market.territory.countries appends nil", %{socket: socket} do
+    test "add_row at productSupplies[0].market.territory.countries appends an empty string", %{
+      socket: socket
+    } do
       {:noreply, new_socket} =
         array_op(
           %{
@@ -651,7 +658,7 @@ defmodule BarkparkWeb.Studio.StudioLiveArrayOpTest do
       # Row 0's countries grew. Row 1 is untouched. Parent list intact.
       assert is_list(ps)
       assert length(ps) == 2
-      assert get_in(ps, [Access.at(0), "market", "territory", "countries"]) == ["NO", nil]
+      assert get_in(ps, [Access.at(0), "market", "territory", "countries"]) == ["NO", ""]
       assert get_in(ps, [Access.at(1), "market", "territory", "countries"]) == ["SE"]
     end
 
