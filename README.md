@@ -1,4 +1,4 @@
-<!-- doc-tier: human | canonical-for: project-overview | budget: 5750tok -->
+<!-- doc-tier: human | canonical-for: project-overview | budget: 6000tok -->
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-night.svg">
   <img src="docs/readme/banner-paper.svg" width="768" alt="Barkpark: the knitted park band, and Maske the sitting spitz beside the name">
@@ -12,10 +12,10 @@ Three things matter most:
 
 1. **[Yours to run](#1-yours-to-run).** Two commands give you a server on your laptop, and one more puts it on a server you own.
 2. **[Fast to edit in](#2-fast-to-edit-in).** Barkpark Studio's desk was usable in 154 ms, against 1,162 ms for Sanity Studio. It sent 254 KB of JavaScript, against 1,975 KB. Both were production builds on one machine, measured on 15 October 2026.
-3. **[Agents included](#3-agents-included).** `bp mcp serve` gives a coding agent the same task queue your team uses. There are ready setups for 10 agent tools, from Claude Code to Cursor.
+3. **[Agents included](#3-agents-included).** `bp mcp serve` gives a coding agent the same task queue your team uses. There are ready setups for 9 agent tools, from Claude Code to Cursor.
 
 > [!NOTE]
-> Barkpark is heading for its first alpha in December 2026 and changes every day. The npm packages are `1.0.0-preview` releases. Pin `bp` with `BARKPARK_CLI_VERSION`.
+> Barkpark is heading for its first alpha in December 2026 and changes every day. The `@barkpark/*` npm packages are previews. Pin `bp` with `BARKPARK_CLI_VERSION`.
 
 <img src="docs/readme/studio-panes.png" width="768" alt="Barkpark Studio: a post open in the editor, with the panes that led to it folded into strips on the left">
 
@@ -29,13 +29,13 @@ Three things matter most:
 | `bp` | Works. `cli-v1.26.29` | The CLI and terminal Studio: setup, deploy, tasks, MCP |
 | Built-in Studio | Works | Editing in the browser at `/studio`, with Papers, Sheets and Tasks |
 | [Barkpark Studio][st] | 51 of 66 journeys signed off | A Studio held to Sanity Studio's feel, side by side |
-| JS SDK | Preview, `1.0.0-preview.3` | `@barkpark/core`, `@barkpark/react`, `@barkpark/nextjs` |
+| JS SDK | Preview: core and nextjs `1.0.0-preview.3`, react `1.0.0-preview.1` | `@barkpark/core`, `@barkpark/react`, `@barkpark/nextjs` |
 | [BarkUI](js/packages/barkui) | 19 parts in the showroom | One UI kit for every Barkpark app |
 | [Fluid editor][fe] | 3 of 7 milestones | A page editor where you place blocks freely on a grid |
 | [Barkever][be] | 3 of 8 milestones | Notes and projects for visual thinkers |
 | [BarkBot][bb] | 1 of 8 slices | An AI agent with its own computer |
-| [Barkdown][bd] | Building; see its roadmap | A desktop app for notes, agents and browsing |
-| [PortableDoc][pd] | Works | One document format; Barkpark renders it in Elixir, Go and React |
+| [Barkdown][bd] | 0 of 5 [milestones](https://github.com/FRIKKern/barkdown/milestones) | A desktop app for notes, agents and browsing |
+| [PortableDoc][pd] | In use; its 8 renderers still differ ([conformance](https://github.com/FRIKKern/portable-doc/blob/main/conformance/CONFORMANCE.md)) | One document format for every app |
 
 ### Contents
 
@@ -56,7 +56,7 @@ Three things matter most:
 
 - **One server, one database.** The server is Elixir and Phoenix, and everything it holds is in Postgres. Back it up the way you back up Postgres.
 - **Local or remote, on purpose.** On your computer it all stays with you and works offline. On a server, several people share it. Each instance holds its own data, and you move data between them when you choose to.
-- **Your own server in one command.** `bp setup --target deploy --ssh-host root@VPS_IP --domain api.example.com --yes` installs Erlang/Elixir, Postgres and a systemd unit over SSH. [Barkpark Cloud](https://barkpark.cloud) is optional hosting, and it funds development.
+- **Your own server in one command.** `bp setup --target deploy --ssh-host root@VPS_IP --domain api.example.com --yes` installs Docker, PostgreSQL 17 and Caddy over SSH, then runs the published Barkpark image under systemd ([self-host guide](docs/setup/SELF-HOST.md)). [Barkpark Cloud](https://barkpark.cloud) is optional hosting, and it funds development.
 
 ### 2. Fast to edit in
 
@@ -78,7 +78,7 @@ More from the same rig, measured on 11 October 2026 at normal CPU, 4× slower CP
 ### 3. Agents included
 
 - **One MCP server.** `bp mcp serve` gives an agent the task tools: find ready work, claim it, report, close. The same queue shows in Studio, so people and agents share one board.
-- **Ten ready setups.** [Agent onramps](docs/setup/AGENT-ONRAMPS.md) cover Cursor, Cursor Cloud, Claude Code, Codex, Windsurf, Gemini CLI, VS Code with Copilot, Zed, any `AGENTS.md` agent, and ChatGPT or Claude.ai over remote MCP.
+- **Nine ready setups.** [Agent onramps](docs/setup/AGENT-ONRAMPS.md) cover Cursor, Cursor Cloud, Claude Code, Codex, Windsurf, Gemini CLI, VS Code with Copilot, Zed, and any `AGENTS.md` agent. ChatGPT and Claude.ai are [in progress](docs/setup/REMOTE.md).
 - **Work leaves a trail.** A claimed task has a lease, a heartbeat and acceptance criteria, and it closes with evidence, so a lost session can be picked up from the record.
 
 ### Barkpark and Sanity, side by side
@@ -91,7 +91,7 @@ More from the same rig, measured on 11 October 2026 at normal CPU, 4× slower CP
 | Editing | The built-in Studio, and Barkpark Studio (51 of 66 journeys) | Sanity Studio |
 | Offline | A local server works without a network | Needs Sanity's API |
 
-**The honest trade-offs.** Sanity is mature: versioned releases, a large plugin ecosystem, a global CDN, and many teams in production. Barkpark is pre-alpha. It changes daily, its npm packages are previews, and Barkpark Studio still has 15 journeys to sign off. You also run the server yourself, which means updates and backups are yours. The speed numbers above are seven weeks old, and both Studios have changed since.
+**Trade-offs.** Sanity is mature: versioned releases, a large plugin ecosystem, a global CDN, and many teams in production. Barkpark is pre-alpha. It changes daily, its npm packages are previews, and Barkpark Studio still has 15 journeys to sign off. You also run the server yourself, which means updates and backups are yours. The speed numbers above are seven weeks old, and both Studios have changed since.
 
 ---
 
@@ -103,10 +103,10 @@ These steps target macOS and Linux. Windows has its own installer: see [WINDOWS.
 
 - **git**, to clone the server.
 - **Elixir 1.15 or newer** (tested on 1.19.5 with Erlang/OTP 28).
-- **PostgreSQL 14 or newer on :5432**, with a `postgres` role whose password is `postgres`. The dev config uses that role ([the role gotcha](docs/setup/SETUP.md)).
-- **libvips** is optional; media probing warns without it.
+- **PostgreSQL 14 or newer on :5432**, with a `postgres` role whose password is `postgres`. The dev config uses that role ([the role gotcha](docs/setup/SETUP.md#the-postgres-role-gotcha-verified-real)).
+- **libvips** for media (`brew install vips`). Without it, `bp` warns and image derivatives are degraded.
 
-`bp` checks for these and prints the install command for anything missing. It never runs brew or apt itself.
+`bp` checks that git, Elixir and Postgres are there and prints the install command for anything missing. It does not check versions or the role, and it never runs brew or apt itself.
 
 ### 2. Let a coding agent do it
 
@@ -115,9 +115,9 @@ Give Claude Code, or another coding agent, this prompt:
 ```text
 Install Barkpark by following https://github.com/FRIKKern/barkpark's README.
 Install bp, run `bp setup --target local --dry-run` and show me the plan, then
-run it with --yes and keep the admin token it prints. Then create a site with
-`npx create-barkpark-app my-site -t blog-starter`, follow that starter's README
-to seed it and start it, and open the site and the Studio for me.
+run it with --yes and keep the admin token it prints. Check it with
+`bp whoami` and `bp capabilities`, then open the Studio at localhost:4000/studio
+and the welcome Paper at localhost:4000/papers/welcome for me.
 ```
 
 ### 3. Or run it yourself
@@ -128,7 +128,8 @@ bp setup --target local --dry-run   # the plan; runs nothing
 bp setup --target local --yes       # clone, reset the dev database, start on :4000
 ```
 
-- **The admin token is printed once.** Keep it, and sign in with it at `localhost:4000/studio`. The first Paper is at `localhost:4000/papers/welcome`.
+- **Open `localhost:4000/studio`.** A local dev Studio opens without signing in. The first Paper is at `localhost:4000/papers/welcome`.
+- **The admin token is printed once.** Keep it: `bp` saves it, and agents and apps use it. Sign in with it at `/login`.
 - **`--target local` resets the dev database.** Stop a running dev server first.
 - **If `bp` is not found,** open a new shell.
 - **Time:** we have not timed a first run yet. The long step is the first `mix` compile of the server.
@@ -151,13 +152,7 @@ const bp = createClient({ projectUrl: 'http://localhost:4000', dataset: 'product
 const posts = await bp.docs('post').find() // once a starter has seeded posts
 ```
 
-A complete site comes from the blog starter: Next.js 15, `@barkpark/nextjs`, draft preview, and webhook revalidation.
-
-```sh
-npx create-barkpark-app my-site -t blog-starter
-```
-
-Its README covers the `.env`, the seed (2 authors, 3 tags, 7 posts) and `dev` on :3000. The other starter is `website-starter`. Full client reference: [JS SDK](docs/cards/js-sdk.md) · [HTTP API](docs/api-v1.md).
+A complete site is the blog starter in [`js/packages/create-barkpark-app/templates`](js/packages/create-barkpark-app/templates). It uses Next.js 15 and `@barkpark/nextjs`, with draft preview and webhook revalidation, and its seed holds 2 authors, 3 tags and 7 posts. The other starter is `website-starter`. The npm `create-barkpark-app` is still April's `1.0.0-preview.1` and lags these templates; see [what does not work yet](#what-works-today-and-what-does-not-yet). Full client reference: [JS SDK](docs/cards/js-sdk.md) · [HTTP API](docs/api-v1.md).
 
 ---
 
@@ -176,8 +171,8 @@ Its README covers the `.env`, the seed (2 authors, 3 tags, 7 posts) and `dev` on
 
 1. **Server ([`api/`](api)).** It holds the `/v1` API, GROQ (`api/lib/barkpark/groq`), live updates, media, and the plugins: Papers, Tasks, Sheets, ONIX and more (`api/lib/barkpark/plugins`). It also serves the built-in Studio, written in Phoenix LiveView.
 2. **`bp` ([`cmd/barkpark`](cmd/barkpark), [`internal/`](internal)).** The Go CLI and terminal Studio. It handles setup, deploys, tasks and the MCP server.
-3. **JavaScript ([`js/packages`](js/packages)).** `core`, `react`, `nextjs`, `codegen`, `groq`, BarkUI, and `create-barkpark-app`.
-4. **Starters ([`templates/`](templates)).** Each starter carries a manifest that the Deploy button reads.
+3. **JavaScript ([`js/packages`](js/packages)).** `core`, `react`, `nextjs`, `codegen`, BarkUI, and `create-barkpark-app`.
+4. **Starters ([`templates/`](templates)).** Most carry a `barkpark.template.json` manifest that the Deploy button reads.
 5. **PortableDoc.** One document format with one block list. It is rendered by the server (`api/lib/barkpark/portable_doc`) and by `@barkpark/react`, and the [portable-doc][pd] repo carries its pack.
 6. **Cloud ([`cloud/`](cloud)).** Barkpark Cloud: hosted instances and the Deploy flow.
 
@@ -217,7 +212,8 @@ Its README covers the `.env`, the seed (2 authors, 3 tags, 7 posts) and `dev` on
 
 - **The hosted demo:** `create-barkpark-app --hosted-demo` refuses, because the demo host does not answer.
 - **The Deploy button's last step:** one-click Vercel deploy answers 503 until a platform token is set, and the GitHub App is not registered. The starters live only in this repo ([details](docs/setup/DEPLOY-WITH-BARKPARK.md)).
-- **Stable npm packages:** every `@barkpark/*` package is a `1.0.0-preview`.
+- **Stable npm packages:** `@barkpark/*` are previews, and `@barkpark/groq` is a placeholder.
+- **A current `create-barkpark-app` on npm:** the published `1.0.0-preview.1` (April) lags the starters in this repo.
 - **Measured first-run time,** and fresh Studio numbers against Sanity.
 
 ---
