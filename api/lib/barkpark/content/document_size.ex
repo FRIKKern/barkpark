@@ -62,17 +62,52 @@ defmodule Barkpark.Content.DocumentSize do
          true <- Map.has_key?(cs.changes, :content) or Map.has_key?(cs.changes, :title),
          size when size > limit <-
            measure(Ecto.Changeset.get_field(cs, :title), Ecto.Changeset.get_field(cs, :content)) do
-      Ecto.Changeset.add_error(
-        cs,
-        :content,
-        "document is %{size} bytes, over the %{limit}-byte limit",
-        validation: :document_too_large,
-        size: size,
-        limit: limit
-      )
+      refuse(cs, size, limit)
     else
       _ -> cs
     end
+  end
+
+  @doc """
+  Pre-check on raw write attrs (string or atom keys) against `data`, the row
+  they would change (`%Document{}` for a birth). Runs before schema
+  validation, so an oversized document is never walked by every field rule
+  and is answered 413, not 422. Same measure and same "only when title or
+  content changes" rule as `validate/1`; the refusal is the changeset that
+  guard would give, so every caller reads it the same way.
+  """
+  @spec check(struct(), map()) :: :ok | {:error, Ecto.Changeset.t()}
+  def check(%{title: old_title, content: old_content} = data, attrs) when is_map(attrs) do
+    title = attr(attrs, :title, old_title)
+    content = attr(attrs, :content, old_content)
+
+    with limit when is_integer(limit) <- max_bytes(),
+         false <- title == old_title and content == old_content,
+         size when size > limit <- measure(title, content) do
+      {:error, data |> Ecto.Changeset.change() |> refuse(size, limit)}
+    else
+      _ -> :ok
+    end
+  end
+
+  def check(_data, _attrs), do: :ok
+
+  defp attr(attrs, key, fallback) do
+    case Map.fetch(attrs, Atom.to_string(key)) do
+      {:ok, value} -> value
+      :error -> Map.get(attrs, key, fallback)
+    end
+  end
+
+  defp refuse(cs, size, limit) do
+    Ecto.Changeset.add_error(
+      cs,
+      :content,
+      "document is %{size} bytes, over the %{limit}-byte limit",
+      validation: :document_too_large,
+      size: size,
+      limit: limit
+    )
   end
 
   @doc """

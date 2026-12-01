@@ -99,6 +99,63 @@ defmodule BarkparkWeb.DocumentSizeCapTest do
     assert doc.content["body"] == "small"
   end
 
+  test "an oversized document that also breaks an error-level rule on an enforcing dataset is refused 413 document_too_large, not 422",
+       %{conn: conn} do
+    dataset = "sizeenf_#{System.unique_integer([:positive])}"
+    token = "barkpark-test-size-enforce-#{System.unique_integer([:positive])}"
+    previous = Application.get_env(:barkpark, Barkpark.Content.Validation, [])
+    Application.put_env(:barkpark, Barkpark.Content.Validation, enforce_datasets: [dataset])
+    on_exit(fn -> Application.put_env(:barkpark, Barkpark.Content.Validation, previous) end)
+
+    {:ok, _} =
+      Auth.create_token(
+        token,
+        "size-enforce",
+        dataset,
+        ["read", "write", "admin"],
+        Barkpark.TenancyFixtures.default_workspace_id!()
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "post",
+          "title" => "Post",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "slug", "type" => "string", "validation" => %{"required" => true}}
+          ]
+        },
+        dataset
+      )
+
+    create = fn id, body ->
+      conn
+      |> put_req_header("authorization", "Bearer #{token}")
+      |> put_req_header("content-type", "application/json")
+      |> post(
+        "/v1/data/mutate/#{dataset}",
+        Jason.encode!(%{
+          "mutations" => [%{"create" => %{"_id" => id, "_type" => "post", "body" => body}}]
+        })
+      )
+    end
+
+    # Control: the dataset enforces, so the same broken rule under the cap is a 422.
+    small = create.("enf-small", "small")
+    assert small.status == 422, small.resp_body
+    assert Jason.decode!(small.resp_body)["error"]["code"] == "validation_failed"
+
+    resp = create.("enf-big", big(5_000))
+    assert resp.status == 413, resp.resp_body
+    error = Jason.decode!(resp.resp_body)["error"]
+    assert error["code"] == "document_too_large"
+    assert error["details"]["limit_bytes"] == @cap
+    assert error["details"]["size_bytes"] > @cap
+
+    assert {:error, :not_found} = Content.get_document("drafts.enf-big", "post", dataset)
+  end
+
   test "a document under the cap is written as before", %{conn: conn} do
     resp =
       mutate(conn, [%{"create" => %{"_id" => "fits-1", "_type" => "post", "body" => big(1_000)}}])

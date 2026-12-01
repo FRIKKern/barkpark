@@ -226,6 +226,16 @@ defmodule Barkpark.Content.Writer do
 
   def check_document_schema(_type, _attrs, _dataset), do: :ok
 
+  # The size cap runs BEFORE the schema walk: an oversized document is refused
+  # 413 `document_too_large` without every field and cross rule walking it
+  # first, and an enforcing dataset no longer answers it 422. The changeset
+  # guard (`DocumentSize.validate/1`) stays as the backstop.
+  defp size_then_schema(data, type, attrs, dataset) do
+    with :ok <- Barkpark.Content.DocumentSize.check(data, attrs) do
+      check_document_schema(type, attrs, dataset)
+    end
+  end
+
   # The scope `WriteScope.put_scope_attrs/2` stamped on the attrs (string or
   # atom keys), as the keyword `Content.get_schema/3` reads — server-resolved,
   # never client-supplied, since the stamp already stripped the client's keys.
@@ -798,7 +808,7 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- size_then_schema(existing, type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
                 enc_attrs =
@@ -853,7 +863,7 @@ defmodule Barkpark.Content.Writer do
               # `initial_values` default or a projected layout field SATISFIES a
               # `required` rule, so checking the pre-scaffold attrs would warn
               # about fields the schema itself just filled in.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- size_then_schema(%Document{}, type, attrs, dataset),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, Map.get(attrs, "doc_id")) do
                 enc_attrs = maybe_render_paper_body_html(enc_attrs, type, dataset)
@@ -1566,7 +1576,7 @@ defmodule Barkpark.Content.Writer do
     # all ran in `upsert_document/4`), so there is no pre-merge shape to warn
     # about. Placed before `:before_save` fires so an enforcing refusal is
     # side-effect-free — the pre-write check position precedent.
-    with :ok <- check_document_schema(type, attrs, dataset) do
+    with :ok <- size_then_schema(prev_doc || %Document{}, type, attrs, dataset) do
       do_upsert_after_gate(type, attrs, dataset, ctx, prev_doc, opts)
     end
   end
