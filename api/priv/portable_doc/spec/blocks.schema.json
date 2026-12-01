@@ -2420,6 +2420,11 @@
           },
           "questions": {
             "items": {
+              "properties": {
+                "question": {
+                  "type": "string"
+                }
+              },
               "type": "object"
             },
             "type": "array"
@@ -2670,6 +2675,11 @@
         "properties": {
           "fields": {
             "items": {
+              "properties": {
+                "name": {
+                  "type": "string"
+                }
+              },
               "type": "object"
             },
             "type": "array"
@@ -3112,6 +3122,9 @@
             "type": "boolean"
           },
           "options": {
+            "items": {
+              "type": "object"
+            },
             "type": "array"
           },
           "role": {
@@ -4786,8 +4799,11 @@
       }
     },
     "inline": {
-      "description": "An inline node (text, link, mark carrier). Its fields are not specified here.",
+      "description": "An inline node (text, link, mark carrier). Only its type and its children (the nodes a mark carrier wraps) are specified here.",
       "properties": {
+        "children": {
+          "type": "array"
+        },
         "type": {
           "type": "string"
         }

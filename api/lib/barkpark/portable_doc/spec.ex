@@ -50,10 +50,14 @@ defmodule Barkpark.PortableDoc.Spec do
         "blocks" => blocks,
         "inline" => %{
           "description" =>
-            "An inline node (text, link, mark carrier). Its fields are not specified here.",
+            "An inline node (text, link, mark carrier). Only its type and its children " <>
+              "(the nodes a mark carrier wraps) are specified here.",
           "type" => "object",
           "required" => ["type"],
-          "properties" => %{"type" => %{"type" => "string"}}
+          "properties" => %{
+            "children" => %{"type" => "array"},
+            "type" => %{"type" => "string"}
+          }
         },
         "constraints" => constraints()
       }

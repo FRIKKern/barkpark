@@ -76,7 +76,10 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
       "tool_name" => :string
     },
     "chat-plan" => %{"approval_status" => :string, "preview" => :string, "title" => :string},
-    "chat-question" => %{"approval_status" => :string, "questions" => {:array, :object}},
+    "chat-question" => %{
+      "approval_status" => :string,
+      "questions" => {:array, {:object, %{"question" => :string}}}
+    },
     "chat-thinking" => %{"tokens" => :integer},
     "chat-todo" => %{"todos" => {:array, :object}},
     "chat-tool-diff" => %{"input" => :object},
@@ -96,7 +99,11 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
       "value" => :scalar
     },
     "columns" => %{"columns" => {:array, :blocks}},
-    "composite" => %{"fields" => {:array, :object}, "label" => :string, "value" => :object},
+    "composite" => %{
+      "fields" => {:array, {:object, %{"name" => :string}}},
+      "label" => :string,
+      "value" => :object
+    },
     "criteria-progress" => %{"detail" => :string, "rows" => {:array, :object}},
     "diagram" => %{"caption" => :string, "source" => :string},
     "diff" => %{"diff" => :string, "file" => :string, "lang" => :string},
@@ -126,7 +133,7 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
       "refType" => :string,
       "value" => {:any_of, [:string, :object]}
     },
-    "field-select" => %{"label" => :string, "options" => :array, "value" => :scalar},
+    "field-select" => %{"label" => :string, "options" => {:array, :object}, "value" => :scalar},
     "field-slug" => %{"label" => :string, "value" => :string},
     "field-string" => %{"label" => :string, "value" => :string},
     "field-text" => %{"label" => :string, "value" => :string},

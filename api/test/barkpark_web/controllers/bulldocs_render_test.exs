@@ -22,6 +22,9 @@ defmodule BarkparkWeb.BulldocsRenderTest do
   @path "/v1/plugins/bulldocs/render"
   @dataset "production"
   @goldens "test/support/fixtures/pd-parity"
+  # A chat-question option that is an object passes Validate (the schema does not
+  # type options) and the renderer cannot draw it: the 422 unrenderable path.
+  @unrenderable_at ["questions", 0, "options", 0]
 
   defp goldens do
     @goldens
@@ -168,7 +171,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       bodies = [
         {Jason.encode!(%{"blocks" => golden_blocks()}), 200},
         {Jason.encode!(%{"blocks" => [%{"type" => "nope"}]}), 422},
-        {Jason.encode!(%{"blocks" => [put_at(golden("field-select"), ["options", 0], true)]}),
+        {Jason.encode!(%{"blocks" => [put_at(golden("chat-question"), @unrenderable_at, %{})]}),
          422}
       ]
 
@@ -249,32 +252,46 @@ defmodule BarkparkWeb.BulldocsRenderTest do
       assert Jason.decode!(under.resp_body)["html"] =~ "deep"
     end
 
-    test "each shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
-         %{token: token} do
+    test "the four fuzz shapes render or are refused, never raise", %{token: token} do
       shapes = [
-        {"field-select", ["options", 1], true, "BadMapError"},
-        {"paragraph", ["content", 5, "children"], true, "Protocol.UndefinedError"},
-        {"chat-question", ["questions", 0, "question"], [nil, "SENTINEL-q"], "ArgumentError"},
-        {"composite", ["fields", 1, "name"], %{"type" => "SENTINEL-c"}, "Protocol.UndefinedError"}
+        {"field-select", ["options", 1], true},
+        {"field-select", ["options", 1], 1},
+        {"field-select", ["options", 1], "x"},
+        {"paragraph", ["content", 5, "children"], true},
+        {"chat-question", ["questions", 0, "question"], [nil]},
+        {"chat-question", ["questions", 0, "question"], %{"type" => "x"}},
+        {"composite", ["fields", 1, "name"], [nil]},
+        {"composite", ["fields", 1, "name"], %{"type" => "x"}}
       ]
 
-      for {type, path, value, raised} <- shapes do
+      for {type, path, value} <- shapes do
         block = put_at(golden(type), path, value)
-        assert Validate.validate([block]) == :ok
+        pointer = "/blocks/1/" <> Enum.join(path, "/")
 
-        log =
-          capture_log(fn ->
-            resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
-            assert resp.status == 422, "#{type}: #{resp.resp_body}"
+        assert Validate.validate(%{"blocks" => [golden("divider"), block]}) ==
+                 {:error, [%{code: :wrong_field_type, path: pointer}]}
 
-            assert error(resp)["violations"] == [
-                     %{"code" => "unrenderable", "path" => "/blocks/1"}
-                   ]
-          end)
+        resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
+        assert resp.status == 422, "#{type}: #{resp.resp_body}"
 
-        assert log =~ "bulldocs render: /blocks/1 (#{type}) raised #{raised}"
-        refute log =~ "SENTINEL"
+        assert error(resp)["violations"] == [%{"code" => "wrong_field_type", "path" => pointer}]
       end
+    end
+
+    test "a shape that validates but crashes the renderer gets 422 unrenderable, logged by type and path without content",
+         %{token: token} do
+      block = put_at(golden("chat-question"), @unrenderable_at, %{"label" => "SENTINEL-o"})
+      assert Validate.validate([block]) == :ok
+
+      log =
+        capture_log(fn ->
+          resp = post_render(Jason.encode!(%{"blocks" => [golden("divider"), block]}), token)
+          assert resp.status == 422, resp.resp_body
+          assert error(resp)["violations"] == [%{"code" => "unrenderable", "path" => "/blocks/1"}]
+        end)
+
+      assert log =~ "bulldocs render: /blocks/1 (chat-question) raised Protocol.UndefinedError"
+      refute log =~ "SENTINEL"
     end
 
     test "that validates but the renderer cannot draw gets 422 unrenderable", %{token: token} do
@@ -284,13 +301,7 @@ defmodule BarkparkWeb.BulldocsRenderTest do
         "content" => [%{"type" => "text", "value" => "x"}]
       }
 
-      bad = %{
-        "id" => "f",
-        "type" => "field-select",
-        "label" => "Status",
-        "options" => [1],
-        "value" => "live"
-      }
+      bad = put_at(golden("chat-question"), @unrenderable_at, %{})
 
       assert Validate.validate([ok, bad]) == :ok
 
