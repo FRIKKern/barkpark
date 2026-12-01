@@ -18,7 +18,16 @@ defmodule Barkpark.Groq.Evaluator do
   dictionary.
   """
 
-  alias Barkpark.Groq.{Geo, GeoShape, LimitError, PortableText, Pushdown, Source, Values}
+  alias Barkpark.Groq.{
+    Geo,
+    GeoShape,
+    LimitError,
+    PortableText,
+    Pushdown,
+    Source,
+    TextQuery,
+    Values
+  }
 
   defmodule EvalError do
     @moduledoc "A query that parses but cannot be evaluated (an unsupported function, a tuple)."
@@ -534,6 +543,9 @@ defmodule Barkpark.Groq.Evaluator do
   defp score_of({:op, "match", l, r}, scope, ctx),
     do: Barkpark.Groq.Match.score(eval(l, scope, ctx), eval(r, scope, ctx))
 
+  defp score_of({:func, "text", "query", [arg]}, scope, ctx),
+    do: TextQuery.score(scope.value, eval(arg, scope, ctx))
+
   defp score_of({:func, "global", "boost", [inner, boost]}, scope, ctx) do
     inner_score = score_of(inner, scope, ctx)
 
@@ -765,6 +777,10 @@ defmodule Barkpark.Groq.Evaluator do
       _ -> PortableText.text(value)
     end
   end
+
+  # Full-text search over the current document (Barkpark.Groq.TextQuery).
+  defp func("text", "query", [arg], scope, ctx),
+    do: TextQuery.match(scope.value, eval(arg, scope, ctx))
 
   defp func("sanity", "projectId", _args, _scope, ctx), do: ctx.project_id
   defp func("sanity", "dataset", _args, _scope, ctx), do: ctx.dataset

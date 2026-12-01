@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/signal"
 	"strings"
@@ -87,6 +88,13 @@ func runListen(out *writer, g globals, ctx manifest.Context, args []string) int 
 	})
 	if err != nil && sigCtx.Err() == nil {
 		out.errf("listen: %v", err)
+		// A refused connect exits by the error table (3 auth, 4 not found,
+		// 8 server), so a script can tell a bad token from a blip. Anything
+		// else (transport error, a stream cut short) stays exit 1.
+		var refused *apiclient.ListenRefusedError
+		if errors.As(err, &refused) {
+			return classifyError(refused.Status, refused.Body).exit
+		}
 		return exitGeneric
 	}
 	return 0

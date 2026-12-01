@@ -70,8 +70,8 @@ func TestRunListenSinglePrefixOnError(t *testing.T) {
 	w := newWriter(&stdout, &stderr)
 	ctx := manifest.Context{Server: srv.URL, Dataset: "production"}
 
-	if code := runListen(w, globals{}, ctx, nil); code != exitGeneric {
-		t.Fatalf("runListen exit = %d, want %d; stderr=%s", code, exitGeneric, stderr.String())
+	if code := runListen(w, globals{}, ctx, nil); code != exitAuth {
+		t.Fatalf("runListen exit = %d, want %d; stderr=%s", code, exitAuth, stderr.String())
 	}
 	if n := strings.Count(stderr.String(), "listen: "); n != 1 {
 		t.Errorf("stderr = %q, want exactly one %q prefix (got %d)", stderr.String(), "listen: ", n)
