@@ -1,14 +1,9 @@
 <!-- doc-tier: human | canonical-for: project-overview | budget: 1750tok -->
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/banner-night.svg">
-  <img src="docs/readme/banner-paper.svg" width="768" alt="Barkpark: a knitted park band, and Maske the dog beside the name">
-</picture>
+# Barkpark
 
 **An open-source CMS you run on your own computer or a server.**
 Define your fields, write in Studio, read it back through an API.
 For developers who want a content API they own, and teams who want a calm place to write.
-
-<img src="docs/readme/paper-dark.webp" width="768" alt="A Paper in the reader">
 
 ## Run it
 
@@ -17,8 +12,8 @@ curl -fsSL https://raw.githubusercontent.com/FRIKKern/barkpark/main/scripts/inst
 bp setup --target local --yes   # clone, reset the dev database, start on :4000
 ```
 
-It prints an admin token once; keep it. Then open `localhost:4000/studio` to edit, and `/papers/welcome` to read the first Paper.
-Needs git, Elixir and Postgres on :5432; `bp` prints the install command for anything missing. `--dry-run` shows the steps first.
+It prints an admin token once: keep it, and sign in with it at `localhost:4000/studio`. The first Paper is at `localhost:4000/papers/welcome`.
+Open a new shell if `bp` is not found. Needs git, Elixir and Postgres on :5432; `bp` prints the install command for anything missing. `--dry-run` shows the steps first.
 
 A site that reads from it: `npx create-barkpark-app my-site` (Next.js, [blog or website](js/packages/create-barkpark-app)).
 
@@ -45,11 +40,6 @@ browser, CLI, MCP        Elixir, Postgres       HTTP, @barkpark/core
 ## Where we're going
 
 As of 26 November: alpha in December; the focus now is good and stable.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/progress-night.svg">
-  <img src="docs/readme/progress-paper.svg" width="768" alt="Paws walk toward the bone, one row per pillar, in the table's order.">
-</picture>
 
 | Pillar | Now |
 |---|---|
