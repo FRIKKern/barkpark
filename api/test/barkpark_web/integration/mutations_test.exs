@@ -312,4 +312,58 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "412 after an earlier write in the same batch" do
+    test "a 412 after an earlier patch of the same doc in the batch names the committed rev",
+         %{conn: conn} do
+      doc = create_draft!("rev-412")
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"patch" => %{"id" => doc.doc_id, "type" => "post", "set" => %{"title" => "v2"}}},
+            %{
+              "patch" => %{
+                "id" => doc.doc_id,
+                "type" => "post",
+                "ifRevisionID" => "stale",
+                "set" => %{"title" => "v3"}
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 412
+      details = Jason.decode!(resp.resp_body)["error"]["details"]
+      assert details["expected"] == "stale"
+      assert details["id"] == doc.doc_id
+      assert details["index"] == 1
+      # The first patch rolled back with the batch: the rev to retry with is the committed one.
+      assert details["actual"] == doc.rev
+      assert {:ok, %{rev: rev}} = Content.get_document(doc.doc_id, "post", "test")
+      assert rev == doc.rev
+    end
+
+    test "a 412 on a doc created earlier in the same batch names no rev", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"create" => %{"_id" => "rev-412-new", "_type" => "post", "title" => "t"}},
+            %{
+              "patch" => %{
+                "id" => "rev-412-new",
+                "type" => "post",
+                "ifRevisionID" => "stale",
+                "set" => %{"title" => "v2"}
+              }
+            }
+          ]
+        })
+
+      assert resp.status == 412
+      details = Jason.decode!(resp.resp_body)["error"]["details"]
+      assert details["actual"] == nil
+      assert details["index"] == 1
+    end
+  end
 end

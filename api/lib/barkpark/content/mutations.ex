@@ -316,6 +316,8 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
+      result = committed_actual(result, dataset, opts)
+
       case result do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
@@ -521,6 +523,30 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # The 412's `actual` was read inside the batch, so when an earlier mutation in
+  # it wrote the same document it is a rev that rolled back with the batch, and
+  # a client retrying with it gets another 412. Once the batch is rolled back,
+  # read the committed row instead (nil when there is none). Skipped inside an
+  # enclosing transaction: that one is aborted too and refuses further reads.
+  defp committed_actual({:error, {:rev_mismatch, %{id: id} = details}} = result, dataset, opts)
+       when is_binary(id) do
+    if Repo.in_transaction?() do
+      result
+    else
+      actual =
+        with type when is_binary(type) <- type_of(id, dataset, opts),
+             {:ok, %{doc_id: ^id, rev: rev}} <- Content.get_document(id, type, dataset, opts) do
+          rev
+        else
+          _ -> nil
+        end
+
+      {:error, {:rev_mismatch, Map.put(details, :actual, actual)}}
+    end
+  end
+
+  defp committed_actual(result, _dataset, _opts), do: result
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
