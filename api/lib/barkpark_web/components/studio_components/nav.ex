@@ -920,14 +920,12 @@ defmodule BarkparkWeb.StudioComponents.Nav do
   slot :tabs
   slot :actions
 
-  def studio_topbar(assigns) do
+  def studio_topbar(%{tag: "nav"} = assigns) do
     ~H"""
-    <.dynamic_tag
-      tag_name={@tag}
+    <nav
       class={if @class, do: "studio-bar #{@class}", else: "studio-bar"}
       id="studio-bar"
-      role={@tag == "div" && "banner"}
-      aria-label={@tag == "nav" && gettext("Studio")}
+      aria-label={gettext("Studio")}
       data-perspective={@perspective == :published && "published"}
       phx-hook="PressAnswer"
       data-press-strings={press_answer_strings()}
@@ -935,7 +933,23 @@ defmodule BarkparkWeb.StudioComponents.Nav do
       <%= render_slot(@brand) %>
       <%= render_slot(@tabs) %>
       <%= for a <- @actions do %><%= render_slot(a) %><% end %>
-    </.dynamic_tag>
+    </nav>
+    """
+  end
+
+  def studio_topbar(assigns) do
+    ~H"""
+    <div
+      class={if @class, do: "studio-bar #{@class}", else: "studio-bar"}
+      id="studio-bar"
+      role="banner"
+      phx-hook="PressAnswer"
+      data-press-strings={press_answer_strings()}
+    >
+      <%= render_slot(@brand) %>
+      <%= render_slot(@tabs) %>
+      <%= for a <- @actions do %><%= render_slot(a) %><% end %>
+    </div>
     """
   end
 
