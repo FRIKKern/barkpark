@@ -1539,7 +1539,7 @@
           tip.timer = 0;
           if (!anchor.isConnected || tip.path !== window.location.pathname) return hook._hideTip();
           drawTip(root.ownerDocument, anchor, tip.y);
-          hook._tipGone.observe(root, { childList: true, subtree: true });
+          hook._tipGone.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tip"] });
         }, TIP_DELAY_MS);
       };
       // The pointer or the focus left the control (not for one of its own parts).
@@ -1554,9 +1554,11 @@
         if (e.type === "keydown" && e.key !== "Escape") return;
         if (hook._tip.anchor || e.type !== "keydown") hook._hideTip(true);
       };
-      // The control left the page (its pane closed), or the URL moved on.
+      // The control left the page (its pane closed); new words are drawn (Tip.tsx).
       hook._tipGone = new window.MutationObserver(function () {
-        if (hook._tip.anchor && !hook._tip.anchor.isConnected) hook._hideTip();
+        var a = hook._tip.anchor, line = root.ownerDocument.querySelector("#" + TIP_ID + " .tip-line");
+        if (a && (!a.isConnected || !a.getAttribute("data-tip"))) hook._hideTip();
+        else if (a && line && line.firstChild.nodeValue !== a.getAttribute("data-tip")) drawTip(root.ownerDocument, a, hook._tip.y);
       });
       hook._tipUrl = function () {
         if (hook._tip.anchor && hook._tip.path !== window.location.pathname) hook._hideTip();
