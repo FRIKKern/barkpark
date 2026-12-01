@@ -122,12 +122,13 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
     view |> tap(&scroll_to_bottom/1) |> grown()
 
     # The view was at row 100 (scrolled, or walked there with the keys): the
-    # rows about it stay drawn, so the one with focus keeps it.
-    assert drawn(view) == Enum.to_list(11..130)
+    # rows drawn stay, and 30 more come below, so the patch only adds rows
+    # and the one with focus keeps it. From the first row: no spacer before.
+    assert drawn(view) == Enum.to_list(1..130)
     html = view |> element(@list) |> render()
-    assert length(Regex.scan(~r/role="listitem"/, html)) == 120
-    assert length(Regex.scan(~r/aria-setsize="300"/, html)) == 120
-    assert spacer(view, "before") == 10 * 49.0
+    assert length(Regex.scan(~r/role="listitem"/, html)) == 130
+    assert length(Regex.scan(~r/aria-setsize="300"/, html)) == 130
+    refute html =~ "data-rw-before"
     assert spacer(view, "after") == 170 * 49.0
     # Its scroller does not anchor on a spacer (`overflow-anchor: none`).
     assert has_element?(view, ~s(#{@pane} .list-rows[data-windowed]))
@@ -143,6 +144,8 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
 
     # Rows 201 to 216 are in view (0-based 200..215): 171 to 246 are drawn.
     assert drawn(view) == Enum.to_list(171..246)
+    # The rows above are a spacer now, the first child.
+    assert view |> element(@list) |> render() =~ ~r/^<div[^>]*>\s*<div data-rw-before/
     refute has_element?(view, @list <> ~s( [aria-posinset="1"]))
 
     assert has_element?(
@@ -173,7 +176,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
           %{}
         ] do
       in_view(view, bad)
-      assert drawn(view) == Enum.to_list(11..130)
+      assert drawn(view) == Enum.to_list(1..130)
     end
 
     # A pitch out of reason keeps the one before.

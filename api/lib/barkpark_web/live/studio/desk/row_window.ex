@@ -60,21 +60,32 @@ defmodule BarkparkWeb.Studio.Desk.RowWindow do
     %{n: n, first: first, stop: stop, pitch: Map.get(assigns, :row_pitch, @pitch)}
   end
 
-  @doc "The height of the spacer before the window's rows, and after them."
+  @doc """
+  The height of the spacer before the window's rows, and after them. A window
+  from the first row has none before (`before?/1`): a spacer put in front of
+  the rows would move them all.
+  """
   @spec spacers(t()) :: {String.t(), String.t()}
   def spacers(%{n: n, first: first, stop: stop, pitch: pitch}),
     do: {height(first * pitch), height((n - stop) * pitch)}
+
+  @doc "Whether rows above the window are not drawn: only then is there a spacer before it."
+  @spec before?(t() | nil) :: boolean()
+  def before?(%{first: first}), do: first > 0
+  def before?(_none), do: false
 
   defp height(px), do: "height: #{:erlang.float_to_binary(px * 1.0, decimals: 2)}px"
 
   @doc """
   The list grew from `held` rows to more (the scroll reached its end, or a
-  keyboard walk did): the window is drawn about the old end, where the view
-  is, so the rows in view (and the one with focus) stay drawn.
+  keyboard walk did): the window keeps every row it drew and 30 more, so the
+  patch only adds rows. A row the patch dropped above the one with focus would
+  move it in the DOM (morphdom moves each kept row past a dropped one), and a
+  moved row loses the focus, and with it the steps a held ArrowDown owes.
   """
   @spec grown(Phoenix.LiveView.Socket.t(), non_neg_integer()) :: Phoenix.LiveView.Socket.t()
   def grown(socket, held) when held <= @from,
-    do: assign(socket, :row_window, {max(held - @start - @overscan, 0), held + @overscan})
+    do: assign(socket, :row_window, {0, held + @overscan})
 
   def grown(socket, _held), do: socket
 

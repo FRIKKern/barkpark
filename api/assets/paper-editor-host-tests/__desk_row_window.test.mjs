@@ -7,6 +7,10 @@
 //   - The same rows asked for again from the same window are not asked twice;
 //     other rows are asked at once, an answer or not (a fast scroll draws the
 //     rows it passes); an answer looks at the view again.
+//   - A window from the first row has no spacer before it: the rows start at
+//     the first row's top.
+//   - A row the patch moved (and so took the focus from) gets it back once
+//     the patch is in; a focus the editor took away is not taken back.
 //   - bp-desk.js's `bpPush` sends to the list's own pane (`pushEventTo`) with
 //     the reply, and loads the script from `data-desk-row-window`.
 //
@@ -32,14 +36,15 @@ function list(start, end, scrolled) {
   doc.body.innerHTML =
     `<div id="desk-panes"><section data-pane-index="1"><div class="pane-body list-rows" id="pane">` +
     `<div id="rows" class="dk-rows" role="list" data-row-window="300" data-rw-first="${start}" data-rw-stop="${end}">` +
-    `<div id="before" data-rw-before role="none"></div>` +
-    Array.from({ length: end - start }, (_, i) => `<div role="listitem" aria-posinset="${start + i + 1}"></div>`).join("") +
+    (start > 0 ? `<div id="before" data-rw-before role="none"></div>` : "") +
+    Array.from({ length: end - start }, (_, i) => `<div role="listitem" id="r-${start + i}" aria-posinset="${start + i + 1}"><a href="#${start + i}" data-desk-row>Row</a></div>`).join("") +
     `<div id="after" data-rw-after role="none"></div></div></div></section></div>`;
   const pane = doc.getElementById("pane");
   const rowsTop = 100 + (start - scrolled) * 50;
   pane.getBoundingClientRect = () => ({ top: 100, bottom: 600 });
   Object.defineProperty(pane, "clientHeight", { get: () => 500 });
-  doc.getElementById("before").getBoundingClientRect = () => ({ top: rowsTop, bottom: rowsTop });
+  // No spacer before a window from the first row: the first row's top is the rows' top.
+  (doc.getElementById("before") || doc.getElementById(`r-${start}`)).getBoundingClientRect = () => ({ top: rowsTop, bottom: rowsTop });
   const afterTop = rowsTop + (end - start) * 50;
   doc.getElementById("after").getBoundingClientRect = () => ({ top: afterTop, bottom: afterTop });
   const pushes = [];
@@ -91,8 +96,7 @@ assert.ok(W, "the script registers itself");
 {
   const { rows, pushes } = list(0, 60, 45);
   W.place(rows);
-  const before = doc.getElementById("before");
-  before.getBoundingClientRect = () => ({ top: 100 - 52 * 50, bottom: 100 - 52 * 50 });
+  doc.getElementById("r-0").getBoundingClientRect = () => ({ top: 100 - 52 * 50, bottom: 100 - 52 * 50 });
   doc.getElementById("after").getBoundingClientRect = () => ({ top: 100 + 8 * 50, bottom: 100 + 8 * 50 });
   W.place(rows);
   assert.deepEqual(pushes.map((p) => p.payload), [{ first: 45, last: 54, pitch: 50 }, { first: 52, last: 61, pitch: 50 }]);
@@ -118,6 +122,43 @@ assert.ok(W, "the script registers itself");
   const { rows, pushes } = list(240, 300, 290);
   W.place(rows);
   assert.equal(pushes.length, 0);
+}
+
+// The focus on a row the patch moved goes back to it; one the editor took away
+// stays away.
+{
+  const { rows } = list(100, 200, 120);
+  const link = () => doc.querySelector("#r-150 a");
+  link().focus();
+  assert.equal(doc.activeElement, link());
+  // morphdom moves the row: out of the page and back, which drops the focus.
+  rows.insertBefore(doc.getElementById("r-150"), doc.getElementById("r-100"));
+  assert.notEqual(doc.activeElement, link());
+  doc.dispatchEvent(new window.Event("phx:update"));
+  assert.equal(doc.activeElement, link(), "the moved row has the focus back");
+
+  // A tick keeps it too.
+  doc.getElementById("r-150").insertAdjacentHTML("afterbegin", `<label class="bulk-check"><input type="checkbox"></label>`);
+  const tick = () => doc.querySelector("#r-150 .bulk-check input");
+  tick().focus();
+  rows.appendChild(doc.getElementById("r-150"));
+  doc.dispatchEvent(new window.Event("phx:update"));
+  assert.equal(doc.activeElement, tick());
+
+  // The editor clicked away (the row stays put): a patch leaves the focus be.
+  doc.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+  tick().blur();
+  assert.equal(doc.activeElement, doc.body);
+  doc.dispatchEvent(new window.Event("phx:update"));
+  assert.equal(doc.activeElement, doc.body);
+
+  // Focus on something that is not a row: forgotten.
+  link().focus();
+  doc.body.insertAdjacentHTML("beforeend", `<input id="elsewhere">`);
+  doc.getElementById("elsewhere").focus();
+  doc.getElementById("elsewhere").remove();
+  doc.dispatchEvent(new window.Event("phx:update"));
+  assert.equal(doc.activeElement, doc.body);
 }
 
 // bp-desk.js: `bpPush` with a target goes to that element's pane with the

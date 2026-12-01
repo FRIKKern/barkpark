@@ -439,7 +439,13 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
             <%!-- A long list's rows not drawn (`RowWindow`): the spacers keep
                  the scroll height, and the one after stays the last child, so
                  LiveView's scroll hook still asks for more at the list's end. --%>
-            <div :if={@rw} data-rw-before role="none" style={elem(RowWindow.spacers(@rw), 0)}></div>
+            <div
+              :if={RowWindow.before?(@rw)}
+              data-rw-before
+              role="none"
+              style={elem(RowWindow.spacers(@rw), 0)}
+            >
+            </div>
             <%= for {entry, pos, row} <- rows(assigns) do %>
               <div :if={entry == :divider} class="pane-divider"></div>
               <%!-- A titled divider, as the TanStack root's "Settings": no row,

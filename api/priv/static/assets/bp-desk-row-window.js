@@ -14,7 +14,11 @@
 //     answered skipped them, and a spec scrolling to a row never saw it drawn);
 //   - the list scroller does not anchor its scroll (`overflow-anchor: none`,
 //     `Desk.Style`): a view in a spacer would be anchored on it, and the
-//     window moving would scroll the list.
+//     window moving would scroll the list;
+//   - the focus stays on its row. A window that drops rows above the rows it
+//     keeps has LiveView's morphdom move each kept row, and a moved row loses
+//     the focus to the page; once the patch is in (`phx:update`, in the same
+//     task, so no key is lost) it goes back to that row, without a scroll.
 //
 // Loaded by bp-desk.js from the address the page gives (`data-desk-row-window`).
 (function () {
@@ -36,14 +40,17 @@
   // Which rows (0-based, first..last) of a list of n are in view, with the
   // rows drawn (start..end-1) and the pitch measured; null when it cannot tell.
   function inView(rows) {
-    var before = rows.querySelector(":scope > [data-rw-before]");
+    // A window from the first row has no spacer before it: its rows start at
+    // the first row's top.
+    var before = rows.querySelector(":scope > [data-rw-before]") || rows.querySelector(':scope > [role="listitem"]');
     var after = rows.querySelector(":scope > [data-rw-after]");
     var pane = rows.closest(".list-rows");
     if (!before || !after || !pane || !pane.clientHeight) return null;
     var n = Number(rows.getAttribute("data-row-window"));
     var start = Number(rows.getAttribute("data-rw-first"));
     var end = Number(rows.getAttribute("data-rw-stop"));
-    var top = before.getBoundingClientRect().bottom;
+    var box = before.getBoundingClientRect();
+    var top = before.hasAttribute("data-rw-before") ? box.bottom : box.top;
     var drawn = end - start;
     var pitch = drawn > 0 ? Math.max(20, (after.getBoundingClientRect().top - top) / drawn) : 49;
     var view = pane.getBoundingClientRect().top;
@@ -99,6 +106,34 @@
   );
   window.addEventListener("resize", schedule);
   doc.addEventListener("phx:update", schedule);
+
+  // The row (and which of its controls: its link or its tick) that has the
+  // focus in a windowed list. Kept while the focus is in one; a focus that
+  // goes anywhere else, or a press outside the row (a click away), forgets
+  // it. Losing the focus is not enough: Chrome says a moved row lost it once
+  // the row is back in the page, which a click away looks like too.
+  var held = null;
+  function heldOf(el) {
+    var item = el && el.closest ? el.closest('[role="listitem"][id]') : null;
+    if (!item || !item.parentElement || !item.parentElement.matches(LIST)) return null;
+    if (el.matches("a[data-desk-row]")) return { id: item.id, part: "a[data-desk-row]" };
+    if (el.matches(".bulk-check input")) return { id: item.id, part: ".bulk-check input" };
+    return null;
+  }
+  doc.addEventListener("focusin", function (e) {
+    held = heldOf(e.target);
+  }, true);
+  doc.addEventListener("pointerdown", function (e) {
+    var item = held && doc.getElementById(held.id);
+    if (!item || !item.contains(e.target)) held = null;
+  }, true);
+  doc.addEventListener("phx:update", function () {
+    var active = doc.activeElement;
+    if (!held || (active && active !== doc.body)) return;
+    var item = doc.getElementById(held.id);
+    var to = item && item.querySelector(held.part);
+    if (to) to.focus({ preventScroll: true });
+  });
 
   window.BarkparkDeskRowWindow = { inView: inView, near: near, place: place };
   schedule();
