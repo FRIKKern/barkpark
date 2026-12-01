@@ -3,106 +3,116 @@
 # all on this machine. One command, no remote host anywhere.
 #
 #   heavy scripts/desk-rig-local.sh journeys/forms.spec.ts:11 journeys/groups.spec.ts:6
-#   scripts/desk-rig-local.sh --no-reset journeys/forms.spec.ts:11   # keep the seeded data
-#   scripts/desk-rig-local.sh --stop                                  # stop the rig's Phoenix
-#   EVIDENCE=1 scripts/desk-rig-local.sh journeys/conditional.spec.ts:18  # an @evidence spec
+#   RIG_NAME=wp1 RIG_PORT=4270 RIG_DESK_PORT=3270 RIG_DATASET=e2e-wp1-desk \
+#     heavy scripts/desk-rig-local.sh journeys/refs-used-in.spec.ts
+#   EVIDENCE=1 heavy scripts/desk-rig-local.sh journeys/conditional.spec.ts:18  # an @evidence spec
+#   RIG_BULK=1 heavy scripts/desk-rig-local.sh journeys/big-list.spec.ts        # + 5,000 bulk docs
+#   scripts/desk-rig-local.sh --keep <specs>   # leave Phoenix and its database up afterwards
+#   scripts/desk-rig-local.sh --stop           # stop a kept run (same RIG_NAME) and drop its DB
+#
+# One run, start to end:
+#   1. Refuses when the port or the desk port is taken, or the run's database has open sessions.
+#   2. Phoenix from this checkout's api/ (MIX_ENV=test, the test build), on RIG_PORT, with the
+#      database barkpark_test_<RIG_NAME> (MIX_TEST_PARTITION=_<RIG_NAME>), created fresh. Never the
+#      checkout's own test database, so nothing leaks into `mix test`.
+#   3. The scope (scripts/desk-rig-local/seed.exs): default workspace and project, RIG_DATASET,
+#      an admin token. The token stays in the run's dir (mode 600) and is never printed.
+#   4. A barkpark-studio worktree for the run (origin/main, no .env, no lane tokens), so nothing
+#      in barkpark-studio/.env (it names a remote host) reaches the run: run.mjs loads ../.env
+#      for every key not already set, and this worktree has none.
+#   5. `node run.mjs reset` (fixture schemas and data), RIG_BULK=1 adds scripts/seed-bulk.mjs,
+#      then `node run.mjs desk <specs>`: list output, a JSON report, PASS/FAIL per test.
+#   6. Stops Phoenix and drops barkpark_test_<RIG_NAME> by that exact name (unless --keep).
 #
 # A spec tagged @evidence or @baseline is skipped unless EVIDENCE=1 (or BASELINE=1) is set
 # (playwright.config.ts grepInvert); a spec:line that no longer starts a test runs nothing.
 # Both show as fewer tests than specs named, and the script says so.
 #
-# What it does:
-#   1. Phoenix from this checkout's api/ (MIX_ENV=test, so the test build runs), on its own
-#      port and its own database barkpark_test_deskrig (MIX_TEST_PARTITION=_deskrig): never the
-#      checkout's test database, so the seed cannot leak into `mix test`.
-#   2. The scope: the default workspace and project, the dataset e2e-local-desk, and an admin
-#      token (scripts/desk-rig-local/seed.exs). The token is kept in the rig dir (mode 600) and
-#      never printed.
-#   3. A barkpark-studio worktree of its own (origin/main, no .env, no lane tokens), so nothing
-#      in barkpark-studio/.env (it names a remote host) can reach the run. run.mjs loads ../.env
-#      for every key not already set; this worktree has none.
-#   4. `node run.mjs reset` (the fixture schemas and data), then `node run.mjs desk <specs>` with
-#      a list reporter and a JSON report in the rig dir.
-#
-# Leaves Phoenix running for the next run (it is reused when it answers); --stop ends it.
-#
-# Env (all optional):
-#   RIG_PORT=4637  RIG_DESK_PORT=3237      Phoenix and the desk proxy
-#   RIG_DIR=<api>/_build/desk-rig          logs, token, report
-#   STUDIO_REPO=<checkout>/../barkpark-studio    the barkpark-studio clone to make the worktree from
-#   STUDIO_WT=<STUDIO_REPO>-wt-deskrig     the worktree the specs run from
-#   RIG_STUDIO_REF=origin/main             what that worktree is reset to on each run
+# Env (all optional; one RIG_NAME per concurrent run):
+#   RIG_NAME=deskrig        names the database, the run dir and the barkpark-studio worktree
+#   RIG_PORT=4637           Phoenix         RIG_DESK_PORT=3237   the desk proxy (/structure)
+#   RIG_DATASET=e2e-local-desk              an e2e-* dataset (seed-bulk wants e2e-local or e2e-local-*)
+#   RIG_DIR=<api>/_build/desk-rig-<RIG_NAME>               logs, token, report.json
+#   STUDIO_REPO=<checkout>/../barkpark-studio              the clone the worktree is made from
+#   STUDIO_WT=<STUDIO_REPO>-wt-<RIG_NAME>                  the worktree the specs run from
+#   RIG_STUDIO_REF=origin/main                             what that worktree is set to each run
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 API="$ROOT/api"
+NAME=${RIG_NAME:-deskrig}
+[[ $NAME =~ ^[a-z0-9_]{1,30}$ ]] || { echo "desk-rig: RIG_NAME is lowercase letters, digits and _ (got '$NAME')" >&2; exit 1; }
 PORT=${RIG_PORT:-4637}
 DESK_PORT=${RIG_DESK_PORT:-3237}
-RIG_DIR=${RIG_DIR:-$API/_build/desk-rig}
+DATASET=${RIG_DATASET:-e2e-local-desk}
+DB="barkpark_test_$NAME"
+RIG_DIR=${RIG_DIR:-$API/_build/desk-rig-$NAME}
 STUDIO_REPO=${STUDIO_REPO:-$(cd "$ROOT/.." && pwd)/barkpark-studio}
-STUDIO_WT=${STUDIO_WT:-$STUDIO_REPO-wt-deskrig}
+STUDIO_WT=${STUDIO_WT:-$STUDIO_REPO-wt-$NAME}
 STUDIO_REF=${RIG_STUDIO_REF:-origin/main}
-DATASET=e2e-local-desk
 URL="http://localhost:$PORT"
+PSQL=(psql -h localhost -U postgres -d postgres -qtAX)
+export PGPASSWORD=${PGPASSWORD:-postgres}
 
 say() { printf 'desk-rig: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
+listener() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
+sessions() { "${PSQL[@]}" -c "select count(*) from pg_stat_activity where datname = '$DB'"; }
 
+[[ $DATASET =~ ^e2e-[a-z0-9][a-z0-9-]*$ ]] || die "RIG_DATASET must be an e2e-* dataset, not '$DATASET'"
 mkdir -p "$RIG_DIR"
 PIDFILE="$RIG_DIR/phoenix.pid"
 
-listener() { lsof -nP -t -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
-
-if [[ ${1:-} == --stop ]]; then
+stop_rig() {
+  local pid
   pid=$(listener "$PORT")
-  if [[ -n $pid && -f $PIDFILE && $pid == "$(cat "$PIDFILE")" ]]; then kill "$pid"; say "stopped Phoenix ($pid) on :$PORT"
-  elif [[ -n $pid ]]; then die "something else ($pid) listens on :$PORT, not the rig's Phoenix: left alone"
-  else say "nothing listens on :$PORT"; fi
-  exit 0
-fi
+  if [[ -n $pid && -f $PIDFILE && $pid == "$(cat "$PIDFILE")" ]]; then
+    kill "$pid"
+    for _ in $(seq 1 30); do [[ -z $(listener "$PORT") ]] && break; sleep 1; done
+    say "stopped Phoenix ($pid) on :$PORT"
+  fi
+  rm -f "$PIDFILE"
+  if [[ $("${PSQL[@]}" -c "select count(*) from pg_database where datname = '$DB'") == 1 ]]; then
+    "${PSQL[@]}" -c "drop database \"$DB\"" && say "dropped database $DB"
+  fi
+}
 
-RESET=1
-if [[ ${1:-} == --no-reset ]]; then RESET=0; shift; fi
+if [[ ${1:-} == --stop ]]; then stop_rig; exit 0; fi
+KEEP=0
+if [[ ${1:-} == --keep ]]; then KEEP=1; shift; fi
 [[ $# -gt 0 ]] || die "name the specs, e.g. journeys/forms.spec.ts:11 (see the header of $0)"
 
-# ── 1. Phoenix ─────────────────────────────────────────────────────────────
-export MIX_ENV=test MIX_TEST_PARTITION=_deskrig CC=${CC:-/usr/bin/clang}
-TOKEN_FILE="$RIG_DIR/token"
-if [[ ! -s $TOKEN_FILE ]]; then
-  (umask 077; printf 'bpdeskrig_%s' "$(openssl rand -hex 24)" > "$TOKEN_FILE")
-fi
-RIG_TOKEN=$(cat "$TOKEN_FILE")
+# ── 1. Refuse what another run holds ────────────────────────────────────────
+for p in "$PORT" "$DESK_PORT"; do
+  pid=$(listener "$p")
+  [[ -z $pid ]] || die "port $p is taken (pid $pid). Pick another RIG_PORT / RIG_DESK_PORT, or RIG_NAME=$NAME $0 --stop if it is a kept run of yours."
+done
+[[ $(sessions) == 0 ]] || die "database $DB has open sessions: another run named '$NAME'? Set RIG_NAME."
+
+# ── 2. Phoenix on a fresh database ──────────────────────────────────────────
+export MIX_ENV=test MIX_TEST_PARTITION="_$NAME" CC=${CC:-/usr/bin/clang}
+(umask 077; printf 'bpdeskrig_%s' "$(openssl rand -hex 24)" > "$RIG_DIR/token")
+RIG_TOKEN=$(cat "$RIG_DIR/token")
 export RIG_TOKEN RIG_DATASET=$DATASET
 
-pid=$(listener "$PORT")
-if [[ -n $pid && ! ( -f $PIDFILE && $pid == "$(cat "$PIDFILE")" ) ]]; then
-  die "port $PORT is taken by another process ($pid). Set RIG_PORT to a free port."
-fi
-
-# The scope is written by the same build Phoenix runs, so build first (quiet), then seed.
+[[ $KEEP == 1 ]] || trap 'stop_rig' EXIT
+"${PSQL[@]}" -c "drop database if exists \"$DB\"" >/dev/null
 (cd "$API" && mix compile >"$RIG_DIR/compile.log" 2>&1) || { tail -30 "$RIG_DIR/compile.log" >&2; die "mix compile failed (log: $RIG_DIR/compile.log)"; }
-(cd "$API" && mix ecto.create --quiet >/dev/null 2>&1 || true)
-(cd "$API" && mix ecto.migrate --quiet >"$RIG_DIR/migrate.log" 2>&1) || { tail -30 "$RIG_DIR/migrate.log" >&2; die "migrate failed"; }
+(cd "$API" && mix ecto.create --quiet >"$RIG_DIR/migrate.log" 2>&1 && mix ecto.migrate --quiet >>"$RIG_DIR/migrate.log" 2>&1) || { tail -30 "$RIG_DIR/migrate.log" >&2; die "create/migrate of $DB failed"; }
 scope=$(cd "$API" && mix run ../scripts/desk-rig-local/seed.exs 2>"$RIG_DIR/seed.log" | grep '^RIG_SCOPE ' || true)
 [[ -n $scope ]] || { tail -30 "$RIG_DIR/seed.log" >&2; die "the scope seed failed (log: $RIG_DIR/seed.log)"; }
 read -r _ WORKSPACE PROJECT <<<"$scope"
 
-if [[ -z $(listener "$PORT") ]]; then
-  say "starting Phoenix on :$PORT (log: $RIG_DIR/phoenix.log)"
-  (cd "$API" && PORT=$PORT PHX_SERVER=true nohup mix phx.server >"$RIG_DIR/phoenix.log" 2>&1 &)
-  for _ in $(seq 1 120); do
-    [[ -n $(listener "$PORT") ]] && break
-    sleep 1
-  done
-  pid=$(listener "$PORT")
-  [[ -n $pid ]] || { tail -30 "$RIG_DIR/phoenix.log" >&2; die "Phoenix did not listen on :$PORT within 120 s"; }
-  echo "$pid" >"$PIDFILE"
-fi
+say "starting Phoenix on :$PORT, database $DB (log: $RIG_DIR/phoenix.log)"
+(cd "$API" && PORT=$PORT PHX_SERVER=true nohup mix phx.server >"$RIG_DIR/phoenix.log" 2>&1 &)
+for _ in $(seq 1 120); do [[ -n $(listener "$PORT") ]] && break; sleep 1; done
+pid=$(listener "$PORT")
+[[ -n $pid ]] || { tail -30 "$RIG_DIR/phoenix.log" >&2; die "Phoenix did not listen on :$PORT within 120 s"; }
+echo "$pid" >"$PIDFILE"
 curl -sf -o /dev/null "$URL/login" || die "Phoenix on :$PORT does not answer /login"
-say "Phoenix $URL, scope /w/$WORKSPACE/p/$PROJECT/d/$DATASET"
 
-# ── 2. barkpark-studio worktree, without .env ───────────────────────────────
-[[ -d $STUDIO_REPO/.git || -f $STUDIO_REPO/.git ]] || die "no barkpark-studio clone at $STUDIO_REPO (set STUDIO_REPO)"
+# ── 3. barkpark-studio worktree, without .env ───────────────────────────────
+[[ -e $STUDIO_REPO/.git ]] || die "no barkpark-studio clone at $STUDIO_REPO (set STUDIO_REPO)"
 git -C "$STUDIO_REPO" fetch -q origin
 if [[ ! -e $STUDIO_WT ]]; then
   git -C "$STUDIO_REPO" worktree add -q --detach "$STUDIO_WT" "$STUDIO_REF"
@@ -117,18 +127,21 @@ if [[ ! -e $STUDIO_WT/e2e/node_modules ]]; then
   if [[ -d $STUDIO_REPO/e2e/node_modules ]]; then ln -s "$STUDIO_REPO/e2e/node_modules" "$STUDIO_WT/e2e/node_modules"
   else (cd "$STUDIO_WT/e2e" && pnpm install --frozen-lockfile >/dev/null) || die "pnpm install in $STUDIO_WT/e2e failed"; fi
 fi
-say "barkpark-studio $(git -C "$STUDIO_WT" rev-parse --short=10 HEAD) at $STUDIO_WT"
 
-# ── 3. Seed, then the specs ─────────────────────────────────────────────────
+# ── 4. Seed, then the specs ─────────────────────────────────────────────────
 export BARKPARK_URL=$URL BARKPARK_WORKSPACE=$WORKSPACE BARKPARK_PROJECT=$PROJECT BARKPARK_DATASET=$DATASET
 export BARKPARK_TOKEN=$RIG_TOKEN DESK_PORT STUDIO_DEV_TOKENS_FILE="$RIG_DIR/dev-tokens.json"
-unset SANITY_TOKEN SANITY_AUTH_TOKEN BARKPARK_ADMIN_TOKEN BARKPARK_APP_TOKEN BARKPARK_SERVICE_TOKEN CI
+unset SANITY_TOKEN SANITY_AUTH_TOKEN SANITY_STUDIO_DATASET BARKPARK_ADMIN_TOKEN BARKPARK_APP_TOKEN BARKPARK_SERVICE_TOKEN CI
 [[ $BARKPARK_URL == http://localhost:* ]] || die "refusing a non-local BARKPARK_URL"
+say "BARKPARK_URL=$BARKPARK_URL  scope /w/$WORKSPACE/p/$PROJECT/d/$DATASET  desk http://localhost:$DESK_PORT/structure"
+say "barkpark-studio $(git -C "$STUDIO_WT" rev-parse --short=10 HEAD) at $STUDIO_WT; barkpark $(git -C "$ROOT" rev-parse --short=10 HEAD)"
 
 cd "$STUDIO_WT/e2e"
-if [[ $RESET == 1 ]]; then
-  say "seeding $DATASET (log: $RIG_DIR/reset.log)"
-  node run.mjs reset >"$RIG_DIR/reset.log" 2>&1 || { tail -30 "$RIG_DIR/reset.log" >&2; die "node run.mjs reset failed"; }
+say "seeding $DATASET (log: $RIG_DIR/reset.log)"
+node run.mjs reset >"$RIG_DIR/reset.log" 2>&1 || { tail -30 "$RIG_DIR/reset.log" >&2; die "node run.mjs reset failed"; }
+if [[ ${RIG_BULK:-} == 1 ]]; then
+  say "seeding the bulk docs (log: $RIG_DIR/bulk.log)"
+  node ../scripts/seed-bulk.mjs >"$RIG_DIR/bulk.log" 2>&1 || { tail -30 "$RIG_DIR/bulk.log" >&2; die "seed-bulk failed"; }
 fi
 REPORT="$RIG_DIR/report.json"
 say "running: $* (JSON report: $REPORT)"
@@ -146,4 +159,5 @@ if [[ -s $REPORT ]]; then
     if (ran.length < named) console.error(`desk-rig: ${named} specs named, ${ran.length} tests ran: a line moved, or a spec is @evidence/@baseline (set EVIDENCE=1)`);
   ' "$REPORT" "$@"
 fi
+[[ $KEEP == 0 ]] || say "kept: Phoenix on :$PORT, database $DB. End it with RIG_NAME=$NAME $0 --stop"
 exit $rc
