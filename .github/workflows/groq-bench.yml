@@ -94,6 +94,8 @@ jobs:
           print("BP_VERSION=" + str(b.get("version") or s.get("version") or "unknown"))
           PY
           echo "BP_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+          # The server code measured, as a tree id: equal ids mean equal code.
+          echo "BP_API_TREE=$(git rev-parse HEAD:api)" >> "$GITHUB_ENV"
           echo "BP_WHERE=same runner, compose stack on localhost (no network hop)" >> "$GITHUB_ENV"
           echo "BP_DATASET=bench-groq-$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
 
@@ -112,6 +114,14 @@ jobs:
           SOURCE_JSON="$WORK/source.json" node bench/groq-vs-sanity/run.mjs "$WORK/raw-$stamp.json"
           node bench/groq-vs-sanity/summarize.mjs --out "$WORK/summary" "$WORK/raw-$stamp.json"
           cat "$WORK/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Render charts to PNG (dev only)
+        if: always()
+        run: |
+          for f in "$WORK"/summary/*.svg; do
+            google-chrome --headless=new --disable-gpu --screenshot="${f%.svg}-light.png" --window-size=780,520 "file://$f" || true
+            google-chrome --headless=new --disable-gpu --force-dark-mode --blink-settings=preferredColorScheme=0 --screenshot="${f%.svg}-dark.png" --window-size=780,520 "file://$f" || true
+          done
 
       - name: Upload results
         if: always()

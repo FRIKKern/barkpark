@@ -73,6 +73,7 @@ function sample(target, phase, i, res) {
     serverMs,
     serverTiming: h['server-timing'] || null,
     cacheAge: h['x-sanity-age'] ?? h['age'] ?? null,
+    shard: h['x-sanity-shard'] || null,
     resultCount: count,
   }
 }
@@ -173,6 +174,7 @@ const meta = {
   targets: TARGETS.map((t) => ({id: t.id, endpoint: t.endpoint, nonce: t.nonce, auth: Boolean(t.headers.authorization)})),
   barkpark: {
     commit: process.env.BP_COMMIT || null,
+    apiTree: process.env.BP_API_TREE || null,
     version: process.env.BP_VERSION || null,
     where: process.env.BP_WHERE || null,
     dataset: bpDataset,

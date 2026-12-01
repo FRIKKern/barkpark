@@ -97,6 +97,7 @@ if (excluded.length) {
   lines.push('')
   lines.push(`Excluded (results not identical on both sides, or a request failed): ${excluded.map((q) => `${q.label} (${q.reasons.join(', ')})`).join('; ')}.`)
 }
+const shards = [...new Set([...byId.values()].flatMap((q) => q.samples.filter((x) => x.target === 'sanity-api' && x.shard).map((x) => x.shard)))]
 const warmN = m0.method.warm
 const coldN = m0.method.cold
 const region = [...new Set(meta.map((m) => m.runner.region || 'unknown'))].join(', ')
@@ -110,7 +111,7 @@ lines.push(
     `GET \`/${m0.method.apiVersion}/data/query\`, published perspective, and its result was checked equal (ignoring \`_rev\`, \`_createdAt\`, \`_updatedAt\`) before it was timed. ` +
     `Per query and target: ${warmN} warm requests on one keep-alive connection and ${coldN} cold ones, one request at a time, at least ${m0.method.gapMs} ms apart, round-robin across targets. ` +
     `Server time is the \`ms\` each API reports in its response body (whole milliseconds). ` +
-    `Sanity: anonymous reads of \`${m0.targets[1].endpoint}\` (live API) and \`${m0.targets[2].endpoint}\` (CDN, which may answer warm requests from cache). ` +
+    `Sanity: anonymous reads${shards.length ? ` (answered by \`${shards.join('`, `')}\`)` : ''} of \`${m0.targets[1].endpoint}\` (live API) and \`${m0.targets[2].endpoint}\` (CDN, which may answer warm requests from cache). ` +
     `Barkpark: built from commit \`${(m0.barkpark.commit || '').slice(0, 9)}\` (version ${m0.barkpark.version}), self-host compose stack with Postgres, admin token, read limit lifted.`,
 )
 lines.push('')
@@ -135,10 +136,17 @@ function chart({title, subtitle, series, rows, unit, file}) {
   const top = 78
   const groupH = series.length * barH + (series.length - 1) * gap
   const H = top + rows.length * (groupH + groupGap) + 46
-  const max = Math.max(1, ...rows.flatMap((r) => series.map((s) => r.values[s.key]?.p95 ?? r.values[s.key]?.p50 ?? 0)))
+  // One outlier would flatten every other bar, so the axis may stop short of
+  // it: a bar past the axis is cut with a break mark and keeps its value label.
+  const tops = rows.flatMap((r) => series.map((s) => r.values[s.key]?.p95 ?? r.values[s.key]?.p50 ?? 0)).sort((a, b) => b - a)
+  const below = tops.find((t) => t <= tops[0] / 3)
+  const clip = below !== undefined && below > 0 && tops.indexOf(below) <= 2
+  const max = Math.max(1, clip ? below * 1.15 : tops[0])
   const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find((s) => max / s <= 6) || 1000
   const axisMax = Math.ceil(max / step) * step
-  const x = (v) => left + ((W - left - right) * v) / axisMax
+  const plotW = W - left - right - 80
+  const x = (v) => left + (plotW * Math.min(v, axisMax)) / axisMax
+  const cut = (v) => v > axisMax
   const o = []
   o.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-labelledby="t d">`)
   o.push(`<title id="t">${esc(title)}</title><desc id="d">${esc(subtitle)}. ${esc(rows.map((r) => `${r.label}: ${series.map((s) => `${s.name} ${r.values[s.key]?.p50 ?? 'n/a'} ${unit}`).join(', ')}`).join('; '))}</desc>`)
@@ -147,7 +155,7 @@ function chart({title, subtitle, series, rows, unit, file}) {
   @media (prefers-color-scheme: dark){svg{--bg:#0d1117;--ink:#f0f0f0;--ink2:#b0b0b0;--muted:#8a8a8a;--grid:#2a2f36;--s0:#f0f0f0;--s1:#8f8f8f;--s2:#525252}}
   .bg{fill:var(--bg)}.t{fill:var(--ink);font-size:15px;font-weight:600}.st{fill:var(--ink2);font-size:12px}
   .lab{fill:var(--ink);font-size:12px}.tick{fill:var(--muted);font-size:11px}.val{fill:var(--ink2);font-size:10.5px}
-  .grid{stroke:var(--grid);stroke-width:1}.whisk{stroke:var(--ink2);stroke-width:1.5}
+  .grid{stroke:var(--grid);stroke-width:1}.brk{stroke:var(--bg);stroke-width:2.5}.whisk{stroke:var(--ink2);stroke-width:1.5}
   .s0{fill:var(--s0)}.s1{fill:var(--s1)}.s2{fill:var(--s2)}
 </style>`)
   o.push(`<rect class="bg" width="${W}" height="${H}" rx="6"/>`)
@@ -173,10 +181,16 @@ function chart({title, subtitle, series, rows, unit, file}) {
       const v = r.values[s.key]
       if (!v || v.p50 === null) return
       const y = gy + si * (barH + gap)
-      const w = Math.max(2, x(v.p50) - left)
+      const w = Math.max(4, x(v.p50) - left)
       o.push(`<path class="s${si}" d="M${left},${y}h${w - 3}a3,3 0 0 1 3,3v${barH - 6}a3,3 0 0 1 -3,3h${-(w - 3)}z"><title>${esc(`${r.label}, ${s.name}: p50 ${v.p50} ${unit}, p95 ${v.p95} ${unit}`)}</title></path>`)
-      if (v.p95 !== null && v.p95 > v.p50) o.push(`<line class="whisk" x1="${x(v.p95)}" x2="${x(v.p95)}" y1="${y}" y2="${y + barH}"/>`)
-      o.push(`<text class="val" x="${Math.max(x(v.p50), x(v.p95 ?? v.p50)) + 5}" y="${y + barH - 1}">${v.p50}</text>`)
+      if (cut(v.p50)) {
+        const bx = x(axisMax) - 14
+        o.push(`<path class="brk" d="M${bx},${y + barH + 1}l4,${-barH - 2}M${bx + 5},${y + barH + 1}l4,${-barH - 2}"/>`)
+      } else if (v.p95 !== null && v.p95 > v.p50) {
+        o.push(`<line class="whisk" x1="${x(v.p95)}" x2="${x(v.p95)}" y1="${y}" y2="${y + barH}"/>`)
+      }
+      const label = cut(v.p95 ?? v.p50) ? `${v.p50} (p95 ${v.p95})` : `${v.p50}`
+      o.push(`<text class="val" x="${Math.max(x(v.p50), x(v.p95 ?? v.p50)) + 5}" y="${y + barH - 1}">${label}</text>`)
     })
   })
   o.push('</svg>')
