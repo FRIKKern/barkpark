@@ -156,4 +156,28 @@ selected(
   false,
 );
 
+// The change was read in UTF-16 units: emoji that share their first half
+// matched by that half, so the caret went between the two halves of one
+// ("😀\uD83DQ\uDE00").
+caseOf("caret never lands inside a surrogate pair after a remote edit", "<p>😀😁😀</p>", [0, 4], "<p>😀😀</p>", "😀Q😀");
+caseOf("an emoji removed before the caret, beside another emoji", "<p>a😀😁</p>", [0, 3], "<p>a😁</p>", "aQ😁");
+
+// A selection from inside the editor to outside it was not put back at all.
+const outside = document.createElement("p");
+outside.textContent = "outside";
+document.body.appendChild(outside);
+const keepsInside = (label, mine, [i, at], next, forward, expected) => {
+  body.innerHTML = mine;
+  const [t, o] = putPoint(i, at);
+  const sel = window.getSelection();
+  if (forward) sel.setBaseAndExtent(t, o, outside.firstChild, 3);
+  else sel.setBaseAndExtent(outside.firstChild, 3, t, o);
+  theirs(next);
+  assert.ok(sel.isCollapsed && body.contains(sel.anchorNode), label + ": a caret in the editor");
+  assert.equal(typeAt("Q"), expected, label);
+};
+keepsInside("a selection ending outside the box keeps its inside end", "<p>one two</p>", [0, 3], "<p>X one two</p>", true, "X oneQ two");
+keepsInside("a selection starting outside the box keeps its inside end", "<p>one two</p>", [0, 3], "<p>X one two</p>", false, "X oneQ two");
+outside.remove();
+
 console.log("rt-remote caret: all cases pass");

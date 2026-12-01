@@ -193,14 +193,15 @@
   };
 
   // The selection's anchor and focus, so a selected word stays selected,
-  // in its direction (task-cfd4254783206ad7).
+  // in its direction (task-cfd4254783206ad7). A selection with one end
+  // outside the editor keeps its end inside it, as the caret.
   const caretIn = (body) => {
     const sel = window.getSelection();
-    if (!body || !sel || !sel.rangeCount || !body.contains(sel.anchorNode)) return null;
-    if (!body.contains(sel.focusNode)) return null;
-    const anchor = pointIn(body, sel.anchorNode, sel.anchorOffset);
-    const focus = sel.isCollapsed ? anchor : pointIn(body, sel.focusNode, sel.focusOffset);
-    return anchor && focus ? {anchor, focus} : null;
+    if (!body || !sel || !sel.rangeCount) return null;
+    const a = body.contains(sel.anchorNode) && pointIn(body, sel.anchorNode, sel.anchorOffset);
+    const f = sel.isCollapsed ? a : body.contains(sel.focusNode) && pointIn(body, sel.focusNode, sel.focusOffset);
+    const [anchor, focus] = [a || f, f || a];
+    return anchor ? {anchor, focus} : null;
   };
 
   // How well a change's edge between characters a and b sits on a boundary,
@@ -240,8 +241,12 @@
   // the same characters it was after. A change before it moves it by the
   // change's length, one after it leaves it; inside the changed part it goes
   // after what replaced it (#28349 r3 review, K2). An insert or a delete is
-  // first moved to word boundaries (`slide`).
-  const mapOffset = (old, now, at) => {
+  // first moved to word boundaries (`slide`). Offsets count UTF-16 units, as
+  // the DOM does, but the change is read in whole characters, so the caret
+  // never lands between the two halves of an emoji.
+  const mapOffset = (oldText, nowText, unit) => {
+    const [old, now] = [[...oldText], [...nowText]];
+    const at = [...oldText.slice(0, unit)].length;
     const max = Math.min(old.length, now.length);
     let p = 0;
     while (p < max && old[p] === now[p]) p++;
@@ -250,9 +255,8 @@
     const [gone, added] = [old.length - s - p, now.length - s - p];
     if (!gone && added) p = slide(now, p, added);
     else if (gone && !added) p = slide(old, p, gone);
-    if (at <= p) return at;
-    if (at >= p + gone) return at + added - gone;
-    return p + added;
+    const to = at <= p ? at : at >= p + gone ? at + added - gone : p + added;
+    return now.slice(0, to).join("").length;
   };
 
   // The block of the same key, else of the same text nearest where it was
