@@ -74,7 +74,6 @@ defmodule Barkpark.PortableDoc.Render.NestedListCarriersTest do
           nil,
           "not a list",
           %{},
-          [%{"type" => "paragraph", "text" => "opaque"}],
           [%{"type" => "list", "items" => "invalid"}]
         ] do
       item = %{"id" => "item", "text" => "Flat", "audit" => true}

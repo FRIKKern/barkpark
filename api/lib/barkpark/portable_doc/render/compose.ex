@@ -2457,14 +2457,18 @@ defmodule Barkpark.PortableDoc.Render.Compose do
   # verbatim (a plain-text item stays plain text). Backward-compatible: non-binary
   # items and non-JSON strings are returned unchanged, so canonical lists (and
   # the golden fixture) are byte-identical.
+  #
+  # A list item's blocks draw in stored order: nested lists, paragraphs and any
+  # other block (the depth notice too). A nested list whose items are not a list
+  # stays unseen, as before.
   defp compose_list_children(%{"children" => children}, style) when is_list(children) do
     Enum.flat_map(children, fn
-      %{"type" => type, "items" => items} = child
+      %{"type" => type} = child
       when type in ["list", "ordered-list", "numbered_list"] or type in @unordered_list_aliases ->
-        if is_list(items), do: [compose_block(child, style)], else: []
+        if is_list(Map.get(child, "items")), do: [compose_block(child, style)], else: []
 
       child ->
-        Barkpark.PortableDoc.Render.BlockDepth.keep(child, &compose_block(&1, style))
+        [compose_block(child, style)]
     end)
   end
 
