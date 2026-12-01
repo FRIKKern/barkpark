@@ -5700,7 +5700,7 @@
     // focus: the target a desk row open uses. The join re-renders the panes
     // once the width bucket arrives, which moves the header and blurs it, so
     // keep it focused for a second while focus is idle on <body>; a key or a
-    // press means the user has moved on.
+    // press means the user has moved on. The desk hides it; its own goes first.
     window.addEventListener("phx:bp:focus-doc-header", () => {
       let interrupted = false;
       const interrupt = () => (interrupted = true);
@@ -5709,7 +5709,7 @@
       const until = Date.now() + 1000;
       const settle = () => {
         if (interrupted) return;
-        const header = document.querySelector(".pane-header.editor-header");
+        const header = document.querySelector("[data-focus-doc-header]") || document.querySelector(".pane-header.editor-header");
         const idle = !document.activeElement || document.activeElement === document.body;
         if (header && idle) header.focus();
         if (Date.now() < until) {
