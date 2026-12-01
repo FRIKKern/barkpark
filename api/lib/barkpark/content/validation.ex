@@ -1753,11 +1753,13 @@ defmodule Barkpark.Content.Validation do
 
   defp check_max(errors, _value, _rules, _field), do: errors
 
-  defp check_pattern(errors, value, %{"pattern" => pattern})
+  # Sanity's `regex(re, {invert: true})`: a match is the finding and a
+  # non-match passes. `invert` is read beside `pattern` or under `options`.
+  defp check_pattern(errors, value, %{"pattern" => pattern} = rules)
        when is_binary(value) and byte_size(value) > 0 and is_binary(pattern) do
     case Regex.compile(pattern) do
       {:ok, regex} ->
-        if Regex.match?(regex, value) do
+        if Regex.match?(regex, value) != invert?(rules) do
           errors
         else
           [f("Does not match required format", :pattern_mismatch) | errors]
@@ -1769,6 +1771,11 @@ defmodule Barkpark.Content.Validation do
   end
 
   defp check_pattern(errors, _value, _rules), do: errors
+
+  defp invert?(%{"invert" => true}), do: true
+  defp invert?(%{"options" => %{"invert" => true}}), do: true
+  defp invert?(%{"options" => %{invert: true}}), do: true
+  defp invert?(_rules), do: false
 
   defp blank?(nil), do: true
   defp blank?(""), do: true

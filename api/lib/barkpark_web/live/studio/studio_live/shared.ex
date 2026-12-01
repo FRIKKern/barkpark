@@ -1628,26 +1628,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # (task-0ded99e28e620ba5), and a list of one plain member reads as it.
     new_schema = editor && BarkparkWeb.Studio.EditorSchema.load(editor[:schema])
     old_schema = socket.assigns[:editor_schema]
+    editor_doc = editor && editor[:doc]
+    same_doc? = same_editor_doc?(socket.assigns[:editor_doc], editor_doc)
 
     nav_group =
       BarkparkWeb.Studio.StudioLive.NavGroup.resolve(
         socket.assigns[:nav_group],
         old_schema,
         new_schema,
-        desk?: is_binary(socket.assigns[:desk_base])
+        desk?: is_binary(socket.assigns[:desk_base]),
+        same_doc?: same_doc?
       )
 
     new_form = (editor && editor[:form]) || %{}
 
-    editor_doc = editor && editor[:doc]
     editor_type = editor && editor[:type]
     is_draft = (editor && editor[:is_draft]) || false
     has_published = (editor && editor[:has_published]) || false
 
     {editor_blocks, editor_blocks_synth?, editor_blocks_identity_error, editor_table_target_ids} =
       Paper.resolve_editor_blocks(editor_doc, editor_type, socket.assigns.dataset)
-
-    same_doc? = same_editor_doc?(socket.assigns[:editor_doc], editor_doc)
 
     form_gen =
       next_form_gen(
