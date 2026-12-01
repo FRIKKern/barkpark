@@ -4,17 +4,27 @@
 import { capture } from './capture.mjs'
 import { UNNAMED } from './layers.mjs'
 const fmt = (n) => n.toFixed(2)
+// TIMING PROBE (throwaway, never to land): ms per part and step, for layer-open and closed readings apart.
+export const timing = {}
+export const tick = (part, key, t0) => { const t = (timing[part] ??= {}); const x = (t[key] ??= { n: 0, ms: 0 }); x.n++; x.ms += performance.now() - t0 }
+let kindNow = 'closed'
 
 /** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. */
 export async function readView(page, part, waits = []) {
+  const T0 = performance.now()
+  let kind = 'closed'
+  try { return await readViewT(page, part, waits, (k) => (kind = k)) } finally { tick(part.name, `${kind}.total`, T0) }
+}
+async function readViewT(page, part, waits, setKind) {
+  let T = performance.now()
   // A judged moment: first note which of the part's rules apply now (coverage.mjs).
   if (page.barkCover) await page.barkCover()
   const sel = `[data-part="${part.name}"]`
   const world = page.barkCheck
   const scale = page.barkScale
-  const frame = () => world(() => window.__barkCheck.frame())
+  const frame = async () => { const t = performance.now(); await world(() => window.__barkCheck.frame()); tick(part.name, 'in.frame', t) }
   // Every capture goes through capture.mjs: the page at rest, or red by name.
-  const shoot = (clip) => capture(page, world, clip)
+  const shoot = async (clip) => { const t = performance.now(); const png = await capture(page, world, clip); tick(part.name, 'in.shot', t); tick(part.name, `in.shotKB`, performance.now() - png.length / 1365.33); return png }
   // The stage's box, widened to whole CSS pixels (so whole device pixels too): a capture's pixels are the page's own.
   // With a box of the part's layers open in the top layer, the capture covers that box too, and what the page draws
   // behind it is captured first with the open boxes hidden (layers.mjs).
@@ -43,6 +53,10 @@ export async function readView(page, part, waits = []) {
     if (hosts.length) throw new Error(`the check could not read (not a fault of the part): unread: shadow root at ${hosts.slice(0, 3).join('; ')}`)
   }
   const open = await world(([s, b]) => window.__barkCheck.layers(document.querySelector(s), b), [sel, (part.json.layers ?? []).map((l) => l.box)])
+  const K = open.boxes.length ? 'open' : 'closed'
+  setKind(K)
+  tick(part.name, `${K}.prep`, T)
+  T = performance.now()
   const clip = await world(([s, boxes]) => {
     const r = document.querySelector(s).getBoundingClientRect()
     const all = [{ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }, ...boxes]
@@ -61,15 +75,19 @@ export async function readView(page, part, waits = []) {
       await frame()
     }
   }
+  tick(part.name, `${K}.behind`, T)
   try {
+    T = performance.now()
     const can = page.barkCensus ? await page.barkCensus(part) : []
-    return { ...(await readNow(page, part, waits, { sel, world, scale, frame, shoot, clip })), unnamed: open.unnamed, can }
+    tick(part.name, `${K}.census`, T)
+    return { ...(await readNow(page, part, waits, { sel, world, scale, frame, shoot, clip, K })), unnamed: open.unnamed, can }
   } finally {
     if (open.boxes.length) await world(() => window.__barkCheck.under(null))
   }
 }
 
-async function readNow(page, part, waits, { sel, world, scale, frame, shoot, clip }) {
+async function readNow(page, part, waits, { sel, world, scale, frame, shoot, clip, K }) {
+  let T = performance.now()
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
@@ -82,6 +100,8 @@ async function readNow(page, part, waits, { sel, world, scale, frame, shoot, cli
     const png = await capture(ref.page, ref.world, at)
     await world((list) => window.__barkCheck.keep(list), await ref.world(([p, c, k]) => window.__barkCheck.measureAlone(p, c, k), [png, at, scale]))
   }
+  tick(part.name, `${K}.boundsAndRefs`, T)
+  T = performance.now()
   // A caret blinks, so it could be in one capture and not another by chance: every capture is taken without it.
   // A selection is painted in the browser's colours, not the field's: every capture is taken with it painted plain.
   let drawn
@@ -104,8 +124,11 @@ async function readNow(page, part, waits, { sel, world, scale, frame, shoot, cli
     })
     await frame()
   }
+  tick(part.name, `${K}.captures`, T)
+  T = performance.now()
   const pairs = waits.map((w) => [w.text, w.ground])
   const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics, clip, scale, sel, pairs])
+  tick(part.name, `${K}.judge`, T)
   return { ...seen, bounds }
 }
 

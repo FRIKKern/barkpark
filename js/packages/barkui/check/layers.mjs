@@ -35,6 +35,7 @@ import { click, pointTo, press } from './acts.mjs'
 import { limit } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
+import { tick } from './reading.mjs'
 
 const STEP_MS = 5000
 
@@ -403,6 +404,7 @@ export async function eachLayer(page, part, read) {
   const fails = []
   for (const layer of part.json.layers ?? []) {
     const name = `the layer ${layer.box}`
+    let T = performance.now()
     try {
       await limit(drive(page, part, layer.open, `opening ${name}`), STEP_MS, `opening ${name}`)
       for (const f of await unnamedNow(page, part)) fails.push(`after opening ${name}: ${f}`)
@@ -410,14 +412,17 @@ export async function eachLayer(page, part, read) {
         fails.push(LATE(name))
         continue
       }
+      tick(part.name, 'layer.open', T)
       fails.push(...(await read(layer)))
     } catch (e) {
       fails.push(String(e.message).split('\n')[0])
     } finally {
+      T = performance.now()
       try {
         await limit(drive(page, part, layer.close, `closing ${name}`), STEP_MS, `closing ${name}`)
         if (await isOpen(page, part, layer.box)) fails.push(`${name} is still open after its "close" input`)
         for (const f of await unnamedNow(page, part)) fails.push(`after closing ${name}: ${f}`)
+        tick(part.name, 'layer.close', T)
       } catch (e) {
         fails.push(String(e.message).split('\n')[0])
       }

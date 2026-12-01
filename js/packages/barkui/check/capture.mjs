@@ -7,6 +7,10 @@ import { deflateSync, inflateSync } from 'node:zlib'
 /** How many times a capture is taken before the check gives up on it: the first and two more. */
 export const TRIES = 3
 const shots = { taken: 0, again: 0, moved: 0, pieces: 0, ms: 0 }
+// TIMING PROBE (throwaway, never to land): where a capture's time goes, over the job.
+export const ctime = {}
+const ct = (key, t0) => { const x = (ctime[key] ??= { n: 0, ms: 0 }); x.n++; x.ms += performance.now() - t0 }
+export const ctimeLines = () => Object.entries(ctime).sort().map(([k, v]) => `PROBE capture ${k}: n=${v.n} total=${(v.ms / 1000).toFixed(1)} s each=${(v.ms / v.n).toFixed(1)} ms`)
 /** The run's line: how many captures were taken again because the page moved while they were taken, as a shot of the
     view or with a box placed against the view in the clip, how many full-page ones moved with no such box in the
     clip and were read as taken, and how many were taken in pieces of the view. */
@@ -49,7 +53,11 @@ function pinnedIn(c) {
     against the view can stand elsewhere in it. It is taken in pieces of the view (inPieces), each a shot of the view
     under the same guard, and drawn into one picture; when that is not sound, it is taken as a full-page shot. */
 export async function capture(page, world, clip) {
+  const C0 = performance.now()
+  let T = performance.now()
   await world(() => window.__barkCheck.still('a capture'))
+  ct('still', T)
+  T = performance.now()
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
   const [left, top, vx, vy, vw, vh, zoom, drawn] = await world(() => {
     const v = visualViewport
@@ -65,12 +73,15 @@ export async function capture(page, world, clip) {
   // pieces, which every later one is held to.
   let pieces = !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
   const first = {}
+  ct('meta', T)
+  try {
   for (let n = 1; ; n++) {
     let moved
     if (pieces) {
       const t = performance.now()
       const got = await inPieces(page, world, clip, [left, top], first)
       shots.ms += performance.now() - t
+      ct('pieces', t)
       if (got.unsound) {
         // Not sound in pieces: this try and the ones left are full-page ones, under the same guard.
         pieces = false
@@ -83,7 +94,11 @@ export async function capture(page, world, clip) {
       }
       moved = got
     } else {
+      T = performance.now()
       const png = await page.screenshot({ ...shot, scale: 'device', caret: 'initial' })
+      ct(inView ? 'shot.view' : 'shot.full', T)
+      ;(ctime.bytes ??= { n: 0, ms: 0 }).n++, (ctime.bytes.ms += png.length / 1000)
+      T = performance.now()
       if (!inView && !drawn) await world(() => (window.__barkFullShot = true))
       const was = await world(async ([left, top]) => {
         if (scrollX === left && scrollY === top) return null
@@ -92,7 +107,8 @@ export async function capture(page, world, clip) {
         await window.__barkCheck.still('the page after a capture')
         return was
       }, [left, top])
-      if (!was) return png.toString('base64')
+      ct('after', T)
+      if (!was) { T = performance.now(); const s = png.toString('base64'); ct('b64', T); return s }
       if (!inView && !(await world(pinnedIn, clip))) {
         shots.moved++
         return png.toString('base64')
@@ -105,6 +121,7 @@ export async function capture(page, world, clip) {
     }
     shots.again++
   }
+  } finally { ct('total', C0) }
 }
 
 /** One try at `clip` in pieces of the view, the page at `at` (its scroll, at rest) when it starts and again, at rest,
