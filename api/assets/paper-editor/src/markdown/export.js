@@ -46,9 +46,24 @@ export function blocksToExportMarkdown(blocks, options = {}) {
 // The blocks a container holds, under `children` or `blocks` as the reader reads them.
 const inside = (node, ctx) => chunks(Array.isArray(node.children) ? node.children : node.blocks, ctx);
 
+// Two lists of the same kind side by side read back as one list, so an empty
+// HTML comment stands between them (CommonMark's own way to split them).
 function chunks(blocks, ctx) {
-  return (Array.isArray(blocks) ? blocks : []).map((block) => blockMd(block, ctx)).filter((md) => md !== "");
+  const out = [];
+  let prev = null;
+  for (const block of Array.isArray(blocks) ? blocks : []) {
+    const md = blockMd(block, ctx);
+    if (md === "") continue;
+    const kind = listKind(block);
+    if (kind && kind === prev) out.push("<!-- -->");
+    out.push(md);
+    prev = kind;
+  }
+  return out;
 }
+
+const isOrdered = (block) => block.ordered === true || block.type === "ordered-list";
+const listKind = (block) => (block.type === "steps" || ((block.type === "list" || block.type === "ordered-list") && isOrdered(block)) ? "ordered" : block.type === "list" ? "bullet" : null);
 
 // ── addresses ────────────────────────────────────────────────────────────────
 
@@ -117,16 +132,16 @@ function leaf(node, ctx, inStrike) {
 
 // Inline content (an inline array, or a plain string) as one Markdown string;
 // a line break inside it becomes `br`.
-function inline(content, ctx, br) {
-  return inlineToMarkdown(plain(content, ctx, false), null).replace(/\r?\n/g, br === undefined ? "  \n" : br).trim();
+function inline(content, ctx, br, tree = (nodes) => nodes) {
+  return inlineToMarkdown(tree(plain(content, ctx, false)), null).replace(/\r?\n/g, br === undefined ? "  \n" : br).trim();
 }
 
 // A line of body text may not open with a marker that would turn it into
-// another block.
+// another block, nor be a run of = that turns the line above into a heading.
 function guard(line) {
   const numbered = /^(\d+)[.)](\s|$)/.exec(line);
   if (numbered) return numbered[1] + "\\" + line.slice(numbered[1].length);
-  return /^([-+>]|\*\s)/.test(line) ? "\\" + line : line;
+  return /^([-+>=]|\*\s)/.test(line) ? "\\" + line : line;
 }
 
 function paragraph(content, ctx) {
@@ -156,14 +171,14 @@ function blockMd(block, ctx) {
     case "list": case "ordered-list": return listMd(block, ctx);
     case "blockquote": case "pullquote": {
       const cite = oneLine(block.cite ?? block.attribution);
-      return quote(joined([inline(block.content ?? block.text, ctx), cite ? "— " + escapeInlineText(cite) : ""]));
+      return quote(joined([paragraph(block.content ?? block.text, ctx), cite ? "— " + escapeInlineText(cite) : ""]));
     }
     // A callout's words: callout-words.js holds the rule.
     case "callout": {
       const tone = TONES[str(block.tone).toLowerCase()] || humanize(block.tone || "note");
       const title = oneLine(block.title);
       const head = title ? "**" + tone + ":** " + escapeInlineText(title) : "**" + tone + "**";
-      return quote(joined([head, inline(block.content, ctx), ...chunks(calloutBodyBlocks(block), ctx), ...inside(block, ctx)]));
+      return quote(joined([head, paragraph(block.content, ctx), ...chunks(calloutBodyBlocks(block), ctx), ...inside(block, ctx)]));
     }
     case "note": return quote(noteLine(block, ctx));
     case "notes": return quote(joined((Array.isArray(block.items) ? block.items : []).map((item) => noteLine(item, ctx)))) || placeholder(block, ctx);
@@ -225,8 +240,10 @@ function noteLine(note, ctx) {
 
 // A list item whatever carrier the wire used: an inline array, a string, or a
 // map holding `content` or `text`, `checked` and nested lists in `children`.
+// An ordered list starting at another number than 1 cannot interrupt the
+// item's text, so a blank line comes before it.
 function listMd(block, ctx) {
-  const ordered = block.ordered === true || block.type === "ordered-list";
+  const ordered = isOrdered(block);
   const start = Number.isInteger(block.start) ? block.start : 1;
   return (Array.isArray(block.items) ? block.items : []).map((item, i) => {
     const map = isMap(item) ? item : null;
@@ -234,8 +251,10 @@ function listMd(block, ctx) {
     const box = block.task === true ? (map && map.checked === true ? "[x] " : "[ ] ") : "";
     const content = map ? (Array.isArray(map.content) && map.content.length ? map.content : str(map.text)) : item;
     const pad = " ".repeat(marker.length);
-    const nested = map ? chunks(map.children, ctx).map((md) => "\n" + indent(md, pad)).join("") : "";
-    return marker + box + inline(content, ctx).replace(/\n/g, "\n" + pad) + nested;
+    const text = paragraph(content, ctx);
+    const gap = (md) => (text !== "" && /^(\d+)[.)]\s/.test(md) && Number(/^\d+/.exec(md)[0]) !== 1 ? "\n\n" : "\n");
+    const nested = map ? chunks(map.children, ctx).map((md) => gap(md) + indent(md, pad)).join("") : "";
+    return marker + box + text.replace(/\n/g, "\n" + pad) + nested;
   }).join("\n");
 }
 
@@ -244,9 +263,12 @@ function listMd(block, ctx) {
 const rowCells = (row) => (Array.isArray(row) ? row : isMap(row) && Array.isArray(row.cells) ? row.cells : []);
 const cellAlign = (cell) => (isMap(cell) && (cell.align === "center" || cell.align === "right") ? cell.align : "");
 
+// A pipe splits a table cell even inside inline code, so code escapes it too.
+const pipeSafe = (nodes) => nodes.map((node) => (node.type === "code" ? { ...node, value: node.value.replace(/\|/g, "\\|") } : node.children ? { ...node, children: pipeSafe(node.children) } : node));
+
 function cellMd(cell, ctx) {
   const content = isMap(cell) && !cell.type ? cell.content ?? cell.text ?? cell.value : isMap(cell) ? [cell] : cell;
-  return inline(typeof content === "number" ? String(content) : content, ctx, "<br>").replace(/\n/g, "<br>");
+  return inline(typeof content === "number" ? String(content) : content, ctx, "<br>", pipeSafe).replace(/\n/g, "<br>");
 }
 
 function tableMd(block, ctx) {

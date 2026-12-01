@@ -81,6 +81,89 @@ defmodule BarkparkWeb.Components.FormParityE15Test do
     end
   end
 
+  describe "Sanity's options.layout radio" do
+    defp radios(field, form) do
+      render_component(&FieldInputs.input/1, %{field: field, editor_form: form})
+    end
+
+    test "a select with options.list and options.layout radio draws radios" do
+      html =
+        radios(
+          %{
+            "type" => "select",
+            "name" => "size",
+            "options" => %{
+              "list" => [%{"value" => "hero", "title" => "Hero"}, "default"],
+              "layout" => "radio"
+            }
+          },
+          %{"size" => "hero"}
+        )
+
+      assert html =~ ~s(role="radiogroup")
+      assert html =~ ~r{<input type="radio" name="doc\[size\]" value="hero" checked}
+      assert html =~ ~r{<input type="radio" name="doc\[size\]" value="default"}
+      assert html =~ "Hero"
+      refute html =~ "<select"
+    end
+
+    test "a select with options.list and no layout draws a dropdown of that list" do
+      html =
+        radios(
+          %{"type" => "select", "name" => "size", "options" => %{"list" => ["a", "b"]}},
+          %{"size" => "b"}
+        )
+
+      assert html =~ ~s(<option value="b" selected>b</option>)
+      refute html =~ ~s(role="radiogroup")
+    end
+
+    test "a number with options.list and options.layout radio draws radios" do
+      html =
+        radios(
+          %{
+            "type" => "number",
+            "name" => "columns",
+            "options" => %{"list" => [1, 2, 3], "layout" => "radio"}
+          },
+          %{"columns" => 2}
+        )
+
+      assert html =~ ~s(role="radiogroup")
+      assert html =~ ~r{<input type="radio" name="doc\[columns\]" value="2" checked}
+      assert html =~ ~r{<input type="radio" name="doc\[columns\]" value="3"}
+      refute html =~ "bp-input-numeric"
+    end
+
+    test "a composite select subfield with options.list and options.layout radio draws its choices" do
+      field = %Field{
+        name: "card",
+        type: "composite",
+        title: "Kort",
+        raw: %{},
+        fields: [
+          %Field{
+            name: "linkType",
+            type: "select",
+            title: "Lenke",
+            options: %{"list" => ["document", "url"], "layout" => "radio"},
+            raw: %{"options" => %{"list" => ["document", "url"], "layout" => "radio"}}
+          }
+        ]
+      }
+
+      html =
+        render_component(&CompositeField.composite_field/1, %{
+          field: field,
+          value: %{"linkType" => "url"}
+        })
+
+      assert html =~ ~s(role="radiogroup")
+      assert html =~ ~r{<input\s+type="radio"\s+name="linkType"\s+value="url"\s+checked}
+      assert html =~ ~r{<input\s+type="radio"\s+name="linkType"\s+value="document"}
+    end
+  end
+
   describe "editor shell" do
     @form %{"title" => ""}
     defp shell(schema, form \\ @form) do

@@ -4,9 +4,12 @@ package cli
 // (task-cdd4555f010c1893): copy a dataset's schemas with its documents, so a
 // copy to another instance needs no `bp schema apply` per schema.
 //
-// Export reads GET /v1/schemas/:dataset and writes every schema to one JSON
-// file without the server's schemaHash, which each instance computes for
-// itself. Import posts each schema to POST /v1/schemas/:dataset before any
+// Export reads GET /v1/schemas/:dataset?definition=stored, the field lists as
+// stored, and writes every schema to one JSON file without the server's
+// schemaHash, which each instance computes for itself. The default list cuts
+// each array member down to type, to and name (schema_sync_echo.go), so a
+// file read from it would replace the target's members with the cut-down
+// ones; export refuses a server that does not answer in the stored form. Import posts each schema to POST /v1/schemas/:dataset before any
 // media or document is written. The POST is an upsert, so a re-run writes the
 // same definitions again. The first schema write also creates the dataset on
 // the target. A 429 waits out the server's Retry-After and retries the same
@@ -42,17 +45,11 @@ func schemaCopyName(raw json.RawMessage) string {
 	return head.Name
 }
 
-// fetchDatasetSchemas reads every schema of the dataset, with schemaHash
-// removed. A non-2xx answer comes back as an error that carries the server's
-// message.
-func fetchDatasetSchemas(ctx manifest.Context, dataset string) ([]json.RawMessage, error) {
-	out, _, err := fetchSchemaList(ctx, dataset, "")
-	return out, err
-}
-
-// fetchSchemaList is fetchDatasetSchemas with a query string for the list
-// route. It also returns the envelope's `definition`, which a server sets to
-// "stored" when it answered `?definition=stored` (schema_sync_echo.go).
+// fetchSchemaList reads every schema of the dataset, with schemaHash removed,
+// passing query to the list route. It also returns the envelope's
+// `definition`, which a server sets to "stored" when it answered
+// `?definition=stored` (schema_sync_echo.go). A non-2xx answer comes back as
+// an error that carries the server's message.
 func fetchSchemaList(ctx manifest.Context, dataset, query string) ([]json.RawMessage, string, error) {
 	status, body, err := doRequest("GET", ctxScopedURL(ctx, "/v1/schemas/"+url.PathEscape(dataset)+query), ctxAuthHeaders(ctx), nil)
 	if err != nil {
@@ -89,9 +86,12 @@ func fetchSchemaList(ctx manifest.Context, dataset, query string) ([]json.RawMes
 // writes a temporary file next to path and renames it, so a failed run leaves
 // an earlier file as it was.
 func exportSchemas(out *writer, ctx manifest.Context, dataset, path string, types []string) int {
-	schemas, err := fetchDatasetSchemas(ctx, dataset)
+	schemas, definition, err := fetchSchemaList(ctx, dataset, "?definition=stored")
 	if err != nil {
 		return useError(out, "request_failed", fmt.Sprintf("export --schemas: reading the schemas of %s: %v", exportScope(ctx), err), exitGeneric)
+	}
+	if definition != "stored" {
+		return useError(out, "request_failed", fmt.Sprintf("export --schemas: %s did not send the schemas as stored (definition=stored), so the file would lose the nested fields of array members; update the server and export again", exportScope(ctx)), exitGeneric)
 	}
 	total := len(schemas)
 	if len(types) > 0 {
@@ -197,9 +197,9 @@ func applySchemas(out *writer, ctx manifest.Context, dataset string, f *schemaCo
 }
 
 // schemaClosure keeps the schemas of types and every schema they reach: the
-// object types a field names (namedType, at any depth: array members, block
-// members, nested fields) and the document types a reference field points at
-// (to[].type and refType). Each schema reached is searched the same way until
+// object types a field names (namedType in the served form, type in the
+// stored form, at any depth: array members, block members, nested fields) and
+// the document types a reference field points at (to[].type and refType). Each schema reached is searched the same way until
 // nothing new turns up. The schemas keep the order the server listed them in.
 // reached names the schemas added beyond types; missing names the types with
 // no schema.
@@ -253,7 +253,7 @@ func schemaTypeNames(v any, acc []string) []string {
 	case map[string]any:
 		for k, child := range x {
 			switch k {
-			case "namedType", "refType":
+			case "namedType", "refType", "type":
 				if name, ok := child.(string); ok && name != "" {
 					acc = append(acc, name)
 				}

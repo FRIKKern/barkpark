@@ -13,7 +13,11 @@
 // be told on the server when the copies hold the same text, so nothing is
 // guessed here: the words go out as the page held them.
 //
-// root.html.heex hands each patch here. Before it (`start`), while a row's
+// root.html.heex brackets each patch with window events: `bp:patch-start`
+// and `bp:patch-end`, whose detail carries the `liveSocket`
+// (task-3469c917634da9d3). Any script can listen without another line in
+// root.html.heex. They are sent at once, so a listener runs right before and
+// right after LiveView changes the page. Before it (`start`), while a row's
 // rich text input still waits on its debounce, the form is read as the page
 // drew it, with the words typed. After it (`end`), when such an input left
 // the page, that reading is posted as the form's own `autosave`, under
@@ -124,5 +128,7 @@
     }, 0);
   };
 
+  window.addEventListener("bp:patch-start", start);
+  window.addEventListener("bp:patch-end", (e) => end(e.detail?.liveSocket));
   window.BarkparkRtLeaving = { start, end };
 })();

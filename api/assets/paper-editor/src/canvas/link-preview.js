@@ -117,10 +117,9 @@ export class LinkPreview {
     if (this._pill()) return;
     const info = LinkPreview.describe(e.target);
     if (!info) return;
-    if (this._anchor === info.el && this.isOpen()) {
-      this._cancelHide();
-      return;
-    }
+    // Back on a link before the hide fired: drop the hide, or it would kill this show timer too.
+    this._cancelHide();
+    if (this._anchor === info.el && this.isOpen()) return;
     this._cancelShow();
     this._showTimer = setTimeout(() => this.showFor(info.el), this._delay);
   }

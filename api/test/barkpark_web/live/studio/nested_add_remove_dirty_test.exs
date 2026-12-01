@@ -12,7 +12,8 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
   B removed and takes the ones B added, as the outer list does; A's words
   in an item B removed go to the banner. Where the banner cannot say A's
   change (below the item's strings), or B moved an item between sections,
-  the list keeps its clash, as before (#31264 review, P-U2 to P-U4, L1c).
+  the list keeps its clash, as before (#31264 review, P-U2 to P-U4, L1c;
+  task-fb50c0f15fb23d0a, P-U5, U6 and the mirror at the top level).
   """
   use BarkparkWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
@@ -303,6 +304,54 @@ defmodule BarkparkWeb.Studio.NestedAddRemoveDirtyTest do
                stored(c) == [{"s1", "hs1", [{"a", "la"}]}, {"s2", "hs2 A", [{"c", "lc"}]}]
              end),
              "stored #{inspect(stored(c))}"
+    end
+
+    # task-fb50c0f15fb23d0a: B removed a whole section A changed inside
+    # (P-U5: A typed in an item; U6: A added one). The banner cannot say a
+    # change below the row's own strings, so A keeps the section, with the
+    # clash, never silently lost.
+    for {name, mine_s1} <- [
+          {"P-U5", [{"a", "la A"}]},
+          {"U6", [{"a", nil}, {"n", nil}]}
+        ] do
+      @mine_s1 mine_s1
+
+      @tag shape: shape
+      test "#{name} #{shape} #{surface}: B removed the section A changed inside: kept, with the clash",
+           c do
+        store(c, [section("s1", [item("a")]), section("s2", [item("c")])])
+        a = tab(c, @surface)
+        _ = seen(a)
+        s1 = section("s1", for({k, l} <- @mine_s1, do: item(k, l)))
+        dirty(a, [s1, section("s2", [item("c")])])
+
+        store(c, [section("s2", [item("c")])])
+
+        assert eventually(fn -> render(a) && assigns(a)[:doc_conflict] == true end),
+               "no clash: #{inspect(form(a))}"
+
+        assert form(a) == brief([s1, section("s2", [item("c")])])
+        assert "sections" in assigns(a).editor_clash_fields
+      end
+    end
+
+    # The mirror: A deleted section s1, and B added an item inside it. A's
+    # delete stands in A's form, and the list keeps its clash.
+    @tag shape: shape
+    test "fb50 mirror #{shape} #{surface}: A deleted s1, B added inside it: kept, with the clash",
+         c do
+      store(c, [section("s1", [item("a")]), section("s2", [item("c")])])
+      a = tab(c, @surface)
+      _ = seen(a)
+      dirty(a, [section("s2", [item("c")])])
+
+      store(c, [section("s1", [item("a"), item("b")]), section("s2", [item("c")])])
+
+      assert eventually(fn -> render(a) && assigns(a)[:doc_conflict] == true end),
+             "no clash: #{inspect(form(a))}"
+
+      assert form(a) == [{"s2", "hs2", [{"c", "lc"}]}]
+      assert "sections" in assigns(a).editor_clash_fields
     end
 
     # A typed in the item B removed: it stays gone, and A's words are in the

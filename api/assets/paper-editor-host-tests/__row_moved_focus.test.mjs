@@ -177,6 +177,34 @@ check("a push that names no row (a top-level field, a string row) is taken by na
   assert.equal(title.value, "T1");
 });
 
+// A row inside a row (task-7248f171e93b95db, #31279 review): the push names
+// the innermost row, and `rowKey` reads the closest one, so a push for B's
+// item never lands in A's item of the same section.
+const nested = (items) =>
+  `<div id="pane-form-holder"><form id="editor-form"><input type="hidden" name="_bp_seen" value="{}">` +
+  `<ol class="bp-array-rows"><li class="bp-array-row" data-row-index="0" data-row-key="s1">` +
+  `<input type="hidden" name="doc[sections][0]._key" value="s1"><ol class="bp-array-rows">` +
+  items
+    .map(
+      ([key, label], i) =>
+        `<li class="bp-array-row" data-row-index="${i}" data-row-key="${key}">` +
+        `<input type="hidden" name="doc[sections][0].items[${i}]._key" value="${key}">` +
+        `<input type="text" id="f-label-k${key}" name="doc[sections][0].items[${i}].label" value="${label}"></li>`,
+    )
+    .join("") +
+  `</ol></li></ol></form></div>`;
+
+check("a row inside a row: a push naming another item is not set in A's focused item", () => {
+  const p = page("key", [["r1", "n1"]]);
+  p.patch(nested([["i1", "l1"]]));
+  const a = p.document.getElementById("f-label-ki1");
+  a.focus();
+  p.push({ "doc[sections][0].items[0].label": { value: "l0", was: "l1", key: "i0" } });
+  assert.equal(a.value, "l1", "B's item's words were set in A's item's input");
+  p.push({ "doc[sections][0].items[0].label": { value: "l1 B", was: "l1", key: "i1" } });
+  assert.equal(a.value, "l1 B", "a push for A's own item is taken");
+});
+
 if (failures) {
   console.log(`\n${failures} failure(s)`);
   process.exit(1);
