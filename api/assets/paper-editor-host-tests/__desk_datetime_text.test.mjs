@@ -106,7 +106,7 @@ const remote = (f, value) => {
   assert.equal(f.error.hidden, false);
   assert.equal(f.error.textContent, "Not a valid date. Use the format 2026-09-06 11:00.");
 
-  for (const bad of ["2026-02-30 10:00", "2026-09-06 24:00", "tomorrow", "2026-09-06"]) {
+  for (const bad of ["2026-02-30 10:00", "2026-09-06 24:00", "2026-09-06 11:75", "tomorrow", "2026-09-06"]) {
     type(f.text, bad);
     leave(f.text);
     assert.equal(f.posts.length, 1, `${bad}: nothing posts`);
