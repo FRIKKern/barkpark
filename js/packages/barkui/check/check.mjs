@@ -18,6 +18,7 @@ import { launch, refusals } from './acts.mjs'
 import { pageOf, startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
+import { timing } from './reading.mjs'
 
 // A part's limit: 120 s for each part that runs at the same time (they share the machine). A hang is caught
 // sooner, by each step's own limit (STEP_MS in proofs.mjs).
@@ -155,7 +156,10 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     const began = performance.now()
     try {
       await limit((async () => {
+        let L = performance.now()
+        const lap = (k) => { ((timing[part.name] ??= {})[`light.${k}`] = { n: 1, ms: performance.now() - L }); L = performance.now() }
         if (only.includes('pressed')) ({ light: lights.pressed, steps } = await pressed(ctx, part, skins))
+        lap('pressed')
         if (only.includes('skins') || only.includes('schemes')) {
           const looks = await skinsAndSchemes(ctx, part, skins, viewPages)
           viewsLine = looks.views
@@ -164,8 +168,11 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
           paintFree = looks.paintFree
           textOnly = looks.textOnly
         }
+        lap('skins')
         if (only.includes('phone')) lights.phone = await phone(ctx, part, skins, viewPages)
+        lap('phone')
         if (only.includes('noscript')) lights.noscript = await noscript(ctx, part)
+        lap('noscript')
       })(), PART_MS, `part ${part.name}`)
     } catch (e) {
       ctx.errors.push(String(e.message).split('\n')[0])
@@ -182,6 +189,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
     lines.push(`  ${timeLine(ms, PART_MS)}`)
+    for (const [k, v] of Object.entries(timing[part.name] ?? {}).sort()) lines.push(`  PROBE ${k}: n=${v.n} total=${(v.ms / 1000).toFixed(1)} s each=${(v.ms / v.n / 1000).toFixed(3)} s`)
     for (const w of measures.waits ?? []) lines.push(`  ${waitLine(w, w.now)}`)
     for (const [k, m] of Object.entries(measures))
       if (k === 'waits') continue
