@@ -17,7 +17,7 @@ import { ARTIFACTS, themePalette, loadThemes, TEMPLATE_TOKENS_MARKER_BEGIN } fro
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { BRAND_SURFACES, softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
-import { contrast, hexToRgb, hslToHex, maxChroma, oklchToSrgb, parseColor, rgbToHex, srgbToOklch, toHslTriplet } from "./derive.mjs";
+import { contrast, derive, hexToRgb, hslToHex, maxChroma, oklchToSrgb, parseColor, rgbToHex, srgbToOklch, toHslTriplet } from "./derive.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (p) => JSON.parse(readFileSync(join(here, p), "utf8"));
@@ -523,43 +523,37 @@ test("BarkUI sheet: every declared value is a colour pair, a colour or a pointer
   }
 });
 
-// Pairs whose two colours both come unchanged from the colour source: the
-// status fill and its onStatus foreground. onStatus is warm white for every
-// tone, so on light fills (warning, info in light) and every dark-mode fill it
-// is under 4.5:1. That is the colour source's to fix; until then each pair is
-// held at its own measured value (rounded down), so no single pair can fall
-// unseen. Generated once from the colour source; task-3daddf3c246e3d19 will
-// replace this table with 4.5.
-const SOURCE_TONE_FLOORS = {
-  "evergreen/light": { success: 4.5, warning: 3.88, danger: 4.5, info: 3.67 },
-  "evergreen/dark": { success: 2.22, warning: 1.93, danger: 3.19, info: 3.67 },
-  "charple/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "charple/dark": { success: 2.37, warning: 2.52, danger: 2.62, info: 2.5 },
-  "ember/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "ember/dark": { success: 2.37, warning: 2.52, danger: 2.62, info: 2.5 },
-  "fjord/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "fjord/dark": { success: 2.39, warning: 2.51, danger: 2.58, info: 2.49 },
-  "iris/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "iris/dark": { success: 2.35, warning: 2.53, danger: 2.64, info: 2.5 },
-};
+// Text on a status fill: the colour source picks warm white or the dark ink per
+// fill by contrast, so every (status fill, onStatus foreground) pair clears AA.
+// Checked on the deriver's own values and on Studio's emitted block; the BarkUI
+// sheet's copies are held to 4.5 in the test below.
+test("text on each status fill is 4.5:1 in every skin and mode", () => {
+  const themes = loadThemes();
+  assert.ok(themes.length > 1, "loadThemes() returned too few skins for this check to mean anything");
+  const studio = cssRules(build("layouts/root.html.heex", themes));
+  let n = 0;
+  for (const { name, spec } of themes) {
+    const v = derive(spec).values;
+    for (const [mode, sel] of [["light", `html[data-bp-theme="${name}"]`], ["dark", `html[data-bp-theme="${name}"][data-theme="dark"]`]]) {
+      const sv = ruleFor(studio, sel).vars;
+      for (const role of ["ok", "warn", "danger", "info"]) {
+        const at = `${name}/${mode}/${role}`;
+        const c = contrast(v[`onStatus.${role}-fg.${mode}`], v[`status.${role}.${mode}`]);
+        assert.ok(c >= 4.5, `${at}: derived text on fill is ${c.toFixed(2)}, under 4.5`);
+        const cs = contrast(resolveStudio(sv, `--${role}-fg`), resolveStudio(sv, `--${role}`));
+        assert.ok(cs >= 4.5, `${at}: Studio text on fill is ${cs.toFixed(2)}, under 4.5`);
+        n++;
+      }
+    }
+  }
+  assert.ok(n >= 40, `only ${n} pairs checked`);
+});
 
 test("BarkUI sheet: tones and fills read on every surface, in every skin and mode", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
   const themes = loadThemes();
   const rules = cssRules(sheet.build(themes));
-  const studio = cssRules(build("layouts/root.html.heex", themes));
-  // Every (status fill, onStatus foreground) pair the colour source writes, as
-  // Studio writes them, with that pair's own floor from the table above.
-  const sourcePairs = new Map();
-  for (const { name } of themes)
-    for (const [mode, sel] of [["light", `html[data-bp-theme="${name}"]`], ["dark", `html[data-bp-theme="${name}"][data-theme="dark"]`]]) {
-      const sv = ruleFor(studio, sel).vars;
-      const floors = SOURCE_TONE_FLOORS[`${name}/${mode}`];
-      assert.ok(floors, `${name}/${mode} has no row in SOURCE_TONE_FLOORS`);
-      for (const [role, tone] of [["ok", "success"], ["warn", "warning"], ["danger", "danger"], ["info", "info"]])
-        sourcePairs.set(`${resolveStudio(sv, `--${role}`)}|${resolveStudio(sv, `--${role}-fg`)}`, floors[tone]);
-    }
   for (const { name } of themes) {
     const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
     for (const mode of ["light", "dark"]) {
@@ -574,7 +568,7 @@ test("BarkUI sheet: tones and fills read on every surface, in every skin and mod
           ...TONES.flatMap((t) => [
             [get(s, `${t}-text`), bg, 4.5, `${t}-text`],
             [get(s, t), bg, 3, `${t} fill`],
-            [get(s, `${t}-foreground`), get(s, t), sourcePairs.get(`${get(s, t)}|${get(s, `${t}-foreground`)}`) ?? 4.5, `${t}-foreground on its fill`],
+            [get(s, `${t}-foreground`), get(s, t), 4.5, `${t}-foreground on its fill`],
           ]),
         ];
         for (const [fg, ground, floor, what] of pairs) {
