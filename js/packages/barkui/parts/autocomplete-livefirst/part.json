@@ -38,7 +38,7 @@
     },
     {
       "name": "disabled suggestions",
-      "why": "UI SDK marks a disabled suggestion with data-disabled; highlighted, it takes no fill here, as on the menu. Every suggestion on this stage is enabled, so no light reads a disabled one."
+      "why": "UI SDK draws a disabled suggestion (data-disabled) at half opacity and, highlighted, on its own --ui-muted fill; the --ui-primary highlight here is kept off it. Every suggestion on this stage is enabled, so no light reads a disabled one."
     },
     {
       "name": "groups, separators, item icons and marked matches",

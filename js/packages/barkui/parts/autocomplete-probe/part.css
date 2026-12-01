@@ -46,7 +46,7 @@
    suggestion is drawn on --ui-primary, so it stands at 3:1 like a filled button; every other suggestion is text
    only. The empty line is --ui-foreground. At phone width the typed text is 1rem, the size UI SDK gives a coarse
    pointer. With no script, the list is printed under the box, so every suggestion is read.
-   A highlighted disabled suggestion takes no fill, as on the menu. The look keys only on what UI SDK writes:
+   The --ui-primary highlight is kept off a disabled suggestion. The look keys only on what UI SDK writes:
    data-highlighted, data-disabled, data-readonly and data-invalid. The focus ring is base.css's, drawn once for every
    part; UI SDK's own sheet also turns the box's edge to --ui-ring-border on :focus-visible. */
 
@@ -118,10 +118,6 @@ ui-autocomplete-empty:not(:defined) {
 [data-slot="autocomplete-item"][data-highlighted]:not([data-disabled]) {
   background: var(--ui-primary);
   color: var(--ui-primary-foreground);
-}
-
-[data-slot="autocomplete-item"][data-highlighted][data-disabled] {
-  background: transparent;
 }
 
 @media (max-width: 600px) {
