@@ -2183,6 +2183,10 @@ defmodule Barkpark.Content.Writer do
 
   @reserved_in ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt doc_id type dataset rev title status content)
 
+  # Keys `Envelope.render/3` derives from the row on every read. Stored in
+  # `content` they are invisible to every read, so no write may store them.
+  @derived_on_read ~w(_draft _publishedId _createdAt _updatedAt)
+
   @doc false
   def from_envelope(attrs, own_status? \\ false) do
     cond do
@@ -2190,7 +2194,10 @@ defmodule Barkpark.Content.Writer do
       # when no "doc_id" was given. Mixing `_id` with a nested `content` map
       # used to silently DROP the supplied id (create fell back to a generated
       # task-### id), which broke every doc example that followed the id.
+      # The nested map loses the derived-on-read keys, as the flat branch does.
       Map.has_key?(attrs, "content") and is_map(Map.get(attrs, "content")) ->
+        attrs = Map.update!(attrs, "content", &Map.drop(&1, @derived_on_read))
+
         case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
           {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
           _ -> attrs
