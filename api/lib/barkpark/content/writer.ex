@@ -205,10 +205,14 @@ defmodule Barkpark.Content.Writer do
   signal at all — the exact silent-acceptance gap task-41a740fd6701ec28
   closed for a DECLARED rule, left open for a type with no declaration.
   """
-  @spec check_document_schema(String.t(), map(), String.t()) ::
+  @spec check_document_schema(String.t(), map(), String.t(), %Document{} | nil) ::
           :ok
+          | {:error, {:document_too_large, pos_integer(), non_neg_integer()}}
           | {:error, {:schema_validation_failed, map(), [Barkpark.Content.Validation.finding()]}}
-  def check_document_schema(type, attrs, dataset) when is_binary(type) and is_binary(dataset) do
+  def check_document_schema(type, attrs, dataset, prev_doc \\ nil)
+
+  def check_document_schema(type, attrs, dataset, prev_doc)
+      when is_binary(type) and is_binary(dataset) do
     enforce? = Barkpark.Content.Validation.enforce?(dataset)
 
     # ADVISE with nobody collecting: the validation would cost a `get_schema`
@@ -217,14 +221,34 @@ defmodule Barkpark.Content.Writer do
     # exact case `Warnings.listening?/0` exists for. NOT a fail-open — under
     # ENFORCE the check always runs, and in ADVISE the skipped work has no
     # observable output by construction.
+    #
+    # Size first: an oversized document is refused 413 `document_too_large`
+    # before the walk over every field and cross rule, which would otherwise
+    # answer it 422 on an enforcing dataset. `Document.changeset`'s
+    # `DocumentSize.validate/1` stays the backstop, and when no check runs here
+    # it is still the one that refuses.
     if enforce? or Barkpark.Content.Warnings.listening?() do
-      do_check_document_schema(type, attrs, dataset, enforce?)
+      with :ok <- check_document_size(attrs, prev_doc) do
+        do_check_document_schema(type, attrs, dataset, enforce?)
+      end
     else
       :ok
     end
   end
 
-  def check_document_schema(_type, _attrs, _dataset), do: :ok
+  def check_document_schema(_type, _attrs, _dataset, _prev_doc), do: :ok
+
+  # Like the changeset guard, an update that leaves title and content as the
+  # row has them is not measured, so re-saving an old large row is not blocked.
+  defp check_document_size(attrs, prev_doc) do
+    title = Map.get(attrs, "title") || Map.get(attrs, :title)
+    content = Map.get(attrs, "content") || Map.get(attrs, :content)
+
+    case prev_doc do
+      %Document{title: ^title, content: ^content} -> :ok
+      _ -> Barkpark.Content.DocumentSize.check(title, content)
+    end
+  end
 
   # The scope `WriteScope.put_scope_attrs/2` stamped on the attrs (string or
   # atom keys), as the keyword `Content.get_schema/3` reads — server-resolved,
@@ -798,7 +822,7 @@ defmodule Barkpark.Content.Writer do
               # The schema check (task-41a740fd6701ec28) rides the same `with`,
               # BEFORE encryption, so an enforcing dataset refuses on the
               # PLAINTEXT content the caller actually sent.
-              with :ok <- check_document_schema(type, attrs, dataset),
+              with :ok <- check_document_schema(type, attrs, dataset, existing),
                    {:ok, enc_attrs} <-
                      maybe_encrypt_marked_fields(attrs, type, dataset, existing.doc_id) do
                 enc_attrs =
@@ -1566,7 +1590,7 @@ defmodule Barkpark.Content.Writer do
     # all ran in `upsert_document/4`), so there is no pre-merge shape to warn
     # about. Placed before `:before_save` fires so an enforcing refusal is
     # side-effect-free — the pre-write check position precedent.
-    with :ok <- check_document_schema(type, attrs, dataset) do
+    with :ok <- check_document_schema(type, attrs, dataset, prev_doc) do
       do_upsert_after_gate(type, attrs, dataset, ctx, prev_doc, opts)
     end
   end

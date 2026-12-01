@@ -53,6 +53,23 @@ defmodule Barkpark.Content.DocumentSize do
   end
 
   @doc """
+  The same refusal as `validate/1`, for a write door that measures before
+  the changeset: `Barkpark.Content.Writer` calls it ahead of the schema check,
+  so an oversized document is answered 413 without walking every field rule.
+  `validate/1` stays the backstop for every other door.
+  """
+  @spec check(String.t() | nil, term()) ::
+          :ok | {:error, {:document_too_large, pos_integer(), non_neg_integer()}}
+  def check(title, content) do
+    with limit when is_integer(limit) <- max_bytes(),
+         size when size > limit <- measure(title, content) do
+      {:error, {:document_too_large, limit, size}}
+    else
+      _ -> :ok
+    end
+  end
+
+  @doc """
   Changeset guard: adds a `:content` error tagged `validation:
   :document_too_large` when the changed title/content exceed the cap.
   """

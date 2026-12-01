@@ -99,6 +99,43 @@ defmodule BarkparkWeb.DocumentSizeCapTest do
     assert doc.content["body"] == "small"
   end
 
+  test "an oversized document that also breaks an error-level rule on an enforcing dataset is refused 413 document_too_large, not 422",
+       %{conn: conn} do
+    type = "sizecap_ruled_#{System.unique_integer([:positive])}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Ruled",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "body", "type" => "string"},
+            %{"name" => "slug", "type" => "string", "validation" => %{"required" => true}}
+          ]
+        },
+        @ds
+      )
+
+    previous = Application.get_env(:barkpark, Content.Validation, [])
+    Application.put_env(:barkpark, Content.Validation, enforce_datasets: [@ds])
+    on_exit(fn -> Application.put_env(:barkpark, Content.Validation, previous) end)
+
+    # Control: the rule alone is refused 422, so the dataset really enforces.
+    small = mutate(conn, [%{"create" => %{"_id" => "ruled-small", "_type" => type}}])
+    assert small.status == 422, small.resp_body
+
+    resp =
+      mutate(conn, [%{"create" => %{"_id" => "ruled-big", "_type" => type, "body" => big(5_000)}}])
+
+    assert resp.status == 413, resp.resp_body
+    error = Jason.decode!(resp.resp_body)["error"]
+    assert error["code"] == "document_too_large"
+    assert error["details"]["limit_bytes"] == @cap
+    assert error["details"]["size_bytes"] > @cap
+    assert {:error, :not_found} = Content.get_document("drafts.ruled-big", type, @ds)
+  end
+
   test "a document under the cap is written as before", %{conn: conn} do
     resp =
       mutate(conn, [%{"create" => %{"_id" => "fits-1", "_type" => "post", "body" => big(1_000)}}])
