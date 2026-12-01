@@ -367,6 +367,49 @@ defmodule BarkparkWeb.Studio.KeylessRowSameRichTextTest do
     end
   end
 
+  # task-a2790da828c791de (#29385 review, KEYLESS). B swaps two keyless
+  # rows; A's post, typed on its first draw, edits row 0's rich text. The
+  # rich text was held by its owner entry while the notes were written by
+  # index, so a stored row carried one row's rich text and the other's note.
+  for surface <- [:desk, :studio], how <- ["autosave", "save"], heard <- [:heard, :unheard] do
+    @surface surface
+    @how how
+    @heard heard
+
+    test "#{surface} #{how} #{heard}: B swaps keyless rows; A's stale rich text post leaves no stored row mixed",
+         c do
+      store(c, %{"rows" => [rown(nil, "one", "n1", true), rown(nil, "two", "n2", false)]})
+      a = tab(c, @surface)
+      seen = born_seen(a)
+      m = seqs(a)
+      d = with_seen(draw(a), seen)
+      swapped = %{"rows" => [rown(nil, "two", "n2", false), rown(nil, "one", "n1", true)]}
+
+      if @heard == :heard do
+        b_saves(c, a, swapped)
+      else
+        Barkpark.Content.Broadcast.claim_deferred_queue()
+        {:ok, _} = Barkpark.Repo.transaction(fn -> store(c, swapped) end)
+      end
+
+      a_posts(a, d, [{"doc[rows][0].rt", "<p>one A</p>"}], @how, seenl(m))
+      if @heard == :unheard, do: Barkpark.Content.Broadcast.flush_deferred_broadcasts()
+      render(a)
+      Process.sleep(300)
+
+      stored = rows(stored(c))
+
+      for {_, rt, note, done} <- stored do
+        assert {rt, note, done} in [
+                 {["one"], "n1", true},
+                 {["one A"], "n1", true},
+                 {["two"], "n2", false}
+               ],
+               "a stored row mixes two rows: #{inspect(stored)}"
+      end
+    end
+  end
+
   # The page's `_bp_seen` after its birth push (`RowConfirmedDigestTest`).
   defp born_seen(a) do
     assert_push_event(a, "bp:form-born", %{seqs: seqs, oks: oks}, 3_000)
