@@ -145,7 +145,7 @@ defmodule Barkpark.Content.Validation do
     rich_text_shape text_not_string image_shape file_shape
     rect_shape rect_out_of_range missing_type unknown_type
     block_fields_invalid not_in_list list_too_short list_too_long
-    list_not_unique number_too_small number_too_large
+    list_not_unique number_too_small number_too_large not_a_number
     string_too_short string_too_long portable_text_not_portabledoc custom
     cross_validation unknown_desk_icon unknown_desk_preset
     pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
@@ -1319,8 +1319,32 @@ defmodule Barkpark.Content.Validation do
         do: list_option_findings(f, value, path),
         else: []
 
-    Enum.map(findings, &pair(path, &1)) ++ in_list
+    number_type_findings(f, value, path, level) ++ Enum.map(findings, &pair(path, &1)) ++ in_list
   end
+
+  # Text in a number field (`"abc"`) used to pass with no finding and be
+  # stored as a string: every numeric check is `is_number`-guarded. A wrong
+  # kind of value is a shape finding, so it rides the error pass only: refused
+  # where error findings refuse, a warning on an advise-only write. An unset
+  # value (`nil`, or the `""` Studio writes when an editor clears a number
+  # box) is not judged here; `required` owns that.
+  defp number_type_findings(%Field{type: type} = f, value, path, level)
+       when type in ["number", "float", "integer"] do
+    cond do
+      blank?(value) -> []
+      f.type == "integer" and not is_integer(value) -> not_a_number(path, level, "integer")
+      not is_number(value) -> not_a_number(path, level, "number")
+      true -> []
+    end
+  end
+
+  defp number_type_findings(_f, _value, _path, _level), do: []
+
+  defp not_a_number(path, level, "integer"),
+    do: shape(level, [{path, "Must be a whole number", :not_a_number, %{expected: "integer"}}])
+
+  defp not_a_number(path, level, expected),
+    do: shape(level, [{path, "Must be a number", :not_a_number, %{expected: expected}}])
 
   @doc """
   The custom object blocks a richText field's vocabulary declares, as
