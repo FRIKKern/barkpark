@@ -588,13 +588,14 @@ const firstShotMoves = () =>
     same spot every time, and a capture during which the page moved with such a box in the clip is taken again, so
     every try moved and the capture was red by name. The button's stage is planted 1200px taller, with a blue band
     along its top and a green one along its foot, and the named popover is opened as a plain magenta box, 200px by
-    100px, 120px down the view. At 390px as a phone shows it, from six places of the page, the stage and the box are
-    captured as a reading clips them; the page's scroll is read before and straight after every shot. From every place
-    the capture reads, the page is where it was after it, the box is drawn once, whole, where it stands at that scroll,
-    and both bands are drawn where the stage stands; from at least one place a full-page shot moved the page, and the
-    capture there was taken in pieces of the view. Then, from that place, a page that moves before every shot of the
-    view is red by name as the check's own red, and so is one that closes the box while the capture scrolls through
-    the stage, the page back where it was both times. */
+    100px, 120px down the view. At 390px as a phone shows it, from six places of the page, a full-page shot of the
+    clip is taken first to see whether it moves the page (the page is put back after it); then the stage and the box
+    are captured as a reading clips them, the page's scroll read before and straight after every shot. From every
+    place the capture reads with no full-page shot, in two or more shots of the view, none of which moved the page,
+    the page is where it was after it, the box is drawn once, whole, where it stands at that scroll, and both bands
+    are drawn where the stage stands; from at least one place the full-page shot moved the page. Then, from that
+    place, a page that moves before every shot of the view is red by name as the check's own red, and so is one that
+    closes the box while the capture scrolls through the stage, the page back where it was both times. */
 const PIECES = '.sr-stage[data-part="button"] { padding-bottom: 1200px; border-top: 40px solid rgb(0, 0, 200); border-bottom: 40px solid rgb(0, 160, 0); border-radius: 0; } #button-pop { inset: auto; top: 120px; left: 40px; width: 200px; height: 100px; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; outline: none; background: rgb(255, 0, 255); color: rgb(255, 0, 255); font-size: 0; }'
 const STOOD = /the check could not read \(not a fault of the part\): the capture was taken \d+ times, and the last time, taken in pieces of the view, a box placed against the view stood elsewhere once the page was put back: /
 const phonePieces = () =>
@@ -668,19 +669,21 @@ const phonePieces = () =>
       await go(y)
       const before = await where()
       const c = await clipNow()
+      // A full-page shot of the clip, as the capture took one before: does it move the page from here?
+      await page.screenshot({ clip: { x: c.x, y: c.y, width: c.w, height: c.h }, fullPage: true, scale: 'device', caret: 'initial' })
+      const full = await where()
+      await go(y)
+      if (full !== before && moving === null) moving = before
       const fake = watched()
       const png = await capture(fake, W, { x: c.x, y: c.y, w: c.w, h: c.h }).catch((e) => String(e.message))
       const after = await where()
       const seen = png.startsWith('the check') ? null : await drawnIn(png, c)
-      const moved = fake.shots.some((s) => s.full && s.from !== s.to)
-      const views = fake.shots.filter((s) => !s.full)
-      if (moved && views.length > 1 && moving === null) moving = before
       const box = seen?.box
       const right = seen && seen.size && box && box.n === 200 * 100 && box.x === c.box.x && box.y === c.box.y && box.w === 200 && box.h === 100 && seen.blue.every((p) => p === '0, 0, 200') && seen.green.every((p) => p === '0, 160, 0')
-      console.log(`    the page at ${before}px of ${geo.most}px, the stage ${Math.round(geo.foot - geo.top)}px tall in a ${geo.h}px view, the box at ${c.box.y}px: ${fake.shots.length} shot(s), ${fake.shots.map((s) => `${s.full ? 'full page' : 'view'} ${s.from}px to ${s.to}px`).join(', ')}; the capture ${seen ? `read: the box ${box ? `${box.n}px² at ${box.x}, ${box.y}, ${box.w} by ${box.h}` : 'not drawn'}, the top band ${seen.blue.join(' / ')}, the foot band ${seen.green.join(' / ')}` : png.slice(0, 200)}; the page at ${after}px after it`)
-      held = held && Boolean(right) && after === before && views.every((s) => s.from === s.to)
+      console.log(`    the page at ${before}px of ${geo.most}px, the stage ${Math.round(geo.foot - geo.top)}px tall in a ${geo.h}px view, the box at ${c.box.y}px: a full-page shot of the clip moves the page to ${full}px; the capture: ${fake.shots.length} shot(s), ${fake.shots.map((s) => `${s.full ? 'full page' : 'view'} ${s.from}px to ${s.to}px`).join(', ')}; ${seen ? `read: the box ${box ? `${box.n}px² at ${box.x}, ${box.y}, ${box.w} by ${box.h}` : 'not drawn'}, the top band ${seen.blue.join(' / ')}, the foot band ${seen.green.join(' / ')}` : png.slice(0, 300)}; the page at ${after}px after it`)
+      held = held && Boolean(right) && after === before && fake.shots.length > 1 && fake.shots.every((s) => !s.full && s.from === s.to)
     }
-    console.log(`    a full-page shot moved the page, and the capture was taken in pieces of the view, ${moving === null ? 'from no place' : `from ${moving}px among others`}`)
+    console.log(`    a full-page shot of the clip moved the page ${moving === null ? 'from no place' : `from ${moving}px among others`}`)
     if (moving === null) return false
     // From a place where a full-page shot moves the page: a page that moves before every shot of the view, and one
     // that closes the box while the capture scrolls through the stage.
@@ -736,7 +739,7 @@ export const REST_CASES = [
     direct: firstShotMoves,
   },
   {
-    name: 'at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured without the page moving, in pieces of the view once a full-page shot moves it; a page that moves or closes the box during those pieces is red by name',
+    name: 'at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name',
     direct: phonePieces,
   },
 ]

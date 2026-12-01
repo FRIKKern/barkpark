@@ -7,30 +7,45 @@ export const TRIES = 3
 const shots = { taken: 0, again: 0, moved: 0, pieces: 0 }
 /** The run's line: how many captures were taken again because the page moved while they were taken, as a shot of the
     view or with a box placed against the view in the clip, how many full-page ones moved with no such box in the
-    clip and were read as taken, and how many were taken in pieces of the view after a full-page shot moved the page
-    with such a box in the clip. */
+    clip and were read as taken, and how many were taken in pieces of the view. */
 export const captureSentence = () =>
-  `capture: ${shots.taken} captures, ${shots.again} taken again (the page moved during a shot of the view, or during a full-page shot with a box placed against the view in the clip), ${shots.moved} moved during a full-page shot with no such box in the clip and read as taken, ${shots.pieces} taken in pieces of the view once a full-page shot had moved the page with such a box in the clip`
+  `capture: ${shots.taken} captures, ${shots.again} taken again (the page moved during a shot of the view, or during a full-page shot with a box placed against the view in the clip), ${shots.moved} moved during a full-page shot with no such box in the clip and read as taken, ${shots.pieces} taken in pieces of the view (a clip beyond the view with a box placed against the view in it)`
+
+/** Whether a box placed against the view (position fixed or sticky, or inside one) is drawn in `c` where it lies in
+    the view: what the browser draws at every 8th pixel of the clip inside the view, and the boxes that hold it, are
+    asked for their position. Only what is drawn is asked, so a box the browser skips (a closed details' content) is
+    not brought up to date by the question. Runs in the check's world; it is sent alone. */
+function pinnedIn(c) {
+  const [l, t] = [Math.max(c.x, scrollX), Math.max(c.y, scrollY)]
+  const [r, b] = [Math.min(c.x + c.w, scrollX + innerWidth), Math.min(c.y + c.h, scrollY + innerHeight)]
+  const hit = new Set()
+  for (let y = t; y < b; y += 8) for (let x = l; x < r; x += 8) for (const n of document.elementsFromPoint(x - scrollX, y - scrollY)) hit.add(n)
+  const placed = (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement))
+  return [...hit].some(placed)
+}
 
 /** A PNG (base64) of `clip` on `page`, once `world` (the check's own isolated world of that page) finds it at rest.
     Playwright keeps the page's pixel ratio (a capture from a CDP session of our own resets the emulated ratio to 1
     for everything after it), and is told to leave the caret alone, so it adds no style of its own to the page: the
     check hides the caret itself, from its own world (caret in drawn.mjs).
     A clip that lies inside the view, on a page drawn at its own scale, is taken as the view shows it, not as a
-    full-page capture: a full-page capture can move the page by itself (at most scroll spots at phone width, with
-    focus in a text box or not), and a shot of the view leaves the page where it is. A clip that reaches
-    beyond the view, or one on a page the phone shows zoomed out (a page with no viewport width of its own, as the
-    reference tab is), needs the full page: a shot of a zoomed view is drawn at the zoom. So does a page's first shot: until a page has
-    been drawn once for a full-page shot, a shot of its view can draw its text otherwise. Either way the page goes back to the scroll it had before the capture, and comes to rest there, before
-    anything reads it again. A full-page capture draws the page where it lies on the page, so a move leaves it as it
-    is, but a box placed against the view (position fixed or sticky) is drawn where the move put it: a capture during
-    which the page moved with such a box in the clip is not read but taken again, up to TRIES times, and then the
-    capture is red by name as the check's own. A shot of the view draws the view wherever the move put it, so one
-    taken when the page moved after the view was read, whatever is in the clip, is taken again the same way.
-    Chromium's full-page shot at phone width moves the page the same way from the same scroll every time, so a clip
-    taller than the view with such a box in it (an open list over a tall stage) would move on every try: once a
-    full-page shot has moved the page with such a box in the clip, the capture is taken again in pieces of the view
-    (inPieces), each a shot of the view, which never moves the page by itself, and each held to the same guard. */
+    full-page capture: a full-page capture can move the page by itself (Chromium's does from most scroll spots at
+    phone width, with focus in a text box or not, the same way from the same spot every time), and a shot of the
+    view leaves the page where it is. A clip that reaches beyond the view, or one on a page the phone shows zoomed out
+    (a page with no viewport width of its own, as the reference tab is), needs the full page: a shot of a zoomed view
+    is drawn at the zoom. So does a page's first shot: until a page has been drawn once for a full-page shot, a shot
+    of its view can draw its text otherwise. Either way the page goes back to the scroll it had before the capture,
+    and comes to rest there, before anything reads it again. A full-page capture draws the page where it lies on the
+    page, so a move leaves it as it is, but a box placed against the view (position fixed or sticky) is drawn where
+    the move put it: a capture during which the page moved with such a box in the clip is not read but taken again,
+    up to TRIES times, and then the capture is red by name as the check's own. A shot of the view draws the view
+    wherever the move put it, so one taken when the page moved after the view was read, whatever is in the clip, is
+    taken again the same way.
+    A clip that reaches beyond the view with such a box in it (an open list over a stage taller than the phone's
+    view), on a page drawn once at its own scale, is not taken as a full-page shot at all: that shot moves the page
+    the same way on every try, and lays the page out in a view as tall as the page while it is taken, so a box placed
+    against the view can stand elsewhere in it. It is taken in pieces of the view (inPieces), each a shot of the view
+    under the same guard, and drawn into one picture; when that is not sound, it is taken as a full-page shot. */
 export async function capture(page, world, clip) {
   await world(() => window.__barkCheck.still('a capture'))
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
@@ -44,19 +59,17 @@ export async function capture(page, world, clip) {
     ? { clip: { x: clip.x - vx, y: clip.y - vy, width: clip.w, height: clip.h }, fullPage: false }
     : { clip: { x: clip.x, y: clip.y, width: clip.w, height: clip.h }, fullPage: true }
   shots.taken++
-  // Once a full-page shot moved the page with a box placed against the view in the clip, the tries left are taken in
-  // pieces of the view, while that is sound (inPieces); `first` is where the boxes placed against the view stood the
-  // first time, which every later try is held to.
-  let [pieces, sound] = [false, true]
+  // In pieces while that is sound; `first` is where the boxes placed against the view stood on the first try in
+  // pieces, which every later one is held to.
+  let pieces = !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
   const first = {}
   for (let n = 1; ; n++) {
     let moved
     if (pieces) {
       const got = await inPieces(page, world, clip, [left, top], first)
       if (got.unsound) {
-        // Not sound in pieces: the tries left are full-page ones, under the same guard.
+        // Not sound in pieces: this try and the ones left are full-page ones, under the same guard.
         pieces = false
-        sound = false
         n--
         continue
       }
@@ -68,27 +81,19 @@ export async function capture(page, world, clip) {
     } else {
       const png = await page.screenshot({ ...shot, scale: 'device', caret: 'initial' })
       if (!inView && !drawn) await world(() => (window.__barkFullShot = true))
-      moved = await world(async ([left, top, c]) => {
+      const was = await world(async ([left, top]) => {
         if (scrollX === left && scrollY === top) return null
         const was = [scrollX, scrollY]
         scrollTo({ left, top, behavior: 'instant' })
         await window.__barkCheck.still('the page after a capture')
-        // A box placed against the view in the clip lies in the view: what the browser draws at every 8th pixel of
-        // the clip inside the view, and the boxes that hold it, are asked for their position. Only what is drawn is
-        // asked, so a box the browser skips (a closed details' content) is not brought up to date by the question.
-        const [l, t] = [Math.max(c.x, scrollX), Math.max(c.y, scrollY)]
-        const [r, b] = [Math.min(c.x + c.w, scrollX + innerWidth), Math.min(c.y + c.h, scrollY + innerHeight)]
-        const hit = new Set()
-        for (let y = t; y < b; y += 8) for (let x = l; x < r; x += 8) for (const n of document.elementsFromPoint(x - scrollX, y - scrollY)) hit.add(n)
-        const placed = (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement))
-        return { was, pinned: [...hit].some(placed) }
-      }, [left, top, clip])
-      if (!moved) return png.toString('base64')
-      if (!inView && !moved.pinned) {
+        return was
+      }, [left, top])
+      if (!was) return png.toString('base64')
+      if (!inView && !(await world(pinnedIn, clip))) {
         shots.moved++
         return png.toString('base64')
       }
-      if (!inView && zoom === 1 && sound) pieces = true
+      moved = { was }
     }
     if (n === TRIES) {
       if (moved.stood) throw new Error(`the check could not read (not a fault of the part): the capture was taken ${TRIES} times, and the last time, taken in pieces of the view, a box placed against the view stood elsewhere once the page was put back: ${moved.stood}`)
@@ -103,22 +108,24 @@ export async function capture(page, world, clip) {
     width) from them, so each piece fits in the view: the pieces inside the view are shot first, where the page is;
     for each other piece the page is scrolled to put it in the view, and comes to rest there. A box placed against the
     view (position fixed or sticky, the top layer's boxes among them) is drawn where the scroll puts it, so before a
-    shot every such box is read where it stands now and where it stood at `at`: one that stands where it stood is
-    drawn as it is; one that has moved is drawn nowhere in the piece where it did not stand, by hiding the top layer's
-    boxes (hideLayers, layers.mjs), the one kind of such box the check hides; and the try is not sound (`unsound`)
-    when a box that has moved stood in the piece, or is not of the top layer and stands in it now, or the top layer
-    would be hidden over one that stands where it stood. A shot of a piece during which the page moved is not read:
-    the try ends with the scroll seen (`was`). Once the page is back at `at`, every box placed against the view
-    stands where it stood the first time (`first`, filled on the first try), and the same top-layer boxes are open,
-    or the try ends naming the box (`stood`). Otherwise the pieces are drawn into one PNG of the clip (`png`). */
+    shot, once every such box has stood still for a frame, each is read where it stands now and where it stood at
+    `at`: one that stands where it stood is drawn as it is; one that has moved is drawn nowhere in the piece where it
+    did not stand, by hiding the top layer's boxes (hideLayers, layers.mjs), the one kind of such box the check hides;
+    and the try is not sound (`unsound`) when a box that has moved stood in the piece, or is not of the top layer and
+    stands in it now, or the top layer would be hidden over one that stands where it stood. A shot of a piece during
+    which the page moved is not read: the try ends with the scroll seen (`was`). Once the page is back at `at`, every
+    box placed against the view stands where it stood on the first try (`first`), and the same top-layer boxes are
+    open, or the try ends naming the box (`stood`). Otherwise the pieces are drawn into one PNG of the clip (`png`). */
 async function inPieces(page, world, clip, at, first) {
-  const plan = await world(([c, at, keep]) => {
+  const plan = await world(async ([c, at, keep]) => {
     const h = window.__barkCheck
     const v = visualViewport
     if (v.scale !== 1 || window.__barkFullShot !== true) return { unsound: 'the view is zoomed or not yet drawn' }
     if (scrollX !== at[0] || scrollY !== at[1]) return { was: [scrollX, scrollY] }
     const root = document.documentElement
     if (c.x < 0 || c.y < 0 || c.x + c.w > root.scrollWidth || c.y + c.h > root.scrollHeight) return { unsound: 'the clip reaches beyond the page' }
+    const name = (el) => h.describe(el).replace(/\s+/g, ' ')
+    const where = (s) => (s ? `${s.x}, ${s.y} to ${s.r}, ${s.b}` : 'nowhere')
     // Every box placed against the view that holds no other (its own boxes go with it), and where it and all it
     // holds stand on the page.
     const roots = () => {
@@ -152,25 +159,41 @@ async function inPieces(page, world, clip, at, first) {
       }
       return null
     }
-    const now = () => {
+    const same = (a, b) => (!a && !b) || Boolean(a && b && Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.r - b.r) < 0.01 && Math.abs(a.b - b.b) < 0.01)
+    const meets = (a, p) => Boolean(a && a.x < p.x + p.w && p.x < a.r && a.y < p.y + p.h && p.y < a.b)
+    const opened = (then, here) => {
+      const gone = then.open.find((b) => !here.open.includes(b)) ?? here.open.find((b) => !then.open.includes(b))
+      return gone ? `${name(gone)} is ${here.open.includes(gone) ? 'open' : 'closed'}` : null
+    }
+    const stood = (then, here) => {
+      const gone = opened(then, here)
+      if (gone) return `${gone} now`
+      for (const [i, el] of then.boxes.entries()) {
+        const j = here.boxes.indexOf(el)
+        if (j < 0) return `${name(el)} is no longer placed against the view`
+        if (!same(then.at[i], here.at[j])) return `${name(el)} stood at ${where(then.at[i])} and stands at ${where(here.at[j])}`
+      }
+      const added = here.boxes.find((el, j) => !then.boxes.includes(el) && here.at[j])
+      return added ? `${name(added)} is new` : null
+    }
+    const read = () => {
       const boxes = roots()
       return { boxes, at: boxes.map(stands), open: [...document.querySelectorAll(h.TOP)], backdrop: backdrop() }
     }
-    const same = (a, b) => (!a && !b) || (a && b && Math.abs(a.x - b.x) < 0.01 && Math.abs(a.y - b.y) < 0.01 && Math.abs(a.r - b.r) < 0.01 && Math.abs(a.b - b.b) < 0.01)
-    const meets = (a, p) => a && a.x < p.x + p.w && p.x < a.r && a.y < p.y + p.h && p.y < a.b
-    const stood = (then, here) => {
-      const gone = then.open.find((b) => !here.open.includes(b)) ?? here.open.find((b) => !then.open.includes(b))
-      if (gone) return `${h.describe(gone)} is ${here.open.includes(gone) ? 'open' : 'closed'} now`
-      for (const [i, el] of then.boxes.entries()) {
-        const j = here.boxes.indexOf(el)
-        if (j < 0 || !same(then.at[i], here.at[j])) return `${h.describe(el)} stands elsewhere`
+    // The boxes once they have stood still for a frame: a script may place one a frame after a scroll.
+    const now = async () => {
+      let was = read()
+      for (let i = 0; i < 10; i++) {
+        await h.frame()
+        const here = read()
+        if (!stood(was, here) && was.backdrop === here.backdrop) return here
+        was = here
       }
-      const added = here.boxes.find((el, j) => !then.boxes.includes(el) && here.at[j])
-      return added ? `${h.describe(added)} is new` : null
+      return was
     }
-    const here = now()
+    const here = await now()
     // The boxes as they stood on this capture's first try in pieces; a capture before this one kept its own.
-    window.__barkPieces = { now, same, meets, stood, first: keep ? here : window.__barkPieces.first }
+    window.__barkPieces = { now, same, meets, opened, stood, name, first: keep ? here : window.__barkPieces.first }
     const differs = stood(window.__barkPieces.first, here)
     if (differs) return { stood: differs }
     if (here.backdrop === 'other') return { unsound: 'a backdrop drawn other than in a colour alone' }
@@ -204,36 +227,37 @@ async function inPieces(page, world, clip, at, first) {
       const place = p.home
         ? { view: plan.view, hide: false }
         : await world(async ([p, most, hidden]) => {
+            const h = window.__barkCheck
             const k = window.__barkPieces
             const v = visualViewport
             // Along each axis the page keeps its scroll if the piece fits there, and is otherwise scrolled to it.
             const to = (lo, size, from, span, most) => (lo >= from && lo + size <= from + span ? from : Math.max(0, Math.min(lo, most)))
             scrollTo({ left: to(p.x, p.w, v.pageLeft, v.width, most[0]), top: to(p.y, p.h, v.pageTop, v.height, most[1]), behavior: 'instant' })
-            await window.__barkCheck.still('the page scrolled for a piece of a capture')
+            await h.still('the page scrolled for a piece of a capture')
             if (p.x < v.pageLeft || p.y < v.pageTop || p.x + p.w > v.pageLeft + v.width || p.y + p.h > v.pageTop + v.height) return { unsound: 'a piece does not fit in the view' }
             const then = k.first
-            const here = k.now()
-            const gone = then.open.find((b) => !here.open.includes(b)) ?? here.open.find((b) => !then.open.includes(b))
-            if (gone) return { stood: `${window.__barkCheck.describe(gone)} is ${here.open.includes(gone) ? 'open' : 'closed'} once the page is scrolled for a piece` }
+            const here = await k.now()
+            const gone = k.opened(then, here)
+            if (gone) return { stood: `${gone} once the page is scrolled for a piece` }
             let [hide, show] = [here.backdrop === 'colour', false]
             for (const [j, el] of here.boxes.entries()) {
               const i = then.boxes.indexOf(el)
               const was = i < 0 ? null : then.at[i]
               if (k.same(was, here.at[j])) {
-                if (k.meets(here.at[j], p) && el.matches(window.__barkCheck.TOP)) show = true
+                if (k.meets(here.at[j], p) && el.matches(h.TOP)) show = true
                 continue
               }
-              if (k.meets(was, p)) return { unsound: `${window.__barkCheck.describe(el)} stood in a piece and is elsewhere once the page is scrolled to it` }
+              if (k.meets(was, p)) return { unsound: `${k.name(el)} stood in a piece and is elsewhere once the page is scrolled to it` }
               if (!k.meets(here.at[j], p)) continue
-              if (!el.matches(window.__barkCheck.TOP)) return { unsound: `${window.__barkCheck.describe(el)}, placed against the view, stands in a piece once the page is scrolled to it` }
+              if (!el.matches(h.TOP)) return { unsound: `${k.name(el)}, placed against the view, stands in a piece once the page is scrolled to it` }
               hide = true
             }
             hide &&= !hidden
             if (hide && show) return { unsound: 'the top layer would be hidden over a box that stands where it stood' }
             if (hide) {
-              window.__barkCheck.hideLayers(true)
-              await window.__barkCheck.frame()
-              await window.__barkCheck.still('the page scrolled for a piece of a capture')
+              h.hideLayers(true)
+              await h.frame()
+              await h.still('the page scrolled for a piece of a capture')
             }
             return { view: [v.pageLeft, v.pageTop], scroll: [scrollX, scrollY], hide }
           }, [p, plan.most, plan.hidden])
@@ -257,14 +281,14 @@ async function inPieces(page, world, clip, at, first) {
       taken.push({ ...p, png: png.toString('base64') })
     }
   } finally {
-    // The page back where it was, at rest, and every box placed against the view where it stood the first time.
+    // The page back where it was, at rest, and every box placed against the view where it stood on the first try.
     const back = await world(async (at) => {
       if (scrollX !== at[0] || scrollY !== at[1]) {
         scrollTo({ left: at[0], top: at[1], behavior: 'instant' })
         await window.__barkCheck.still('the page after a capture')
       }
       const k = window.__barkPieces
-      return k.stood(k.first, k.now())
+      return k.stood(k.first, await k.now())
     }, at)
     if (back && !ended?.was) ended = { stood: back }
   }
