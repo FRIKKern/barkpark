@@ -16256,3 +16256,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The schedule could not be cancelled."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr ""
