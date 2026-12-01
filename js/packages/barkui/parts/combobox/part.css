@@ -4,20 +4,23 @@
    says when nothing matches; the arrows move the highlight while focus stays in the box, and the chosen option's
    label is what the box shows.
    The box takes the text field's look: its height and type, its --ui-input edge, --ui-muted-foreground under the
-   pointer, --ui-muted when disabled. UI SDK sits the button inside the box's end with no edge or fill of its own;
-   here box and button stand side by side in a plain [data-combobox-row] flex row, as the password input's field and
-   button do, so the button marks itself at 3:1 with the same --ui-input edge, and base.css's ring around the box is
-   drawn whole beside it. The button takes no look under the pointer: a click on it opens the list, which leaves the
-   pointer resting there. It holds the chevron as an inline SVG in --ui-muted-foreground, turned while the list is
-   open, as the select's trigger does. The list takes the select's look: the text field's --ui-input edge, so it
+   pointer, a --ui-muted ground when read-only (with no look under the pointer), a --bark-danger-text edge when
+   invalid (kept under the pointer and with focus), --ui-muted when disabled, and its placeholder in
+   --ui-muted-foreground. UI SDK sits the button inside the box's end with no edge or fill of its own; here box and
+   button stand side by side in a plain [data-combobox-row] flex row, as the password input's field and button do,
+   so the button marks itself at 3:1 with the same --ui-input edge, and base.css's ring around the box is drawn whole
+   beside it; the look needs that row in the markup, as example.html prints it. The button takes no look under the
+   pointer: a click on it opens the list, which leaves the pointer resting there. It holds the chevron as an inline
+   SVG in --ui-muted-foreground, turned while the list is open, as the select's trigger does. The list takes the select's look: the text field's --ui-input edge, so it
    stands at 3:1 against the page, the highlighted option drawn on --ui-primary, so it stands at 3:1 like a filled
    button, every other option text only, and the chosen option marked by a dot in currentColor. The empty line is
    --ui-foreground. A list printed in place casts no shadow; the live one keeps UI SDK's. At phone width an option
    keeps UI SDK's touch height whatever the pointer, and the typed text is 1rem, the size UI SDK gives a coarse
    pointer. With no script, the list is printed under its box, so every option is read.
-   The look keys only on what UI SDK writes: data-open, data-highlighted, data-selected and data-disabled, and on
-   :hover. The focus ring is base.css's, drawn once for every part; UI SDK's own sheet also turns the box's edge to
-   --ui-ring-border on :focus-visible. */
+   The look keys only on what UI SDK writes: data-open, data-highlighted, data-selected, data-readonly, data-invalid
+   and data-disabled, and on :hover. The box's own edge, set here, stands over every edge colour UI SDK's sheet
+   gives it (its invalid and :focus-visible edges too), so focus is shown by base.css's ring alone, drawn once for
+   every part. */
 
 /* The root holds no look of its own; it lays out as its box, button and list, with script and without. */
 ui-combobox {
@@ -47,6 +50,8 @@ ui-combobox-list:not(:defined) {
   --bark-combobox-phone-text: 1rem;
   --bark-combobox-bg: var(--ui-background);
   --bark-combobox-fg: var(--ui-foreground);
+  --bark-combobox-edge: var(--ui-input);
+  --bark-combobox-hover-edge: var(--ui-muted-foreground);
 
   box-sizing: border-box;
   flex: 1 1 auto;
@@ -54,7 +59,7 @@ ui-combobox-list:not(:defined) {
   min-width: 0;
   height: calc(var(--ui-spacing) * 9);
   padding-inline: calc(var(--ui-spacing) * 3);
-  border: 1px solid var(--ui-input);
+  border: 1px solid var(--bark-combobox-edge);
   border-radius: var(--ui-radius);
   background: var(--bark-combobox-bg);
   color: var(--bark-combobox-fg);
@@ -63,14 +68,27 @@ ui-combobox-list:not(:defined) {
   line-height: 1.25;
   transition: border-color 120ms ease-out;
 
+  &::placeholder {
+    color: var(--ui-muted-foreground);
+  }
+
+  &[data-readonly] {
+    --bark-combobox-bg: var(--ui-muted);
+  }
+
+  &[data-invalid] {
+    --bark-combobox-edge: var(--bark-danger-text);
+    --bark-combobox-hover-edge: var(--bark-danger-text);
+  }
+
   &[data-disabled] {
     --bark-combobox-bg: var(--ui-muted);
     --bark-combobox-fg: var(--ui-muted-foreground);
     opacity: 1;
   }
 
-  &:hover:not([data-disabled]) {
-    border-color: var(--ui-muted-foreground);
+  &:hover:not([data-disabled], [data-readonly]) {
+    border-color: var(--bark-combobox-hover-edge);
   }
 }
 
@@ -127,7 +145,7 @@ ui-combobox-list:not(:defined) {
   color: var(--ui-foreground);
 }
 
-[data-slot="combobox-item"][data-highlighted] {
+[data-slot="combobox-item"][data-highlighted]:not([data-disabled]) {
   background: var(--ui-primary);
   color: var(--ui-primary-foreground);
 }

@@ -1,40 +1,3 @@
-<div data-demo-row inert>
-  <span data-demo-label>Box: rest, hover, focus</span>
-  <div data-combobox-row><input id="combobox-pin-rest" data-slot="combobox-input" type="text" role="combobox" aria-label="At rest" aria-expanded="false" value="Rest" data-closed=""><button id="combobox-pin-rest-trigger" data-slot="combobox-trigger" type="button" tabindex="-1" aria-label="Show sections" aria-expanded="false" data-closed=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
-  <div data-combobox-row><input id="combobox-pin-hover" data-slot="combobox-input" type="text" role="combobox" aria-label="Under the pointer" aria-expanded="false" value="Hover" data-closed="" data-pin="hover"><button id="combobox-pin-hover-trigger" data-slot="combobox-trigger" type="button" tabindex="-1" aria-label="Show sections" aria-expanded="false" data-closed=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
-  <div data-combobox-row><input id="combobox-pin-focus" data-slot="combobox-input" type="text" role="combobox" aria-label="With focus" aria-expanded="false" value="Focus" data-closed="" data-pin="focus-visible"><button id="combobox-pin-focus-trigger" data-slot="combobox-trigger" type="button" tabindex="-1" aria-label="Show sections" aria-expanded="false" data-closed=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>
-</div>
-<div data-demo-row inert>
-  <span data-demo-label>Inside the open list: an option at rest, highlighted, chosen, chosen and highlighted; and nothing matches</span>
-  <div id="combobox-pin-list" data-slot="combobox-content" data-open="">
-    <div id="combobox-pin-listbox" data-slot="combobox-list" role="listbox" aria-label="Pinned sections">
-      <div id="combobox-pin-arts" data-slot="combobox-item" role="option" aria-selected="false">Arts</div>
-      <div id="combobox-pin-food" data-slot="combobox-item" role="option" aria-selected="false" data-highlighted="">Food</div>
-      <div id="combobox-pin-sport" data-slot="combobox-item" role="option" aria-selected="true" data-selected="">Sport<span id="combobox-pin-sport-indicator" data-slot="combobox-item-indicator" aria-hidden="true" data-selected=""></span></div>
-      <div id="combobox-pin-travel" data-slot="combobox-item" role="option" aria-selected="true" data-selected="" data-highlighted="">Travel<span id="combobox-pin-travel-indicator" data-slot="combobox-item-indicator" aria-hidden="true" data-selected=""></span></div>
-    </div>
-  </div>
-  <div id="combobox-pin-none" data-slot="combobox-content" data-open="">
-    <div id="combobox-pin-empty" data-slot="combobox-empty" role="status" data-empty="">No section matches</div>
-  </div>
-</div>
-<div data-demo-row>
-  <span data-demo-label>Disabled</span>
-  <ui-field id="combobox-desk-field" data-slot="field" disabled="" data-disabled="">
-    <ui-field-label id="combobox-desk-field-label" data-slot="field-label" for="combobox-desk-input" data-disabled="">Desk</ui-field-label>
-    <ui-combobox id="combobox-desk" default-value="news" disabled="" data-disabled="">
-      <div data-combobox-row>
-        <ui-combobox-input><input id="combobox-desk-input" data-slot="combobox-input" type="text" role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-labelledby="combobox-desk-field-label" value="News" disabled="" data-closed="" data-disabled=""></ui-combobox-input>
-        <ui-combobox-trigger><button id="combobox-desk-trigger" data-slot="combobox-trigger" type="button" tabindex="-1" aria-label="Show desks" aria-expanded="false" disabled="" data-closed="" data-disabled=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></ui-combobox-trigger>
-      </div>
-      <ui-combobox-content id="combobox-desk-content" data-slot="combobox-content">
-        <ui-combobox-list id="combobox-desk-list" data-slot="combobox-list" role="listbox">
-          <ui-combobox-item id="combobox-desk-option-news" value="news" label="News" data-slot="combobox-item" role="option" aria-selected="true" data-selected="">News<ui-combobox-item-indicator data-slot="combobox-item-indicator" aria-hidden="true" data-selected=""></ui-combobox-item-indicator></ui-combobox-item>
-        </ui-combobox-list>
-      </ui-combobox-content>
-    </ui-combobox>
-  </ui-field>
-</div>
 <div data-demo-row>
   <span data-demo-label>Type to find a section</span>
   <ui-field id="combobox-section-field" data-slot="field">
@@ -49,12 +12,43 @@
         <ui-combobox-list id="combobox-section-list" data-slot="combobox-list" role="listbox">
           <ui-combobox-item id="combobox-section-option-arts" value="arts" label="Arts" data-slot="combobox-item" role="option" aria-selected="false">Arts<ui-combobox-item-indicator hidden="" data-slot="combobox-item-indicator"></ui-combobox-item-indicator></ui-combobox-item>
           <ui-combobox-item id="combobox-section-option-books" value="books" label="Books" data-slot="combobox-item" role="option" aria-selected="true" data-selected="">Books<ui-combobox-item-indicator data-slot="combobox-item-indicator" aria-hidden="true" data-selected=""></ui-combobox-item-indicator></ui-combobox-item>
-          <ui-combobox-item id="combobox-section-option-food" value="food" label="Food" data-slot="combobox-item" role="option" aria-selected="false">Food<ui-combobox-item-indicator hidden="" data-slot="combobox-item-indicator"></ui-combobox-item-indicator></ui-combobox-item>
           <ui-combobox-item id="combobox-section-option-science" value="science" label="Science" data-slot="combobox-item" role="option" aria-selected="false">Science<ui-combobox-item-indicator hidden="" data-slot="combobox-item-indicator"></ui-combobox-item-indicator></ui-combobox-item>
-          <ui-combobox-item id="combobox-section-option-sport" value="sport" label="Sport" data-slot="combobox-item" role="option" aria-selected="false">Sport<ui-combobox-item-indicator hidden="" data-slot="combobox-item-indicator"></ui-combobox-item-indicator></ui-combobox-item>
           <ui-combobox-item id="combobox-section-option-travel" value="travel" label="Travel" data-slot="combobox-item" role="option" aria-selected="false">Travel<ui-combobox-item-indicator hidden="" data-slot="combobox-item-indicator"></ui-combobox-item-indicator></ui-combobox-item>
         </ui-combobox-list>
       </ui-combobox-content>
     </ui-combobox>
   </ui-field>
+</div>
+<div data-demo-row>
+  <span data-demo-label>Disabled</span>
+  <ui-field id="combobox-desk-field" data-slot="field" disabled="" data-disabled="">
+    <ui-field-label id="combobox-desk-field-label" data-slot="field-label" for="combobox-desk-input" data-disabled="">Desk</ui-field-label>
+    <ui-combobox id="combobox-desk" default-value="News" disabled="" data-disabled="">
+      <div data-combobox-row>
+        <ui-combobox-input><input id="combobox-desk-input" data-slot="combobox-input" type="text" role="combobox" autocomplete="off" aria-autocomplete="list" aria-expanded="false" aria-labelledby="combobox-desk-field-label" value="News" disabled="" data-closed="" data-disabled=""></ui-combobox-input>
+        <ui-combobox-trigger><button id="combobox-desk-trigger" data-slot="combobox-trigger" type="button" tabindex="-1" aria-label="Show desks" aria-expanded="false" disabled="" data-closed="" data-disabled=""><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></ui-combobox-trigger>
+      </div>
+    </ui-combobox>
+  </ui-field>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Box: hover, focus, empty, read-only, invalid, invalid under the pointer</span>
+  <div data-combobox-row><input id="combobox-pin-hover" data-slot="combobox-input" type="text" role="combobox" aria-label="Under the pointer" aria-expanded="false" value="Hover" data-closed="" data-pin="hover"></div>
+  <div data-combobox-row><input id="combobox-pin-focus" data-slot="combobox-input" type="text" role="combobox" aria-label="With focus" aria-expanded="false" value="Focus" data-closed="" data-pin="focus-visible"></div>
+  <div data-combobox-row><input id="combobox-pin-empty-box" data-slot="combobox-input" type="text" role="combobox" aria-label="Empty" aria-expanded="false" value="" placeholder="Find a section" data-closed=""></div>
+  <div data-combobox-row><input id="combobox-pin-readonly" data-slot="combobox-input" type="text" role="combobox" aria-label="Read-only" aria-expanded="false" value="Read-only" readonly="" data-closed="" data-readonly=""></div>
+  <div data-combobox-row><input id="combobox-pin-invalid" data-slot="combobox-input" type="text" role="combobox" aria-label="Invalid" aria-expanded="false" aria-invalid="true" value="Invalid" data-closed="" data-invalid=""></div>
+  <div data-combobox-row><input id="combobox-pin-invalid-hover" data-slot="combobox-input" type="text" role="combobox" aria-label="Invalid under the pointer" aria-expanded="false" aria-invalid="true" value="Invalid, hover" data-closed="" data-invalid="" data-pin="hover"></div>
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Open list: rest, highlighted, chosen, both; none</span>
+  <div id="combobox-pin-list" data-slot="combobox-content" data-open="">
+    <div id="combobox-pin-listbox" data-slot="combobox-list" role="listbox" aria-label="Pinned sections">
+      <div id="combobox-pin-arts" data-slot="combobox-item" role="option" aria-selected="false">Arts</div>
+      <div id="combobox-pin-food" data-slot="combobox-item" role="option" aria-selected="false" data-highlighted="">Food</div>
+      <div id="combobox-pin-sport" data-slot="combobox-item" role="option" aria-selected="true" data-selected="">Sport<span id="combobox-pin-sport-indicator" data-slot="combobox-item-indicator" aria-hidden="true" data-selected=""></span></div>
+      <div id="combobox-pin-travel" data-slot="combobox-item" role="option" aria-selected="true" data-selected="" data-highlighted="">Travel<span id="combobox-pin-travel-indicator" data-slot="combobox-item-indicator" aria-hidden="true" data-selected=""></span></div>
+    </div>
+    <div id="combobox-pin-empty" data-slot="combobox-empty" role="status" data-empty="">No section matches</div>
+  </div>
 </div>
