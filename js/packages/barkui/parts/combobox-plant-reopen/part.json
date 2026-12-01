@@ -1,0 +1,52 @@
+{
+  "name": "combobox-plant-reopen",
+  "family": "form",
+  "element": "ui-combobox",
+  "imports": [
+    "@ui-sdk/web/field",
+    "@ui-sdk/web/combobox"
+  ],
+  "summary": "Picks one option from a list that opens over the page from a text box, by the Down arrow in the box or the button beside it: typing narrows the list to the options that hold what is typed, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter chooses the highlighted option so the box shows it, and Escape closes the list; a disabled combobox shows its value and is passed over.",
+  "layers": [
+    {
+      "box": "#combobox-plant-reopen-section-content",
+      "open": {
+        "click": "#combobox-plant-reopen-section-trigger"
+      },
+      "close": {
+        "keys": [
+          "Escape"
+        ]
+      }
+    }
+  ],
+  "textOnly": [
+    "[data-slot=\"combobox-item\"]:not([data-highlighted])"
+  ],
+  "notCovered": [
+    {
+      "name": "several values and chips",
+      "why": "With multiple, UI SDK keeps the list open as options toggle and shows each chosen one as a chip with a remove button. The stage holds one combobox that picks one option, so no chip is ever drawn."
+    },
+    {
+      "name": "match marks",
+      "why": "A ui-combobox-item-text wraps what was typed in a <mark>, which the browser paints in its own colours. No option here holds one, so the options' words stay whole as they narrow."
+    },
+    {
+      "name": "groups, separators, icons, the clear button and the create option",
+      "why": "Their looks are UI SDK's own; the stage holds none, so no light reads them."
+    },
+    {
+      "name": "a disabled option",
+      "why": "UI SDK's arrows and pointer pass over a disabled option, so it is never highlighted; the stage holds none, and the disabled state is shown on the whole combobox instead."
+    },
+    {
+      "name": "the sheet",
+      "why": "UI SDK can present the list as a sheet from the bottom of a small touch screen, with presentation set to sheet or auto. Here it is left at popover, so the list hangs from the box at every width, as the check reads it."
+    },
+    {
+      "name": "options loaded as data",
+      "why": "A combobox's options can be data or a loader, rendered by UI SDK with a loading status. Every option here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads."
+    }
+  ]
+}
