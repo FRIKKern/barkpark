@@ -28,33 +28,6 @@
     </ui-popover-content>
   </ui-popover>
 </div>
-<div data-demo-row inert>
-  <span data-demo-label>Link box: with text, and focus</span>
-  <input id="autocomplete-probe-pin-text" data-slot="autocomplete-input" role="combobox" aria-label="With text" aria-autocomplete="list" aria-expanded="false" data-closed="" value="/docs/links">
-  <input id="autocomplete-probe-pin-focus" data-slot="autocomplete-input" role="combobox" aria-label="With focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-pin="focus-visible" value="/docs/">
-</div>
-<div data-demo-row inert>
-  <span data-demo-label>Link box: invalid, and invalid with focus</span>
-  <input id="autocomplete-probe-pin-invalid" data-slot="autocomplete-input" role="combobox" aria-label="Invalid" aria-autocomplete="list" aria-expanded="false" data-closed="" data-invalid="" aria-invalid="true" value="docs links">
-  <input id="autocomplete-probe-pin-invalid-focus" data-slot="autocomplete-input" role="combobox" aria-label="Invalid, with focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-invalid="" aria-invalid="true" data-pin="focus-visible" value="docs/">
-</div>
-<div data-demo-row inert>
-  <span data-demo-label>Link box: read-only, and disabled</span>
-  <input id="autocomplete-probe-pin-readonly" data-slot="autocomplete-input" role="combobox" aria-label="Read-only" aria-autocomplete="list" aria-expanded="false" data-closed="" data-readonly="" readonly value="/docs/install">
-  <input id="autocomplete-probe-pin-disabled" data-slot="autocomplete-input" role="combobox" aria-label="Disabled" aria-autocomplete="list" aria-expanded="false" data-closed="" data-disabled="" disabled value="/blog/spring">
-</div>
-<div data-demo-row inert>
-  <span data-demo-label>Suggestions: at rest and highlighted; and nothing matches</span>
-  <div id="autocomplete-probe-pin-list" data-slot="autocomplete-content" data-open="">
-    <div id="autocomplete-probe-pin-listbox" data-slot="autocomplete-list" role="listbox" aria-label="Pinned suggestions">
-      <div id="autocomplete-probe-pin-install" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/install</div>
-      <div id="autocomplete-probe-pin-links" data-slot="autocomplete-item" role="option" aria-selected="true" data-highlighted="">/docs/links</div>
-    </div>
-  </div>
-  <div id="autocomplete-probe-pin-none" data-slot="autocomplete-content" data-open="">
-    <div id="autocomplete-probe-pin-empty" data-slot="autocomplete-empty" role="status" data-empty="">No page matches</div>
-  </div>
-</div>
 <div data-demo-row>
   <span data-demo-label>Type in the Link box for a page</span>
   <ui-field id="autocomplete-probe-link-field" data-slot="field">

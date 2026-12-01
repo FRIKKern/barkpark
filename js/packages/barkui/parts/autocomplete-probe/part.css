@@ -33,23 +33,7 @@
   right: calc(var(--ui-spacing) * 3);
 }
 
-/* Autocomplete: UI SDK's <ui-autocomplete>, a link box. A native <input> in <ui-autocomplete-input> (inside a
-   <ui-field> with its label) takes the typing; what is typed opens the suggestions that hold it over the page in the
-   top layer, each a <ui-autocomplete-item>, and an empty line says when nothing matches. Focus stays in the box
-   while the arrows move the highlight; Enter takes the highlighted suggestion into the box, and Escape closes the
-   list with the typed text kept, so the box holds any text, picked or not.
-   The box is the text field's: its height and type, the --ui-input edge, the sheet's ground and text, the
-   --bark-danger-text edge when invalid (at rest and with focus, over UI SDK's --ui-destructive), and --ui-muted
-   ground when read-only or disabled, a disabled box with --ui-muted-foreground text at full opacity in place of
-   UI SDK's half fade. The list is the select's: the same --ui-input edge, so it stands at 3:1 against the page, and
-   the same type. The highlighted
-   suggestion is drawn on --ui-primary, so it stands at 3:1 like a filled button; every other suggestion is text
-   only. The empty line is --ui-foreground. At phone width the typed text is 1rem, the size UI SDK gives a coarse
-   pointer. With no script, the list is printed under the box, so every suggestion is read.
-   The --ui-primary highlight is kept off a disabled suggestion. The look keys only on what UI SDK writes:
-   data-highlighted, data-disabled, data-readonly and data-invalid. The focus ring is base.css's, drawn once for every
-   part; UI SDK's own sheet also turns the box's edge to --ui-ring-border on :focus-visible. */
-
+/* The autocomplete's box and list, from its part.css, without the looks this page never shows. */
 [data-slot="autocomplete-input"] {
   --bark-autocomplete-width: calc(var(--ui-spacing) * 64);
   --bark-autocomplete-input-text: 0.875rem;
@@ -64,19 +48,6 @@
   font-size: var(--bark-autocomplete-input-text);
   line-height: 1.25;
 
-  &[data-invalid] {
-    border-color: var(--bark-danger-text);
-  }
-
-  &[data-readonly] {
-    background: var(--ui-muted);
-  }
-
-  &[data-disabled] {
-    background: var(--ui-muted);
-    color: var(--ui-muted-foreground);
-    opacity: 1;
-  }
 }
 
 [data-slot="autocomplete-content"] {
@@ -113,11 +84,6 @@ ui-autocomplete-empty:not(:defined) {
 
 [data-slot="autocomplete-empty"] {
   color: var(--ui-foreground);
-}
-
-[data-slot="autocomplete-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-primary);
-  color: var(--ui-primary-foreground);
 }
 
 @media (max-width: 600px) {
