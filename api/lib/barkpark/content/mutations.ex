@@ -315,6 +315,7 @@ defmodule Barkpark.Content.Mutations do
           # transaction is thrown away.
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
+        |> committed_actual(dataset, opts)
 
       case result do
         {:ok, _} ->
@@ -521,6 +522,33 @@ defmodule Barkpark.Content.Mutations do
     do: {:rev_mismatch, Map.put(details, :index, index)}
 
   defp name_failing_mutation(reason, _index), do: reason
+
+  # A 412's `actual` is the COMMITTED rev (task-ddce1dac72efaa6b). When an
+  # earlier mutation in the batch wrote the same document, the rev the guard
+  # compared was written inside the transaction that just rolled back, so a
+  # client retrying with it got another 412. Re-read the row after the rollback
+  # through the same typed, scoped read the guard used: its rev, or nil when it
+  # does not exist. A batch nested in a caller's transaction answers as before.
+  defp committed_actual({:error, {:rev_mismatch, %{id: id} = details}} = result, dataset, opts)
+       when is_binary(id) and is_binary(dataset) do
+    if Repo.in_transaction?() do
+      result
+    else
+      actual = committed_rev(id, dataset, opts)
+      {:error, {:rev_mismatch, Map.put(details, :actual, actual)}}
+    end
+  end
+
+  defp committed_actual(result, _dataset, _opts), do: result
+
+  defp committed_rev(id, dataset, opts) do
+    with {:ok, type} <- Barkpark.Content.Query.document_type(id, dataset, opts),
+         {:ok, %{rev: rev}} <- Content.get_document(id, type, dataset, opts) do
+      rev
+    else
+      _ -> nil
+    end
+  end
 
   # ── Exact ids: Sanity's mutate semantics (task-c6cbf346a07ff01e) ───────────
   #
