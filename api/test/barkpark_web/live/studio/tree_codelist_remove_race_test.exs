@@ -1,3 +1,12 @@
+defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest.Halt do
+  @moduledoc false
+  # A store that refuses a save while the flag is up (a `before_save` halt).
+  def lifecycle_hooks, do: %{before_save: [&__MODULE__.halt/1]}
+
+  def halt(_doc),
+    do: if(:persistent_term.get(__MODULE__, false), do: {:halt, "held"}, else: :ok)
+end
+
 defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
   @moduledoc """
   task-39426106a2913be5 (review of #27740): editor A presses Remove on a
@@ -22,7 +31,9 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
   alias Barkpark.Content
   alias Barkpark.Content.Codelists
   alias Barkpark.Tenancy
+  alias BarkparkWeb.EditorPost
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
+  alias BarkparkWeb.Studio.TreeCodelistRemoveRaceTest.Halt
 
   @dataset "production"
 
@@ -165,6 +176,36 @@ defmodule BarkparkWeb.Studio.TreeCodelistRemoveRaceTest do
       id = doc!(c, %{"meta" => %{"code" => "FB2", "label" => "x"}})
       race(c, id, @surface, "doc[meta].code", b_pick(c, id, "doc[meta].code", "FB3"))
       assert stored(c, id)["meta"] == %{"code" => "FB3", "label" => "x"}
+    end
+
+    # A's own pick the store refused stays in A's buffer ("Not saved"). It is
+    # A's, not another editor's change, so A's Remove still clears the field
+    # (#32833 review): the check compares the store with the newest row A's
+    # tab has seen, not with A's unsaved buffer.
+    test "#{surface}: after A's own refused pick, A's Remove still clears the field", c do
+      prior = Barkpark.PluginEnv.capture()
+      Barkpark.PluginEnv.put!([Halt])
+
+      on_exit(fn ->
+        Barkpark.PluginEnv.restore(prior)
+        :persistent_term.put(Halt, false)
+      end)
+
+      id = doc!(c, %{"subject" => "FB2"})
+      [ca, _] = c.conns
+      a = open(ca, c, @surface, id)
+
+      :persistent_term.put(Halt, true)
+      send(a.pid, pick_msg(c, id, "doc[subject]", "FB5"))
+      render(a)
+      assert stored(c, id)["subject"] == "FB2"
+      :persistent_term.put(Halt, false)
+
+      form = if @surface == :desk, do: "[data-pane-editing] #editor-form", else: "#editor-form"
+      remove = form <> ~s( [data-field-name="subject"] [data-test-id="tree-codelist-remove"])
+      EditorPost.press_on(a, element(a, remove))
+      render(a)
+      assert stored(c, id)["subject"] in [nil, ""]
     end
   end
 

@@ -580,7 +580,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # A Remove whose value another editor changed unseen writes nothing
   # (`FreshRemove`): theirs stays. A pick is this editor's own new value.
   defp tree_codelist_write(socket, path, "" = code) do
-    case FreshRemove.check(socket, base_form(socket), path) do
+    case FreshRemove.check(socket, path) do
       :moved -> {:noreply, socket}
       :ok -> tree_codelist_save(socket, path, code)
     end
