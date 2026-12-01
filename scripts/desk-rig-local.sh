@@ -2,10 +2,10 @@
 # desk-rig-local.sh: run barkpark-studio's e2e specs against THIS checkout's Phoenix desk,
 # all on this machine. One command, no remote host anywhere.
 #
-#   heavy scripts/desk-rig-local.sh journeys/forms.spec.ts:11 journeys/groups.spec.ts:6
+#   heavy scripts/desk-rig-local.sh journeys/forms.spec.ts:11 journeys/groups.spec.ts:6  # lineref-ok, Playwright line filters
 #   RIG_NAME=wp1 RIG_PORT=4270 RIG_DESK_PORT=3270 RIG_DATASET=e2e-wp1-desk \
 #     heavy scripts/desk-rig-local.sh journeys/refs-used-in.spec.ts
-#   EVIDENCE=1 heavy scripts/desk-rig-local.sh journeys/conditional.spec.ts:18  # an @evidence spec
+#   EVIDENCE=1 heavy scripts/desk-rig-local.sh journeys/conditional.spec.ts:18  # an @evidence spec; lineref-ok, a line filter
 #   RIG_BULK=1 heavy scripts/desk-rig-local.sh journeys/big-list.spec.ts        # + 5,000 bulk docs
 #   scripts/desk-rig-local.sh --keep <specs>   # leave Phoenix and its database up afterwards
 #   scripts/desk-rig-local.sh --stop           # stop a kept run (same RIG_NAME) and drop its DB
@@ -100,7 +100,7 @@ stop_rig() {
 if [[ ${1:-} == --stop ]]; then stop_rig; exit 0; fi
 KEEP=0
 if [[ ${1:-} == --keep ]]; then KEEP=1; shift; fi
-[[ $# -gt 0 ]] || die "name the specs, e.g. journeys/forms.spec.ts:11 (see the header of $0)"
+[[ $# -gt 0 ]] || die "name the specs, e.g. journeys/<name>.spec.ts or journeys/<name>.spec.ts:<line> (see the header of $0)"
 
 # ── 1. Refuse what another run holds ────────────────────────────────────────
 for p in "$PORT" "$DESK_PORT"; do
