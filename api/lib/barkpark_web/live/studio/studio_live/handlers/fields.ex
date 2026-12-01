@@ -15,6 +15,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Components.Fields.ArrayField
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
+  alias BarkparkWeb.Studio.StudioLive.Handlers.FreshRemove
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldFields
   alias BarkparkWeb.Studio.StudioLive.Handlers.HeldSeed
   alias BarkparkWeb.Studio.StudioLive.Handlers.KeylessRowDraw
@@ -566,11 +567,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
     PostIdentity.pressed(Map.get(msg, :press), socket, fn _params, socket ->
       case {socket.assigns[:editor_doc], StudioLive.parse_path(name)} do
         {%{}, [_ | _] = path} ->
-          form = picked_form(socket, path, code)
-          socket = socket |> PostedEdits.put(form) |> RefusedSave.target(Enum.take(path, 1), path)
-          {form, held} = HeldFields.stored(socket, form, Enum.take(path, 1))
-          saved = Shared.do_autosave(socket, form, :tree_codelist_pick)
-          {:noreply, saved |> settle_dirty(Enum.take(path, 1)) |> HeldFields.restore(held)}
+          tree_codelist_write(socket, path, code)
 
         _ ->
           {:noreply, socket}
@@ -579,6 +576,25 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   end
 
   def tree_codelist_pick(_msg, socket), do: {:noreply, socket}
+
+  # A Remove whose value another editor changed unseen writes nothing
+  # (`FreshRemove`): theirs stays. A pick is this editor's own new value.
+  defp tree_codelist_write(socket, path, "" = code) do
+    case FreshRemove.check(socket, base_form(socket), path) do
+      :moved -> {:noreply, socket}
+      :ok -> tree_codelist_save(socket, path, code)
+    end
+  end
+
+  defp tree_codelist_write(socket, path, code), do: tree_codelist_save(socket, path, code)
+
+  defp tree_codelist_save(socket, path, code) do
+    form = picked_form(socket, path, code)
+    socket = socket |> PostedEdits.put(form) |> RefusedSave.target(Enum.take(path, 1), path)
+    {form, held} = HeldFields.stored(socket, form, Enum.take(path, 1))
+    saved = Shared.do_autosave(socket, form, :tree_codelist_pick)
+    {:noreply, saved |> settle_dirty(Enum.take(path, 1)) |> HeldFields.restore(held)}
+  end
 
   # In the desk a Remove unsets the code, nested too, as TanStack does, by
   # the same rule as a cleared language (`unset_at/2`); the old Studio stores
