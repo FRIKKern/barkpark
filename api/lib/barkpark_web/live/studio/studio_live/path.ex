@@ -375,7 +375,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
 
   # Empty-element factory — picks a sensible default for a freshly-added row
   # based on the arrayOf element's declared type. composite → empty map;
-  # arrayOf → empty list; localizedText → empty map; everything else → nil.
+  # arrayOf → empty list; localizedText → empty map; string and text → "",
+  # as the TanStack Studio stores a new string item; everything else → nil.
   @doc false
   # A new composite row is seeded with each subfield's declared `default`
   # (Sanity's `initialValue` on an array member — Gyldendal parity E1.5), so a
@@ -390,6 +391,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Path do
   def empty_for_of(%{"of" => %{"type" => "arrayOf"}}), do: []
   def empty_for_of(%{"of" => %{"type" => "codelist"}}), do: nil
   def empty_for_of(%{"of" => %{"type" => "localizedText"}}), do: %{}
+  def empty_for_of(%{"of" => %{"type" => type}}) when type in ["string", "text"], do: ""
   def empty_for_of(%{"of" => %{"type" => _}}), do: nil
   def empty_for_of(_), do: nil
 
