@@ -21,7 +21,7 @@ import { nearLine, timeLine } from './part-time.mjs'
 
 // A part's limit: 120 s for each part that runs at the same time (they share the machine). A hang is caught
 // sooner, by each step's own limit (STEP_MS in proofs.mjs).
-export const PART_MS = 120000 * AT_ONCE
+export const PART_MS = 360000
 export const LIGHT_NAMES = ['pressed', 'skins', 'schemes', 'phone', 'noscript']
 
 /** Every --ui-* / --bark-* name the sheet and the base styles define. */
