@@ -45,6 +45,28 @@ function pinnedIn(c) {
   return [...hit].some(placed)
 }
 
+// TIMING PROBE: the old question, to time against the new one and compare answers.
+function pinnedOld(c) {
+  const [l, t] = [Math.max(c.x, scrollX), Math.max(c.y, scrollY)]
+  const [r, b] = [Math.min(c.x + c.w, scrollX + innerWidth), Math.min(c.y + c.h, scrollY + innerHeight)]
+  const hit = new Set()
+  for (let y = t; y < b; y += 8) for (let x = l; x < r; x += 8) for (const n of document.elementsFromPoint(x - scrollX, y - scrollY)) hit.add(n)
+  const placed = (n) => n && (['fixed', 'sticky'].includes(getComputedStyle(n).position) || placed(n.parentElement))
+  return [...hit].some(placed)
+}
+export const ctime = {}
+const ct = (key, t0) => { const x = (ctime[key] ??= { n: 0, ms: 0 }); x.n++; x.ms += performance.now() - t0 }
+export const ctimeLines = () => Object.entries(ctime).sort().map(([k, v]) => `PROBE capture ${k}: n=${v.n} total=${(v.ms / 1000).toFixed(1)} s each=${(v.ms / v.n).toFixed(1)} ms`)
+const askPinned = async (world, clip) => {
+  let T = performance.now()
+  const now = await world(pinnedIn, clip)
+  ct('pinnedIn.new', T)
+  T = performance.now()
+  const old = await world(pinnedOld, clip)
+  ct('pinnedIn.old', T)
+  if (now !== old) ct(`pinnedIn.DIFFERS.new=${now}`, performance.now())
+  return now
+}
 /** A PNG (base64) of `clip` on `page`, once `world` (the check's own isolated world of that page) finds it at rest.
     Playwright keeps the page's pixel ratio (a capture from a CDP session of our own resets the emulated ratio to 1
     for everything after it), and is told to leave the caret alone, so it adds no style of its own to the page: the
@@ -68,6 +90,7 @@ function pinnedIn(c) {
     against the view can stand elsewhere in it. It is taken in pieces of the view (inPieces), each a shot of the view
     under the same guard, and drawn into one picture; when that is not sound, it is taken as a full-page shot. */
 export async function capture(page, world, clip) {
+  const C0 = performance.now()
   await world(() => window.__barkCheck.still('a capture'))
   // The view as the screen shows it (the visual viewport, without scrollbars): what a shot of the view draws.
   const [left, top, vx, vy, vw, vh, zoom, drawn] = await world(() => {
@@ -82,7 +105,7 @@ export async function capture(page, world, clip) {
   shots.taken++
   // In pieces while that is sound; `first` is where the boxes placed against the view stood on the first try in
   // pieces, which every later one is held to.
-  let pieces = !inView && drawn && zoom === 1 && (await world(pinnedIn, clip))
+  let pieces = !inView && drawn && zoom === 1 && (await askPinned(world, clip))
   const first = {}
   for (let n = 1; ; n++) {
     let moved
@@ -112,7 +135,7 @@ export async function capture(page, world, clip) {
         return was
       }, [left, top])
       if (!was) return png.toString('base64')
-      if (!inView && !(await world(pinnedIn, clip))) {
+      if (!inView && !(await askPinned(world, clip))) {
         shots.moved++
         return png.toString('base64')
       }

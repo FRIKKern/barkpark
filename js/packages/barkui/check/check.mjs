@@ -18,6 +18,7 @@ import { launch, refusals } from './acts.mjs'
 import { pageOf, startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
+import { timing } from './reading.mjs'
 
 // A part's limit: 120 s for each part that runs at the same time (they share the machine). A hang is caught
 // sooner, by each step's own limit (STEP_MS in proofs.mjs).
@@ -182,6 +183,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)
     lines.push(`  ${timeLine(ms, PART_MS)}`)
+    for (const [k, v] of Object.entries(timing[part.name] ?? {}).sort()) lines.push(`  PROBE ${k}: n=${v.n} total=${(v.ms / 1000).toFixed(1)} each=${(v.ms / v.n).toFixed(1)}`)
     for (const w of measures.waits ?? []) lines.push(`  ${waitLine(w, w.now)}`)
     for (const [k, m] of Object.entries(measures))
       if (k === 'waits') continue

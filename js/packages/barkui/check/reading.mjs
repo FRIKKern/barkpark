@@ -4,9 +4,17 @@
 import { capture } from './capture.mjs'
 import { UNNAMED } from './layers.mjs'
 const fmt = (n) => n.toFixed(2)
+// TIMING PROBE (throwaway, never to land)
+export const timing = {}
+export const tick = (part, key, t0, add) => { const t = (timing[part] ??= {}); const x = (t[key] ??= { n: 0, ms: 0 }); x.n++; x.ms += add ?? performance.now() - t0 }
+const seenKeys = new Map()
 
 /** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. */
 export async function readView(page, part, waits = []) {
+  const T0 = performance.now()
+  try { return await readViewP(page, part, waits) } finally { tick(part.name, 'reading.total', T0) }
+}
+async function readViewP(page, part, waits) {
   // A judged moment: first note which of the part's rules apply now (coverage.mjs).
   if (page.barkCover) await page.barkCover()
   const sel = `[data-part="${part.name}"]`
@@ -68,10 +76,20 @@ export async function readView(page, part, waits = []) {
 }
 
 async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
+  let T = performance.now()
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
+  tick(part.name, 'reading.bounds', T)
+  T = performance.now()
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
   const { missing } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
+  tick(part.name, 'reading.things', T)
+  T = performance.now()
+  const known = (seenKeys.get(`${part.name}|${scale}`) ?? seenKeys.set(`${part.name}|${scale}`, new Set()).get(`${part.name}|${scale}`))
+  tick(part.name, 'refs.missingKeys', 0, missing.length)
+  tick(part.name, 'refs.missingKnownElsewhere', 0, missing.filter((k) => known.has(k)).length)
+  if (missing.length && missing.every((k) => known.has(k))) tick(part.name, 'refs.readingsAllKnown', 0, 1)
+  for (const k of missing) known.add(k)
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
@@ -82,7 +100,9 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     }, specs)
     const png = await capture(ref.page, ref.world, at)
     await world((list) => window.__barkCheck.keep(list), await ref.world(([p, c, k]) => window.__barkCheck.measureAlone(p, c, k), [png, at, scale]))
+    tick(part.name, 'reading.refs', T)
   }
+  T = performance.now()
   // A caret blinks, so it could be in one capture and not another by chance: every capture is taken without it.
   // A selection is painted in the browser's colours, not the field's: every capture is taken with it painted plain.
   let drawn
@@ -107,8 +127,11 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
       await window.__barkCheck.frame()
     })
   }
+  tick(part.name, 'reading.shotsAndRestyles', T)
+  T = performance.now()
   const pairs = waits.map((w) => [w.text, w.ground])
   const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics, clip, scale, sel, pairs])
+  tick(part.name, 'reading.judge', T)
   return { ...seen, bounds }
 }
 
