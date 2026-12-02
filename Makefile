@@ -1,4 +1,4 @@
-.PHONY: deploy rebuild restart status logs seed seed-check setup dev update doctor reap-test-dbs test clean tui api domain-cutover precheck web web-build hooks format format-check cli-build cli-install cli-release cli-checksums cli-assets-sync cli-assets-check provisioner-catalog-sync cloud-preview cloud-shots cloud-format-check wasm wasm-siblings-check
+.PHONY: deploy rebuild restart status logs seed seed-check setup dev update doctor reap-test-dbs test clean tui api domain-cutover precheck prepush web web-build hooks format format-check cli-build cli-install cli-release cli-checksums cli-assets-sync cli-assets-check provisioner-catalog-sync cloud-preview cloud-shots cloud-format-check wasm wasm-siblings-check
 
 # No default host: the old prod box (barkpark-cms) was deleted on 2026-10-03.
 # `make domain-cutover` needs SSH_HOST=root@<box> on its command line.
@@ -418,6 +418,12 @@ precheck: ## Run the prod-compile merge gate locally (mirrors CI)
 	  MIX_ENV=prod mix deps.compile --force && \
 	  MIX_ENV=prod mix compile --warnings-as-errors
 	@echo ">> precheck OK — safe to push"
+
+# Fast repo-wide gates a feature PR trips without knowing they exist (doc
+# budgets, anchors, repo-papers snapshots, file-size ratchet, vendored SDK
+# freshness). About a minute; no mix, no pnpm install. Each red says its fix.
+prepush: ## Run the fast repo-wide doc + size gates CI reds feature PRs on
+	@bash scripts/prepush-gates.sh
 
 # ── Format enforcement ───────────────────────────────────────────────────────
 # See .githooks/pre-commit + .github/workflows/elixir.yml `format` job.
