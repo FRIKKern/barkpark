@@ -1,0 +1,152 @@
+name: barkui-readme-capture
+# BarkUI's README pictures, retaken on a hosted runner and never on a Mac (js/packages/barkui/build/pictures.mjs).
+#
+# Run it by hand: Actions, "barkui-readme-capture", Run workflow, on the branch whose pictures you want, or
+#   gh workflow run barkui-readme-capture.yml --ref <branch>
+# It checks the pictured part's group of the showroom in Chromium so the lights in the pictures are this run's,
+# builds the whole showroom page with that proof, retakes every picture README.md, QUALITY.md and the decisions
+# show, and writes their stamp. It removes docs/images/pictures.pending, because a fresh stamp ends that wait, and
+# runs tests/pictures.test.mjs on the result. It uploads docs/images (the pictures and pictures.stamp) as the
+# artifact barkui-readme-pictures-<commit>.
+#
+# It never pushes. Someone commits the artifact's files into js/packages/barkui/docs/images/ on that commit, and
+# deletes docs/images/pictures.pending there if it is present (the run's summary says how). The stamp holds for
+# that commit's tree.
+#
+# Dispatch only: no push, pull_request or schedule arm, no secrets, and a read-only token.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    name: "BarkUI README pictures, retaken"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node (pnpm store cached on the lockfile)
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+
+      # BarkUI and its own dependencies only; nothing else in js/ is built or needed here.
+      - name: Install
+        run: pnpm install --frozen-lockfile --filter "@barkpark/barkui..."
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-playwright-
+
+      - name: Install Playwright chromium
+        run: pnpm --filter "@barkpark/barkui" exec playwright install --with-deps chromium
+
+      # The group of parts that holds the pictured part (PICTURED in build/picture-stamp.mjs), from the same split
+      # the check's plan job prints (check/jobs.mjs).
+      - name: "The pictured part's group"
+        id: group
+        working-directory: js/packages/barkui
+        run: |
+          node --input-type=module -e '
+            const { PICTURED } = await import("./build/picture-stamp.mjs")
+            const { planMatrix } = await import("./check/jobs.mjs")
+            const g = planMatrix().find((x) => x.parts.split(",").includes(PICTURED))
+            if (!g) { console.error(`pictures: no group of the split holds ${PICTURED}`); process.exit(1) }
+            console.log(`group=${g.group}\nparts=${g.parts}`)
+          ' > "$RUNNER_TEMP/group.txt"
+          cat "$RUNNER_TEMP/group.txt"
+          cat "$RUNNER_TEMP/group.txt" >> "$GITHUB_OUTPUT"
+
+      # That group checked as barkui.yml checks it, so the pictured part's lights are this run's (dist/proof.json).
+      # A red check stops the run here: no picture is taken of a part whose lights are off.
+      - name: "Check that group (real keys in Chromium)"
+        timeout-minutes: 15
+        working-directory: js/packages/barkui
+        env:
+          GROUP: ${{ steps.group.outputs.group }}
+          PARTS: ${{ steps.group.outputs.parts }}
+        run: node --import ./check/load-wall.mjs check/run.mjs --group "$GROUP" --parts "$PARTS"
+
+      # The check leaves the page of its group's stages; the pictures are of the whole page, lit by that proof.
+      - name: Build the whole showroom page
+        working-directory: js/packages/barkui
+        run: node build/showroom.mjs
+
+      - name: Retake the pictures and write their stamp
+        timeout-minutes: 5
+        working-directory: js/packages/barkui
+        run: |
+          touch "$RUNNER_TEMP/before-pictures"
+          node build/pictures.mjs
+          # A fresh stamp ends the wait the pending file marks.
+          rm -f docs/images/pictures.pending
+
+      # Every picture the pages show is in docs/images and was written by this run.
+      - name: Every picture the pages show is here, and new
+        working-directory: js/packages/barkui
+        run: |
+          refs=$(grep -rhoE 'images/[A-Za-z0-9._-]+\.png' --include='*.md' --exclude-dir=node_modules . | sed 's#^images/##' | sort -u)
+          [ -n "$refs" ] || { echo "pictures: no page shows a picture from docs/images"; exit 1; }
+          bad=0
+          for f in $refs; do
+            if [ ! -f "docs/images/$f" ]; then echo "pictures: missing docs/images/$f"; bad=1
+            elif [ ! "docs/images/$f" -nt "$RUNNER_TEMP/before-pictures" ]; then echo "pictures: docs/images/$f was not retaken"; bad=1
+            else echo "pictures: docs/images/$f"; fi
+          done
+          exit "$bad"
+
+      # The fast test that pins the stamp, on the retaken folder: the stamp equals the one the checkout computes.
+      - name: The stamp matches this checkout
+        working-directory: js/packages/barkui
+        run: pnpm exec vitest run tests/pictures.test.mjs
+
+      - name: Upload the pictures and their stamp
+        uses: actions/upload-artifact@v4
+        with:
+          name: barkui-readme-pictures-${{ github.sha }}
+          path: js/packages/barkui/docs/images/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: How to commit them
+        working-directory: js/packages/barkui
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          {
+            echo "## BarkUI README pictures, retaken on $SHA"
+            echo
+            echo "Stamp: \`$(cat docs/images/pictures.stamp)\`"
+            echo
+            echo '```'
+            ls -l docs/images
+            echo '```'
+            echo
+            echo "Commit them on a checkout of $SHA (or a tree whose stamped files match it):"
+            echo
+            echo '```sh'
+            echo "gh run download $GITHUB_RUN_ID -n barkui-readme-pictures-$SHA -D js/packages/barkui/docs/images"
+            echo "git rm --ignore-unmatch js/packages/barkui/docs/images/pictures.pending"
+            echo "git add js/packages/barkui/docs/images"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -27,7 +27,7 @@ const SURFACE_ROWS = {
   'a label gone on inverse': { on: 'inverse', css: '.sr-stage[data-surface="inverse"] #button-secondary { --bark-button-fg: var(--bark-button-bg); }', holds: both(new RegExp(`on inverse: .*${DRAWN} at button#button-secondary`)) },
   'a second skin short on primary': { on: 'primary', css: 'html[data-skin="evergreen"][data-color-scheme="dark"] .sr-stage[data-surface="primary"] [data-demo-label] { color: var(--ui-border); }', holds: says('schemes', /evergreen dark on primary: drawn text [\d.]+:1 at span/) },
   'the waited pair worse than recorded': { on: 'primary', css: 'html[data-skin="fjord"][data-color-scheme="light"] .sr-stage[data-surface="primary"] { --ui-muted-foreground: var(--ui-border); }', holds: says('skins', /fjord light on primary: drawn text [\d.]+:1 at span .*, under the 3\.75:1 its wait on the sheet records/) },
-  'a placeholder on another ground stays red': { on: 'primary', css: '#button-ph-other { background: var(--ui-muted); }', holds: says('skins', /on primary: drawn text [\d.]+:1 at input#button-ph-other ""::placeholder/) },
+  'a placeholder on another ground stays red': { on: 'primary', css: '#button-ph-other { background: var(--ui-primary); }', holds: says('skins', /on primary: drawn text [\d.]+:1 at input#button-ph-other ""::placeholder/) },
   'a placeholder in the waited pair is let through by its wait, in an input and in a textarea': {
     holds: (p) => !['skins', 'schemes'].some((l) => reasons(p, l).some((f) => PLACEHOLDER('input#button-ph-waited|textarea#button-ph-area').test(f) && !/fjord light/.test(f))),
     plant: (s) => ({
