@@ -3976,9 +3976,10 @@ defmodule BarkparkWeb.Router do
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :require_token_or_member_session])
 
-    # task-d950c303ef58303d: editor reads share the seated bearer gate.
+    # task-d950c303ef58303d: editor reads share the seated bearer gate, as does Sanity's history.
     get("/v1/data/history/:dataset/:type/:doc_id", HistoryController, :index)
     get("/v1/data/revision/:dataset/:id", HistoryController, :show)
+    get("/v:api_version/data/history/:dataset/documents/:ids", SanityHistoryController, :show)
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 
     get("/v1/data/listen/:dataset", ListenController, :listen)
@@ -3988,10 +3989,9 @@ defmodule BarkparkWeb.Router do
     # Sanity's Live Content API stream, `client.live.events()` / next-sanity
     # `defineLive` (task-d6566cbed9b7c33c): the same gates as listen.
     get("/v:api_version/data/live/events/:dataset", LiveEventsController, :events)
-    # Editor presence for non-LiveView clients (task-32b73e85f89d4be7). The
-    # GET rides this read pipeline; the POST moves to its own scope right
-    # below (task-db8de40bbc928c54) so it gets the presence_focus rate
-    # class rather than the generic write bucket. Scoped only: the room is
+    # Editor presence for non-LiveView clients (task-32b73e85f89d4be7). The GET rides this read
+    # pipeline; the POST moves to its own scope right below (task-db8de40bbc928c54) so it gets
+    # the presence_focus rate class rather than the generic write bucket. Scoped only: the room is
     # workspace + project.
     get("/v1/data/presence/:dataset", PresenceController, :stream)
   end

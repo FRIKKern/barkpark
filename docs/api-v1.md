@@ -33,11 +33,11 @@ Payload under `result`, plus four outer keys: `schemaHash` · `etag` (change tok
 
 **Document envelope keys** (`result`, or each `result.documents[]`): `_id` full id, `drafts.` prefix when draft · `_type` schema name · `_rev` 32-char hex, new per write · `_draft` bool · `_publishedId` `_id` minus `drafts.` · `_createdAt`/`_updatedAt` ISO 8601 UTC `Z` (all strings but `_draft`).
 
-Other keys = stored content plus `title`; user fields shadowing reserved keys are dropped on write.
+Other keys = stored content plus `title`; user fields shadowing reserved keys drop on write.
 
 ## 4. `GET /w/:workspace_slug/p/:project_slug/v1/data/query/:dataset/:type` [public]
 
-List documents. 404 if the schema is `"private"`; 404/403 per §2.
+List documents; 404 if schema `"private"`; 404/403 per §2.
 
 **Query parameters:**
 
@@ -58,21 +58,21 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 
 ## 4a. `GET|POST /w/:workspace_slug/p/:project_slug/v{apiVersion}/data/query/:dataset` [token]
 
-GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contracts/groq-query.md](contracts/groq-query.md).
+GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [Contract](contracts/groq-query.md). History: `…/data/history/:dataset/documents/:ids?revision=|time=` → `{documents}` then (§5b/5c redaction).
 
 ## 5. `GET /w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id` [public]
 
-One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` (§5a) and `?perspective=` (§4); `drafts` prefers the `drafts.` twin, else published, and `raw` prefers the exact id, else the twin; a bare `_publishedId` reaches an unpublished doc under both.
+One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` (§5a) and `?perspective=` (§4); `drafts` prefers the `drafts.` twin, else published; `raw` prefers the exact id, else the twin; a bare `_publishedId` reaches an unpublished doc under both.
 
 **Read-after-write is immediate** (`cache-control: max-age=0, private, must-revalidate`; ETags include `_id:_rev`). Writes to `drafts.<id>` appear under `?perspective=drafts`, or `raw` without a published row; `published` and `bp task get` read the exact ID.
 
 ### 5a. Reference Expansion
 
-`?expand=true` (or `?expand=author,category`) inlines reference fields with the referenced doc — single refs and `arrayOf`-of-reference lists, values plain ids or `{_ref: id}`. **Depth 1** only; nested and missing refs stay raw (expanded = map, raw = string). A non-reference field → 400.
+`?expand=true` (or `?expand=author,category`) inlines each reference field's doc — single refs and `arrayOf`-of-reference lists, values plain ids or `{_ref: id}`. **Depth 1** only; nested and missing refs stay raw (expanded = map, raw = string). A non-reference field → 400.
 
 ### 5b/5c. Graph reads + history [token]
 
-`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contracts/document-graph-and-history.md](contracts/document-graph-and-history.md).
+`/v1/data/{backlinks,related,tags,counts,history,revision}`: [Contract](contracts/document-graph-and-history.md).
 
 ## 6. `POST /w/:workspace_slug/p/:project_slug/v1/data/mutate/:dataset` [token]
 
@@ -111,7 +111,7 @@ Failures: §9. Searchable text over the **1 048 575-byte** tsvector cap → `422
 
 ### 6a. `POST /w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
-PortableDoc block ops on any document type. Body `{"op":{…},"ifRev":"<_rev>"}` or `"ops":[…]` (atomic, `result.results[]`); `ifRev` required; edits `drafts.<id>` if any. Stale rev → `412`; papers/sessions → `422 invalid_op`; unknown type → `404`. Success: `{result}`.
+PortableDoc block ops on any type. Body `{"op":{…},"ifRev":"<_rev>"}` or `"ops":[…]` (atomic, `result.results[]`); `ifRev` required; edits `drafts.<id>` if any. Stale rev → `412`; papers/sessions → `422 invalid_op`; unknown type → `404`. Success: `{result}`.
 
 `…/fields/:field/ops`: `{"ops":[…],"ifRev"}` on one `editor: blocks` field, atomic; `result.rev` = new rev.
 
@@ -137,7 +137,7 @@ Flat: global `admin`. Scoped reads: member API token or seated login bearer; no 
 
 - `GET P/v1/schemas/:dataset` → `{"_schemaVersion": 1, "schemas": [ <schema>, ... ]}`
 - `GET P/v1/schemas/:dataset/:name` → `{"_schemaVersion": 1, "schema": <schema>}`
-- `POST P/v1/schemas/:dataset` — upsert; 201 with the schema object.
+- `POST P/v1/schemas/:dataset` — upsert; 201 + the schema.
 - `DELETE P/v1/schemas/:dataset/:name` → `{"deleted": "post"}`
 
 ## 8a. Plugin HTTP — Tickets `/v1/tickets`, Sheets, Bulldocs papers
@@ -154,7 +154,7 @@ Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless leg
 
 ## 8f. Prefs `/w/…/p/…/v1/prefs/:dataset/:key` [token]
 
-[Per-account JSON, atomic set and list ops](contracts/user-prefs.md).
+[Per-account JSON, atomic set/list ops](contracts/user-prefs.md).
 
 ## 9. Error Codes
 
@@ -164,7 +164,7 @@ Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_
 
 `halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents`/`idempotency_key_in_use` 409 · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (`content["rev"]` not an int; absent = 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 
-Per endpoint: [api/error-codes.md](api/error-codes.md); source `Errors.known_codes/0`.
+Per endpoint: [Codes](api/error-codes.md); source `Errors.known_codes/0`.
 
 ## 10. Legacy `/api/*` Routes
 
