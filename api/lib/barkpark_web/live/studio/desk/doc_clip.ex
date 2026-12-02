@@ -132,11 +132,20 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
 
   defp copy(_assigns), do: nil
 
-  defp shown_doc(assigns) do
+  @doc """
+  The version the pane shows, which a Copy copies, as TanStack's copies what
+  is shown: an old revision, the published version, or the open document.
+  """
+  def shown_doc(assigns), do: shown(assigns).doc
+
+  @doc "The form drawn from `shown_doc/1`, which says which fields it shows."
+  def shown_form(assigns), do: shown(assigns).form
+
+  defp shown(assigns) do
     cond do
-      RevisionView.shown?(assigns) -> assigns.desk_revision.doc
-      PublishedView.shown?(assigns) -> assigns.desk_published_view.doc
-      true -> assigns.editor_doc
+      RevisionView.shown?(assigns) -> assigns.desk_revision
+      PublishedView.shown?(assigns) -> assigns.desk_published_view
+      true -> %{doc: assigns.editor_doc, form: assigns[:editor_form] || %{}}
     end
   end
 

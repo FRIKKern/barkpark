@@ -312,6 +312,30 @@ defmodule BarkparkWeb.Studio.DeskPublishedViewTest do
     assert Jason.decode!(json)["value"]["title"] == "Pub title"
   end
 
+  test "a field's Copy copies the value shown: published, an old revision, else the draft",
+       c do
+    id = doc!(c, %{"title" => "Pub title"}, %{"title" => "Draft title"})
+
+    rev =
+      id
+      |> Content.list_revisions(c.type, @dataset, limit: 10)
+      |> Enum.find(&(&1.action == "publish"))
+
+    # An old revision copies its own value too.
+    history = ",changesInspectorTab=history,inspect=sanity%2Fstructure%2Fhistory,rev=#{rev.id}"
+
+    for {query, want} <- [
+          {"?perspective=published", "Pub title"},
+          {history, "Pub title"},
+          {"", "Draft title"}
+        ] do
+      view = open(c, "#{c.type};#{id}#{query}")
+      render_hook(view, "desk-field-copy", %{"field" => "title"})
+      assert_push_event(view, "desk:field-copied", %{field: "title", text: text})
+      assert text == want, query
+    end
+  end
+
   test "the pills switch the perspective, keeping the pane's params", c do
     id = doc!(c, %{"title" => "Pub title"}, %{"title" => "Draft title"})
     view = open(c, "#{c.type};#{id}")
