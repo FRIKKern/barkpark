@@ -131,7 +131,7 @@ func (c *Client) Listen(ctx context.Context, types string, onEvent func(event, d
 					continue
 				}
 			}
-			return humanAPIError(resp.StatusCode, body)
+			return &ListenRefusedError{Status: resp.StatusCode, Body: body}
 		}
 
 		connected = true

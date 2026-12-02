@@ -15,7 +15,7 @@ defmodule BarkparkWeb.Studio.DeskDocStatusTest do
 
   @dataset "production"
   @chips ~s([data-pane-editing] > .pane-header > .dk-chips[data-desk-status])
-  @menu ~s([data-pane-editing] .pane-header [role="menu"][popover][id$="-editor-actions"])
+  @menu ~s([data-pane-editing] [role="menu"][popover][id$="-editor-actions"])
 
   setup %{conn: conn} do
     n = System.unique_integer([:positive])

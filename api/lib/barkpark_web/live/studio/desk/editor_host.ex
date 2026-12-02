@@ -190,7 +190,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
          pending: nil,
          edit_failed: false
        )
-       |> load_inspectors()}
+       |> load_inspectors()
+       |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
     rescue
       error in [DBConnection.ConnectionError, Postgrex.Error] ->
         Logger.warning(
@@ -245,6 +246,29 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   end
 
   defp strip(socket), do: socket
+
+  # The header menu's items, none over a document that could not be read or
+  # was deleted.
+  defp header_items(%{edit_failed: true}), do: []
+
+  defp header_items(assigns) do
+    if gone?(assigns) do
+      []
+    else
+      %{chain: chain, view: view, base: base} = assigns
+      perspective = Panes.perspective(assigns[:desk_uri])
+
+      assigns
+      |> DocMenu.items()
+      |> NewDoc.offered(assigns)
+      |> DocMenu.with_incoming(IncomingRefs.menu_item(chain, view.index, base, perspective))
+      |> DocMenu.with_refs(ref_items(assigns))
+      |> DocClip.with_items()
+      |> HistoryPanel.with_item(chain, view.index, base, perspective)
+      |> RevisionView.menu(assigns)
+      |> PublishedView.menu(assigns)
+    end
+  end
 
   # The references as menu items, "Open reference: <title>", each a patch to
   # the next pane, as the strip's links were. Not a single reference field's:
@@ -794,35 +818,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               read or was deleted. --%>
         <%!-- The document's references are in it too, each a link that opens
               the next pane: the TanStack Studio has no row of them. --%>
-        <DocMenu.menu
-          id={"#{@view.id}-actions"}
-          items={
-            if @edit_failed or gone?(assigns),
-              do: [],
-              else:
-                assigns
-                |> DocMenu.items()
-                |> NewDoc.offered(assigns)
-                |> DocMenu.with_incoming(
-                  IncomingRefs.menu_item(
-                    @chain,
-                    @view.index,
-                    @base,
-                    Panes.perspective(assigns[:desk_uri])
-                  )
-                )
-                |> DocMenu.with_refs(ref_items(assigns))
-                |> DocClip.with_items()
-                |> HistoryPanel.with_item(
-                  @chain,
-                  @view.index,
-                  @base,
-                  Panes.perspective(assigns[:desk_uri])
-                )
-                |> RevisionView.menu(assigns)
-                |> PublishedView.menu(assigns)
-          }
-        />
+        <%!-- Its list is drawn after the inspectors, below (`DocMenu.list/1`). --%>
+        <DocMenu.menu id={"#{@view.id}-actions"} items={header_items(assigns)} with_list={false} />
         <%!-- Sanity's "Split pane right": the same document again, beside
               this pane in its group (`Panes.split_right/3`). The desk edits
               the last pane, so the editor moves to the new one and this pane
@@ -1069,6 +1066,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           />
         </div>
       </div>
+      <%!-- The header menu's list, after the inspectors: the open panel's
+            heading comes first in the page (`DocMenu.list/1`). Outside the
+            edit body, so the body's narrow-History rule (`HistoryPanel`:
+            under 600 px only the inspector shows) never hides it. --%>
+      <DocMenu.list id={"#{@view.id}-actions"} items={header_items(assigns)} />
       <%!-- Sanity's pane footer: what happened last, Publish, and the same
             actions behind its own "…" ("Open document actions"),
             `Desk.DocFooter`. It is the pane's last child, so its coming and
