@@ -157,9 +157,12 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     return { fails, onFill: h.against(ps.backgroundColor, fill, barFade), onGround: h.against(ps.backgroundColor, ground, barFade) }
   }
   /** A highlighted row's reading, given the best of its fill and edge (`best`), or null when it is read as any
-      control: { read } joins the 3:1 boundary, { quiet } the highlight line, `fails` by name. */
+      control: { read } joins the 3:1 boundary, { quiet } the highlight line, `fails` by name. A row whose list
+      ground cannot be read (effectiveBg gives no colour: behind an open box, with no capture there or a sample
+      outside it) is red by name: no comparison with that ground can hold, so none passes in silence. */
   const rowReading = (el, [by, ratio], fade, driven) => {
     const at = h.describe(el)
+    if (h.effectiveBg(el.parentElement).some(Number.isNaN)) return { fails: [`the ground under the highlighted row at ${at} could not be read, so its highlight cannot be measured against its list`] }
     if (needsBar(el, driven)) {
       const b = barOf(el, fade)
       if (b.onFill === undefined) return { fails: b.fails }
