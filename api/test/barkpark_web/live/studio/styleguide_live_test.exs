@@ -323,20 +323,22 @@ defmodule BarkparkWeb.Studio.StyleguideLiveTest do
       {:ok, root: File.read!(@root_layout)}
     end
 
-    test "GENERATED block emits the ink primary and ring for light and dark", %{root: root} do
-      # light :root primary + ring are ink, the skin's text (design/emit/vocab.mjs
+    test "GENERATED block emits the ink primary and the skin's ring for light and dark",
+         %{root: root} do
+      # light :root primary is ink, the skin's text (design/emit/vocab.mjs
       # inkPalette), with the ground on the fill
       assert root =~ "--primary: hsl(240 10% 3.9%);"
       assert root =~ "--primary-fg: hsl(0 0% 100%);"
-      assert root =~ "--ring: hsl(240 10% 3.9%);"
+      # the focus ring keeps the skin's colour; evergreen's already stands 3:1 on
+      # every Studio ground, so ringFor leaves it as it is
+      assert root =~ "--ring: hsl(163 42% 30%);"
       # dark base is keyed on the data-theme toggle (the emitter extension), not @media
       assert root =~ ~s(html[data-theme="dark"] {)
       assert root =~ "--primary: hsl(0 0% 95%);"
-      assert root =~ "--ring: hsl(0 0% 95%);"
-      # no brand green is left on the primary roles
+      assert root =~ "--ring: hsl(152.92 60% 52.94%);"
+      # no brand green is left on the main action
       refute root =~ "--primary: hsl(151.96 71.81% 29.22%);"
       refute root =~ "--primary: hsl(152.92 60% 52.94%);"
-      refute root =~ "--ring: hsl(163 42% 30%);"
     end
 
     test "no hand-authored block re-declares --primary/--ring in the old blue/zinc", %{root: root} do
@@ -347,7 +349,7 @@ defmodule BarkparkWeb.Studio.StyleguideLiveTest do
              "light --primary must cascade from the GENERATED ink, not the old zinc override"
 
       refute root =~ "--ring:          hsl(217.2 91.2% 59.8%)",
-             "--ring must cascade from the GENERATED ink ring, not the old blue override"
+             "--ring must cascade from the GENERATED ring, not the old blue override"
     end
 
     test "Studio chrome aliases reference emitted tokens, not copied hex", %{root: root} do

@@ -2592,7 +2592,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
             href={@message.paper_url}
             target="_blank"
             rel="noopener"
-            style="margin-left: 6px; text-decoration: none; color: var(--accent);"
+            style="margin-left: 6px; text-decoration: underline; color: var(--fg);"
           >
             → <%= gettext("published as Paper") %>
           </a>
