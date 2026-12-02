@@ -272,23 +272,24 @@ async function wrongSkips() {
   }
 }
 
-// A named box with no fill of its own, holding one highlighted row on a fill of its own: the row's list ground is
-// what the page draws behind the box, read from the capture behind it.
+// A named box with no fill of its own, holding one highlighted row and one plain button, each on a fill of its own:
+// the ground of each is what the page draws behind the box, read from the capture behind it.
 const ROW_POPOVER = `
 <div data-demo-row>
   <span data-demo-label>A row in a popover</span>
   <ui-button><button id="button-rows-open" data-slot="button" type="button" popovertarget="button-rows">Rows</button></ui-button>
-  <div id="button-rows" popover><div id="button-row" role="menuitem" tabindex="-1" data-highlighted="">Rename</div></div>
+  <div id="button-rows" popover><div id="button-row" role="menuitem" tabindex="-1" data-highlighted="">Rename</div><button id="button-in-rows" type="button">Plain</button></div>
 </div>
 `
 const ROW_LAYER = { box: '#button-rows', open: { click: '#button-rows-open' }, close: { keys: ['Escape'] } }
 const UNREAD_ROW = (at) => `the ground under the highlighted row at ${at} could not be read`
+const UNREAD_CONTROL = (at) => `the ground under the control at ${at} could not be read`
 
-/** A highlighted row whose ground cannot be read is red by name, never green. Read as the check reads it, the row's
-    list ground comes from the capture behind its box, and no such fail is said. Then that capture is taken as
-    before, but reads no colour where the row's list stands, as a sample outside the capture does: the row is red
-    by name, where a comparison with no colour would hold no fail. */
-async function unreadRow() {
+/** A highlighted row or a control whose ground cannot be read is red by name, never green. Read as the check reads
+    it, the ground of each comes from the capture behind its box, and no such fail is said. Then that capture is
+    taken as before, but reads no colour where the box stands, as a sample outside the capture does: the row and
+    the button are each red by name, where a comparison with no colour would hold no fail. */
+async function unreadGround() {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
   const browser = await launch({ args: ['--disable-lcd-text'] })
   try {
@@ -299,16 +300,18 @@ async function unreadRow() {
     const css = [
       '#button-rows { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px; border: 0; background-color: transparent; color: rgb(0, 0, 0); font: 16px/1.4 sans-serif; }',
       '#button-row { display: block; padding: 4px 8px; background-color: rgb(225, 225, 225); }',
+      '#button-in-rows { display: block; margin-top: 4px; padding: 4px 8px; border: 1px solid rgb(0, 0, 0); background-color: rgb(255, 255, 255); color: rgb(0, 0, 0); font: inherit; }',
     ].join('\n')
     const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
     const part = built.parts.find((x) => x.name === 'button')
     const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
     await clickOn(page, '#button-rows-open')
     const at = 'div#button-row "Rename"'
+    const plain = 'button#button-in-rows "Plain"'
     const rows = {}
     const before = { ...skipped }
     const sound = verdict(await readView(page, part)).fails
-    rows['a highlighted row in a box with no fill, read as the check reads it: the capture behind the box taken, and its ground read'] = skipped.under === before.under && !sound.some((f) => f.includes(UNREAD_ROW(at)))
+    rows['a highlighted row and a button in a box with no fill, read as the check reads it: the capture behind the box taken, and their ground read'] = skipped.under === before.under && !sound.some((f) => f.includes(UNREAD_ROW(at)) || f.includes(UNREAD_CONTROL(plain)))
     await page.barkCheck(() => {
       const h = window.__barkCheck
       const under = h.under
@@ -320,6 +323,7 @@ async function unreadRow() {
     })
     const told = verdict(await readView(page, part)).fails
     rows['the same row, its ground reading no colour from the capture: red by name'] = told.some((f) => f.startsWith(UNREAD_ROW(at)))
+    rows['the same button, its ground reading no colour from the capture: red by name, its 3:1 boundary not passed in silence'] = told.some((f) => f.startsWith(UNREAD_CONTROL(plain)))
     if (!Object.values(rows).every(Boolean)) console.log(`    read as the check reads it: ${JSON.stringify(sound)}; its ground no colour: ${JSON.stringify(told)}`)
     return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
   } finally {
@@ -540,7 +544,7 @@ export const LAYER_CASES = [
     direct: wrongSkips,
   },
   {
-    name: 'highlighted rows: a row whose ground cannot be read is red by name and never green',
-    direct: unreadRow,
+    name: 'a ground that cannot be read: a highlighted row and a plain button on it are each red by name and never green',
+    direct: unreadGround,
   },
 ]
