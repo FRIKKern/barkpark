@@ -773,8 +773,12 @@ defmodule Barkpark.Media do
              dataset,
              [source: :api] ++ MediaFile.scope_opts(file)
            ) do
-        {:ok, updated} -> {:ok, updated}
-        error -> error
+        {:ok, updated} ->
+          Events.dispatch_updated(dataset, file, doc, updated, Map.keys(patch))
+          {:ok, updated}
+
+        error ->
+          error
       end
     end
   end

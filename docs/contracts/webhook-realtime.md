@@ -6,8 +6,7 @@ Wire facts: `Webhooks.Dispatcher` → `@barkpark/nextjs` `createWebhookHandler`.
 ## HMAC signing
 
 Header value: `t=<unix>,v1=<hex>` where `<hex> = HMAC_SHA256(secret, "<timestamp>.<rawBody>")`,
-hex lowercase. Hash the body **exactly as received** —
-never re-serialize.
+hex lowercase. Hash the raw body **as received**; never re-serialize.
 
 ## Headers — dispatcher ↔ handler
 
@@ -16,7 +15,7 @@ never re-serialize.
 | Dispatcher sends (`attempt/5`) | `x-barkpark-signature: t=<unix>,v1=<hex>` (combined) · `x-barkpark-delivery-id: <mutation_events.id>` · legacy `x-barkpark-timestamp` + `x-barkpark-event-id` also sent |
 | SDK handler expects (`createWebhookHandler`) | `x-barkpark-signature: t=<unix>,v1=<hex>` (combined, Stripe-style) · `x-barkpark-delivery-id: <id>` (optional; falls back to `payload.deliveryId`) |
 
-`verify_signature/4` accepts either form (legacy split form also parses).
+`verify_signature/4` also parses the legacy split form.
 
 ## Freshness
 
@@ -32,12 +31,11 @@ Outside the window → `401 {"error":"stale"}`.
 Three tags per touched document: `bp:ds:<dataset>:{_all|doc:<id>|type:<type>}` —
 `_all` = any dataset read, `doc:<id>` = one published id, `type:<type>` = `_type` filter.
 Same suffixes emitted under scoped prefix `bp:ws:<ws>:p:<project>:ds:<dataset>`;
-legacy flat `bp:ds:*` retained for back-compat; unscoped mutations resolve
+legacy flat `bp:ds:*` kept; unscoped mutations resolve
 `<ws>`/`<project>` to `default` (`build_payload/6` via `Tenancy.resolve_scope_slugs/2`).
 Dispatcher `sync_tags` and SSE `syncTags` carry only `doc:` + `type:` (scoped + flat) — **no `:_all`**;
-handler reconstructs `_all` from payload and augments `doc:`/`type:` from
-`dataset`/`doc_id`/`type` — additive (Set-deduped); when `sync_tags` absent,
-field-derived tags are the only source. All six events
+handler adds `_all` and field-derived `doc:`/`type:` tags (Set-deduped; sole
+source without `sync_tags`). All six events
 (`create update publish unpublish discardDraft delete`) invalidate all three tags.
 
 ## Handler responses / retries
@@ -49,11 +47,13 @@ attempts, at least ~4.8 min per delivery; retries
 5xx/transport + transient 4xx `429/408/425` (honors `Retry-After`), other 4xx
 terminal; dedup `UNIQUE(endpoint_id,event_id)`. Media mirrors the classification.
 
-## `media.deleted` override witness
+## Media events
 
-`?force=true` ONLY: `forced: true` + `referencedByCount`, the where-used census
-the door took pre-delete. Both keys ABSENT otherwise, so `forced` is signal, not
-a mostly-false field.
+`media.{uploaded,processed,processing_failed,updated,deleted}` reach
+`:media_webhooks` endpoints and dataset webhooks LISTING it (empty
+`events` = documents only), same signing. `media.updated` (metadata PATCH) adds
+`changed` keys. Forced `media.deleted` adds `forced: true` +
+`referencedByCount` (pre-delete census); absent otherwise.
 
 ## Code anchors
 

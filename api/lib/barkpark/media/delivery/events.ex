@@ -3,8 +3,8 @@ defmodule Barkpark.Media.Delivery.Events do
   Outbound webhooks for the media lifecycle (`media.uploaded`, `media.processed`,
   `media.deleted`).
 
-  Endpoints are configured via `:media_webhooks, :endpoints` — separate from
-  document webhooks because media events are blob-centric.
+  Endpoints are configured via `:media_webhooks, :endpoints`; a dataset's own
+  webhooks also get an event they LIST (`Webhooks.media_webhooks_for/3`).
 
   ## Converged onto the shared durable-row retry machinery
 
@@ -25,6 +25,7 @@ defmodule Barkpark.Media.Delivery.Events do
 
   require Logger
   alias Barkpark.Media.Delivery.Cdn
+  alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Tenancy
   alias Barkpark.Webhooks
   alias Barkpark.Webhooks.{Dispatcher, Webhook}
@@ -46,7 +47,7 @@ defmodule Barkpark.Media.Delivery.Events do
     # BACKPRESSURES beyond that (queues, never drops). Each first attempt persists
     # a durable row and (on a retryable failure) SCHEDULES its retry off-slot, so
     # the pool is never saturated by sleeping tasks under a retry storm.
-    endpoints = endpoints(dataset, event)
+    endpoints = endpoints(dataset, event, file)
 
     Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
       Barkpark.WebhookDeliverySupervisor
@@ -130,9 +131,44 @@ defmodule Barkpark.Media.Delivery.Events do
     Map.merge(payload, %{forced: true, referencedByCount: count})
   end
 
+  # `media.updated` carries the changed metadata keys (`dispatch_updated/5`).
+  defp put_override_witness(payload, %{changed: keys}) when is_list(keys),
+    do: Map.put(payload, :changed, keys)
+
   defp put_override_witness(payload, _override), do: payload
 
-  defp endpoints(dataset, event) do
+  @doc """
+  Send `media.updated` with the patched `keys` whose value differs between the
+  `before` and `after_doc` asset documents. Nothing changed, nothing is sent.
+  """
+  @spec dispatch_updated(String.t(), struct(), struct(), struct(), [String.t()]) :: :ok
+  def dispatch_updated(dataset, file, before, after_doc, keys) do
+    case Enum.filter(keys, &(field(before, &1) != field(after_doc, &1))) do
+      [] ->
+        :ok
+
+      changed ->
+        dispatch(dataset, "media.updated", file, after_doc, %{changed: Enum.sort(changed)})
+    end
+  end
+
+  defp field(doc, "title"), do: doc.title
+  defp field(doc, key), do: Map.get(doc.content || %{}, key)
+
+  defp endpoints(dataset, event, file) do
+    config_endpoints(dataset, event) ++ dataset_webhooks(dataset, event, file)
+  end
+
+  # A failed lookup must not fail the upload/edit/delete that fired the event.
+  defp dataset_webhooks(dataset, event, file) do
+    Webhooks.media_webhooks_for(dataset, event, MediaFile.scope_opts(file))
+  rescue
+    e ->
+      Logger.warning("Media webhook: dataset webhook lookup failed: #{Exception.message(e)}")
+      []
+  end
+
+  defp config_endpoints(dataset, event) do
     Application.get_env(:barkpark, :media_webhooks, [])
     |> Keyword.get(:endpoints, [])
     |> Enum.filter(fn endpoint ->
@@ -147,6 +183,29 @@ defmodule Barkpark.Media.Delivery.Events do
   # source event is gone by design), then run the FIRST attempt through the shared
   # dispatcher. A retryable failure is SCHEDULED off-slot by the dispatcher; a
   # crash is recovered by the StuckDeliverySweeper. No in-task sleep.
+  #
+  # A dataset webhook snapshots its id and the body, never its secret; retries
+  # attribute to its row. MUST precede the config clause (a struct is a map).
+  defp deliver(%Webhook{} = webhook, body) do
+    snapshot = %{"webhook_id" => webhook.id, "body" => body}
+
+    case Webhooks.create_media_delivery(snapshot, webhook.id) do
+      {:ok, delivery} ->
+        _ = Dispatcher.deliver_media(webhook, body, delivery)
+        :ok
+
+      {:error, :already_delivered} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Media webhook #{webhook.id}: could not persist delivery row (#{inspect(reason)})"
+        )
+
+        :ok
+    end
+  end
+
   defp deliver(endpoint, body) do
     url = Map.get(endpoint, :url) || Map.get(endpoint, "url")
 
