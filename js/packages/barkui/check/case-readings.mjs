@@ -165,7 +165,6 @@ export const CASE_READINGS = {
       "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage": 4.0,
       "a job prints each part's seconds against its limit, and names the parts over two thirds of it or that none is": 1.6,
       "a job still builds the page of every folder: a folder it does not read that does not build refuses the job": 0.0,
-      "skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted": 2.8,
     },
   },
   open: {
@@ -180,9 +179,6 @@ export const CASE_READINGS = {
       "highlighted rows, the bar: a combobox row with no bar, and a text box that drops aria-controls once its list opens, each fail by name": 9.4,
       "highlighted rows, the bar: an autocomplete bar in its row's own fill fails by name": 5.9,
       "highlighted rows, the bar: a trigger menu bar in the list's ground, and one placed by left, each fail by name": 6.0,
-      "skipped captures: in the menu with its list open, a graphic no reading counts, a CSS background image or a picture loaded from a URL, and a list at opacity under 1, are each red by name": 10.0,
-      "skipped captures: in the menu, a list with no fill or a fill half see-through, over a faint item fill, is red by name against what the page draws behind it": 11.0,
-      "skipped captures: in the menu, a list with no fill in one skin alone, over a faint item fill there, is red by name in that skin and no other": 9.9,
     },
   },
 }
