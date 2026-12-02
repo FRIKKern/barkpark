@@ -736,15 +736,17 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
 });
 
 // Barkpark has no brand colour. The main action is ink: on every surface,
-// --ui-primary is that surface's foreground and --ui-primary-foreground its
-// ground, so a primary fill, dot or edge stands off the ground, and words on
-// it read, at the body text's own contrast. The readings are printed per skin,
+// --ui-primary is that surface's foreground and --ui-primary-foreground the
+// ground it was drawn from (raised and sunken keep the page's, base's), so a
+// primary fill, dot or edge stands off the ground, and words on it read, at the
+// body text's own contrast. The readings are printed per skin,
 // scheme and surface on the 8-bit colours a screen paints.
 test("BarkUI sheet: primary is ink on every surface, the ground's colour on it", (t) => {
   const misses = [], rows = [];
   eachSurface((at, mode, s, get) => {
     if (get("primary") !== get("foreground")) misses.push(`${at}: --ui-primary is ${get("primary")}, not the foreground ${get("foreground")}`);
-    if (get("primary-foreground") !== get("background")) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${get("background")}`);
+    const from = get("background", s === "raised" || s === "sunken" ? "base" : s);
+    if (get("primary-foreground") !== from) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${from}`);
     const bg = paint(get("background")), ink = paint(get("primary")), on = paint(get("primary-foreground"));
     const fill = contrast(ink, bg), words = contrast(on, ink);
     const [hover, pressed] = ["-hover", "-pressed"].map((x) => contrast(on, paint(get(`primary${x}`))));
