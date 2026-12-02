@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
@@ -18,29 +19,26 @@ import (
 // streaming response, not the single JSON body the generic command path decodes.
 func runListen(out *writer, g globals, ctx manifest.Context, args []string) int {
 	if g.help {
-		out.outf("usage: bp listen [type[,type…]]")
+		out.outf("usage: bp listen [type[,type…]] [--query <groq> [--params <json>]] [--ids <id>[,<id>…]]")
+		out.outf("                 [--perspective published|drafts|raw] [--no-result] [--since <eventId>]")
 		out.outf("")
 		out.outf("Stream the live change feed as JSON, one event per line, until Ctrl-C.")
 		out.outf("Optional positional: a comma-separated type list (e.g. `bp listen post,article`).")
+		out.outf("")
+		out.outf("--query <groq>      only documents that match `*[...]` before or after the write;")
+		out.outf("                    each frame carries its transition (appear, update, disappear)")
+		out.outf("--params <json>     the query's parameters as one JSON object: '{\"t\":\"post\"}'")
+		out.outf("--ids <a,b>         only these documents (drafts included)")
+		out.outf("--perspective <p>   published drops drafts; drafts and raw as on reads")
+		out.outf("--no-result         frames carry no document body (includeResult=false)")
+		out.outf("--since <eventId>   replay the events after this id, then stream live")
 		return exitOK
 	}
-	// bp listen takes exactly one non-flag positional: the comma-separated type
-	// list. Reject unknown flags and a second positional instead of silently
-	// dropping them (so `bp listen post article` and `bp listen --type post`
-	// error at exit-usage rather than streaming a mysteriously filtered feed).
-	// Validate before opening any connection, mirroring runExport.
-	types := ""
-	haveTypes := false
-	for _, a := range args {
-		if len(a) > 1 && a[0] == '-' {
-			return usageErrf(out, nil, "unknown listen flag %q (bp listen takes one comma-separated type list)", a)
-		}
-		if haveTypes {
-			return usageErrf(out, nil, "bp listen takes one comma-separated type list (got extra %q)", a)
-		}
-		types = a
-		haveTypes = true
+	opts, code := parseListenArgs(out, args)
+	if code != exitOK {
+		return code
 	}
+	types := opts.Types
 
 	client := apiclient.New(apiclient.Config{
 		BaseURL:   ctx.Server,
@@ -75,7 +73,7 @@ func runListen(out *writer, g globals, ctx manifest.Context, args []string) int 
 	// article mutations too (stranger walk, 2026-09-30). The param still rides
 	// the request for a server that learns to filter.
 	wanted := listenTypeSet(types)
-	err := client.Listen(sigCtx, types, func(event, data string) error {
+	err := client.ListenWith(sigCtx, opts, func(event, data string) error {
 		if !listenEventWanted(wanted, event, data) {
 			return nil
 		}
@@ -98,6 +96,81 @@ func runListen(out *writer, g globals, ctx manifest.Context, args []string) int 
 		return exitGeneric
 	}
 	return 0
+}
+
+// parseListenArgs reads `bp listen`'s type list and flags. Everything is
+// checked here, before any connection opens: an unknown flag, a second
+// positional, bad --params JSON or an unknown perspective exits with the usage
+// code rather than streaming a feed narrowed some other way than asked.
+func parseListenArgs(out *writer, args []string) (apiclient.ListenOptions, int) {
+	var opts apiclient.ListenOptions
+	var params string
+	haveTypes := false
+	for i := 0; i < len(args); {
+		a := args[i]
+		if len(a) < 2 || a[0] != '-' {
+			if haveTypes {
+				return opts, usageErrf(out, nil, "bp listen takes one comma-separated type list (got extra %q)", a)
+			}
+			opts.Types, haveTypes = a, true
+			i++
+			continue
+		}
+		key, inlineVal, hasInline := splitFlagToken(a)
+		if key == "--no-result" {
+			if hasInline {
+				return opts, usageErrf(out, nil, "--no-result takes no value")
+			}
+			opts.NoResult = true
+			i++
+			continue
+		}
+		var dst *string
+		switch key {
+		case "--query":
+			dst = &opts.Query
+		case "--params":
+			dst = &params
+		case "--ids":
+			dst = &opts.IDs
+		case "--perspective":
+			dst = &opts.Perspective
+		case "--since":
+			dst = &opts.Since
+		default:
+			return opts, usageErrf(out, nil, "unknown listen flag %q (bp listen takes a type list, --query, --params, --ids, --perspective, --no-result and --since)", a)
+		}
+		v, ni, err := flagValue(args, i, inlineVal, hasInline, key)
+		if err != nil {
+			return opts, usageErrf(out, nil, "%v", err)
+		}
+		*dst, i = v, ni
+	}
+
+	switch opts.Perspective {
+	case "", "published", "drafts", "raw":
+	default:
+		return opts, usageErrf(out, nil, "invalid --perspective %q (want published|drafts|raw)", opts.Perspective)
+	}
+	if opts.Since != "" {
+		if _, err := strconv.ParseUint(opts.Since, 10, 64); err != nil {
+			return opts, usageErrf(out, nil, "--since %q is not an event id (want the integer eventId of a frame)", opts.Since)
+		}
+	}
+	if params != "" {
+		if opts.Query == "" {
+			return opts, usageErrf(out, nil, "--params needs --query")
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(params), &obj); err != nil || obj == nil {
+			return opts, usageErrf(out, nil, "--params must be one JSON object, e.g. '{\"t\":\"post\"}'")
+		}
+		opts.Params = make(map[string]string, len(obj))
+		for name, raw := range obj {
+			opts.Params[name] = string(raw)
+		}
+	}
+	return opts, exitOK
 }
 
 // listenTypeSet turns `post, article` into its set of names; nil when no type

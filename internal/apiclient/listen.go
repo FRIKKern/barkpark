@@ -55,10 +55,55 @@ var ErrFrameTooLarge = errors.New("sse frame line too large")
 // a 4xx mid-life (401/404) stays immediately fatal. ctx cancellation (Ctrl-C)
 // always exits nil.
 func (c *Client) Listen(ctx context.Context, types string, onEvent func(event, data string) error, onReconnect func()) error {
-	suffix := "/v1/data/listen/" + c.Dataset
-	if types != "" {
-		suffix += "?types=" + url.QueryEscape(types)
+	return c.ListenWith(ctx, ListenOptions{Types: types}, onEvent, onReconnect)
+}
+
+// ListenOptions narrows the listen stream the way the API does (docs/api-v1.md
+// section 7). The zero value streams every event in scope, from now.
+type ListenOptions struct {
+	Types       string            // comma-separated document types (?types=)
+	IDs         string            // comma-separated document ids (?ids=)
+	Query       string            // GROQ `*[...]` filter (?query=); frames carry `transition`
+	Params      map[string]string // query parameters, name -> JSON value (sent as $name=<json>)
+	Perspective string            // published, drafts or raw (?perspective=)
+	NoResult    bool              // includeResult=false: frames carry no `result`
+	Since       string            // event id the first connect resumes after (Last-Event-ID)
+}
+
+// listenSuffix builds the listen path and query string for opts.
+func listenSuffix(dataset string, opts ListenOptions) string {
+	q := url.Values{}
+	if opts.Types != "" {
+		q.Set("types", opts.Types)
 	}
+	if opts.IDs != "" {
+		q.Set("ids", opts.IDs)
+	}
+	if opts.Query != "" {
+		q.Set("query", opts.Query)
+		for name, raw := range opts.Params {
+			q.Set("$"+name, raw)
+		}
+	}
+	if opts.Perspective != "" {
+		q.Set("perspective", opts.Perspective)
+	}
+	if opts.NoResult {
+		q.Set("includeResult", "false")
+	}
+	suffix := "/v1/data/listen/" + dataset
+	if len(q) > 0 {
+		suffix += "?" + q.Encode()
+	}
+	return suffix
+}
+
+// ListenWith is Listen with every narrowing the listen API takes. A non-empty
+// opts.Since is sent as Last-Event-ID on the first connect, so the server
+// replays the events after it before streaming live; reconnects resume from
+// the last id seen, as in Listen.
+func (c *Client) ListenWith(ctx context.Context, opts ListenOptions, onEvent func(event, data string) error, onReconnect func()) error {
+	suffix := listenSuffix(c.Dataset, opts)
 
 	const (
 		maxBackoff      = 30 * time.Second
@@ -69,7 +114,7 @@ func (c *Client) Listen(ctx context.Context, types string, onEvent func(event, d
 		floorBackoff = time.Second
 	}
 
-	var lastEventID string
+	lastEventID := opts.Since
 	backoff := floorBackoff
 	connected := false  // set once a 200 stream has been established at least once
 	consecutive5xx := 0 // 5xx blips since the last healthy 200 stream

@@ -65,7 +65,7 @@ settings and insights tuning verbs.
 | `bp media ls/get/collections/collection-assets/add-member/remove-member/share-collection/revoke-share/relations/checkout/undo-checkout/search/suggest/update/upload/delete` | none / write |
 | `bp search query` | none |
 | `bp dataset stats` | read — dataset content overview (total docs, per-type published/draft, recent activity; SDK `getAnalytics`) |
-| `bp listen [type,…]` | read — SSE live change feed (one JSON event per line; `/v1/data/listen`); resumes via `Last-Event-ID` on drop |
+| `bp listen [type,…]` | read — SSE live change feed (one JSON event per line; `/v1/data/listen`); resumes via `Last-Event-ID` on drop; `--query --params --ids --perspective --no-result --since` as the API |
 | `bp workspace ls/create/project-ls/project-create/dataset-ls/member-ls/member-add/member-rm/member-role` | read / scoped_admin |
 | `bp webhook ls/get/create/update/delete/deliveries/replay/rotate/reenable/test-send` | admin / write — `test-send`/`replay` answer 200 with the verdict INSIDE the body (error-exit-table.md) |
 | `bp token create/ls/revoke` | scoped_admin — mint, inventory and revoke workspace-bound API tokens |
