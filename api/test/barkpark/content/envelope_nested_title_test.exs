@@ -121,7 +121,10 @@ defmodule Barkpark.Content.EnvelopeNestedTitleTest do
   describe "class audit: the seven `_`-prefixed reserved keys" do
     @reserved ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt)
 
-    test "each is storable inside a nested content map and each is still shadowed on read" do
+    @identity ~w(_id _type _rev)
+    @derived_on_read ~w(_draft _publishedId _createdAt _updatedAt)
+
+    test "none of the seven leaks a caller value on read" do
       # This is the CLASS check the row asks for, and its answer is deliberately
       # the OPPOSITE of `title`'s: these seven are declared reserved in the
       # moduledoc, they carry the document's identity/version/lifecycle, and
@@ -132,7 +135,27 @@ defmodule Barkpark.Content.EnvelopeNestedTitleTest do
       for key <- @reserved do
         doc = create!("nt-res-#{String.downcase(key)}", %{"content" => %{key => "HIJACK"}})
 
+        refute Envelope.render(doc)[key] == "HIJACK", "#{key} leaked a caller value"
+      end
+    end
+
+    test "_id, _type and _rev are storable inside a nested content map and shadowed on read" do
+      for key <- @identity do
+        doc = create!("nt-res-id-#{String.downcase(key)}", %{"content" => %{key => "HIJACK"}})
+
         assert doc.content[key] == "HIJACK", "#{key} was not stored — premise dead"
+        refute Envelope.render(doc)[key] == "HIJACK", "#{key} leaked a caller value"
+      end
+    end
+
+    test "the four keys a read derives are dropped from a nested content map on write" do
+      # PR #33116: a read derives _draft/_publishedId/_createdAt/_updatedAt from
+      # the row and drops any stored copy, so a written one was kept but never
+      # shown. The write path now drops them instead of storing dead bytes.
+      for key <- @derived_on_read do
+        doc = create!("nt-res-dr-#{String.downcase(key)}", %{"content" => %{key => "HIJACK"}})
+
+        refute Map.has_key?(doc.content, key), "#{key} was stored inside content"
         refute Envelope.render(doc)[key] == "HIJACK", "#{key} leaked a caller value"
       end
     end

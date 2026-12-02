@@ -16181,3 +16181,13 @@ msgstr "Fjern den doble taggen, og behold den ene oppføringen med styrken du me
 #, elixir-autogen, elixir-format
 msgid "Publish blocked — %{detail}"
 msgstr "Publisering blokkert — %{detail}"
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "e.g. %{example}"
+msgstr "f.eks. %{example}"
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Not a valid date. Use the format %{format}."
+msgstr "Ikke en gyldig dato. Bruk formatet %{format}."

@@ -19,9 +19,10 @@ import { pageOf, startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
 
-// A part's limit: 120 s for each part that runs at the same time (they share the machine). A hang is caught
-// sooner, by each step's own limit (STEP_MS in proofs.mjs).
-export const PART_MS = 120000 * AT_ONCE
+// A part's limit: 360 s, the same whatever number of parts run at the same time (AT_ONCE in capacity.mjs). It stood
+// at 120 s for each of 3 parts that shared the machine; with fewer at once each part has the machine more to itself,
+// and the limit stays where it stood. A hang is caught sooner, by each step's own limit (STEP_MS in proofs.mjs).
+export const PART_MS = 360000
 export const LIGHT_NAMES = ['pressed', 'skins', 'schemes', 'phone', 'noscript']
 
 /** Every --ui-* / --bark-* name the sheet and the base styles define. */

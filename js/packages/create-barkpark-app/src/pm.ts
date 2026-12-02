@@ -14,8 +14,11 @@ const TABLE: Record<PmName, Omit<PmInfo, 'name'>> = {
   bun: { runCommand: 'bun run', installCommand: 'bun install', execCommand: 'bunx' },
 }
 
-export function detectPackageManager(): PmInfo {
-  const name = sniff()
+export const PM_NAMES: readonly PmName[] = ['npm', 'pnpm', 'yarn', 'bun']
+
+/** An explicit choice (--use-npm, --use-pnpm, ...) wins over the sniffed one. */
+export function detectPackageManager(override?: PmName): PmInfo {
+  const name = override ?? sniff()
   return { name, ...TABLE[name] }
 }
 
