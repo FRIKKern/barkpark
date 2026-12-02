@@ -39,7 +39,7 @@ describe("the keys' drive", () => {
     expect(keyVerdict([row('menu-item', { onRow: true }), row('command-item', { driven: true })], ['menu-item', 'command-item'])).toEqual([])
   })
   it('fails a row whose highlight moves while focus stays where nothing points at it', () => {
-    expect(keyVerdict([row('select-item')], ['select-item'])).toEqual([expect.stringMatching(/keys move the highlight to div#select-item-x "X" while focus stays in input#box "": .*the row needs the ink bar$/)])
+    expect(keyVerdict([row('select-item')], ['select-item'])).toEqual([expect.stringMatching(/keys move the highlight to div#select-item-x "X" while focus stays in input#box "", .*: the row needs the ink bar$/)])
   })
   it('fails a fifth slot driven from a text box that BAR_ROWS does not name', () => {
     expect(keyVerdict([row('listbox-item', { driven: true })], ['listbox-item'])).toEqual([expect.stringMatching(/listbox-item rows .* BAR_ROWS \(check\/highlight\.mjs\) does not name them/)])
