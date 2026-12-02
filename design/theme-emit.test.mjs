@@ -483,7 +483,7 @@ test("BarkUI sheet: every surface reads in every skin and mode, raised and sunke
         const fg = contrast(get(`--bark-${s}-foreground`), bg);
         const quiet = contrast(get(`--bark-${s}-muted-foreground`), bg);
         assert.ok(fg >= 4.5, `${name}/${mode}/${s}: foreground ${fg.toFixed(2)} under 4.5`);
-        assert.ok(quiet >= 3, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 3`);
+        assert.ok(quiet >= 4.5, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 4.5`);
         const d = Object.fromEntries(DEPTHS.map(([, k]) => [k, L(get(`--bark-${s}-depth-${k}`))]));
         const g = L(bg), e = 1e-6;
         assert.ok(d.m2 < d.m1 && d.m1 < g, `${name}/${mode}/${s}: negative depths not below the ground in order`);
