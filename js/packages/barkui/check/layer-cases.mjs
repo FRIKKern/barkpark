@@ -228,6 +228,9 @@ async function overTwoGrounds() {
   }
 }
 
+/** The words every UNSEEN_UNDER fail starts with, whatever element it names. */
+const UNSEEN_ANY = UNSEEN_UNDER('\u0000').split('\u0000')[0]
+
 /** A capture skipped where the reading reads it is red by name, never green. The popover with no fill of its own,
     over the page: read as the check reads it, it takes the capture behind it and passes the reading's own rows; told
     that nothing in it stands on the page behind (seeThrough) it reads its ground all the same, and that is red by
@@ -249,7 +252,7 @@ async function wrongSkips() {
     const rows = {}
     const before = { ...skipped }
     const sound = verdict(await readView(page, part)).fails
-    rows['a box with no fill, read as the check reads it: the capture behind it taken, and no ground read unseen'] = skipped.under === before.under && !sound.some((f) => f.includes(UNSEEN_UNDER('')))
+    rows['a box with no fill, read as the check reads it: the capture behind it taken, and no ground read unseen'] = skipped.under === before.under && !sound.some((f) => f.includes(UNSEEN_ANY))
     await page.barkCheck(() => {
       window.__barkCheck.seeThrough = () => false
     })
@@ -262,6 +265,62 @@ async function wrongSkips() {
     const icons = await readView(page, part).then(() => 'read', (e) => String(e.message))
     rows['the stage with its icons, the capture with every graphic unpainted skipped by a wrong count: red by name'] = icons.includes('the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ')
     if (!Object.values(rows).every(Boolean)) console.log(`    with the capture: ${JSON.stringify(sound)}; told none stands on it: ${JSON.stringify(told)}; told no graphic: ${icons}`)
+    return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+// A named box with no fill of its own, holding one highlighted row on a fill of its own: the row's list ground is
+// what the page draws behind the box, read from the capture behind it.
+const ROW_POPOVER = `
+<div data-demo-row>
+  <span data-demo-label>A row in a popover</span>
+  <ui-button><button id="button-rows-open" data-slot="button" type="button" popovertarget="button-rows">Rows</button></ui-button>
+  <div id="button-rows" popover><div id="button-row" role="menuitem" tabindex="-1" data-highlighted="">Rename</div></div>
+</div>
+`
+const ROW_LAYER = { box: '#button-rows', open: { click: '#button-rows-open' }, close: { keys: ['Escape'] } }
+const UNREAD_ROW = (at) => `the ground under the highlighted row at ${at} could not be read`
+
+/** A highlighted row whose ground cannot be read is red by name, never green. Read as the check reads it, the row's
+    list ground comes from the capture behind its box, and no such fail is said. Then that capture is taken as
+    before, but reads no colour where the row's list stands, as a sample outside the capture does: the row is red
+    by name, where a comparison with no colour would hold no fail. */
+async function unreadRow() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    appendFileSync(join(dir, 'button', 'example.html'), ROW_POPOVER)
+    named(join(dir, 'button'), [ROW_LAYER])
+    const css = [
+      '#button-rows { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px; border: 0; background-color: transparent; color: rgb(0, 0, 0); font: 16px/1.4 sans-serif; }',
+      '#button-row { display: block; padding: 4px 8px; background-color: rgb(225, 225, 225); }',
+    ].join('\n')
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    await clickOn(page, '#button-rows-open')
+    const at = 'div#button-row "Rename"'
+    const rows = {}
+    const before = { ...skipped }
+    const sound = verdict(await readView(page, part)).fails
+    rows['a highlighted row in a box with no fill, read as the check reads it: the capture behind the box taken, and its ground read'] = skipped.under === before.under && !sound.some((f) => f.includes(UNREAD_ROW(at)))
+    await page.barkCheck(() => {
+      const h = window.__barkCheck
+      const under = h.under
+      h.under = async (...args) => {
+        await under(...args)
+        const read = h.state.under
+        if (read) h.state.under = (el) => (el.id === 'button-rows' ? null : read(el))
+      }
+    })
+    const told = verdict(await readView(page, part)).fails
+    rows['the same row, its ground reading no colour from the capture: red by name'] = told.some((f) => f.startsWith(UNREAD_ROW(at)))
+    if (!Object.values(rows).every(Boolean)) console.log(`    read as the check reads it: ${JSON.stringify(sound)}; its ground no colour: ${JSON.stringify(told)}`)
     return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
   } finally {
     await browser.close()
@@ -479,5 +538,9 @@ export const LAYER_CASES = [
   {
     name: 'skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted',
     direct: wrongSkips,
+  },
+  {
+    name: 'highlighted rows: a row whose ground cannot be read is red by name and never green',
+    direct: unreadRow,
   },
 ]
