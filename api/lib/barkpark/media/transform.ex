@@ -42,6 +42,8 @@ defmodule Barkpark.Media.Transform do
   WebP keys do not change.
   """
 
+  alias Barkpark.Media.Transform.Bounds
+
   @fits ~w(clip crop fill fillmax max min scale)
   @crop_modes ~w(center focalpoint entropy attention top bottom left right)
   @formats ~w(jpg png webp avif)
@@ -86,7 +88,9 @@ defmodule Barkpark.Media.Transform do
   # applied; `sat` is applied at -100 (grayscale) and ignored otherwise; `sharp`
   # sharpens as Sanity's CDN does (`sharpness/1`); `quality` stands in for `q`.
   # A parameter that does not change the output stays out of the cache key.
-  @params ~w(w h fit crop rect fp-x fp-y fm q auto dpr blur bg pad flip or invert sat sharp quality)
+  # `min-w`/`max-w`/`min-h`/`max-h` clamp `w`/`h` after `dpr` (`Transform.Bounds`).
+  @params ~w(w h fit crop rect fp-x fp-y fm q auto dpr blur bg pad flip or invert sat sharp quality
+             min-w max-w min-h max-h)
 
   # Transform vocabulary a request may carry that Barkpark refuses (400) rather
   # than ignores. Empty since task-e1512b7d39b345c2.
@@ -139,6 +143,7 @@ defmodule Barkpark.Media.Transform do
   @spec parse(map()) :: {:ok, plan()} | {:error, {:invalid_param, String.t(), String.t()}}
   def parse(params) when is_map(params) do
     with {:ok, params} <- apply_dpr(params),
+         {:ok, params} <- Bounds.clamp_size(params),
          {:ok, w} <- dimension(params, "w"),
          {:ok, h} <- dimension(params, "h"),
          {:ok, fit} <- enum(params, "fit", @fits, "clip"),
