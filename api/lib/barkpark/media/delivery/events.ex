@@ -3,8 +3,13 @@ defmodule Barkpark.Media.Delivery.Events do
   Outbound webhooks for the media lifecycle (`media.uploaded`, `media.processed`,
   `media.deleted`).
 
-  Endpoints are configured via `:media_webhooks, :endpoints` — separate from
-  document webhooks because media events are blob-centric.
+  Two kinds of endpoint receive them: the app-config endpoints under
+  `:media_webhooks, :endpoints`, and the dataset's content webhooks (`webhooks`
+  rows) whose `events` NAME the media event (`Webhooks.media_webhooks_for/3`,
+  scoped to the file's workspace/project like the document fan-out). A content
+  webhook is signed with its own live secret, and its durable row carries its
+  `endpoint_id` instead of a snapshotted secret. `media.updated` fires on a
+  metadata PATCH and carries `changed_keys`.
 
   ## Converged onto the shared durable-row retry machinery
 
@@ -38,7 +43,45 @@ defmodule Barkpark.Media.Delivery.Events do
   @spec dispatch(String.t(), String.t(), struct(), struct() | nil, map() | nil) :: :ok
   def dispatch(dataset, event, file, doc \\ nil, override \\ nil)
       when is_binary(dataset) and is_binary(event) do
-    body = Jason.encode!(build_payload(event, dataset, file, doc, override))
+    fan_out(dataset, event, file, build_payload(event, dataset, file, doc, override))
+  end
+
+  @doc """
+  Dispatch `media.updated` after an asset's metadata changed. `changed_keys` (the
+  metadata field names whose value moved) ride the payload as `changed_keys`;
+  an empty list sends nothing.
+  """
+  @spec dispatch_updated(String.t(), struct(), struct() | nil, [String.t()]) :: :ok
+  def dispatch_updated(_dataset, _file, _doc, []), do: :ok
+
+  def dispatch_updated(dataset, file, doc, changed_keys)
+      when is_binary(dataset) and is_list(changed_keys) do
+    payload =
+      "media.updated"
+      |> build_payload(dataset, file, doc)
+      |> Map.put(:changed_keys, changed_keys)
+
+    fan_out(dataset, "media.updated", file, payload)
+  end
+
+  @doc """
+  The metadata fields (`Media.metadata_fields/0`) whose value differs between
+  two versions of an asset document. `title` is the document title; every other
+  field lives in `content`. A nil document reads as all-nil.
+  """
+  @spec changed_metadata_keys(struct() | nil, struct() | nil) :: [String.t()]
+  def changed_metadata_keys(before, after_doc) do
+    Enum.filter(Barkpark.Media.metadata_fields(), fn key ->
+      metadata_value(before, key) != metadata_value(after_doc, key)
+    end)
+  end
+
+  defp metadata_value(nil, _key), do: nil
+  defp metadata_value(doc, "title"), do: Map.get(doc, :title)
+  defp metadata_value(doc, key), do: Map.get(Map.get(doc, :content) || %{}, key)
+
+  defp fan_out(dataset, event, file, payload) do
+    body = Jason.encode!(payload)
 
     # Bounded fan-out: one outer supervised Task keeps the caller non-blocking;
     # inside it, async_stream_nolink on the dedicated WebhookDeliverySupervisor
@@ -46,7 +89,7 @@ defmodule Barkpark.Media.Delivery.Events do
     # BACKPRESSURES beyond that (queues, never drops). Each first attempt persists
     # a durable row and (on a retryable failure) SCHEDULES its retry off-slot, so
     # the pool is never saturated by sleeping tasks under a retry storm.
-    endpoints = endpoints(dataset, event)
+    endpoints = endpoints(dataset, event) ++ dataset_webhooks(dataset, event, file)
 
     Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
       Barkpark.WebhookDeliverySupervisor
@@ -141,6 +184,43 @@ defmodule Barkpark.Media.Delivery.Events do
 
       endpoint_dataset in [nil, "", dataset] and event in List.wrap(events)
     end)
+  end
+
+  # The dataset's content webhooks that name this event, in the file's tenant
+  # envelope. The lookup runs in the caller (not the fan-out task) so a DB error
+  # surfaces where the event was raised.
+  defp dataset_webhooks(dataset, event, file) do
+    Webhooks.media_webhooks_for(dataset, event,
+      workspace_id: Map.get(file, :workspace_id),
+      project_id: Map.get(file, :project_id)
+    )
+  end
+
+  # A content webhook: the durable row names the endpoint (`endpoint_id`) and
+  # snapshots only url + body, never the secret — a resumed attempt re-reads the
+  # live row and signs with its CURRENT secret (`PayloadRebuild`), exactly as a
+  # document delivery does, and the endpoint's failure streak counts it.
+  defp deliver(%Webhook{} = webhook, body) do
+    snapshot = %{"url" => webhook.url, "body" => body, "endpoint_id" => webhook.id}
+
+    case Webhooks.create_media_delivery(snapshot, webhook.id) do
+      {:ok, delivery} ->
+        _ = Dispatcher.deliver_media(webhook, body, delivery)
+        :ok
+
+      # Same event already has its row for this endpoint: delivered, do nothing.
+      {:error, :already_delivered} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Media webhook #{webhook.id}: could not persist durable delivery row " <>
+            "(#{inspect(reason)}); single best-effort attempt"
+        )
+
+        single_shot(webhook.url, webhook.secret, body)
+        :ok
+    end
   end
 
   # Persist a durable media delivery row (snapshotting url/secret/body — media's

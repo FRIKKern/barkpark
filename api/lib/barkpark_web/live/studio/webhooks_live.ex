@@ -46,7 +46,10 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
 
   on_mount {BarkparkWeb.WriteAdmissionLive, :refuse_while_held}
 
-  @events ~w(create update publish unpublish delete discardDraft)
+  # Media events are listed after the document ones; a webhook gets one only
+  # when it is ticked (no box ticked still means every DOCUMENT event).
+  @media_events Barkpark.Webhooks.Webhook.media_events()
+  @events ~w(create update publish unpublish delete discardDraft) ++ @media_events
   @blank_form %{"name" => "", "url" => "", "events" => [], "types" => ""}
   @delivery_page 25
 

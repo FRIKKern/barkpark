@@ -12,7 +12,7 @@ defmodule BarkparkWeb.V1.MediaController do
   alias Barkpark.Content.Errors
   alias Barkpark.Media
   alias Barkpark.Media.Storage.{Access, Actor, Checkout, MediaFile, Relations}
-  alias Barkpark.Media.Delivery.AssetResponse
+  alias Barkpark.Media.Delivery.{AssetResponse, Events}
   alias Barkpark.Media.{Usage, WhereUsed}
   alias Barkpark.Search.{MediaIntelligence, SurfaceConfigs, Synonyms}
   alias Barkpark.Media.Delivery.SearchParams, as: MediaSearchParams
@@ -697,10 +697,14 @@ defmodule BarkparkWeb.V1.MediaController do
     with :ok <- require_write(conn),
          {:ok, file} <- Media.get_file(id, scope_opts(conn)),
          :ok <- ensure_dataset(file, dataset),
-         doc = asset_doc(file, dataset),
-         :ok <- ensure_edit(conn, file, doc),
+         before = asset_doc(file, dataset),
+         :ok <- ensure_edit(conn, file, before),
          {:ok, file} <- maybe_set_source_id(file, params),
          {:ok, doc} <- Media.patch_asset_metadata(file, metadata, dataset) do
+      # A site caching alt text or tags hears of the edit: media.updated names
+      # the metadata keys whose value moved (nothing fires when none did).
+      Events.dispatch_updated(dataset, file, doc, Events.changed_metadata_keys(before, doc))
+
       json(conn, %{
         result: AssetResponse.render(file, doc, render_opts(conn, params, dataset: dataset)),
         syncTags: sync_tags(dataset, file.id)

@@ -241,6 +241,30 @@ defmodule Barkpark.Webhooks do
   end
 
   @doc """
+  The deliverable content webhooks of `dataset` that NAME the media `event`.
+
+  Unlike `active_webhooks_for/4`, an empty `events` list does not match: a media
+  event reaches only a webhook that lists it. `types` is not consulted (a blob
+  has no document type). Audit and chat_blocked subscribers are excluded, and
+  `opts` (`:workspace_id` / `:project_id` from the media file) scope the
+  selection exactly as the document fan-out does, failing closed when the file
+  names no workspace.
+  """
+  def media_webhooks_for(dataset, event, opts \\ []) when is_binary(dataset) do
+    now = DateTime.utc_now()
+
+    Webhook
+    |> where([w], w.dataset == ^dataset)
+    |> deliverable(now)
+    |> where([w], fragment("? = '{}'", w.audit_categories))
+    |> where([w], is_nil(w.blocked_threshold_s))
+    |> where([w], fragment("? @> ARRAY[?]::varchar[]", w.events, ^event))
+    |> event_scope(opts)
+    |> Repo.all()
+    |> Enum.filter(&probe_due?(&1, now))
+  end
+
+  @doc """
   Active AUDIT-event subscriptions matching an emitted event (era-w7): a
   non-empty `audit_categories` that CONTAINS the event's category, and (if
   `audit_actions` is set) that CONTAINS the action. Org scope: a subscription
@@ -510,10 +534,11 @@ defmodule Barkpark.Webhooks do
 
   Returns `{:error, :already_delivered}` when the key is already claimed.
   """
-  def create_media_delivery(payload_snapshot) when is_map(payload_snapshot) do
+  def create_media_delivery(payload_snapshot, endpoint_id \\ nil) when is_map(payload_snapshot) do
     changeset =
       Delivery.changeset(%Delivery{}, %{
         source_kind: "media",
+        endpoint_id: endpoint_id,
         status: "pending",
         attempts: 0,
         payload_snapshot: payload_snapshot,
@@ -538,15 +563,29 @@ defmodule Barkpark.Webhooks do
   # Derive the STABLE media dedup key, or nil when the snapshot carries no
   # identity we can honestly key on. Public-for-test (`@doc false`) so the
   # derivation can be asserted directly rather than inferred from an insert.
-  def media_dedupe_key(%{"url" => url, "body" => body})
+  #
+  # `media.updated` keys NULL: every metadata edit is its own event, so a second
+  # edit of the same file must not be refused as a duplicate of the first. A
+  # dataset webhook (`"endpoint_id"` in the snapshot) adds its id, so two
+  # webhooks sharing a URL each get their row; a config endpoint's key is
+  # unchanged.
+  def media_dedupe_key(%{"url" => url, "body" => body} = snapshot)
       when is_binary(url) and is_binary(body) do
     case Jason.decode(body) do
+      {:ok, %{"event" => "media.updated"}} ->
+        nil
+
       {:ok, %{"event" => event, "dataset" => dataset, "media_file_id" => file_id}}
       when is_binary(event) and is_binary(dataset) and not is_nil(file_id) ->
+        endpoint = snapshot |> Map.get("endpoint_id") |> List.wrap() |> Enum.map(&to_string/1)
+
         digest =
           :crypto.hash(
             :sha256,
-            Enum.join([@media_dedupe_version, dataset, event, to_string(file_id), url], "\n")
+            Enum.join(
+              [@media_dedupe_version, dataset, event, to_string(file_id), url] ++ endpoint,
+              "\n"
+            )
           )
 
         "media:" <> Base.encode16(digest, case: :lower)
