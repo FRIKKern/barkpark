@@ -1246,7 +1246,15 @@ export interface PatchBuilder {
    * @throws BarkparkValidationError on a non-array, non-string key, or system field.
    */
   unset(keys: string[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement array mutations. */
+  /**
+   * Insert `items` before or after the array item at `selector`, or replace it
+   * (Sanity's `{before|after|replace: path, items}`). The path is sent as written:
+   * `'tags[-1]'`, `'tags[0]'`, `'items[_key=="a"]'`, `'seo.keywords[0]'`. One
+   * insert per patch; use a transaction for several. A path that matches no item
+   * changes nothing and the result carries a `patch.path_unmatched` warning.
+   * @throws BarkparkValidationError on a bad position, non-array `items`, an empty
+   *   path, a system field, or a second insert on one patch.
+   */
   insert(at: 'before' | 'after' | 'replace', selector: string, items: unknown[]): PatchBuilder
   /**
    * Append items to the END of a top-level array field. The `selector` is the
@@ -1262,7 +1270,14 @@ export interface PatchBuilder {
    *   selector, or a system field.
    */
   prepend(selector: string, items: unknown[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement patch.diffMatchPatch. */
+  /**
+   * Apply diff-match-patch text (`patch_toText` output) to the string at each
+   * path: `{body: '@@ -1,5 +1,5 @@ …'}`. The server merges it into the current
+   * text, so concurrent edits to other spans survive; a hunk that no longer
+   * matches is skipped, and unparsable patch text is refused (422).
+   * @throws BarkparkValidationError on a non-object, a non-string patch, an
+   *   empty path, or a system field.
+   */
   diffMatchPatch(fields: Record<string, string>): PatchBuilder
   /** Send the patch as a single-op mutation. Supply `ifMatch` for optimistic concurrency. */
   commit(opts?: CommitOptions): Promise<MutateResult>

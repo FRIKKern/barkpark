@@ -196,13 +196,63 @@ describe('createPatch', () => {
     expect(() => createPatch(config, 'p1', 'post').unset(['_rev'])).toThrow(/system field/)
   })
 
-  it('insert / diffMatchPatch (still Phase 1A) throw helpful errors', () => {
-    expect(() => createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x'])).toThrow(
-      /Phase 1A/,
+  it('insert() and diffMatchPatch() send their wire ops; keyed paths go as written', async () => {
+    const seen: Array<Record<string, unknown>> = []
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as {
+          mutations: Array<{ patch: Record<string, unknown> & { id: string } }>
+        }
+        const patch = body.mutations[0]!.patch
+        seen.push(patch)
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: patch.id, operation: 'update', document: fakeDoc(patch.id, {}) }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
     )
-    expect(() => createPatch(config, 'p1', 'post').diffMatchPatch({ body: '@@ -1 +1 @@' })).toThrow(
-      /patch\.diffMatchPatch.*Phase 1A/,
-    )
+
+    await createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x']).commit()
+    await createPatch(config, 'p1', 'post')
+      .insert('before', 'items[_key=="a"]', [{ _key: 'b' }])
+      .commit()
+    await createPatch(config, 'p1', 'post').insert('replace', 'tags[0]', ['y', 'z']).commit()
+    await createPatch(config, 'p1', 'post')
+      .diffMatchPatch({ body: '@@ -1,5 +1,5 @@\n-Hello\n+Howdy\n' })
+      .diffMatchPatch({ 'seo.title': '@@ -1 +1 @@\n-a\n+b\n' })
+      .commit()
+
+    expect(seen.map((p) => p.insert)).toEqual([
+      { after: 'tags[-1]', items: ['x'] },
+      { before: 'items[_key=="a"]', items: [{ _key: 'b' }] },
+      { replace: 'tags[0]', items: ['y', 'z'] },
+      undefined,
+    ])
+    expect(seen[3]!.diffMatchPatch).toEqual({
+      body: '@@ -1,5 +1,5 @@\n-Hello\n+Howdy\n',
+      'seo.title': '@@ -1 +1 @@\n-a\n+b\n',
+    })
+    expect(seen[0]!).not.toHaveProperty('diffMatchPatch')
+  })
+
+  it('insert() and diffMatchPatch() reject a bad shape before any request', () => {
+    // onUnhandledRequest: 'error' — and no handler is set — so a request would fail loudly.
+    const p = () => createPatch(config, 'p1', 'post')
+    const bad: Array<() => unknown> = [
+      () => p().insert('into' as 'after', 'tags[0]', ['x']),
+      () => p().insert('after', 'tags[0]', 'x' as unknown as unknown[]),
+      () => p().insert('after', '', ['x']),
+      () => p().insert('after', '[0]', ['x']),
+      () => p().insert('after', '_rev', ['x']),
+      () => p().insert('after', 'tags[0]', ['x']).insert('before', 'tags[0]', ['y']),
+      () => p().diffMatchPatch('@@ -1 +1 @@' as unknown as Record<string, string>),
+      () => p().diffMatchPatch(['x'] as unknown as Record<string, string>),
+      () => p().diffMatchPatch({ body: 1 as unknown as string }),
+      () => p().diffMatchPatch({ _type: '@@ -1 +1 @@' }),
+      () => p().diffMatchPatch({ '': '@@ -1 +1 @@' }),
+    ]
+    for (const call of bad) expect(call).toThrow(BarkparkValidationError)
   })
 
   it('append()/prepend() send patch.append/patch.prepend wire ops (Phase-1B)', async () => {
