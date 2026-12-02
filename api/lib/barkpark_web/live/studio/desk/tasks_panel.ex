@@ -20,6 +20,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   task is done (or on the tab, when the task is not listed there). The previous and next buttons stay focusable at
   the ends (`aria-disabled`), so the focus stays on them.
 
+  While open it is live, as TanStack's: a task saved elsewhere reads the list
+  and the open task again (`refresh/0`, sent by `DeskLive`).
+
   The open state is `DeskLive`'s (`:desk_tasks_open?`), so the navbar's
   button shows `aria-pressed`; the list and the view are this component's.
   """
@@ -29,6 +32,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias Phoenix.LiveView.JS
+
+  @doc """
+  Asks the open sidebar to read again: a task was saved elsewhere. Several
+  changes in a burst are one read (`DeskLive` waits a moment first).
+  """
+  def refresh, do: send_update(__MODULE__, id: "dk-tasks", refresh: true)
 
   @doc "The navbar's Tasks button. Under 900 px it gives way to the drawer's."
   attr :open, :boolean, default: false
@@ -73,7 +82,25 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     {:ok, assign(socket, tab: "all", task: nil, walk: [], back_to: nil, lists: %{})}
   end
 
+  # A task saved elsewhere (`DeskLive`, `refresh/0`): read the list and the
+  # open task again. A refresh never moves the focus; a task that is gone
+  # from the desk's scope goes back to the list.
   @impl true
+  def update(%{refresh: true}, socket) do
+    socket = socket |> assign(back_to: nil) |> load()
+
+    case socket.assigns.task do
+      nil ->
+        {:ok, socket}
+
+      %{doc_id: id} ->
+        case TasksRead.get(id, read_opts(socket)) do
+          nil -> {:ok, assign(socket, task: nil, back_to: :tab)}
+          task -> {:ok, assign(socket, task: task)}
+        end
+    end
+  end
+
   def update(assigns, socket) do
     target_moved? = Map.get(socket.assigns, :target, :unset) != assigns[:target]
     # A live patch to another dataset, workspace or project: the rows read
