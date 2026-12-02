@@ -1,6 +1,6 @@
 defmodule BarkparkWeb.Plugs.SanityErrorBody do
   @moduledoc """
-  On the Sanity-shaped read paths (`/v<apiVersion>/data/query|doc|listen/…`), an
+  On the Sanity-shaped paths (`/v<apiVersion>/data/query|doc|listen|actions/…`), an
   error body also carries what `@sanity/client` reads, so `ClientError.message`
   names the cause instead of "GET-request to … resulted in HTTP 404"
   (task-0db87287cc6fc325).
@@ -18,7 +18,7 @@ defmodule BarkparkWeb.Plugs.SanityErrorBody do
 
   import Plug.Conn
 
-  @path ~r"/v(1|\d{4}-\d{2}-\d{2})/data/(query|doc|listen)/"
+  @path ~r"/v(1|\d{4}-\d{2}-\d{2})/data/(query|doc|listen|actions)/"
 
   @impl true
   def init(opts), do: opts

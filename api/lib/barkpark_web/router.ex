@@ -4034,6 +4034,9 @@ defmodule BarkparkWeb.Router do
     # controller, with Sanity's exact-id semantics. Server-side only: no CORS
     # on this path (an owner decision, task-5e59bca0170d8eda).
     post("/v:api_version/data/mutate/:dataset", MutateController, :mutate)
+    # Sanity's Actions API (`client.action()`, Studio document actions): each
+    # action runs as the mutation above would, in one batch.
+    post("/v:api_version/data/actions/:dataset", ActionsController, :actions)
     post("/v1/data/doc/:dataset/:type/:doc_id/ops", DocumentOpsController, :apply_op)
     post("/v1/data/disconnect/:dataset/:doc_id", DisconnectController, :create)
 
