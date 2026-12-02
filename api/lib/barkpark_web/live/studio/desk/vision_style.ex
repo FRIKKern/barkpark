@@ -125,7 +125,9 @@ defmodule BarkparkWeb.Studio.Desk.VisionStyle do
       .dk .dk-vision-saved-update { align-self: flex-start; }
       @media (max-width: 600px) {
         .dk .dk-vision { overflow-y: auto; }
-        .dk .dk-vision-saved { flex-basis: auto; border-left: 0; border-top: 1px solid var(--dk-border); }
+        .pane-layout.dk:has(> .dk-vision-saved) { flex-direction: column; overflow-y: auto; }
+        .pane-layout.dk:has(> .dk-vision-saved) > .dk-vision { flex: none; overflow: visible; }
+        .dk .dk-vision-saved { flex: none; overflow: visible; border-left: 0; border-top: 1px solid var(--dk-border); }
         .dk .dk-vision-top { flex-direction: column; gap: 0; }
         .dk .dk-vision-field, .dk .dk-vision-url { flex: none; }
         .dk .dk-vision-body { flex: none; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
