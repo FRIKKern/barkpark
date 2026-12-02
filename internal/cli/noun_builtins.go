@@ -194,6 +194,16 @@ var nounBuiltins = []nounBuiltin{
 		},
 	},
 	{
+		Noun:     "media",
+		Verb:     "upload",
+		Summary:  "With several files, a folder or a batch flag: upload them a few at a time, one line per file (one file is the manifest verb).",
+		GateHint: "<file|dir>...",
+		When:     func(g globals, tail []string) bool { return mediaUploadBatchGated(tail) },
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runMediaUploadBatch(out, g, ctx, tail)
+		},
+	},
+	{
 		Noun:    "schema",
 		Verb:    "pull",
 		Summary: "Write every schema of the dataset to a folder, one <name>.json per schema.",
