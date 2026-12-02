@@ -10,7 +10,7 @@ The showroom is the scoreboard ([0004](docs/decisions/0004-ready-before-any-swit
 | Light | On means |
 |---|---|
 | Pressed by real keys | Every step in the part's `press.mjs` ran with real key presses or clicks and got the result it expects; where the part lists them, a screen reader gets the role, name and states it promises |
-| Every skin | Every colour on every element in the part is one of the sheet's variables and changes with the skin; every visible thing draws in full; text reads at 4.5:1 and graphics at 3:1; every control's edge or fill stands at 3:1 off its ground; the focus ring's edge reads at 3:1 on every Tab stop |
+| Every skin | Every colour on every element in the part is one of the sheet's variables and changes with the skin; every visible thing draws in full; text reads at 4.5:1 and graphics at 3:1; every control's edge or fill stands at 3:1 off its ground; the focus ring's edge reads at 3:1 on every Tab stop on the base surface (the sheet test holds the ring on every surface and depth) |
 | Light and dark | Dark paints values of its own in every skin, and the same rules hold there |
 | Phone width | The part is read in full in a 390px window, in every skin and scheme |
 | Printed with no script | With scripts off, everything in the part that carries text or an icon is printed, seen and painted from the sheet, with text at 4.5:1 |

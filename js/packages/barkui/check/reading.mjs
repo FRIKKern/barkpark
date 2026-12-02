@@ -11,6 +11,9 @@ export const skipped = { readings: 0, layer: 0, graphics: 0, under: 0 }
 /** The fail for a reading that took no capture behind the open boxes, as nothing in them stood on what the page
     draws there, and then read a ground from it all the same: never green. */
 export const UNSEEN_UNDER = (at) => `the check took no capture behind the open boxes, as nothing in them stood on it, yet ${at} reads its ground from it`
+/** The fail for a control whose ground cannot be read (boundary.mjs boundaries): its boundary is not measured, and
+    never passes in silence. */
+export const UNREAD_CONTROL = (at) => `the ground under the control at ${at} could not be read, so its boundary cannot be measured at 3:1`
 
 /** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. */
 export async function readView(page, part, waits = []) {
@@ -172,6 +175,7 @@ export function verdict(view, where = '', waits = []) {
   for (const at of view.grown ?? []) fails.push(`${where}a reader put a child into ${at}, an element it measures`)
   for (const at of view.empty) fails.push(`${where}control has nothing to show at ${at}`)
   for (const at of view.unlabelled) fails.push(`${where}text-only ${at} has no text label`)
+  for (const at of view.bounds.unread ?? []) fails.push(`${where}${UNREAD_CONTROL(at)}`)
   for (const m of view.bounds.misnamed) if (m.ratio < 3) fails.push(`${where}text-only ${m.at} draws its ${m.by} at ${fmt(m.ratio)}:1; drop it or meet 3:1`)
   // Highlighted rows (boundary.mjs): a bar missing or misplaced, a quiet fill under one step, a row that moves.
   for (const f of view.bounds.highlight?.fails ?? []) fails.push(`${where}${f}`)
