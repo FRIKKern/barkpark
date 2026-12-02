@@ -15727,6 +15727,11 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
+msgid "Change status"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
 msgid "Go to next task"
 msgstr ""
 
