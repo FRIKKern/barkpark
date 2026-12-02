@@ -1,0 +1,38 @@
+<div data-demo-row inert>
+  <span data-demo-label>Link box: with text, focus, invalid, invalid with focus, read-only, disabled</span>
+  <input id="autocomplete-plant-arrows-pin-text" data-slot="autocomplete-input" role="combobox" aria-label="With text" aria-autocomplete="list" aria-expanded="false" data-closed="" value="/docs/links">
+  <input id="autocomplete-plant-arrows-pin-focus" data-slot="autocomplete-input" role="combobox" aria-label="With focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-pin="focus-visible" value="/docs/">
+  <input id="autocomplete-plant-arrows-pin-invalid" data-slot="autocomplete-input" role="combobox" aria-label="Invalid" aria-autocomplete="list" aria-expanded="false" data-closed="" data-invalid="" aria-invalid="true" value="docs links">
+  <input id="autocomplete-plant-arrows-pin-invalid-focus" data-slot="autocomplete-input" role="combobox" aria-label="Invalid, with focus" aria-autocomplete="list" aria-expanded="false" data-closed="" data-invalid="" aria-invalid="true" data-pin="focus-visible" value="docs/">
+  <input id="autocomplete-plant-arrows-pin-readonly" data-slot="autocomplete-input" role="combobox" aria-label="Read-only" aria-autocomplete="list" aria-expanded="false" data-closed="" data-readonly="" readonly value="/docs/install">
+  <input id="autocomplete-plant-arrows-pin-disabled" data-slot="autocomplete-input" role="combobox" aria-label="Disabled" aria-autocomplete="list" aria-expanded="false" data-closed="" data-disabled="" disabled value="/blog/spring">
+</div>
+<div data-demo-row inert>
+  <span data-demo-label>Suggestions: at rest and highlighted; and nothing matches</span>
+  <div id="autocomplete-plant-arrows-pin-list" data-slot="autocomplete-content" data-open="">
+    <div id="autocomplete-plant-arrows-pin-listbox" data-slot="autocomplete-list" role="listbox" aria-label="Pinned suggestions">
+      <div id="autocomplete-plant-arrows-pin-install" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/install</div>
+      <div id="autocomplete-plant-arrows-pin-links" data-slot="autocomplete-item" role="option" aria-selected="true" data-highlighted="">/docs/links</div>
+    </div>
+  </div>
+  <div id="autocomplete-plant-arrows-pin-none" data-slot="autocomplete-content" data-open="">
+    <div id="autocomplete-plant-arrows-pin-empty" data-slot="autocomplete-empty" role="status" data-empty="">No page matches</div>
+  </div>
+</div>
+<div data-demo-row>
+  <ui-field id="autocomplete-plant-arrows-link-field" data-slot="field">
+    <ui-field-label id="autocomplete-plant-arrows-link-label" data-slot="field-label" for="autocomplete-plant-arrows-link-input">Link</ui-field-label>
+    <ui-autocomplete id="autocomplete-plant-arrows-link">
+      <ui-autocomplete-input><input id="autocomplete-plant-arrows-link-input" data-slot="autocomplete-input" placeholder="Type a page address" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off" autocapitalize="none" spellcheck="false" data-closed=""></ui-autocomplete-input>
+      <ui-autocomplete-content id="autocomplete-plant-arrows-link-content" data-slot="autocomplete-content">
+        <ui-autocomplete-empty id="autocomplete-plant-arrows-link-empty" data-slot="autocomplete-empty" role="status" aria-live="polite" aria-atomic="true">No page matches</ui-autocomplete-empty>
+        <ui-autocomplete-list id="autocomplete-plant-arrows-link-list" data-slot="autocomplete-list" role="listbox">
+          <ui-autocomplete-item id="autocomplete-plant-arrows-link-option-docs-install" value="docs-install" label="/docs/install" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/install</ui-autocomplete-item>
+          <ui-autocomplete-item id="autocomplete-plant-arrows-link-option-docs-links" value="docs-links" label="/docs/links" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/links</ui-autocomplete-item>
+          <ui-autocomplete-item id="autocomplete-plant-arrows-link-option-docs-images" value="docs-images" label="/docs/images" data-slot="autocomplete-item" role="option" aria-selected="false">/docs/images</ui-autocomplete-item>
+          <ui-autocomplete-item id="autocomplete-plant-arrows-link-option-blog-spring" value="blog-spring" label="/blog/spring" data-slot="autocomplete-item" role="option" aria-selected="false">/blog/spring</ui-autocomplete-item>
+        </ui-autocomplete-list>
+      </ui-autocomplete-content>
+    </ui-autocomplete>
+  </ui-field>
+</div>

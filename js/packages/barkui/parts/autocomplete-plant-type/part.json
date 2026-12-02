@@ -1,0 +1,56 @@
+{
+  "name": "autocomplete-plant-type",
+  "family": "form",
+  "element": "ui-autocomplete",
+  "imports": [
+    "@ui-sdk/web/field",
+    "@ui-sdk/web/autocomplete"
+  ],
+  "summary": "An editor's link box: typing in it opens the page addresses that hold the typed text over the page, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter takes the highlighted address into the box, and Escape closes the list with the typed text kept, so any address may be written. The box is shown with text, with focus, invalid, read-only and disabled.",
+  "layers": [
+    {
+      "box": "#autocomplete-plant-type-link-content",
+      "open": {
+        "click": "#autocomplete-plant-type-link-input",
+        "keys": [
+          "d"
+        ]
+      },
+      "close": {
+        "keys": [
+          "Backspace",
+          "Escape"
+        ]
+      }
+    }
+  ],
+  "textOnly": [
+    "[data-slot=\"autocomplete-item\"]:not([data-highlighted])"
+  ],
+  "notCovered": [
+    {
+      "name": "inline completion",
+      "why": "With inline-complete UI SDK writes the rest of the first match into the box as selected text, and the check does not read the colour of selected text. The stage leaves it off: the box holds only what was typed or taken."
+    },
+    {
+      "name": "the clear and trigger buttons",
+      "why": "ui-autocomplete-clear and ui-autocomplete-trigger are optional buttons beside the box. The stage holds neither, so no light reads them."
+    },
+    {
+      "name": "disabled suggestions",
+      "why": "UI SDK draws a disabled suggestion (data-disabled) at half opacity, and its arrows and pointer never move the highlight onto it; the --ui-primary highlight here is kept off it all the same, should an app disable a suggestion while it is highlighted. Every suggestion on this stage is enabled, so no light reads a disabled one."
+    },
+    {
+      "name": "groups, separators, item icons and marked matches",
+      "why": "ui-autocomplete-group, -separator, -item-icon and -item-text (which marks the matched text in <mark>) are UI SDK's own looks; the stage holds none, so no light reads them."
+    },
+    {
+      "name": "suggestions as data and loading",
+      "why": "Suggestions can be set as items or loaded, with a loading status. Every suggestion here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads."
+    },
+    {
+      "name": "the sheet",
+      "why": "presentation=\"sheet\" slides the suggestions up from the bottom with the box in its header; UI SDK writes its drawer variables into the sheet's style attribute. The stage keeps UI SDK's popover."
+    }
+  ]
+}
