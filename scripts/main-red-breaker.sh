@@ -1185,50 +1185,73 @@ fi
 # existed only in the PR. The PR's own diff was the failure, and the breaker
 # called it a stale base.
 #
-# THE RULE, and it is deliberately the simplest one that fails closed:
-#   forgive (exit 0) ONLY if NONE of the PR's changed files sits under the
-#   paths the failed step reads. A step's paths are read from the step itself
-#   in the workflow file — every repo path its run/env/with/working-directory
-#   text names that exists in the checkout — widened to the PACKAGE that holds
-#   each one (the nearest directory below the repo root carrying package.json,
-#   mix.exs, go.mod, pyproject.toml or Cargo.toml; else the path's top-level
-#   directory). On top of that, ANY lockfile or test/tool config anywhere in
-#   the diff, the workflow file itself, and the breaker's own files always
-#   count as touching — so the breaker can never forgive its own PR.
-# Every outcome prints the rule that applied:
-#   UNRELATED            -> STALE-BASE stands, exit 0
-#   TOUCHES-STEP-PATHS   -> the accusing FAIL path below, exit 1
-#   STEP-PATHS-UNREADABLE / DIFF-UNREADABLE -> UNDETERMINED, exit 1. Not
-#                           knowing what the step reads, or what the PR
-#                           changed, is never a reason to wave a red through.
+# THE RULE, and it is deliberately the simplest one that fails closed. Each
+# failed step's READ SET is taken from the step itself in the workflow file:
+# every repo path its run/env/with/working-directory text names that exists in
+# the checkout (the breaker's own capture wrapper excepted — it is plumbing,
+# not what the gate reads). A path inside a PACKAGE (the nearest directory
+# below the repo root carrying package.json, mix.exs, go.mod, pyproject.toml
+# or Cargo.toml) reads that package. A path in no package — a script such as
+# scripts/check-*.sh or a loose design/*.mjs — is a PROGRAM whose inputs this
+# file cannot know: it may read docs, api/, anything. Then, in order:
+#   TOUCHES-STEP-PATHS     a changed file sits under a read path's package or
+#                          top-level directory, or is a manifest above such a
+#                          package, or is ALWAYS-counted (any lockfile, test or
+#                          tool config, Dockerfile/compose/Makefile, anything
+#                          under .github/actions/, the step's workflow, the
+#                          breaker's own files — so it never forgives its own
+#                          PR). Accuses ONLY a step main passed whose own read
+#                          set was touched; otherwise UNDETERMINED (exit 1).
+#   STEP-READS-WHOLE-REPO  some failed step runs a program outside any package
+#                          -> UNDETERMINED, exit 1: nothing shows the diff
+#                          misses what it reads.
+#   STEP-PATHS-UNREADABLE / DIFF-UNREADABLE -> UNDETERMINED, exit 1.
+#   UNRELATED              -> STALE-BASE stands, exit 0.
 # It gates EVERY failed gate step of the job, not only the PASSED ones,
-# because STALE-BASE's exit 0 waves the whole job through.
+# because STALE-BASE's exit 0 waves the whole job through. The consequence is
+# stated, not hidden: STALE-BASE now forgives only steps that run code inside a
+# package the diff does not touch. A repo-wide gate script on a stale base
+# reads UNDETERMINED — the remedy (gh pr update-branch) is the same.
 #
 # HARNESS HOOKS: MAIN_RED_BREAKER_PR_FILES_FIXTURE=<file> (changed paths, one
 # per line) replaces the API read; MAIN_RED_BREAKER_WORKSPACE and
 # MAIN_RED_BREAKER_WORKFLOW_PATH replace the checkout and the workflow file.
-DG_RULE=""; DG_DETAIL=""
+DG_RULE=""; DG_DETAIL=""; DG_TOUCHED=""
 diff_gate() {
-  local ws wf files="$TMPD/pr-files.txt" n_expect="" n_got pg
+  local ws wf files="$TMPD/pr-files.txt" n_expect="" n_got pg ev pr_num="" ev_head="" api_head out
   ws="${MAIN_RED_BREAKER_WORKSPACE:-${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}}"
   wf="${MAIN_RED_BREAKER_WORKFLOW_PATH:-$ws/.github/workflows/${WORKFLOW_FILE}}"
   : > "$files"
   if [ -n "${MAIN_RED_BREAKER_PR_FILES_FIXTURE:-}" ]; then
     sed '/^[[:space:]]*$/d' "$MAIN_RED_BREAKER_PR_FILES_FIXTURE" > "$files" 2>/dev/null || : > "$files"
   else
-    # The PR number and its changed-file count come from the event payload;
-    # the file list from the pulls API, every page, renames on both names.
-    local ev pr_num=""
+    # The PR number, the head this run tested and its changed-file count come
+    # from the event payload; the file list from the pulls API, every page,
+    # renames on both names — and only if the API's head is the tested head
+    # (a re-push or a re-run of an old job would otherwise read another diff).
     ev="$(python3 -c 'import json,sys
 try:
     p = json.load(open(sys.argv[1])).get("pull_request") or {}
-    print("%s %s" % (p.get("number") or "", p.get("changed_files") if p.get("changed_files") is not None else ""))
+    print("%s %s %s" % (p.get("number") or "-", (p.get("head") or {}).get("sha") or "-", p.get("changed_files") if p.get("changed_files") is not None else "-"))
 except Exception:
-    print("")' "${GITHUB_EVENT_PATH:-/nonexistent}" 2>/dev/null)"
-    read -r pr_num n_expect <<< "$ev"
-    if [ -n "$pr_num" ]; then
+    print("- - -")' "${GITHUB_EVENT_PATH:-/nonexistent}" 2>/dev/null)"
+    read -r pr_num ev_head n_expect <<< "$ev"
+    [ "$pr_num" = "-" ] && pr_num=""; [ "$ev_head" = "-" ] && ev_head=""; [ "$n_expect" = "-" ] && n_expect=""
+    local gh_api="https://api.github.com/repos/${GITHUB_REPOSITORY:-}"
+    local -a gh_hdr=(-H "Authorization: Bearer ${GITHUB_TOKEN:-}" -H "Accept: application/vnd.github+json")
+    if [ -n "$pr_num" ] && [ -n "$ev_head" ]; then
+      api_head="$(curl -sS --max-time 20 "${gh_hdr[@]}" "${gh_api}/pulls/${pr_num}" -o "$TMPD/pr.json" 2>/dev/null \
+        && python3 -c 'import json,sys
+try:
+    print((json.load(open(sys.argv[1])).get("head") or {}).get("sha") or "")
+except Exception:
+    print("")' "$TMPD/pr.json" 2>/dev/null)"
+      if [ "$api_head" != "$ev_head" ]; then
+        DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's head is now ${api_head:-unreadable}, not the ${ev_head} this run tested, so the pulls API's file list is not this run's diff."
+        return
+      fi
       for pg in $(seq 1 30); do
-        curl -sS --max-time 20 -H "Authorization: Bearer ${GITHUB_TOKEN:-}" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/${GITHUB_REPOSITORY:-}/pulls/${pr_num}/files?per_page=100&page=${pg}" -o "$TMPD/pr-files-${pg}.json" 2>/dev/null || { : > "$files"; n_expect="x"; break; }
+        curl -sS --max-time 20 "${gh_hdr[@]}" "${gh_api}/pulls/${pr_num}/files?per_page=100&page=${pg}" -o "$TMPD/pr-files-${pg}.json" 2>/dev/null || { : > "$files"; break; }
         n_got="$(python3 - "$TMPD/pr-files-${pg}.json" "$files" <<'PY' 2>/dev/null || echo ERR
 import json, sys
 d = json.load(open(sys.argv[1]))
@@ -1242,24 +1265,21 @@ with open(sys.argv[2], "a") as out:
 print(len(d))
 PY
 )"
-        case "$n_got" in ''|ERR) : > "$files"; n_expect="x"; break ;; esac
+        case "$n_got" in ''|ERR) : > "$files"; break ;; esac
         [ "$n_got" -lt 100 ] && break
       done
     fi
   fi
   if [ ! -s "$files" ]; then
-    DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's changed-file list could not be read (no PR number in the event, an API error, or an empty list), so nothing proves the diff misses what failed."
+    DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's changed-file list could not be read (no PR number or head in the event, an API error, or an empty list), so nothing proves the diff misses what failed."
     return
   fi
-  if [ -n "$n_expect" ] && [ "$n_expect" != "x" ]; then
-    # Renames add a second (old) name, so the read may exceed the count but
-    # must never fall short of it: a short read is a partial diff.
-    n_got="$(python3 - "$TMPD/pr-files-1.json" <<'PY' 2>/dev/null
+  if [ -z "${MAIN_RED_BREAKER_PR_FILES_FIXTURE:-}" ] && [ -n "$n_expect" ]; then
+    # Renames add a second (old) name, so count API entries, not lines; the
+    # read may never fall short of the event's count — that is a partial diff.
+    n_got="$(python3 - "$TMPD" <<'PY' 2>/dev/null
 import glob, json, os, sys
-n = 0
-for p in glob.glob(os.path.join(os.path.dirname(sys.argv[1]), "pr-files-*.json")):
-    n += len(json.load(open(p)))
-print(n)
+print(sum(len(json.load(open(p))) for p in glob.glob(os.path.join(sys.argv[1], "pr-files-*.json"))))
 PY
 )"
     if [ "${n_got:-0}" -lt "$n_expect" ] 2>/dev/null; then
@@ -1267,9 +1287,8 @@ PY
       return
     fi
   fi
-  local out
   out="$(python3 - "$wf" "$ws" "$TMPD/ours.txt" "$files" ".github/workflows/${WORKFLOW_FILE}" <<'PY' 2>&1
-import json, os, re, sys
+import os, re, sys
 wf, ws, ours_path, files_path, wf_rel = sys.argv[1:6]
 ours = [l.rstrip("\n") for l in open(ours_path) if l.strip()]
 changed = sorted({l.strip() for l in open(files_path) if l.strip()})
@@ -1280,6 +1299,7 @@ try:
 except Exception as e:
     print("STEP-PATHS-UNREADABLE\tthe workflow file %s did not load (%s), so what the failed step(s) read is unknown." % (wf, type(e).__name__)); raise SystemExit
 MANIFESTS = ("package.json", "mix.exs", "go.mod", "pyproject.toml", "Cargo.toml")
+CAPTURE = "scripts/breaker-capture.sh"   # the breaker wrapper itself, not a read
 TOK = re.compile(r"[A-Za-z0-9_.@+*-]+(?:/[A-Za-z0-9_.@+*-]+)+|\b[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:sh|py|mjs|cjs|js|ts|tsx|exs|ex|go|json|ya?ml|toml)\b")
 def strings(v):
     if isinstance(v, str): yield v
@@ -1301,9 +1321,8 @@ def package(p):
         if any(os.path.isfile(os.path.join(ws, d, m)) for m in MANIFESTS):
             return d
         d = os.path.dirname(d)
-    top = p.split("/")[0]
-    return top
-roots = {}
+    return None
+info = {}   # name -> (packages, top-level dirs of package-less programs)
 for name in ours:
     hits = []
     for job in jobs.values():
@@ -1314,49 +1333,62 @@ for name in ours:
                 hits.append((st, st.get("working-directory") or dwd))
     if not hits:
         print("STEP-PATHS-UNREADABLE\tno step named '%s' was found in %s, so what it reads is unknown." % (name, wf_rel)); raise SystemExit
-    r = set()
+    pkgs, tops = set(), set()
     for st, wd in hits:
         text = [s for k, v in st.items() if k not in ("name", "id", "if", "continue-on-error", "uses", "timeout-minutes", "shell") for s in strings(v)]
-        cands = set()
-        if isinstance(wd, str) and clean(wd): cands.add(clean(wd))
+        wdc = clean(wd) if isinstance(wd, str) else ""
+        cands = {wdc} if wdc else set()
         for s in text:
             for m in TOK.finditer(s):
                 t = clean(m.group(0))
                 if not t: continue
                 cands.add(t)
-                if isinstance(wd, str) and clean(wd): cands.add(clean(wd) + "/" + t)
+                if wdc: cands.add(wdc + "/" + t)
         for c in cands:
-            if not c.startswith("/") and os.path.exists(os.path.join(ws, c)):
-                r.add(package(c))
-    if not r:
+            if c == CAPTURE or c.startswith("/") or not os.path.exists(os.path.join(ws, c)):
+                continue
+            pk = package(c)
+            if pk: pkgs.add(pk)
+            else: tops.add(c.split("/")[0])
+    if not pkgs and not tops:
         print("STEP-PATHS-UNREADABLE\tstep '%s' names no repo path that exists in the checkout, so what it reads is unknown." % name); raise SystemExit
-    roots[name] = sorted(r)
-ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs)$")
-ALWAYS_PATH = {wf_rel, "scripts/main-red-breaker.sh", "scripts/main-red-breaker.test.sh", "scripts/main-red-breaker.runner-local.json", "scripts/breaker-capture.sh"}
-touch = []
+    info[name] = (sorted(pkgs), sorted(tops))
+ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs|Dockerfile.*|.*\.Dockerfile|(docker-)?compose.*\.ya?ml|Makefile)$")
+ALWAYS_PATH = {wf_rel, "scripts/main-red-breaker.sh", "scripts/main-red-breaker.test.sh", "scripts/main-red-breaker.runner-local.json", CAPTURE}
+def under(f, d): return f == d or f.startswith(d.rstrip("/") + "/")
+def above_manifest(f, pkg):
+    d = os.path.dirname(pkg)
+    while True:
+        if f in [os.path.join(d, m) if d else m for m in MANIFESTS]: return True
+        if not d: return False
+        d = os.path.dirname(d)
+touched, why = set(), []
 for f in changed:
-    if f in ALWAYS_PATH:
-        touch.append("%s (the workflow or the breaker itself)" % f); continue
-    if ALWAYS_BASE.match(os.path.basename(f)):
-        touch.append("%s (a lockfile or test/tool config)" % f); continue
-    for name, rs in roots.items():
-        for rt in rs:
-            if f == rt or f.startswith(rt.rstrip("/") + "/"):
-                touch.append("%s (under %s/, read by '%s')" % (f, rt, name)); break
+    if f in ALWAYS_PATH or f.startswith(".github/actions/") or ALWAYS_BASE.match(os.path.basename(f)):
+        touched.update(info); why.append("%s (always counts: a lockfile, test/tool config, build file, the workflow or the breaker itself)" % f); continue
+    for name, (pkgs, tops) in info.items():
+        for d in pkgs + tops:
+            if under(f, d):
+                touched.add(name); why.append("%s (under %s/, read by '%s')" % (f, d, name)); break
         else:
-            continue
-        break
-paths = "; ".join("'%s' reads %s" % (n, ", ".join(r + "/" for r in rs)) for n, rs in roots.items())
-if touch:
-    print("TOUCHES-STEP-PATHS\t%d of the PR's %d changed file(s) sit where the failed step(s) read: %s. (%s.)" % (len(touch), len(changed), "; ".join(touch[:8]) + (" …" if len(touch) > 8 else ""), paths))
+            for pk in pkgs:
+                if above_manifest(f, pk):
+                    touched.add(name); why.append("%s (a manifest above %s/, read by '%s')" % (f, pk, name)); break
+reads = "; ".join("'%s' reads %s" % (n, ", ".join([p + "/ (package)" for p in pk] + [t + "/ (program outside any package)" for t in tp])) for n, (pk, tp) in info.items())
+if touched:
+    print("TOUCHES-STEP-PATHS\t%d of the %d changed file(s) reach the failed step(s): %s. (%s.)" % (len(why), len(changed), "; ".join(why[:8]) + (" …" if len(why) > 8 else ""), reads))
+    for n in sorted(touched): print("TOUCHED\t" + n)
+elif any(tp for _, tp in info.values()):
+    print("STEP-READS-WHOLE-REPO\tno changed file sits under a named read path, but a failed step runs a program outside any package, whose inputs cannot be read from the workflow — it may read any file this PR changed. (%s.)" % reads)
 else:
-    print("UNRELATED\tnone of the PR's %d changed file(s) sits under what the failed step(s) read (%s), and none is a lockfile, test/tool config, the workflow or the breaker." % (len(changed), paths))
+    print("UNRELATED\tnone of the %d changed file(s) sits under what the failed step(s) read (%s), and none is a lockfile, test/tool config, build file, the workflow or the breaker." % (len(changed), reads))
 PY
 )"
-  DG_RULE="$(printf '%s' "$out" | head -1 | cut -f1)"
-  DG_DETAIL="$(printf '%s' "$out" | head -1 | cut -f2-)"
+  DG_RULE="$(printf '%s\n' "$out" | head -1 | cut -f1)"
+  DG_DETAIL="$(printf '%s\n' "$out" | head -1 | cut -f2-)"
+  DG_TOUCHED="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "TOUCHED" { print $2 }')"
   case "$DG_RULE" in
-    UNRELATED|TOUCHES-STEP-PATHS|STEP-PATHS-UNREADABLE) ;;
+    UNRELATED|TOUCHES-STEP-PATHS|STEP-READS-WHOLE-REPO|STEP-PATHS-UNREADABLE) ;;
     *) DG_RULE="STEP-PATHS-UNREADABLE"; DG_DETAIL="the step-path reader failed: $(printf '%s' "$out" | tail -1 | cut -c1-200)" ;;
   esac
 }
@@ -1387,7 +1419,14 @@ if [ -n "$PASSED" ]; then
       case "$DG_RULE" in
         UNRELATED) ;;
         TOUCHES-STEP-PATHS)
+          # Accuse only a step main passed AND whose own read set the diff
+          # reached; a touch on some other failed step proves nothing about it.
+          _dg_own="$(printf '%s\n' "$PASSED" | grep -Fx -f <(printf '%s\n' "$DG_TOUCHED") || true)"
+          if [ -z "$_dg_own" ]; then
+            undetermined "Main's newer tree passes step(s) $(printf '%s' "$PASSED" | tr '\n' ';') — the DIFF GATE (rule TOUCHES-STEP-PATHS) found this PR's diff reaching a DIFFERENT failed step, not those, so this is neither forgiven as a stale base nor blamed on the PR. ${DG_DETAIL}"
+          fi
           say "DIFF GATE — rule TOUCHES-STEP-PATHS: main's newer tree passes the failed step(s), but this PR's diff reaches what they read, so this is NOT forgiven as a stale base. ${DG_DETAIL}"
+          PASSED="$_dg_own"
           ;;
         *)
           undetermined "Main's newer tree passes the failed step(s), so this could be a stale base — but the DIFF GATE could not show the PR's diff misses what failed (rule ${DG_RULE}: ${DG_DETAIL}), and a red is never waved through on what could not be read."

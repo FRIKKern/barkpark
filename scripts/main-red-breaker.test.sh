@@ -1154,12 +1154,16 @@ fi
 # #16928 had to undo, and it would pass any arm that only checked for silence.
 # M8's diff gate reads the failed step's paths from the workflow and the PR's
 # changed files. A small planted checkout stands in for the repo so every arm
-# below states exactly which paths exist. arun hands every M7 arm a DOCS-ONLY
-# diff by default, which is the one case where STALE-BASE may still forgive.
+# below states exactly which paths exist. Every planted step carries the REAL
+# capture line the repo's gate steps open with, so the reader must look past it.
+# arun hands every M7 arm a DOCS-ONLY diff by default, and the M7 arms that
+# need STALE-BASE fail s3, a step that runs tests inside a PACKAGE — the one
+# shape the diff gate can still forgive.
 DG_WS="$TMP/dg-ws"
-mkdir -p "$DG_WS/.github/workflows" "$DG_WS/design/emit" "$DG_WS/scripts" "$DG_WS/docs" "$DG_WS/js/packages/barkui/check"
-: > "$DG_WS/design/theme-emit.test.mjs"; : > "$DG_WS/design/emit/barkui.mjs"; : > "$DG_WS/scripts/check-comment-citations.sh"
+mkdir -p "$DG_WS/.github/workflows" "$DG_WS/scripts" "$DG_WS/docs" "$DG_WS/js/packages/barkui/check" "$DG_WS/js/packages/theme/tests" "$DG_WS/js/packages/theme/src"
+: > "$DG_WS/scripts/breaker-capture.sh"; : > "$DG_WS/scripts/check-doc-budgets.sh"; : > "$DG_WS/scripts/check-comment-citations.sh"
 : > "$DG_WS/docs/guide.md"; echo '{}' > "$DG_WS/js/packages/barkui/package.json"; : > "$DG_WS/js/packages/barkui/check/cases.mjs"
+echo '{}' > "$DG_WS/js/packages/theme/package.json"; : > "$DG_WS/js/packages/theme/tests/sheet.test.mjs"; : > "$DG_WS/js/packages/theme/src/emit.mjs"
 cat > "$DG_WS/.github/workflows/doc-gates.yml" <<'Y'
 on: pull_request
 jobs:
@@ -1170,22 +1174,35 @@ jobs:
       - name: Doc byte budgets (fails this job)
         id: s1
         continue-on-error: true
-        run: echo "a step that names no repo path"
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi
+          bash scripts/check-doc-budgets.sh
       - name: Code-comment citation guard (fails this job)
         id: s2
         continue-on-error: true
         run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi
           bash "$GITHUB_WORKSPACE/scripts/check-comment-citations.sh" js/packages/barkui/check/cases.mjs
       - name: Tenant fail-open read baseline gate (fails this job)
         id: s3
         continue-on-error: true
-        run: node --test design/*.test.mjs
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi
+          node --test js/packages/theme/tests/*.test.mjs
+      - name: A step that names no repo path
+        id: s4
+        continue-on-error: true
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi
+          echo "nothing here is a path"
 Y
 dg_files() { printf '%s\n' "$@" > "$TMP/dg-files.txt"; echo "$TMP/dg-files.txt"; }
 DG_DOCS_ONLY="$TMP/dg-docs-only.txt"; printf 'docs/guide.md\n' > "$DG_DOCS_ONLY"
+out_s1='{"s1":{"outcome":"failure"},"s2":{"outcome":"success"},"s3":{"outcome":"success"}}'
+out_s3='{"s1":{"outcome":"success"},"s2":{"outcome":"success"},"s3":{"outcome":"failure"}}'
 arun() { # $1 tree-rel, $2 outcomes, $3 jobs fixture, $4 base sha (or ""), $5 PR changed-files list (default docs-only; NONE = no fixture)
   ( export MAIN_RED_BREAKER_TREEREL_FIXTURE="$1" MAIN_RED_BREAKER_BASE_SHA="${4:-basesha000}"
-    export MAIN_RED_BREAKER_WORKSPACE="$DG_WS" MAIN_RED_BREAKER_WORKFLOW_PATH="${DG_WF_OVERRIDE:-$DG_WS/.github/workflows/doc-gates.yml}"
+    export MAIN_RED_BREAKER_WORKSPACE="${DG_WS_OVERRIDE:-$DG_WS}" MAIN_RED_BREAKER_WORKFLOW_PATH="${DG_WF_OVERRIDE:-$DG_WS/.github/workflows/doc-gates.yml}"
     [ "${5:-}" != "NONE" ] && export MAIN_RED_BREAKER_PR_FILES_FIXTURE="${5:-$DG_DOCS_ONLY}"
     run "$2" pull_request "$3" )
 }
@@ -1206,8 +1223,8 @@ has "$out" "RC=1" "24b) rc 1"
 # 24c) BASE BEHIND — main's run tested NEWER code and passes; the PR's base
 #      predates the fix and its diff cannot reach it. STALE-BASE: named, remedy
 #      printed, and the check is NOT failed on it — on arun's default DOCS-ONLY
-#      diff, the one case M8's diff gate lets through (arms 28a-28m).
-out="$(arun behind "$out_s2" "$main_green_trusted")"
+#      diff, the one case M8's diff gate lets through (arms 28a-28n).
+out="$(arun behind "$out_s3" "$main_red_s2")"
 has "$out" "STALE-BASE" "24c) base BEHIND main's compared run => STALE-BASE"
 has "$out" "gh pr update-branch" "24c) prints the remedy"
 has "$out" "RC=0" "24c) does not fail the PR's check on a stale base"
@@ -1285,7 +1302,7 @@ fi
 if mutate "19r the base-ahead refusal" '    ahead|diverged)' '    __never_ahead__)'; then
   ( SUBJECT="$TMP/mut-subject.sh"
     oa="$(MAIN_RED_BREAKER_TREEREL_FIXTURE=ahead MAIN_RED_BREAKER_BASE_SHA=basesha000 run "$out_s2" pull_request "$main_green_trusted")"
-    oc="$(MAIN_RED_BREAKER_TREEREL_FIXTURE=behind MAIN_RED_BREAKER_BASE_SHA=basesha000 MAIN_RED_BREAKER_WORKSPACE="$DG_WS" MAIN_RED_BREAKER_WORKFLOW_PATH="$DG_WS/.github/workflows/doc-gates.yml" MAIN_RED_BREAKER_PR_FILES_FIXTURE="$DG_DOCS_ONLY" run "$out_s2" pull_request "$main_green_trusted")"
+    oc="$(MAIN_RED_BREAKER_TREEREL_FIXTURE=behind MAIN_RED_BREAKER_BASE_SHA=basesha000 MAIN_RED_BREAKER_WORKSPACE="$DG_WS" MAIN_RED_BREAKER_WORKFLOW_PATH="$DG_WS/.github/workflows/doc-gates.yml" MAIN_RED_BREAKER_PR_FILES_FIXTURE="$DG_DOCS_ONLY" run "$out_s3" pull_request "$main_red_s2")"
     accused=1; stale=1
     case "$oa" in *"the red is this PR's own"*) accused=0 ;; esac
     case "$oc" in *STALE-BASE*) stale=0 ;; esac
@@ -1312,52 +1329,52 @@ fi
 # what failed?". MEASURED: PR #33814 head 710d02e, doc-gates job 143283164229,
 # went GREEN with three of its own new tests in design/theme-emit.test.mjs
 # failing — main passed the step because those tests existed only in the PR.
-# Planted cases, all with main's newer tree passing the step (tree = behind):
-out_s1='{"s1":{"outcome":"failure"},"s2":{"outcome":"success"},"s3":{"outcome":"success"}}'
-out_s3='{"s1":{"outcome":"success"},"s2":{"outcome":"success"},"s3":{"outcome":"failure"}}'
+# Planted cases, all with main's newer tree passing the step (tree = behind).
+# main_red_s2: main fails s2 and PASSES s1 and s3 (api_trusted).
 not_stale() { case "$1" in *"STALE-BASE —"*) bad "$2 — STALE-BASE forgave it" ;; *) ok "$2 — no STALE-BASE verdict" ;; esac; }
 
-# 28a) THE #33814 SHAPE: the PR adds a failing test to the file the step runs.
-out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files design/theme-emit.test.mjs docs/guide.md)")"
+# 28a) THE #33814 SHAPE: the PR adds a failing test to the package the step tests.
+out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/theme/tests/sheet.test.mjs docs/guide.md)")"
 has "$out" "rule TOUCHES-STEP-PATHS" "28a) a PR adding a failing test: the diff gate names the rule"
-has "$out" "design/theme-emit.test.mjs (under design/" "28a) and names the file and the path it sits under"
+has "$out" "js/packages/theme/tests/sheet.test.mjs (under js/packages/theme/" "28a) and names the file and the package it sits in"
 has "$out" "a step main does not" "28a) the red is the PR's own"
 has "$out" "RC=1" "28a) rc 1"; not_stale "$out" "28a)"
 
-# 28b) A DOCS-ONLY PR while main's newer tree passes a step this PR failed
-#      (a flaky red): STALE-BASE may still forgive, and says which rule let it.
+# 28b) A DOCS-ONLY PR while main's newer tree passes a package step this PR
+#      failed (a flaky red): STALE-BASE may still forgive, and says which rule.
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files docs/guide.md README.md)")"
 has "$out" "rule UNRELATED" "28b) docs-only PR: the diff gate names the rule"
 has "$out" "STALE-BASE —" "28b) docs-only PR: STALE-BASE stands"
 has "$out" "RC=0" "28b) rc 0"
 
 # 28c) The PR touches the PACKAGE the step tests, not the test file itself.
-out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files design/emit/barkui.mjs)")"
+out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/theme/src/emit.mjs)")"
 has "$out" "rule TOUCHES-STEP-PATHS" "28c) a PR touching the tested package is not forgiven"
 has "$out" "RC=1" "28c) rc 1"; not_stale "$out" "28c)"
 
-# 28d) The package is found by its MANIFEST: the step names one file under
-#      js/packages/barkui/check/, and the PR touches the package's README.
-out="$(arun behind "$out_s2" "$main_green_trusted" "" "$(dg_files js/packages/barkui/README.md)")"
-has "$out" "under js/packages/barkui/" "28d) the package root is the directory carrying package.json"
-has "$out" "RC=1" "28d) rc 1"; not_stale "$out" "28d)"
-#      …and a sibling package is not that package.
-out="$(arun behind "$out_s2" "$main_green_trusted" "" "$(dg_files js/packages/other/src/x.mjs)")"
+# 28d) Packages are found by their MANIFEST: a sibling package is unrelated…
+out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/other/src/x.mjs)")"
 has "$out" "rule UNRELATED" "28d) a sibling package is unrelated"; has "$out" "RC=0" "28d) sibling: rc 0"
+#      …but a manifest ABOVE the package (the workspace root) reaches it.
+out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/package.json)")"
+has "$out" "a manifest above js/packages/theme/" "28d) a workspace manifest above the package counts"
+has "$out" "RC=1" "28d) workspace manifest: rc 1"; not_stale "$out" "28d) workspace manifest"
+out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files package.json)")"
+has "$out" "RC=1" "28d) the repo-root manifest: rc 1"
 
-# 28e) A lockfile or a test config ANYWHERE in the diff always counts.
-out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files docs/guide.md js/pnpm-lock.yaml)")"
-has "$out" "a lockfile or test/tool config" "28e) a lockfile in the diff is never unrelated"
-has "$out" "RC=1" "28e) rc 1"; not_stale "$out" "28e)"
-out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files web/vitest.config.ts)")"
-has "$out" "RC=1" "28e) a test config in the diff: rc 1"
+# 28e) A lockfile, a test config or a build file ANYWHERE in the diff counts.
+for f in js/pnpm-lock.yaml web/vitest.config.ts api/Dockerfile .github/actions/setup/action.yml; do
+  out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files docs/guide.md "$f")")"
+  has "$out" "always counts" "28e) $f in the diff is never unrelated"
+  has "$out" "RC=1" "28e) $f: rc 1"
+done
 
 # 28f) THE BREAKER NEVER FORGIVES ITS OWN PR, nor one that edits the workflow.
-out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files scripts/main-red-breaker.sh)")"
-has "$out" "the workflow or the breaker itself" "28f) a PR editing the breaker is not forgiven"
-has "$out" "RC=1" "28f) rc 1"; not_stale "$out" "28f)"
-out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files .github/workflows/doc-gates.yml)")"
-has "$out" "RC=1" "28f) a PR editing the step's own workflow: rc 1"
+for f in scripts/main-red-breaker.sh .github/workflows/doc-gates.yml; do
+  out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files "$f")")"
+  has "$out" "the workflow or the breaker itself" "28f) a PR editing $f is not forgiven"
+  has "$out" "RC=1" "28f) $f: rc 1"; not_stale "$out" "28f) $f"
+done
 
 # 28g) DIFF UNREADABLE: no fixture, no event file, curl stubbed to fail.
 #      Not knowing what the PR changed never waves a red through.
@@ -1365,44 +1382,66 @@ out="$(arun behind "$out_s3" "$main_red_s2" "" NONE)"
 has "$out" "DIFF-UNREADABLE" "28g) an unreadable diff names its rule"
 has "$out" "OWNERSHIP-UNDETERMINED" "28g) and makes no ownership claim"
 has "$out" "RC=1" "28g) rc 1"; not_stale "$out" "28g)"
-#      An event file whose changed_files count the pulls read falls short of.
-printf '{"pull_request":{"number":7,"changed_files":3}}' > "$TMP/dg-event.json"
+#      The LIVE read: a curl stub serving pulls/7 (head h1) and its files.
 cat > "$TMP/bin/curl" <<'C'
 #!/usr/bin/env bash
-# a pulls/N/files page holding one docs file; any other URL is a test bug
 out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; https://*) url="$1" ;; esac; shift; done
-case "$url" in */pulls/7/files*) printf '[{"filename":"docs/guide.md"}]' > "$out" ;; *) exit 7 ;; esac
+case "$url" in
+  */pulls/7/files*) printf '[{"filename":"docs/guide.md"}]' > "$out" ;;
+  */pulls/7) printf '{"head":{"sha":"h1"}}' > "$out" ;;
+  *) exit 7 ;;
+esac
 C
 chmod +x "$TMP/bin/curl"
+#      A pulls read that falls short of the event's changed_files is partial.
+printf '{"pull_request":{"number":7,"head":{"sha":"h1"},"changed_files":3}}' > "$TMP/dg-event.json"
 out="$(GITHUB_EVENT_PATH="$TMP/dg-event.json" arun behind "$out_s3" "$main_red_s2" "" NONE)"
-has "$out" "1 of the PR's 3 changed files" "28g) a short pulls read is a partial diff"
+has "$out" "returned 1 of the PR's 3 changed files" "28g) a short pulls read is a partial diff"
 has "$out" "RC=1" "28g) partial diff: rc 1"
-#      …and the same read in full is accepted (the live path works end to end).
-printf '{"pull_request":{"number":7,"changed_files":1}}' > "$TMP/dg-event.json"
+#      The PR moved on since this run: the API's diff is not this run's.
+printf '{"pull_request":{"number":7,"head":{"sha":"h0"},"changed_files":1}}' > "$TMP/dg-event.json"
+out="$(GITHUB_EVENT_PATH="$TMP/dg-event.json" arun behind "$out_s3" "$main_red_s2" "" NONE)"
+has "$out" "not the h0 this run tested" "28g) a re-pushed PR's newer diff is not read as this run's"
+has "$out" "RC=1" "28g) moved head: rc 1"
+#      …and the same read in full, on the tested head, works end to end.
+printf '{"pull_request":{"number":7,"head":{"sha":"h1"},"changed_files":1}}' > "$TMP/dg-event.json"
 out="$(GITHUB_EVENT_PATH="$TMP/dg-event.json" arun behind "$out_s3" "$main_red_s2" "" NONE)"
 has "$out" "rule UNRELATED" "28g) a full pulls read of a docs-only diff is UNRELATED"; has "$out" "RC=0" "28g) full read: rc 0"
 printf '#!/usr/bin/env bash\necho "curl called: $*" >> "%s/curl.log"; exit 7\n' "$TMP" > "$TMP/bin/curl"
 
-# 28h) A step that names no repo path: what it reads is unknown, so no forgiveness.
-out="$(arun behind "$out_s1" "$main_red_s2" "" "$(dg_files docs/guide.md)")"
-has "$out" "STEP-PATHS-UNREADABLE" "28h) a step naming no path names its rule"
+# 28h) THE REVIEW'S HOLE: a gate that runs a SCRIPT (scripts/check-*.sh) reads
+#      inputs no workflow names — a docs-only PR can break a doc budget. Its
+#      read set is the whole repo, so a docs-only diff is not forgiven.
+out="$(arun behind "$out_s1" "$main_red_s2" "" "$(dg_files docs/guide.md AGENTS.md)")"
+has "$out" "STEP-READS-WHOLE-REPO" "28h) a script gate on a docs-only diff names its rule"
 has "$out" "RC=1" "28h) rc 1"; not_stale "$out" "28h)"
+#      The capture wrapper every step opens with is NOT a read path: a step
+#      whose only path is that wrapper names no path at all.
+out="$(STEP_NAMES_OVERRIDE='{"s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
+has "$out" "STEP-PATHS-UNREADABLE" "28h) the capture wrapper alone is not a read path"
+has "$out" "RC=1" "28h) pathless step: rc 1"; not_stale "$out" "28h) pathless step"
+#      And against the REAL doc-gates.yml: 'Doc byte budgets' on a docs-only diff.
+if python3 -c 'import yaml' 2>/dev/null; then
+  out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/doc-gates.yml" arun behind "$out_s1" "$main_red_s2" "" "$(dg_files docs/setup/TASK-SYSTEM.md)")"
+  has "$out" "RC=1" "28h) the REAL doc-gates.yml 'Doc byte budgets' + a docs-only diff is not forgiven"; not_stale "$out" "28h) real workflow"
+else bad "28h) PyYAML missing — the step-path reader cannot run here"; fi
 
 # 28i) The workflow file cannot be read: same.
 out="$(DG_WF_OVERRIDE="$TMP/no-such-workflow.yml" arun behind "$out_s3" "$main_red_s2" "")"
 has "$out" "STEP-PATHS-UNREADABLE" "28i) an unreadable workflow names its rule"
 has "$out" "RC=1" "28i) rc 1"
 
-# 28j) The gate covers EVERY failed step, not only the PASSED one: s2 is
-#      inherited-shaped on main, s3 passed there; a diff touching only s2's
-#      paths still blocks the exit 0 that STALE-BASE would give the whole job.
-out="$(arun behind '{"s1":{"outcome":"success"},"s2":{"outcome":"failure"},"s3":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files scripts/check-comment-citations.sh)")"
-has "$out" "rule TOUCHES-STEP-PATHS" "28j) a diff reaching any failed step blocks the stale-base pass"
+# 28j) The gate covers EVERY failed step, and accuses only what it reached:
+#      s2 fails on main too, s3 passed there; a diff reaching only s2's
+#      package blocks the stale-base pass but must NOT blame s3.
+out="$(arun behind '{"s1":{"outcome":"success"},"s2":{"outcome":"failure"},"s3":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files js/packages/barkui/check/cases.mjs)")"
+has "$out" "reaching a DIFFERENT failed step" "28j) a diff reaching another failed step blocks the stale-base pass"
+has "$out" "OWNERSHIP-UNDETERMINED" "28j) and blames nobody"
+case "$out" in *"a step main does not"*) bad "28j) accused s3, whose paths the diff never reached" ;; *) ok "28j) s3 is not accused" ;; esac
 has "$out" "RC=1" "28j) rc 1"
 
-# 28k) M8 does not touch the other M7 directions: identical still accuses,
-#      ahead is still undetermined, whatever the diff.
+# 28k) M8 does not touch the other M7 directions: identical still accuses.
 out="$(arun identical "$out_s3" "$main_red_s2" "" "$(dg_files docs/guide.md)")"
 has "$out" "a step main does not" "28k) identical trees still accuse on a docs-only diff"
 case "$out" in *"DIFF GATE"*) bad "28k) the diff gate ran outside STALE-BASE" ;; *) ok "28k) the diff gate runs only on the stale-base path" ;; esac
@@ -1410,9 +1449,17 @@ case "$out" in *"DIFF GATE"*) bad "28k) the diff gate ran outside STALE-BASE" ;;
 # 28m) MUTATION: without the gate the #33814 shape is forgiven again. 28a is live.
 if mutate "28m the diff gate" '      diff_gate' '      DG_RULE=UNRELATED'; then
   ( SUBJECT="$TMP/mut-subject.sh"
-    o="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files design/theme-emit.test.mjs)")"
+    o="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/theme/tests/sheet.test.mjs)")"
     case "$o" in *"STALE-BASE —"*RC=0*) echo "  PASS  28m) with the diff gate removed the #33814 shape goes green again — 28a is what holds it" ;;
                  *) echo "  FAIL  28m) MUTATION SURVIVED: still not forgiven without the gate"; exit 1 ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
+fi
+# 28n) MUTATION: count the capture wrapper as a read path again and the
+#      pathless step reads 'scripts/' — 28h's wrapper arm is what holds it.
+if mutate "28n the capture-wrapper exclusion" 'if c == CAPTURE or c.startswith("/")' 'if c.startswith("/")'; then
+  ( SUBJECT="$TMP/mut-subject.sh"
+    o="$(STEP_NAMES_OVERRIDE='{"s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
+    case "$o" in *STEP-PATHS-UNREADABLE*) echo "  FAIL  28n) MUTATION SURVIVED: the wrapper exclusion is not load-bearing"; exit 1 ;;
+                 *) echo "  PASS  28n) without the wrapper exclusion the pathless step reads scripts/ — 28h holds it" ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
 fi
 
 # ── 25. api_trusted: an unreachable proof, and the guard that makes it so
