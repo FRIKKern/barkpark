@@ -3979,8 +3979,8 @@ defmodule BarkparkWeb.Router do
     # task-d950c303ef58303d: editor reads share the seated bearer gate.
     get("/v1/data/history/:dataset/:type/:doc_id", HistoryController, :index)
     get("/v1/data/revision/:dataset/:id", HistoryController, :show)
+    get("/v:api_version/data/history/:dataset/transactions/:ids", TransactionsController, :index)
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
-
     get("/v1/data/listen/:dataset", ListenController, :listen)
     # @sanity/client's listen() at its own dated apiVersion (`/v2025-02-19/…`,
     # `/vX/…`): the same stream, the same gates (task-e5af22d327a92a44).

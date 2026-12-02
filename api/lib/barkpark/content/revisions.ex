@@ -188,6 +188,87 @@ defmodule Barkpark.Content.Revisions do
     end
   end
 
+  @doc """
+  One page of the revisions behind Sanity's transactions read
+  (`GET …/v{apiVersion}/data/history/:dataset/transactions/:ids`), oldest
+  first, newest first with `reverse: true`. A `drafts.` id reads its draft's
+  revisions and a published id its published row's (`draft_revision?/1`).
+  The dataset, workspace and grant clauses of `list_revisions/4`, and its
+  owner rule on each row.
+
+  Options: `:limit` (page size), `:after` (the cursor a previous page
+  returned), `:from` / `:to` (inclusive `DateTime` bounds), `:reverse`.
+  Returns `{revisions, cursor}`; `cursor` keys the page's last row before
+  the owner rule, nil when the page ran short.
+  """
+  def transactions_page(ids, dataset, opts) do
+    limit = Keyword.fetch!(opts, :limit)
+    dir = if Keyword.get(opts, :reverse, false), do: :desc, else: :asc
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    rows =
+      Revision
+      |> where(^ids_match(ids))
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as list_revisions/4 (dataset, grants, owner rule per row); the named documents of one scoped route
+      |> scope_to_workspace_or_global(workspace_id, project_id)
+      |> maybe_scope_to_grants(opts)
+      |> time_bound(:from, opts[:from])
+      |> time_bound(:to, opts[:to])
+      |> after_key(opts[:after], dir)
+      |> order_by([r], [{^dir, r.inserted_at}, {^dir, r.id}])
+      |> limit(^limit)
+      |> Repo.all()
+
+    cursor =
+      case List.last(rows) do
+        %Revision{} = last when length(rows) == limit -> {last.inserted_at, last.id}
+        _ -> nil
+      end
+
+    readable =
+      rows
+      |> Enum.map(&{&1.doc_id, &1.type})
+      |> Enum.uniq()
+      |> Map.new(fn {doc_id, type} = key ->
+        {key, owner_may_read?(doc_id, type, dataset, opts)}
+      end)
+
+    {Enum.filter(rows, &readable[{&1.doc_id, &1.type}]), cursor}
+  end
+
+  @doc """
+  Whether a revision snapshots a draft. `revisions.doc_id` is always the
+  published id, so the source row's `status` tells: a published row is always
+  `"published"` (publish writes it; the writer turns it to `"draft"` on a
+  `drafts.` row), a draft's may be a task workflow status, or nil on old rows.
+  """
+  def draft_revision?(%Revision{status: status}), do: status != "published"
+
+  defp ids_match(ids) do
+    {drafts, published} = Enum.split_with(ids, &Content.draft?/1)
+    drafts = Enum.map(drafts, &Content.published_id/1)
+
+    dynamic(
+      [r],
+      (r.doc_id in ^drafts and (is_nil(r.status) or r.status != "published")) or
+        (r.doc_id in ^published and r.status == "published")
+    )
+  end
+
+  defp time_bound(query, _bound, nil), do: query
+  defp time_bound(query, :from, at), do: where(query, [r], r.inserted_at >= ^at)
+  defp time_bound(query, :to, at), do: where(query, [r], r.inserted_at <= ^at)
+
+  defp after_key(query, nil, _dir), do: query
+
+  defp after_key(query, {at, id}, :asc),
+    do: where(query, [r], r.inserted_at > ^at or (r.inserted_at == ^at and r.id > ^id))
+
+  defp after_key(query, {at, id}, :desc),
+    do: where(query, [r], r.inserted_at < ^at or (r.inserted_at == ^at and r.id < ^id))
+
   defp holds(query, ["title"], value), do: where(query, [r], r.title == ^value)
 
   # A row's subfield, by the row's `_key` (`{:row, field, key, sub}`): rows

@@ -648,6 +648,9 @@ defmodule Barkpark.Content do
   def list_revisions(doc_id, type, dataset, opts \\ []),
     do: Revisions.list_revisions(doc_id, type, dataset, opts)
 
+  @doc "One page of Sanity's transactions read. See `Content.Revisions.transactions_page/3`."
+  def transactions_page(ids, dataset, opts), do: Revisions.transactions_page(ids, dataset, opts)
+
   @doc "Get a single revision by ID, scoped to a dataset and (optionally) workspace/project."
   def get_revision(id, dataset, opts \\ []), do: Revisions.get_revision(id, dataset, opts)
 

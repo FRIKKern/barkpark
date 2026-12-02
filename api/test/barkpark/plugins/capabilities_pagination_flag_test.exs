@@ -575,6 +575,9 @@ defmodule Barkpark.Plugins.CapabilitiesPaginationFlagTest do
       {:top_n, "typeahead, ≤20 suggestions — a ranked head, not a set"},
     "BarkparkWeb.QueryController.related" =>
       {:top_n, "a ranked related-documents head, not a set"},
+    "BarkparkWeb.TransactionsController.index" =>
+      {:top_n,
+       "Sanity's transactions stream: limit ≤1,000 caps it as Sanity's does; walk on by fromTime/toTime"},
     "BarkparkWeb.PaperAccessController.index" =>
       {:probed, "has_more + next_offset over a total order (task-fb4cf8323a9795e5); probed below"},
     "BarkparkWeb.WebhookController.deliveries" =>
