@@ -23,11 +23,12 @@ const config: BarkparkClientConfig = {
 }
 
 // Type-level guard (declared, never executed): client.listen()'s filter pins `op`
-// to 'eq' (Phase 1A is eq-only). Revert ListenFilter → QueryOptions['filters'] and
-// the @ts-expect-error below stops applying → tsc fails. Protective at the TYPE level.
+// to 'eq' or 'in' (live matching is equality only). Revert ListenFilter →
+// QueryOptions['filters'] and the @ts-expect-error below stops applying → tsc
+// fails. Protective at the TYPE level.
 function _listenFilterIsEqOnly(bp: BarkparkClient): void {
   bp.listen('post', [{ field: 'status', op: 'eq', value: 'published' }])
-  // @ts-expect-error — a non-eq op is rejected at the type level (eq-only)
+  // @ts-expect-error — an op other than eq / in is rejected at the type level
   bp.listen('post', [{ field: 'rank', op: 'gt', value: 5 }])
 }
 void _listenFilterIsEqOnly

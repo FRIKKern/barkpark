@@ -280,20 +280,28 @@ function validateConfig(config: BarkparkClientConfig): void {
 }
 
 // Convert the structured ListenFilter array into the flat Record<string,unknown>
-// that listen.ts URL encoder expects. Phase 1A listen supports eq-only matching —
-// the `op` is type-pinned to 'eq', and a non-eq
-// op (from an untyped JS caller) is still rejected eagerly here as defense-in-depth.
+// that listen.ts URL encoder expects. Live matching is equality only: `eq` and
+// `in` (any of). The type pins `op`; an untyped JS caller's other op is still
+// refused here. `in` travels comma-joined (`filter[f]=a,b`), so an empty list
+// or a value holding a comma would match something else and is refused.
 function filtersToRecord(filter: ListenFilter | undefined): Record<string, unknown> | undefined {
   if (!filter || filter.length === 0) return undefined
   const out: Record<string, unknown> = {}
   for (const f of filter) {
-    if (f.op !== 'eq') {
+    const v: unknown = f.value
+    const ok =
+      f.op === 'eq' ||
+      (f.op === 'in' &&
+        Array.isArray(v) &&
+        v.length > 0 &&
+        !v.some((x) => typeof x === 'string' && x.includes(',')))
+    if (!ok) {
       throw new BarkparkValidationError(
-        `listen filter op '${f.op}' is not supported in Phase 1A (eq only)`,
+        `listen filter op '${f.op}': use eq, or in with a non-empty list holding no commas`,
         { field: 'op' },
       )
     }
-    out[f.field] = f.value
+    out[f.field] = v
   }
   return out
 }

@@ -81,6 +81,16 @@ export interface ListenOptions {
    * its published and its `drafts.` spelling.
    */
   ids?: readonly string[]
+  /**
+   * A GROQ query, `*[<filter>]`, sent as `?query=`. As on Sanity, only mutations
+   * whose document matches it before or after the write arrive, each carrying a
+   * `transition`: `appear`, `update` or `disappear`.
+   */
+  query?: string
+  /** The query's `$name` values, each sent as `$name=<JSON>`. Only with `query`. */
+  params?: Record<string, unknown>
+  /** `false` leaves `result` out of mutation events (`?includeResult=false`). */
+  includeResult?: boolean
   onUnsubscribe?: () => void
   /**
    * Max reconnect attempts after an *error* (clean stream close doesn't count).
@@ -261,6 +271,12 @@ export function createListenHandle<T = BarkparkDocument>(
             if (opts?.ids?.length) url.searchParams.set('ids', opts.ids.join())
             const p = opts?.perspective ?? config.perspective
             if (p) url.searchParams.set('perspective', p)
+            if (opts?.query) {
+              url.searchParams.set('query', opts.query)
+              for (const [k, v] of Object.entries(opts.params ?? {}))
+                url.searchParams.set('$' + k, JSON.stringify(v))
+            }
+            if (opts?.includeResult === false) url.searchParams.set('includeResult', 'false')
             if (filter && typeof filter === 'object') {
               // Mirror the query builder's ISO-8601 normalization (filter-builder.ts
               // buildQueryString) — a bare String(Date) emits a locale string the
@@ -619,6 +635,8 @@ function buildListenEvent<T>(
       (x): x is string => typeof x === 'string',
     )
   }
+  const t = payload['transition']
+  if (t === 'appear' || t === 'update' || t === 'disappear') evt.transition = t
   return evt
 }
 
