@@ -46,6 +46,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PublishedView
+  alias BarkparkWeb.Studio.Desk.RefCreate
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
@@ -181,7 +182,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     try do
       {:noreply, loaded} =
         %{"dataset" => dataset, "path" => path}
-        |> StudioLive.handle_params(uri, socket |> assign(:desk_nav, path) |> NewDoc.prepare())
+        |> StudioLive.handle_params(
+          uri,
+          socket |> assign(:desk_nav, path) |> NewDoc.prepare() |> RefCreate.seed()
+        )
         |> ours(:settled)
 
       {:noreply,
@@ -330,6 +334,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   def handle_event("new-document", %{"type" => type} = params, socket) when is_binary(type) do
     case NewDoc.start(type, params, socket) do
       %{} = next ->
+        # A reference field's Create: its pane names the field (`RefCreate`).
+        {next, socket} = RefCreate.attach(next, params, socket)
+
         {:noreply,
          socket
          |> repatch(place(socket.assigns, next, params))

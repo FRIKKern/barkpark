@@ -43,6 +43,10 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       document holds is TanStack's unavailable card (`.preview.unavailable`,
       :1407-1426): "Document unavailable" in the muted error tone, and a
       25 px help icon whose 420 px tip says why on hover or focus.
+      Searching, the field has TanStack's Create beside its search
+      (`.btn-create`): 35 px, the secondary button's fill and ring, the add
+      icon 6 px in. Its "Create…" opens the ways to start under it. Under
+      480 px it takes its own row, 33 px, as TanStack's.
     * An empty image is TanStack's bar (`.image-empty-box`, styles.css
       :1894-1898, :1952-1956, :2485-2487): one 43 px box on the upload
       fill, the image icon and "Drag or paste image here", then ghost
@@ -167,6 +171,18 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       }
       @media (max-width: 768px) and (pointer: coarse) {
         .dk .dk-edit .unavailable .help { position: static; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
+      }
+      .dk .dk-edit .bp-ref-search-wrap { display: flex; flex-wrap: wrap; gap: 4px; container-type: inline-size; }
+      .dk .dk-edit .bp-ref-search-wrap > .bp-ref-search-input { flex: 1; min-width: 0; width: auto; }
+      .dk .dk-edit .bp-ref-create { box-sizing: border-box; flex: none; display: inline-flex; align-items: center; gap: 6px; height: 35px; padding: 0 12px 0 6px; border: 0; border-radius: 3px; background: var(--dk-bg-soft); box-shadow: inset 0 0 0 1px var(--dk-btn2-ring); color: var(--dk-btn2-fg); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
+      .dk .dk-edit .bp-ref-create:hover { background: var(--dk-btn2-hover-bg); box-shadow: inset 0 0 0 1px var(--dk-btn2-hover-ring); color: var(--dk-btn2-hover-fg); }
+      .dk .dk-edit .bp-ref-create > svg { width: 21px; height: 21px; color: var(--dk-btn2-icon); }
+      .dk .dk-edit .bp-ref-create-wrap { position: relative; flex: none; }
+      .dk .dk-edit .bp-ref-create-wrap > .ref-menu { position: absolute; z-index: 10; right: 0; top: 39px; display: flex; flex-direction: column; gap: 4px; }
+      .dk .dk-edit .bp-ref-create-wrap > .ref-menu[hidden] { display: none; }
+      @container (max-width: 479px) {
+        .dk .dk-edit .bp-ref-search-wrap > :is(.bp-ref-create, .bp-ref-create-wrap) { flex: 1 0 100%; }
+        .dk .dk-edit .bp-ref-search-wrap .bp-ref-create { width: 100%; height: 33px; justify-content: center; }
       }
       .dk .dk-edit bp-media-picker[chrome="bar"] { display: block; container-type: inline-size; }
       .dk .dk-edit bp-media-picker:is([data-bar-empty], [data-bar-filled]) .bp-mp-actions { display: none; }

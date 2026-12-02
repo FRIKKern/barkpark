@@ -16321,3 +16321,8 @@ msgstr "Det refererte dokumentet eksisterer ikke (ID: %{id}). Du kan enten fjern
 #, elixir-autogen, elixir-format
 msgid "“%{query}”"
 msgstr "«%{query}»"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Create…"
+msgstr "Opprett…"

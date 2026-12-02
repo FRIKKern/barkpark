@@ -47,6 +47,18 @@ defmodule BarkparkWeb.Studio.Desk.NewDocMenu do
         do: {schema.name, NewDoc.choices(schema)}
   end
 
+  @doc """
+  The same ways to start, by type, for a reference field's Create
+  (`bp-reference-picker`): JSON of `{type: [{id, title}]}`, stamped on the
+  panes as `data-new-choices`.
+  """
+  @spec stamp(%{String.t() => [NewDoc.choice()]}) :: String.t()
+  def stamp(all) do
+    all
+    |> Map.new(fn {type, choices} -> {type, Enum.map(choices, &Map.take(&1, [:id, :title]))} end)
+    |> Jason.encode!()
+  end
+
   @doc "The navbar's list: every choice of every type, A to Z by title."
   @spec picks(%{String.t() => [NewDoc.choice()]}) :: [NewDoc.choice()]
   def picks(all) do

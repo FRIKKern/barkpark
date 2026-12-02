@@ -1034,6 +1034,9 @@ defmodule BarkparkWeb.StudioLocale do
       "searching" => gettext("Searching…"),
       "no_results_for" => gettext("No results for"),
       "quoted" => gettext("“%{query}”", query: "%{query}"),
+      # Its Create beside the search: one way to start, or a menu of several.
+      "create" => gettext("Create"),
+      "create_menu" => gettext("Create…"),
       "draft" => gettext("draft"),
       # The picker fills %{types} client-side (the joined ref-type set), so the
       # placeholder is handed through verbatim instead of bound here.
