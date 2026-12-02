@@ -85,8 +85,15 @@ ui-autocomplete-empty:not(:defined) {
   color: var(--ui-primary-foreground);
 }
 
+/* At phone width the pinned boxes stand two to a line (the stage's rows keep a 10px gap), so the whole stage lies
+   within half a view above the live box, and its open list, last on the stage, hangs over no pinned row and stays in
+   the view. The live box keeps its full width. */
 @media (max-width: 600px) {
   [data-slot="autocomplete-input"] {
     font-size: var(--bark-autocomplete-input-phone-text);
+  }
+
+  [inert] [data-slot="autocomplete-input"] {
+    width: calc(50% - 5px);
   }
 }
