@@ -117,9 +117,10 @@
   //     as TanStack's `GO_END`.
   //   - An arrow past the rows drawn: the step is owed, as TanStack's
   //     `data-pending`, and taken once the row is drawn. More presses before
-  //     that add up (at most 50, as bp-desk.js's own owed steps). They count
-  //     from the row the walk was on by its place, not its element: a
-  //     window's move re-inserts the elements.
+  //     that add up, to at most 50, as bp-desk.js's own owed steps ("a held
+  //     key owes at most 50 steps, however long it is held"). They count from
+  //     the row the walk was on by its place, not its element: a window's
+  //     move re-inserts the elements.
   var OWED_MAX = 50;
   function key(row, step, stuck) {
     var rows = row.closest(LIST);
@@ -138,6 +139,7 @@
     var steps = o ? Math.min(OWED_MAX, o.steps + 1) : 1;
     var to = Math.min(n - 1, Math.max(0, at + step * steps));
     if (to === at) return false;
+    if (o && to === o.at) return true; // the list's end: owed, nothing new to ask
     go(rows, to);
     going.from = at;
     going.step = step;
