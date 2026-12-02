@@ -4,11 +4,11 @@
 // `pnpm run check`, so the lights in the pictures are the last run's. The
 // pictures are the real page; nothing is drawn or hidden for them. Each shows
 // one part's section (PICTURED), so a new part leaves them true.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
-import { PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
+import { pendingPath, PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
 import { outDir, root } from './showroom.mjs'
 
 const images = join(root, 'docs', 'images')
@@ -70,4 +70,5 @@ try {
   await browser.close()
 }
 writeFileSync(stampPath, `${pictureStamp()}\n`)
+rmSync(pendingPath, { force: true }) // the retake is done; the pages' pending notes go by hand
 console.log(`pictures: ${SECTIONS.length + 3} written to ${images}, stamp ${pictureStamp()}`)

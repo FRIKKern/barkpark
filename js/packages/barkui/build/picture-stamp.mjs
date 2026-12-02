@@ -11,13 +11,30 @@
 // not in it either: the pictures show the lights of the run they were taken
 // after, and the showroom says when a light rests on code that changed.
 import { createHash } from 'node:crypto'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { partsDir as defaultParts } from './parts.mjs'
 import { root, tokensPath, uiSdkVersion } from './showroom.mjs'
 
 export const PICTURED = 'button'
 export const stampPath = join(root, 'docs', 'images', 'pictures.stamp')
+// A retake that waits on purpose. While a run of sheet changes is under way the
+// pictures are retaken once, after the last of them: pictures.pending holds the
+// stamp the code has now and, on its second line, the task of that retake. It
+// answers for the code only while its stamp is exactly the code's, so every
+// change that moves the stamp writes it again on purpose; build/pictures.mjs
+// deletes it when it retakes the pictures.
+export const pendingPath = join(root, 'docs', 'images', 'pictures.pending')
+// The pages that show the pictures; while a retake is pending each says so.
+export const PICTURE_PAGES = ['README.md', 'QUALITY.md', 'docs/decisions/0006-one-focus-ring.md']
+export const pendingNote = (task) => `pending a retake (${task})`
+
+/** The pending retake as { stamp, task }, or null when there is none. */
+export function readPending(path = pendingPath) {
+  if (!existsSync(path)) return null
+  const [stamp = '', task = ''] = readFileSync(path, 'utf8').trim().split('\n').map((l) => l.trim())
+  return { stamp, task }
+}
 
 const SHARED = ['css/base.css', 'build/page.mjs', 'build/showroom.mjs', 'build/showroom.css', 'build/controls.mjs', 'build/sheet-waits.mjs', 'build/pictures.mjs']
 

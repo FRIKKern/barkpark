@@ -7,6 +7,8 @@ Date: 2026-11-18 · Status: accepted
 |---|---|
 | ![Primary and secondary buttons focused by Tab, light](../images/focus-light.png) | ![Primary and secondary buttons focused by Tab, dark](../images/focus-dark.png) |
 
+<sub>These pictures still show the skins' brand colours, before primary turned to ink; they are pending a retake (task-febe238c54179a9d).</sub>
+
 ## Context
 
 When each part draws its own focus ring, rings differ from part to part and a part that forgets one is unusable by keyboard.

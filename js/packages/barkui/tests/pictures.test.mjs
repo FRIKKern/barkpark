@@ -3,7 +3,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { partsDir } from '../build/parts.mjs'
-import { PICTURED, pictureStamp, stampedFiles, stampPath } from '../build/picture-stamp.mjs'
+import { PICTURE_PAGES, PICTURED, pendingNote, pictureStamp, readPending, stampedFiles, stampPath } from '../build/picture-stamp.mjs'
+import { root } from '../build/showroom.mjs'
+
+/** 'ok', or what is wrong: `taken` is the stamp beside the pictures, `pending` the pending retake or null, `now` the code's stamp. */
+function verdict(taken, pending, now) {
+  if (!pending) return taken === now ? 'ok' : `the pictures are stamped ${taken}, the code is ${now}, and no retake is pending`
+  if (taken === now) return 'the pictures are fresh, so docs/images/pictures.pending must go'
+  if (pending.stamp !== now) return `the pending retake names ${pending.stamp}, the code is ${now}: write the code's stamp into docs/images/pictures.pending on purpose`
+  if (!/^task-[0-9a-f]{16}$/.test(pending.task)) return `the pending retake names no task (${JSON.stringify(pending.task)})`
+  return 'ok'
+}
 
 /** A scratch parts folder holding the pictured part, and whatever `more` adds to it. */
 function scratch(more = () => {}) {
@@ -14,8 +24,27 @@ function scratch(more = () => {}) {
 }
 
 describe('the pictures in docs/images', () => {
-  it('match the code that draws what they show (retake with node build/pictures.mjs after build and check when this fails)', () => {
-    expect(readFileSync(stampPath, 'utf8').trim()).toBe(pictureStamp())
+  it('match the code that draws what they show, or a pending retake names exactly that code (retake with node build/pictures.mjs after build and check when this fails)', () => {
+    expect(verdict(readFileSync(stampPath, 'utf8').trim(), readPending(), pictureStamp())).toBe('ok')
+  })
+
+  it('say on every page that shows them when a retake is pending, and only then', () => {
+    const pending = readPending()
+    for (const page of PICTURE_PAGES) {
+      const text = readFileSync(join(root, page), 'utf8')
+      if (pending) expect(text, page).toContain(pendingNote(pending.task))
+      else expect(text, page).not.toContain('pending a retake')
+    }
+  })
+
+  it('are red when the pending stamp is not the code\'s, or when a fresh stamp sits beside a pending one', () => {
+    const now = pictureStamp(), task = 'task-febe238c54179a9d'
+    expect(verdict('0000000000000000', null, now)).not.toBe('ok')
+    expect(verdict('0000000000000000', { stamp: now, task }, now)).toBe('ok')
+    expect(verdict('0000000000000000', { stamp: '1111111111111111', task }, now)).not.toBe('ok')
+    expect(verdict(now, { stamp: now, task }, now)).not.toBe('ok')
+    expect(verdict('0000000000000000', { stamp: now, task: '' }, now)).not.toBe('ok')
+    expect(verdict(now, null, now)).toBe('ok')
   })
 
   it('stay true when another part is added', () => {
