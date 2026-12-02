@@ -68,6 +68,8 @@ export async function readView(page, part, waits = []) {
       await world(async () => (window.__barkCheck.hideLayers(true), await window.__barkCheck.frame()))
       const behind = await shoot(clip)
       await world(([png, c, k]) => window.__barkCheck.under(png, c, k), [behind, clip, scale])
+      // PLANT (throwaway): the capture taken, then thrown away before the reading, so a ground read from it is unseen.
+      await world(() => window.__barkCheck.skipUnder())
     } finally {
       await world(async () => (window.__barkCheck.hideLayers(false), await window.__barkCheck.frame()))
     }
@@ -78,7 +80,7 @@ export async function readView(page, part, waits = []) {
   try {
     const can = page.barkCensus ? await page.barkCensus(part) : []
     const read = await readNow(page, part, waits, { sel, world, scale, shoot, clip })
-    const unseen = open.boxes.length && !behindRead ? await world(() => window.__barkCheck.unseenUnder()) : []
+    const unseen = open.boxes.length ? await world(() => window.__barkCheck.unseenUnder()) : []
     return { ...read, unnamed: open.unnamed, can, unseen }
   } finally {
     if (open.boxes.length) await world(() => window.__barkCheck.under(null))
