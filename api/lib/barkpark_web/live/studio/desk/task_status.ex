@@ -22,19 +22,20 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   ## Who may
 
   The panel is a LiveComponent, and a component's event never passes the
-  LiveView's hooks, so nothing upstream stops a principal whose token was cut
-  to read, or revoked, after the desk opened. `toggle/4` asks
-  `Studio.Caps.write_capable_now?/1` at the press, from the plain map of
-  authorization assigns `DeskLive` hands the panel (`authz/1`), as
-  `SheetGrid` does. A principal without write is refused in the API's words
-  and nothing is read or written.
+  LiveView's hooks (`LiveScope`'s grant gates, leave-scope, `Caps`,
+  `QuotaGate`), so nothing upstream stops a principal whose token was cut to
+  read, revoked or expired, or a suspended workspace, after the desk opened. `toggle/4` asks
+  `Desk.TaskWriteGate.check/2` at the press, which runs every check those
+  hooks run, from the plain map `DeskLive` hands the panel
+  (`TaskWriteGate.authz/1`). A refusal comes back in the hooks' own words and
+  nothing is read or written.
   """
 
   alias Barkpark.Content.Document
   alias Barkpark.Content.Errors
   alias Barkpark.Content.DraftId
   alias Barkpark.Tasks
-  alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias BarkparkWeb.TasksController
   alias BarkparkWeb.TasksController.Params
@@ -55,34 +56,20 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
 
   def actor(_assigns), do: nil
 
-  @authz_keys [:api_token, :current_user, :current_workspace, :current_project, :dataset]
-
   @doc """
-  The authorization slice of `DeskLive`'s assigns, for the panel's `write_authz`
-  attr: a plain map of the same terms every render (not a closure, which would
-  re-render the panel each time). Nothing in it is a decision; `toggle/4`
-  decides from it, freshly, at the press.
-  """
-  @spec authz(map()) :: map()
-  def authz(assigns) when is_map(assigns), do: Map.take(assigns, @authz_keys)
-
-  @doc """
-  Turns the task `id` Done, or open again when it is Done, if the principal in
-  `authz` may write now. `opts` are the desk's `:dataset`, `:workspace_id` and
-  `:project_id`. Returns `:ok`, or `{:error, words}` with the refusal as the
-  API words it.
+  Turns the task `id` Done, or open again when it is Done, if
+  `TaskWriteGate.check/2` passes `authz` now. `opts` are the desk's
+  `:dataset`, `:workspace_id` and `:project_id`. Returns `:ok`, or
+  `{:error, words}` with the refusal as the API (or the gate) words it.
   """
   @spec toggle(String.t(), actor() | nil, map() | nil, keyword()) :: :ok | {:error, String.t()}
   def toggle(id, actor, authz, opts) do
-    cond do
-      is_nil(actor) -> {:error, Errors.to_envelope({:error, :unauthorized}).message}
-      not may_write?(authz) -> {:error, Errors.to_envelope({:error, :forbidden}).message}
-      true -> act(id, actor, opts)
+    if is_nil(actor) do
+      {:error, Errors.to_envelope({:error, :unauthorized}).message}
+    else
+      with :ok <- TaskWriteGate.check(authz, {:change, id}), do: act(id, actor, opts)
     end
   end
-
-  defp may_write?(authz) when is_map(authz), do: Caps.write_capable_now?(authz)
-  defp may_write?(_), do: false
 
   defp act(id, actor, opts) do
     case TasksRead.row(id, opts) do

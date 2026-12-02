@@ -193,13 +193,14 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert row.content["lifecycle_status"] == "in_progress"
   end
 
-  # As DeskChromeCreateFreshTokenTest: a token cut to read, or revoked, while
+  # As DeskChromeCreateFreshTokenTest: a token cut to read, revoked or expired while
   # the desk is open changes nothing (task-6dd234b8f84baaf5's rule). A
   # component's event never passes the LiveView's hooks, so the panel asks
   # `Caps` itself, at the press.
   for {label, change} <- [
         {"cut to read", %{permissions: ["read"]}},
-        {"revoked", %{revoked_at: ~U[2026-01-01 00:00:00Z]}}
+        {"revoked", %{revoked_at: ~U[2026-01-01 00:00:00Z]}},
+        {"expired", %{expires_at: ~U[2026-01-01 00:00:00Z]}}
       ] do
     test "a token #{label} under the open desk changes no status", c do
       id = "dts-t-#{c.n}"
@@ -224,6 +225,32 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
       assert row.content["lifecycle_status"] == "open"
       assert is_nil(row.content["claim"])
       assert has_element?(view, "#{@panel} [role=alert]")
+    end
+  end
+
+  # QuotaGate is a parent hook too: /v1/tasks answers 403 workspace_suspended,
+  # and the desk's own press must refuse the same (`TaskWriteGate`).
+  for {label, from, to} <- [{"close", "open", "done"}, {"reopen", "done", "open"}] do
+    test "a workspace suspended under the open desk refuses a #{label}", c do
+      id = "dts-q-#{c.n}"
+
+      task(id, "Suspended", c.scope, %{
+        "lifecycle_status" => unquote(from),
+        "acceptance_criteria" => criterion(true)
+      })
+
+      view = open_view(c, id)
+      before = stored(id)
+      {:ok, _} = Barkpark.Tenancy.Quota.suspend(Tenancy.get_default_workspace(), "probe")
+
+      view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+      row = stored(id)
+      assert row.rev == before.rev
+      assert row.content["lifecycle_status"] == unquote(from)
+      refute row.content["lifecycle_status"] == unquote(to)
+      assert is_nil(row.content["claim"])
+      assert has_element?(view, "#{@panel} [role=alert]", "suspended")
     end
   end
 
