@@ -259,11 +259,33 @@ export async function keyFails(ctx, part) {
     fails.push(...keyVerdict(seen, slots))
     const rtl = await root((r) => window.__barkCheck.rtlBars(r))
     fails.push(...rtl.fails)
+    const placed = await rowMoves(ctx, part, page, 1440)
     await stillStyled(ctx, page, 'keys')
+    fails.push(...placed)
   } finally {
     await page.context().close()
   }
+  const phonePage = await open(ctx, { width: 390, height: 844, mobile: true })
+  try {
+    fails.push(...(await rowMoves(ctx, part, phonePage, 390)))
+    await stillStyled(ctx, phonePage, 'keys')
+  } finally {
+    await phonePage.context().close()
+  }
   return fails.map((f) => `the keys on the highlight: ${f}`)
+}
+
+/** Nothing moves when the highlight lands (boundary.mjs moves), read on `page` (`width` px wide) on every surface.
+    The rows the keys left live (focused, pointed at, in an open box) are not let go. */
+async function rowMoves(ctx, part, page, width) {
+  const fails = []
+  await pointTo(page, 0, 0)
+  for (const surface of surfacesOf(ctx)) {
+    await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
+    await settle(page)
+    for (const f of await page.barkCheck((n) => window.__barkCheck.moves(document.querySelector(`[data-part="${n}"]`)), part.name)) fails.push(`at ${width}px on ${surface}: ${f}`)
+  }
+  return fails
 }
 
 /** The skins the state drive runs in: the first. */

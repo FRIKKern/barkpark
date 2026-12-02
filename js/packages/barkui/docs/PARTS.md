@@ -189,10 +189,11 @@ matches; a rule or a pair nobody judges fails the part by name.
     row's reading is printed as `highlight` ("highlighted rows 1.27:1 or more off the list, one step"), apart
     from the 3:1 boundary line; under a step it fails ("highlighted row 1.01:1 off its list at … by its fill,
     …, needs 1.12:1 and 0.03 lightness (one step)").
-  - Nothing moves when the highlight lands: in every reading, each highlighted row that is not live (outside an
-    open box, without focus, pointed at by no `aria-activedescendant`) is read with and without
-    `data-highlighted`, and its box and each line of its text must stand where they stood, to 0.5px ("…
-    moves its text when highlighted").
+  - Nothing moves when the highlight lands: once per part, on every surface at 1440px and at 390px as a phone
+    shows it (a skin and a scheme change no layout), each highlighted row that is not live (outside an open box,
+    without focus, pointed at by no `aria-activedescendant`) is read with and without `data-highlighted`, and
+    its box and each line of its text must stand where they stood, to 0.5px ("… moves its text when
+    highlighted").
   - The keys find the rows that need the bar. Once per part whose stage holds a row, on a page of its own, the
     check opens each layer by its own input (or, with no layer, focuses each live text box), presses ArrowDown,
     and reads each row the highlight moved to: focus on the row is the ring's case; focus in an input or a

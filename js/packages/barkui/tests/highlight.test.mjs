@@ -10,6 +10,9 @@ import { BAR_ROWS, holdsRows, keyVerdict, ROW_ROLES, STEP, STEP_L } from '../che
 const parts = discoverParts(join(import.meta.dirname, '..', 'parts'))
 const ROW = new RegExp(`<[^>]*\\brole="(?:${ROW_ROLES.join('|')})"[^>]*>`, 'g')
 const slotsOf = (html) => [...new Set([...html.matchAll(ROW)].map((m) => m[0].match(/data-slot="([^"]+)"/)?.[1]).filter(Boolean))]
+// The BAR_ROWS slots among the parts in this folder (the walk of every part count, tests/counts.mjs, runs this file
+// in copies of the package with fewer parts).
+const present = BAR_ROWS.filter((slot) => parts.some((p) => slotsOf(p.example).includes(slot))).sort()
 
 describe('the rows that need the ink bar', () => {
   it('are exactly the four lists whose focus stays in a text box', () => {
@@ -17,11 +20,11 @@ describe('the rows that need the ink bar', () => {
   })
   it('are exactly the rows of the parts whose stage holds rows and a text box, so a fifth such part fails here', () => {
     const boxed = parts.filter((p) => holdsRows(p.example) && /<(input|textarea)\b/.test(p.example)).flatMap((p) => slotsOf(p.example))
-    expect([...new Set(boxed)].sort()).toEqual([...BAR_ROWS].sort())
+    expect([...new Set(boxed)].sort()).toEqual(present)
   })
   it('each draw the bar in their part.css, and no other part does', () => {
     const drawn = parts.filter((p) => /\[data-highlighted\]:not\(\[data-disabled\]\) \{[^}]*&::before \{[^}]*inset-inline-start: 0;[^}]*inline-size: 2px;[^}]*background: var\(--ui-foreground\);/s.test(p.css)).map((p) => `${p.name}-item`)
-    expect(drawn.sort()).toEqual([...BAR_ROWS].sort())
+    expect(drawn.filter((slot) => present.includes(slot) || !BAR_ROWS.includes(slot)).sort()).toEqual(present)
   })
 })
 

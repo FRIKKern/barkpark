@@ -93,7 +93,6 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
       } else read.push({ at: h.describe(el), by, ratio })
       if (called) misnamed.push({ at: h.describe(el), by: best(drawn)[0], ratio: best(drawn)[1] })
     }
-    highlight.fails.push(...moves(root))
     h.state.bare = bare
     return {
       read,
@@ -179,7 +178,8 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
   }
   /** Whether the highlight moves anything: each highlighted row the check may let go (one not live: outside an open
       box, without focus, pointed at by no aria-activedescendant) is read with and without data-highlighted, and
-      its box and every line of its text must stand where they stood, to 0.5px. */
+      its box and every line of its text must stand where they stood, to 0.5px. Read once per surface at 1440px and
+      at 390px (proofs.mjs keyFails): a skin and a scheme change no layout. */
   const moves = (root) => {
     const pointed = new Set([...document.querySelectorAll('[aria-activedescendant]')].flatMap((b) => ids(b, 'aria-activedescendant')))
     const list = [...root.querySelectorAll('[data-highlighted]')].filter((el) => isRow(el) && el.getClientRects().length && !el.closest(h.TOP) && el !== document.activeElement && !pointed.has(el))
