@@ -840,7 +840,13 @@ func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace
 	if cerr != nil {
 		return 0, false, cerr, exitGeneric
 	}
-	n, copyErr := io.Copy(f, resp.Body)
+	// A declared size caps the read one byte past it: an overlong body is a
+	// size mismatch below, without writing all of it first.
+	var src io.Reader = resp.Body
+	if ref.sizeKnown {
+		src = io.LimitReader(resp.Body, ref.size+1)
+	}
+	n, copyErr := io.Copy(f, src)
 	if closeErr := f.Close(); closeErr != nil && copyErr == nil {
 		copyErr = closeErr
 	}

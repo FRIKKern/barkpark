@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -58,11 +59,14 @@ func (e migrateEndpoint) authHeaders() map[string]string {
 type migratePlan struct {
 	from           migrateEndpoint
 	to             migrateEndpoint
-	dataset        string
+	dataset        string // the source dataset
+	toDataset      string // the target dataset, the source's unless --to-dataset names another
 	types          []migrateTypeCount
 	total          int
 	includeSchemas bool
 	schemaCount    int
+	media          bool
+	mediaCount     int // media files on the source, counted for the plan
 }
 
 type migrateTypeCount struct {
@@ -109,6 +113,10 @@ func runMigrate(out *writer, g globals, args []string) int {
 		usageMigrate(out, false)
 		return exitUsage
 	}
+	if opt.toDataset != "" && !validMigrateDataset(opt.toDataset) {
+		out.userErr("--to-dataset %q is not a dataset name: lowercase letters, digits, - and _, starting with a letter or digit, at most 63 characters", opt.toDataset)
+		return exitUsage
+	}
 
 	// Output: honour an explicit -o; otherwise human (table) on a tty, json piped.
 	// applyGlobals already resolved out.output; "table" is treated as human here.
@@ -135,6 +143,7 @@ func runMigrate(out *writer, g globals, args []string) int {
 	if dataset == "" {
 		dataset = firstNonEmptyStr(fromEntry.Dataset, "production")
 	}
+	toDataset := firstNonEmptyStr(opt.toDataset, dataset)
 
 	// Token resolution per endpoint: the saved entry's token wins; else a shared
 	// fallback (the global --token flag, then BARKPARK_API_TOKEN). The fallback
@@ -148,11 +157,18 @@ func runMigrate(out *writer, g globals, args []string) int {
 	// document onto itself (stranger walk, 2026-09-30: `bp migrate local local`
 	// planned "total: 33" and would, with --yes, createOrReplace all 33 back into
 	// the dataset they came from — one new revision each, nothing moved). There
-	// is one --dataset for both ends, so same server + workspace + project IS the
-	// same scope. Refuse before any read.
-	if sameMigrateScope(from, to) {
+	// is the same scope only when the datasets match too: --to-dataset names a
+	// different target dataset on the same server. Refuse before any read.
+	if sameMigrateScope(from, to) && dataset == toDataset {
 		return migrateError(out, machineOut, "same_scope",
-			fmt.Sprintf("source and target are the same scope (%s, workspace %s, project %s, dataset %s) — nothing to migrate; name a different <to> server", from.url, from.workspace, from.project, dataset),
+			fmt.Sprintf("source and target are the same scope (%s, workspace %s, project %s, dataset %s) — nothing to migrate; name a different <to> server or --to-dataset", from.url, from.workspace, from.project, dataset),
+			exitUsage)
+	}
+	// A media file id is unique on one server, so a copy inside one server
+	// cannot keep it: every upload would answer 409. Refuse before any read.
+	if opt.media && strings.EqualFold(from.url, to.url) {
+		return migrateError(out, machineOut, "media_same_server",
+			"--media copies files with their ids, and a media file id is unique on one server, so it needs a <to> on another server; run without --media",
 			exitUsage)
 	}
 
@@ -179,7 +195,9 @@ func runMigrate(out *writer, g globals, args []string) int {
 		from:           from,
 		to:             to,
 		dataset:        dataset,
+		toDataset:      toDataset,
 		includeSchemas: opt.includeSchemas,
+		media:          opt.media,
 	}
 	for _, t := range types {
 		docs, qerr := migrateFetchAll(from, dataset, t)
@@ -194,6 +212,13 @@ func runMigrate(out *writer, g globals, args []string) int {
 		if names, serr := migrateListTypes(from, dataset); serr == nil {
 			plan.schemaCount = len(names)
 		}
+	}
+	if opt.media {
+		assets, merr := migrateListMedia(from, dataset)
+		if merr != nil {
+			return migrateError(out, machineOut, "media", "list source media: "+merr.Error(), exitGeneric)
+		}
+		plan.mediaCount = len(assets)
 	}
 
 	targetIsCloud := to.kind == "cloud"
@@ -229,10 +254,19 @@ func endpointFrom(cfg *Config, e ServerEntry, fallbackToken string) migrateEndpo
 
 // sameMigrateScope reports whether two endpoints address the same server
 // scope: URL (case-insensitive, trailing slash already trimmed at populate),
-// workspace and project. The dataset is shared by construction.
+// workspace and project. The caller compares the datasets.
 func sameMigrateScope(a, b migrateEndpoint) bool {
 	return strings.EqualFold(a.url, b.url) && a.workspace == b.workspace && a.project == b.project
 }
+
+// validMigrateDataset mirrors the server's dataset slug rule
+// (Barkpark.Tenancy.Dataset): lowercase letters, digits, - and _, starting
+// with a letter or digit, at most 63 bytes.
+func validMigrateDataset(name string) bool {
+	return len(name) <= 63 && migrateDatasetRe.MatchString(name)
+}
+
+var migrateDatasetRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
 
 // migrateFallbackToken resolves the shared fallback token used when a saved
 // server entry carries no token of its own: the global --token flag first, then
@@ -335,10 +369,13 @@ func migratePrintDryRun(out *writer, machineOut bool, plan migratePlan, targetIs
 	out.outf("migration plan (DRY RUN — nothing written)")
 	out.outf("  from:    %s [%s] — %s", plan.from.name, plan.from.kind, plan.from.url)
 	out.outf("  to:      %s [%s] — %s", plan.to.name, plan.to.kind, plan.to.url)
-	out.outf("  dataset: %s", plan.dataset)
+	out.outf("  dataset: %s → %s", plan.dataset, plan.toDataset)
 	out.outf("  policy:  createOrReplace (overwrite-by-id on target)")
 	if plan.includeSchemas {
-		out.outf("  schemas: %d source schema(s) would be POSTed to the target first", plan.schemaCount)
+		out.outf("  schemas: %d source schema(s) would be POSTed to target dataset %s first", plan.schemaCount, plan.toDataset)
+	}
+	if plan.media {
+		out.outf("  media:   %d source file(s) would be copied with their ids before the documents, skipping any the target holds with the same size and SHA-1", plan.mediaCount)
 	}
 	out.outf("")
 	out.outf("  %-24s %s", "TYPE", "DOCS")
@@ -350,8 +387,8 @@ func migratePrintDryRun(out *writer, machineOut bool, plan migratePlan, targetIs
 	if targetIsCloud {
 		out.outf("⚠ target %s is CLOUD — a real run writes to a remote server.", plan.to.url)
 	}
-	out.outf("would migrate %d docs across %d type(s) from %s to %s; re-run with --yes to execute",
-		plan.total, len(plan.types), plan.from.name, plan.to.name)
+	out.outf("would migrate %d docs across %d type(s) from %s/%s to %s/%s; re-run with --yes to execute",
+		plan.total, len(plan.types), plan.from.name, plan.dataset, plan.to.name, plan.toDataset)
 	return exitOK
 }
 
@@ -372,6 +409,18 @@ func migrateExecute(out *writer, machineOut bool, plan migratePlan) int {
 		migrateErrors = append(migrateErrors, errs...)
 	}
 
+	// Media go before the documents, so the asset documents can point at the
+	// target's copy of each file. A failed file stops the run: no document is
+	// written over a missing file, and a re-run skips what already landed.
+	var media *importMedia
+	if plan.media {
+		m, merr := migrateCopyMedia(out, plan)
+		if merr != nil {
+			return migrateError(out, machineOut, "media", merr.Error()+". No document was written; run the migration again to resume.", exitGeneric)
+		}
+		media = m
+	}
+
 	for _, tc := range plan.types {
 		docs, qerr := migrateFetchAll(plan.from, plan.dataset, tc.Type)
 		if qerr != nil {
@@ -389,10 +438,10 @@ func migrateExecute(out *writer, machineOut bool, plan migratePlan) int {
 			if end > len(docs) {
 				end = len(docs)
 			}
-			batch := docs[start:end]
+			batch := migrateMediaFileInfo(docs[start:end], media)
 			// The count descends from the WRITE RETURN, never from len(batch):
 			// migrateWriteBatch reads how many results the server handed back.
-			confirmed, werr := migrateWriteBatch(plan.to, plan.dataset, batch)
+			confirmed, werr := migrateWriteBatch(plan.to, plan.toDataset, batch)
 			if werr != nil {
 				msg := fmt.Sprintf("write %s batch [%d:%d]: %v", tc.Type, start, end, werr)
 				migrateErrors = append(migrateErrors, msg)
@@ -423,8 +472,8 @@ func migrateExecute(out *writer, machineOut bool, plan migratePlan) int {
 	if plan.includeSchemas {
 		out.outf("schemas migrated: %d", schemasMigrated)
 	}
-	out.outf("migrated %d/%d docs across %d type(s) from %s to %s",
-		totalMigrated, plan.total, len(migrated), plan.from.name, plan.to.name)
+	out.outf("migrated %d/%d docs across %d type(s) from %s/%s to %s/%s",
+		totalMigrated, plan.total, len(migrated), plan.from.name, plan.dataset, plan.to.name, plan.toDataset)
 	if len(migrateErrors) > 0 {
 		out.errf("completed with %d error(s):", len(migrateErrors))
 		for _, e := range migrateErrors {
@@ -435,8 +484,9 @@ func migrateExecute(out *writer, machineOut bool, plan migratePlan) int {
 	return exitOK
 }
 
-// migrateSchemas copies every source schema onto the target via
-// POST /v1/schemas/:dataset. Returns the count successfully POSTed and any
+// migrateSchemas copies every source schema onto the target dataset via
+// POST /v1/schemas/:dataset; the first one creates a new dataset, as
+// `bp import --schemas` does. Returns the count successfully POSTed and any
 // per-schema errors. Best-effort: the target may already have a schema.
 func migrateSchemas(out *writer, machineOut bool, plan migratePlan) (int, []string) {
 	var errs []string
@@ -456,7 +506,7 @@ func migrateSchemas(out *writer, machineOut bool, plan migratePlan) (int, []stri
 	}
 
 	count := 0
-	target := plan.to.scopedURL("/v1/schemas/" + url.PathEscape(plan.dataset))
+	target := plan.to.scopedURL("/v1/schemas/" + url.PathEscape(plan.toDataset))
 	headers := plan.to.authHeaders()
 	headers["Content-Type"] = "application/json"
 	for _, raw := range env.Schemas {
@@ -588,9 +638,11 @@ func migratePlanJSON(plan migratePlan, dryRun bool, migrated []migrateTypeCount,
 		"from":            endpointJSON(plan.from),
 		"to":              endpointJSON(plan.to),
 		"dataset":         plan.dataset,
+		"to_dataset":      plan.toDataset,
 		"types":           plan.types,
 		"total":           plan.total,
 		"include_schemas": plan.includeSchemas,
+		"media":           plan.media,
 		"dry_run":         dryRun,
 	}
 	if !dryRun {
@@ -612,8 +664,10 @@ type parsedMigrateArgs struct {
 	from           string
 	to             string
 	dataset        string
+	toDataset      string
 	typ            string
 	includeSchemas bool
+	media          bool
 	yes            bool
 }
 
@@ -638,6 +692,16 @@ func parseMigrateArgs(args []string) (parsedMigrateArgs, error) {
 			}
 			p.dataset = v
 			i = ni
+		case "--to-dataset":
+			v, ni, err := flagValue(args, i, inlineVal, hasInline, "--to-dataset")
+			if err != nil {
+				return p, err
+			}
+			p.toDataset = v
+			i = ni
+		case "--media":
+			p.media = true
+			i++
 		case "--type":
 			v, ni, err := flagValue(args, i, inlineVal, hasInline, "--type")
 			if err != nil {
@@ -749,12 +813,17 @@ func usageMigrate(out *writer, help bool) {
 		p = out.outf
 	}
 	p("usage: bp migrate <from> <to> [flags]")
-	p("  copy documents from one barkpark server to another (createOrReplace, by-id)")
+	p("  copy documents from one barkpark server to another, or into another dataset")
+	p("  on the same server (createOrReplace, by-id)")
 	p("")
 	p("flags:")
 	p("  --dataset <name>    dataset to migrate (default production)")
+	p("  --to-dataset <name> dataset to write on the target (default: the --dataset value)")
 	p("  --type <t>          migrate just one type (else all source types)")
-	p("  --include-schemas   POST source schemas to the target first")
+	p("  --include-schemas   POST source schemas to the target dataset first, creating it")
+	p("  --media             copy every media file with its asset id before the documents;")
+	p("                      skips a file the target holds with the same size and SHA-1")
+	p("                      (needs a <to> on another server: media ids are unique per server)")
 	p("  --dry-run           plan only, write nothing (DEFAULT)")
 	p("  --yes               execute the migration (required to write)")
 	p("  -o json             machine-readable plan / result")
