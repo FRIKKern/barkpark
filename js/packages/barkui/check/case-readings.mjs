@@ -116,6 +116,7 @@ export const CASE_READINGS = {
       "states, with one light: a run without every light names no rule unread": 1.9,
       "a checked box drawn blank, at rest and in its pinned row, fails by name": 21.7,
       "a checked change no pinned row shows, and a click that leaves the stage changed, each fail by name": 25.1,
+      "highlighted rows, the bar: a command row whose bar is laid in flow fails by name": 20.0,
     },
   },
   layers: {
@@ -174,6 +175,10 @@ export const CASE_READINGS = {
       "top layer: a named popover is read open, in every view": 26.6,
       "top layer: a box open from the start and a tooltip open only at a Tab stop, named by no layer, fail by name; a named box that opens late fails by name": 19.4,
       "top layer: a named hover hint is read open, in every view": 28.2,
+      "highlighted rows, quiet: a fill under one step, a second shaded row, a row that moves, a faint label and a plain button on the quiet fill each fail by name": 20.0,
+      "highlighted rows, the bar: a combobox row with no bar, and a text box that drops aria-controls once its list opens, each fail by name": 20.0,
+      "highlighted rows, the bar: an autocomplete bar in its row's own fill fails by name": 20.0,
+      "highlighted rows, the bar: a trigger menu bar in the list's ground, and one placed by left, each fail by name": 20.0,
     },
   },
 }
