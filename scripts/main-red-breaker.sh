@@ -1196,21 +1196,23 @@ fi
 # file cannot know: it may read docs, api/, anything. Then, in order:
 #   TOUCHES-STEP-PATHS     a changed file is a path a failed step NAMES (or sits
 #                          under a directory it names), or sits INSIDE a
-#                          package it reads. Accuses ONLY a step main passed whose own
-#                          package was touched (exit 1); otherwise UNDETERMINED.
+#                          package it reads -> UNDETERMINED, exit 1.
 #   DIFF-MAY-REACH         a changed file is ALWAYS-counted (any lockfile, test
 #                          or tool config, Dockerfile/compose/Makefile, anything
 #                          under .github/actions/, the step's workflow, the
 #                          breaker's own files — so it never forgives its own
 #                          PR), a manifest above a read package, or under the
 #                          top-level directory of a program outside any
-#                          package -> UNDETERMINED, exit 1: never forgiven,
-#                          and not blamed either, because it is weak evidence.
+#                          package -> UNDETERMINED, exit 1.
 #   STEP-READS-WHOLE-REPO  some failed step runs a program outside any package
 #                          -> UNDETERMINED, exit 1: nothing shows the diff
 #                          misses what it reads.
 #   STEP-PATHS-UNREADABLE / DIFF-UNREADABLE -> UNDETERMINED, exit 1.
 #   UNRELATED              -> STALE-BASE stands, exit 0.
+# Every rule but UNRELATED is UNDETERMINED, never an accusation: on a BEHIND
+# tree main passed newer code, so even a diff that lands on the step cannot
+# rule out "main fixed it later" (M7's different-code problem). The red stays
+# (exit 1), the remedy is printed, and nobody is told it is theirs.
 # It gates EVERY failed gate step of the job, not only the PASSED ones,
 # because STALE-BASE's exit 0 waves the whole job through. The consequence is
 # stated, not hidden: STALE-BASE now forgives only steps that run code inside a
@@ -1220,7 +1222,7 @@ fi
 # HARNESS HOOKS: MAIN_RED_BREAKER_PR_FILES_FIXTURE=<file> (changed paths, one
 # per line) replaces the API read; MAIN_RED_BREAKER_WORKSPACE and
 # MAIN_RED_BREAKER_WORKFLOW_PATH replace the checkout and the workflow file.
-DG_RULE=""; DG_DETAIL=""; DG_TOUCHED=""
+DG_RULE=""; DG_DETAIL=""
 diff_gate() {
   local ws wf files="$TMPD/pr-files.txt" n_expect="" n_got pg ev pr_num="" ev_head="" api_head out
   ws="${MAIN_RED_BREAKER_WORKSPACE:-${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}}"
@@ -1354,7 +1356,9 @@ for name in ours:
         print("STEP-PATHS-UNREADABLE\tno step named '%s' was found in %s, so what it reads is unknown." % (name, wf_rel)); raise SystemExit
     pkgs, tops, nm = set(), set(), set()
     for st, wd in hits:
-        text = [s for k, v in st.items() if k not in ("name", "id", "if", "continue-on-error", "uses", "timeout-minutes", "shell") for s in strings(v)]
+        # Full-line shell comments are prose ABOUT the step, not what it runs.
+        text = ["\n".join(l for l in s.split("\n") if not l.lstrip().startswith("#"))
+                for k, v in st.items() if k not in ("name", "id", "if", "continue-on-error", "uses", "timeout-minutes", "shell") for s in strings(v)]
         wdc = clean(wd) if isinstance(wd, str) else ""
         cands = {wdc} if wdc else set()
         for s in text:
@@ -1374,7 +1378,7 @@ for name in ours:
         print("STEP-PATHS-UNREADABLE\tstep '%s' names no repo path that exists in the checkout, so what it reads is unknown." % name); raise SystemExit
     info[name] = (sorted(pkgs), sorted(tops))
     named[name] = sorted(nm)
-ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs|Dockerfile(\.(?!md$)[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+\.Dockerfile|(docker-)?compose(\.[A-Za-z0-9_.-]+)?\.ya?ml|Makefile)$")
+ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|\.npmrc|eslint\.config\..*|\.eslintrc.*|\.prettierrc.*|prettier\.config\..*|biome\.jsonc?|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs|Dockerfile(\.(?!md$)[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+\.Dockerfile|(docker-)?compose(\.[A-Za-z0-9_.-]+)?\.ya?ml|Makefile)$")
 ALWAYS_PATH = {wf_rel, "scripts/main-red-breaker.sh", "scripts/main-red-breaker.test.sh", "scripts/main-red-breaker.runner-local.json", CAPTURE}
 def under(f, d): return f == d or f.startswith(d.rstrip("/") + "/")
 def above_manifest(f, pkg):
@@ -1384,7 +1388,7 @@ def above_manifest(f, pkg):
         if not d: return False
         d = os.path.dirname(d)
 # STRONG evidence: a changed file the step NAMES outright (or sits under a
-# directory it names), or one inside a PACKAGE it reads. Only this may ACCUSE. WEAK evidence (an always-counted file, a manifest above
+# directory it names), or one inside a PACKAGE it reads. WEAK evidence (an always-counted file, a manifest above
 # the package, or a hit in the top-level directory of a program outside any
 # package — a whole-repo reader, which says no more than a docs hit) only
 # means the diff MAY reach the step: never forgiven, never blamed.
@@ -1409,7 +1413,6 @@ reads = "; ".join("'%s' reads %s" % (n, ", ".join([p + "/ (package)" for p in pk
 def cut(xs): return "; ".join(xs[:8]) + (" …" if len(xs) > 8 else "")
 if strong:
     print("TOUCHES-STEP-PATHS\t%d of the %d changed file(s) sit inside a package the failed step(s) read: %s.%s (%s.)" % (len(why), len(changed), cut(why), (" Also: " + cut(weak) + ".") if weak else "", reads))
-    for n in sorted(strong): print("TOUCHED\t" + n)
 elif weak:
     print("DIFF-MAY-REACH\tno changed file sits inside a package the failed step(s) read, but %d may still reach them: %s. (%s.)" % (len(weak), cut(weak), reads))
 elif any(tp for _, tp in info.values()):
@@ -1420,7 +1423,6 @@ PY
 )"
   DG_RULE="$(printf '%s\n' "$out" | head -1 | cut -f1)"
   DG_DETAIL="$(printf '%s\n' "$out" | head -1 | cut -f2-)"
-  DG_TOUCHED="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "TOUCHED" { print $2 }')"
   case "$DG_RULE" in
     UNRELATED|TOUCHES-STEP-PATHS|DIFF-MAY-REACH|STEP-READS-WHOLE-REPO|STEP-PATHS-UNREADABLE) ;;
     *) DG_RULE="STEP-PATHS-UNREADABLE"; DG_DETAIL="the step-path reader failed: $(printf '%s' "$out" | tail -1 | cut -c1-200)" ;;
@@ -1452,22 +1454,14 @@ if [ -n "$PASSED" ]; then
       diff_gate
       case "$DG_RULE" in
         UNRELATED) ;;
-        TOUCHES-STEP-PATHS)
-          # Accuse only a step main passed AND whose own read set the diff
-          # reached; a touch on some other failed step proves nothing about it.
-          printf '%s\n' "$DG_TOUCHED" > "$TMPD/dg-touched.txt"
-          _dg_own="$(printf '%s\n' "$PASSED" | grep -Fx -f "$TMPD/dg-touched.txt" || true)"
-          if [ -z "$_dg_own" ]; then
-            undetermined "Main's newer tree passes step(s) $(printf '%s' "$PASSED" | tr '\n' ';') — the DIFF GATE (rule TOUCHES-STEP-PATHS) found this PR's diff reaching a DIFFERENT failed step, not those, so this is neither forgiven as a stale base nor blamed on the PR. ${DG_DETAIL}"
-          fi
-          say "DIFF GATE — rule TOUCHES-STEP-PATHS: main's newer tree passes the failed step(s), but this PR's diff lands inside a package they read, so this is NOT forgiven as a stale base. ${DG_DETAIL}"
-          # A step main passed that the diff did not reach is not blamed: it
-          # is named with the unsettled ones in the FAIL line below.
-          UNKNOWN="$(printf '%s\n%s\n' "$UNKNOWN" "$(printf '%s\n' "$PASSED" | grep -vFx -f "$TMPD/dg-touched.txt" || true)" | sed '/^$/d')"
-          PASSED="$_dg_own"
-          ;;
         *)
-          undetermined "Main's newer tree passes the failed step(s), so this could be a stale base — but the DIFF GATE could not show the PR's diff misses what failed (rule ${DG_RULE}: ${DG_DETAIL}), and a red is never waved through on what could not be read."
+          # NOT forgiven, and NOT blamed either. Even when the diff lands right
+          # on what the step reads, main's newer tree may pass BECAUSE of a fix
+          # the base predates — the same DIFFERENT-CODE problem M7 refuses for
+          # ahead/diverged. The exit code is 1 either way; only the label is at
+          # stake, and a confident mislabel is the one error this file exists
+          # to avoid. On a current base the comparison is like-for-like.
+          undetermined "Main's newer tree passes the failed step(s), so this could be a stale base — but the DIFF GATE could not show this PR's diff misses what failed (rule ${DG_RULE}: ${DG_DETAIL}), so it is NOT forgiven. Nor is it blamed on the PR: main's run tested newer code, which may be why it passes. REMEDY: gh pr update-branch, then re-run — on a current base the breaker compares like for like."
           ;;
       esac
       if [ "$DG_RULE" = UNRELATED ]; then

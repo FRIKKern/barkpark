@@ -1188,6 +1188,7 @@ jobs:
         continue-on-error: true
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi
+          # a comment naming docs/guide.md is prose, not a read (arm 28b)
           node --test js/packages/theme/tests/*.test.mjs
       - name: A step that names no repo path
         id: s4
@@ -1339,30 +1340,32 @@ not_blamed() { case "$1" in *"the red is this PR's own"*) bad "$2 — blamed the
 # 28a) THE #33814 SHAPE: the PR adds a failing test to the package the step tests.
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/theme/tests/sheet.test.mjs docs/guide.md)")"
 has "$out" "rule TOUCHES-STEP-PATHS" "28a) a PR adding a failing test: the diff gate names the rule"
-has "$out" "js/packages/theme/tests/sheet.test.mjs (inside package js/packages/theme/" "28a) and names the file and the package it sits in"
+has "$out" "js/packages/theme/tests/sheet.test.mjs (" "28a) and names the file it found"
 #      The REAL #33814 shape: design/ is no package, but the step NAMES the
 #      test file outright, so a diff to that file is strong evidence.
 if python3 -c 'import yaml' 2>/dev/null && [ -f "$ROOT/design/theme-emit.test.mjs" ]; then
   out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/doc-gates.yml" STEP_NAMES_OVERRIDE='{"s2":"Code-comment citation guard (fails this job)","s3":"Design-token drift gate (fails this job)"}' \
         arun behind "$out_s3" "$main_red_design" "" "$(dg_files design/theme-emit.test.mjs)")"
   has "$out" "the step names design/theme-emit.test.mjs outright" "28a) real doc-gates.yml: the named test file is strong evidence"
-  has "$out" "a step main does not" "28a) real doc-gates.yml: the #33814 red is the PR's own"
-  has "$out" "RC=1" "28a) real doc-gates.yml: rc 1"
+  has "$out" "RC=1" "28a) real doc-gates.yml: rc 1"; not_stale "$out" "28a) real doc-gates.yml"
 else bad "28a) PyYAML or design/theme-emit.test.mjs missing — the real-workflow arm cannot run"; fi
-has "$out" "a step main does not" "28a) the red is the PR's own"
-has "$out" "RC=1" "28a) rc 1"; not_stale "$out" "28a)"
+# Not forgiven — and not blamed either: on a BEHIND tree main passed NEWER
+# code, so "main fixed it later" stays open however squarely the diff lands.
+has "$out" "OWNERSHIP-UNDETERMINED" "28a) the red stands as undetermined"
+has "$out" "gh pr update-branch" "28a) with the remedy that makes the comparison like-for-like"
+has "$out" "RC=1" "28a) rc 1"; not_stale "$out" "28a)"; not_blamed "$out" "28a)"
 
 # 28b) A DOCS-ONLY PR while main's newer tree passes a package step this PR
 #      failed (a flaky red): STALE-BASE may still forgive, and says which rule.
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files docs/guide.md README.md)")"
-has "$out" "rule UNRELATED" "28b) docs-only PR: the diff gate names the rule"
+has "$out" "rule UNRELATED" "28b) docs-only PR: the diff gate names the rule (the step's comment naming docs/guide.md is not a read)"
 has "$out" "STALE-BASE —" "28b) docs-only PR: STALE-BASE stands"
 has "$out" "RC=0" "28b) rc 0"
 
 # 28c) The PR touches the PACKAGE the step tests, not the test file itself.
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/theme/src/emit.mjs)")"
 has "$out" "rule TOUCHES-STEP-PATHS" "28c) a PR touching the tested package is not forgiven"
-has "$out" "RC=1" "28c) rc 1"; not_stale "$out" "28c)"
+has "$out" "RC=1" "28c) rc 1"; not_stale "$out" "28c)"; not_blamed "$out" "28c)"
 
 # 28d) Packages are found by their MANIFEST: a sibling package is unrelated…
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/other/src/x.mjs)")"
@@ -1455,7 +1458,7 @@ has "$out" "rule DIFF-MAY-REACH" "28h) a hit in a whole-repo program's directory
 has "$out" "RC=1" "28h) same-directory hit: rc 1"; not_stale "$out" "28h) same-directory hit"; not_blamed "$out" "28h) same-directory hit"
 #      The capture wrapper every step opens with is NOT a read path: a step
 #      whose only path is that wrapper names no path at all.
-out="$(STEP_NAMES_OVERRIDE='{"s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
+out="$(STEP_NAMES_OVERRIDE='{"s2":"Code-comment citation guard (fails this job)","s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
 has "$out" "STEP-PATHS-UNREADABLE" "28h) the capture wrapper alone is not a read path"
 has "$out" "RC=1" "28h) pathless step: rc 1"; not_stale "$out" "28h) pathless step"
 #      And against the REAL doc-gates.yml: 'Doc byte budgets' on a docs-only diff.
@@ -1473,7 +1476,7 @@ has "$out" "RC=1" "28i) rc 1"
 #      s2 fails on main too, s3 passed there; a diff reaching only s2's
 #      package blocks the stale-base pass but must NOT blame s3.
 out="$(arun behind '{"s1":{"outcome":"success"},"s2":{"outcome":"failure"},"s3":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files js/packages/barkui/check/cases.mjs)")"
-has "$out" "reaching a DIFFERENT failed step" "28j) a diff reaching another failed step blocks the stale-base pass"
+has "$out" "rule TOUCHES-STEP-PATHS" "28j) a diff reaching another failed step blocks the stale-base pass"
 has "$out" "OWNERSHIP-UNDETERMINED" "28j) and blames nobody"
 case "$out" in *"a step main does not"*) bad "28j) accused s3, whose paths the diff never reached" ;; *) ok "28j) s3 is not accused" ;; esac
 has "$out" "RC=1" "28j) rc 1"
@@ -1494,7 +1497,7 @@ fi
 #      pathless step reads 'scripts/' — 28h's wrapper arm is what holds it.
 if mutate "28n the capture-wrapper exclusion" 'if c == CAPTURE or c.startswith("/")' 'if c.startswith("/")'; then
   ( SUBJECT="$TMP/mut-subject.sh"
-    o="$(STEP_NAMES_OVERRIDE='{"s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
+    o="$(STEP_NAMES_OVERRIDE='{"s2":"Code-comment citation guard (fails this job)","s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
     case "$o" in *STEP-PATHS-UNREADABLE*) echo "  FAIL  28n) MUTATION SURVIVED: the wrapper exclusion is not load-bearing"; exit 1 ;;
                  *) echo "  PASS  28n) without the wrapper exclusion the pathless step reads scripts/ — 28h holds it" ;; esac ) && PASS=$((PASS+1)) || FAIL=$((FAIL+1))
 fi
