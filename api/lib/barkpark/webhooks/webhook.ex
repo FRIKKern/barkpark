@@ -68,10 +68,18 @@ defmodule Barkpark.Webhooks.Webhook do
   # A hook subscribed to `events: ["patch"]` was therefore accepted and could
   # never fire — refusing it at creation surfaces that dead configuration
   # instead of silently swallowing deliveries forever.
-  @valid_events ~w(create update publish unpublish delete discardDraft)
+  # Media lifecycle events (`Media.Delivery.Events`). A content webhook gets one
+  # only when it lists it by name: an empty `events` ("every event") keeps
+  # meaning every DOCUMENT event, so a hook written for document payloads never
+  # starts receiving a media payload it was not built to read.
+  @media_events ~w(media.uploaded media.processed media.processing_failed media.deleted media.updated)
+  @valid_events ~w(create update publish unpublish delete discardDraft) ++ @media_events
   # Mirrors Barkpark.Audit.Event.categories/0 — kept in sync so a subscription
   # can't name a category the audit bus never emits.
   @valid_audit_categories ~w(content_mutation auth membership secret plugin_settings token)
+
+  @doc "The media lifecycle events a content webhook may list in `events`."
+  def media_events, do: @media_events
 
   def changeset(webhook, attrs) do
     webhook

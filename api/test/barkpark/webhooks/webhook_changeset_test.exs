@@ -37,6 +37,7 @@ defmodule Barkpark.Webhooks.WebhookChangesetTest do
 
     test "accepts every event the dispatcher can actually emit" do
       assert events_cs(~w(create update publish unpublish delete discardDraft)).valid?
+      assert events_cs(Webhook.media_events()).valid?
     end
 
     # task-2195336df2daf576: the dispatcher never emits "patch" — a patch

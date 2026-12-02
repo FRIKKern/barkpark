@@ -241,6 +241,29 @@ defmodule Barkpark.Webhooks do
   end
 
   @doc """
+  The DELIVERABLE content webhooks of `dataset` that list the media lifecycle
+  `event` by name (`Media.Delivery.Events`). Same selection as
+  `active_webhooks_for/4` (deliverable, not an audit or chat_blocked row, the
+  same fail-closed workspace envelope from `opts`) with two differences: an
+  empty `events` does NOT match, because "every event" was chosen before media
+  events existed and means every document event; and `types` is not applied,
+  because it names document types and a media event has none.
+  """
+  def media_webhooks_for(dataset, event, opts \\ []) when is_binary(event) do
+    now = DateTime.utc_now()
+
+    Webhook
+    |> where([w], w.dataset == ^dataset)
+    |> deliverable(now)
+    |> where([w], fragment("? = '{}'", w.audit_categories))
+    |> where([w], is_nil(w.blocked_threshold_s))
+    |> where([w], fragment("? @> ARRAY[?]::varchar[]", w.events, ^event))
+    |> event_scope(opts)
+    |> Repo.all()
+    |> Enum.filter(&probe_due?(&1, now))
+  end
+
+  @doc """
   Active AUDIT-event subscriptions matching an emitted event (era-w7): a
   non-empty `audit_categories` that CONTAINS the event's category, and (if
   `audit_actions` is set) that CONTAINS the action. Org scope: a subscription
@@ -509,11 +532,19 @@ defmodule Barkpark.Webhooks do
   Pre-existing rows are NOT backfilled for exactly that reason.
 
   Returns `{:error, :already_delivered}` when the key is already claimed.
+
+  `endpoint_id` is the `webhooks` row for a dataset webhook that subscribed to
+  the media event, nil for a config endpoint. Such a row's snapshot carries no
+  secret: a resumed attempt signs with the live webhook row
+  (`PayloadRebuild.rebuild/1`), and its verdicts count on that endpoint's
+  failure streak exactly as a document delivery's do.
   """
-  def create_media_delivery(payload_snapshot) when is_map(payload_snapshot) do
+  def create_media_delivery(payload_snapshot, endpoint_id \\ nil)
+      when is_map(payload_snapshot) do
     changeset =
       Delivery.changeset(%Delivery{}, %{
         source_kind: "media",
+        endpoint_id: endpoint_id,
         status: "pending",
         attempts: 0,
         payload_snapshot: payload_snapshot,
@@ -541,13 +572,16 @@ defmodule Barkpark.Webhooks do
   def media_dedupe_key(%{"url" => url, "body" => body})
       when is_binary(url) and is_binary(body) do
     case Jason.decode(body) do
-      {:ok, %{"event" => event, "dataset" => dataset, "media_file_id" => file_id}}
+      {:ok, %{"event" => event, "dataset" => dataset, "media_file_id" => file_id} = decoded}
       when is_binary(event) and is_binary(dataset) and not is_nil(file_id) ->
-        digest =
-          :crypto.hash(
-            :sha256,
-            Enum.join([@media_dedupe_version, dataset, event, to_string(file_id), url], "\n")
-          )
+        # `media.updated` fires once per metadata edit, so each edit carries its
+        # own `update_id`; without it the second edit of a file would be refused
+        # as a repeat of the first. Absent, the key is exactly the v1 key.
+        parts =
+          [@media_dedupe_version, dataset, event, to_string(file_id), url] ++
+            update_id_part(decoded)
+
+        digest = :crypto.hash(:sha256, Enum.join(parts, "\n"))
 
         "media:" <> Base.encode16(digest, case: :lower)
 
@@ -557,6 +591,9 @@ defmodule Barkpark.Webhooks do
   end
 
   def media_dedupe_key(_snapshot), do: nil
+
+  defp update_id_part(%{"update_id" => id}) when is_binary(id), do: [id]
+  defp update_id_part(_decoded), do: []
 
   @doc """
   Insert a durable AUDIT delivery row (`source_kind: "audit"`) for `endpoint_id`

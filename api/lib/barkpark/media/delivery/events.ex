@@ -1,10 +1,13 @@
 defmodule Barkpark.Media.Delivery.Events do
   @moduledoc """
   Outbound webhooks for the media lifecycle (`media.uploaded`, `media.processed`,
-  `media.deleted`).
+  `media.processing_failed`, `media.deleted`, `media.updated`).
 
-  Endpoints are configured via `:media_webhooks, :endpoints` — separate from
-  document webhooks because media events are blob-centric.
+  Two kinds of endpoint get them: the config endpoints under
+  `:media_webhooks, :endpoints`, and the dataset's content webhooks that list
+  the event by name in `events` (`Webhooks.media_webhooks_for/3`, the same
+  tenant envelope as document fan-out). A webhook endpoint is signed with its
+  own live secret and its delivery row carries its `endpoint_id`.
 
   ## Converged onto the shared durable-row retry machinery
 
@@ -32,8 +35,9 @@ defmodule Barkpark.Media.Delivery.Events do
   @doc """
   Dispatch a media lifecycle event to configured webhook endpoints.
 
-  `override` is the where-used OVERRIDE WITNESS (task-303e3b171435d767) and is
-  `nil` for every event but a forced `media.deleted`. See `build_payload/5`.
+  `override` is the where-used OVERRIDE WITNESS (task-303e3b171435d767) on a
+  forced `media.deleted`, `%{changed: keys}` on `media.updated`, and `nil`
+  otherwise. See `build_payload/5`.
   """
   @spec dispatch(String.t(), String.t(), struct(), struct() | nil, map() | nil) :: :ok
   def dispatch(dataset, event, file, doc \\ nil, override \\ nil)
@@ -46,7 +50,7 @@ defmodule Barkpark.Media.Delivery.Events do
     # BACKPRESSURES beyond that (queues, never drops). Each first attempt persists
     # a durable row and (on a retryable failure) SCHEDULES its retry off-slot, so
     # the pool is never saturated by sleeping tasks under a retry storm.
-    endpoints = endpoints(dataset, event)
+    endpoints = endpoints(dataset, event, file)
 
     Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
       Barkpark.WebhookDeliverySupervisor
@@ -130,9 +134,54 @@ defmodule Barkpark.Media.Delivery.Events do
     Map.merge(payload, %{forced: true, referencedByCount: count})
   end
 
+  # `media.updated` names the metadata keys the edit changed, and an `update_id`
+  # of its own: one file is edited many times, and the delivery dedup key folds
+  # the id in so the second edit is not refused as a repeat of the first.
+  defp put_override_witness(payload, %{changed: keys}) when is_list(keys) do
+    Map.merge(payload, %{changed: keys, update_id: Ecto.UUID.generate()})
+  end
+
   defp put_override_witness(payload, _override), do: payload
 
-  defp endpoints(dataset, event) do
+  @doc """
+  The asset metadata keys whose value differs between the asset document
+  before an edit and after it, in `Media.metadata_fields/0` order.
+  """
+  @spec changed_keys(struct() | nil, struct() | nil) :: [String.t()]
+  def changed_keys(before_doc, after_doc) do
+    Enum.filter(Barkpark.Media.metadata_fields(), fn key ->
+      asset_field(before_doc, key) != asset_field(after_doc, key)
+    end)
+  end
+
+  defp asset_field(%{title: title}, "title"), do: title
+  defp asset_field(%{content: %{} = content}, key), do: Map.get(content, key)
+  defp asset_field(_doc, _key), do: nil
+
+  # Config endpoints first, then the dataset's webhooks that list the event,
+  # inside the file's workspace/project (a file with no workspace selects only
+  # webhooks with none, as document fan-out does).
+  defp endpoints(dataset, event, file) do
+    config_endpoints(dataset, event) ++ subscribed_webhooks(dataset, event, file)
+  end
+
+  # Runs in the caller (an upload, an edit, a delete that already committed): a
+  # failed lookup is logged and costs only these deliveries, never the caller's
+  # request, and the config endpoints still get the event.
+  defp subscribed_webhooks(dataset, event, file) do
+    scope = [workspace_id: Map.get(file, :workspace_id), project_id: Map.get(file, :project_id)]
+    Webhooks.media_webhooks_for(dataset, event, scope)
+  rescue
+    error ->
+      Logger.warning(
+        "Media webhook: could not select subscribed webhooks for #{event} " <>
+          "(#{Exception.message(error)}); config endpoints only"
+      )
+
+      []
+  end
+
+  defp config_endpoints(dataset, event) do
     Application.get_env(:barkpark, :media_webhooks, [])
     |> Keyword.get(:endpoints, [])
     |> Enum.filter(fn endpoint ->
@@ -147,22 +196,28 @@ defmodule Barkpark.Media.Delivery.Events do
   # source event is gone by design), then run the FIRST attempt through the shared
   # dispatcher. A retryable failure is SCHEDULED off-slot by the dispatcher; a
   # crash is recovered by the StuckDeliverySweeper. No in-task sleep.
+  #
+  # A dataset webhook (a `%Webhook{}` row) is named by its `endpoint_id` and its
+  # secret stays OUT of the snapshot: a resumed attempt signs with the live row
+  # (`PayloadRebuild.rebuild/1`). A config endpoint has no row, so its snapshot
+  # carries the secret, as before.
   defp deliver(endpoint, body) do
     url = Map.get(endpoint, :url) || Map.get(endpoint, "url")
 
     if is_binary(url) and url != "" do
       secret = Map.get(endpoint, :secret) || Map.get(endpoint, "secret") || ""
-      snapshot = %{"url" => url, "secret" => secret, "body" => body}
+      endpoint_id = webhook_id(endpoint)
+      snapshot = snapshot(url, secret, body, endpoint_id)
 
-      case Webhooks.create_media_delivery(snapshot) do
+      case Webhooks.create_media_delivery(snapshot, endpoint_id) do
         {:ok, delivery} ->
-          webhook = %Webhook{id: nil, name: "media", url: url, secret: secret}
+          webhook = %Webhook{id: endpoint_id, name: "media", url: url, secret: secret}
           _ = Dispatcher.deliver_media(webhook, body, delivery)
           :ok
 
         {:error, :already_delivered} ->
           # THE DEDUP ARM, and it must sit ABOVE the catch-all below.
-          # `create_media_delivery/1` refuses a second row for the same logical
+          # `create_media_delivery/2` refuses a second row for the same logical
           # media event via the partial UNIQUE index on `dedupe_key`. That
           # refusal is a SUCCESS: the event has already been delivered, so the
           # only correct action is to do nothing.
@@ -191,6 +246,14 @@ defmodule Barkpark.Media.Delivery.Events do
       :ok
     end
   end
+
+  defp webhook_id(%Webhook{id: id}), do: id
+  defp webhook_id(_config_endpoint), do: nil
+
+  defp snapshot(url, _secret, body, endpoint_id) when is_binary(endpoint_id),
+    do: %{"url" => url, "body" => body}
+
+  defp snapshot(url, secret, body, nil), do: %{"url" => url, "secret" => secret, "body" => body}
 
   # Degraded fallback ONLY when the durable row can't be inserted: one best-effort
   # POST through the shared adapter seam, no retry loop, no sleep. Matches the media

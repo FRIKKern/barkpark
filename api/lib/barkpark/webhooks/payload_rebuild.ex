@@ -40,6 +40,23 @@ defmodule Barkpark.Webhooks.PayloadRebuild do
 
   defp live_endpoint(%Webhook{}), do: :ok
 
+  # A media row for a dataset WEBHOOK that subscribed to a media event carries
+  # its `endpoint_id` and no secret in the snapshot: it re-signs with the live
+  # `webhooks` row, as a document retry does, and stops when a person disabled
+  # it. MUST precede the config-endpoint clause below, which would otherwise
+  # resume it UNSIGNED from a snapshot that has no secret.
+  def rebuild(%Delivery{source_kind: "media", endpoint_id: endpoint_id} = delivery)
+      when is_binary(endpoint_id) do
+    with %Webhook{} = webhook <- Repo.get(Webhook, endpoint_id),
+         :ok <- live_endpoint(webhook),
+         %{"body" => body} when is_binary(body) <- delivery.payload_snapshot do
+      {:ok, webhook, body}
+    else
+      {:disabled, _reason} = disabled -> disabled
+      _ -> :gone
+    end
+  end
+
   def rebuild(%Delivery{source_kind: "media"} = delivery) do
     case delivery.payload_snapshot do
       %{"url" => url, "body" => body} = snap when is_binary(url) and is_binary(body) ->
