@@ -289,7 +289,6 @@ const BARKUI_SOURCES = {
   "--ui-primary": "--text",
   "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
-  "--bark-accent": "--text",
   "--bark-selected": "--bg-accent",
   ...Object.fromEntries(
     [["success", "ok"], ["warning", "warn"], ["danger", "danger"], ["info", "info"]].flatMap(([tone, role]) => [
@@ -315,15 +314,15 @@ const BARKUI_FOCUS_SOURCES = { "--ui-ring-border": ["--text"], "--ui-ring": ["--
 // The surface and depth axes (the BarkUI base's names). A skin rule declares
 // every surface's roles as --bark-<surface>-<role> and its depth grounds as
 // --bark-<surface>-depth-<k>; the axis rules point the names parts read
-// (--ui-<role>, --bark-accent, --bark-selected, --bark-depth-<k>) at one surface.
+// (--ui-<role>, --bark-selected, --bark-depth-<k>) at one surface.
 const SURFACES = ["base", "raised", "sunken", "inverse"];
 const TONES = ["success", "warning", "danger", "info"];
 const ROLES = ["background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "accent", "selected",
+  "primary", "primary-foreground", "ring", "ring-border", "selected",
   ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`]), "destructive",
   ...["primary", "muted", ...TONES.map((t) => `${t}-soft`)].flatMap((f) => [`${f}-hover`, `${f}-pressed`])];
 const DEPTHS = [["-2", "m2"], ["-1", "m1"], ["1", "1"], ["2", "2"], ["3", "3"]];
-const BARK_ROLES = new Set(["accent", "selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
+const BARK_ROLES = new Set(["selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
 const pointed = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 // Where a table name lives in the skin rule: a pointed name as --bark-base-<role>.
 const skinVar = (name) => { const r = ROLES.find((x) => pointed(x) === name); return r ? `--bark-base-${r}` : name; };
@@ -738,7 +737,7 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
   assert.deepEqual(misses, []);
 });
 
-// Barkpark has no brand colour. The main action is ink: on every surface,
+// The main action is ink, as colour marks only a state: on every surface,
 // --ui-primary is that surface's foreground and --ui-primary-foreground the
 // ground it was drawn from (raised and sunken keep the page's, base's), so a
 // primary fill, dot or edge stands off the ground, and words on it read, at the

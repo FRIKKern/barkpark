@@ -17,7 +17,6 @@
 //     --ui-border, --ui-input, --ui-ring, --ui-ring-border, --ui-primary,
 //     --ui-primary-foreground, --ui-destructive
 //   BarkUI's own:
-//     --bark-accent    ink, as --ui-foreground (no part reads it)
 //     --bark-selected  a selected fill, one step past muted
 //   Tones, one set per tone in success, warning, danger, info:
 //     --bark-<tone>             the tone itself (a dot, an icon, a solid fill)
@@ -102,15 +101,13 @@ export const BARKUI_NAMES = [
   // standing in for it.
   ["--ui-ring", "text", HALO_ALPHA],
   ["--ui-ring-border", "text"],
-  // Barkpark has no brand colour: the main action is drawn in ink, the skin's
-  // text, with the ground's colour on it. These are UI SDK's own defaults
-  // (--ui-primary: var(--ui-foreground)), so ink on the ground keeps the body
-  // text's contrast in every skin and on every surface.
+  // The main action is drawn in ink, the skin's text, with the ground's colour
+  // on it: colour marks only a state (the owner's decision, 2026-12-01). These
+  // are UI SDK's own defaults (--ui-primary: var(--ui-foreground)), so ink on
+  // the ground keeps the body text's contrast in every skin and on every surface.
   ["--ui-primary", "text"],
   ["--ui-primary-foreground", "bg"],
   ["--ui-destructive", "status.danger"],
-  // No part reads it; it is ink until it is removed.
-  ["--bark-accent", "text"],
   // No 1:1 slot. Studio's bg-accent is the neutral fill one step past
   // muted-surface that it uses for hover and selected rows.
   ["--bark-selected", "studioChrome.bg-accent"],
