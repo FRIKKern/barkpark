@@ -574,6 +574,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       else: {:noreply, socket}
   end
 
+  # The menu's Schedule publish, its dialog and the header's Cancel schedule.
+  def handle_event("desk-schedule-" <> _ = event, params, socket),
+    do: BarkparkWeb.Studio.Desk.SchedulePublish.handle_event(event, params, socket)
+
   # The navbar's workspace, project and dataset switcher (`ScopeSwitch`).
   def handle_event("desk-scope-" <> _ = event, params, socket),
     do: ScopeSwitch.handle_event(event, params, socket)
