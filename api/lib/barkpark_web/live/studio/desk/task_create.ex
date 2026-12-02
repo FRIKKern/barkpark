@@ -19,33 +19,24 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   ## Who may
 
   The panel is a LiveComponent, and a component's event never passes the
-  LiveView's hooks. So `file/4` asks `Studio.Caps.write_capable_now?/1` at the
-  press, from the plain map of authorization assigns `DeskLive` hands the panel
-  (`authz/1`), as `SheetGrid` does: a token cut to read, or revoked, after the
-  desk opened files nothing.
+  LiveView's hooks. So `file/4` asks `Desk.TaskWriteGate.check/2` at the press,
+  which runs every check those hooks run (`LiveScope`'s grant gates, the leave
+  question, `Caps`, `QuotaGate` with room for one new document), from the
+  plain map `DeskLive` hands the panel (`TaskWriteGate.authz/1`). A token cut
+  to read, revoked or expired, or a suspended or full workspace, files nothing.
   """
 
   alias Barkpark.Content
   alias Barkpark.Content.Errors
   alias Barkpark.Content.Writer
-  alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.StudioLive.Shared
 
-  @authz_keys [:api_token, :current_user, :current_workspace, :current_project, :dataset]
-
   @doc """
-  The authorization slice of `DeskLive`'s assigns, for the panel's `write_authz`
-  attr: a plain map of the same terms every render. `file/4` decides from it,
-  freshly, at the press.
-  """
-  @spec authz(map()) :: map()
-  def authz(assigns) when is_map(assigns), do: Map.take(assigns, @authz_keys)
-
-  @doc """
-  Files the task the form describes, if the principal in `authz` may write now. `params` is the form's `"task"` map:
-  `"title"`, `"description"` and `"tags"` (`%{"0" => %{"tag", "strength",
-  "rationale"}, ...}`; a row with no tag is left out). `scope` is the desk's
-  write scope.
+  Files the task the form describes, if `TaskWriteGate.check/2` passes `authz`
+  now. `params` is the form's `"task"` map: `"title"`, `"description"` and
+  `"tags"` (`%{"0" => %{"tag", "strength", "rationale"}, ...}`; a row with no
+  tag is left out). `scope` is the desk's write scope.
 
   Returns `{:ok, doc_id}`, `{:error, :title_required}`, or `{:error, words}`
   with the refusal as the API words it.
@@ -53,10 +44,10 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   @spec file(map(), String.t(), keyword(), map() | nil) ::
           {:ok, String.t()} | {:error, :title_required | String.t()}
   def file(params, dataset, scope, authz) when is_map(params) and is_binary(dataset) do
-    cond do
-      not (is_map(authz) and Caps.write_capable_now?(authz)) -> {:error, words(:forbidden)}
-      text(params["title"]) == "" -> {:error, :title_required}
-      true -> write(text(params["title"]), params, dataset, scope)
+    with :ok <- TaskWriteGate.check(authz, :create) do
+      if text(params["title"]) == "",
+        do: {:error, :title_required},
+        else: write(text(params["title"]), params, dataset, scope)
     end
   end
 
