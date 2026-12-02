@@ -255,6 +255,48 @@ describe('transaction', () => {
     expect(patch.prepend).toEqual({ tags: ['z'] })
   })
 
+  it('transaction patch carries insert and diffMatchPatch ops', async () => {
+    const { config, calls } = makeSpyConfig()
+    await createTransaction(config)
+      .patch('p1', 'post', (b) => b.insert('after', 'tags[-1]', ['x']))
+      .patch('p2', 'post', (b) =>
+        b
+          .insert('replace', 'items[_key=="a"]', [{ _key: 'a2' }])
+          .diffMatchPatch({ body: '@@ -1 +1 @@' }),
+      )
+      .patch('p3', 'post', (b) => b.diffMatchPatch({ body: '@@ -1 +1 @@' }))
+      .commit()
+    const muts = (calls[0]!.body as { mutations: Array<{ patch: Record<string, unknown> }> })
+      .mutations
+    expect(muts[0]!.patch.insert).toEqual({ after: 'tags[-1]', items: ['x'] })
+    expect(muts[0]!.patch).not.toHaveProperty('diffMatchPatch')
+    expect(muts[1]!.patch.insert).toEqual({ replace: 'items[_key=="a"]', items: [{ _key: 'a2' }] })
+    expect(muts[1]!.patch.diffMatchPatch).toEqual({ body: '@@ -1 +1 @@' })
+    expect(muts[2]!.patch).toMatchObject({
+      id: 'p3',
+      set: {},
+      diffMatchPatch: { body: '@@ -1 +1 @@' },
+    })
+    expect(muts[2]!.patch).not.toHaveProperty('insert')
+  })
+
+  it('transaction patch: a bad insert or diffMatchPatch shape throws before any request', () => {
+    const { config, calls } = makeSpyConfig()
+    const tx = createTransaction(config)
+    const notList = 'x' as unknown as unknown[]
+    expect(() => tx.patch('p1', 'post', (b) => b.insert('after', 'tags', notList))).toThrow(
+      BarkparkValidationError,
+    )
+    expect(() =>
+      tx.patch('p1', 'post', (b) => b.insert('after', 'a[0]', [1]).insert('after', 'a[1]', [2])),
+    ).toThrow(BarkparkValidationError)
+    const notText = { body: 1 as unknown as string }
+    expect(() => tx.patch('p1', 'post', (b) => b.diffMatchPatch(notText))).toThrow(
+      BarkparkValidationError,
+    )
+    expect(calls).toHaveLength(0)
+  })
+
   it('patch.set blocks reserved _-fields', () => {
     const { config } = makeSpyConfig()
     expect(() =>

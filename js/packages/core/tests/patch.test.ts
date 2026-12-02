@@ -196,13 +196,87 @@ describe('createPatch', () => {
     expect(() => createPatch(config, 'p1', 'post').unset(['_rev'])).toThrow(/system field/)
   })
 
-  it('insert / diffMatchPatch (still Phase 1A) throw helpful errors', () => {
-    expect(() => createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x'])).toThrow(
-      /Phase 1A/,
+  it("insert() sends Sanity's insert op for before, after and replace, keyed paths whole", async () => {
+    const seen: Array<Record<string, unknown>> = []
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as {
+          mutations: Array<{ patch: Record<string, unknown> }>
+        }
+        const p = body.mutations[0]!.patch
+        seen.push(p)
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: p.id as string, operation: 'update', document: fakeDoc(p.id as string) }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
     )
-    expect(() => createPatch(config, 'p1', 'post').diffMatchPatch({ body: '@@ -1 +1 @@' })).toThrow(
-      /patch\.diffMatchPatch.*Phase 1A/,
+
+    await createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x']).commit()
+    await createPatch(config, 'p1', 'post')
+      .insert('before', 'items[_key=="a"]', [{ _key: 'b' }])
+      .commit()
+    await createPatch(config, 'p1', 'post').insert('replace', 'body[0]', [1, 2]).commit()
+
+    expect(seen.map((p) => p.insert)).toEqual([
+      { after: 'tags[-1]', items: ['x'] },
+      { before: 'items[_key=="a"]', items: [{ _key: 'b' }] },
+      { replace: 'body[0]', items: [1, 2] },
+    ])
+    expect(seen[0]).toMatchObject({ id: 'p1', type: 'post', set: {} })
+    expect(seen[0]).not.toHaveProperty('diffMatchPatch')
+  })
+
+  it('diffMatchPatch() sends {path: patch text}, merged across calls, beside other ops', async () => {
+    let seen: Record<string, unknown> | undefined
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as {
+          mutations: Array<{ patch: Record<string, unknown> }>
+        }
+        seen = body.mutations[0]!.patch
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: 'p1', operation: 'update', document: fakeDoc('p1') }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
     )
+
+    const dmp = '@@ -1,5 +1,6 @@\n hello\n+!\n'
+    await createPatch(config, 'p1', 'post')
+      .diffMatchPatch({ body: dmp })
+      .diffMatchPatch({ 'seo.title': dmp })
+      .set({ title: 'T' })
+      .commit()
+    expect(seen?.diffMatchPatch).toEqual({ body: dmp, 'seo.title': dmp })
+    expect(seen?.set).toEqual({ title: 'T' })
+    expect(seen).not.toHaveProperty('insert')
+  })
+
+  it('a bad insert or diffMatchPatch shape throws BarkparkValidationError before a request', async () => {
+    let calls = 0
+    const spyConfig: BarkparkClientConfig = {
+      ...config,
+      fetch: async () => {
+        calls++
+        return new Response('{}', { status: 200 })
+      },
+    }
+    const p = () => createPatch(spyConfig, 'p1', 'post')
+    const bad: Array<() => unknown> = [
+      () => p().insert('middle' as 'after', 'tags[-1]', ['x']),
+      () => p().insert('after', '', ['x']),
+      () => p().insert('after', 'tags[-1]', 'x' as unknown as unknown[]),
+      () => p().insert('after', 'tags[-1]', ['x']).insert('before', 'tags[0]', ['y']),
+      () => p().diffMatchPatch(null as unknown as Record<string, string>),
+      () => p().diffMatchPatch(['@@'] as unknown as Record<string, string>),
+      () => p().diffMatchPatch({ body: 42 as unknown as string }),
+    ]
+    for (const call of bad) expect(call).toThrow(BarkparkValidationError)
+    await expect(p().diffMatchPatch({}).commit()).rejects.toThrow(BarkparkValidationError)
+    expect(calls).toBe(0)
   })
 
   it('append()/prepend() send patch.append/patch.prepend wire ops (Phase-1B)', async () => {

@@ -11,7 +11,14 @@ import type {
 } from './types'
 import { request } from './transport'
 import { dataPath } from './scope'
-import { FORBIDDEN_SET_KEYS, requireItems, selectorField } from './patch'
+import {
+  FORBIDDEN_SET_KEYS,
+  insertOp,
+  mergeDmp,
+  requireItems,
+  selectorField,
+  type InsertOp,
+} from './patch'
 import { BarkparkValidationError } from './errors'
 
 type Mutation =
@@ -29,6 +36,8 @@ type Mutation =
         dec?: Record<string, number>
         append?: Record<string, unknown[]>
         prepend?: Record<string, unknown[]>
+        insert?: InsertOp
+        diffMatchPatch?: Record<string, string>
         ifMatch?: string
       }
     }
@@ -104,6 +113,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
       const dec: Record<string, number> = {}
       const append: Record<string, unknown[]> = {}
       const prepend: Record<string, unknown[]> = {}
+      const diffMatchPatch: Record<string, string> = {}
+      // Assigned inside the builder callback, so typed wide for the checks below.
+      let insert = undefined as InsertOp | undefined
 
       // Local validators — mirror the standalone createPatch builder so a patch
       // means the same thing inside or outside a transaction.
@@ -174,10 +186,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           for (const k of keys) if (!unset.includes(k)) unset.push(k)
           return miniBuilder
         },
-        insert(_at, _selector, _items) {
-          throw new BarkparkValidationError('patch.insert not implemented in Phase 1A', {
-            field: 'insert',
-          })
+        insert(at, selector, items) {
+          insert = insertOp(insert, at, selector, items)
+          return miniBuilder
         },
         append(selector, items) {
           requireItems('append', items)
@@ -191,10 +202,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           prepend[field] = (prepend[field] ?? []).concat(items)
           return miniBuilder
         },
-        diffMatchPatch(_fields) {
-          throw new BarkparkValidationError('patch.diffMatchPatch not implemented in Phase 1A', {
-            field: 'diffMatchPatch',
-          })
+        diffMatchPatch(fields) {
+          mergeDmp(diffMatchPatch, fields)
+          return miniBuilder
         },
         async commit() {
           throw new BarkparkValidationError(
@@ -211,7 +221,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
         Object.keys(inc).length === 0 &&
         Object.keys(dec).length === 0 &&
         Object.keys(append).length === 0 &&
-        Object.keys(prepend).length === 0
+        Object.keys(prepend).length === 0 &&
+        insert === undefined &&
+        Object.keys(diffMatchPatch).length === 0
       ) {
         throw new BarkparkValidationError(`patch on ${id} inside transaction had no operations`, {
           field: 'set',
@@ -227,6 +239,8 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
         dec?: Record<string, number>
         append?: Record<string, unknown[]>
         prepend?: Record<string, unknown[]>
+        insert?: InsertOp
+        diffMatchPatch?: Record<string, string>
         ifMatch?: string
       } = { id, type, set }
       if (Object.keys(setIfMissing).length > 0) patchOp.setIfMissing = setIfMissing
@@ -235,6 +249,8 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
       if (Object.keys(dec).length > 0) patchOp.dec = dec
       if (Object.keys(append).length > 0) patchOp.append = append
       if (Object.keys(prepend).length > 0) patchOp.prepend = prepend
+      if (insert !== undefined) patchOp.insert = insert
+      if (Object.keys(diffMatchPatch).length > 0) patchOp.diffMatchPatch = diffMatchPatch
       if (opts?.ifMatch !== undefined) patchOp.ifMatch = opts.ifMatch
       mutations.push({ patch: patchOp })
       return tx

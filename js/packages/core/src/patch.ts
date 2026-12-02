@@ -22,14 +22,18 @@ interface PatchState {
   dec: Record<string, number>
   append: Record<string, unknown[]>
   prepend: Record<string, unknown[]>
+  insert?: InsertOp
+  diffMatchPatch: Record<string, string>
   ifMatch?: string
 }
 
-// Migration hint for the positional array `insert` op, which is not implemented.
-// (Tail/head appends ARE — use patch.append / patch.prepend.)
-const ARRAY_OP_HINT =
-  'Positional array insert is not implemented in Barkpark Phase 1A. Use patch.append / ' +
-  'patch.prepend for tail/head, or read the array, modify it, and patch.set the whole field.'
+/**
+ * Sanity's positional insert as the server takes it: exactly one anchor path
+ * (`before`, `after` or `replace`) and the items. One per patch.
+ *
+ * @internal The wire shape {@link insertOp} builds; consumers call `patch.insert`.
+ */
+export type InsertOp = { before?: string; after?: string; replace?: string; items: unknown[] }
 
 // System fields Phoenix will not allow in patch.set (content.ex rejects via
 // Ecto changesets; we catch at the client boundary for a faster + clearer error).
@@ -103,6 +107,61 @@ export function selectorField(op: string, selector: string): string {
 }
 
 /**
+ * Check a `patch.insert(at, path, items)` call and build its wire op. The path is
+ * sent as given, so keyed paths such as `items[_key=="a"]` reach the server whole
+ * (a path under a system field is skipped by the server, as a plain key is).
+ * The server takes one insert per patch, so a second one in the same patch throws.
+ * Shared by {@link createPatch} and the transaction builder.
+ *
+ * @internal A fragment of `patch.insert`; consumers reach it through the builders.
+ */
+export function insertOp(
+  prev: InsertOp | undefined,
+  at: unknown,
+  path: unknown,
+  items: unknown,
+): InsertOp {
+  if (prev !== undefined) {
+    throw new BarkparkValidationError('patch.insert takes one insert per patch', {
+      field: 'insert',
+    })
+  }
+  if (at !== 'before' && at !== 'after' && at !== 'replace') {
+    throw new BarkparkValidationError("patch.insert needs 'before', 'after' or 'replace'", {
+      field: 'insert',
+    })
+  }
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new BarkparkValidationError('patch.insert requires a path', { field: 'insert' })
+  }
+  requireItems('insert', items)
+  return { [at]: path, items: items as unknown[] } as InsertOp
+}
+
+/**
+ * Check a `patch.diffMatchPatch({path: patchText})` call and merge it into
+ * `target`: an object whose every value is a patch string. Shared by
+ * {@link createPatch} and the transaction builder.
+ *
+ * @internal A fragment of `patch.diffMatchPatch`; consumers reach it through the builders.
+ */
+export function mergeDmp(target: Record<string, string>, fields: unknown): void {
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+    throw new BarkparkValidationError('patch.diffMatchPatch requires an object of path: patch', {
+      field: 'diffMatchPatch',
+    })
+  }
+  for (const [k, v] of Object.entries(fields)) {
+    if (typeof v !== 'string') {
+      throw new BarkparkValidationError(`patch.diffMatchPatch requires a patch string (${k})`, {
+        field: k,
+      })
+    }
+  }
+  Object.assign(target, fields)
+}
+
+/**
  * Low-level single-document patch builder.
  *
  * Prefer `client.patch(id, type)` in application code. Use this factory when you need
@@ -110,10 +169,13 @@ export function selectorField(op: string, selector: string): string {
  * has a config.
  *
  * `.set(fields)` validates + merges into an internal state; `.unset(keys)` removes
- * content keys; `.inc(fields)`/`.dec(fields)` apply numeric deltas (Phase-1B). `.commit()`
- * POSTs a single-mutation request and returns the resulting {@link MutateResult}.
+ * content keys; `.inc(fields)`/`.dec(fields)` apply numeric deltas (Phase-1B);
+ * `.insert(at, path, items)` and `.diffMatchPatch(fields)` send Sanity's ops of those
+ * names. `.commit()` POSTs a single-mutation request and returns the resulting
+ * {@link MutateResult}.
  *
- * @throws BarkparkValidationError on missing id / forbidden set keys / empty commit.
+ * @throws BarkparkValidationError on missing id / forbidden set keys / a bad op shape /
+ *   empty commit.
  */
 export function createPatch(
   config: BarkparkClientConfig,
@@ -139,17 +201,7 @@ export function createPatch(
     dec: {},
     append: {},
     prepend: {},
-  }
-
-  // Phoenix implements set/unset/inc/dec/setIfMissing and array append/prepend; only
-  // positional array `insert` and `diffMatchPatch` are not yet implemented. They are
-  // declared so migrants reaching for them get a clear, actionable error at
-  // chain-time (not a cryptic "x is not a function" or a confusing 422).
-  const notInPhase1A = (op: string, hint: string): never => {
-    throw new BarkparkValidationError(
-      `patch.${op} is not implemented in Barkpark Phase 1A. ${hint}`,
-      { field: op },
-    )
+    diffMatchPatch: {},
   }
 
   // Shared validation for inc/dec: a plain object of field→finite-number deltas,
@@ -251,8 +303,10 @@ export function createPatch(
       return b
     },
 
-    insert(_at, _selector, _items) {
-      return notInPhase1A('insert', ARRAY_OP_HINT)
+    // Sanity's positional insert: one anchor path (keyed paths kept whole).
+    insert(at, selector, items) {
+      state.insert = insertOp(state.insert, at, selector, items)
+      return b
     },
 
     // Phase-1B: extend a top-level array field. The server creates the list if
@@ -271,8 +325,10 @@ export function createPatch(
       return b
     },
 
-    diffMatchPatch(_fields) {
-      return notInPhase1A('diffMatchPatch', 'Use patch.set with the full new string value.')
+    // Sanity's diffMatchPatch: {path: patch text}; the server merges it into the text now.
+    diffMatchPatch(fields) {
+      mergeDmp(state.diffMatchPatch, fields)
+      return b
     },
 
     async commit(opts?: CommitOptions): Promise<MutateResult> {
@@ -285,10 +341,12 @@ export function createPatch(
         Object.keys(state.inc).length === 0 &&
         Object.keys(state.dec).length === 0 &&
         Object.keys(state.append).length === 0 &&
-        Object.keys(state.prepend).length === 0
+        Object.keys(state.prepend).length === 0 &&
+        state.insert === undefined &&
+        Object.keys(state.diffMatchPatch).length === 0
       ) {
         throw new BarkparkValidationError(
-          'patch.commit requires at least one set() / setIfMissing() / unset() / inc() / dec() / append() / prepend() call before commit',
+          'patch.commit requires at least one op (set, unset, insert, …) before commit',
           { field: 'set' },
         )
       }
@@ -303,6 +361,8 @@ export function createPatch(
         dec?: Record<string, number>
         append?: Record<string, unknown[]>
         prepend?: Record<string, unknown[]>
+        insert?: InsertOp
+        diffMatchPatch?: Record<string, string>
         ifMatch?: string
       } = {
         id: state.id,
@@ -315,6 +375,9 @@ export function createPatch(
       if (Object.keys(state.dec).length > 0) patchBody.dec = state.dec
       if (Object.keys(state.append).length > 0) patchBody.append = state.append
       if (Object.keys(state.prepend).length > 0) patchBody.prepend = state.prepend
+      if (state.insert !== undefined) patchBody.insert = state.insert
+      if (Object.keys(state.diffMatchPatch).length > 0)
+        patchBody.diffMatchPatch = state.diffMatchPatch
       if (state.ifMatch !== undefined) patchBody.ifMatch = state.ifMatch
 
       const body = { mutations: [{ patch: patchBody }] }

@@ -181,6 +181,8 @@ await bp.patch('p1', 'post').unset(['subtitle', 'draftNote']).commit() // remove
 await bp.patch('p1', 'post').inc({ views: 1 }).dec({ stock: 2 }).commit() // numeric deltas
 await bp.patch('p1', 'post').setIfMissing({ slug: 'auto' }).commit() // set only if the key is absent
 await bp.patch('p1', 'post').append('tags', ['featured']).prepend('log', ['first']).commit() // array append/prepend
+await bp.patch('p1', 'post').insert('after', 'body[_key=="b1"]', [block]).commit() // insert before/after/replace an item
+await bp.patch('p1', 'post').diffMatchPatch({ body: patchText }).commit() // @sanity/diff-match-patch text, merged server-side
 await bp.delete('p2', 'post')
 
 // …or batch many mutations atomically (the same patch ops work inside a transaction):
