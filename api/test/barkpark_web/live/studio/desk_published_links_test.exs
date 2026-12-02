@@ -114,6 +114,45 @@ defmodule BarkparkWeb.Studio.DeskPublishedLinksTest do
     assert Enum.count(tools, &String.contains?(&1, "perspective")) == 2, inspect(tools)
   end
 
+  test "an incoming reference keeps ?perspective=published", c do
+    n = System.unique_integer([:positive])
+    post = "pk_ref_#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => post,
+          "title" => "Pk refs",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "about", "title" => "About", "type" => "reference", "to" => [c.type]}
+          ]
+        },
+        @dataset
+      )
+
+    {:ok, _} =
+      Content.upsert_document(
+        post,
+        %{
+          "doc_id" => "pk-ref-#{n}",
+          "title" => "Refers",
+          "content" => %{"about" => %{"_ref" => c.a, "_type" => "reference"}}
+        },
+        @dataset
+      )
+
+    inspect = ",inspect=sanity%2Fstructure%2Fincoming-references"
+    panel = ~s|aside.inspector.incoming:not([hidden]) a[href*="pk-ref-#{n}"]|
+
+    for {query, kept?} <- [{@published, true}, {"", false}] do
+      {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.type};#{c.a}#{inspect}#{query}")
+      assert [href] = eventually(fn -> hrefs(view, panel) end)
+      assert String.ends_with?(href, @published) == kept?, href
+    end
+  end
+
   test "drafts (control): none of them carries a perspective", c do
     {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.type};#{c.a}")
     %{closes: closes, split: split, tools: tools} = links(view)
