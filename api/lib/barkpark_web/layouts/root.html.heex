@@ -818,12 +818,8 @@
     .btn-primary { background: var(--primary); border-color: var(--primary); color: var(--primary-fg); }
     .btn-primary:hover { background: var(--primary-hover); }
     .btn-primary:active { background: var(--primary-pressed); }
-    /* The ink fills (.btn-primary, .pane-add-btn, the active .bp-desk-chip and
-       the checked .bp-doc-checkbox-box) draw focus OFFSET, as BarkUI's base.css
-       does: a 2px gap in the ground, then 2px of the ink --ring. An inset ink
-       ring on an ink fill cannot be seen. Every other ring stays inset: it sits
-       on the ground or a grey fill, where ink stands at the body text's
-       contrast (design/check.mjs Part H measures both). */
+    /* Ink fills draw focus offset (a 2px ground gap, then the ink ring), as BarkUI's
+       base.css does; an inset ink ring on ink cannot be seen. Part H measures it. */
     .btn-primary:focus-visible { outline-offset: 2px; }
     .btn-destructive { background: transparent; border-color: var(--border); color: var(--destructive); }
     .btn-destructive:hover { background: var(--danger-soft); border-color: var(--destructive); color: var(--danger-text); }
@@ -1424,7 +1420,6 @@
     /* Curated release notes (isu-w2): human-authored body, kept as plain
        pre-wrapped text; the raw digest <ul> is the fallback. */
     .bp-update-notes { white-space: pre-wrap; margin: 0; max-height: 40vh; overflow-y: auto; }
-    /* A link is underlined, so it never differs from text by colour alone. */
     .bp-update-notes-link {
       display: inline-block; margin-top: 8px; font-size: var(--text-xs); font-weight: 600;
       color: var(--warning); text-decoration: underline; text-underline-offset: 0.2em;
@@ -1953,7 +1948,6 @@
     }
     .pane-item:hover { background: var(--bg-muted); color: var(--fg); }
     .pane-item:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-    /* Selected rows are a quiet grey fill with ink text; no coloured edge. */
     .pane-item.selected { background: var(--bg-accent); color: var(--fg); }
     .pane-item-icon { width: 18px; text-align: center; font-size: 15px; } /* off-ladder: pane icon glyph fitted to an 18px column */
     .pane-item-label { flex: 1; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -3882,8 +3876,7 @@
       background: var(--bg-muted) !important;
     }
     .bp-overflow-popover .bp-overflow-menuitem.btn-primary { color: var(--primary) !important; }
-    /* A menu row is not an ink fill: its ring stays inset, inside the popover. */
-    .bp-overflow-popover .bp-overflow-menuitem:focus-visible { outline-offset: -2px; }
+    .bp-overflow-popover .bp-overflow-menuitem:focus-visible { outline-offset: -2px; } /* a menu row, not an ink fill */
     .bp-overflow-popover .bp-overflow-menuitem.btn-danger { color: var(--destructive) !important; }
 
     /* ── Plugin field widgets (composite / arrayOf / codelist / localizedText) ──
@@ -4164,8 +4157,7 @@
          stays the whole visual. */
       background: none; border: 0; font: inherit; color: inherit;
     }
-    /* The ring goes round the 14px box a person sees, offset, so it shows
-       on the checked ink box and stays clear of the pane's left edge. */
+    /* The ring goes round the 14px box a person sees, offset off the ink. */
     .bp-doc-checkbox:focus-visible { outline: none; }
     .bp-doc-checkbox:focus-visible .bp-doc-checkbox-box { outline: 2px solid var(--ring); outline-offset: 2px; }
     .bp-doc-checkbox-box {
@@ -4569,9 +4561,7 @@
        ::after pinned to the row's bottom edge so it cannot shift layout, and it
        is additive — `.phx-click-loading{opacity:.6}` above is untouched. */
     #studio-panes [aria-busy="true"],
-    .studio-bar [aria-busy="true"] {
-      position: relative;
-    }
+    .studio-bar [aria-busy="true"] { position: relative; }
     #studio-panes [aria-busy="true"]::after,
     .studio-bar [aria-busy="true"]::after {
       content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px;

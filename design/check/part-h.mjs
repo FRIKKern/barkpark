@@ -319,7 +319,9 @@ if (failed === failedBeforeH)
         measure("--primary-fg", fill, 4.5, `label --primary-fg on ${fill}`);
     }
   }
-  if (failed === failedBeforeInk) {
+  // Gated on the Part's head, as the verdict arm is, so an injected fault
+  // (--selftest) withholds this line too.
+  if (failed === failedBeforeInk && failed === failedBeforeH) {
     console.log(`  ok   ink arm: ${INK_RINGS.length} ink fills ring offset ≥ 2px; ${inkChecks} measures across ${themeFiles.length} skins × 2 modes (ring 3.0, text 4.5). Lowest of each:`);
     for (const [label, { ratio, at }] of Object.entries(worst)) console.log(`         ${label}: ${ratio.toFixed(2)}:1 (${at})`);
   }
