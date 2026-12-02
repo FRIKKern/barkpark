@@ -87,10 +87,12 @@ defmodule BarkparkWeb.MutateController do
   # The batch runs every gate and write, then rolls back (Content.Mutations):
   # 200 with the would-be results, nothing persisted. Anything but a boolean
   # is refused, so a mistyped flag can never fall through to a real write.
-  defp dry_run_flag(nil), do: {:ok, false}
-  defp dry_run_flag(flag) when flag in [true, "true"], do: {:ok, true}
-  defp dry_run_flag(flag) when flag in [false, "false"], do: {:ok, false}
-  defp dry_run_flag(other), do: {:error, {:invalid_dry_run, other}}
+  # Shared with `ActionsController`.
+  @doc false
+  def dry_run_flag(nil), do: {:ok, false}
+  def dry_run_flag(flag) when flag in [true, "true"], do: {:ok, true}
+  def dry_run_flag(flag) when flag in [false, "false"], do: {:ok, false}
+  def dry_run_flag(other), do: {:error, {:invalid_dry_run, other}}
 
   # `restore` (task-419052f535f92f4b), body field or query param, off by
   # default. `bp import` sends it so a created document is written as it was
@@ -192,8 +194,9 @@ defmodule BarkparkWeb.MutateController do
   #
   # A request that DID name a workspace (a scoped route, or a workspace-bound
   # token) returns here unchanged, and `resolved` is nil so its response body is
-  # byte-identical to before.
-  defp resolve_write_scope(conn) do
+  # byte-identical to before. Shared with `ActionsController`.
+  @doc false
+  def resolve_write_scope(conn) do
     opts = scope_opts(conn)
 
     if request_named_a_workspace?(conn) do
@@ -241,7 +244,8 @@ defmodule BarkparkWeb.MutateController do
 
   defp slugs(workspaces), do: Enum.map(workspaces, & &1.slug)
 
-  defp respond_with_error(conn, reason) do
+  @doc false
+  def respond_with_error(conn, reason) do
     env = Errors.to_envelope({:error, reason}, conn)
     body = render_error_body(conn, env)
 

@@ -300,10 +300,20 @@ defmodule BarkparkWeb.Plugs.RequireWithinQuota do
             end
         end
 
+      # Sanity's Actions API (`ActionsController`, which caps the batch size):
+      # a create, publish or unpublish action can add a row.
+      %{"actions" => actions} when is_list(actions) ->
+        {:ok, Enum.count(actions, &room_consuming_action?/1)}
+
       _ ->
         {:ok, single_demand(conn, Keyword.get(opts, :creates))}
     end
   end
+
+  defp room_consuming_action?(%{"actionType" => "sanity.action.document." <> verb}),
+    do: verb in ~w(create publish unpublish)
+
+  defp room_consuming_action?(_action), do: false
 
   defp single_demand(_conn, nil), do: 1
 
