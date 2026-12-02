@@ -213,6 +213,7 @@ jobs:
           node ../paper-editor-host-tests/__desk_open_focus.test.mjs
           node ../paper-editor-host-tests/__desk_reference_card.test.mjs
           node ../paper-editor-host-tests/__desk_reference_search_order.test.mjs
+          node ../paper-editor-host-tests/__desk_reference_unavailable.test.mjs
           node ../paper-editor-host-tests/__desk_rejoin_words.test.mjs
           node ../paper-editor-host-tests/__desk_revision_focus.test.mjs
           node ../paper-editor-host-tests/__desk_search_light.test.mjs

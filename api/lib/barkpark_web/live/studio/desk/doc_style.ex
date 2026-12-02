@@ -39,7 +39,10 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
     * A picked reference is TanStack's card (`.ref-box`, :677, :739-745):
       a 1 px inset ring, 5 px in, the type's tile, the title and the type,
       and one "…" menu with Clear and Replace. bp-reference-picker draws it
-      in the edit pane; the menu wears the desk's `.dk-menu`.
+      in the edit pane; the menu wears the desk's `.dk-menu`. A target no
+      document holds is TanStack's unavailable card (`.preview.unavailable`,
+      :1407-1426): "Document unavailable" in the muted error tone, and a
+      25 px help icon whose 420 px tip says why on hover or focus.
     * An empty image is TanStack's bar (`.image-empty-box`, styles.css
       :1894-1898, :1952-1956, :2485-2487): one 43 px box on the upload
       fill, the image icon and "Drag or paste image here", then ghost
@@ -82,6 +85,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
         --dk-selected-fill: rgb(238 238 241); --dk-tab-selected-fg: rgb(99 103 118); --dk-icon-muted: rgb(106 110 125); --dk-tag-x: rgb(102 106 121); --dk-fg-strong: rgb(13 14 18);
         --dk-icon-btn-hover: rgb(246 246 248); --dk-focus-ring: rgb(85 107 252); --dk-input-hover-ring: rgb(187 189 201);
         --dk-danger-text: rgb(189 51 40); --dk-placeholder: rgb(148 153 173);
+        --dk-error-muted: rgb(168 85 79); --dk-error-icon: rgb(204 39 25); --dk-tip-shadow: rgba(0, 0, 0, 0.12);
         --dk-upload-fill: rgb(246 246 248); --dk-upload-ring: rgb(219 220 226); --dk-ghost-fg: rgb(56 61 81); --dk-hover-strong: rgb(233 234 238); --dk-glass: rgb(255 255 255 / 0.88);
         --bg: var(--dk-bg); background: var(--bg);
       }
@@ -90,6 +94,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
         --dk-selected-fill: rgb(42 45 63); --dk-tab-selected-fg: rgb(157 159 174); --dk-icon-muted: rgb(147 148 159); --dk-tag-x: rgb(144 145 155); --dk-fg-strong: rgb(255 255 255);
         --dk-icon-btn-hover: rgb(33 35 47); --dk-focus-ring: rgb(89 111 252); --dk-input-hover-ring: rgb(61 66 88);
         --dk-danger-text: rgb(255 123 114); --dk-placeholder: rgb(85 92 117);
+        --dk-error-muted: rgb(199 138 133); --dk-error-icon: rgb(248 124 111); --dk-tip-shadow: rgba(0, 0, 0, 0.5);
         --dk-upload-fill: rgb(13 14 18); --dk-upload-ring: rgb(37 40 55); --dk-ghost-fg: rgb(189 191 203); --dk-hover-strong: rgb(42 45 63); --dk-glass: rgb(19 20 27 / 0.85);
       }
       .dk :is(.dk-edit, .dk-docframe) > .doc-title-bar { box-sizing: border-box; height: 50px; flex: none; display: flex; align-items: center; padding: 0 20px; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-head-fg); }
@@ -146,6 +151,23 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       .dk .dk-edit .ref-box .icon-btn[aria-expanded="true"] { background: var(--dk-selected-fill); color: var(--dk-fg); }
       .dk .dk-edit .ref-box .ref-menu { position: absolute; z-index: 10; right: 0; top: 30px; display: flex; flex-direction: column; gap: 4px; }
       .dk .dk-edit .ref-box .ref-menu[hidden] { display: none; }
+      .dk .dk-edit .ref-box:has(.unavailable) .icon-btn { color: var(--dk-error-muted); }
+      .dk .dk-edit .ref-box > .preview.unavailable { gap: 6px; min-height: 35px; padding: 5px 4px; font-size: 15px; line-height: 23px; color: var(--dk-error-muted); }
+      .dk .dk-edit .ref-box > .preview.unavailable > .text { flex: 0 1 auto; display: block; }
+      .dk .dk-edit .unavailable .help { position: relative; display: inline-flex; color: var(--dk-error-icon); outline: none; }
+      .dk .dk-edit .unavailable .help > svg { width: 25px; height: 25px; }
+      .dk .dk-edit .unavailable .help .tip { display: none; position: absolute; left: -12px; top: calc(100% + 8px); z-index: 20; width: 420px; padding: 8px 12px; background: var(--dk-bg); color: var(--dk-fg); border-radius: 4px; box-shadow: 0 0 0 1px var(--dk-line), 0 6px 16px var(--dk-tip-shadow); font-size: 13px; line-height: 1.5; }
+      .dk .dk-edit .unavailable .help .tip b { display: block; font-weight: 500; }
+      .dk .dk-edit .unavailable .help:is(:hover, :focus) .tip { display: block; }
+      .dk .dk-edit .unavailable .help[data-dismissed] .tip { display: none; }
+      .dk .dk-edit .unavailable .help:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 2px; }
+      @media (max-width: 768px) {
+        .dk .dk-edit .ref-box > .preview.unavailable { position: relative; }
+        .dk .dk-edit .unavailable .help .tip { left: 0; width: min(420px, 100%); overflow-wrap: anywhere; }
+      }
+      @media (max-width: 768px) and (pointer: coarse) {
+        .dk .dk-edit .unavailable .help { position: static; min-width: 44px; min-height: 44px; align-items: center; justify-content: center; }
+      }
       .dk .dk-edit bp-media-picker[chrome="bar"] { display: block; container-type: inline-size; }
       .dk .dk-edit bp-media-picker:is([data-bar-empty], [data-bar-filled]) .bp-mp-actions { display: none; }
       .dk .dk-edit .bp-mp-bar { box-sizing: border-box; margin: 1px; display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 43px; padding: 8px 13px 8px 12px; border-radius: 3px; background: var(--dk-upload-fill); box-shadow: inset 0 0 0 1px var(--dk-upload-ring); font-size: 13px; line-height: 19px; color: var(--dk-muted); }
