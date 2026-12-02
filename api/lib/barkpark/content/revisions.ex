@@ -324,6 +324,72 @@ defmodule Barkpark.Content.Revisions do
     |> owner_filtered(dataset, opts)
   end
 
+  # ── One row's history, for Sanity's history API ───────────────────────────
+  #
+  # `revisions.doc_id` is always the PUBLISHED id, so a draft's revisions and
+  # its published twin's share it. `status` tells the rows apart: only a
+  # published row is stamped "published" (the writer coerces that value away
+  # on every draft write). A `publish` ends the draft (it deletes it) and an
+  # `unpublish` ends the published row, so each is read on the row it ends;
+  # `delete` and `discardDraft` end the row they captured.
+  @ends_draft ~w(publish delete discardDraft)
+  @ends_published ~w(unpublish delete)
+
+  @doc """
+  Document `id` (a `drafts.` id reads the draft) as it stood at `at`: the
+  newest revision of its own row at or before `at`. `{:error, :not_found}`
+  when it had none by then, or when that revision removed it. The scope is
+  `get_revision_by_rev/3`'s, clause for clause.
+  """
+  def revision_at(id, dataset, %DateTime{} = at, opts \\ []) when is_binary(id) do
+    id
+    |> row_revisions(dataset, opts)
+    |> where([r], r.inserted_at <= ^at)
+    |> order_by([r], desc: r.inserted_at, desc: r.id)
+    |> limit(1)
+    |> Repo.one()
+    |> live_on_row(Content.draft?(id))
+    |> owner_filtered(dataset, opts)
+  end
+
+  @doc "When the first revision of `id`'s own row was written, in `revision_at/4`'s scope; nil when none."
+  def first_revision_at(id, dataset, opts \\ []) when is_binary(id) do
+    id
+    |> row_revisions(dataset, opts)
+    |> select([r], min(r.inserted_at))
+    |> Repo.one()
+  end
+
+  @doc "Whether `rev` captured `id`'s own row: the draft for a `drafts.` id, else the published row."
+  def on_row?(%Revision{} = rev, id) when is_binary(id) do
+    published_row? = rev.status == "published"
+    rev.doc_id == Content.published_id(id) and published_row? != Content.draft?(id)
+  end
+
+  defp row_revisions(id, dataset, opts) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(id))
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+    |> on_row(Content.draft?(id))
+    |> scope_to_dataset(dataset, opts)
+    # global-read: the same clauses as get_revision_by_rev/3, on one named document's history; revision_at/4 owner-filters the row it returns
+    |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_scope_to_grants(opts)
+  end
+
+  defp on_row(query, true = _draft),
+    do: where(query, [r], is_nil(r.status) or r.status != "published" or r.action == "publish")
+
+  defp on_row(query, false = _draft),
+    do: where(query, [r], r.status == "published" or r.action == "unpublish")
+
+  defp live_on_row(%Revision{action: action}, true) when action in @ends_draft, do: nil
+  defp live_on_row(%Revision{action: action}, false) when action in @ends_published, do: nil
+  defp live_on_row(rev, _draft?), do: rev
+
   # ── The owner rule on history (OWNER RULING 2026-10-03 #9) ─────────────────
   #
   # A revision carries no `owner_id`, so on an `owner_scoped` type its
