@@ -27,6 +27,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias BarkparkWeb.Studio.Desk.Search
+  alias BarkparkWeb.Studio.Desk.TaskCreate
+  alias BarkparkWeb.Studio.Desk.TaskCreateForm
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias Phoenix.LiveView.JS
 
@@ -70,7 +72,17 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, tab: "all", task: nil, walk: [], back_to: nil, lists: %{})}
+    {:ok,
+     assign(socket,
+       tab: "all",
+       task: nil,
+       walk: [],
+       back_to: nil,
+       lists: %{},
+       creating?: false,
+       create_error: nil,
+       tag_names: []
+     )}
   end
 
   @impl true
@@ -83,7 +95,16 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     socket =
       assign(
         socket,
-        Map.take(assigns, [:id, :dataset, :workspace_id, :project_id, :target, :base, :root])
+        Map.take(assigns, [
+          :id,
+          :dataset,
+          :workspace_id,
+          :project_id,
+          :target,
+          :base,
+          :root,
+          :write_scope
+        ])
       )
 
     socket =
@@ -100,6 +121,35 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   @impl true
   def handle_event("tab", %{"tab" => tab}, socket) when tab in ["all", "document"] do
     {:noreply, socket |> assign(tab: tab, task: nil, back_to: nil) |> load()}
+  end
+
+  # "New task" and "Create new task" (`TaskCreateForm`).
+  def handle_event("new", _params, socket) do
+    tags =
+      Barkpark.Content.TagRegistry.registered_names(socket.assigns.dataset,
+        workspace_id: socket.assigns.workspace_id,
+        project_id: socket.assigns[:project_id]
+      )
+
+    {:noreply, assign(socket, creating?: true, create_error: nil, tag_names: tags, task: nil)}
+  end
+
+  def handle_event("discard", _params, socket) do
+    {:noreply, socket |> assign(creating?: false, create_error: nil, back_to: :tab) |> load()}
+  end
+
+  def handle_event("create", %{"task" => params}, socket) when is_map(params) do
+    case TaskCreate.file(params, socket.assigns.dataset, socket.assigns[:write_scope] || []) do
+      {:ok, id} ->
+        {:noreply,
+         socket |> assign(creating?: false, create_error: nil, tab: "all", back_to: id) |> load()}
+
+      {:error, :title_required} ->
+        {:noreply, assign(socket, create_error: gettext("Title is required"))}
+
+      {:error, words} ->
+        {:noreply, assign(socket, create_error: words)}
+    end
   end
 
   def handle_event("open", %{"id" => id}, socket) when is_binary(id) do
@@ -162,10 +212,13 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   def render(assigns) do
     ~H"""
     <aside id={@id} class="tasks-panel" aria-label={gettext("Tasks")}>
-      <%= if @task do %>
-        <.task_view task={@task} walk={@walk} base={@base} root={@root} myself={@myself} />
-      <% else %>
-        <.task_list tab={@tab} lists={@lists} target={@target} back_to={@back_to} myself={@myself} />
+      <%= cond do %>
+        <% @creating? -> %>
+          <TaskCreateForm.form tags={@tag_names} error={@create_error} myself={@myself} />
+        <% @task -> %>
+          <.task_view task={@task} walk={@walk} base={@base} root={@root} myself={@myself} />
+        <% true -> %>
+          <.task_list tab={@tab} lists={@lists} target={@target} back_to={@back_to} myself={@myself} />
       <% end %>
     </aside>
     """
@@ -181,7 +234,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     assigns = assign(assigns, :empty?, assigns.lists.todo == [] and assigns.lists.done == [])
 
     ~H"""
-    <header class="tasks-head"><h2>{gettext("Tasks")}</h2></header>
+    <header class="tasks-head">
+      <h2>{gettext("Tasks")}</h2>
+      <button type="button" class="btn-text tasks-new" phx-click="new" phx-target={@myself}>
+        <BarkparkWeb.Icons.desk_icon name="add" size={21} />{gettext("New task")}
+      </button>
+    </header>
     <div class="tasks-tabs" role="tablist" aria-label={gettext("Tasks")}>
       <button
         :for={{id, label} <- tabs()}
@@ -200,6 +258,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       <div :if={@empty?} class="tasks-empty">
         <h3>{empty(@tab, @target) |> elem(0)}</h3>
         <p>{empty(@tab, @target) |> elem(1)}</p>
+        <button type="button" class="btn-primary" phx-click="new" phx-target={@myself}>
+          <BarkparkWeb.Icons.desk_icon name="add" size={21} />{gettext("Create new task")}
+        </button>
       </div>
       <%= if !@empty? do %>
         <%!-- Open or folded is the reader's once drawn: a patch keeps it. --%>

@@ -809,6 +809,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
+      write_scope={BarkparkWeb.ScopeHelpers.scope_opts_from_assigns(assigns)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it

@@ -15729,6 +15729,56 @@ msgstr "Gå til forrige oppgave"
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
+msgid "New task"
+msgstr "Ny oppgave"
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Create new task"
+msgstr "Opprett ny oppgave"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Task title"
+msgstr "Oppgavetittel"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Tag"
+msgstr "Etikett"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a tag"
+msgstr "Velg en etikett"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Strength"
+msgstr "Styrke"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Why this tag"
+msgstr "Hvorfor denne etiketten"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Discard"
+msgstr "Forkast"
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Create Task"
+msgstr "Opprett oppgave"
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Title is required"
+msgstr "Tittel er påkrevd"
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
 msgid "Go to next task"
 msgstr "Gå til neste oppgave"
 
