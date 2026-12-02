@@ -162,6 +162,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # navbar's switcher (`Desk.ScopeSwitch`), the `scope-menu-*` / `scope-open`
   # pair's twins: they list the principal's own membership places and go to
   # one after the same reachability gate, and they write nothing.
+  #
+  # `desk-schedule-open` / `desk-schedule-close` only open and close the
+  # desk's Schedule publish dialog (`Desk.SchedulePublish`); its save and
+  # Cancel schedule are publish-tier below.
   @safe_events ~w(
     select select-group select-desk select-pane expand-pane desk-leave-stay desk-leave-go studio-leave
     switch-workspace switch-project switch-dataset toggle-create
@@ -183,6 +187,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-toggle-edit bulk-clear shares-close item-share-close
     airdrop-close airdrop-suggest
     access-open access-close
+    desk-schedule-open desk-schedule-close
   )
 
   # Held-capability share flows — the handler + Access.mint/2 re-check
@@ -208,7 +213,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # so on top of `:write` the seat must not be draft-only (`contributor`).
   # Same gate, one more question; see `gate/3`.
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
-  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master)
+  # `desk-schedule-save` / `desk-schedule-cancel` set and cancel a scheduled
+  # publish of the open draft (`Desk.SchedulePublish`).
+  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
+    desk-schedule-save desk-schedule-cancel)
 
   @admin_events ~w(
     shares-open shares-add shares-remove

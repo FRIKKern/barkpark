@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.Desk.ShareMenu
   alias BarkparkWeb.Studio.Desk.SlugInUse
   alias BarkparkWeb.Studio.Desk.Tree
@@ -87,7 +88,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
        desk_published: nil,
        desk_published_view: nil,
        desk_changes: nil,
-       desk_review: nil
+       desk_review: nil,
+       desk_schedule: nil
      )
      # The open Incoming references panel reads again when someone saves.
      |> attach_hook(:desk_incoming_refs, :handle_info, &on_info/2)
@@ -218,6 +220,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> RevisionView.load()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
+      |> SchedulePublish.follow()
 
   # The document's references, as links that open the next pane: the
   # Studio's reference fields pick a target, they do not follow one. The
@@ -267,6 +270,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> HistoryPanel.with_item(chain, view.index, base, perspective)
       |> RevisionView.menu(assigns)
       |> PublishedView.menu(assigns)
+      |> SchedulePublish.with_item(assigns)
     end
   end
 
@@ -339,6 +343,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     socket = if params["lost"] == true, do: Discarded.drop(socket, params["text"]), else: socket
     {:noreply, Discarded.seen(socket)}
   end
+
+  # Schedule publish: its menu item, dialog and the header's Cancel schedule.
+  def handle_event("desk-schedule-" <> _ = event, params, socket),
+    do: SchedulePublish.handle_event(event, params, socket)
 
   # The open document was deleted by someone else (J32): a save of the form
   # would write it back as a draft. The pane drops the form (`pane/2`); a
@@ -474,6 +482,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> HistoryPanel.follow()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
+      |> SchedulePublish.follow()
       |> NewDoc.settle()
       |> SlugInUse.refresh()
       |> JustSaved.follow()
@@ -766,6 +775,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           perspective={Panes.perspective(assigns[:desk_uri])}
           published_href={HistoryPanel.path(@chain, @view.index, @base, :published, %{})}
           drafts_href={HistoryPanel.path(@chain, @view.index, @base, :drafts, %{})}
+        />
+        <%!-- "Publishes <date> <time>" while a schedule is pending. --%>
+        <SchedulePublish.pending_line
+          :if={!@edit_failed and !gone?(assigns)}
+          state={SchedulePublish.current(assigns)}
+          zone={SchedulePublish.zone(assigns)}
         />
         <%!-- In focus mode the title line is the panes it hides, each a way
               back (`FocusMode`). One title element, the same tag, either way:
@@ -1064,6 +1079,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             base={@base}
             return_to={"#{@view.id}-actions-button"}
           />
+          <SchedulePublish.dialog
+            :if={match?(%{dialog: %{}}, SchedulePublish.current(assigns)) and !@edit_failed and !gone?(assigns)}
+            id={"#{@view.id}-schedule-dialog"}
+            title={@page_title}
+            state={SchedulePublish.current(assigns)}
+            zone={SchedulePublish.zone(assigns)}
+          />
         </div>
       </div>
       <%!-- The header menu's list, after the inspectors: the open panel's
@@ -1104,7 +1126,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         if @edit_failed or gone?(assigns) or RevisionView.shown?(assigns) or
              PublishedView.shown?(assigns),
            do: [],
-           else: NewDoc.offered(DocMenu.items(assigns), assigns) %>
+           else:
+             assigns
+             |> DocMenu.items()
+             |> NewDoc.offered(assigns)
+             |> SchedulePublish.with_item(assigns) %>
       <div :if={items != []} id={"#{@view.id}-footer"} class="dk-edit-footer doc-footer">
         <BarkparkWeb.Studio.Desk.DocFooter.bar
           id={"#{@view.id}-footer"}

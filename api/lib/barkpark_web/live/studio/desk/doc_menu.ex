@@ -268,6 +268,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   # Each action's glyph, as the TanStack Studio's menus draw them (Sanity's
   # names; Barkpark's own glyph wins where it has one, `desk_icon/1`).
   defp icon("publish"), do: "publish"
+  defp icon("schedule-publish"), do: "calendar"
   defp icon("unpublish"), do: "unpublish"
   defp icon("show-history"), do: "restore"
   defp icon("discard-draft"), do: "reset"
