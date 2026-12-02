@@ -25,7 +25,7 @@ defmodule BarkparkWeb.GroqController do
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   alias Barkpark.Content.WriteScope
-  alias BarkparkWeb.{AnonPerspective, ErrorResponse, ReadPerspective}
+  alias BarkparkWeb.{AnonPerspective, ErrorResponse, GroqParamShape, ReadPerspective}
 
   @perspectives ["published", "drafts", "raw", "previewDrafts"]
 
@@ -169,22 +169,26 @@ defmodule BarkparkWeb.GroqController do
   defp query_text(_params), do: {:error, :missing_query}
 
   # GET carries `$name=<json>` pairs; POST carries a `params` object whose
-  # values are already decoded.
+  # values are already decoded. A `params` that is there but not an object
+  # (`[1]`, `5`, `null`) is refused, not read as no params.
   defp query_params(conn, params) do
     from_body =
-      case params["params"] do
-        %{} = map ->
+      case Map.fetch(params, "params") do
+        :error ->
+          %{}
+
+        {:ok, %{} = map} ->
           map
 
         # `bp doc groq --params '{"slug":"x"}'` sends the object as a string.
-        json when is_binary(json) ->
+        {:ok, json} when is_binary(json) ->
           case Jason.decode(json) do
             {:ok, %{} = map} -> map
             _ -> :invalid
           end
 
-        _ ->
-          %{}
+        {:ok, _other} ->
+          :invalid
       end
 
     start = if from_body == :invalid, do: {:error, {:bad_param, "params"}}, else: {:ok, from_body}
@@ -196,7 +200,7 @@ defmodule BarkparkWeb.GroqController do
         {:halt, error}
 
       {"$" <> name, raw}, {:ok, acc} ->
-        case Jason.decode(raw) do
+        case GroqParamShape.decode(raw) do
           {:ok, value} -> {:cont, {:ok, Map.put(acc, name, value)}}
           {:error, _} -> {:halt, {:error, {:bad_param, name}}}
         end
