@@ -655,6 +655,14 @@ defmodule Barkpark.Content do
   def get_revision_by_rev(rev, dataset, opts \\ []),
     do: Revisions.get_revision_by_rev(rev, dataset, opts)
 
+  @doc "The revision a document id held at a time. See `Content.Revisions.revision_at/4`."
+  def revision_at(doc_id, dataset, at, opts \\ []),
+    do: Revisions.revision_at(doc_id, dataset, at, opts)
+
+  @doc "When a document's first revision was saved. See `Content.Revisions.first_saved_at/3`."
+  def first_saved_at(doc_id, dataset, opts \\ []),
+    do: Revisions.first_saved_at(doc_id, dataset, opts)
+
   @doc "Restore a document to a specific revision."
   def restore_revision(revision_id, type, dataset, opts \\ []),
     do: Revisions.restore_revision(revision_id, type, dataset, opts)

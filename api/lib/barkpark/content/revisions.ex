@@ -324,6 +324,73 @@ defmodule Barkpark.Content.Revisions do
     |> owner_filtered(dataset, opts)
   end
 
+  # A revision keeps no `drafts.` prefix; its status names its side (only
+  # `Lifecycle`'s publish writes "published"). Publish, discardDraft and delete
+  # end a draft; unpublish and delete end a published row. Deleting `<id>`
+  # saves one revision, the published row's, so the draft side reads it too.
+  @draft_gone ~w(delete discardDraft publish)
+  @published_gone ~w(delete unpublish)
+
+  @doc """
+  The revision `doc_id` held at `at` (Sanity's history `?time=`): the newest
+  revision of that side (`drafts.<id>` the draft, else the published row)
+  saved at or before `at`, or `{:error, :not_found}` when there was none or
+  it removed the document. The scope and owner rule are `get_revision/3`'s; a
+  BPML push's rows are left out, as in `get_revision_by_rev/3`.
+  """
+  def revision_at(doc_id, dataset, %DateTime{} = at, opts \\ []) when is_binary(doc_id) do
+    draft? = Content.draft?(doc_id)
+
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.inserted_at <= ^at)
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+    |> on_side(draft?)
+    |> scoped(dataset, opts)
+    |> order_by([r], desc: r.inserted_at, desc: r.id)
+    |> limit(1)
+    |> Repo.one()
+    |> still_there(draft?)
+    |> owner_filtered(dataset, opts)
+  end
+
+  @doc """
+  When the document's first revision was saved (its `_createdAt`), or nil.
+  Only for a document `revision_at/4` or `get_revision_by_rev/3` let through.
+  """
+  def first_saved_at(doc_id, dataset, opts \\ []) when is_binary(doc_id) do
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(doc_id))
+    |> scoped(dataset, opts)
+    |> select([r], min(r.inserted_at))
+    |> Repo.one()
+  end
+
+  defp on_side(query, true),
+    do:
+      where(
+        query,
+        [r],
+        is_nil(r.status) or r.status != "published" or r.action in ["publish", "delete"]
+      )
+
+  defp on_side(query, false),
+    do: where(query, [r], r.status == "published" or r.action == "unpublish")
+
+  defp still_there(%Revision{action: action}, true) when action in @draft_gone, do: nil
+  defp still_there(%Revision{action: action}, false) when action in @published_gone, do: nil
+  defp still_there(rev, _draft?), do: rev
+
+  defp scoped(query, dataset, opts) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    query
+    |> scope_to_dataset(dataset, opts)
+    # global-read: same clauses as get_revision/3 (dataset, workspace-or-global, grants); a new key on the existing history read
+    |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_scope_to_grants(opts)
+  end
+
   # ── The owner rule on history (OWNER RULING 2026-10-03 #9) ─────────────────
   #
   # A revision carries no `owner_id`, so on an `owner_scoped` type its
