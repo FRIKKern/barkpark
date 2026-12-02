@@ -11,15 +11,17 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   refusal writes nothing, so the desk never leaves a draft-only task that
   `bp task ready` and the board cannot see.
 
-  The scope is the desk's own (`ScopeHelpers.scope_opts_from_assigns/1`, from
-  `DeskLive`): its workspace, project and dataset, and the caller who signs
-  the revision. A refusal comes back in the API's words
+  The scope is the desk's own, built at the press from the same map the gate
+  reads (`ScopeHelpers.scope_opts_from_assigns/1` over
+  `TaskWriteGate.authz/1`): its workspace and project, and the caller
+  (`:caller_context`) whose seat the lifecycle door judges and who signs the
+  revision. The event's params never reach the scope. A refusal comes back in the API's words
   (`Content.Errors.to_envelope/1`).
 
   ## Who may
 
   The panel is a LiveComponent, and a component's event never passes the
-  LiveView's hooks. So `file/4` asks `Desk.TaskWriteGate.check/2` at the press,
+  LiveView's hooks. So `file/3` asks `Desk.TaskWriteGate.check/2` at the press,
   which runs every check those hooks run (`LiveScope`'s grant gates, the leave
   question, `Caps`, `QuotaGate` with room for one new document), from the
   plain map `DeskLive` hands the panel (`TaskWriteGate.authz/1`). A token cut
@@ -29,6 +31,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   alias Barkpark.Content
   alias Barkpark.Content.Errors
   alias Barkpark.Content.Writer
+  alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -36,18 +39,24 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   Files the task the form describes, if `TaskWriteGate.check/2` passes `authz`
   now. `params` is the form's `"task"` map: `"title"`, `"description"` and
   `"tags"` (`%{"0" => %{"tag", "strength", "rationale"}, ...}`; a row with no
-  tag is left out). `scope` is the desk's write scope.
+  tag is left out).
 
   Returns `{:ok, doc_id}`, `{:error, :title_required}`, or `{:error, words}`
   with the refusal as the API words it.
   """
-  @spec file(map(), String.t(), keyword(), map() | nil) ::
+  @spec file(map(), String.t(), map() | nil) ::
           {:ok, String.t()} | {:error, :title_required | String.t()}
-  def file(params, dataset, scope, authz) when is_map(params) and is_binary(dataset) do
+  def file(params, dataset, authz) when is_map(params) and is_binary(dataset) do
     with :ok <- TaskWriteGate.check(authz, :create) do
       if text(params["title"]) == "",
         do: {:error, :title_required},
-        else: write(text(params["title"]), params, dataset, scope)
+        else:
+          write(
+            text(params["title"]),
+            params,
+            dataset,
+            ScopeHelpers.scope_opts_from_assigns(authz)
+          )
     end
   end
 
