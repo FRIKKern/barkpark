@@ -30,6 +30,8 @@ export const CHANGES = [
   'a skin and scheme set',
   'a surface set',
   'the reference page laid out',
+  'a highlight let go for a reading of its box',
+  'a list set right to left for one reading',
 ]
 
 /** The motion reader's rule for each kind of motion property. Every kind is declared only at PLACES. `still` is
