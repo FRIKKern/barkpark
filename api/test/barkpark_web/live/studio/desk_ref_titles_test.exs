@@ -195,7 +195,7 @@ defmodule BarkparkWeb.Studio.DeskRefTitlesTest do
 
     {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.post};#{two}")
 
-    # odd-refs.spec:35: the card reads `missing` and says so (main pushed no
+    # odd-refs.spec.ts J27: the card reads `missing` and says so (main pushed no
     # entry for it, so the card kept the id as its title).
     assert_push_event(
       view,

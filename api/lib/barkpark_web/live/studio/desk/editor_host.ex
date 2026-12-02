@@ -239,7 +239,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
       # A single reference whose target cannot be read (deleted, never
       # there, or outside this scope): its card says "Document unavailable",
-      # as TanStack's (RefInput.tsx `Unavailable`, odd-refs.spec:35).
+      # as TanStack's (RefInput.tsx `Unavailable`, odd-refs.spec.ts J27).
       single = for {name, :one} <- Refs.fields(schema), do: name
 
       missing =
