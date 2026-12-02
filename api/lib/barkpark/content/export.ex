@@ -26,6 +26,10 @@ defmodule Barkpark.Content.Export do
   import Barkpark.Content.Scope,
     only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2, scope_to_owner: 2]
 
+  # Rows the cursor fetches per round trip, so memory stays flat whatever the
+  # dataset's size.
+  @chunk_rows 500
+
   @doc """
   Stream all documents for a dataset as envelope maps. Optionally filter by type.
 
@@ -39,6 +43,10 @@ defmodule Barkpark.Content.Export do
   private / encrypted fields. A trusted internal full-content export must pass
   the explicit `:internal` sentinel — never nil. The schema is resolved once
   per distinct `type` and memoised across the (lazy) stream via `Stream.transform`.
+
+  `opts[:types]` narrows to a list of types. `opts[:shape]`, a
+  `(envelope, schema) -> map` function, reshapes each rendered document; the
+  Sanity export passes the GROQ API's raw-document shape.
 
   GRANT ROW NARROWING (task-5fa8c834e1afa197). `maybe_scope_to_grants/2` runs
   AFTER the workspace clause and BEFORE the stream, exactly as
@@ -55,6 +63,8 @@ defmodule Barkpark.Content.Export do
   """
   def export_stream(dataset, opts \\ []) do
     type = Keyword.get(opts, :type)
+    types = Keyword.get(opts, :types)
+    shape = Keyword.get(opts, :shape, fn doc, _schema -> doc end)
     workspace_id = Keyword.get(opts, :workspace_id)
     project_id = Keyword.get(opts, :project_id)
     caller_context = Keyword.get(opts, :caller_context)
@@ -66,12 +76,13 @@ defmodule Barkpark.Content.Export do
     |> then(fn q ->
       if type, do: where(q, [d], d.type == ^type), else: q
     end)
+    |> then(fn q -> if types, do: where(q, [d], d.type in ^types), else: q end)
     |> scope_owner_rows(dataset, opts)
     |> apply_perspective(Keyword.get(opts, :perspective, :raw))
-    |> Repo.stream()
+    |> Repo.stream(max_rows: @chunk_rows)
     |> Stream.transform(%{}, fn doc, schema_cache ->
       {schema, schema_cache} = fetch_schema(schema_cache, doc.type, dataset, opts)
-      {[Envelope.render(doc, schema, caller_context)], schema_cache}
+      {[shape.(Envelope.render(doc, schema, caller_context), schema)], schema_cache}
     end)
   end
 
