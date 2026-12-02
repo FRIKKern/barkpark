@@ -10,6 +10,7 @@ import { limit } from './limit.mjs'
 import { installBoundary } from './boundary.mjs'
 import { installDrawn } from './drawn.mjs'
 import { eachLayer, installCensus, installLayers, unnamedNow } from './layers.mjs'
+import { setTag } from './cost.mjs'
 import { installMatch } from './match.mjs'
 import { LISTS } from './motion.mjs'
 import { installHelpers, source } from './probes.mjs'
@@ -264,7 +265,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const views = viewList(viewSkins(ctx, skins))
   /** One view read on `page`; `keep` takes what it adds to the light. */
   const readAView = async (page, names, { skin, scheme }, keep) => {
-    page.barkTag = 'skins'
+    setTag(page, 'skins')
     const surfaceTo = async (x) => {
       await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, x])
       await settle(page)
@@ -494,7 +495,7 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
   let side = null
   const phoneLayered = { readings: 0, ms: 0 }
   const readAView = async (page, { skin, scheme }, keep) => {
-    page.barkTag = 'phone'
+    setTag(page, 'phone')
     const at = `${skin} ${scheme}`
     await view(page, skin, scheme)
     for (const surface of surfacesOf(ctx)) {

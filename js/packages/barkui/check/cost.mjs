@@ -1,6 +1,8 @@
 // THROWAWAY instrumentation (never to land): what each step of a reading costs, by part, light and kind.
 export const COST = {}
-export const tagOf = (page) => page.barkTag ?? 'other'
+const TAGS = new WeakMap()
+export const setTag = (page, tag) => TAGS.set(page, tag)
+export const tagOf = (page) => TAGS.get(page) ?? 'other'
 export const add = (part, tag, kind, step, ms) => {
   const k = `${part}|${tag}|${kind}`
   const c = (COST[k] ??= { n: 0, noGraphic: 0, noUnder: 0, steps: {} })
