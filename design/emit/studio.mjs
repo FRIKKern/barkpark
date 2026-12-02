@@ -3,7 +3,7 @@
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
-import { baseVars, hsl, LIFE_ORDER, motionVars, primaryVars, statusVars, TYPE_STEPS } from "./vocab.mjs";
+import { baseVars, hsl, inkPalette, LIFE_ORDER, motionVars, primaryVars, statusVars, TYPE_STEPS } from "./vocab.mjs";
 
 // ── surface: Studio (api/lib/barkpark_web/layouts/root.html.heex inline style) ─
 // ADOPTION (W2.7): base roles now cascade to the hand-authored html[data-theme]
@@ -62,17 +62,27 @@ function lifeVars(theme, indent) {
   return LIFE_ORDER.map((s) => indent + `--life-${s}: ${life[s].color[theme]};`).join("\n");
 }
 
+// Studio draws its main action and focus in ink (inkPalette, design/emit/vocab.mjs):
+// every block below emits from the ink palette, so --primary, --primary-fg,
+// --primary-hover, --primary-hsl/-soft, --primary-text, --ring and --accent are
+// the skin's text and ground, and the hover is BarkUI's. --primary-pressed is
+// BarkUI's pressed step for the same fill, Studio-only (no other surface draws a
+// pressed ink fill yet).
+const pressedVar = (theme, indent, t) => indent + `--primary-pressed: ${hsl(t.color["primary-pressed"][theme])};`;
+
 // Studio theme block: base + primary + status + on-status + chrome under the
 // theme attribute (all inside the <style>, so the 4-space block indent). The
 // dark scope keys on [data-theme=dark] — Studio always seeds data-theme, so the
 // toggle carries status dark too (a superset of the bare @media path). Chrome
 // type-scale (theme-invariant px) and --life-* glyph tones (positional
 // passthrough, Part B) are excluded (D25).
-const studioThemeBlock = (name, t) => {
+const studioThemeBlock = (name, skin) => {
   const ind = "    ";
+  const t = inkPalette(skin);
   return [
     ind + `html[data-bp-theme="${name}"] {`,
     baseVars("light", ind + "  ", t),
+    pressedVar("light", ind + "  ", t),
     primaryVars("light", ind + "  ", t),
     statusVars("light", ind + "  ", t),
     onStatusVars("light", ind + "  ", t),
@@ -81,6 +91,7 @@ const studioThemeBlock = (name, t) => {
     ind + "}",
     ind + `html[data-bp-theme="${name}"][data-theme="dark"] {`,
     baseVars("dark", ind + "  ", t),
+    pressedVar("dark", ind + "  ", t),
     primaryVars("dark", ind + "  ", t),
     statusVars("dark", ind + "  ", t),
     onStatusVars("dark", ind + "  ", t),
@@ -92,34 +103,37 @@ const studioThemeBlock = (name, t) => {
 
 function studioBlock(themes = loadThemes()) {
   const ind = "    ";
+  const ink = inkPalette();
   const lines = [
     ind + ":root {",
-    baseVars("light", ind + "  "),
-    primaryVars("light", ind + "  "),
+    baseVars("light", ind + "  ", ink),
+    pressedVar("light", ind + "  ", ink),
+    primaryVars("light", ind + "  ", ink),
     statusVars("light", ind + "  "),
     onStatusVars("light", ind + "  "),
-    onTintVars("light", ind + "  "),
+    onTintVars("light", ind + "  ", ink),
     chromeVars("light", ind + "  "),
     chromeTypeVars(ind + "  "),
     motionVars(ind + "  "),
     lifeVars("light", ind + "  "),
     ind + "}",
     ind + 'html[data-theme="dark"] {',
-    baseVars("dark", ind + "  "),
-    primaryVars("dark", ind + "  "),
+    baseVars("dark", ind + "  ", ink),
+    pressedVar("dark", ind + "  ", ink),
+    primaryVars("dark", ind + "  ", ink),
     // The status hues follow the explicit theme too (task-9dfa7ee60e6b0589):
     // before, they flipped only on the OS media query, so the theme the user
     // picked set the ground and the OS set the status colours.
     statusVars("dark", ind + "  "),
     onStatusVars("dark", ind + "  "),
-    onTintVars("dark", ind + "  "),
+    onTintVars("dark", ind + "  ", ink),
     chromeVars("dark", ind + "  "),
     lifeVars("dark", ind + "  "),
     ind + "}",
     ind + "@media (prefers-color-scheme: dark) {",
     ind + "  :root {",
     statusVars("dark", ind + "    "),
-    onTintVars("dark", ind + "    "),
+    onTintVars("dark", ind + "    ", ink),
     ind + "  }",
     ind + "}",
     // An explicit light theme re-asserts the light status hues, so a dark-mode
@@ -128,7 +142,7 @@ function studioBlock(themes = loadThemes()) {
     // the media query's :root by specificity.
     ind + 'html[data-theme="light"] {',
     statusVars("light", ind + "  "),
-    onTintVars("light", ind + "  "),
+    onTintVars("light", ind + "  ", ink),
     ind + "}",
   ];
   const themed = themeBlocks(themes, studioThemeBlock);

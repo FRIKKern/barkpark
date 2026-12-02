@@ -10,7 +10,7 @@ import { fail, failed, FAULT } from "./state.mjs";
 import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
 import { themeCache, themeFiles } from "./part-f.mjs";
 import { themePalette } from "../emit/source.mjs";
-import { inkPalette } from "../emit/vocab.mjs";
+import { INK_SLOTS, inkPalette } from "../emit/vocab.mjs";
 
 // ── Part H: WCAG-AA fg×surface contrast gate (studio-ui-premium D15/D8) ───────
 // derive.mjs already ships the WCAG contrast() (Part I); this part makes AA a
@@ -38,7 +38,9 @@ const TOKEN_SLOT = {
   "--fg-dim": "studioChrome.fg-dim",
   "--bg-accent": "studioChrome.bg-accent",
   "--surface-raised": "studioChrome.surface-raised",
-  "--primary": "primary", "--primary-fg": "primary-fg",
+  // Studio draws its primary roles in ink (design/emit/vocab.mjs INK_SLOTS):
+  // --primary is the skin's text, --primary-fg its ground.
+  "--primary": INK_SLOTS.primary, "--primary-fg": INK_SLOTS["primary-fg"],
 };
 
 // Derive every committed theme once (a THROW is skipped loudly, not fatal).
@@ -113,7 +115,7 @@ const PAIRINGS = [
   { sel: ".scope-title-trail",                     surface: "--surface-raised", kind: "text",    where: "root.html.heex .scope-title-trail — trail text on .scope-title --surface-raised" },
   // Scope chip v2: the workspace rides the avatar square (primary fill); the
   // dataset a .pane-doc-badge-pattern pill on its own --bg-muted fill.
-  { sel: ".scope-avatar",                          surface: "--primary",         kind: "text",    where: "root.html.heex .scope-avatar — workspace initial on the --primary brand square" },
+  { sel: ".scope-avatar",                          surface: "--primary",         kind: "text",    where: "root.html.heex .scope-avatar — workspace initial on the --primary ink square" },
   { sel: ".scope-dataset-badge",                   surface: "--bg-muted",        kind: "text",    where: "root.html.heex .scope-dataset-badge — dataset pill paints its own --bg-muted fill" },
   // API-tester scenario results (sup-w3): rows ride the Response focus pane
   // (.pane-column--last → --surface-raised); the category header paints its own
