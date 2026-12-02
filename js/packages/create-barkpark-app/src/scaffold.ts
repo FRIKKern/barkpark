@@ -46,6 +46,12 @@ export interface ScaffoldOptions {
   targetDir: string
   projectName: string
   pmCommand: string
+  /**
+   * Top-level entries the user already had in the target (see
+   * `TargetDirState.keep`). The user's copy wins: a template entry with the
+   * same name is not written.
+   */
+  keep?: readonly string[]
 }
 
 export interface ScaffoldResult {
@@ -76,8 +82,9 @@ export async function scaffold(opts: ScaffoldOptions): Promise<ScaffoldResult> {
   // double-counts an overridden file.
   const stats = { written: 0 }
   const seen = new Set<string>()
-  await copyTree(sharedDir, opts.targetDir, vars, stats, seen)
-  await copyTree(templateDir, opts.targetDir, vars, stats, seen)
+  const keep = new Set(opts.keep ?? [])
+  await copyTree(sharedDir, opts.targetDir, vars, stats, seen, keep)
+  await copyTree(templateDir, opts.targetDir, vars, stats, seen, keep)
 
   return {
     filesWritten: stats.written,
@@ -106,6 +113,7 @@ async function copyTree(
   vars: Record<string, string>,
   stats: { written: number },
   seen: Set<string>,
+  keep: ReadonlySet<string>,
   relPrefix = '',
 ): Promise<void> {
   const entries = await fs.readdir(srcDir, { withFileTypes: true })
@@ -117,6 +125,10 @@ async function copyTree(
 
     if (destName === '_gitignore') destName = '.gitignore'
     else if (destName === '_npmrc') destName = '.npmrc'
+    const isTmpl = entry.isFile() && destName.endsWith('.tmpl')
+    if (isTmpl) destName = destName.slice(0, -'.tmpl'.length)
+    // Never write over an entry the user already had in the target.
+    if (relPrefix === '' && keep.has(destName)) continue
 
     if (entry.isDirectory()) {
       await copyTree(
@@ -125,6 +137,7 @@ async function copyTree(
         vars,
         stats,
         seen,
+        keep,
         relPrefix ? `${relPrefix}/${destName}` : destName,
       )
       continue
@@ -132,9 +145,6 @@ async function copyTree(
 
     if (!entry.isFile()) continue
     if (entry.name === '.gitkeep') continue
-
-    const isTmpl = destName.endsWith('.tmpl')
-    if (isTmpl) destName = destName.slice(0, -'.tmpl'.length)
 
     const destPath = path.join(destDir, destName)
     const rel = relPrefix ? `${relPrefix}/${destName}` : destName
