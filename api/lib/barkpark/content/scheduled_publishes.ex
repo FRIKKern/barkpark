@@ -95,7 +95,7 @@ defmodule Barkpark.Content.ScheduledPublishes do
   The schedules visible in this request's workspace (and project, when the URL
   names one) for `dataset`, soonest first. Filters: `"id"` (a document id,
   draft or published spelling), `"type"`, and `"status"` (default
-  `"scheduled"`; `"all"` for every status). `"order"` `"desc"` lists the latest
+  `"scheduled"`; `"all"` for every status; a list for any of them). `"order"` `"desc"` lists the latest
   first. At most 500 rows; see `list_page/3` for the rest.
   """
   def list(dataset, filters, opts) when is_binary(dataset) and is_map(filters),
@@ -487,6 +487,12 @@ defmodule Barkpark.Content.ScheduledPublishes do
 
   defp filter_status(query, status) when is_binary(status),
     do: where(query, [s], s.status == ^status)
+
+  # Several statuses in one page (the desk's Scheduled view: pending and paused).
+  defp filter_status(query, statuses) when is_list(statuses) do
+    statuses = Enum.filter(statuses, &is_binary/1)
+    where(query, [s], s.status in ^statuses)
+  end
 
   defp filter_status(query, _), do: query
 

@@ -12,7 +12,8 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
   `aria-expanded` on the button, and switches the appearance as the user
   menu's radios do (here they are pressed buttons, as TanStack's).
 
-  The tools are `Desk.Navbar`'s, the same list in the same order, each with
+  The tools are `Desk.Navbar`'s, the same list in the same order (the
+  desk's Scheduled view after the bar's text tabs), each with
   `aria-current` on the page's own. Help and resources closes the drawer and
   opens the navbar's own help menu (`Desk.HelpMenu`), so there is one of
   it. Who you are is `UserMenu.me/1`. Network shares, a Barkpark tool the
@@ -62,7 +63,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
 
     assigns =
       assign(assigns,
-        tools: main ++ more,
+        tools: main ++ [Navbar.scheduled_tool(assigns)] ++ more,
         me: UserMenu.me(assigns),
         signed_in?: assigns.current_user != nil or assigns.api_token != nil
       )
