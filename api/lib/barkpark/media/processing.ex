@@ -233,8 +233,14 @@ defmodule Barkpark.Media.Processing do
     end
   end
 
-  defp dimensions(src, %MediaFile{mime_type: mime}) do
-    case Probe.probe(src, mime) do
+  # The header parser knows PNG, JPEG, GIF and WebP; a TIFF, AVIF or HEIC the
+  # backend decodes is sized from its libvips header, still without decoding.
+  defp dimensions(src, %MediaFile{mime_type: mime} = file) do
+    with {:error, _} <- Probe.probe(src, mime),
+         true <- Renditions.renderable?(file),
+         {:ok, %{width: w, height: h}} <- ImageBackend.header(src) do
+      {w, h}
+    else
       {:ok, %{width: w, height: h}} -> {w, h}
       _ -> {nil, nil}
     end

@@ -74,12 +74,10 @@ defmodule BarkparkWeb.Integration.MediaOnDemandTransformTest do
     path
   end
 
-  defp upload(conn, extra \\ %{}) do
-    file = %Plug.Upload{
-      path: two_tone_jpeg(),
-      filename: "two-tone.jpg",
-      content_type: "image/jpeg"
-    }
+  defp upload(conn, extra \\ %{}, file \\ nil) do
+    file =
+      file ||
+        %Plug.Upload{path: two_tone_jpeg(), filename: "two-tone.jpg", content_type: "image/jpeg"}
 
     created =
       conn
@@ -167,6 +165,58 @@ defmodule BarkparkWeb.Integration.MediaOnDemandTransformTest do
         )
 
       assert writes == 1, "expected one asset document write per upload, saw #{writes}"
+    end
+  end
+
+  describe "TIFF original" do
+    test "upload records width, height and lqip; w=200 answers a 200 px wide JPEG",
+         %{conn: conn} do
+      {:ok, image} = Image.new(600, 400, color: [40, 120, 200])
+      path = Path.join(System.tmp_dir!(), "photo-#{System.unique_integer([:positive])}.tif")
+      {:ok, _} = Image.write(image, path)
+      tiff = %Plug.Upload{path: path, filename: "photo.tif", content_type: "image/tiff"}
+
+      result = upload(conn, %{}, tiff)
+      doc = Assets.find_by_media_file_id(result["id"], "production")
+      assert doc.content["bp_processing_status"] == "ready"
+      assert doc.content["fileInfo"]["width"] == "600"
+      assert doc.content["fileInfo"]["height"] == "400"
+      assert "data:image/jpeg;base64," <> _ = doc.content["fileInfo"]["lqip"]
+
+      resp = get_image(result["originalUrl"] <> "?w=200")
+      assert resp.status == 200
+      assert content_type(resp) == "image/jpeg"
+      assert Image.width(decode(resp.resp_body)) == 200
+    end
+
+    # A low decode ceiling stands in for a huge declared image without
+    # encoding one: the source caps must answer before that general guard,
+    # whose error would read 404 "transform unavailable".
+    @tag :capture_log
+    test "past a source cap: upload records failed, w=200 answers 400 naming the limit",
+         %{conn: conn} do
+      vix = Barkpark.Media.ImageBackend.Vix
+      original = Application.get_env(:barkpark, vix)
+      Application.put_env(:barkpark, vix, max_decode_bytes: 1_000)
+
+      on_exit(fn ->
+        if original,
+          do: Application.put_env(:barkpark, vix, original),
+          else: Application.delete_env(:barkpark, vix)
+      end)
+
+      {:ok, image} = Image.new(12_001, 2, color: [40, 120, 200])
+      path = Path.join(System.tmp_dir!(), "wide-#{System.unique_integer([:positive])}.tif")
+      {:ok, _} = Image.write(image, path)
+      tiff = %Plug.Upload{path: path, filename: "wide.tif", content_type: "image/tiff"}
+
+      result = upload(conn, %{}, tiff)
+      doc = Assets.find_by_media_file_id(result["id"], "production")
+      assert doc.content["bp_processing_status"] == "failed"
+
+      body = result["originalUrl"] |> Kernel.<>("?w=200") |> get_image() |> json_response(400)
+      assert body["error"]["code"] == "not_transformable"
+      assert body["error"]["details"]["limit"] == "source over 12000 px on a side"
     end
   end
 
