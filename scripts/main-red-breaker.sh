@@ -1194,14 +1194,18 @@ fi
 # or Cargo.toml) reads that package. A path in no package — a script such as
 # scripts/check-*.sh or a loose design/*.mjs — is a PROGRAM whose inputs this
 # file cannot know: it may read docs, api/, anything. Then, in order:
-#   TOUCHES-STEP-PATHS     a changed file sits under a read path's package or
-#                          top-level directory, or is a manifest above such a
-#                          package, or is ALWAYS-counted (any lockfile, test or
-#                          tool config, Dockerfile/compose/Makefile, anything
+#   TOUCHES-STEP-PATHS     a changed file is a path a failed step NAMES (or sits
+#                          under a directory it names), or sits INSIDE a
+#                          package it reads. Accuses ONLY a step main passed whose own
+#                          package was touched (exit 1); otherwise UNDETERMINED.
+#   DIFF-MAY-REACH         a changed file is ALWAYS-counted (any lockfile, test
+#                          or tool config, Dockerfile/compose/Makefile, anything
 #                          under .github/actions/, the step's workflow, the
 #                          breaker's own files — so it never forgives its own
-#                          PR). Accuses ONLY a step main passed whose own read
-#                          set was touched; otherwise UNDETERMINED (exit 1).
+#                          PR), a manifest above a read package, or under the
+#                          top-level directory of a program outside any
+#                          package -> UNDETERMINED, exit 1: never forgiven,
+#                          and not blamed either, because it is weak evidence.
 #   STEP-READS-WHOLE-REPO  some failed step runs a program outside any package
 #                          -> UNDETERMINED, exit 1: nothing shows the diff
 #                          misses what it reads.
@@ -1268,6 +1272,20 @@ PY
         case "$n_got" in ''|ERR) : > "$files"; break ;; esac
         [ "$n_got" -lt 100 ] && break
       done
+      # A push that landed while the pages were read would pair a newer diff
+      # with this run: read the head once more and refuse on any move.
+      if [ -s "$files" ]; then
+        api_head="$(curl -sS --max-time 20 "${gh_hdr[@]}" "${gh_api}/pulls/${pr_num}" -o "$TMPD/pr2.json" 2>/dev/null \
+          && python3 -c 'import json,sys
+try:
+    print((json.load(open(sys.argv[1])).get("head") or {}).get("sha") or "")
+except Exception:
+    print("")' "$TMPD/pr2.json" 2>/dev/null)"
+        if [ "$api_head" != "$ev_head" ]; then
+          DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's head moved to ${api_head:-unreadable} while its file list was being read, so that list is not this run's diff."
+          return
+        fi
+      fi
     fi
   fi
   if [ ! -s "$files" ]; then
@@ -1323,6 +1341,7 @@ def package(p):
         d = os.path.dirname(d)
     return None
 info = {}   # name -> (packages, top-level dirs of package-less programs)
+named = {}  # name -> the repo paths the step names outright
 for name in ours:
     hits = []
     for job in jobs.values():
@@ -1333,7 +1352,7 @@ for name in ours:
                 hits.append((st, st.get("working-directory") or dwd))
     if not hits:
         print("STEP-PATHS-UNREADABLE\tno step named '%s' was found in %s, so what it reads is unknown." % (name, wf_rel)); raise SystemExit
-    pkgs, tops = set(), set()
+    pkgs, tops, nm = set(), set(), set()
     for st, wd in hits:
         text = [s for k, v in st.items() if k not in ("name", "id", "if", "continue-on-error", "uses", "timeout-minutes", "shell") for s in strings(v)]
         wdc = clean(wd) if isinstance(wd, str) else ""
@@ -1347,13 +1366,15 @@ for name in ours:
         for c in cands:
             if c == CAPTURE or c.startswith("/") or not os.path.exists(os.path.join(ws, c)):
                 continue
+            nm.add(c)
             pk = package(c)
             if pk: pkgs.add(pk)
             else: tops.add(c.split("/")[0])
     if not pkgs and not tops:
         print("STEP-PATHS-UNREADABLE\tstep '%s' names no repo path that exists in the checkout, so what it reads is unknown." % name); raise SystemExit
     info[name] = (sorted(pkgs), sorted(tops))
-ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs|Dockerfile.*|.*\.Dockerfile|(docker-)?compose.*\.ya?ml|Makefile)$")
+    named[name] = sorted(nm)
+ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs|Dockerfile(\.(?!md$)[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+\.Dockerfile|(docker-)?compose(\.[A-Za-z0-9_.-]+)?\.ya?ml|Makefile)$")
 ALWAYS_PATH = {wf_rel, "scripts/main-red-breaker.sh", "scripts/main-red-breaker.test.sh", "scripts/main-red-breaker.runner-local.json", CAPTURE}
 def under(f, d): return f == d or f.startswith(d.rstrip("/") + "/")
 def above_manifest(f, pkg):
@@ -1362,22 +1383,35 @@ def above_manifest(f, pkg):
         if f in [os.path.join(d, m) if d else m for m in MANIFESTS]: return True
         if not d: return False
         d = os.path.dirname(d)
-touched, why = set(), []
+# STRONG evidence: a changed file the step NAMES outright (or sits under a
+# directory it names), or one inside a PACKAGE it reads. Only this may ACCUSE. WEAK evidence (an always-counted file, a manifest above
+# the package, or a hit in the top-level directory of a program outside any
+# package — a whole-repo reader, which says no more than a docs hit) only
+# means the diff MAY reach the step: never forgiven, never blamed.
+strong, why, weak = set(), [], []
 for f in changed:
     if f in ALWAYS_PATH or f.startswith(".github/actions/") or ALWAYS_BASE.match(os.path.basename(f)):
-        touched.update(info); why.append("%s (always counts: a lockfile, test/tool config, build file, the workflow or the breaker itself)" % f); continue
+        weak.append("%s (always counts: a lockfile, test/tool config, build file, the workflow or the breaker itself)" % f); continue
     for name, (pkgs, tops) in info.items():
-        for d in pkgs + tops:
-            if under(f, d):
-                touched.add(name); why.append("%s (under %s/, read by '%s')" % (f, d, name)); break
-        else:
-            for pk in pkgs:
-                if above_manifest(f, pk):
-                    touched.add(name); why.append("%s (a manifest above %s/, read by '%s')" % (f, pk, name)); break
+        hit = next((c for c in named[name] if under(f, c)), None)
+        if hit:
+            strong.add(name); why.append("%s (the step names %s outright: '%s')" % (f, hit, name)); continue
+        hit = next((d for d in pkgs if under(f, d)), None)
+        if hit:
+            strong.add(name); why.append("%s (inside package %s/, read by '%s')" % (f, hit, name)); continue
+        hit = next((pk for pk in pkgs if above_manifest(f, pk)), None)
+        if hit:
+            weak.append("%s (a manifest above %s/, read by '%s')" % (f, hit, name)); continue
+        hit = next((d for d in tops if under(f, d)), None)
+        if hit:
+            weak.append("%s (under %s/, where '%s' runs a program outside any package)" % (f, hit, name))
 reads = "; ".join("'%s' reads %s" % (n, ", ".join([p + "/ (package)" for p in pk] + [t + "/ (program outside any package)" for t in tp])) for n, (pk, tp) in info.items())
-if touched:
-    print("TOUCHES-STEP-PATHS\t%d of the %d changed file(s) reach the failed step(s): %s. (%s.)" % (len(why), len(changed), "; ".join(why[:8]) + (" …" if len(why) > 8 else ""), reads))
-    for n in sorted(touched): print("TOUCHED\t" + n)
+def cut(xs): return "; ".join(xs[:8]) + (" …" if len(xs) > 8 else "")
+if strong:
+    print("TOUCHES-STEP-PATHS\t%d of the %d changed file(s) sit inside a package the failed step(s) read: %s.%s (%s.)" % (len(why), len(changed), cut(why), (" Also: " + cut(weak) + ".") if weak else "", reads))
+    for n in sorted(strong): print("TOUCHED\t" + n)
+elif weak:
+    print("DIFF-MAY-REACH\tno changed file sits inside a package the failed step(s) read, but %d may still reach them: %s. (%s.)" % (len(weak), cut(weak), reads))
 elif any(tp for _, tp in info.values()):
     print("STEP-READS-WHOLE-REPO\tno changed file sits under a named read path, but a failed step runs a program outside any package, whose inputs cannot be read from the workflow — it may read any file this PR changed. (%s.)" % reads)
 else:
@@ -1388,7 +1422,7 @@ PY
   DG_DETAIL="$(printf '%s\n' "$out" | head -1 | cut -f2-)"
   DG_TOUCHED="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "TOUCHED" { print $2 }')"
   case "$DG_RULE" in
-    UNRELATED|TOUCHES-STEP-PATHS|STEP-READS-WHOLE-REPO|STEP-PATHS-UNREADABLE) ;;
+    UNRELATED|TOUCHES-STEP-PATHS|DIFF-MAY-REACH|STEP-READS-WHOLE-REPO|STEP-PATHS-UNREADABLE) ;;
     *) DG_RULE="STEP-PATHS-UNREADABLE"; DG_DETAIL="the step-path reader failed: $(printf '%s' "$out" | tail -1 | cut -c1-200)" ;;
   esac
 }
@@ -1426,7 +1460,10 @@ if [ -n "$PASSED" ]; then
           if [ -z "$_dg_own" ]; then
             undetermined "Main's newer tree passes step(s) $(printf '%s' "$PASSED" | tr '\n' ';') — the DIFF GATE (rule TOUCHES-STEP-PATHS) found this PR's diff reaching a DIFFERENT failed step, not those, so this is neither forgiven as a stale base nor blamed on the PR. ${DG_DETAIL}"
           fi
-          say "DIFF GATE — rule TOUCHES-STEP-PATHS: main's newer tree passes the failed step(s), but this PR's diff reaches what they read, so this is NOT forgiven as a stale base. ${DG_DETAIL}"
+          say "DIFF GATE — rule TOUCHES-STEP-PATHS: main's newer tree passes the failed step(s), but this PR's diff lands inside a package they read, so this is NOT forgiven as a stale base. ${DG_DETAIL}"
+          # A step main passed that the diff did not reach is not blamed: it
+          # is named with the unsettled ones in the FAIL line below.
+          UNKNOWN="$(printf '%s\n%s\n' "$UNKNOWN" "$(printf '%s\n' "$PASSED" | grep -vFx -f "$TMPD/dg-touched.txt" || true)" | sed '/^$/d')"
           PASSED="$_dg_own"
           ;;
         *)

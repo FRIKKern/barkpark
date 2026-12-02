@@ -1200,6 +1200,7 @@ dg_files() { printf '%s\n' "$@" > "$TMP/dg-files.txt"; echo "$TMP/dg-files.txt";
 DG_DOCS_ONLY="$TMP/dg-docs-only.txt"; printf 'docs/guide.md\n' > "$DG_DOCS_ONLY"
 out_s1='{"s1":{"outcome":"failure"},"s2":{"outcome":"success"},"s3":{"outcome":"success"}}'
 out_s3='{"s1":{"outcome":"success"},"s2":{"outcome":"success"},"s3":{"outcome":"failure"}}'
+main_red_design="$TMP/main-red-design.json"; echo '{"jobs":[{"name":"Doc budgets + anchors","conclusion":"failure","steps":[{"name":"Code-comment citation guard (fails this job)","conclusion":"failure"},{"name":"Design-token drift gate (fails this job)","conclusion":"success"}]}]}' > "$main_red_design"
 arun() { # $1 tree-rel, $2 outcomes, $3 jobs fixture, $4 base sha (or ""), $5 PR changed-files list (default docs-only; NONE = no fixture)
   ( export MAIN_RED_BREAKER_TREEREL_FIXTURE="$1" MAIN_RED_BREAKER_BASE_SHA="${4:-basesha000}"
     export MAIN_RED_BREAKER_WORKSPACE="${DG_WS_OVERRIDE:-$DG_WS}" MAIN_RED_BREAKER_WORKFLOW_PATH="${DG_WF_OVERRIDE:-$DG_WS/.github/workflows/doc-gates.yml}"
@@ -1332,11 +1333,22 @@ fi
 # Planted cases, all with main's newer tree passing the step (tree = behind).
 # main_red_s2: main fails s2 and PASSES s1 and s3 (api_trusted).
 not_stale() { case "$1" in *"STALE-BASE —"*) bad "$2 — STALE-BASE forgave it" ;; *) ok "$2 — no STALE-BASE verdict" ;; esac; }
+# Weak evidence (DIFF-MAY-REACH) is never forgiven AND never blamed.
+not_blamed() { case "$1" in *"the red is this PR's own"*) bad "$2 — blamed the PR on weak evidence" ;; *) ok "$2 — no accusation" ;; esac; }
 
 # 28a) THE #33814 SHAPE: the PR adds a failing test to the package the step tests.
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/packages/theme/tests/sheet.test.mjs docs/guide.md)")"
 has "$out" "rule TOUCHES-STEP-PATHS" "28a) a PR adding a failing test: the diff gate names the rule"
-has "$out" "js/packages/theme/tests/sheet.test.mjs (under js/packages/theme/" "28a) and names the file and the package it sits in"
+has "$out" "js/packages/theme/tests/sheet.test.mjs (inside package js/packages/theme/" "28a) and names the file and the package it sits in"
+#      The REAL #33814 shape: design/ is no package, but the step NAMES the
+#      test file outright, so a diff to that file is strong evidence.
+if python3 -c 'import yaml' 2>/dev/null && [ -f "$ROOT/design/theme-emit.test.mjs" ]; then
+  out="$(DG_WS_OVERRIDE="$ROOT" DG_WF_OVERRIDE="$ROOT/.github/workflows/doc-gates.yml" STEP_NAMES_OVERRIDE='{"s2":"Code-comment citation guard (fails this job)","s3":"Design-token drift gate (fails this job)"}' \
+        arun behind "$out_s3" "$main_red_design" "" "$(dg_files design/theme-emit.test.mjs)")"
+  has "$out" "the step names design/theme-emit.test.mjs outright" "28a) real doc-gates.yml: the named test file is strong evidence"
+  has "$out" "a step main does not" "28a) real doc-gates.yml: the #33814 red is the PR's own"
+  has "$out" "RC=1" "28a) real doc-gates.yml: rc 1"
+else bad "28a) PyYAML or design/theme-emit.test.mjs missing — the real-workflow arm cannot run"; fi
 has "$out" "a step main does not" "28a) the red is the PR's own"
 has "$out" "RC=1" "28a) rc 1"; not_stale "$out" "28a)"
 
@@ -1358,22 +1370,27 @@ has "$out" "rule UNRELATED" "28d) a sibling package is unrelated"; has "$out" "R
 #      …but a manifest ABOVE the package (the workspace root) reaches it.
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files js/package.json)")"
 has "$out" "a manifest above js/packages/theme/" "28d) a workspace manifest above the package counts"
-has "$out" "RC=1" "28d) workspace manifest: rc 1"; not_stale "$out" "28d) workspace manifest"
+has "$out" "rule DIFF-MAY-REACH" "28d) as weak evidence"
+has "$out" "RC=1" "28d) workspace manifest: rc 1"; not_stale "$out" "28d) workspace manifest"; not_blamed "$out" "28d) workspace manifest"
 out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files package.json)")"
-has "$out" "RC=1" "28d) the repo-root manifest: rc 1"
+has "$out" "RC=1" "28d) the repo-root manifest: rc 1"; not_blamed "$out" "28d) the repo-root manifest"
 
 # 28e) A lockfile, a test config or a build file ANYWHERE in the diff counts.
-for f in js/pnpm-lock.yaml web/vitest.config.ts api/Dockerfile .github/actions/setup/action.yml; do
+for f in js/pnpm-lock.yaml web/vitest.config.ts api/Dockerfile docker-compose.yml .github/actions/setup/action.yml; do
   out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files docs/guide.md "$f")")"
   has "$out" "always counts" "28e) $f in the diff is never unrelated"
-  has "$out" "RC=1" "28e) $f: rc 1"
+  has "$out" "RC=1" "28e) $f: rc 1"; not_blamed "$out" "28e) $f"
 done
+#      …and the always-list is a list of FILES, not of words: a workflow named
+#      compose-smoke.yml and a doc named Dockerfile.md are neither.
+out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files .github/workflows/compose-smoke.yml docs/Dockerfile.md)")"
+has "$out" "rule UNRELATED" "28e) compose-smoke.yml and Dockerfile.md are not build files"
 
 # 28f) THE BREAKER NEVER FORGIVES ITS OWN PR, nor one that edits the workflow.
 for f in scripts/main-red-breaker.sh .github/workflows/doc-gates.yml; do
   out="$(arun behind "$out_s3" "$main_red_s2" "" "$(dg_files "$f")")"
   has "$out" "the workflow or the breaker itself" "28f) a PR editing $f is not forgiven"
-  has "$out" "RC=1" "28f) $f: rc 1"; not_stale "$out" "28f) $f"
+  has "$out" "RC=1" "28f) $f: rc 1"; not_stale "$out" "28f) $f"; not_blamed "$out" "28f) $f"
 done
 
 # 28g) DIFF UNREADABLE: no fixture, no event file, curl stubbed to fail.
@@ -1408,6 +1425,21 @@ has "$out" "RC=1" "28g) moved head: rc 1"
 printf '{"pull_request":{"number":7,"head":{"sha":"h1"},"changed_files":1}}' > "$TMP/dg-event.json"
 out="$(GITHUB_EVENT_PATH="$TMP/dg-event.json" arun behind "$out_s3" "$main_red_s2" "" NONE)"
 has "$out" "rule UNRELATED" "28g) a full pulls read of a docs-only diff is UNRELATED"; has "$out" "RC=0" "28g) full read: rc 0"
+#      A push landing WHILE the pages are read: the head is read again after.
+cat > "$TMP/bin/curl" <<C
+#!/usr/bin/env bash
+out=""; url=""
+while [ \$# -gt 0 ]; do case "\$1" in -o) out="\$2"; shift ;; https://*) url="\$1" ;; esac; shift; done
+case "\$url" in
+  */pulls/7/files*) printf '[{"filename":"docs/guide.md"}]' > "\$out" ;;
+  */pulls/7) if [ -e "$TMP/dg-seen-head" ]; then printf '{"head":{"sha":"h2"}}' > "\$out"; else : > "$TMP/dg-seen-head"; printf '{"head":{"sha":"h1"}}' > "\$out"; fi ;;
+  *) exit 7 ;;
+esac
+C
+rm -f "$TMP/dg-seen-head"
+out="$(GITHUB_EVENT_PATH="$TMP/dg-event.json" arun behind "$out_s3" "$main_red_s2" "" NONE)"
+has "$out" "moved to h2 while its file list was being read" "28g) a push during the read is caught by the second head read"
+has "$out" "RC=1" "28g) head moved mid-read: rc 1"
 printf '#!/usr/bin/env bash\necho "curl called: $*" >> "%s/curl.log"; exit 7\n' "$TMP" > "$TMP/bin/curl"
 
 # 28h) THE REVIEW'S HOLE: a gate that runs a SCRIPT (scripts/check-*.sh) reads
@@ -1416,6 +1448,11 @@ printf '#!/usr/bin/env bash\necho "curl called: $*" >> "%s/curl.log"; exit 7\n' 
 out="$(arun behind "$out_s1" "$main_red_s2" "" "$(dg_files docs/guide.md AGENTS.md)")"
 has "$out" "STEP-READS-WHOLE-REPO" "28h) a script gate on a docs-only diff names its rule"
 has "$out" "RC=1" "28h) rc 1"; not_stale "$out" "28h)"
+#      Touching ANOTHER script in that program's directory says no more than a
+#      docs hit: weak evidence, not forgiven, not blamed.
+out="$(arun behind "$out_s1" "$main_red_s2" "" "$(dg_files scripts/some-other-tool.sh)")"
+has "$out" "rule DIFF-MAY-REACH" "28h) a hit in a whole-repo program's directory is weak evidence"
+has "$out" "RC=1" "28h) same-directory hit: rc 1"; not_stale "$out" "28h) same-directory hit"; not_blamed "$out" "28h) same-directory hit"
 #      The capture wrapper every step opens with is NOT a read path: a step
 #      whose only path is that wrapper names no path at all.
 out="$(STEP_NAMES_OVERRIDE='{"s3":"Tenant fail-open read baseline gate (fails this job)","s4":"A step that names no repo path"}' arun behind '{"s3":{"outcome":"failure"},"s4":{"outcome":"failure"}}' "$main_red_s2" "" "$(dg_files docs/guide.md)")"
