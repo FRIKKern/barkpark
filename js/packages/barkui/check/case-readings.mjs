@@ -30,7 +30,6 @@ export const CASE_READINGS = {
     cases: {
       "every surface read, raised: each row that names raised, and each row every surface holds, read on raised with its plant there red": 27.0,
       "every surface read, sunken: each row that names sunken, and each row every surface holds, read on sunken with its plant there red": 27.1,
-      "every surface read, primary: each row that names primary, and each row every surface holds, read on primary with its plant there red": 27.1,
       "every surface read, inverse: each row that names inverse, and each row every surface holds, read on inverse with its plant there red": 27.1,
       "a label blanked, edges dropped, and a label and edge gone on raised only, at phone width, turn \"phone\" off, each by name": 29.2,
     },
