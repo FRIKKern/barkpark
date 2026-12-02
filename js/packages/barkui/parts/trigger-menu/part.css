@@ -44,7 +44,6 @@
   --bark-trigger-menu-input-width: calc(var(--ui-spacing) * 64);
   --bark-trigger-menu-input-text: 0.875rem;
   --bark-trigger-menu-input-phone-text: 1rem;
-  --bark-trigger-menu-input-phone-width: calc(var(--ui-spacing) * 40);
 
   box-sizing: border-box;
   display: block;
@@ -145,7 +144,6 @@ ui-trigger-menu-group:not(:defined) {
 
 @media (max-width: 600px) {
   [data-slot="trigger-menu-input"] {
-    width: var(--bark-trigger-menu-input-phone-width);
     font-size: var(--bark-trigger-menu-input-phone-text);
   }
 
