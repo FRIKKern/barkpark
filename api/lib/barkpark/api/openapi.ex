@@ -246,6 +246,8 @@ defmodule Barkpark.Api.OpenApi do
     "/v1/data/mutate/:dataset",
     # @sanity/client's spelling of the scoped mutate (no flat route serves it).
     "/v:api_version/data/mutate/:dataset",
+    # Sanity's Actions API, in the same :scoped_mutate pipeline.
+    "/v:api_version/data/actions/:dataset",
     "/v1/data/doc/:dataset/:type/:doc_id/ops",
     "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops",
     "/v1/data/disconnect/:dataset/:doc_id",
