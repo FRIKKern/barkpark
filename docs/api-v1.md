@@ -58,7 +58,7 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 
 ## 4a. `GET|POST /w/:workspace_slug/p/:project_slug/v{apiVersion}/data/query/:dataset` [token]
 
-GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contracts/groq-query.md](contracts/groq-query.md).
+GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contracts/groq-query.md); history by rev or time: [contract](contracts/sanity-history.md).
 
 ## 5. `GET /w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id` [public]
 
@@ -72,7 +72,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ### 5b/5c. Graph reads + history [token]
 
-`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contracts/document-graph-and-history.md](contracts/document-graph-and-history.md).
+`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contract](contracts/document-graph-and-history.md).
 
 ## 6. `POST /w/:workspace_slug/p/:project_slug/v1/data/mutate/:dataset` [token]
 
@@ -164,7 +164,7 @@ Core: `not_found` 404 · `unauthorized` 401 · `forbidden` 403 · `precondition_
 
 `halted` 409 · `forbidden_field` 422 · `cors_forbidden`/`csrf_required` 403 · `webhook_not_found`/`event_not_found` 404 · `rev_mismatch`/`paper_exists`/`paper_not_in_scope`/`slug_taken`/`duplicate_task`/`duplicate_of`/`schema_has_documents`/`idempotency_key_in_use` 409 · `unsupported_if_match_for_batch` 400 · `workspace_scope_required`/`private_field_bound`/`searchable_text_too_large` 422/`document_too_large` 413 (§6) · `storage_unavailable` 503/`unsupported_media_type` 422/`payload_too_large` 413. Publish: `workspace_suspended`/`playground_expired` 403 · `quota_exceeded` 402 · `unknown_tag`/`label_spine`/`invalid_paper_structure`/`invalid_epic_paper_quality` 422. BPML create-on-push: `create_wall` 422 (`details` violations) · `slug_mismatch` 422 (body slug ≠ URL) · `paper_rev_unreadable` 422 (`content["rev"]` not an int; absent = 0) · `auth_method_not_allowed` 403 (org `allowed_auth_methods`; NULL = any; `social` ≠ `sso`).
 
-Per endpoint: [api/error-codes.md](api/error-codes.md); source `Errors.known_codes/0`.
+[Per endpoint](api/error-codes.md); source `Errors.known_codes/0`.
 
 ## 10. Legacy `/api/*` Routes
 
