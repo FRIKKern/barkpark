@@ -1,14 +1,14 @@
 [
   {
-    "name": "ESM bundle (re-based 2026-11-18: measured 17589 B = 17.28 kB + about 0.31 kB for task-f5d63db9de4b082d's reference-shape image reader (imageUrl's {asset:{_ref}} route, dataset fence and preset bounds; irremovable per js/CLAUDE.md's bundle-budget rule) + 0.05 kB headroom)",
+    "name": "ESM bundle (re-based 2026-12-02: main measured 17.63 kB against its 17.64 kB cap + about 0.19 kB for patch.insert and patch.diffMatchPatch (shared shape checks for the positional insert and string patches, standalone and in a transaction, less the removed not-implemented hint strings; irremovable per js/CLAUDE.md's bundle-budget rule) + 0.07 kB headroom)",
     "path": "dist/index.mjs",
-    "limit": "17.64 KB",
+    "limit": "17.89 KB",
     "gzip": true
   },
   {
-    "name": "CJS bundle (re-based 2026-11-18: measured 18328 B = 18.02 kB + about 0.31 kB for task-f5d63db9de4b082d's reference-shape image reader, irremovable, + 0.05 kB headroom)",
+    "name": "CJS bundle (re-based 2026-12-02: main measured 18.38 kB against its 18.38 kB cap + about 0.19 kB for patch.insert and patch.diffMatchPatch, irremovable, + 0.06 kB headroom)",
     "path": "dist/index.cjs",
-    "limit": "18.38 KB",
+    "limit": "18.63 KB",
     "gzip": true
   }
 ]
