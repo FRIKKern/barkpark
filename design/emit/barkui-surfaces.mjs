@@ -31,7 +31,7 @@
 //            the ground and never like the primary fill, and selected one step
 //            further (1.44:1), so the foreground gains room on both; muted-foreground is
 //            the palest mix of the foreground into the muted fill that reads at
-//            4.5:1 on both fills and 3:1 on the ground, so disabled text is
+//            4.5:1 on both fills and on the ground, so disabled text is
 //            readable and clearly weaker than the foreground.
 //            input (the control edge) is that border walked toward the
 //            foreground with the deriver's contrast walk until it stands at 3:1
@@ -128,12 +128,12 @@ function depths(ground, mode) {
   return out;
 }
 
-// The palest mix of `fg` into `into` that reads at 4.5:1 on every fill and
-// 3:1 on `ground`.
+// The palest mix of `fg` into `into` that reads at 4.5:1 on every fill and on
+// `ground`.
 function quiet(fg, into, fills, ground) {
   for (let pct = 0; pct <= 100; pct++) {
     const c = css(mixOklch(fg, into, pct));
-    if (fills.every((f) => contrast(c, f) >= 4.5) && contrast(c, ground) >= 3) return c;
+    if ([...fills, ground].every((f) => contrast(c, f) >= 4.5)) return c;
   }
   return fg;
 }

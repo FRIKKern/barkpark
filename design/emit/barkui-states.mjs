@@ -16,8 +16,10 @@
 //     and at least STEP_L in OKLCH lightness. The step is fixed; the label
 //     gives way (design/emit/barkui-surfaces.mjs walks it to 4.5:1 on all three).
 //   - A state keeps its fill's colour: a soft fill's states keep its OKLCH hue
-//     within 1 degree and at least SOFT_FLOOR chroma; a primary fill's keep its
-//     hue within 1 degree; a grey muted fill's gain at most GREY_GAIN chroma.
+//     within 1 degree and at least SOFT_FLOOR chroma; a coloured primary
+//     fill's keep its hue within 1 degree; a grey muted fill's, and a neutral
+//     primary fill's (ink, under NEUTRAL chroma, whose hue is not stable once
+//     painted to 8 bits), gain at most GREY_GAIN chroma.
 //   - A soft fill's hover and pressed are steps toward the tone itself. A state
 //     moving toward the lightness of the tone's solid fill follows the fraction
 //     rule: its chroma moves the same fraction of the way toward the solid's
@@ -35,6 +37,8 @@ export const STEP_L = 0.03;
 export const STATE_GROUND = 1.1;
 export const SOFT_FLOOR = 0.016;
 export const GREY_GAIN = 0.002;
+// A fill under this OKLCH chroma is a grey: its hue is noise.
+export const NEUTRAL = 0.02;
 export const stateNames = (fill) => [`${fill}-hover`, `${fill}-pressed`];
 
 /** The 8-bit sRGB colour a screen paints for `c`. */
@@ -47,7 +51,7 @@ const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 3
 export function keepsColour(kind, rest, c) {
   const r = ok(rest), o = ok(c);
   if (kind === "soft") return hueOff(o.h, r.h) <= 1 && o.C >= SOFT_FLOOR && o.C >= r.C;
-  if (kind === "muted") return o.C <= r.C + GREY_GAIN;
+  if (kind === "muted" || (kind === "primary" && r.C < NEUTRAL)) return o.C <= r.C + GREY_GAIN;
   return hueOff(o.h, r.h) <= 1;
 }
 
