@@ -135,7 +135,7 @@ defmodule BarkparkWeb.ListenFilter do
     params
     |> Enum.filter(fn {key, _} -> is_binary(key) and String.starts_with?(key, "$") end)
     |> Enum.reduce_while({:ok, %{}}, fn {"$" <> name, raw}, {:ok, acc} ->
-      case Jason.decode(to_string(raw)) do
+      case BarkparkWeb.GroqParamShape.decode(raw) do
         {:ok, value} ->
           {:cont, {:ok, Map.put(acc, name, value)}}
 
