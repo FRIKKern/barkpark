@@ -202,4 +202,26 @@ defmodule BarkparkWeb.Studio.DeskPublishedListsTest do
     assert LazyHTML.tag(bar) == ["nav"]
     assert LazyHTML.attribute(bar, "data-perspective") == []
   end
+
+  # One navigation landmark, the bar: no navigation inside another. The
+  # drawer's "Tools" nav sits in its closed modal `<dialog>` (hidden, as
+  # TanStack's drawer is not drawn until opened), so it is left out.
+  test "the desk's bar is its one navigation landmark, with none nested in it", c do
+    for path <- ["#{c.base}/#{c.type}#{@published}", "#{c.base}/#{c.type}"] do
+      {:ok, _view, html} = live(c.conn, path)
+      doc = LazyHTML.from_document(html)
+      count = fn sel -> doc |> LazyHTML.query(sel) |> Enum.count() end
+      navs = ~s(nav, [role="navigation"])
+
+      nested =
+        ~s(nav nav, nav [role="navigation"], [role="navigation"] nav, ) <>
+          ~s([role="navigation"] [role="navigation"])
+
+      in_dialog = ~s(dialog nav, dialog [role="navigation"])
+
+      assert count.(navs) - count.(in_dialog) == 1
+      assert count.(nested) - count.(in_dialog) == 0
+      assert count.(~s(#studio-bar.navbar)) == 1
+    end
+  end
 end
