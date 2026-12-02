@@ -316,6 +316,8 @@ defmodule BarkparkWeb.Contract.RouterManifestDriftTest do
     # bearer token's. Same CLI story as its bearer twin one line above.
     {"GET", "/v1/preview/listen/:*"} => "bp listen — apiclient Client.Listen",
     {"GET", "/v1/data/export/:*"} => "bp export — apiclient Client.Export",
+    # An NDJSON stream too, so `bp doc validate` reads it as a built-in.
+    {"GET", "/v1/data/validate/:*"} => "bp doc validate — internal/cli runDocValidate",
     {"GET", "/v1/structure/:*"} => "the desk tree — apiclient Client.LoadStructure",
     {"POST", "/v1/tasks/:*/labels"} => "bp task relabel — apiclient Client.TaskRelabel",
     {"GET", "/v1/instance/request-stats"} => "the agent report — internal/agent gatherReport",

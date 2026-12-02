@@ -90,7 +90,9 @@ defmodule BarkparkWeb.ResponseEnvelopeConventionTest do
     # Server-Sent Events stream; the body is text/event-stream, not JSON.
     BarkparkWeb.ListenController,
     # Streams NDJSON (application/x-ndjson) for the backup verb, not JSON.
-    BarkparkWeb.ExportController
+    BarkparkWeb.ExportController,
+    # Streams NDJSON: one line per document that breaks a rule, then a summary.
+    BarkparkWeb.ValidateController
   ]
 
   # Positive-control floor: the analyzer must find at least this many call

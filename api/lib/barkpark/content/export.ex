@@ -63,17 +63,20 @@ defmodule Barkpark.Content.Export do
     |> scope_to_dataset(dataset, opts)
     |> scope_to_workspace_or_global(workspace_id, project_id)
     |> maybe_scope_to_grants(opts)
-    |> then(fn q ->
-      if type, do: where(q, [d], d.type == ^type), else: q
-    end)
+    |> filter_type(type)
     |> scope_owner_rows(dataset, opts)
     |> apply_perspective(Keyword.get(opts, :perspective, :raw))
-    |> Repo.stream()
+    |> Repo.stream(max_rows: Keyword.get(opts, :max_rows, 500))
     |> Stream.transform(%{}, fn doc, schema_cache ->
       {schema, schema_cache} = fetch_schema(schema_cache, doc.type, dataset, opts)
       {[Envelope.render(doc, schema, caller_context)], schema_cache}
     end)
   end
+
+  # `:type` is one name, or a list of names (`DatasetValidation` passes one).
+  defp filter_type(query, nil), do: query
+  defp filter_type(query, types) when is_list(types), do: where(query, [d], d.type in ^types)
+  defp filter_type(query, type), do: where(query, [d], d.type == ^type)
 
   # ── the perspective (task-c14e213b4a7b0ef1) ────────────────────────────────
   #

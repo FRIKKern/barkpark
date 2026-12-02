@@ -171,6 +171,7 @@ are load-bearing for a client:
 | `GET /v1/data/analytics/:dataset` | `{dataset, total_documents, types, recent_activity}` | flat stats shape |
 | `GET /v1/data/listen/:dataset` | SSE stream | not a JSON body |
 | `GET /v1/data/export/:dataset` | NDJSON; `?perspective` default raw (write) / published (read) | not a JSON body |
+| `GET /v1/data/validate/:dataset` | NDJSON: one line per document breaking a schema rule (`_id`, `_type`, `errors`, `warnings`, `cut`), then `{_barkpark_validate: "summary", checked, failing, errors, warnings, stopped, complete}`; `?type=a,b` (max 50), `?perspective` drafts (editor default) / published; 100 findings per document, 50,000 documents per read | not a JSON body |
 
 **`?filterresponse=false` — or `Accept: ...+filterresponse=false` — strips the
 envelope** and returns the inner payload flat: `{documents, count, ...}` for a

@@ -121,7 +121,9 @@ defmodule BarkparkWeb.ExportController do
 
   @editor_roles ~w(write admin owner editor)
 
-  defp editor?(conn) do
+  # Also `ValidateController`'s default lens: drafts for an editor.
+  @doc false
+  def editor?(conn) do
     case Keyword.get(scope_opts(conn), :caller_context) do
       %CallerContext{is_admin: true} -> true
       %CallerContext{roles: roles} when is_list(roles) -> Enum.any?(roles, &(&1 in @editor_roles))
