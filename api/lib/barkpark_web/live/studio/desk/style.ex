@@ -120,6 +120,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .pane-item-chevron svg { width: 21px; height: 21px; }
       /* The rows' containing block: a row's sr-only words (position: absolute) must not escape the pane's scroll area and make the page scroll. */
       .dk .dk-rows { position: relative; padding: 0 12px 12px; }
+      .dk .list-rows[data-windowed] { overflow-anchor: none; }
       .dk .dk-row > .pane-item { box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 7px 8px; height: 33px; min-height: 33px; border: 0; border-radius: 3px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); background: none; }
       .dk [data-pane-kind="list"] .dk-row > a.pane-item[data-desk-opens="doc"] { padding: 5px 8px; height: auto; min-height: 49px; }
       /* A row is selected, or loses the selection, in one frame. The Studio's 150 ms background transition (`.pane-item`) ran under a colour that changes at once: white words on a clear row for a frame, then a pale row. A click's dim (`.phx-click-loading`) is no answer here either: `bp-desk.js` selects the row and draws the pane it opens at once. */
