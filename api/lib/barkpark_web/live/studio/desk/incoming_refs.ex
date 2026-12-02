@@ -238,7 +238,8 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
   defp row_path(row, chain, index, base) do
     next = %{kind: :doc, id: row.from_doc_id, type: row.type}
     next = if row[:via_field] in [nil, ""], do: next, else: Map.put(next, :path, row.via_field)
-    Panes.open_after(chain, index, next, base)
+    # The published perspective goes along (`Panes.in_perspective/2`).
+    chain |> Panes.open_after(index, next, base) |> Panes.in_perspective(chain)
   end
 
   defp row_title(row), do: DocTitle.shown(row.title) || gettext("Untitled")
