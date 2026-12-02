@@ -13,8 +13,9 @@
 //     the patch is in; a focus the editor took away is not taken back.
 //   - bp-desk.js's `bpPush` sends to the list's own pane (`pushEventTo`) with
 //     the reply, and loads the script from `data-desk-row-window`.
-//   - Home and End go to the list's own first and last row: a row not drawn
-//     is asked for, and takes the focus once drawn.
+//   - Home and End go to the list's own first and last row, and an arrow
+//     past the rows drawn is owed: the row is asked for and takes the focus
+//     once drawn; a click away meanwhile keeps the focus where it went.
 //
 // Runs the TRACKED static assets api/priv/static/assets/bp-desk-row-window.js
 // and bp-desk.js under jsdom, which lays nothing out: each box is stubbed.
@@ -242,6 +243,44 @@ assert.ok(W, "the script registers itself");
   keyOn(doc.activeElement, "Home");
   assert.equal(pushes.length, 0);
   assert.equal(doc.activeElement, doc.querySelector("#r-0 a"));
+  hook.destroyed();
+
+  // ArrowDown past the last row drawn (row 280 of 300; 201..280 drawn): the
+  // steps are owed, not lost. Three presses ask for rows 281, 282 and 283;
+  // the answer that draws them puts the focus on row 283. An older answer
+  // landing after it changes nothing.
+  ({ rows } = list(200, 280, 270));
+  ({ hook, pushes } = mount());
+  doc.querySelector("#r-279 a").focus();
+  for (let i = 0; i < 3; i++) keyOn(doc.activeElement, "ArrowDown");
+  assert.deepEqual(pushes.map((p) => p.payload), [{ first: 280, last: 280 }, { first: 281, last: 281 }, { first: 282, last: 282 }]);
+  assert.equal(doc.activeElement, doc.querySelector("#r-279 a"), "no row to go to yet");
+  redraw(rows, 220, 300);
+  doc.dispatchEvent(new window.Event("phx:update"));
+  pushes[0].reply();
+  assert.equal(doc.activeElement, doc.querySelector("#r-282 a"), "three owed steps: row 283");
+  pushes[2].reply();
+  assert.equal(doc.activeElement, doc.querySelector("#r-282 a"));
+
+  // ArrowUp past the first row drawn (row 221): owed the same way.
+  pushes.length = 0;
+  doc.querySelector("#r-220 a").focus();
+  keyOn(doc.activeElement, "ArrowUp");
+  assert.deepEqual(pushes.map((p) => p.payload), [{ first: 219, last: 219 }]);
+  redraw(rows, 160, 280);
+  doc.dispatchEvent(new window.Event("phx:update"));
+  pushes[0].reply();
+  assert.equal(doc.activeElement, doc.querySelector("#r-219 a"));
+
+  // A click away while a step is owed: the answer does not take the focus.
+  pushes.length = 0;
+  doc.querySelector("#r-160 a").focus();
+  keyOn(doc.activeElement, "ArrowUp");
+  assert.equal(pushes.length, 1);
+  doc.body.dispatchEvent(new window.Event("pointerdown", { bubbles: true }));
+  redraw(rows, 100, 220);
+  pushes[0].reply();
+  assert.notEqual(doc.activeElement, doc.querySelector("#r-159 a"));
   hook.destroyed();
 }
 
