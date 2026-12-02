@@ -16181,3 +16181,8 @@ msgstr "Fjern den doble taggen, og behold den ene oppføringen med styrken du me
 #, elixir-autogen, elixir-format
 msgid "Publish blocked — %{detail}"
 msgstr "Publisering blokkert — %{detail}"
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "“%{query}”"
+msgstr "«%{query}»"

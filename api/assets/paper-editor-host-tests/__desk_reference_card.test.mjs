@@ -147,6 +147,11 @@ try {
   [...menu.querySelectorAll('[role="menuitem"]')][1].click();
   const input = picker.querySelector(".bp-ref-search-input");
   assert.equal(document.activeElement, input, "Replace focuses the search");
+  // Replace lists the current title (TanStack's RefSearch): the first Escape
+  // closes that list, the next one takes the field back (odd-refs.spec.ts J27 presses it twice).
+  key(input, "Escape");
+  await tick();
+  assert.equal(picker.querySelector(".ref-box"), null, "the first Escape closes the list only");
   key(input, "Escape");
   await tick();
   assert.ok(picker.querySelector(".ref-box"), "Escape brings the card back");
