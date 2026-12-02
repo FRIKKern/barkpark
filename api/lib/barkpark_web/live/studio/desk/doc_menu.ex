@@ -5,7 +5,8 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   `IncomingRefs`), Discard draft (Sanity's "Discard changes": a draft over a
   published document), Duplicate and Delete, as the Studio offers them for
   the open document (`DocActions.resolved_doc_actions/1`, so a singleton has
-  no Unpublish, Duplicate or Delete, and a plugin's resolver applies). Discard
+  no Unpublish, Duplicate or Delete, and a plugin's resolver applies). The
+  header's menu adds Schedule publish after Publish (`SchedulePublish`). Discard
   asks first: the Studio's own dialog, with the published version kept. Each item
   sends the Studio's own event to the page, which hands it to the editor
   (`EditorHost`): nothing here writes.
@@ -268,6 +269,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   # Each action's glyph, as the TanStack Studio's menus draw them (Sanity's
   # names; Barkpark's own glyph wins where it has one, `desk_icon/1`).
   defp icon("publish"), do: "publish"
+  defp icon("schedule-publish"), do: "calendar"
   defp icon("unpublish"), do: "unpublish"
   defp icon("show-history"), do: "restore"
   defp icon("discard-draft"), do: "reset"

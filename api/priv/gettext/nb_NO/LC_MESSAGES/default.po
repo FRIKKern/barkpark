@@ -16191,3 +16191,38 @@ msgstr "f.eks. %{example}"
 #, elixir-autogen, elixir-format
 msgid "Not a valid date. Use the format %{format}."
 msgstr "Ikke en gyldig dato. Bruk formatet %{format}."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish…"
+msgstr "Planlegg publisering…"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a date and a time in the future."
+msgstr "Velg en dato og et klokkeslett fram i tid."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The publish could not be scheduled."
+msgstr "Publiseringen kunne ikke planlegges."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publishes %{date} %{time}"
+msgstr "Publiseres %{date} %{time}"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Cancel schedule"
+msgstr "Avbryt planleggingen"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish"
+msgstr "Planlegg publisering"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Times are in %{zone}."
+msgstr "Tidene er i %{zone}."
