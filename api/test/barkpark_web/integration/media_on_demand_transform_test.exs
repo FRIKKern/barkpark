@@ -74,12 +74,10 @@ defmodule BarkparkWeb.Integration.MediaOnDemandTransformTest do
     path
   end
 
-  defp upload(conn, extra \\ %{}) do
-    file = %Plug.Upload{
-      path: two_tone_jpeg(),
-      filename: "two-tone.jpg",
-      content_type: "image/jpeg"
-    }
+  defp upload(conn, extra \\ %{}, file \\ nil) do
+    file =
+      file ||
+        %Plug.Upload{path: two_tone_jpeg(), filename: "two-tone.jpg", content_type: "image/jpeg"}
 
     created =
       conn
@@ -167,6 +165,28 @@ defmodule BarkparkWeb.Integration.MediaOnDemandTransformTest do
         )
 
       assert writes == 1, "expected one asset document write per upload, saw #{writes}"
+    end
+  end
+
+  describe "TIFF original" do
+    test "upload records width, height and lqip; w=200 answers a 200 px wide JPEG",
+         %{conn: conn} do
+      {:ok, image} = Image.new(600, 400, color: [40, 120, 200])
+      path = Path.join(System.tmp_dir!(), "photo-#{System.unique_integer([:positive])}.tif")
+      {:ok, _} = Image.write(image, path)
+      tiff = %Plug.Upload{path: path, filename: "photo.tif", content_type: "image/tiff"}
+
+      result = upload(conn, %{}, tiff)
+      doc = Assets.find_by_media_file_id(result["id"], "production")
+      assert doc.content["bp_processing_status"] == "ready"
+      assert doc.content["fileInfo"]["width"] == "600"
+      assert doc.content["fileInfo"]["height"] == "400"
+      assert "data:image/jpeg;base64," <> _ = doc.content["fileInfo"]["lqip"]
+
+      resp = get_image(result["originalUrl"] <> "?w=200")
+      assert resp.status == 200
+      assert content_type(resp) == "image/jpeg"
+      assert Image.width(decode(resp.resp_body)) == 200
     end
   end
 

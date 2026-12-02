@@ -90,6 +90,8 @@ defmodule Barkpark.Media.Transform do
   # sharpens as Sanity's CDN does (`sharpness/1`); `quality` stands in for `q`.
   # A parameter that does not change the output stays out of the cache key.
   # `min-w`/`max-w`/`min-h`/`max-h` clamp `w`/`h` after `dpr` (`Transform.Bounds`).
+  @alpha_png_sources ~w(image/tiff image/avif image/heic image/heif)
+
   @params ~w(w h fit crop rect fp-x fp-y fm q auto dpr blur bg pad flip or invert sat sharp quality
              min-w max-w min-h max-h)
 
@@ -200,6 +202,8 @@ defmodule Barkpark.Media.Transform do
       a rect is set.
     * `:accept` — the request's `Accept` header, read only for `auto=format`.
     * `:source_mime` — the original's mime type, used for the default format.
+    * `:source_alpha` — whether the original has an alpha band. A TIFF, AVIF
+      or HEIC original with no `fm` renders as PNG with one, else JPEG.
     * `:avif?` — whether the backend can encode AVIF.
     * `:avif_ms_per_megapixel` — the backend's AVIF encode cost, a number or a
       zero-arity function that returns one (called only when `auto=format`
@@ -214,7 +218,8 @@ defmodule Barkpark.Media.Transform do
     |> resolve_format(Keyword.get(opts, :accept), Keyword.get(opts, :source_mime), %{
       avif?: Keyword.get(opts, :avif?, false),
       cost: Keyword.get(opts, :avif_ms_per_megapixel),
-      source_size: Keyword.get(opts, :source_size)
+      source_size: Keyword.get(opts, :source_size),
+      alpha?: Keyword.get(opts, :source_alpha, false)
     })
   end
 
@@ -557,7 +562,9 @@ defmodule Barkpark.Media.Transform do
     do: %{plan | fm: "webp"}
 
   defp resolve_format(%{fm: fm} = plan, _accept, _mime, _ctx) when is_binary(fm), do: plan
-  defp resolve_format(plan, _accept, mime, _ctx), do: %{plan | fm: default_format(mime)}
+
+  defp resolve_format(plan, _accept, mime, ctx),
+    do: %{plan | fm: default_format(mime, ctx.alpha?)}
 
   defp avif_in_budget?(plan, %{cost: cost, source_size: size}) do
     case avif_cost(cost) do
@@ -576,10 +583,13 @@ defmodule Barkpark.Media.Transform do
   defp avif_cost(n) when is_number(n) and n > 0, do: n
   defp avif_cost(_), do: nil
 
-  defp default_format("image/png"), do: "png"
-  defp default_format("image/gif"), do: "png"
-  defp default_format("image/webp"), do: "webp"
-  defp default_format(_), do: "jpg"
+  # Browsers show no TIFF or HEIC, so those originals, and AVIF with them,
+  # default to JPEG, or PNG to keep an alpha band.
+  defp default_format(mime, true) when mime in @alpha_png_sources, do: "png"
+  defp default_format("image/png", _alpha?), do: "png"
+  defp default_format("image/gif", _alpha?), do: "png"
+  defp default_format("image/webp", _alpha?), do: "webp"
+  defp default_format(_mime, _alpha?), do: "jpg"
 
   # ── parsing ───────────────────────────────────────────────────────────────
 
