@@ -26,7 +26,7 @@ describe('lintPartCss', () => {
     oklch: 'a { color: oklch(0.5 0.1 20); }',
     'named colour': 'a { color: red; }',
     'named in shorthand': 'a { border: 1px solid rebeccapurple; }',
-    'foreign variable': 'a { color: var(--brand-ink); }',
+    'foreign variable': 'a { color: var(--app-ink); }',
     'variable fallback literal': 'a { color: var(--ui-primary, #000); }',
     'capitalised property': 'a { Color: #fff; }',
     'capitalised background': 'a { BACKGROUND: #ffffff; }',
