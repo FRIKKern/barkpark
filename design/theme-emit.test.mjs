@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARTIFACTS, themePalette, loadThemes, TEMPLATE_TOKENS_MARKER_BEGIN } from "./emit.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
-import { BRAND_SURFACES, softSides } from "./emit/barkui-surfaces.mjs";
+import { softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
 import { contrast, hexToRgb, hslToHex, maxChroma, oklchToSrgb, parseColor, rgbToHex, srgbToOklch, toHslTriplet } from "./derive.mjs";
 
@@ -316,7 +316,7 @@ const BARKUI_CLOUD_SOURCES = { "--ui-ring": "--ring-soft" };
 // every surface's roles as --bark-<surface>-<role> and its depth grounds as
 // --bark-<surface>-depth-<k>; the axis rules point the names parts read
 // (--ui-<role>, --bark-accent, --bark-selected, --bark-depth-<k>) at one surface.
-const SURFACES = ["base", "raised", "sunken", "primary", "inverse"];
+const SURFACES = ["base", "raised", "sunken", "inverse"];
 const TONES = ["success", "warning", "danger", "info"];
 const ROLES = ["background", "foreground", "muted", "muted-foreground", "border", "input",
   "primary", "primary-foreground", "ring", "ring-border", "accent", "selected",
@@ -636,16 +636,10 @@ test("BarkUI sheet: every tone's soft fill keeps its tone, is visibly tinted, an
 // Disabled controls draw on the muted fill with muted-foreground. They read as
 // inactive when that fill sits close to the ground, its text is readable but
 // clearly weaker than the foreground, and the fill can never be taken for the
-// primary fill. On the primary surface the muted fill is computed, so it is
-// held between 1.1 and 1.6:1 from the ground; the base muted fill is the colour
-// source's own and is not held to that band.
+// primary fill.
 test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
   eachSurface((at, mode, s, get) => {
-    const bg = get("background"), muted = get("muted");
-    if (s === "primary") {
-      const step = contrast(muted, bg);
-      assert.ok(step >= 1.1 && step <= 1.6, `${at}: muted fill is ${step.toFixed(2)}:1 from the ground, outside 1.1 to 1.6`);
-    }
+    const muted = get("muted");
     const quiet = contrast(get("muted-foreground"), muted), loud = contrast(get("foreground"), muted);
     assert.ok(loud >= 1.2 * quiet, `${at}: muted-foreground ${quiet.toFixed(2)}:1 is not clearly weaker than the foreground ${loud.toFixed(2)}:1 on the muted fill`);
     const vsPrimary = contrast(get("primary"), muted);
@@ -824,16 +818,12 @@ test("BarkUI sheet: on each ground the muted and soft fills sit on one side, awa
   assert.deepEqual(misses, []);
 });
 
-// A tone's text walks only to read on its soft fill's states (and, on a brand
-// ground, on the ground). On a neutral ground it keeps its tone: OKLCH hue
-// within 1 degree of Studio's tone text, at least TONE_TEXT_CHROMA of its
-// chroma (the least any walk keeps is charple's light sunken warning text,
-// 0.91), and at least Studio's contrast on the ground. On a brand ground
-// (BRAND_SURFACES, from the generator) status is carried by the fill: every
-// tone's soft fill keeps its tone (hue within 1 degree, chroma at least 0.016)
-// and the text reads 4.5:1 on it and on the ground; its own chroma is not held.
+// A tone's text walks only to read on its soft fill's states. On every ground
+// it keeps its tone: OKLCH hue within 1 degree of Studio's tone text, at least
+// TONE_TEXT_CHROMA of its chroma (the least any walk keeps is charple's light
+// sunken warning text, 0.91), and at least Studio's contrast on the ground.
 const TONE_TEXT_CHROMA = 0.9;
-test("BarkUI sheet: a tone's text keeps its tone on a neutral ground; on a brand ground the soft fill carries it", () => {
+test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
   const themes = loadThemes();
   const studio = cssRules(build("layouts/root.html.heex", themes));
   const misses = [];
@@ -844,15 +834,6 @@ test("BarkUI sheet: a tone's text keeps its tone on a neutral ground; on a brand
     const bg = paint(get("background"));
     for (const t of TONES) {
       const text = paint(get(`${t}-text`));
-      if (BRAND_SURFACES.includes(s)) {
-        // the soft fill's tone is read as the soft fill test reads it, on the written value
-        const soft = paint(get(`${t}-soft`)), tone = srgbToOklch(get(t)), o = srgbToOklch(get(`${t}-soft`));
-        if (hueOff(o.h, tone.h) > 1) misses.push(`${at}: ${t}-soft is ${hueOff(o.h, tone.h).toFixed(2)} degrees off its tone`);
-        if (o.C < STATE.softC) misses.push(`${at}: ${t}-soft has chroma ${o.C.toFixed(4)}`);
-        for (const [n, c] of [["soft fill", soft], ["ground", bg]])
-          if (contrast(text, c) < 4.5) misses.push(`${at}: ${t}-text reads ${contrast(text, c).toFixed(2)} on the ${n}`);
-        continue;
-      }
       const src = paint(resolveStudio(block.vars, TONE_TEXT_SOURCES[t]));
       const a = srgbToOklch(src), b = srgbToOklch(text);
       if (hueOff(a.h, b.h) > 1) misses.push(`${at}: ${t}-text is ${hueOff(a.h, b.h).toFixed(2)} degrees off Studio's`);

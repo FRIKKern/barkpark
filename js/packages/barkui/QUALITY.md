@@ -19,7 +19,7 @@ The showroom is the scoreboard ([0004](docs/decisions/0004-ready-before-any-swit
 
 A light is on only when the last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check code. Change any of them and every light it rests on goes off until the check runs again. A run that fails in any way, through a step, a page error, a network request or a time limit, turns off every light of that part and says why.
 
-Lights are proved on all five surfaces; [docs/PARTS.md](docs/PARTS.md#surfaces) says how, and when a "waiting on the sheet" line lets a text through.
+Lights are proved on all four surfaces; [docs/PARTS.md](docs/PARTS.md#surfaces) says how, and when a "waiting on the sheet" line lets a text through.
 
 ## When a part counts as ready
 

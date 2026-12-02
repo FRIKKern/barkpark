@@ -28,7 +28,7 @@
 //   Barkpark's own role names (ok, warn) become success and warning.
 //
 // The surface and depth axes (the BarkUI base's names and semantics)
-//   Five surfaces, base, raised, sunken, primary and inverse, each carry every
+//   Four surfaces, base, raised, sunken and inverse, each carry every
 //   role above, as --bark-<surface>-<role> (--ui-destructive as
 //   --bark-<surface>-destructive);
 //   each also has five depth grounds, --bark-<surface>-depth-<m2|m1|1|2|3>.
@@ -44,7 +44,7 @@
 //   with no skin attribute draws it.
 //   The axis rules point the names parts read at one surface:
 //     :root, [data-skin], [data-bp-theme], [data-surface="base"] -> base
-//     [data-surface="raised" | "sunken" | "primary" | "inverse"]  -> that surface
+//     [data-surface="raised" | "sunken" | "inverse"]  -> that surface
 //     [data-depth="-2" | "-1" | "1" | "2" | "3"] -> --ui-background moves to that
 //       depth of the current surface
 //   A surface nests inside skin, scheme and another surface. A skin element
@@ -139,8 +139,7 @@ function skinRule(name, spec) {
   const base = perMode((mode) => Object.fromEntries(BARKUI_NAMES.map(([n, slot, soft]) => [ROLE_BY_NAME.get(n), slotValue(color, slot, mode, soft)])));
   let v;
   try {
-    v = surfaceValues(base, perMode((m) => slotValue(color, "studioChrome.surface-raised", m)),
-      perMode((m) => slotValue(color, "primary-fg", m, "soft")));
+    v = surfaceValues(base, perMode((m) => slotValue(color, "studioChrome.surface-raised", m)));
   } catch (e) {
     throw new Error(e.message.replace(/^barkui: /, `barkui: ${name}/`));
   }

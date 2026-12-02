@@ -6,7 +6,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { discoverParts, partsDir } from '../build/parts.mjs'
-import { SHEET_WAITS } from '../build/sheet-waits.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
 
 /** What a reader sees: the page without scripts, styles, comments and tags, with entities read. */
@@ -23,13 +22,15 @@ const TASK_ID = /task-[0-9a-f]{6,}/
 describe('the built page', () => {
   it('prints no task id in its visible text, with every wait on the sheet printed', async () => {
     const at = mkdtempSync(join(tmpdir(), 'barkui-visible-'))
-    const waits = SHEET_WAITS.map((w) => ({ ...w, now: w.needs - 1 }))
+    // A wait planted here, printed with its task on its element: the sheet's own list is empty today.
+    const waits = [{ skin: 'fjord', scheme: 'light', surface: 'raised', text: '--ui-muted-foreground', ground: '--ui-background', measured: 3.5, needs: 4.5, until: 'the sheet makes muted text on the raised surface readable', task: 'task-0123456789abcdef', now: 3.5 }]
     const parts = Object.fromEntries(discoverParts(partsDir).map((p) => [p.name, { hash: p.hash, measures: { waits } }]))
     writeFileSync(join(at, 'proof.json'), JSON.stringify({ ranAt: '2026-01-01T00:00:00Z', browser: 'B', foundation: 'f', parts }))
     try {
       await buildShowroom({ out: join(at, 'out'), proof: join(at, 'proof.json'), quiet: true })
       const html = readFileSync(join(at, 'out', 'index.html'), 'utf8')
       expect(html).toContain('waiting on the sheet')
+      expect(html).toContain('data-task="task-0123456789abcdef"')
       expect(visibleText(html).match(TASK_ID)?.[0] ?? null).toBeNull()
     } finally {
       rmSync(at, { recursive: true, force: true })

@@ -9,7 +9,7 @@
 //
 //   - Direction, by contrast with the ground: hover and pressed move the fill
 //     away from its ground, pressed furthest. Only a fill at the end of the
-//     lightness range (the inverted fill on a primary surface) moves toward its
+//     lightness range (the ink primary fill) moves toward its
 //     ground instead, and then it still stands 3:1 off the ground when pressed.
 //     No state is closer to its ground than STATE_GROUND.
 //   - Each step (rest to hover, hover to pressed) is visible: at least STEP:1

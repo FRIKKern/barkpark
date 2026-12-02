@@ -1,4 +1,4 @@
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -45,6 +45,26 @@ describe('the pictures in docs/images', () => {
     expect(verdict(now, { stamp: now, task }, now)).not.toBe('ok')
     expect(verdict('0000000000000000', { stamp: now, task: '' }, now)).not.toBe('ok')
     expect(verdict(now, null, now)).toBe('ok')
+  })
+
+  it('read docs/images/pictures.pending as exactly two lines, the stamp and then the task, and are red on any other line', () => {
+    const now = pictureStamp(), task = 'task-febe238c54179a9d'
+    const dir = mkdtempSync(join(tmpdir(), 'barkui-pending-'))
+    const read = (text) => {
+      writeFileSync(join(dir, 'pictures.pending'), text)
+      return verdict('0000000000000000', readPending(join(dir, 'pictures.pending')), now)
+    }
+    try {
+      expect(read(`${now}\n${task}\n`)).toBe('ok')
+      expect(read(`${now}\n${task}`)).toBe('ok')
+      expect(read(`${now}\n${task}\nmore words\n`)).not.toBe('ok')
+      expect(read(`${now}\n${task}\n\n`)).not.toBe('ok')
+      expect(read(`\n${now}\n${task}\n`)).not.toBe('ok')
+      expect(read(`${now} \n${task}\n`)).not.toBe('ok')
+      expect(read(`${now}\n`)).not.toBe('ok')
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('stay true when another part is added', () => {

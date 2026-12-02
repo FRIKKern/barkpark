@@ -18,10 +18,9 @@ const ONE_CASE = {
   surfaces: [
     'a label gone on raised',
     'a label gone on inverse',
-    'a second skin short on primary',
-    'the waited pair worse than recorded',
+    'a second skin short on inverse',
     'a placeholder on another ground stays red',
-    'a placeholder in the waited pair is let through by its wait, in an input and in a textarea',
+    'a placeholder in muted text on its field reads, in an input and in a textarea',
     'no reader puts a child into an element it measures',
   ],
   states: [

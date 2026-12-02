@@ -62,7 +62,7 @@ neither base.css nor a part mixes a tint of its own.
   for the right reason, naming the planted control. One plant per reading; plants on different controls
   share a run. Breaks in paint go in through a sheet only the selftest can add
   (`runCheck({ plantCss })`); other cases prove demo.mjs cannot be that route. To keep within CI's
-  limit, a case reads the four other surfaces, the reading with motion allowed, and real states against
+  limit, a case reads the three other surfaces, the reading with motion allowed, and real states against
   their pins, only when its plant is there; the check itself always reads all three.
 - In CI (`.github/workflows/barkui.yml`, which runs on every change) the showroom check and the
   selftest run only when a change touches `js/packages/barkui/**` (either side of a move), the sheet
@@ -83,7 +83,8 @@ neither base.css nor a part mixes a tint of its own.
   change only the plan and the closing check run. The fast tests run with
   the rest of the js suite (`js-tests.yml`).
 - `build/sheet-waits.mjs` lists the contrast the tokens sheet does not deliver yet, each wait bound to one
-  skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below).
+  skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below). Today
+  the list is empty.
 - `pnpm test` runs the fast tests: discovery, refusals, and the part.css lint.
 - `node check/shots.mjs <dir>` writes light and dark shots of the built page.
 
@@ -253,9 +254,9 @@ matches; a rule or a pair nobody judges fails the part by name.
 
 ## Surfaces
 
-The surface switch sets `data-surface` (base, raised, sunken, primary, inverse) on each part's stage.
+The surface switch sets `data-surface` (base, raised, sunken, inverse) on each part's stage.
 The check reads every surface in every skin and scheme, at 1440px and at 390px, and the lights are
-proved on all five; the page says so. Each view, a skin in a scheme, is read on one of two pages of
+proved on all four; the page says so. Each view, a skin in a scheme, is read on one of two pages of
 the one browser at once, by one rule over the list of views (`check/view-pages.mjs`), and what each
 view finds is made in the list's order, so the lights read the same as on one page. The check prints
 "views the skins light read: N of N; on two pages: 0; on none: 0" from the list, and the same for the
@@ -264,8 +265,7 @@ names its skin, scheme and surface, whose two tokens its fill and ground resolve
 measures no worse than the wait records. Any other text under 4.5:1, any control boundary under 3:1, and
 any label gone, cut or not drawn as itself, on any surface, turns "every skin" (light views), "light
 and dark" (dark views) or "phone" (390px) off. Each wait prints as "waiting on the sheet" with what the last run measured,
-and the sheet's work that ends it. Today eight wait, all `--ui-muted-foreground` on `--ui-background` on
-primary (the demo labels), at 3.75 to 3.78:1. For each surface the check also records, as numbers only,
+and the sheet's work that ends it. Today none wait. For each surface the check also records, as numbers only,
 a disabled control's fill against its ground and against the primary fill.
 
 ## The top layer
@@ -433,7 +433,7 @@ refused on the sheet as the browser parses it (`check/cssom.mjs`) before any lig
 |---|---|---|---|
 | Skin | all 5 | only through `--ui-*` / `--bark-*` values; a skin selector is refused | every scheme, surface and width: "every skin" and "light and dark" at 1440px, "phone" at 390px |
 | Scheme | light, dark | only through those values; `prefers-color-scheme` and a scheme selector are refused | the same |
-| Surface | base, raised, sunken, primary, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
+| Surface | base, raised, sunken, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
 | Width | 1440px, 390px | `@media (max-width: 600px)`, inside which only layout and type may change: no paint, no decoration, no custom property | 390px with every skin, scheme and surface ("phone") |
 | Motion | reduced, allowed | `@media (prefers-reduced-motion: …)`, inside which only transition, animation and scroll-behavior may change; animation names from the shared keyframes, which only turn their element | every light reads with motion reduced; the drawn readings run again with motion allowed in one skin, light, on every surface at 1440px and on base at 390px, animations held finished and halfway |
 | State | as `example.html` shows it, and as the real pointer and the press steps make it | selectors on the part's own markup (`[data-disabled]` and the like); `:hover`, `:active`, `:checked` only on the element a rule styles | each pinned row (`data-pin`) and each state shown at rest (the pending row) with every skin, scheme, surface and width. Each real state, on every live control a state rule matches, held to equal that control pinned and read as drawn so in the first skin, light, on base at 1440px, and held to change exactly as a pinned row changes, which carries it to every other view ("every skin"). Each press step's result read as drawn in that same view ("pressed by real keys") |
