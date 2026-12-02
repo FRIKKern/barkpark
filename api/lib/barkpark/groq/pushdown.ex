@@ -69,6 +69,11 @@ defmodule Barkpark.Groq.Pushdown do
       over the indexes each branch uses. A branch is exact when each of its
       conjuncts is one `exact/2` takes; the check is exact when every branch
       is
+    * `a.b match "jo*"` or `a.b match $p` on a content path, with a string
+      pattern -> `checks` as `{:match, path, needles}`, the words
+      `Barkpark.Groq.Match.needles/1` reads from the pattern. It only
+      narrows: a string at the path must hold every needle, and anything
+      else passes, so `exact/2` never takes it
 
   A probe in `any` is a JSON containment map, `{:refs, ids}` or `{:ids, ids}`.
 
@@ -86,7 +91,7 @@ defmodule Barkpark.Groq.Pushdown do
   afterwards.
   """
 
-  alias Barkpark.Groq.Parser
+  alias Barkpark.Groq.{Match, Parser}
 
   @system_paths ~w(_rev _createdAt _updatedAt _originalId title)
 
@@ -114,6 +119,7 @@ defmodule Barkpark.Groq.Pushdown do
           | {:views, :views_7d | :views_30d | :score, String.t(), number()}
           | {:timestamp, :inserted_at | :updated_at, String.t(), String.t()}
           | {:id_path, String.t()}
+          | {:match, [String.t()], [String.t()]}
   @type scalar :: String.t() | number() | boolean()
   @type order_key ::
           {:path, [String.t()]}
@@ -665,7 +671,8 @@ defmodule Barkpark.Groq.Pushdown do
 
   defp apply_conjunct(node, acc, resolve) do
     with :error <- check(node, resolve),
-         :error <- narrowing_check(node) do
+         :error <- narrowing_check(node),
+         :error <- match_check(node, resolve) do
       apply_match(node, acc, resolve)
     else
       {:ok, check} -> %{acc | checks: [check | acc.checks]}
@@ -683,6 +690,21 @@ defmodule Barkpark.Groq.Pushdown do
     do: some_check(node, :narrow)
 
   defp narrowing_check(_node), do: :error
+
+  # `a.b match "jo*"`: every match holds each needle of the pattern, so a
+  # row whose string at the path lacks one cannot match. A pattern with no
+  # needle (no letter or digit, or a letter outside ASCII) adds no check.
+  defp match_check({:op, "match", l, r}, resolve) do
+    with {:ok, path} <- content_path(l),
+         {:ok, pattern} when is_binary(pattern) <- value(r, resolve),
+         [_ | _] = needles <- Match.needles(pattern) do
+      {:ok, {:match, path, needles}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp match_check(_node, _resolve), do: :error
 
   defp apply_match({:op, op, _l, _r} = node, acc, resolve) when op in ["==", "in"] do
     case orient(node, resolve) do

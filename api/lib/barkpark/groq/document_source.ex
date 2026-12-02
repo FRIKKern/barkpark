@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
-  alias Barkpark.Groq.{Evaluator, LimitError, Pushdown, VirtualAsset}
+  alias Barkpark.Groq.{Evaluator, LimitError, MatchSql, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
   alias Barkpark.Search.Views
@@ -1697,6 +1697,8 @@ defmodule Barkpark.Groq.DocumentSource do
   # unknown, so only an element GROQ's filter keeps matches.
   defp check_condition({:some, path, pairs}),
     do: jsonpath_condition(some_jsonpath(path, pairs))
+
+  defp check_condition({:match, path, needles}), do: MatchSql.condition(path, needles)
 
   # `a.b != v`: true unless the value at the path equals `v`. A missing
   # field makes the comparison null, which `IS NOT TRUE` keeps, as GROQ keeps

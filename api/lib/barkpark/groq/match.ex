@@ -64,17 +64,40 @@ defmodule Barkpark.Groq.Match do
     |> Enum.map(&hd/1)
   end
 
-  defp pattern_regexes(text) do
+  @doc """
+  Lowercase runs of ASCII letters and digits that any text `pattern` matches
+  holds, each as a substring once the text's ASCII letters, `K` (U+212A) and
+  `ſ` (U+017F) are lowercased and its dots dropped. Those two are the only
+  characters outside ASCII that a pattern's ASCII letters match. `[]` for a
+  pattern with a character outside ASCII, whose Unicode case folding this
+  does not follow, or with no letter or digit.
+  """
+  @spec needles(String.t()) :: [String.t()]
+  def needles(pattern) when is_binary(pattern) do
+    if String.match?(pattern, ~r/^[\x00-\x7F]*$/) do
+      pattern
+      |> pattern_terms()
+      |> Enum.flat_map(fn {term, _re} -> Regex.scan(~r/[A-Za-z0-9]+/, term) end)
+      |> Enum.map(&(&1 |> hd() |> String.downcase()))
+      |> Enum.uniq()
+    else
+      []
+    end
+  end
+
+  defp pattern_regexes(text), do: text |> pattern_terms() |> Enum.map(&elem(&1, 1))
+
+  defp pattern_terms(text) do
     text
     |> strip_edges()
     |> then(&Regex.scan(@pattern_term, &1))
     |> Enum.flat_map(fn [term] ->
-      term = term |> String.slice(0, @max_term) |> String.replace("*", ".*")
+      term = String.slice(term, 0, @max_term)
 
       # groq-js builds the regex from the raw term, so a `.` in a term matches
       # any character. Keep that, but never let an odd term crash the query.
-      case Regex.compile("^" <> term <> "$", "iu") do
-        {:ok, re} -> [re]
+      case Regex.compile("^" <> String.replace(term, "*", ".*") <> "$", "iu") do
+        {:ok, re} -> [{term, re}]
         {:error, _} -> []
       end
     end)
