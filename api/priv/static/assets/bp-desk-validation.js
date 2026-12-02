@@ -20,7 +20,7 @@
 // the focus. A field in an item's dialog opens the dialog first, as the
 // item's preview does.
 //
-// UNDER 600 PX the open panel covers the form, as the TanStack Studio's
+// UNDER 600 PX the open panel hides the form, as the TanStack Studio's
 // does: a pick keeps it open (the group and path= still follow), and the
 // focus stays on the problem picked, as TanStack's jump finds the field
 // hidden. Closing the panel brings the form back.
@@ -193,7 +193,7 @@
         return targets(path, item);
       },
       function (found) {
-        // Under 600 px the open panel covers the form, as TanStack's
+        // Under 600 px the open panel hides the form, as TanStack's
         // (`.panes[data-narrow] .doc-split:has(> .inspector) > .doc-column`):
         // a pick keeps it open, and its jump finds the field hidden, so the
         // focus stays on the problem picked. Never a hidden field, never the body.
