@@ -16,9 +16,9 @@
    written as the list opens and closes, not UI SDK's count (see notCovered); it is for screen readers only, a 1px
    box that clips its words. At phone width an item keeps UI SDK's touch height whatever the pointer, and the
    typed text is 1rem, the size UI SDK gives a coarse pointer.
-   The pinned states sit in one row of two columns, the text boxes beside the printed lists, and the live Note last,
-   one line tall, with room under it at phone width for its open list: the list drops inside the stage, over
-   nothing pinned, and the Note, centred in the view, has the whole stage and its list inside the view.
+   The pinned states sit in one row of two columns, the text boxes and the empty line beside the printed list, and
+   the live Note last, one line tall, with room under it at phone width for its open list: the list drops inside
+   the stage, over nothing pinned.
    With no script, the list is printed under the text box, so every item is read.
    The look keys only on what UI SDK and the field write (data-highlighted, data-disabled, data-invalid) and on the
    textarea's own readonly. The focus ring is base.css's, drawn once for every part; UI SDK's own sheet also turns

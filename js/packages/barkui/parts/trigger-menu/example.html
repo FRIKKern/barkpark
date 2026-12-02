@@ -1,11 +1,14 @@
 <div data-demo-row inert>
-  <span data-demo-label>Text box: focus, invalid, read-only, disabled. The open list: a group label, an item highlighted, a disabled item at rest and highlighted, a separator; nothing matches</span>
+  <span data-demo-label>Text box: focus, invalid, read-only, disabled; no match. List: highlighted, disabled at rest and highlighted</span>
   <div data-trigger-menu-pins>
     <div data-trigger-menu-pin-column>
       <textarea id="trigger-menu-pin-focus" data-slot="trigger-menu-input" aria-label="With focus" rows="1" data-closed="" data-pin="focus-visible">With focus</textarea>
       <textarea id="trigger-menu-pin-invalid" data-slot="trigger-menu-input" aria-label="Invalid" aria-invalid="true" rows="1" data-closed="" data-invalid="">Invalid</textarea>
       <textarea id="trigger-menu-pin-readonly" data-slot="trigger-menu-input" aria-label="Read-only" rows="1" data-closed="" readonly>Read-only</textarea>
       <textarea id="trigger-menu-pin-disabled" data-slot="trigger-menu-input" aria-label="Disabled" rows="1" data-closed="" data-disabled="" disabled>Disabled</textarea>
+      <div id="trigger-menu-pin-none" data-slot="trigger-menu-content" data-open="">
+        <div id="trigger-menu-pin-empty" data-slot="trigger-menu-empty" role="status" data-empty="">No block kind matches</div>
+      </div>
     </div>
     <div data-trigger-menu-pin-column>
       <div id="trigger-menu-pin-list" data-slot="trigger-menu-content" data-open="">
@@ -21,9 +24,6 @@
             <div id="trigger-menu-pin-gallery" data-slot="trigger-menu-item" role="option" aria-selected="true" aria-disabled="true" data-disabled="" data-highlighted="">Gallery</div>
           </div>
         </div>
-      </div>
-      <div id="trigger-menu-pin-none" data-slot="trigger-menu-content" data-open="">
-        <div id="trigger-menu-pin-empty" data-slot="trigger-menu-empty" role="status" data-empty="">No block kind matches</div>
       </div>
     </div>
   </div>
