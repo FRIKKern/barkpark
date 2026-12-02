@@ -2,7 +2,8 @@
 // design/check.mjs runs every design/check/part-*.mjs in order; this module runs
 // its Part when imported. Moved out of check.mjs with no change in behaviour.
 
-import { contrast, derive } from "../derive.mjs";
+import { contrast, derive, srgbToOklch } from "../derive.mjs";
+import { paint, STEP, STEP_L } from "../emit/barkui-states.mjs";
 import { repoRoot } from "../emit.mjs";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -235,6 +236,15 @@ if (failed === failedBeforeH)
     console.log(`  ok   verdict arm: ${VERDICT_PAIRINGS.length} loss/peace pairings (ink on soft wash + ink on page) × ${Object.keys(contrastThemes).length} themes × 2 modes = ${verdictChecks} checks, all ≥ AA 4.5`);
 }
 
+// A skin's generated Studio block, light or dark, as { "--role": "hsl(…)" }.
+function blockVars(name, mode) {
+  const head = mode === "light" ? `html[data-bp-theme="${name}"] {` : `html[data-bp-theme="${name}"][data-theme="dark"] {`;
+  const at = studioCss.indexOf(head);
+  if (at < 0) return null;
+  const body = studioCss.slice(at + head.length, studioCss.indexOf("}", at));
+  return Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+}
+
 // ── Part H (ink arm): Studio's ink fills, their focus ring, and their grounds ──
 // Studio draws its main action and its focus ring in ink, the skin's text, as
 // BarkUI does (the owner, 2026-12-01; design/emit/vocab.mjs inkPalette). This
@@ -277,14 +287,6 @@ if (failed === failedBeforeH)
       fail(`  Part H FAIL: ink ring — ${r.sel} has outline-offset ${off ? off[1] + "px" : "unset"}; ${r.what} is filled in ink, so its ink ring must stand off it by at least 2px of ground`);
   }
 
-  // A skin's generated block, light or dark, as { "--role": "hsl(…)" }.
-  const blockVars = (name, mode) => {
-    const head = mode === "light" ? `html[data-bp-theme="${name}"] {` : `html[data-bp-theme="${name}"][data-theme="dark"] {`;
-    const at = studioCss.indexOf(head);
-    if (at < 0) return null;
-    const body = studioCss.slice(at + head.length, studioCss.indexOf("}", at));
-    return Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
-  };
   const worst = {}; // pairing → { ratio, at }
   const note = (key, ratio, at) => { if (!worst[key] || ratio < worst[key].ratio) worst[key] = { ratio, at }; };
   let inkChecks = 0;
@@ -324,5 +326,56 @@ if (failed === failedBeforeH)
   if (failed === failedBeforeInk && failed === failedBeforeH) {
     console.log(`  ok   ink arm: ${INK_RINGS.length} ink fills ring offset ≥ 2px; ${inkChecks} measures across ${themeFiles.length} skins × 2 modes (ring 3.0, text 4.5). Lowest of each:`);
     for (const [label, { ratio, at }] of Object.entries(worst)) console.log(`         ${label}: ${ratio.toFixed(2)}:1 (${at})`);
+  }
+}
+
+// ── Part H (selection arm): a selected row stands off its pane ────────────────
+// A selected row in a Studio pane is a quiet grey fill with ink text, and
+// nothing else: no coloured edge. So the fill itself must be a step a person
+// sees off the pane it sits in, BarkUI's step (design/emit/barkui-states.mjs
+// STEP and STEP_L: 1.12:1 and 0.03 of OKLCH lightness), in every skin and mode,
+// read on the 8-bit colour a screen paints. A list pane's ground is --surface;
+// the last column (.pane-column--last) is --surface-raised. The fill is read
+// out of each selected-row rule in root.html.heex, and its value out of each
+// skin's generated block, so a rule pointed back at a fill that is too close
+// to its pane reds here. Ink text on the fill must stand 4.5:1.
+{
+  const failedBeforeSel = failed;
+  const SELECTED_ROWS = [
+    { sel: ".pane-item.selected", ground: "--surface" },
+    { sel: ".pane-doc-item.selected", ground: "--surface" },
+    { sel: ".pane-column--last .pane-item.selected", ground: "--surface-raised" },
+    { sel: ".pane-column--last .pane-doc-item.selected", ground: "--surface-raised" },
+  ];
+  const lightness = (c) => srgbToOklch(paint(c)).L;
+  const worst = {};
+  let selChecks = 0;
+  for (const r of SELECTED_ROWS) {
+    const esc = r.sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = studioCss.match(new RegExp(`(?:^|\\n)[ \\t]*${esc}[ \\t]*\\{([\\s\\S]*?)\\}`));
+    const fill = m && m[1].match(/background:\s*var\((--[\w-]+)\)/);
+    if (!fill) { fail(`  Part H FAIL: selection arm — no "background: var(--…)" rule for ${r.sel}`); continue; }
+    for (const f of themeFiles) {
+      const spec = themeCache[f];
+      if (!spec) continue;
+      const name = spec.name || f.replace(/\.json$/, "");
+      for (const mode of ["light", "dark"]) {
+        const v = blockVars(name, mode), at = `${name}/${mode}`;
+        const fv = v && v[fill[1]], gv = v && v[r.ground], tv = v && v["--text"];
+        if (!fv || !gv || !tv || [fv, gv, tv].some((x) => x.startsWith("var("))) { fail(`  Part H FAIL: selection arm — ${at} cannot read ${fill[1]} / ${r.ground} / --text`); continue; }
+        const step = contrast(paint(fv), paint(gv)), dl = Math.abs(lightness(fv) - lightness(gv)), ink = contrast(paint(tv), paint(fv));
+        selChecks++;
+        const key = `${r.sel} (${fill[1]} on ${r.ground})`;
+        if (!worst[key] || step < worst[key].step) worst[key] = { step, dl, ink, at };
+        if (step < STEP - 1e-9 || dl < STEP_L - 1e-9)
+          fail(`  Part H FAIL: selection arm — ${key} stands ${step.toFixed(3)}:1 and ${dl.toFixed(3)} lightness off the pane in ${at}; a selected row needs ${STEP}:1 and ${STEP_L}`);
+        if (ink < 4.5 - 1e-9) fail(`  Part H FAIL: selection arm — ink text on ${key} = ${ink.toFixed(2)} < 4.5 in ${at}`);
+      }
+    }
+  }
+  if (failed === failedBeforeSel && failed === failedBeforeH) {
+    console.log(`  ok   selection arm: ${SELECTED_ROWS.length} selected-row rules × ${themeFiles.length} skins × 2 modes = ${selChecks} fills, each ≥ ${STEP}:1 and ${STEP_L} lightness off its pane, ink on it ≥ 4.5. Lowest step of each:`);
+    for (const [key, { step, dl, ink, at }] of Object.entries(worst))
+      console.log(`         ${key}: ${step.toFixed(2)}:1, ${dl.toFixed(3)} lightness, ink ${ink.toFixed(2)}:1 (${at})`);
   }
 }
