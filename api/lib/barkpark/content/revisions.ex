@@ -83,7 +83,7 @@ defmodule Barkpark.Content.Revisions do
 
   alias Barkpark.Repo
   alias Barkpark.Content
-  alias Barkpark.Content.{InsertOnly, Revision}
+  alias Barkpark.Content.{Document, InsertOnly, Revision}
   alias Barkpark.Content.Papers.PushRevision
 
   import Barkpark.Content.Scope,
@@ -323,6 +323,87 @@ defmodule Barkpark.Content.Revisions do
     |> Repo.one()
     |> owner_filtered(dataset, opts)
   end
+
+  @doc """
+  The document `id` as it stood at a point, for Sanity's history API
+  (`GET …/v{apiVersion}/data/history/:dataset/documents/:ids`).
+
+  `at` is `{:rev, rev}`, the newest revision that captured that `_rev` (as
+  `get_revision_by_rev/3` reads it, here narrowed to this id), or
+  `{:time, %DateTime{}}`, the newest revision at or before that time. A
+  `drafts.` id reads the draft's revisions, a bare id the published
+  document's. A revision is the draft's when its source row is a `drafts.`
+  row, or, once that row is gone, when its status is `"draft"`.
+
+  The same clauses as `get_revision_by_rev/3`: dataset, workspace-or-global,
+  grants and the owner rule, and a BPML push's rows are never the answer.
+
+  `{:ok, revision, created_at}`, `created_at` being the document's oldest
+  revision; or `{:error, :not_found}` when the id has no revision there, or
+  when, at that time, the document no longer stood: deleted, its draft
+  discarded or published, its published copy unpublished.
+  """
+  def document_at(id, dataset, at, opts \\ []) when is_binary(id) do
+    draft? = Content.draft?(id)
+
+    with %Revision{} = rev <-
+           id |> history_of(dataset, opts) |> at_point(at, draft?) |> Repo.one(),
+         false <- rev.action in ends_side(draft?),
+         {:ok, rev} <- owner_filtered(rev, dataset, opts) do
+      created_at =
+        id |> history_of(dataset, opts) |> select([r], min(r.inserted_at)) |> Repo.one()
+
+      {:ok, rev, created_at}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp history_of(id, dataset, opts) do
+    Revision
+    |> join(:left, [r], d in Document, on: d.id == r.document_id)
+    |> where([r], r.doc_id == ^Content.published_id(id))
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+    |> scope_to_dataset(dataset, opts)
+    # global-read: the same clauses as get_revision_by_rev/3, narrowed to one document
+    |> scope_to_workspace_or_global(
+      Keyword.get(opts, :workspace_id),
+      Keyword.get(opts, :project_id)
+    )
+    |> maybe_scope_to_grants(opts)
+  end
+
+  # A `_rev` names the state a write left, so the rows that record a document
+  # going away (which carry the rev it had) are never its answer.
+  defp at_point(query, {:rev, rev}, draft?) do
+    query
+    |> where([r], r.rev == ^rev and r.action not in ["delete", "discardDraft"])
+    |> on_side(draft?, nil)
+    |> newest()
+  end
+
+  # At a time, the rows that end this side count too: a draft ends when it is
+  # published, a published copy when it is unpublished.
+  defp at_point(query, {:time, at}, draft?) do
+    query
+    |> where([r], r.inserted_at <= ^at)
+    |> on_side(draft?, if(draft?, do: "publish", else: "unpublish"))
+    |> newest()
+  end
+
+  defp on_side(query, draft?, also_action) do
+    where(
+      query,
+      [r, d],
+      fragment("coalesce(? LIKE 'drafts.%', ? = 'draft', false)", d.doc_id, r.status) ==
+        ^draft? or r.action == ^(also_action || "")
+    )
+  end
+
+  defp newest(query), do: query |> order_by([r], desc: r.inserted_at, desc: r.id) |> limit(1)
+
+  defp ends_side(true), do: ["publish", "discardDraft", "delete"]
+  defp ends_side(false), do: ["unpublish", "delete"]
 
   # ── The owner rule on history (OWNER RULING 2026-10-03 #9) ─────────────────
   #

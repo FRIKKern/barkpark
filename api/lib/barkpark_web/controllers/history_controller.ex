@@ -2,7 +2,7 @@ defmodule BarkparkWeb.HistoryController do
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope, Errors}
+  alias Barkpark.Content.{CallerContext, Envelope, Errors, Revisions}
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -86,6 +86,89 @@ defmodule BarkparkWeb.HistoryController do
       {:error, :invalid_uuid} -> not_found(conn, "revision not found")
       {:error, :not_found} -> not_found(conn, "revision not found")
     end
+  end
+
+  @doc """
+  Sanity's history read, `GET …/v{apiVersion}/data/history/:dataset/documents/:ids`
+  with `?revision=<_rev>` or `?time=<ISO 8601>`: `{"documents": [...]}`, each
+  document as it stood then (`Revisions.document_at/4`), shaped as the GROQ API
+  renders a raw document. `ids` is one id or several, comma-separated; an id
+  with no revision there is left out. Field redaction is the revision read's:
+  a stored snapshot has no owner, so an `owner_only` field drops for a
+  non-admin. Neither parameter, both, or a time that is not ISO 8601 is a 400.
+  """
+  def documents(conn, %{"dataset" => dataset, "ids" => raw_ids} = params) do
+    case history_point(params) do
+      {:ok, at} ->
+        json(conn, %{documents: documents_at(raw_ids, dataset, at, conn)})
+
+      {:error, message} ->
+        BarkparkWeb.ErrorResponse.emit_fields(conn, :bad_request, %{
+          code: "malformed",
+          message: message,
+          details: %{fields: ["revision", "time"]}
+        })
+    end
+  end
+
+  defp history_point(%{"revision" => _, "time" => _}),
+    do: {:error, "send revision or time, not both"}
+
+  defp history_point(%{"revision" => rev}) when is_binary(rev) and rev != "",
+    do: {:ok, {:rev, rev}}
+
+  defp history_point(%{"time" => time}) when is_binary(time) do
+    case DateTime.from_iso8601(time) do
+      # `from_iso8601/1` answers in UTC; the column is microsecond precision.
+      {:ok, %DateTime{microsecond: {us, _}} = at, _offset} ->
+        {:ok, {:time, %{at | microsecond: {us, 6}}}}
+
+      _ ->
+        {:error, "time must be an ISO 8601 date and time, got: #{inspect(time)}"}
+    end
+  end
+
+  defp history_point(_params), do: {:error, "send revision=<_rev> or time=<ISO 8601>"}
+
+  defp documents_at(raw_ids, dataset, at, conn) do
+    opts = scope_opts(conn)
+    caller_context = CallerContext.from_conn(conn)
+
+    raw_ids
+    |> String.split(",")
+    |> Enum.map(&String.trim/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+    |> Enum.flat_map(fn id ->
+      case Revisions.document_at(id, dataset, at, opts) do
+        {:ok, rev, created_at} -> [render_at(id, rev, created_at, dataset, opts, caller_context)]
+        {:error, :not_found} -> []
+      end
+    end)
+  end
+
+  # The row the revision captured, rendered through `Envelope.render/3` (the
+  # field-visibility chokepoint) and shaped as GROQ shapes a raw document:
+  # no `_draft` / `_publishedId`, no `title: null`.
+  defp render_at(id, rev, created_at, dataset, opts, caller_context) do
+    schema =
+      case Content.Schema.get_schema_for_redaction(rev.type, dataset, opts) do
+        {:ok, s} -> s
+        _ -> nil
+      end
+
+    %{
+      doc_id: id,
+      type: rev.type,
+      rev: rev.rev,
+      title: rev.title,
+      content: rev.content,
+      inserted_at: created_at,
+      updated_at: rev.inserted_at
+    }
+    |> Envelope.render(schema, caller_context)
+    |> Map.drop(["_draft", "_publishedId"])
+    |> then(fn doc -> if is_nil(doc["title"]), do: Map.delete(doc, "title"), else: doc end)
   end
 
   # The state the caller asked against, optional (task-e89ff0279fb83fc6):
