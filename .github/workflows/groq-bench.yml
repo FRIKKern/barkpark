@@ -1,6 +1,6 @@
 name: groq-bench
 # GROQ server-call benchmark: Barkpark vs Sanity, from one GitHub runner.
-# Method, caveats and results: bench/groq-vs-sanity/README.md.
+# Method, caveats and results: tooling/groq-bench/README.md.
 #
 # Barkpark is built from THIS commit and started on the runner with the
 # self-host compose file (fresh database, generated secrets, nothing shared).
@@ -53,7 +53,7 @@ jobs:
       - name: Export the public Sanity dataset (one anonymous query)
         run: |
           echo "WORK=$RUNNER_TEMP/groq-bench" >> "$GITHUB_ENV"
-          node bench/groq-vs-sanity/export-sanity.mjs "$RUNNER_TEMP/groq-bench"
+          node tooling/groq-bench/export-sanity.mjs "$RUNNER_TEMP/groq-bench"
 
       - name: Start Barkpark from this commit (compose, fresh database)
         run: |
@@ -104,7 +104,7 @@ jobs:
           echo "BP_DATASET=bench-groq-$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
 
       - name: Import the documents into a fresh Barkpark dataset
-        run: node bench/groq-vs-sanity/import-barkpark.mjs "$WORK"
+        run: node tooling/groq-bench/import-barkpark.mjs "$WORK"
 
       - name: Measure
         env:
@@ -115,8 +115,8 @@ jobs:
           set -euo pipefail
           stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
           echo "STAMP=$stamp" >> "$GITHUB_ENV"
-          SOURCE_JSON="$WORK/source.json" node bench/groq-vs-sanity/run.mjs "$WORK/raw-$stamp.json"
-          node bench/groq-vs-sanity/summarize.mjs --out "$WORK/summary" "$WORK/raw-$stamp.json"
+          SOURCE_JSON="$WORK/source.json" node tooling/groq-bench/run.mjs "$WORK/raw-$stamp.json"
+          node tooling/groq-bench/summarize.mjs --out "$WORK/summary" "$WORK/raw-$stamp.json"
           cat "$WORK/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload results
@@ -147,15 +147,15 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Summarize bench/groq-vs-sanity/results/raw-*.json
+      - name: Summarize tooling/groq-bench/results/raw-*.json
         run: |
           set -euo pipefail
-          node bench/groq-vs-sanity/summarize.mjs --out "$RUNNER_TEMP/summary" bench/groq-vs-sanity/results/raw-*.json
+          node tooling/groq-bench/summarize.mjs --out "$RUNNER_TEMP/summary" tooling/groq-bench/results/raw-*.json
           cat "$RUNNER_TEMP/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
           # The committed files must be what the raw runs produce.
           for f in summary.md server-time.svg round-trip.svg; do
-            if [ -f "bench/groq-vs-sanity/results/$f" ] && ! cmp -s "$RUNNER_TEMP/summary/$f" "bench/groq-vs-sanity/results/$f"; then
-              echo "::warning::bench/groq-vs-sanity/results/$f differs from what summarize.mjs produces"
+            if [ -f "tooling/groq-bench/results/$f" ] && ! cmp -s "$RUNNER_TEMP/summary/$f" "tooling/groq-bench/results/$f"; then
+              echo "::warning::tooling/groq-bench/results/$f differs from what summarize.mjs produces"
             fi
           done
 
