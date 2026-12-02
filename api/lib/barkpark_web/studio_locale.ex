@@ -1030,6 +1030,10 @@ defmodule BarkparkWeb.StudioLocale do
           id: "%{id}"
         ),
       "no_matches" => gettext("No matches"),
+      # The desk's search states, as TanStack's RefSearch.
+      "searching" => gettext("Searching…"),
+      "no_results_for" => gettext("No results for"),
+      "quoted" => gettext("“%{query}”", query: "%{query}"),
       "draft" => gettext("draft"),
       # The picker fills %{types} client-side (the joined ref-type set), so the
       # placeholder is handed through verbatim instead of bound here.

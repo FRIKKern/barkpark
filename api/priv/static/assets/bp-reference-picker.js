@@ -74,6 +74,11 @@ class BpReferencePicker extends HTMLElement {
     this._lastSearchMatches = [];
     // The id the desk said no document holds (`missing` in desk:ref-targets).
     this._missing = null;
+    // One number per typed text: an answer for an older text is dropped, so
+    // Enter never picks a result of what the field said before.
+    this._searchSeq = 0;
+    // ArrowDown while a search is out: Enter then picks its first result.
+    this._armed = false;
     // Per-instance dropdown id — an editor can hold SEVERAL reference
     // fields (the task schema has design_doc + parent_id); a shared
     // hardcoded id duplicates DOM ids and breaks LiveView DOM patching.
@@ -543,6 +548,7 @@ class BpReferencePicker extends HTMLElement {
     // pick or a Remove changes the value, through bp-change.
     input.addEventListener("input", (e) => {
       e.stopPropagation();
+      this._armed = false;
       this._onSearchInput(e.target.value);
     });
     input.addEventListener("change", (e) => e.stopPropagation());
@@ -560,10 +566,15 @@ class BpReferencePicker extends HTMLElement {
       }
       if (e.key === "ArrowDown") {
         const first = this._options()[0];
-        if (first) {
-          e.preventDefault();
-          first.focus();
-        }
+        e.preventDefault();
+        if (first) first.focus();
+        // Nothing to move to yet (TanStack's: the first hit is lit as it comes).
+        else this._armed = true;
+      }
+      if (e.key === "Enter" && this._armed) {
+        e.preventDefault();
+        const first = this._options()[0];
+        if (first) first.click();
       }
     });
     wrap.appendChild(input);
@@ -643,7 +654,13 @@ class BpReferencePicker extends HTMLElement {
     this._value = "";
     this._selectedTitle = "";
     this._render();
-    if (this._searchInput) this._searchInput.focus();
+    const input = this._searchInput;
+    if (!input) return;
+    // The desk's Replace, as TanStack's: the current title, selected, so the
+    // list shows it and typing starts a new search (refs.spec.ts:69).
+    if (this._box && this._prior.title && this._prior.title !== this._prior.value) input.value = this._prior.title;
+    input.focus();
+    input.select();
   }
 
   _cancelChange() {
@@ -696,6 +713,10 @@ class BpReferencePicker extends HTMLElement {
 
   _onSearchInput(term) {
     if (this._debounceTimer) clearTimeout(this._debounceTimer);
+    this._searchSeq++;
+    // The desk says "Searching…" with no options while a typed text is out,
+    // as TanStack's: an option of the old text is never there to pick.
+    if (this._box && (term || "").trim()) this._renderWaiting();
     this._debounceTimer = setTimeout(() => this._search(term), this._debounceMs);
   }
 
@@ -727,19 +748,21 @@ class BpReferencePicker extends HTMLElement {
 
   async _search(term) {
     const t = (term || "").trim();
+    const seq = this._searchSeq;
 
     if (!t) {
       await this._fetchSuggestions("");
-      if (this._focusInField()) this._renderSuggestDropdown();
+      if (seq === this._searchSeq && this._focusInField()) this._renderSuggestDropdown();
       return;
     }
 
     try {
       const matches = await this._fetchSearchResults(t);
-      // An answer that lands after focus left the field must not reopen it.
-      if (this._focusInField()) this._renderResultDropdown(matches);
+      // An answer that lands after focus left the field must not reopen it;
+      // one for a text the field no longer holds is dropped.
+      if (seq === this._searchSeq && this._focusInField()) this._renderResultDropdown(matches, t);
     } catch (_e) {
-      this._hideDropdown();
+      if (seq === this._searchSeq) this._hideDropdown();
     }
   }
 
@@ -907,6 +930,8 @@ class BpReferencePicker extends HTMLElement {
 
   _renderSuggestDropdown() {
     if (!this._dropdown) return;
+    this._dropdown.setAttribute("role", "listbox");
+    if (this._searchInput) this._searchInput.removeAttribute("aria-busy");
 
     const recent = this._suggestions.recent || [];
     const popular = this._suggestions.popular || [];
@@ -1004,16 +1029,40 @@ class BpReferencePicker extends HTMLElement {
     );
   }
 
-  _renderResultDropdown(matches) {
+  // TanStack's waiting state (RefSearch): the list says "Searching…" and
+  // holds no options, as a status, not a listbox.
+  _renderWaiting() {
+    if (!this._dropdown || !this._focusInField()) return;
+    const waiting = document.createElement("div");
+    waiting.className = "bp-ref-dropdown-empty";
+    waiting.textContent = this._t("searching", "Searching…");
+    this._dropdown.replaceChildren(waiting);
+    this._dropdown.setAttribute("role", "status");
+    this._dropdown.hidden = false;
+    this._searchInput.setAttribute("aria-expanded", "true");
+    this._searchInput.setAttribute("aria-busy", "true");
+  }
+
+  _renderResultDropdown(matches, term) {
     if (!this._dropdown) return;
     this._dropdown.replaceChildren();
+    this._dropdown.setAttribute("role", matches.length || !this._box ? "listbox" : "status");
+    if (this._searchInput) this._searchInput.removeAttribute("aria-busy");
 
     if (!matches.length) {
       const empty = document.createElement("div");
       empty.className = "bp-ref-dropdown-empty";
-      empty.textContent = this._t("no_matches", "No matches");
+      if (this._box) {
+        // TanStack's words: No results for “<text>” (odd-refs.spec.ts:59).
+        const quoted = document.createElement("b");
+        quoted.textContent = this._t("quoted", "“%{query}”").replace("%{query}", term || "");
+        empty.append(this._t("no_results_for", "No results for") + " ", quoted);
+      } else {
+        empty.textContent = this._t("no_matches", "No matches");
+      }
       this._dropdown.appendChild(empty);
-      this._announce(empty.textContent);
+      // In the desk the list is that status itself: said once, not twice.
+      this._announce(this._box ? "" : empty.textContent);
       this._dropdown.hidden = false;
       if (this._searchInput) this._searchInput.setAttribute("aria-expanded", "true");
       return;
@@ -1118,7 +1167,11 @@ class BpReferencePicker extends HTMLElement {
     if (!this._dropdown) return;
     this._dropdown.hidden = true;
     this._dropdown.replaceChildren();
-    if (this._searchInput) this._searchInput.setAttribute("aria-expanded", "false");
+    this._dropdown.setAttribute("role", "listbox");
+    if (this._searchInput) {
+      this._searchInput.setAttribute("aria-expanded", "false");
+      this._searchInput.removeAttribute("aria-busy");
+    }
   }
 
   async _loadSelectedTitle() {
