@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: groq-query-api | budget: 1500tok -->
 # GROQ query API
 
-Barkpark answers GROQ on Sanity's query API URLs, so a `@sanity/client` or `next-sanity` site keeps its queries. Code: `api/lib/barkpark/groq/`, `BarkparkWeb.GroqController`.
+Barkpark answers GROQ on Sanity's query API URLs, so `@sanity/client` and `next-sanity` sites keep their queries. Code: `api/lib/barkpark/groq/`, `BarkparkWeb.GroqController`.
 
 ## Endpoint
 
@@ -18,11 +18,11 @@ Barkpark answers GROQ on Sanity's query API URLs, so a `@sanity/client` or `next
 
 Any `apiVersion`. Auth, tenancy, shares: as scoped document reads ([api-v1.md](../api-v1.md) §2). Share or `public-read` caller: `published`. No token, unshared dataset: 403 (Sanity: 200, empty). POST bills the read bucket. GET > 32,753 bytes: 414.
 
-Response: `{"query", "result", "ms", "syncTags"}`. Documents: system fields, `title` when set, and content at the top level, field-redacted. `drafts` lays a draft over its published twin (`_id` published, plus `_originalId`); `raw` returns `drafts.<id>` too.
+Response: `{"query", "result", "ms", "syncTags"}`. Documents: system fields, `title` when set, top-level content, field-redacted. `drafts` lays a draft over its published twin (`_id` published, plus `_originalId`); `raw` returns `drafts.<id>` too.
 
 Writes: [sanity-mutate.md](sanity-mutate.md). `GET …/v{apiVersion}/data/doc/:dataset/:id[,id…]` (`getDocument(s)`) is `*[_id in ids]` as `raw`: `{"documents", "omitted"}`, a missing id omitted (`existence`).
 
-Errors: Barkpark's envelope plus Sanity's `description`, `statusCode`, `message` and `type`: `queryParseError` (400 `malformed`, plus `query`, `start`, `end`), `queryLimitError` or `queryEvaluationError` (422 `bad_request`), `queryBusyError` (503, `Retry-After`).
+Errors: Barkpark's envelope plus Sanity's `description`, `statusCode`, `message`, `type`: `queryParseError` (400 `malformed`, plus `query`, `start`, `end`), `queryLimitError` or `queryEvaluationError` (422 `bad_request`), `queryBusyError` (503, `Retry-After`).
 
 ## Client configuration
 
@@ -42,11 +42,11 @@ const client = createClient({
 
 ## Sync tags
 
-`bp:ds:<dataset>:type:<type>` for every type a `*[...]` scanned, `bp:ds:<dataset>:doc:<id>` for every document read by id (`_id ==`, `->`) whose type was not scanned, and `bp:ds:<dataset>:_all` for a scan with no `_type` or `_id` filter. Webhooks send them too ([webhook-realtime.md](webhook-realtime.md)). Each has an opaque `s1:` twin: `GET …/v{apiVersion}/data/live/events/:dataset` (`live.events()`; token or member, capped as listen, then `goaway`) sends changed docs' twins in `{"tags"}` messages per second; `restart` if `Last-Event-ID` can't resume. Draft mode only: the client sends no token without `includeDrafts`, and anonymous streams await the owner. At most 128 tags: past 64 readable ones, type tags only.
+`bp:ds:<dataset>:type:<type>` for every type a `*[...]` scanned, `bp:ds:<dataset>:doc:<id>` for every document read by id (`_id ==`, `->`) whose type was not scanned, and `bp:ds:<dataset>:_all` for a scan with no `_type` or `_id` filter. Webhooks send them too ([webhook-realtime.md](webhook-realtime.md)). Each has an opaque `s1:` twin: `GET …/v{apiVersion}/data/live/events/:dataset` (`live.events()`; token or member, capped as listen, then `goaway`) sends changed docs' twins in `{"tags"}` messages per second; `restart` if `Last-Event-ID` can't resume. Draft mode only: without `includeDrafts` the client sends no token; anonymous streams await the owner. At most 128 tags: past 64 readable, type tags only.
 
 ## Evaluation and limits
 
-Top-level conditions of a `*[...]` become SQL, `^` included: `_type`, `_id`, a field `==`, `!=`, `<`, `<=`, `>`, `>=` a scalar, `$x in field[].value`, `references()`, `count(field)` vs an integer, `defined()`, `count(field[cond]) > 0` for element `==` and `in`, `!` of `defined()`, `==`, `in` and that count, and an `||` of them. Then the whole filter runs. `count(*[...])` is SQL when its filter has only these, not `references()` or `title`, and the caller sees each field it tests; one with `^` only in `references()` reads the rest once (≤ 1000), else in chunks. A slice (`[n]`, `[a...b]`, bounds ≥ 0) of a `*[...]` without `^`, ordered or not, reads only what it returns, in SQL when `count()` is, else in chunks. `->` and subqueries read in rounds.
+Top-level `*[...]` conditions become SQL, `^` included: `_type`, `_id`, a field `==`, `!=`, `<`, `<=`, `>`, `>=` a scalar, `$x in field[].value`, `references()`, `count(field)` vs an integer, `defined()`, `count(field[cond]) > 0` for element `==`/`in`, `!` of `defined()`, `==`, `in`, that count, and an `||` of them; `match` narrows by ASCII words. Then the whole filter runs. `count(*[...])` is SQL when its filter has only these (not `references()`, `match`, `title`) and the caller sees each field it tests; one with `^` only in `references()` reads the rest once (≤ 1000), else in chunks. A slice (`[n]`, `[a...b]`, bounds ≥ 0) of a `^`-free `*[...]`, ordered or not, reads only what it returns: SQL when `count()` is, else chunks. `->` and subqueries read in rounds.
 
 | Limit | Default | Config key (`config :barkpark, Barkpark.Groq`) |
 |---|---|---|

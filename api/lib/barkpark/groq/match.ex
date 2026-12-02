@@ -64,17 +64,26 @@ defmodule Barkpark.Groq.Match do
     |> Enum.map(&hd/1)
   end
 
-  defp pattern_regexes(text) do
+  defp pattern_regexes(text), do: text |> pattern_terms() |> Enum.map(&elem(&1, 1))
+
+  @doc """
+  The terms of the string `pattern` as `match?/2` reads them, each with its
+  regex: cut to #{@max_term} characters, `*` a wildcard and `.` any
+  character. A term whose regex does not compile is left out, as `match?/2`
+  leaves it out.
+  """
+  @spec pattern_terms(String.t()) :: [{String.t(), Regex.t()}]
+  def pattern_terms(text) do
     text
     |> strip_edges()
     |> then(&Regex.scan(@pattern_term, &1))
     |> Enum.flat_map(fn [term] ->
-      term = term |> String.slice(0, @max_term) |> String.replace("*", ".*")
+      term = String.slice(term, 0, @max_term)
 
       # groq-js builds the regex from the raw term, so a `.` in a term matches
       # any character. Keep that, but never let an odd term crash the query.
-      case Regex.compile("^" <> term <> "$", "iu") do
-        {:ok, re} -> [re]
+      case Regex.compile("^" <> String.replace(term, "*", ".*") <> "$", "iu") do
+        {:ok, re} -> [{term, re}]
         {:error, _} -> []
       end
     end)

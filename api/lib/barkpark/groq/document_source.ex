@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
-  alias Barkpark.Groq.{Evaluator, LimitError, Pushdown, VirtualAsset}
+  alias Barkpark.Groq.{Evaluator, LimitError, MatchProbe, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
   alias Barkpark.Search.Views
@@ -1698,6 +1698,8 @@ defmodule Barkpark.Groq.DocumentSource do
   defp check_condition({:some, path, pairs}),
     do: jsonpath_condition(some_jsonpath(path, pairs))
 
+  defp check_condition({:match, path, words}), do: MatchProbe.sql_condition(path, words)
+
   # `a.b != v`: true unless the value at the path equals `v`. A missing
   # field makes the comparison null, which `IS NOT TRUE` keeps, as GROQ keeps
   # it. jsonb `=` compares numbers as numbers and strings byte for byte, and
@@ -2339,7 +2341,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp widen_shape_check({kind, path, arg} = check, positions, _types, _state)
-       when kind in [:in, :defined] do
+       when kind in [:in, :defined, :match] do
     case shape_types(positions, path) do
       [] ->
         check

@@ -69,6 +69,11 @@ defmodule Barkpark.Groq.Pushdown do
       over the indexes each branch uses. A branch is exact when each of its
       conjuncts is one `exact/2` takes; the check is exact when every branch
       is
+    * `a.b match "jo*"` or `a.b match $q` on a content path, the pattern a
+      string -> `checks` as `{:match, path, words}`, a narrowing check only
+      (`Barkpark.Groq.MatchProbe`): the field's text holds every word of the
+      pattern. `exact/2` refuses it. No check when a word is not ASCII or
+      no word holds a letter or digit
 
   A probe in `any` is a JSON containment map, `{:refs, ids}` or `{:ids, ids}`.
 
@@ -86,7 +91,7 @@ defmodule Barkpark.Groq.Pushdown do
   afterwards.
   """
 
-  alias Barkpark.Groq.Parser
+  alias Barkpark.Groq.{MatchProbe, Parser}
 
   @system_paths ~w(_rev _createdAt _updatedAt _originalId title)
 
@@ -114,6 +119,7 @@ defmodule Barkpark.Groq.Pushdown do
           | {:views, :views_7d | :views_30d | :score, String.t(), number()}
           | {:timestamp, :inserted_at | :updated_at, String.t(), String.t()}
           | {:id_path, String.t()}
+          | {:match, [String.t()], [String.t()]}
   @type scalar :: String.t() | number() | boolean()
   @type order_key ::
           {:path, [String.t()]}
@@ -665,7 +671,8 @@ defmodule Barkpark.Groq.Pushdown do
 
   defp apply_conjunct(node, acc, resolve) do
     with :error <- check(node, resolve),
-         :error <- narrowing_check(node) do
+         :error <- narrowing_check(node),
+         :error <- match_check(node, resolve) do
       apply_match(node, acc, resolve)
     else
       {:ok, check} -> %{acc | checks: [check | acc.checks]}
@@ -683,6 +690,22 @@ defmodule Barkpark.Groq.Pushdown do
     do: some_check(node, :narrow)
 
   defp narrowing_check(_node), do: :error
+
+  # `a.b match "jo*"`: only narrows, so it is not in `check/2`, which
+  # `exact/2` also reads. `title` and `_` fields are not content paths.
+  defp match_check({:group, inner}, resolve), do: match_check(inner, resolve)
+
+  defp match_check({:op, "match", l, r}, resolve) do
+    with {:ok, path} <- content_path(l),
+         {:ok, pattern} <- value(r, resolve),
+         {:ok, words} <- MatchProbe.words(pattern) do
+      {:ok, {:match, path, words}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp match_check(_node, _resolve), do: :error
 
   defp apply_match({:op, op, _l, _r} = node, acc, resolve) when op in ["==", "in"] do
     case orient(node, resolve) do
