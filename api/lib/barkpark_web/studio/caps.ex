@@ -173,7 +173,7 @@ defmodule BarkparkWeb.Studio.Caps do
     search reload-remote-doc
     select-view view-more
     desk-search desk-search-clear desk-list-more select-sort
-    show-history close-history close-delete close-discard
+    show-history close-history close-delete close-discard desk-schedule-close
     close-unpublish-guard close-confirm-modal object-dialog-close
     open-secondary-picker close-secondary-picker secondary-search
     select-secondary close-secondary view-graph node-clicked
@@ -208,7 +208,11 @@ defmodule BarkparkWeb.Studio.Caps do
   # so on top of `:write` the seat must not be draft-only (`contributor`).
   # Same gate, one more question; see `gate/3`.
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
-  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master)
+  # `desk-schedule-open` / `desk-schedule-save` set a publish for later (`Desk.Schedule`).
+  @publish_events ~w(
+    publish unpublish confirm-unpublish paper-publish paper-save-master
+    desk-schedule-open desk-schedule-save
+  )
 
   @admin_events ~w(
     shares-open shares-add shares-remove
@@ -225,7 +229,7 @@ defmodule BarkparkWeb.Studio.Caps do
     array_op
     restore-revision save-profile delete-doc confirm-delete
     discard-draft confirm-discard
-    duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo
+    duplicate-doc toggle-doc-checkbox desk-doc-paste desk-undo desk-schedule-cancel
     paper-edit-block paper-block-autosave sidebar-slug-change
     paper-op paper-ops paper-history-step field-block-ops valueref-accept-baseline paper-add-block
     paper-materialize-slot paper-slash-insert paper-add-property

@@ -55,6 +55,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Rows
+  alias BarkparkWeb.Studio.Desk.Schedule
   alias BarkparkWeb.Studio.Desk.ScopeSwitch
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.Style
@@ -557,6 +558,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),
     do: DocClip.handle_event(event, params, socket)
+
+  # The header menu's Schedule publish and the header's Cancel schedule
+  # (`Schedule`). The Studio's capability gate has passed them.
+  def handle_event("desk-schedule-" <> _ = event, params, socket),
+    do: Schedule.handle_event(event, params, socket)
 
   # An array item's Copy (`Handlers.ArrayItems`): it writes nothing.
   def handle_event("desk-item-copy", params, socket),

@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.Desk.Schedule
   alias BarkparkWeb.Studio.Desk.ShareMenu
   alias BarkparkWeb.Studio.Desk.SlugInUse
   alias BarkparkWeb.Studio.Desk.Tree
@@ -159,6 +160,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     )
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
+    |> Schedule.clear()
   end
 
   @doc """
@@ -191,6 +193,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
          edit_failed: false
        )
        |> load_inspectors()
+       |> Schedule.load()
        |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
     rescue
       error in [DBConnection.ConnectionError, Postgrex.Error] ->
@@ -267,6 +270,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> HistoryPanel.with_item(chain, view.index, base, perspective)
       |> RevisionView.menu(assigns)
       |> PublishedView.menu(assigns)
+      |> Schedule.with_item(assigns)
     end
   end
 
@@ -787,6 +791,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             {@page_title}
           <% end %>
         </div>
+        <%!-- A pending scheduled publish: when, and Cancel schedule (`Schedule`). --%>
+        <Schedule.pending_line
+          :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:desk_schedule])}
+          schedule={assigns[:desk_schedule]}
+          at={Schedule.shown(assigns[:desk_schedule], assigns)}
+        />
         <%!-- TanStack's order: Share, the "…", Split, Focus, close. --%>
         <%!-- Sanity's "Share document": copy its ID or its URL. --%>
         <ShareMenu.menu
@@ -1063,6 +1073,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             rows={DocDialog.rows(assigns[:desk_used_in])}
             base={@base}
             return_to={"#{@view.id}-actions-button"}
+          />
+          <Schedule.dialog
+            :if={is_map(assigns[:desk_schedule_dialog]) and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-schedule-dialog"}
+            dialog={assigns[:desk_schedule_dialog]}
+            zone={Schedule.zone(assigns)}
+            mark={PostIdentity.of(%{assigns: assigns})}
           />
         </div>
       </div>
