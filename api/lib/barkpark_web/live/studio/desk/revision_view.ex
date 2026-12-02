@@ -30,6 +30,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     goes with the revision.
   - A revision that is not the open document's, or that cannot be read,
     is not shown: the pane says so, as TanStack's does.
+  - A viewer the write tier denies sees the revision redacted, as the
+    editor shows it the draft (`ViewerClamp`).
   - Only a document the form edits shows one. A sheet's grid and a paper's
     canvas are their own editors (LiveComponents, whose events never pass
     the page's guard): for those the revision is not shown, the pane's note
@@ -55,6 +57,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc """
   Reads the revision the last pane names, when it is the edited document;
@@ -94,8 +97,11 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     with {:ok, rev} <- Content.get_revision(rev_id, dataset, ScopeHelpers.scope_opts(socket)),
          true <- rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
          %{} = doc <- socket.assigns[:editor_doc] do
-      shown = %{doc | title: rev.title, content: rev.content || %{}}
       schema = socket.assigns[:editor_schema]
+      # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
+      shown =
+        ViewerClamp.doc(%{doc | title: rev.title, content: rev.content || %{}}, schema, socket)
+
       %{id: rev_id, at: rev.inserted_at, doc: shown, form: Content.doc_to_form(shown, schema)}
     else
       _ -> %{id: rev_id, missing: true}
