@@ -4,11 +4,11 @@
 // `pnpm run check`, so the lights in the pictures are the last run's. The
 // pictures are the real page; nothing is drawn or hidden for them. Each shows
 // one part's section (PICTURED), so a new part leaves them true.
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { chromium } from 'playwright'
-import { PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
+import { pendingPath, PICTURE_PAGES, PICTURED, pictureStamp, stampPath } from './picture-stamp.mjs'
 import { outDir, root } from './showroom.mjs'
 
 const images = join(root, 'docs', 'images')
@@ -70,4 +70,10 @@ try {
   await browser.close()
 }
 writeFileSync(stampPath, `${pictureStamp()}\n`)
+// The retake is done: the pending file goes, and so does each page's note that the retake is pending.
+rmSync(pendingPath, { force: true })
+for (const page of PICTURE_PAGES) {
+  const path = join(root, page), text = readFileSync(path, 'utf8')
+  writeFileSync(path, text.replace(/\n<sub>[^\n]*pending a retake \(task-[0-9a-f]{16}\)\.<\/sub>\n/g, ''))
+}
 console.log(`pictures: ${SECTIONS.length + 3} written to ${images}, stamp ${pictureStamp()}`)

@@ -287,10 +287,10 @@ const BARKUI_SOURCES = {
   "--ui-border": "--border",
   "--ui-input": "--fg-dim",
   "--ui-ring-border": "--ring",
-  "--ui-primary": "--primary",
-  "--ui-primary-foreground": "--primary-fg",
+  "--ui-primary": "--text",
+  "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
-  "--bark-accent": "--primary-text",
+  "--bark-accent": "--text",
   "--bark-selected": "--bg-accent",
   ...Object.fromEntries(
     [["success", "ok"], ["warning", "warn"], ["danger", "danger"], ["info", "info"]].flatMap(([tone, role]) => [
@@ -483,7 +483,7 @@ test("BarkUI sheet: every surface reads in every skin and mode, raised and sunke
         const fg = contrast(get(`--bark-${s}-foreground`), bg);
         const quiet = contrast(get(`--bark-${s}-muted-foreground`), bg);
         assert.ok(fg >= 4.5, `${name}/${mode}/${s}: foreground ${fg.toFixed(2)} under 4.5`);
-        assert.ok(quiet >= 3, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 3`);
+        assert.ok(quiet >= 4.5, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 4.5`);
         const d = Object.fromEntries(DEPTHS.map(([, k]) => [k, L(get(`--bark-${s}-depth-${k}`))]));
         const g = L(bg), e = 1e-6;
         assert.ok(d.m2 < d.m1 && d.m1 < g, `${name}/${mode}/${s}: negative depths not below the ground in order`);
@@ -694,10 +694,11 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
 //     least 0.03 in OKLCH lightness.
 //   - One label for all three states, reading 4.5:1 on each.
 //   - Soft states keep the soft fill's hue within 1 degree and at least 0.016
-//     chroma; primary states keep its hue within 1 degree; muted states gain at
-//     most 0.002 chroma.
+//     chroma; a coloured primary fill's states keep its hue within 1 degree;
+//     muted states, and a neutral primary fill's (ink, OKLCH chroma under
+//     0.02, whose hue is noise once painted), gain at most 0.002 chroma.
 //   - A fill that stands 3:1 off its ground at rest still does in both states.
-const STATE = { step: 1.12, stepL: 0.03, ground: 1.1, hue: 1, softC: 0.016, greyGain: 0.002 };
+const STATE = { step: 1.12, stepL: 0.03, ground: 1.1, hue: 1, softC: 0.016, greyGain: 0.002, neutral: 0.02 };
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
 const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
 const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
@@ -710,6 +711,7 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
       const [rest] = fills, label = paint(get(lab));
       const o = fills.map((c) => srgbToOklch(c)), g = fills.map((c) => contrast(c, bg));
       const miss = (m) => misses.push(`${at}: ${f} ${m}`);
+      const grey = kind === "muted" || (kind === "primary" && o[0].C < STATE.neutral);
       for (const k of [1, 2]) {
         const n = k === 1 ? "hover" : "pressed";
         if (contrast(fills[k], fills[k - 1]) < STATE.step) miss(`${n} is ${contrast(fills[k], fills[k - 1]).toFixed(3)}:1 off the state before, under ${STATE.step}`);
@@ -717,9 +719,9 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
         if (g[k] < STATE.ground) miss(`${n} is ${g[k].toFixed(3)}:1 off the ground, under ${STATE.ground}`);
         if (g[0] >= 3 && g[k] < 3) miss(`${n} is ${g[k].toFixed(2)}:1 off the ground, under 3`);
         if (contrast(label, fills[k]) < 4.5) miss(`${lab} on ${n} is ${contrast(label, fills[k]).toFixed(2)}, under 4.5`);
-        if (kind !== "muted" && hueOff(o[k].h, o[0].h) > STATE.hue) miss(`${n} is ${hueOff(o[k].h, o[0].h).toFixed(1)} degrees off the fill's hue`);
+        if (!grey && hueOff(o[k].h, o[0].h) > STATE.hue) miss(`${n} is ${hueOff(o[k].h, o[0].h).toFixed(1)} degrees off the fill's hue`);
         if (kind === "soft" && o[k].C < STATE.softC) miss(`${n} has chroma ${o[k].C.toFixed(4)}, under ${STATE.softC}`);
-        if (kind === "muted" && o[k].C > o[0].C + STATE.greyGain) miss(`${n} gains chroma ${(o[k].C - o[0].C).toFixed(4)}`);
+        if (grey && o[k].C > o[0].C + STATE.greyGain) miss(`${n} gains chroma ${(o[k].C - o[0].C).toFixed(4)}`);
       }
       if (contrast(label, rest) < 4.5) miss(`${lab} on rest is ${contrast(label, rest).toFixed(2)}, under 4.5`);
       if (Math.sign(o[1].L - o[0].L) !== Math.sign(o[2].L - o[1].L)) miss("hover and pressed move in different directions");
@@ -730,6 +732,30 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
       }
     }
   });
+  assert.deepEqual(misses, []);
+});
+
+// Barkpark has no brand colour. The main action is ink: on every surface,
+// --ui-primary is that surface's foreground and --ui-primary-foreground the
+// ground it was drawn from (raised and sunken keep the page's, base's), so a
+// primary fill, dot or edge stands off the ground, and words on it read, at the
+// body text's own contrast. The readings are printed per skin,
+// scheme and surface on the 8-bit colours a screen paints.
+test("BarkUI sheet: primary is ink on every surface, the ground's colour on it", (t) => {
+  const misses = [], rows = [];
+  eachSurface((at, mode, s, get) => {
+    if (get("primary") !== get("foreground")) misses.push(`${at}: --ui-primary is ${get("primary")}, not the foreground ${get("foreground")}`);
+    const from = get("background", s === "raised" || s === "sunken" ? "base" : s);
+    if (get("primary-foreground") !== from) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${from}`);
+    const bg = paint(get("background")), ink = paint(get("primary")), on = paint(get("primary-foreground"));
+    const fill = contrast(ink, bg), words = contrast(on, ink);
+    const [hover, pressed] = ["-hover", "-pressed"].map((x) => contrast(on, paint(get(`primary${x}`))));
+    const offGround = contrast(paint(get("primary-pressed")), bg);
+    if (fill < 3) misses.push(`${at}: the ink fill is ${fill.toFixed(2)}:1 off the ground, under 3`);
+    if (Math.min(words, hover, pressed) < 4.5) misses.push(`${at}: words on the ink fill read ${Math.min(words, hover, pressed).toFixed(2)}:1, under 4.5`);
+    rows.push(`${at}: ink vs ground ${fill.toFixed(2)}, words on ink ${words.toFixed(2)} (hover ${hover.toFixed(2)}, pressed ${pressed.toFixed(2)}), pressed vs ground ${offGround.toFixed(2)}`);
+  });
+  for (const r of rows) t.diagnostic(r);
   assert.deepEqual(misses, []);
 });
 
