@@ -76,6 +76,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   @impl true
   def update(assigns, socket) do
     target_moved? = Map.get(socket.assigns, :target, :unset) != assigns[:target]
+    # A live patch to another dataset, workspace or project: the rows read
+    # under the old one are not this desk's (task-5316f30cfdb0835b).
+    scope_moved? = scope_moved?(socket.assigns, assigns)
 
     socket =
       assign(
@@ -86,6 +89,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     socket =
       cond do
         socket.assigns.lists == %{} -> load(socket)
+        scope_moved? -> socket |> assign(task: nil, walk: [], back_to: nil) |> load()
         target_moved? and socket.assigns.tab == "document" -> load(socket)
         true -> socket
       end
@@ -136,6 +140,13 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       if socket.assigns.back_to in [nil, :tab] or listed?, do: socket.assigns.back_to, else: :tab
 
     assign(socket, lists: lists, back_to: back_to)
+  end
+
+  # Only the keys this update carries: an update without them moves nothing.
+  defp scope_moved?(had, given) do
+    Enum.any?([:dataset, :workspace_id, :project_id], fn key ->
+      Map.has_key?(given, key) and Map.get(had, key) != Map.fetch!(given, key)
+    end)
   end
 
   defp read_opts(socket) do
