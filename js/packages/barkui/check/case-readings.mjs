@@ -102,7 +102,7 @@ export const CASE_READINGS = {
       "placement: UI SDK tabs and a segmented control, each choice moved by a click, write only their six places on their own sliding indicator, and that passes, a place a hair under 0 or with an exponent among them": 3.1,
       "placement: an indicator's places stand only on its own part's indicator, as a number of pixels: one on a tab, the tab list or an item, one part's on the other's indicator, a place that is not a number of pixels, and pixels on a slider's piece fail by name": 0.7,
       "the style guard: a <style> of the page's own in UI SDK's reset form, one value changed, fails by name": 0.6,
-      "the style guard: a UI SDK reset the page removes is still gone once the guard has waited for an idle moment, and fails by name": 1.0,
+      "the style guard: a UI SDK reset the page removes is still gone once the guard has waited for an idle moment, and fails by name": 0.5,
     },
   },
   states: {
@@ -160,7 +160,7 @@ export const CASE_READINGS = {
       "the style guard: a UI SDK tooltip woken by a press step grows UI SDK's own reset sheet after the page was read, and that passes": 3.1,
       "the style guard: a rule the page writes into UI SDK's reset sheet once UI SDK grew it fails by the sheet's name": 3.1,
       "the style guard: UI SDK's popover reset, put off to an idle moment that comes after the page is ready, is waited for, and the page's first read passes": 2.5,
-      "the style guard: a <style> of the page's own beside UI SDK's reset not yet written fails at once by its name, and is not waited past": 2.5,
+      "the style guard: a <style> of the page's own beside UI SDK's reset not yet written fails at once by its name, and is not waited past": 0.5,
       "at rest: a stage whose place moves when the first full-page shot lays the page out again is captured where it stands after that shot": 1.5,
       "at rest: a stage taller than the phone view, with a box open in the top layer in its clip, is captured in pieces of the view without the page moving; a page that moves or closes the box during those pieces is red by name": 6.6,
       "at rest: a capture not sound in pieces of the view, a box placed against the view outside the top layer standing in a piece once scrolled, is taken as a full-page shot, read as taken when the page stays and red by name when it moves during every shot": 2.6,
