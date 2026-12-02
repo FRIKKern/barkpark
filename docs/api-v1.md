@@ -60,6 +60,10 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 
 GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contracts/groq-query.md](contracts/groq-query.md).
 
+## 4b. `GET /w/:ws/p/:proj/v{apiVersion}/data/history/:dataset/documents/:ids` [token]
+
+Sanity's history API: `?revision=<_rev>` or `?time=<ISO 8601>` → `{documents: [...]}`, each as it was, shaped and redacted as §4a. Up to 100 comma-separated ids; a `drafts.` id reads the draft's history; an id with no revision there is left out. A bad `time`, or neither or both, is 400. `v1` reaches §5b's revision list.
+
 ## 5. `GET /w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id` [public]
 
 One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` (§5a) and `?perspective=` (§4); `drafts` prefers the `drafts.` twin, else published, and `raw` prefers the exact id, else the twin; a bare `_publishedId` reaches an unpublished doc under both.
