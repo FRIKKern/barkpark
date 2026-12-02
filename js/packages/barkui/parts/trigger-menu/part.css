@@ -17,8 +17,8 @@
    box that clips its words. At phone width an item keeps UI SDK's touch height whatever the pointer, and the
    typed text is 1rem, the size UI SDK gives a coarse pointer.
    The pinned states sit in one row of two columns, the text boxes beside the printed lists, and the live Note last,
-   one line tall, so the stage stays short: at phone width the Note, centred in the view, has the whole stage above
-   it and its open list below it inside the view, and nothing pinned under the list.
+   one line tall, with room under it at phone width for its open list: the list drops inside the stage, over
+   nothing pinned, and the Note, centred in the view, has the whole stage and its list inside the view.
    With no script, the list is printed under the text box, so every item is read.
    The look keys only on what UI SDK and the field write (data-highlighted, data-disabled, data-invalid) and on the
    textarea's own readonly. The focus ring is base.css's, drawn once for every part; UI SDK's own sheet also turns
@@ -149,5 +149,9 @@ ui-trigger-menu-group:not(:defined) {
 
   [data-slot="trigger-menu-item"] {
     min-height: 2.75rem;
+  }
+
+  [data-trigger-menu-live] {
+    padding-bottom: 16rem;
   }
 }
