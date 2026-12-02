@@ -18,7 +18,7 @@
 (function () {
   if (window.BarkparkDeskVision || window.__bpDeskVisionLoading) return;
   // The parts this needs, and the attribute on Vision's root naming each one's path.
-  var parts = [["BarkparkDeskVisionQuery", "data-vision-query-js"], ["BarkparkDeskVisionTree", "data-vision-tree-js"], ["BarkparkDeskVisionListen", "data-vision-listen-js"]];
+  var parts = [["BarkparkDeskVisionQuery", "data-vision-query-js"], ["BarkparkDeskVisionTree", "data-vision-tree-js"], ["BarkparkDeskVisionListen", "data-vision-listen-js"], ["BarkparkDeskVisionSaved", "data-vision-saved-js"]];
   var missing = parts.filter(function (p) { return !window[p[0]]; });
   if (!missing.length) return start();
   var root = document.querySelector("[data-desk-vision]");

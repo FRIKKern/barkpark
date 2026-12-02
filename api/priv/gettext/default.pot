@@ -16176,3 +16176,58 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Publish blocked — %{detail}"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Save query"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Search queries"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries are kept for a signed-in editor."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query actions"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Load query %{title}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Personal"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Update"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query saved"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query already saved"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Error saving query"
+msgstr ""

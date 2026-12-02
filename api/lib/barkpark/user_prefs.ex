@@ -178,7 +178,8 @@ defmodule Barkpark.UserPrefs do
   defp canonical(other), do: other
 
   @type list_op ::
-          {:push_front | :add | :remove | :set, String.t(), term(), pos_integer() | nil}
+          {:push_front | :add | :remove | :set | :replace_by_key | :remove_by_key, String.t(),
+           term(), pos_integer() | nil}
 
   @doc """
   Edit `value[field]` in one transaction under a row lock, so two tabs,
@@ -194,6 +195,12 @@ defmodule Barkpark.UserPrefs do
     * `:add` — append `item` unless present.
     * `:remove` — drop every copy of `item`. On an absent key or field it
       writes nothing (`{:ok, nil}` for an absent key).
+    * `:replace_by_key` — put `item` (a map with a `"key"`) in place of the
+      list's maps with that same `"key"`; none, and the list is as it was.
+    * `:remove_by_key` — drop the list's maps whose `"key"` is `item`.
+      Both name a row by its key, so a change made by another tab to another
+      row is kept (Vision's saved queries, `Desk.VisionSaved`). Like
+      `:remove`, neither creates an absent key.
 
   A list op treats a missing field as an empty list. Applying an op twice
   in a row gives the result of applying it once.
@@ -206,7 +213,8 @@ defmodule Barkpark.UserPrefs do
   def apply_list_op(user_id, workspace_id, dataset, key, {op, field, item, max}) do
     scope = %{user_id: user_id, workspace_id: workspace_id, dataset: dataset, key: key}
 
-    # A remove never inserts, so its locked read would be the first to raise.
+    # A remove (or a keyed op) never inserts, so its locked read would be the
+    # first to raise.
     if UserPref.storable_name?(dataset, key),
       do: locked_op(scope, op, field, item, max),
       else: {:error, UserPref.changeset(%UserPref{}, Map.put(scope, :value, %{}))}
@@ -214,7 +222,7 @@ defmodule Barkpark.UserPrefs do
 
   defp locked_op(scope, op, field, item, max) do
     Repo.transaction(fn ->
-      with {:ok, pref} <- locked_row(scope, op != :remove),
+      with {:ok, pref} <- locked_row(scope, op in [:push_front, :add, :set]),
            {:ok, value} <- change(pref, op, field, item, max) do
         value
       else
@@ -288,6 +296,15 @@ defmodule Barkpark.UserPrefs do
 
   defp edit(:add, list, item, _max), do: if(item in list, do: list, else: list ++ [item])
   defp edit(:remove, list, item, _max), do: Enum.reject(list, &(&1 === item))
+
+  defp edit(:replace_by_key, list, %{"key" => key} = item, _max),
+    do: Enum.map(list, &if(keyed?(&1, key), do: item, else: &1))
+
+  defp edit(:replace_by_key, list, _item, _max), do: list
+  defp edit(:remove_by_key, list, key, _max), do: Enum.reject(list, &keyed?(&1, key))
+
+  defp keyed?(%{"key" => key}, key), do: true
+  defp keyed?(_row, _key), do: false
 
   @doc """
   Delete one named value. Idempotent — deleting an absent key is `{:ok, 0}`.

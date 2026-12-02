@@ -48,7 +48,8 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
   runs over the desk's own LiveView socket, scoped as the socket is, so no
   token is ever in the page (`bp-desk-vision-listen.js`).
 
-  Not yet here, as TanStack has them: saved queries and Save as CSV.
+  Saved queries are in a panel beside it (`BarkparkWeb.Studio.Desk.VisionSaved`).
+  Not yet here, as TanStack has them: shared saved queries and Save as CSV.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -86,6 +87,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
       data-vision-query-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-query.js")}
       data-vision-tree-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-tree.js")}
       data-vision-listen-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-listen.js")}
+      data-vision-saved-js={BarkparkWeb.StaticAssets.path("bp-desk-vision-saved.js")}
       data-dataset={@dataset}
       {@words}
     >
@@ -228,6 +230,7 @@ defmodule BarkparkWeb.Studio.Desk.Vision do
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-query.js")}></script>
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-tree.js")}></script>
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-listen.js")}></script>
+      <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision-saved.js")}></script>
       <script src={BarkparkWeb.StaticAssets.path("bp-desk-vision.js")}></script>
     </div>
     """

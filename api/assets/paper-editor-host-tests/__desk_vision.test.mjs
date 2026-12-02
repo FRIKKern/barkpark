@@ -74,6 +74,9 @@ window.fetch = (url) => {
   return Promise.resolve({ ok: status < 400, status, text: () => Promise.resolve(JSON.stringify(body)) });
 };
 window.localStorage.clear();
+// The saved queries' part (bp-desk-vision-saved.js) has its own test, __desk_vision_saved.test.mjs:
+// here it is there already, so the page starts without loading it and nothing it sends is counted.
+window.BarkparkDeskVisionSaved = {};
 for (const script of SCRIPTS) window.eval(readFileSync(script, "utf8"));
 const Vision = window.BarkparkDeskVision;
 assert.ok(Vision, "bp-desk-vision.js sets window.BarkparkDeskVision");
