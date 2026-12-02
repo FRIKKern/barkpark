@@ -611,6 +611,43 @@ defmodule Barkpark.Groq.ParserTest do
       c = constraints(~s|*[_type == "a"]{"x": *[_type == "b" && ref == ^._id]}|)
       assert c.types == ["a"]
     end
+
+    test "a top-level match on a content path narrows by its words and is never exact" do
+      for {filter, params, words} <- [
+            {~s|name match "jo*"|, %{}, ["jo"]},
+            {~s|name match "John SM*"|, %{}, ["john", "sm"]},
+            {~s|name match "jo.hn *ith"|, %{}, ["john", "ith"]},
+            {~s|name match $q|, %{"q" => "Ada"}, ["ada"]}
+          ] do
+        {:ok, tree} = Parser.parse("*[_type == \"p\" && #{filter}]", params)
+        expr = filter_expr(tree)
+        assert Pushdown.constraints(expr).checks == [{:match, ["name"], words}], filter
+        assert Pushdown.exact(expr) == :error, filter
+      end
+
+      # Non-ASCII, no letter or digit, not a string, a system path, text on
+      # the right, or inside an ||: no probe.
+      for filter <- [
+            ~s|name match "ève"|,
+            ~s|name match "jo ève"|,
+            ~s|name match "*"|,
+            ~s|name match "''"|,
+            ~s|name match ["jo"]|,
+            ~s|name match 1|,
+            ~s|title match "jo"|,
+            ~s|_id match "jo"|,
+            ~s|"jo" match name|,
+            ~s/(name match "jo" || age == 1)/
+          ] do
+        {:ok, tree} = Parser.parse("*[_type == \"p\" && #{filter}]")
+
+        refute Enum.any?(
+                 Pushdown.constraints(filter_expr(tree)).checks,
+                 &match?({:match, _, _}, &1)
+               ),
+               filter
+      end
+    end
   end
 
   # task-90c6e9c5557cfcea: string() and array::join write a number as Sanity

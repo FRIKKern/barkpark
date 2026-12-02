@@ -69,6 +69,10 @@ defmodule Barkpark.Groq.Pushdown do
       over the indexes each branch uses. A branch is exact when each of its
       conjuncts is one `exact/2` takes; the check is exact when every branch
       is
+    * `a.b match "jo*"` or `a.b match $q` on a content path, at the top of
+      the filter only -> `checks` as `{:match, path, words}`, with the words
+      of `Barkpark.Groq.Match.probe_words/1`: a string at the path must hold
+      each word, case-insensitively. It only narrows; `exact/2` never takes it
 
   A probe in `any` is a JSON containment map, `{:refs, ids}` or `{:ids, ids}`.
 
@@ -86,7 +90,7 @@ defmodule Barkpark.Groq.Pushdown do
   afterwards.
   """
 
-  alias Barkpark.Groq.Parser
+  alias Barkpark.Groq.{Match, Parser}
 
   @system_paths ~w(_rev _createdAt _updatedAt _originalId title)
 
@@ -114,6 +118,7 @@ defmodule Barkpark.Groq.Pushdown do
           | {:views, :views_7d | :views_30d | :score, String.t(), number()}
           | {:timestamp, :inserted_at | :updated_at, String.t(), String.t()}
           | {:id_path, String.t()}
+          | {:match, [String.t()], [String.t()]}
   @type scalar :: String.t() | number() | boolean()
   @type order_key ::
           {:path, [String.t()]}
@@ -140,8 +145,33 @@ defmodule Barkpark.Groq.Pushdown do
   def constraints(expr, resolve \\ nil) do
     expr
     |> conjuncts()
-    |> Enum.reduce(empty(), &apply_conjunct(&1, &2, resolve))
+    |> Enum.reduce(empty(), &apply_top_conjunct(&1, &2, resolve))
   end
+
+  defp apply_top_conjunct(node, acc, resolve) do
+    case match_check(node, resolve) do
+      {:ok, check} -> %{acc | checks: [check | acc.checks]}
+      :error -> apply_conjunct(node, acc, resolve)
+    end
+  end
+
+  # `a.b match "jo*"`: every text the pattern matches holds its words, so a
+  # string at the path without one of them is dropped. Anything else at the
+  # path is left to the evaluator. Only the pattern side may be a value;
+  # `match` reads text on the left.
+  defp match_check({:group, inner}, resolve), do: match_check(inner, resolve)
+
+  defp match_check({:op, "match", l, r}, resolve) do
+    with {:ok, path} <- content_path(l),
+         {:ok, pattern} <- value(r, resolve),
+         {:ok, words} <- Match.probe_words(pattern) do
+      {:ok, {:match, path, words}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp match_check(_node, _resolve), do: :error
 
   @doc """
   Constraints that match exactly the documents `expr` keeps, or `:error`.

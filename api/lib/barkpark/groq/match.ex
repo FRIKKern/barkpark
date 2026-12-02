@@ -46,6 +46,32 @@ defmodule Barkpark.Groq.Match do
     end
   end
 
+  @doc """
+  The words every text `pattern` matches holds, for a SQL probe that narrows
+  before `match?/2` runs: each pattern term split at its wildcards (`*`, and
+  `.`, which the term's regex reads as any character), lowercased. A matching
+  text, with its dots dropped and its case folded, holds each word. `:error`
+  for anything but a string, a word that is not printable ASCII (SQL's case
+  folding would differ), or no word with a letter or digit.
+  """
+  @spec probe_words(term()) :: {:ok, [String.t()]} | :error
+  def probe_words(pattern) when is_binary(pattern) do
+    words =
+      pattern
+      |> strip_edges()
+      |> then(&Regex.scan(@pattern_term, &1))
+      |> Enum.flat_map(fn [term] ->
+        term |> String.slice(0, @max_term) |> String.split(["*", "."], trim: true)
+      end)
+
+    if Enum.all?(words, &(&1 =~ ~r/^[\x21-\x7e]+$/)) and
+         Enum.any?(words, &(&1 =~ ~r/[A-Za-z0-9]/)),
+       do: {:ok, words |> Enum.map(&String.downcase/1) |> Enum.uniq()},
+       else: :error
+  end
+
+  def probe_words(_pattern), do: :error
+
   defp gather(s, fun) when is_binary(s), do: {fun.(s), true}
 
   defp gather(list, fun) when is_list(list) do

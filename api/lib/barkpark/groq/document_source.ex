@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
-  alias Barkpark.Groq.{Evaluator, LimitError, Pushdown, VirtualAsset}
+  alias Barkpark.Groq.{Evaluator, LimitError, MatchProbe, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
   alias Barkpark.Search.Views
@@ -1714,6 +1714,8 @@ defmodule Barkpark.Groq.DocumentSource do
     )
   end
 
+  defp check_condition({:match, path, words}), do: MatchProbe.condition(path, words)
+
   # `a.b op v`: GROQ orders two numbers, two strings or two booleans and
   # answers null for any other pair, so the value at the path must have the
   # type of `v`. Numbers and booleans compare as jsonb, which orders numbers
@@ -2328,7 +2330,7 @@ defmodule Barkpark.Groq.DocumentSource do
     %{constraints | eq: kept, checks: constraints.checks ++ checks}
   end
 
-  # `slug.current in [...]` and `defined(slug.current)` the same way; and
+  # `slug.current in [...]`, `match` and `defined(slug.current)` the same; and
   # `!defined(slug.current)`, which a bare slug must NOT satisfy, keeps the
   # check and adds `!defined(slug)` for the declaring types only.
   defp widen_shape_checks(%{checks: checks} = constraints, positions, state) do
@@ -2339,7 +2341,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp widen_shape_check({kind, path, arg} = check, positions, _types, _state)
-       when kind in [:in, :defined] do
+       when kind in [:in, :defined, :match] do
     case shape_types(positions, path) do
       [] ->
         check
