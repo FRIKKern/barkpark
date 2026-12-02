@@ -2853,6 +2853,10 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "BarkUI selftest, states with their own sheet or part"
         --expect-unrendered "BarkUI selftest, named boxes read open"
         --expect-unrendered "BarkUI showroom check"
+        # barkui-readme-capture.yml (task-0c1c14fedbd9def4): workflow_dispatch only, so its one
+        # name renders on no PR head and no main push, only on a hand dispatch. DERIVED by
+        # scripts/required-checks-ack-derive.sh.
+        --expect-unrendered "BarkUI README pictures, retaken"
         # ── 2026-12-02 (task-feb33889f4c33ce3): groq-bench.yml is dispatch-only,
         # so no sampled head renders its two job names; their .exclusions rows
         # landed with the workflow.
