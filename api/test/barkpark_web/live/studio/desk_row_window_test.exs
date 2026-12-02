@@ -210,6 +210,44 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
 
   defp list(n), do: %{ok?: true, result: %{entries: List.duplicate(%{}, n)}}
 
+  # task-e7623dd22ff3f5a6: the rows are keyed (`ListRow`), so a window that
+  # moves 40 rows sends the rows new to it. Tracked by their place in the
+  # loop, every row drawn was sent again: about 135 rows, 85 KB, a frame
+  # dropped on a scroll (big-list.spec.ts:47's F11).
+  test "a window's move sends only the rows new to it", %{view: view} do
+    view |> tap(&scroll_to_bottom/1) |> grown()
+    in_view(view, %{"first" => 200, "last" => 215})
+    assert drawn(view) == Enum.to_list(141..276)
+
+    sent = sent_by(view, fn -> in_view(view, %{"first" => 240, "last" => 255}) end)
+
+    assert drawn(view) == Enum.to_list(181..300)
+    # Rows 277 to 300 are new: items 0024 to 0001.
+    titles = Regex.scan(~r/Window item (\d{4})/, sent, capture: :all_but_first) |> List.flatten()
+
+    assert titles |> Enum.uniq() |> Enum.sort() ==
+             Enum.map(1..24, &String.pad_leading("#{&1}", 4, "0"))
+  end
+
+  # Everything the LiveView process sends to the page while `fun` runs (its
+  # diffs), as one string (as desk_held_title_row_test.exs).
+  defp sent_by(view, fun) do
+    :erlang.trace(view.pid, true, [:send])
+    fun.()
+    :erlang.trace(view.pid, false, [:send])
+
+    Stream.repeatedly(fn ->
+      receive do
+        {:trace, _pid, :send, msg, _to} ->
+          inspect(msg, limit: :infinity, printable_limit: :infinity)
+      after
+        0 -> nil
+      end
+    end)
+    |> Enum.take_while(& &1)
+    |> Enum.join("\n")
+  end
+
   test "a Shift-click ticks every row between, drawn or not", %{view: view} do
     view |> tap(&scroll_to_bottom/1) |> grown()
 
