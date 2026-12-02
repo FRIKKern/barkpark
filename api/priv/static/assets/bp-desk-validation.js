@@ -223,10 +223,14 @@
     );
   }
 
-  window.addEventListener("desk:goto-field", function (e) {
+  // A pick dispatches it; a document opened with path= in its pane has the
+  // server ask for it (`Desk.FieldPath`).
+  var gotoField = function (e) {
     var detail = e.detail || {};
     if (typeof detail.path === "string" && detail.path) goTo(detail.path, detail.item);
-  });
+  };
+  window.addEventListener("desk:goto-field", gotoField);
+  window.addEventListener("phx:desk-goto-field", gotoField);
 
   window.addEventListener("desk:validation-close", function (e) {
     closed((e.detail && e.detail.button) || "");
