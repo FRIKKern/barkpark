@@ -10,6 +10,7 @@ import { root } from '../build/showroom.mjs'
 function verdict(taken, pending, now) {
   if (!pending) return taken === now ? 'ok' : `the pictures are stamped ${taken}, the code is ${now}, and no retake is pending`
   if (taken === now) return 'the pictures are fresh, so docs/images/pictures.pending must go'
+  if (pending.lines !== 2) return `docs/images/pictures.pending holds ${pending.lines} lines; it holds exactly two, the stamp and then the task`
   if (pending.stamp !== now) return `the pending retake names ${pending.stamp}, the code is ${now}: write the code's stamp into docs/images/pictures.pending on purpose`
   if (!/^task-[0-9a-f]{16}$/.test(pending.task)) return `the pending retake names no task (${JSON.stringify(pending.task)})`
   return 'ok'
@@ -40,10 +41,11 @@ describe('the pictures in docs/images', () => {
   it('are red when the pending stamp is not the code\'s, or when a fresh stamp sits beside a pending one', () => {
     const now = pictureStamp(), task = 'task-febe238c54179a9d'
     expect(verdict('0000000000000000', null, now)).not.toBe('ok')
-    expect(verdict('0000000000000000', { stamp: now, task }, now)).toBe('ok')
-    expect(verdict('0000000000000000', { stamp: '1111111111111111', task }, now)).not.toBe('ok')
-    expect(verdict(now, { stamp: now, task }, now)).not.toBe('ok')
-    expect(verdict('0000000000000000', { stamp: now, task: '' }, now)).not.toBe('ok')
+    expect(verdict('0000000000000000', { stamp: now, task, lines: 2 }, now)).toBe('ok')
+    expect(verdict('0000000000000000', { stamp: '1111111111111111', task, lines: 2 }, now)).not.toBe('ok')
+    expect(verdict(now, { stamp: now, task, lines: 2 }, now)).not.toBe('ok')
+    expect(verdict('0000000000000000', { stamp: now, task: '', lines: 2 }, now)).not.toBe('ok')
+    expect(verdict('0000000000000000', { stamp: now, task, lines: 3 }, now)).not.toBe('ok')
     expect(verdict(now, null, now)).toBe('ok')
   })
 
