@@ -9,6 +9,8 @@ import { join } from "node:path";
 import { fail, failed, FAULT } from "./state.mjs";
 import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
 import { themeCache, themeFiles } from "./part-f.mjs";
+import { themePalette } from "../emit/source.mjs";
+import { inkPalette } from "../emit/vocab.mjs";
 
 // ── Part H: WCAG-AA fg×surface contrast gate (studio-ui-premium D15/D8) ───────
 // derive.mjs already ships the WCAG contrast() (Part I); this part makes AA a
@@ -229,4 +231,94 @@ if (failed === failedBeforeH)
   }
   if (failed === failedBeforeH)
     console.log(`  ok   verdict arm: ${VERDICT_PAIRINGS.length} loss/peace pairings (ink on soft wash + ink on page) × ${Object.keys(contrastThemes).length} themes × 2 modes = ${verdictChecks} checks, all ≥ AA 4.5`);
+}
+
+// ── Part H (ink arm): Studio's ink fills, their focus ring, and their grounds ──
+// Studio draws its main action and its focus ring in ink, the skin's text, as
+// BarkUI does (the owner, 2026-12-01; design/emit/vocab.mjs inkPalette). This
+// arm reads every skin's generated block out of the committed root.html.heex,
+// in both modes, and measures what Studio paints, not what the source says:
+//   1. the block's primary roles ARE the ink palette (--primary, --primary-fg,
+//      --primary-hover, --primary-pressed, --ring): no brand colour is left;
+//   2. the ring stands 3:1 (WCAG 1.4.11) on every ground Studio draws on;
+//   3. ink as text (--primary) stands 4.5:1 on every one of those grounds;
+//   4. the ground-coloured label (--primary-fg) stands 4.5:1 on the ink fill at
+//      rest, hover and pressed.
+// And one shape claim: each of the four ink-filled controls draws its ring with
+// a positive outline-offset, so a gap in the ground sits between the ink fill
+// and the ink ring, and claim 2 is the contrast a person sees. An inset ink
+// ring on an ink fill would be ink on ink.
+{
+  const failedBeforeInk = failed;
+  const INK_GROUNDS = ["--bg", "--surface", "--surface-raised", "--muted-surface", "--bg-accent"];
+  const INK_ROLES = ["--primary", "--primary-fg", "--primary-hover", "--primary-pressed", "--ring"];
+  const PALETTE_SLOT = { "--primary": "primary", "--primary-fg": "primary-fg", "--primary-hover": "primary-hover", "--primary-pressed": "primary-pressed", "--ring": "ring" };
+  // The four ink-filled controls, and the rule that gives each its outline.
+  const INK_RINGS = [
+    { sel: ".btn-primary:focus-visible", outlineFrom: ".btn:focus-visible", what: "the primary button" },
+    { sel: ".pane-add-btn:focus-visible", outlineFrom: ".pane-add-btn:focus-visible", what: "the pane add button" },
+    { sel: ".bp-desk-chip:focus-visible", outlineFrom: ".bp-desk-chip:focus-visible", what: "the desk chip, filled when active" },
+    { sel: ".bp-doc-checkbox:focus-visible .bp-doc-checkbox-box", outlineFrom: ".bp-doc-checkbox:focus-visible .bp-doc-checkbox-box", what: "the bulk-select box, filled when checked" },
+  ];
+  const ruleBody = (sel) => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = studioCss.match(new RegExp(`(?:^|\\n)[ \\t]*${esc}[ \\t]*\\{([\\s\\S]*?)\\}`));
+    return m ? m[1] : null;
+  };
+  for (const r of INK_RINGS) {
+    const own = ruleBody(r.sel), src = ruleBody(r.outlineFrom);
+    if (own === null) { fail(`  Part H FAIL: ink ring — rule not found: ${r.sel} (${r.what})`); continue; }
+    if (src === null || !/outline:\s*2px solid var\(--ring\)/.test(src))
+      fail(`  Part H FAIL: ink ring — ${r.outlineFrom} does not draw "outline: 2px solid var(--ring)" (${r.what})`);
+    const off = own.match(/outline-offset:\s*(-?\d+(?:\.\d+)?)px/);
+    if (!off || Number(off[1]) < 2)
+      fail(`  Part H FAIL: ink ring — ${r.sel} has outline-offset ${off ? off[1] + "px" : "unset"}; ${r.what} is filled in ink, so its ink ring must stand off it by at least 2px of ground`);
+  }
+
+  // A skin's generated block, light or dark, as { "--role": "hsl(…)" }.
+  const blockVars = (name, mode) => {
+    const head = mode === "light" ? `html[data-bp-theme="${name}"] {` : `html[data-bp-theme="${name}"][data-theme="dark"] {`;
+    const at = studioCss.indexOf(head);
+    if (at < 0) return null;
+    const body = studioCss.slice(at + head.length, studioCss.indexOf("}", at));
+    return Object.fromEntries([...body.matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
+  };
+  const worst = {}; // pairing → { ratio, at }
+  const note = (key, ratio, at) => { if (!worst[key] || ratio < worst[key].ratio) worst[key] = { ratio, at }; };
+  let inkChecks = 0;
+  for (const f of themeFiles) {
+    const spec = themeCache[f];
+    if (!spec) continue;
+    const name = spec.name || f.replace(/\.json$/, "");
+    let ink;
+    try { ink = inkPalette(themePalette(spec)); }
+    catch (e) { fail(`  Part H FAIL: ink arm — inkPalette(${name}) threw: ${e.message}`); continue; }
+    for (const mode of ["light", "dark"]) {
+      const v = blockVars(name, mode);
+      const at = `${name}/${mode}`;
+      if (!v) { fail(`  Part H FAIL: ink arm — no generated block for ${at} in root.html.heex`); continue; }
+      for (const role of INK_ROLES) {
+        const want = `hsl(${ink.color[PALETTE_SLOT[role]][mode]})`;
+        if (v[role] !== want) fail(`  Part H FAIL: ink arm — ${at} ${role} is ${v[role]}, not the ink ${want} (regenerate: node design/emit.mjs --write)`);
+      }
+      const measure = (fgRole, bgRole, need, label) => {
+        const fg = v[fgRole], bg = v[bgRole];
+        if (!fg || !bg || fg.startsWith("var(") || bg.startsWith("var(")) { fail(`  Part H FAIL: ink arm — ${at} cannot measure ${fgRole} on ${bgRole} (${fg} / ${bg})`); return; }
+        const ratio = contrast(fg, bg);
+        inkChecks++;
+        note(label, ratio, at);
+        if (ratio < need - 1e-9) fail(`  Part H FAIL: ink arm — ${label} = ${ratio.toFixed(2)} < ${need} in ${at}`);
+      };
+      for (const g of INK_GROUNDS) {
+        measure("--ring", g, 3, `ring --ring on ${g}`);
+        measure("--primary", g, 4.5, `ink text --primary on ${g}`);
+      }
+      for (const fill of ["--primary", "--primary-hover", "--primary-pressed"])
+        measure("--primary-fg", fill, 4.5, `label --primary-fg on ${fill}`);
+    }
+  }
+  if (failed === failedBeforeInk) {
+    console.log(`  ok   ink arm: ${INK_RINGS.length} ink fills ring offset ≥ 2px; ${inkChecks} measures across ${themeFiles.length} skins × 2 modes (ring 3.0, text 4.5). Lowest of each:`);
+    for (const [label, { ratio, at }] of Object.entries(worst)) console.log(`         ${label}: ${ratio.toFixed(2)}:1 (${at})`);
+  }
 }

@@ -3,6 +3,7 @@
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { tokens } from "./source.mjs";
+import { statesOf } from "./barkui-states.mjs";
 
 // ── shared vocabulary ───────────────────────────────────────────────────────
 export const BASE_ROLES = [
@@ -360,6 +361,41 @@ function primaryVars(theme, indent, t = tokens) {
     `--primary-soft: hsl(var(--primary-hsl) / ${alpha(softAlpha[theme])});`,
   ];
   return lines.map((l) => indent + l).join("\n");
+}
+
+// ── ink: the main action and focus ──────────────────────────────────────────
+// Barkpark has no brand colour (the owner, 2026-12-01): the main action and the
+// focus ring are drawn in ink, the skin's text, with the skin's ground on them,
+// as BarkUI's sheet draws them (design/emit/barkui.mjs BARKUI_NAMES:
+// --ui-primary is text, --ui-primary-foreground is bg, --ui-ring-border is
+// text). A surface's emitter passes its palette through inkPalette() and emits
+// as before, so its --primary, --primary-fg, --ring, --accent and the
+// --primary-hsl/-soft/-text that follow from them read ink. The hover and
+// pressed steps are BarkUI's own (barkui-states.mjs, on the base ground), so a
+// Studio button and a BarkUI button move alike. Colour is left to the states
+// (ok, warn, danger, info).
+//
+// The source slots (color.primary, ring, …) still carry each skin's accent seed,
+// which goes on tinting the greys; only what a surface draws changes here.
+export const INK_SLOTS = Object.freeze({ primary: "text", "primary-fg": "bg", ring: "text", accent: "text" });
+const MODES = ["light", "dark"];
+const channels = (css) => css.replace(/^hsl\((.*)\)$/, "$1");
+
+/** BarkUI's hover and pressed for an ink fill on the skin's ground, as HSL channels. */
+export function inkStates(mode, t = tokens) {
+  const [hover, pressed] = statesOf("primary", hsl(t.color.text[mode]), hsl(t.color.bg[mode]), `ink/${mode}`);
+  return { hover: channels(hover), pressed: channels(pressed) };
+}
+
+/** A tokens-shaped palette whose primary roles are ink. */
+export function inkPalette(t = tokens) {
+  const pair = (f) => Object.fromEntries(MODES.map((m) => [m, f(m)]));
+  const states = pair((m) => inkStates(m, t));
+  const color = { ...t.color, onTint: { ...t.color.onTint, "primary-text": pair((m) => t.color.text[m]) } };
+  for (const [role, slot] of Object.entries(INK_SLOTS)) color[role] = pair((m) => t.color[slot][m]);
+  color["primary-hover"] = pair((m) => states[m].hover);
+  color["primary-pressed"] = pair((m) => states[m].pressed);
+  return { ...t, color };
 }
 
 export { ACTION_LABELS_MARKER_BEGIN, ACTION_LABELS_MARKER_END, alpha, baseVars, BP_THEMES_MARKER_BEGIN, BP_THEMES_MARKER_END, goAdaptive, GRAPH_PALETTE_MARKER_BEGIN, GRAPH_PALETTE_MARKER_END, hsl, kebab, MARKER_BEGIN, MARKER_END, motionVars, primaryVars, softAlpha, statusVars, verdictVars };
