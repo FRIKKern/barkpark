@@ -11,27 +11,22 @@ import type {
 } from './types'
 import { request } from './transport'
 import { dataPath } from './scope'
-import { FORBIDDEN_SET_KEYS, requireItems, selectorField } from './patch'
+import {
+  FORBIDDEN_SET_KEYS,
+  dmpFields,
+  insertOp,
+  patchWire,
+  requireItems,
+  selectorField,
+  type PatchWire,
+} from './patch'
 import { BarkparkValidationError } from './errors'
 
 type Mutation =
   | { create: Partial<BarkparkDocument> & { _type: string } }
   | { createOrReplace: Partial<BarkparkDocument> & { _id: string; _type: string } }
   | { createIfNotExists: Partial<BarkparkDocument> & { _id: string; _type: string } }
-  | {
-      patch: {
-        id: string
-        type: string
-        set: Record<string, unknown>
-        setIfMissing?: Record<string, unknown>
-        unset?: string[]
-        inc?: Record<string, number>
-        dec?: Record<string, number>
-        append?: Record<string, unknown[]>
-        prepend?: Record<string, unknown[]>
-        ifMatch?: string
-      }
-    }
+  | { patch: PatchWire }
   | { publish: { id: string; type: string } }
   | { unpublish: { id: string; type: string } }
   | { discardDraft: { id: string; type: string } }
@@ -104,6 +99,8 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
       const dec: Record<string, number> = {}
       const append: Record<string, unknown[]> = {}
       const prepend: Record<string, unknown[]> = {}
+      const diffMatchPatch: Record<string, string> = {}
+      let insert: Record<string, unknown> | undefined
 
       // Local validators — mirror the standalone createPatch builder so a patch
       // means the same thing inside or outside a transaction.
@@ -174,10 +171,14 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           for (const k of keys) if (!unset.includes(k)) unset.push(k)
           return miniBuilder
         },
-        insert(_at, _selector, _items) {
-          throw new BarkparkValidationError('patch.insert not implemented in Phase 1A', {
-            field: 'insert',
-          })
+        insert(at, selector, items) {
+          if (insert) {
+            throw new BarkparkValidationError('patch.insert: one insert per patch', {
+              field: 'insert',
+            })
+          }
+          insert = insertOp(at, selector, items)
+          return miniBuilder
         },
         append(selector, items) {
           requireItems('append', items)
@@ -191,10 +192,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           prepend[field] = (prepend[field] ?? []).concat(items)
           return miniBuilder
         },
-        diffMatchPatch(_fields) {
-          throw new BarkparkValidationError('patch.diffMatchPatch not implemented in Phase 1A', {
-            field: 'diffMatchPatch',
-          })
+        diffMatchPatch(fields) {
+          Object.assign(diffMatchPatch, dmpFields(fields))
+          return miniBuilder
         },
         async commit() {
           throw new BarkparkValidationError(
@@ -204,37 +204,22 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
         },
       }
       build(miniBuilder)
-      if (
-        Object.keys(set).length === 0 &&
-        Object.keys(setIfMissing).length === 0 &&
-        unset.length === 0 &&
-        Object.keys(inc).length === 0 &&
-        Object.keys(dec).length === 0 &&
-        Object.keys(append).length === 0 &&
-        Object.keys(prepend).length === 0
-      ) {
+      const patchOp = patchWire(id, type, {
+        set,
+        setIfMissing,
+        unset,
+        inc,
+        dec,
+        append,
+        prepend,
+        insert,
+        diffMatchPatch,
+      })
+      if (patchOp === null) {
         throw new BarkparkValidationError(`patch on ${id} inside transaction had no operations`, {
           field: 'set',
         })
       }
-      const patchOp: {
-        id: string
-        type: string
-        set: Record<string, unknown>
-        setIfMissing?: Record<string, unknown>
-        unset?: string[]
-        inc?: Record<string, number>
-        dec?: Record<string, number>
-        append?: Record<string, unknown[]>
-        prepend?: Record<string, unknown[]>
-        ifMatch?: string
-      } = { id, type, set }
-      if (Object.keys(setIfMissing).length > 0) patchOp.setIfMissing = setIfMissing
-      if (unset.length > 0) patchOp.unset = unset
-      if (Object.keys(inc).length > 0) patchOp.inc = inc
-      if (Object.keys(dec).length > 0) patchOp.dec = dec
-      if (Object.keys(append).length > 0) patchOp.append = append
-      if (Object.keys(prepend).length > 0) patchOp.prepend = prepend
       if (opts?.ifMatch !== undefined) patchOp.ifMatch = opts.ifMatch
       mutations.push({ patch: patchOp })
       return tx

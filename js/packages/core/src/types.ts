@@ -1246,7 +1246,14 @@ export interface PatchBuilder {
    * @throws BarkparkValidationError on a non-array, non-string key, or system field.
    */
   unset(keys: string[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement array mutations. */
+  /**
+   * Insert `items` before or after the array item `selector` names, or replace
+   * it (Sanity's positional insert). The selector is a path such as
+   * `'tags[-1]'`, `'tags[0]'` or `'body[_key=="b1"]'`, sent as is. One insert
+   * per patch; it composes with the other ops in one commit.
+   * @throws BarkparkValidationError on an `at` other than before/after/replace,
+   *   an empty selector, a non-array `items`, or a second insert in one patch.
+   */
   insert(at: 'before' | 'after' | 'replace', selector: string, items: unknown[]): PatchBuilder
   /**
    * Append items to the END of a top-level array field. The `selector` is the
@@ -1262,7 +1269,12 @@ export interface PatchBuilder {
    *   selector, or a system field.
    */
   prepend(selector: string, items: unknown[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement patch.diffMatchPatch. */
+  /**
+   * Merge text edits into string fields: `{path: patchText}`, where the text
+   * is the `stringifyPatches` output of `@sanity/diff-match-patch`. A hunk that
+   * no longer matches is skipped server-side; repeated calls merge by path.
+   * @throws BarkparkValidationError on a non-object or a non-string patch text.
+   */
   diffMatchPatch(fields: Record<string, string>): PatchBuilder
   /** Send the patch as a single-op mutation. Supply `ifMatch` for optimistic concurrency. */
   commit(opts?: CommitOptions): Promise<MutateResult>
