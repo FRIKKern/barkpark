@@ -77,7 +77,7 @@ Read from the sheet and package.json; last changed on 2026-11-19.
 | Base styles and the one focus ring | [`css/base.css`](css/base.css) |
 | The checks | [`check/`](check/) in a browser, [`tests/`](tests/) without one; in CI the fast tests by `.github/workflows/js-tests.yml`, the browser check by `.github/workflows/barkui.yml`, one job per group of parts |
 | The blocks on these pages | [`build/status.mjs`](build/status.mjs) from the files; [`build/board.mjs`](build/board.mjs) from the task board |
-| The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs) |
+| The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs), on a hosted runner by `.github/workflows/barkui-readme-capture.yml`, run by hand |
 | Status, who does what | The BarkUI goal on Barkpark's task board |
 
 ## Layout
@@ -103,6 +103,7 @@ pnpm run build             # dist/showroom/index.html; opens from disk, no serve
 pnpm run check             # press every part in headless Chromium and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
+gh workflow run barkui-readme-capture.yml --ref <branch>   # the same on a hosted runner; commit its artifact
 node build/status.mjs      # refresh the block above from the sheet and package.json
 node build/board.mjs <goal-task-id>   # refresh the roadmap's block from the board (needs bp)
 node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
