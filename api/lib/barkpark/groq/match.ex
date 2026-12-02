@@ -64,12 +64,68 @@ defmodule Barkpark.Groq.Match do
     |> Enum.map(&hd/1)
   end
 
-  defp pattern_regexes(text) do
+  @doc """
+  The words a text must hold for `match?(text, pattern)` to be true: each
+  term of `pattern` made only of ASCII letters and digits, less a trailing
+  `*`, in lower case. Such a term matches a whole token, so the token, and
+  the text with the dots `match?/2` strips inside a word, hold it. Any other
+  term (a non-ASCII letter, `_`, a `.` the regex reads as any character, an
+  inner `*`) gives no word.
+  """
+  @spec words(String.t()) :: [String.t()]
+  def words(pattern) do
+    for term <- terms(pattern),
+        term =~ ~r/^[A-Za-z0-9]+\**$/,
+        uniq: true,
+        do: term |> String.trim_trailing("*") |> String.downcase()
+  end
+
+  # The Kelvin sign, the long s and the dotted and dotless i fold to ASCII
+  # letters under Unicode case rules, so their classes hold them too.
+  @folds %{"i" => "iIİı", "k" => "kKK", "s" => "sSſ"}
+
+  @doc """
+  A Postgres jsonpath that a document passes when the value at `path` holds
+  every one of `words`: a string, or a string in an array, as `match?/2`
+  reads both. Each letter is a class of what the case-insensitive Unicode
+  regex of `match?/2` takes for it, so no collation decides, and `[.]*`
+  between letters stands for the dots it strips. Any other value never
+  passes. It keeps every document `match?/2` keeps, and may keep more.
+  """
+  @spec jsonpath([String.t()], [String.t()]) :: String.t()
+  def jsonpath(path, words) do
+    at = Enum.map_join(path, &("." <> Jason.encode!(&1)))
+
+    tests =
+      Enum.map_join(words, " && ", fn word ->
+        "exists(@" <> at <> " ? (@ like_regex " <> Jason.encode!(word_regex(word)) <> "))"
+      end)
+
+    "lax $ ? (" <> tests <> ")"
+  end
+
+  defp word_regex(word) do
+    word
+    |> String.graphemes()
+    |> Enum.map_join("[.]*", fn ch ->
+      if ch =~ ~r/^[a-z]$/,
+        do: "[" <> Map.get(@folds, ch, ch <> String.upcase(ch)) <> "]",
+        else: ch
+    end)
+  end
+
+  defp terms(text) do
     text
     |> strip_edges()
     |> then(&Regex.scan(@pattern_term, &1))
-    |> Enum.flat_map(fn [term] ->
-      term = term |> String.slice(0, @max_term) |> String.replace("*", ".*")
+    |> Enum.map(fn [term] -> String.slice(term, 0, @max_term) end)
+  end
+
+  defp pattern_regexes(text) do
+    text
+    |> terms()
+    |> Enum.flat_map(fn term ->
+      term = String.replace(term, "*", ".*")
 
       # groq-js builds the regex from the raw term, so a `.` in a term matches
       # any character. Keep that, but never let an odd term crash the query.

@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
-  alias Barkpark.Groq.{Evaluator, LimitError, Pushdown, VirtualAsset}
+  alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
   alias Barkpark.Search.Views
@@ -705,7 +705,7 @@ defmodule Barkpark.Groq.DocumentSource do
     do: 0
 
   defp check_reads({:defined, _path, nil}), do: 1
-  defp check_reads({kind, _path, _a}) when kind in [:in, :member, :some, :ne], do: 1
+  defp check_reads({kind, _path, _a}) when kind in [:in, :member, :some, :ne, :match], do: 1
   defp check_reads(_check), do: 2
 
   # The conditions of a key that the indexes serve, on the stored `content`
@@ -1714,6 +1714,9 @@ defmodule Barkpark.Groq.DocumentSource do
     )
   end
 
+  # `a.b match "jo*"` only narrows; the evaluator applies `match` itself.
+  defp check_condition({:match, path, words}), do: jsonpath_condition(Match.jsonpath(path, words))
+
   # `a.b op v`: GROQ orders two numbers, two strings or two booleans and
   # answers null for any other pair, so the value at the path must have the
   # type of `v`. Numbers and booleans compare as jsonb, which orders numbers
@@ -2328,7 +2331,7 @@ defmodule Barkpark.Groq.DocumentSource do
     %{constraints | eq: kept, checks: constraints.checks ++ checks}
   end
 
-  # `slug.current in [...]` and `defined(slug.current)` the same way; and
+  # `slug.current in [...]`, `defined()` and `match` the same way; and
   # `!defined(slug.current)`, which a bare slug must NOT satisfy, keeps the
   # check and adds `!defined(slug)` for the declaring types only.
   defp widen_shape_checks(%{checks: checks} = constraints, positions, state) do
@@ -2339,7 +2342,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp widen_shape_check({kind, path, arg} = check, positions, _types, _state)
-       when kind in [:in, :defined] do
+       when kind in [:in, :defined, :match] do
     case shape_types(positions, path) do
       [] ->
         check
