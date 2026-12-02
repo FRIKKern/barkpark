@@ -25,11 +25,12 @@ export const UI_SDK_SHEETS = {
 // UI SDK writes a sheet at once only while the page has not yet painted. Once it has, a popup prepared then (the
 // showroom's script can run after the first paint on a loaded runner) has its reset and hidden sheet written in an
 // idle callback with no time limit (`ahead` in foundation/platform/style.js), which may come after the page is ready
-// and at rest. So a read that finds a UI SDK sheet of the baseline's missing waits for an idle callback of the guard's
-// own, asked for after UI SDK's, and reads again. Idle callbacks run in the order they were asked for, and the page's
-// worlds share the one list, so by then every write UI SDK put off before the first read has been made: a sheet
-// still missing is gone, as before. No sheet is let through for it. Only that read waits: a page with many others in
-// its renderer can go long without an idle moment, and UI SDK's own write waits for the same moment.
+// and at rest. So when a read's one finding is a UI SDK sheet of the baseline's missing, the guard waits for an idle
+// callback of its own, asked for after UI SDK's, and reads again; any other finding is red at once. Idle callbacks
+// run in the order they were asked for, and the page's worlds share the one list, so by then every write UI SDK put
+// off before the first read has been made: a sheet still missing is gone, as before. No sheet is let through for it.
+// Only that read waits: a page with many others in its renderer can go long without an idle moment, and UI SDK's
+// own write waits for the same moment.
 export const IDLE_MS = 10000
 export const NOT_IDLE = `the page was not idle once in ${IDLE_MS / 1000} s, when UI SDK would write its own sheets`
 
@@ -96,6 +97,9 @@ export async function styleReader(page) {
 
 /** Whether a UI SDK sheet the baseline holds is missing from the page: one UI SDK may not have written yet. */
 export const uiSdkMissing = (base, now) => base.sheets.some((b) => b.uiSdk && !now.sheets.some((s) => s.name === b.name))
+/** The baseline less the UI SDK sheets missing from the page: what else the page is held to while UI SDK may still
+    write those. */
+const lessMissing = (base, now) => ({ ...base, sheets: base.sheets.filter((b) => !(b.uiSdk && !now.sheets.some((s) => s.name === b.name))) })
 
 /** Whether a sheet left over after the pairing is UI SDK's own write since the baseline: its hidden sheet, or its
     reset holding every selector of a reset the baseline had (which it then stands for) or of none. */
@@ -137,14 +141,16 @@ export function styleChange(base, now) {
 export async function assertStyles(page, base, when) {
   const placed = page.barkPlacement ? await page.barkPlacement() : []
   // The placement fails first: a sheet's rule text may run over lines.
-  let now = await page.barkStyles()
+  const first = await page.barkStyles()
+  let said = styleChange(base, first)
   let late = null
-  if (uiSdkMissing(base, now)) {
+  // The guard waits only when a UI SDK sheet missing is the first read's one finding; any other finding is red at
+  // once, from that read, so nothing it saw can be gone by a later one.
+  if (said && !placed.length && uiSdkMissing(base, first) && !styleChange(lessMissing(base, first), first)) {
     const idle = await page.barkStyles(true)
-    if (idle) now = idle
+    if (idle) said = styleChange(base, idle)
     else late = NOT_IDLE
   }
-  const said = styleChange(base, now)
   const change = [...placed, said, said && late].filter(Boolean).join('; ')
   if (change) throw new Error(`styled outside part.css ${when}: ${change}`)
 }

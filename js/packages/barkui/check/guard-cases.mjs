@@ -1,7 +1,8 @@
 // The selftest's cases for UI SDK's own sheets (check/guard.mjs UI_SDK_SHEETS): a UI SDK tooltip woken by a press
 // step after the page was read grows UI SDK's reset sheet, and that passes; a rule the page writes into that sheet,
-// or a sheet of the page's own in UI SDK's form with one value changed, fails by the sheet's name; and a reset UI SDK
-// puts off to an idle moment that comes after the page is ready is waited for by the page's first read.
+// or a sheet of the page's own in UI SDK's form with one value changed, fails by the sheet's name; a reset UI SDK
+// puts off to an idle moment that comes after the page is ready is waited for by the page's first read, but a read
+// with any other finding fails at once, and a reset the page removes is still gone after the wait.
 import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -66,8 +67,10 @@ const HOLD_MS = 2000
 // In the page's own world from its first moment, before any of its script. UI SDK is told the page has painted, as it
 // has when the showroom's script runs after the first paint on a loaded runner, so it puts its sheet writes off to an
 // idle callback (style.js, `ahead`); and the page is kept busy, never idle, until HOLD_MS after it is ready, as a
-// loaded runner can keep it. It notes whether UI SDK's reset was there when the page became ready.
-const LATE = `(() => {
+// loaded runner can keep it. It notes whether UI SDK's reset was there when the page became ready. With `rogue`, the
+// page also holds a <style> of its own from ready until it is idle again: a finding the first read makes beside the
+// missing reset, gone by the time an idle moment comes.
+const late = (rogue) => `(() => {
   const by = performance.getEntriesByType.bind(performance)
   performance.getEntriesByType = (type) => (type === 'paint' ? [{ name: 'first-paint', entryType: 'paint', startTime: 0, duration: 0 }] : by(type))
   const seen = (globalThis.__lateReset = {})
@@ -77,17 +80,19 @@ const LATE = `(() => {
     const t = performance.now()
     while (performance.now() - t < 2) {}
     if (performance.now() < until) busy.port2.postMessage(0)
+    else document.getElementById('button-rogue')?.remove()
   }
   busy.port2.postMessage(0)
   new MutationObserver((_, o) => {
     if (!document.documentElement?.hasAttribute('data-ready')) return
     o.disconnect()
     seen.atReady = !!document.getElementById('ui-sdk-popover-reset')
+    if (${rogue}) document.head.append(Object.assign(document.createElement('style'), { id: 'button-rogue', textContent: '#button-after { color: #ff0000 }' }))
     until = performance.now() + ${HOLD_MS}
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ['data-ready'] })
 })()`
-/** The browser, but the first page of the context it makes runs LATE first (the reference page does not). */
-const lateBrowser = (browser) => ({
+/** The browser, but the first page of the context it makes runs `source` first (the reference page does not). */
+const lateBrowser = (browser, source) => ({
   newContext: async (options) => {
     const context = await browser.newContext(options)
     let first = true
@@ -99,7 +104,7 @@ const lateBrowser = (browser) => ({
           const cdp = await context.newCDPSession(page)
           // A script to evaluate on a new document runs only for a session with the Page domain on.
           await cdp.send('Page.enable')
-          await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: LATE })
+          await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source })
         }
         return page
       },
@@ -111,12 +116,13 @@ const lateBrowser = (browser) => ({
 const holdsReset = (read) => read.sheets.some((s) => s.uiSdk?.slots?.some((v) => v.startsWith('popover-')))
 
 /** The button's stage with the popover, built with no demo: its baseline, as the check reads it, holds UI SDK's reset;
-    the same page, whose reset UI SDK writes only when it is idle, HOLD_MS past ready, opened as a light opens it, has
-    no reset when it is ready, and its first read against that baseline passes, and a later one. */
-async function lateReset() {
+    the same page, whose reset UI SDK writes only when it is idle, HOLD_MS past ready, is opened as a light opens it.
+    `rows` gets the baseline and that page's first read, the page (or what open threw), and says what held. */
+async function lateReset(rogue, rows) {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
   const browser = await launch()
-  const rows = {}
+  const told = (e) => (console.log(`    ${String(e.message).split('\n')[0]}`), false)
+  const out = {}
   try {
     const dir = join(scratch, 'parts')
     cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
@@ -125,25 +131,33 @@ async function lateReset() {
     const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, bare: true })
     const url = pathToFileURL(built.file).href
     const base = await styleBaseline(browser, url)
-    rows["the baseline holds UI SDK's reset"] = holdsReset(base)
-    const told = (e) => (console.log(`    ${String(e.message).split('\n')[0]}`), false)
-    const ctx = { browser: lateBrowser(browser), url, part: 'button', errors: [], styles: base }
-    const page = await open(ctx).catch(told)
-    if (page) {
-      const seen = await page.evaluate(() => ({ ...globalThis.__lateReset, now: !!document.getElementById('ui-sdk-popover-reset') }))
-      rows['UI SDK had not written its reset when the page was ready, and has by the first read'] = seen.atReady === false && seen.now
-      rows['the first read passes, and a later one'] = await assertStyles(page, base, 'at the end').then(() => true, told)
-      rows['no page error'] = !ctx.errors.length || told(new Error(ctx.errors[0]))
-      await page.context().close()
-    } else rows['the first read passes, and a later one'] = false
+    out["the baseline holds UI SDK's reset"] = holdsReset(base)
+    const ctx = { browser: lateBrowser(browser, late(rogue)), url, part: 'button', errors: [], styles: base }
+    const page = await open(ctx).catch((e) => ((out.threw = String(e.message).split('\n')[0]), null))
+    Object.assign(out, await rows({ page, base, ctx, threw: out.threw, told }))
+    if (page) await page.context().close()
   } finally {
     await browser.close()
     rmSync(scratch, { recursive: true, force: true })
   }
-  const missed = Object.entries(rows).filter(([, v]) => !v).map(([k]) => k)
-  if (missed.length) console.log(`    not held: ${missed.join('; ')}`)
+  const missed = Object.entries(out).filter(([k, v]) => k !== 'threw' && !v).map(([k]) => k)
+  if (missed.length) console.log(`    not held: ${missed.join('; ')}${out.threw ? `; open threw: ${out.threw}` : ''}`)
   return !missed.length
 }
+// The page passes its reads once UI SDK has written its reset late.
+const latePasses = async ({ page, base, ctx, threw, told }) => {
+  if (!page) return { 'the first read passes, and a later one': told(new Error(threw)) }
+  const seen = await page.evaluate(() => ({ ...globalThis.__lateReset, now: !!document.getElementById('ui-sdk-popover-reset') }))
+  return {
+    'UI SDK had not written its reset when the page was ready, and has by the first read': seen.atReady === false && seen.now,
+    'the first read passes, and a later one': await assertStyles(page, base, 'at the end').then(() => true, told),
+    'no page error': !ctx.errors.length || told(new Error(ctx.errors[0])),
+  }
+}
+// The first read finds the reset missing and a <style> of the page's own: red at once, by that sheet's name, though
+// both would read as the build's by the time an idle moment came.
+const ROGUE = /^styled outside part\.css once the demo ran: a stylesheet the build did not put there \(<style#button-rogue>: #button-after/
+const rogueRed = async ({ page, threw }) => ({ "the first read fails by the page's own sheet, at once": !page && ROGUE.test(threw ?? '') })
 
 export const GUARD_CASES = [
   {
@@ -172,6 +186,20 @@ export const GUARD_CASES = [
   },
   {
     name: "the style guard: UI SDK's popover reset, put off to an idle moment that comes after the page is ready, is waited for, and the page's first read passes",
-    direct: lateReset,
+    direct: () => lateReset(false, latePasses),
+  },
+  {
+    name: "the style guard: a <style> of the page's own beside UI SDK's reset not yet written fails at once by its name, and is not waited past",
+    direct: () => lateReset(true, rogueRed),
+  },
+  {
+    name: "the style guard: a UI SDK reset the page removes is still gone once the guard has waited for an idle moment, and fails by name",
+    only: ['pressed'],
+    plant: all(
+      (d) => row(d, LATE_POPOVER),
+      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, '@ui-sdk/web/popover'] })),
+      (d) => inDemo(d, "document.getElementById('ui-sdk-popover-reset').remove()"),
+    ),
+    expect: failedSay(/styled outside part\.css once the demo ran: a stylesheet the build put there is gone \(<style#ui-sdk-popover-reset>\)/),
   },
 ]
