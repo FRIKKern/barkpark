@@ -293,6 +293,17 @@ export const driveSkins = (skins) => skins.slice(0, 1)
 /** The skins whose wide views a run reads: every skin, or, when the state drive is given a list of selectors (a
     narrowed drive, states.mjs), the drive's own skins alone. No other setting reads fewer. */
 export const viewSkins = (ctx, skins) => (Array.isArray(ctx.states) ? driveSkins(skins) : skins)
+/** One stop of the focus walk, as it stands after a Tab: `done` once focus has left the stage, or the ring on the
+    control a person sees (probes.mjs ring), a slider thumb for the input UI SDK hides in it (shownAs). */
+export const readStop = (page, name) =>
+  page.barkCheck((n) => {
+    const h = window.__barkCheck
+    const el = document.activeElement
+    if (!el || !document.querySelector(`[data-part="${n}"]`).contains(el)) return { done: true }
+    return el.matches(':focus-visible') ? { at: h.describe(h.shownAs(el)), ...h.ring(h.shownAs(el)) } : { at: h.describe(el), fail: 'focused but not :focus-visible' }
+  }, name)
+/** What one stop of the focus walk turns the focus light off with, by name. */
+export const stopFails = (r2) => (!r2.done && r2.fail ? [`focus on ${r2.at}: ${r2.fail}`] : [])
 export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const traces = {}
   const sig = {}
@@ -398,20 +409,14 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     for (let i = 0; i < 60; i++) {
       await press(page, 'Tab')
       await limit(page.barkCheck(() => window.__barkCheck.frame()), STEP_MS, 'a frame')
-      const r2 = await page.barkCheck((n) => {
-        const h = window.__barkCheck
-        const el = document.activeElement
-        if (!el || !document.querySelector(`[data-part="${n}"]`).contains(el)) return { done: true }
-        // The ring is read on the control a person sees: a slider thumb for the input UI SDK hides in it (shownAs).
-        return el.matches(':focus-visible') ? { at: h.describe(h.shownAs(el)), ...h.ring(h.shownAs(el)) } : { at: h.describe(el), fail: 'focused but not :focus-visible' }
-      }, part.name)
+      const r2 = await readStop(page, part.name)
       // Real keys can open a box in the top layer (a tooltip on focus) and close it before any reading.
       const unnamed = await unnamedNow(page, part)
       keep(() => {
         for (const f of unnamed) bad[scheme].push(`${at}: Tab to ${r2.at ?? 'past the stage'}: ${f}`)
         if (r2.done) return
         if (r2.ratio) Object.assign(focus, { min: Math.min(focus.min, r2.ratio), max: Math.max(focus.max, r2.ratio) })
-        if (r2.fail) bad[scheme].push(`${at}: focus on ${r2.at}: ${r2.fail}`)
+        for (const f of stopFails(r2)) bad[scheme].push(`${at}: ${f}`)
       })
       if (r2.done) break
     }
