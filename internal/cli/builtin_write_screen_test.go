@@ -168,9 +168,8 @@ func TestMigrateSchemasPoisonedReceiptRefuses(t *testing.T) {
 			var so, se bytes.Buffer
 			w := newWriter(&so, &se)
 			plan := migratePlan{
-				from:    migrateEndpoint{name: "src", url: src.URL, workspace: "default", project: "default"},
-				to:      migrateEndpoint{name: "dst", url: dst.URL, workspace: "default", project: "default"},
-				dataset: "production",
+				from: migrateEndpoint{name: "src", url: src.URL, workspace: "default", project: "default", dataset: "production"},
+				to:   migrateEndpoint{name: "dst", url: dst.URL, workspace: "default", project: "default", dataset: "production"},
 			}
 			count, errs := migrateSchemas(w, false, plan)
 			if count != 0 {
@@ -200,9 +199,8 @@ func TestMigrateSchemasHonestReceiptIsByteIdentical(t *testing.T) {
 	var so, se bytes.Buffer
 	w := newWriter(&so, &se)
 	count, errs := migrateSchemas(w, false, migratePlan{
-		from:    migrateEndpoint{name: "src", url: src.URL, workspace: "default", project: "default"},
-		to:      migrateEndpoint{name: "dst", url: dst.URL, workspace: "default", project: "default"},
-		dataset: "production",
+		from: migrateEndpoint{name: "src", url: src.URL, workspace: "default", project: "default", dataset: "production"},
+		to:   migrateEndpoint{name: "dst", url: dst.URL, workspace: "default", project: "default", dataset: "production"},
 	})
 	const want = "  ✓ schemas: 1 POSTed to target\n"
 	if count != 1 || len(errs) != 0 || so.String() != want {
