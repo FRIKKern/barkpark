@@ -2,15 +2,15 @@
 // page really draws behind it; what can open in the top layer and no layer names is a fail by name, open or not;
 // and a named box that opens late fails by name.
 import { clickOn, launch, press } from './acts.mjs'
-import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
-import { buildShowroom } from '../build/showroom.mjs'
+import { buildShowroom, skinNames, tokensPath } from '../build/showroom.mjs'
 import { open } from './proofs.mjs'
 import { readView, verdict } from './reading.mjs'
-import { all, both, each, edit, esc, inDemo, reasons, skinsSay } from './plants.mjs'
+import { all, both, DRAWN, each, edit, esc, inDemo, reasons, skinsSay } from './plants.mjs'
 import { FRAME, installCensus, LATE, looks, NOT_OWN, REFUSED, UNNAMED_CAN } from './layers.mjs'
 import { LISTS } from './motion.mjs'
 import { installHelpers, source } from './probes.mjs'
@@ -274,6 +274,38 @@ const censusRows = (n) => ({
 export const TOP_LAYER_ROWS = { popover: Object.keys(popoverRows()), unnamed: Object.keys(unnamedRows()), hint: Object.keys(hintRows()), census: Object.keys(censusRows()) }
 // Each top-layer case is `layers`: it opens its boxes by real input (a click, a hover, a Tab) or holds a refusal,
 // and runs in the selftest's rest job by its one rule (check/jobs.mjs).
+// Breaks planted where a reading needs less than every capture: in the menu's stage, which draws no graphic, read
+// with its list open. A graphic the reading does not count (a CSS background image, one loaded from a URL) and a
+// list that is see-through (no fill, a fill half see-through, an opacity under 1, or no fill in one skin alone) are
+// each red, by name, at the item they break.
+const MENU_BOX = '#menu-page-content'
+const OPEN = `on base with ${MENU_BOX} open: `
+const menuLight = (p, l) => p?.parts?.menu?.lights?.[l]
+const menuReasons = (p, l) => menuLight(p, l)?.fails ?? [menuLight(p, l)?.detail ?? '']
+const menuSays = (l, re) => (p) => !menuLight(p, l)?.pass && menuReasons(p, l).some((f) => re.test(f))
+const menuBoth = (re) => (p) => menuSays('skins', re)(p) && menuSays('schemes', re)(p)
+/** A text-only item that draws a fill under 3:1 against the ground of the open list: what is behind the list when
+    the list is see-through. */
+const FAINT = (id) => `#${id} { background-color: color-mix(in srgb, var(--ui-background) 85%, var(--ui-foreground)); }`
+const faintAt = (id, label) => new RegExp(`${esc(OPEN)}text-only ui-menu-item#${id} "${label}" draws its fill at [\\d.]+:1; drop it or meet 3:1$`)
+/** A solid black picture loaded from a URL: no element of the reading counts it as a graphic. */
+const BLACK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%23000'/%3E%3C/svg%3E")`
+// The skin whose list alone is see-through in the third run: not the first, so the run reads skins on both sides.
+const CLEAR_SKIN = skinNames(readFileSync(tokensPath, 'utf8'))[1]
+const skipRows = {
+  missed: {
+    'a CSS background image in the text colour under an item, which no reading counts as a graphic: its label does not draw': menuBoth(new RegExp(`${esc(OPEN)}${DRAWN} at ui-menu-item#menu-page-rename "Rename"`)),
+    'a black picture loaded from a URL under an item, which no reading counts as a graphic: its label does not draw in light': menuSays('skins', new RegExp(`${esc(OPEN)}${DRAWN} at ui-menu-item#menu-page-archive "Archive"`)),
+    'a list at opacity 0.9 over a faint item fill: the fill is under 3:1 against the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
+  },
+  clear: {
+    'a list with no fill in light and a fill half see-through in dark, over a faint item fill: the fill is under 3:1 against what the page draws behind the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
+  },
+  oneSkin: {
+    [`a list with no fill in ${CLEAR_SKIN} alone, over a faint item fill there: the fill is under 3:1 in both of its views`]: menuBoth(new RegExp(`^${CLEAR_SKIN} (light|dark) ${esc(OPEN)}text-only ui-menu-item#menu-page-duplicate`)),
+    'and in no view of another skin': (p) => ['skins', 'schemes'].every((l) => menuReasons(p, l).filter((f) => faintAt('menu-page-duplicate', 'Duplicate').test(f)).every((f) => f.startsWith(`${CLEAR_SKIN} `))),
+  },
+}
 export const LAYER_CASES = [
   {
     name: 'top layer: a named popover is read open, in every view',
@@ -341,6 +373,39 @@ export const LAYER_CASES = [
       },
       'document.write into the parsed page, refused by name': skinsSay(new RegExp(esc(REFUSED['document.write']))),
     }),
+  },
+  {
+    name: 'skipped captures: in the menu with its list open, a graphic no reading counts, a CSS background image or a picture loaded from a URL, and a list at opacity under 1, are each red by name',
+    part: 'menu',
+    only: ['skins'],
+    layers: true,
+    css: [
+      '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); }',
+      `#menu-page-archive { background-image: ${BLACK}; background-size: 100% 100%; }`,
+      `${MENU_BOX} { opacity: 0.9; }`,
+      FAINT('menu-page-duplicate'),
+    ].join('\n'),
+    expect: (p, ...rest) => each(skipRows.missed)(p, ...rest),
+  },
+  {
+    name: 'skipped captures: in the menu, a list with no fill or a fill half see-through, over a faint item fill, is red by name against what the page draws behind it',
+    part: 'menu',
+    only: ['skins'],
+    layers: true,
+    css: [
+      `html[data-color-scheme="light"] ${MENU_BOX} { background-color: transparent; }`,
+      `html[data-color-scheme="dark"] ${MENU_BOX} { background-color: color-mix(in srgb, var(--ui-background) 50%, transparent); }`,
+      FAINT('menu-page-duplicate'),
+    ].join('\n'),
+    expect: (p, ...rest) => each(skipRows.clear)(p, ...rest),
+  },
+  {
+    name: 'skipped captures: in the menu, a list with no fill in one skin alone, over a faint item fill there, is red by name in that skin and no other',
+    part: 'menu',
+    only: ['skins'],
+    layers: true,
+    css: [`html[data-skin="${CLEAR_SKIN}"] ${MENU_BOX} { background-color: transparent; }`, `html[data-skin="${CLEAR_SKIN}"] ${FAINT('menu-page-duplicate')}`].join('\n'),
+    expect: (p, ...rest) => each(skipRows.oneSkin)(p, ...rest),
   },
   {
     name: "top layer: the part's context holds the check's own two pages and no other, known by identity",
