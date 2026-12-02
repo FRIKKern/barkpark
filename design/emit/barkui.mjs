@@ -17,7 +17,7 @@
 //     --ui-border, --ui-input, --ui-ring, --ui-ring-border, --ui-primary,
 //     --ui-primary-foreground, --ui-destructive
 //   BarkUI's own:
-//     --bark-accent    the brand as readable text
+//     --bark-accent    ink, as --ui-foreground (no part reads it)
 //     --bark-selected  a selected fill, one step past muted
 //   Tones, one set per tone in success, warning, danger, info:
 //     --bark-<tone>             the tone itself (a dot, an icon, a solid fill)
@@ -96,12 +96,15 @@ export const BARKUI_NAMES = [
   // No 1:1 slot. UI SDK draws a focused control's edge in --ui-ring-border;
   // Barkpark draws its focused edges and outlines in --ring.
   ["--ui-ring-border", "ring"],
-  ["--ui-primary", "primary"],
-  ["--ui-primary-foreground", "primary-fg"],
+  // Barkpark has no brand colour: the main action is drawn in ink, the skin's
+  // text, with the ground's colour on it. These are UI SDK's own defaults
+  // (--ui-primary: var(--ui-foreground)), so ink on the ground keeps the body
+  // text's contrast in every skin and on every surface.
+  ["--ui-primary", "text"],
+  ["--ui-primary-foreground", "bg"],
   ["--ui-destructive", "status.danger"],
-  // No 1:1 slot. Barkpark's own `accent` slot is a decorative amber, not the
-  // brand; the brand as AA text is onTint.primary-text.
-  ["--bark-accent", "onTint.primary-text"],
+  // No part reads it; it is ink until it is removed.
+  ["--bark-accent", "text"],
   // No 1:1 slot. Studio's bg-accent is the neutral fill one step past
   // muted-surface that it uses for hover and selected rows.
   ["--bark-selected", "studioChrome.bg-accent"],

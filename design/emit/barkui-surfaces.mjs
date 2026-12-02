@@ -29,9 +29,10 @@
 //            foreground by base's own border offset. muted, the disabled fill,
 //            is the ground walked away from the foreground to 1.2:1, close to
 //            the ground and never like the primary fill, and selected one step
-//            further (1.44:1), so the foreground gains room on both; muted-foreground is
+//            further (1.44:1), so the foreground gains room on both (an ink
+//            ground with no room there steps toward the foreground); muted-foreground is
 //            the palest mix of the foreground into the muted fill that reads at
-//            4.5:1 on both fills and 3:1 on the ground, so disabled text is
+//            4.5:1 on both fills and on the ground, so disabled text is
 //            readable and clearly weaker than the foreground.
 //            input (the control edge) is that border walked toward the
 //            foreground with the deriver's contrast walk until it stands at 3:1
@@ -128,12 +129,12 @@ function depths(ground, mode) {
   return out;
 }
 
-// The palest mix of `fg` into `into` that reads at 4.5:1 on every fill and
-// 3:1 on `ground`.
+// The palest mix of `fg` into `into` that reads at 4.5:1 on every fill and on
+// `ground`.
 function quiet(fg, into, fills, ground) {
   for (let pct = 0; pct <= 100; pct++) {
     const c = css(mixOklch(fg, into, pct));
-    if (fills.every((f) => contrast(c, f) >= 4.5) && contrast(c, ground) >= 3) return c;
+    if ([...fills, ground].every((f) => contrast(c, f) >= 4.5)) return c;
   }
   return fg;
 }
@@ -179,8 +180,12 @@ function tonesOn(b, ground) {
   const out = { destructive: walkTo(b.destructive, ground, 4.5, side) };
   for (const t of TONES) {
     const fill = walkTo(b[t], ground, 3, -side);
+    let fg = fill === b[t] ? b[`${t}-foreground`] : css(parseColor(onAccent(fill).color));
+    // A walked fill's on-accent pick that reads under 4.5:1 on it is walked
+    // away from the fill until it does; the fill keeps its place on the ground.
+    if (fill !== b[t] && contrast(fg, fill) < 4.5) fg = walkTo(fg, fill, 4.5);
     out[t] = fill;
-    out[`${t}-foreground`] = fill === b[t] ? b[`${t}-foreground`] : css(parseColor(onAccent(fill).color));
+    out[`${t}-foreground`] = fg;
     out[`${t}-text`] = walkTo(b[`${t}-text`], ground, 4.5, side);
   }
   return out;
@@ -295,7 +300,10 @@ export function surfaceValues(base, raisedGround, primaryRing) {
     const towardFg = Math.sign(L(fg) - L(ground));
     // Disabled (muted) and selected fills step away from the foreground, so
     // both give its text more room; selected one step past muted.
-    const pMuted = stepOff(ground, -towardFg, MUTED_STEP), pSelected = stepOff(ground, -towardFg, MUTED_STEP ** 2);
+    // An ink ground at the end of the lightness range has no room away from the
+    // foreground; there both step toward it instead.
+    const side = contrast(stepOff(ground, -towardFg, MUTED_STEP ** 2), ground) >= MUTED_STEP ** 2 ? -towardFg : towardFg;
+    const pMuted = stepOff(ground, side, MUTED_STEP), pSelected = stepOff(ground, side, MUTED_STEP ** 2);
     const pBorder = atL(ground, L(ground) + towardFg * Math.abs(offset("border")));
     const primary = {
       background: ground, foreground: fg, muted: pMuted, "muted-foreground": quiet(fg, pMuted, [pMuted, pSelected], ground),
