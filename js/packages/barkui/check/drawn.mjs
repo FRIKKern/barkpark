@@ -148,7 +148,7 @@ export function installDrawn() {
     }
     // While a named top-layer box is open, what it covers or blocks is read with it closed instead (layers.mjs).
     items = items.filter((t) => !h.behind?.(t.el))
-    return { count: items.length, missing: [...new Set(items.filter((t) => t.key && !keyed.has(t.key)).map((t) => t.key))] }
+    return { count: items.length, graphics: items.filter((t) => t.kind === 'graphic').length, missing: [...new Set(items.filter((t) => t.key && !keyed.has(t.key)).map((t) => t.key))] }
   }
 
   const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'fill-rule', 'clip-rule', 'display', 'object-fit', 'object-position']

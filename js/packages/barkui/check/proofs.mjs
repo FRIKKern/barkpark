@@ -264,6 +264,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const views = viewList(viewSkins(ctx, skins))
   /** One view read on `page`; `keep` takes what it adds to the light. */
   const readAView = async (page, names, { skin, scheme }, keep) => {
+    page.barkTag = 'skins'
     const surfaceTo = async (x) => {
       await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, x])
       await settle(page)
@@ -491,7 +492,9 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
   let weakest = NONE
   let fails = []
   let side = null
+  const phoneLayered = { readings: 0, ms: 0 }
   const readAView = async (page, { skin, scheme }, keep) => {
+    page.barkTag = 'phone'
     const at = `${skin} ${scheme}`
     await view(page, skin, scheme)
     for (const surface of surfacesOf(ctx)) {
@@ -518,7 +521,10 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
         })
       }
       await readOne(where)
-      const open = await eachLayer(page, part, async (layer) => (await readOne(`${where} with ${layer.box} open`), []))
+      const p0 = Date.now()
+      const open = await eachLayer(page, part, async (layer) => (await readOne(`${where} with ${layer.box} open`), keep(() => phoneLayered.readings++), []))
+      const pms = Date.now() - p0
+      keep(() => (phoneLayered.ms += pms))
       keep(() => fails.push(...open.map((f) => `${where}: ${f}`)))
     }
     await page.barkCheck((n) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', 'base')), part.name)
@@ -531,12 +537,17 @@ export async function phone(ctx, part, skins, pages = VIEW_PAGES) {
     read: (page, v, keep) => readAView(page, v, keep),
     end: (page) => stillStyled(ctx, page, 'phone'),
   })
+  const phoneLayers = part.json.layers?.length ? `measured the top layer (phone): ${phoneLayered.readings} readings with a layer open, ${(phoneLayered.ms / 1000).toFixed(1)} s with opening and closing, ${phoneLayered.readings ? (phoneLayered.ms / 1000 / phoneLayered.readings).toFixed(2) : 0} s each` : null
+  if (phoneLayers) phoneLines.set(part.name, phoneLayers)
   if (side) return { ...light(false, side), views: count.line }
   fails = once(fails)
   if (count.fail) fails.push(count.fail)
   if (fails.length) return { ...light(false, fails[0], { fails }), views: count.line }
   return { ...light(true, `nothing scrolls sideways at 390px on ${surfacesOf(ctx).length < 2 ? 'base' : `all ${surfacesOf(ctx).length} surfaces`}; weakest drawn text ${fmt(text)}:1; ${drawsAll(weakest)}; control boundary ${fmt(edge)}:1 or more`), views: count.line }
 }
+
+/** THROWAWAY: the phone light's layer line, by part. */
+export const phoneLines = new Map()
 
 export async function noscript(ctx, part) {
   const page = await open(ctx, { js: false, scale: 2, height: 1600 })

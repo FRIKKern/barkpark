@@ -11,7 +11,8 @@ import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
 import { limit } from './limit.mjs'
-import { noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
+import { noscript, phone, phoneLines, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
+import { costLines } from './cost.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
 import { VIEW_PAGES } from './view-pages.mjs'
 import { launch, refusals } from './acts.mjs'
@@ -189,6 +190,8 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
       else if (k === 'layers') lines.push(`  measured the top layer: ${m.readings} readings with a layer open, ${m.seconds} s with opening and closing, ${m.readings ? (m.seconds / m.readings).toFixed(2) : 0} s each`)
       else if (m?.againstGround) lines.push(`  measured ${k}: against the ground ${m.againstGround.min} to ${m.againstGround.max}:1, against the primary fill ${m.againstPrimary.min} to ${m.againstPrimary.max}:1`)
       else if (m) lines.push(`  measured ${k}: ${m.min} to ${m.max}:1`)
+    if (phoneLines.has(part.name)) lines.push(`  ${phoneLines.get(part.name)}`)
+    for (const c of costLines(part.name)) lines.push(`  ${c}`)
     if (failed) for (const l of Object.values(lights)) if (l.pass) Object.assign(l, { pass: false, detail: `the run failed (${failed.slice(0, 160)})` })
     for (const l of Object.values(lights)) l.surfaces = surfacesOf(ctx)
     for (const l of lines) log(l)

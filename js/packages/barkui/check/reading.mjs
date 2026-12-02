@@ -3,6 +3,7 @@
 // boundary.mjs). All of it goes through the check's own isolated world and CDP.
 import { capture } from './capture.mjs'
 import { UNNAMED } from './layers.mjs'
+import { add, bump, tagOf } from './cost.mjs'
 const fmt = (n) => n.toFixed(2)
 
 /** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. */
@@ -14,6 +15,10 @@ export async function readView(page, part, waits = []) {
   const scale = page.barkScale
   // Every capture goes through capture.mjs: the page at rest, or red by name.
   const shoot = (clip) => capture(page, world, clip)
+  const tag = tagOf(page)
+  let kind = 'closed'
+  let t = performance.now()
+  const lap = (step) => { const now = performance.now(); add(part.name, tag, kind, step, now - t); t = now }
   // The stage's box, widened to whole CSS pixels (so whole device pixels too): a capture's pixels are the page's own.
   // With a box of the part's layers open in the top layer, the capture covers that box too, and what the page draws
   // behind it is captured first with the open boxes hidden (layers.mjs).
@@ -43,6 +48,9 @@ export async function readView(page, part, waits = []) {
     if (hosts.length) throw new Error(`the check could not read (not a fault of the part): unread: shadow root at ${hosts.slice(0, 3).join('; ')}`)
   }
   const open = await world(([s, b]) => window.__barkCheck.layers(document.querySelector(s), b), [sel, (part.json.layers ?? []).map((l) => l.box)])
+  kind = open.boxes.length ? 'layer' : 'closed'
+  bump(part.name, tag, kind, 'n')
+  if (open.boxes.length && !(await world(() => window.__barkCheck.seeThrough()))) bump(part.name, tag, kind, 'noUnder')
   const clip = await world(([s, boxes]) => {
     const r = document.querySelector(s).getBoundingClientRect()
     const all = [{ x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height }, ...boxes]
@@ -50,6 +58,7 @@ export async function readView(page, part, waits = []) {
     const y = Math.floor(Math.min(...all.map((b) => b.y)))
     return { x, y, w: Math.ceil(Math.max(...all.map((b) => b.x + b.w))) - x, h: Math.ceil(Math.max(...all.map((b) => b.y + b.h))) - y }
   }, [sel, open.boxes])
+  lap('rest, shadow look, layers, clip')
   if (open.boxes.length) {
     try {
       await world(async () => (window.__barkCheck.hideLayers(true), await window.__barkCheck.frame()))
@@ -60,18 +69,23 @@ export async function readView(page, part, waits = []) {
     }
   }
   try {
+    lap('under (hide, capture, decode)')
     const can = page.barkCensus ? await page.barkCensus(part) : []
-    return { ...(await readNow(page, part, waits, { sel, world, scale, shoot, clip })), unnamed: open.unnamed, can }
+    lap('census')
+    return { ...(await readNow(page, part, waits, { sel, world, scale, shoot, clip, lap, bumpG: () => bump(part.name, tag, kind, 'noGraphic') })), unnamed: open.unnamed, can }
   } finally {
     if (open.boxes.length) await world(() => window.__barkCheck.under(null))
   }
 }
 
-async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
+async function readNow(page, part, waits, { sel, world, scale, shoot, clip, lap, bumpG }) {
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
-  const { missing } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
+  lap('bounds')
+  const { missing, graphics } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
+  if (!graphics) bumpG()
+  lap('things')
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
@@ -83,6 +97,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     const png = await capture(ref.page, ref.world, at)
     await world((list) => window.__barkCheck.keep(list), await ref.world(([p, c, k]) => window.__barkCheck.measureAlone(p, c, k), [png, at, scale]))
   }
+  lap('references')
   // A caret blinks, so it could be in one capture and not another by chance: every capture is taken without it.
   // A selection is painted in the browser's colours, not the field's: every capture is taken with it painted plain.
   let drawn
@@ -94,10 +109,13 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
       window.__barkCheck.selection(false)
       await window.__barkCheck.frame()
     })
+    lap('caret and selection off')
     drawn = await shoot(clip)
+    lap('capture drawn')
     for (const what of ['glyphs', 'graphics']) {
       await world(async (w) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame()), what)
       without[what] = await shoot(clip)
+      lap(`capture no ${what} (unpaint, frame, shot)`)
     }
   } finally {
     await world(async () => {
@@ -107,8 +125,10 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
       await window.__barkCheck.frame()
     })
   }
+  lap('paint again')
   const pairs = waits.map((w) => [w.text, w.ground])
   const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics, clip, scale, sel, pairs])
+  lap('judge (3 decodes and ink)')
   return { ...seen, bounds }
 }
 

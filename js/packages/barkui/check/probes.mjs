@@ -21,6 +21,16 @@ export function installHelpers(lists) {
   /** A box the browser draws in the top layer (an open popover, a modal dialog): it is drawn over the page,
       not inside its DOM parent, so nothing of its ancestors is behind it, fades it or paints its ground. */
   const TOP = ':popover-open, :modal'
+  // THROWAWAY: whether any element in an open top-layer box would read its ground from the capture behind the box
+  // (the same walk effectiveBg makes).
+  const seeThrough = () => [...document.querySelectorAll(TOP)].some((b) => [b, ...b.querySelectorAll('*')].some((el) => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const c = rgba(getComputedStyle(n).backgroundColor)
+      if (c[3] >= 1) return false
+      if (n.matches(TOP)) return rgba(getComputedStyle(n, '::backdrop').backgroundColor)[3] < 1
+    }
+    return false
+  }))
   const effectiveBg = (el) => {
     const layers = []
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
@@ -543,7 +553,7 @@ export function installHelpers(lists) {
       ;(state.restyled ??= {})[place] = (state.restyled[place] ?? 0) + 1
     }
   }
-  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, ring, seen, shownAs, state }
+  window.__barkCheck = { seeThrough, TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, ring, seen, shownAs, state }
 }
 
 /** Turns a function written in press.mjs into source the page can run. */

@@ -35,6 +35,7 @@ import { click, pointTo, press } from './acts.mjs'
 import { limit } from './limit.mjs'
 import { HOLDER_UNREAD, HOLDERS_UNLISTED, placementSource, SHADOW_ABOVE } from './placement.mjs'
 import { source } from './probes.mjs'
+import { add, tagOf } from './cost.mjs'
 
 const STEP_MS = 5000
 
@@ -403,6 +404,8 @@ export async function eachLayer(page, part, read) {
   const fails = []
   for (const layer of part.json.layers ?? []) {
     const name = `the layer ${layer.box}`
+    let t0 = performance.now()
+    let readMs = 0
     try {
       await limit(drive(page, part, layer.open, `opening ${name}`), STEP_MS, `opening ${name}`)
       for (const f of await unnamedNow(page, part)) fails.push(`after opening ${name}: ${f}`)
@@ -410,7 +413,9 @@ export async function eachLayer(page, part, read) {
         fails.push(LATE(name))
         continue
       }
+      const r0 = performance.now()
       fails.push(...(await read(layer)))
+      readMs = performance.now() - r0
     } catch (e) {
       fails.push(String(e.message).split('\n')[0])
     } finally {
@@ -421,6 +426,7 @@ export async function eachLayer(page, part, read) {
       } catch (e) {
         fails.push(String(e.message).split('\n')[0])
       }
+      add(part.name, tagOf(page), 'layer', 'open and close (drive, census, isOpen)', performance.now() - t0 - readMs)
     }
   }
   return fails
