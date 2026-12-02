@@ -16,14 +16,25 @@ export const findReplaceKey = new PluginKey("bpFindReplace");
 
 const EMPTY = { query: "", caseSensitive: false, matches: [], active: -1 };
 
+// Lowercase one character at a time, keeping any character whose lowercase has another
+// length ("İ" lowercases to two units), so every index in the result is the source index.
+function foldCase(text) {
+  let out = "";
+  for (const ch of text) {
+    const lower = ch.toLowerCase();
+    out += lower.length === ch.length ? lower : ch;
+  }
+  return out;
+}
+
 // Every [from, to) of `query` in the doc's text nodes (a match never crosses a node).
 export function findMatches(doc, query, caseSensitive) {
   if (!query) return [];
-  const needle = caseSensitive ? query : query.toLowerCase();
+  const needle = caseSensitive ? query : foldCase(query);
   const matches = [];
   doc.descendants((node, pos) => {
     if (!node.isText) return true;
-    const hay = caseSensitive ? node.text : node.text.toLowerCase();
+    const hay = caseSensitive ? node.text : foldCase(node.text);
     let i = hay.indexOf(needle);
     while (i !== -1) {
       matches.push({ from: pos + i, to: pos + i + query.length });
