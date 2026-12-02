@@ -1370,6 +1370,9 @@ defmodule PDS.Census do
     # task-c6cbf346a07ff01e: the dated (Sanity) twin of the mutate door above, the same
     # action and the same receipt; only Sanity's exact-id semantics differ.
     {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/mutate/:dataset", "BarkparkWeb.MutateController", :mutate, :status_only_receipt},
+    # Sanity's Actions API: the actions run as one mutate batch; the answer is
+    # Sanity's `{transactionId}`, no `ok: true` literal.
+    {:post, "/w/:workspace_slug/p/:project_slug/v:api_version/data/actions/:dataset", "BarkparkWeb.ActionsController", :actions, :status_only_receipt},
     {:post, "/w/:workspace_slug/p/:project_slug/v1/data/presence/:dataset/focus", "BarkparkWeb.PresenceController", :focus, :status_only_receipt},
     # task-936472b77285df5b — leave's own answer (`%{left: true, sessionId: sid}`)
     # is built from the REQUEST's own sessionId echoed back plus a bare literal,
