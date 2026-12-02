@@ -46,6 +46,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PublishedView
+  alias BarkparkWeb.Studio.Desk.RefBirth
   alias BarkparkWeb.Studio.Desk.RefCreate
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
@@ -322,6 +323,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       %{} = next ->
         # A reference field's Create: its pane names the field (`RefCreate`).
         {next, socket} = RefCreate.attach(next, params, socket)
+        # And the parent follows its birth (`RefBirth`).
+        socket = RefBirth.hold(socket, next, params)
 
         {:noreply,
          socket
@@ -481,6 +484,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> HistoryPanel.follow()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
+      |> RefBirth.follow()
       |> NewDoc.settle()
       |> SlugInUse.refresh()
       |> JustSaved.follow()
