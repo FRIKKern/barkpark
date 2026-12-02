@@ -3959,6 +3959,9 @@ defmodule BarkparkWeb.Router do
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    # Sanity's export, read by `@sanity/export` and `sanity dataset export`:
+    # the same stream and gates, Sanity's line shape, `?types=a,b`.
+    get("/v:api_version/data/export/:dataset", ExportController, :sanity_export)
     get("/v1/data/analytics/:dataset", AnalyticsController, :index)
     # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the
     # masters an author may insert into paper :slug. Writes (save/insert/

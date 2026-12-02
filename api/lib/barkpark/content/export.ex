@@ -26,6 +26,8 @@ defmodule Barkpark.Content.Export do
   import Barkpark.Content.Scope,
     only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2, scope_to_owner: 2]
 
+  @chunk_rows 500
+
   @doc """
   Stream all documents for a dataset as envelope maps. Optionally filter by type.
 
@@ -52,9 +54,16 @@ defmodule Barkpark.Content.Export do
   provable no-op for her and the NDJSON is byte-identical (grants only ADD
   access). Pinned by
   `test/barkpark_web/integration/export_revision_grant_narrowing_test.exs`.
+
+  `opts[:types]` narrows to a list of types, as `opts[:type]` does to one.
+  `opts[:shape]` reshapes each rendered envelope, given its type's schema (the
+  Sanity-shaped export renders GROQ's raw document). The cursor reads 500 rows
+  at a time, so memory stays flat whatever the dataset size.
   """
   def export_stream(dataset, opts \\ []) do
     type = Keyword.get(opts, :type)
+    types = Keyword.get(opts, :types)
+    shape = Keyword.get(opts, :shape, fn doc, _schema -> doc end)
     workspace_id = Keyword.get(opts, :workspace_id)
     project_id = Keyword.get(opts, :project_id)
     caller_context = Keyword.get(opts, :caller_context)
@@ -66,12 +75,15 @@ defmodule Barkpark.Content.Export do
     |> then(fn q ->
       if type, do: where(q, [d], d.type == ^type), else: q
     end)
+    |> then(fn q ->
+      if types, do: where(q, [d], d.type in ^types), else: q
+    end)
     |> scope_owner_rows(dataset, opts)
     |> apply_perspective(Keyword.get(opts, :perspective, :raw))
-    |> Repo.stream()
+    |> Repo.stream(max_rows: @chunk_rows)
     |> Stream.transform(%{}, fn doc, schema_cache ->
       {schema, schema_cache} = fetch_schema(schema_cache, doc.type, dataset, opts)
-      {[Envelope.render(doc, schema, caller_context)], schema_cache}
+      {[shape.(Envelope.render(doc, schema, caller_context), schema)], schema_cache}
     end)
   end
 
