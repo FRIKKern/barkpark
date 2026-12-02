@@ -324,6 +324,87 @@ defmodule Barkpark.Content.Revisions do
     |> owner_filtered(dataset, opts)
   end
 
+  @doc """
+  The revision that held twin `doc_id` at `at`: its newest revision at or
+  before that instant, for Sanity's history read by `?time=`
+  (`BarkparkWeb.HistoryDocumentsController`).
+
+  A revision's `doc_id` is always the published id, so the twin is told by
+  `status` (`twin?/2`). The draft's timeline also holds the `publish` and the
+  `delete` that removed it, the published one the `unpublish`; a twin whose
+  newest row by then is such an end, or a `discardDraft`, did not exist then and
+  answers `{:error, :not_found}`, as one with no row by then does.
+
+  Scoping is `get_revision_by_rev/3`'s: dataset, workspace, grants and the owner
+  rule; a BPML push's rows are never the answer.
+  """
+  def get_revision_at(doc_id, dataset, %DateTime{} = at, opts \\ []) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+    draft? = Content.draft?(doc_id)
+
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(doc_id) and r.inserted_at <= ^at)
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+    |> timeline(draft?)
+    |> scope_to_dataset(dataset, opts)
+    # global-read: get_revision_by_rev/3's clauses (dataset, workspace-or-global, grants, owner rule); its one caller is a scoped route
+    |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_scope_to_grants(opts)
+    |> order_by([r], desc: r.inserted_at, desc: r.id)
+    |> limit(1)
+    |> Repo.one()
+    |> still_there(draft?)
+    |> owner_filtered(dataset, opts)
+  end
+
+  @doc """
+  Whether `rev` is a revision of twin `doc_id`. The publish path is the only
+  writer of status `"published"`, and the writer coerces it to `"draft"` on a
+  `drafts.` row, so a `"published"` row is the published twin's and any other
+  status the draft's.
+  """
+  def twin?(%Revision{} = rev, doc_id) do
+    rev.doc_id == Content.published_id(doc_id) and
+      Content.draft?(doc_id) == (rev.status != "published")
+  end
+
+  @doc """
+  When `rev`'s document was first recorded: its oldest revision's `inserted_at`,
+  in the row's own workspace, project and dataset.
+  """
+  def first_recorded_at(%Revision{} = rev) do
+    Revision
+    |> where([r], r.doc_id == ^rev.doc_id and r.type == ^rev.type and r.dataset == ^rev.dataset)
+    |> same_column(:workspace_id, rev.workspace_id)
+    |> same_column(:project_id, rev.project_id)
+    |> select([r], min(r.inserted_at))
+    |> Repo.one()
+  end
+
+  defp same_column(query, column, nil), do: where(query, [r], is_nil(field(r, ^column)))
+  defp same_column(query, column, value), do: where(query, [r], field(r, ^column) == ^value)
+
+  defp timeline(query, true),
+    do:
+      where(
+        query,
+        [r],
+        is_nil(r.status) or r.status != "published" or r.action in ["publish", "delete"]
+      )
+
+  defp timeline(query, false),
+    do: where(query, [r], r.status == "published" or r.action == "unpublish")
+
+  defp still_there(%Revision{action: action}, true)
+       when action in ["publish", "discardDraft", "delete"],
+       do: nil
+
+  defp still_there(%Revision{action: action}, false) when action in ["unpublish", "delete"],
+    do: nil
+
+  defp still_there(rev, _draft?), do: rev
+
   # ── The owner rule on history (OWNER RULING 2026-10-03 #9) ─────────────────
   #
   # A revision carries no `owner_id`, so on an `owner_scoped` type its
