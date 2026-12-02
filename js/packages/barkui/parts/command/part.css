@@ -5,8 +5,9 @@
    the arrows move the highlight, so the list is pointed at by aria-activedescendant, never focused.
    The palette is one box with the text field's --ui-input edge, the sheet's ground and text. The search box inside
    it carries the same edge of its own, so it stands at 3:1 as a control. The list keeps UI SDK's 18rem cap and
-   scrolls past it; the stage's list fits under it. The highlighted command is drawn on --ui-primary, so it stands
-   at 3:1 like a filled button; every other command is text only. A disabled command keeps UI SDK's faded look, as
+   scrolls past it; the stage's list fits under it. The highlighted command takes a quiet --ui-muted-pressed fill with
+   --ui-foreground words and a 2px --ui-foreground bar on its leading edge, which stands at 3:1 (see the rule); every
+   other command is text only. A disabled command keeps UI SDK's faded look, as
    the menu's does; it never takes the highlight, since UI SDK's arrows pass over it and the pointer does not land
    on it. A pending command (its action still running) keeps its label at full strength, UI SDK's fade off, with
    three still dots after it, drawn as background layers; UI SDK refuses a second run while it is pending. A turning
@@ -87,9 +88,29 @@ ui-command-empty:not(:defined) {
   color: var(--ui-foreground);
 }
 
+[data-slot="command-item"] {
+  position: relative;
+}
+
+/* The highlighted row: a quiet --ui-muted-pressed fill with --ui-foreground words, and a 2px --ui-foreground bar on
+   its leading edge, laid out of flow inside the row so its words do not move. Focus stays in the text box here, so
+   no ring marks the row; the bar stands at 3:1 on the fill and on the list. A left bar is the owner's explicit
+   choice for the four lists whose focus stays in a text box (2026-12-02), over the look rule of no bars. The row's
+   leading corners turn square under the bar. */
 [data-slot="command-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-primary);
-  color: var(--ui-primary-foreground);
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+  background: var(--ui-muted-pressed);
+  color: var(--ui-foreground);
+
+  &::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    inline-size: 2px;
+    background: var(--ui-foreground);
+  }
 }
 
 [data-slot="command-item"][data-pending] {
