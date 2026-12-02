@@ -69,6 +69,13 @@ import { DEFAULT_THEME, loadThemes, themePalette } from "./source.mjs";
 import { alpha, hsl, STATUS_ROLES } from "./vocab.mjs";
 import { depthKey, DEPTHS, pointedName, SURFACE_ROLES, SURFACES, surfaceValues } from "./barkui-surfaces.mjs";
 
+// BarkUI's skins and its default, under their own names. (This first step only
+// names today's list; the neutral skin and its place as default follow.)
+export const BARKUI_DEFAULT_SKIN = DEFAULT_THEME;
+export function barkuiSkins(themes = loadThemes()) {
+  return themes;
+}
+
 const TONE_NAMES = { ok: "success", warn: "warning", danger: "danger", info: "info" };
 
 // The focus halo's alpha, one for both modes: ink at it stands 1.33 to 1.58:1
