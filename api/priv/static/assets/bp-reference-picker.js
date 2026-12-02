@@ -143,7 +143,7 @@ class BpReferencePicker extends HTMLElement {
     const held = this._value || (this._prior && this._prior.value);
     const ref = refs.find((r) => r && r.path === field && r.id === held && (r.missing === true || typeof r.title === "string"));
     if (!field || !held || !ref) return;
-    // No document holds the id: the card says so (odd-refs.spec:35). A
+    // No document holds the id: the card says so (odd-refs.spec.ts J27). A
     // later answer with a title (the document came back) draws it again.
     if (ref.missing === true) {
       this._missing = held;
