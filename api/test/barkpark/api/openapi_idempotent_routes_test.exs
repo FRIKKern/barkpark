@@ -255,6 +255,21 @@ defmodule Barkpark.Api.OpenApiIdempotentRoutesTest do
     {%{}, %{"mutations" => [%{"create" => %{"_id" => id, "_type" => "post", "title" => id}}]}}
   end
 
+  defp recipe_for("/data/actions/:dataset", _ctx) do
+    id = "openapi-idem-#{System.unique_integer([:positive])}"
+
+    {%{},
+     %{
+       "actions" => [
+         %{
+           "actionType" => "sanity.action.document.create",
+           "publishedId" => id,
+           "attributes" => %{"_type" => "post", "title" => id}
+         }
+       ]
+     }}
+  end
+
   defp recipe_for("/data/doc/:dataset/:type/:doc_id/ops", ctx) do
     {id, rev} = ops_doc!(ctx)
     op = %{"op" => "append-block", "block" => para("p1")}
