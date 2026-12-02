@@ -143,12 +143,13 @@ Server cache: every successful `connect` upserts into `known_servers` in `~/.con
 
 ## `bp migrate`
 
-Copies documents between saved servers. Dry-run by default; `--yes` gates writes. Cloud-target guard prints `⚠ writing N docs to <url> [cloud]`. Uses `createOrReplace` mutations keyed by `_id` (both drafts and published via `perspective=raw`). 50 docs/batch, paged 100 at a time from source.
+Copies documents between saved servers. Dry-run by default; `--yes` gates writes. Cloud-target guard prints `⚠ writing N docs to <url> [cloud]`. Uses `createOrReplace` mutations keyed by `_id` (both drafts and published via `perspective=raw`). 50 docs/batch, paged 100 at a time from source. `--to-dataset <name>` writes into another dataset, on the same server too. `--media` copies media files with their asset ids first (another server only).
 
 ```bash
 bp migrate local barkpark               # dry-run plan (nothing written)
 bp migrate local barkpark --type post --yes   # execute one type
 bp migrate prod local --include-schemas --yes -o json
+bp migrate local local --dataset production --to-dataset staging --include-schemas --yes
 ```
 
 ## `bp make` · `bp seed` · `bp tinker` (authoring + dev built-ins)
