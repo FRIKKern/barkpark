@@ -15,4 +15,12 @@ Application.put_env(
   )
 )
 
+# The boot codelist seeders (ONIX, Thema) as prod runs them: config/test.exs turns both
+# off, and codelist / native-fields specs then find "no codelist registered". About 5 MB
+# parsed at boot, a few seconds. RIG_CODELISTS=0 skips them.
+if System.get_env("RIG_CODELISTS", "1") != "0" do
+  Application.put_env(:barkpark, :run_boot_codelist_seeders, true)
+  Application.put_env(:barkpark, :seed_bundled_codelist_snapshots, true)
+end
+
 {:ok, _} = Application.ensure_all_started(:barkpark)

@@ -279,6 +279,10 @@ defmodule BarkparkWeb.Components.FieldInputs do
     """
   end
 
+  # In the desk a datetime is the TanStack Studio's text box (`Fields.DeskDatetime`).
+  def input(%{field: %{"type" => "datetime"}, id_prefix: ""} = assigns),
+    do: BarkparkWeb.Components.Fields.DeskDatetime.datetime(assigns)
+
   # A datetime shows local wall time and saves a UTC instant (owner ruling
   # #46). The HIDDEN input carries the name and the stored value and is the
   # only control the form posts; the nameless picker is the editor's view,

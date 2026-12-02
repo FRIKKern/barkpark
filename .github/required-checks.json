@@ -1011,6 +1011,14 @@
     {
       "context": "BarkUI check, group 8",
       "reason": "S6 LEAF OF AN EXCLUDED AGGREGATOR: barkui.yml job `barkui-check`, an upstream `needs` of `BarkUI showroom check`, which is excluded (S7, held for the owner). Group 8 of the showroom check's job matrix, one group of parts per job, made from the part folders by check/jobs.mjs; it renders only when the split has 8 or more groups. Rows exist for groups 1 to 8, the most the split can make with the proof knob at its ceiling; a test in js/packages/barkui/tests/workflow.test.mjs reds when it could make more. Promoting a leaf would re-implement the aggregator at leaf granularity and pin its internals as a contract. ADDED BY HAND 2026-11-20 (task-3a8552dc2063494a)."
+    },
+    {
+      "context": "GROQ bench (Barkpark vs Sanity)",
+      "reason": "S7 EXCLUDED BY DECISION, and S4 in effect. TOPOLOGY: .github/workflows/groq-bench.yml job `bench` has NO `pull_request:`, `push:` or `schedule:` arm; its only trigger is workflow_dispatch (mode `measure`), so on a PR head this name is ABSENT, and a required absent context reports 'expected' forever (D18). A dispatched run still attaches a check run to the dispatched head, which is why it needs a row here. THE DECISION GROUND: it is a benchmark against an outside service (Sanity's public API), run on request and read by the person who asked; its numbers are not a pass/fail contract and must never gate a merge. ADDED BY HAND 2026-12-02 (task-feb33889f4c33ce3) with the workflow itself, so NO head has rendered it yet: the string is the job's static `name:` literal. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
+    },
+    {
+      "context": "GROQ bench summary (committed runs)",
+      "reason": "S7 EXCLUDED BY DECISION, and S4 in effect. TOPOLOGY: .github/workflows/groq-bench.yml job `summarize` has NO `pull_request:`, `push:` or `schedule:` arm; its only trigger is workflow_dispatch (mode `summarize`), so on a PR head this name is ABSENT, and a required absent context reports 'expected' forever (D18). A dispatched run still attaches a check run to the dispatched head, which is why it needs a row here. THE DECISION GROUND: it is a benchmark against an outside service (Sanity's public API), run on request and read by the person who asked; its numbers are not a pass/fail contract and must never gate a merge. ADDED BY HAND 2026-12-02 (task-feb33889f4c33ce3) with the workflow itself, so NO head has rendered it yet: the string is the job's static `name:` literal. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
     }
   ]
 }

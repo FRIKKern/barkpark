@@ -1,0 +1,1060 @@
+{
+  "generated": "2026-12-01T23:24:15.745Z",
+  "runs": [
+    {
+      "started": "2026-12-01T22:58:42.879Z",
+      "finished": "2026-12-01T23:03:01.248Z",
+      "runner": {
+        "region": "eastus2",
+        "os": "Linux 7.0.0-1020-azure",
+        "image": "ubuntu26",
+        "imageVersion": "20261122.9.1",
+        "cpus": 4,
+        "node": "v22.23.5",
+        "githubRunId": "46764025527"
+      },
+      "method": {
+        "warm": 30,
+        "cold": 3,
+        "gapMs": 250,
+        "concurrency": 1,
+        "apiVersion": "v2025-02-19",
+        "ignoredKeys": [
+          "_rev",
+          "_createdAt",
+          "_updatedAt"
+        ]
+      },
+      "targets": [
+        {
+          "id": "barkpark",
+          "endpoint": "http://localhost:4000/w/default/p/default/v2025-02-19/data/query/bench-groq-20261201",
+          "nonce": true,
+          "auth": true
+        },
+        {
+          "id": "sanity-api",
+          "endpoint": "https://zp7mbokg.api.sanity.io/v2025-02-19/data/query/production",
+          "nonce": true,
+          "auth": false
+        },
+        {
+          "id": "sanity-cdn",
+          "endpoint": "https://zp7mbokg.apicdn.sanity.io/v2025-02-19/data/query/production",
+          "nonce": true,
+          "auth": false
+        }
+      ],
+      "barkpark": {
+        "commit": "8104a198b824f34b9dacf867c6e6a48ad2db5671",
+        "version": "0.2.41.0",
+        "where": "same runner, compose stack on localhost (no network hop)",
+        "dataset": "bench-groq-20261201"
+      },
+      "sanity": {
+        "project": "zp7mbokg",
+        "dataset": "production"
+      },
+      "source": {
+        "endpoint": "https://zp7mbokg.api.sanity.io/v2025-02-19/data/query/production",
+        "query": "*[!(_type match \"sanity.*\")] | order(_id asc)",
+        "fetchedAt": "2026-12-01T22:55:19.911Z",
+        "documents": 203,
+        "byType": {
+          "screening": 3,
+          "movie": 14,
+          "person": 186
+        },
+        "sha256": "5739462c828430bf75ea0f30ccdae5acd759ceeb7614eb82e530f25f8babcd0f"
+      },
+      "sanityRequests": 682
+    },
+    {
+      "started": "2026-12-01T23:16:43.577Z",
+      "finished": "2026-12-01T23:21:04.989Z",
+      "runner": {
+        "region": "northcentralus",
+        "os": "Linux 7.0.0-1020-azure",
+        "image": "ubuntu26",
+        "imageVersion": "20261122.9.1",
+        "cpus": 4,
+        "node": "v22.23.5",
+        "githubRunId": "46766293753"
+      },
+      "method": {
+        "warm": 30,
+        "cold": 3,
+        "gapMs": 250,
+        "concurrency": 1,
+        "apiVersion": "v2025-02-19",
+        "ignoredKeys": [
+          "_rev",
+          "_createdAt",
+          "_updatedAt"
+        ]
+      },
+      "targets": [
+        {
+          "id": "barkpark",
+          "endpoint": "http://localhost:4000/w/default/p/default/v2025-02-19/data/query/bench-groq-20261201",
+          "nonce": true,
+          "auth": true
+        },
+        {
+          "id": "sanity-api",
+          "endpoint": "https://zp7mbokg.api.sanity.io/v2025-02-19/data/query/production",
+          "nonce": true,
+          "auth": false
+        },
+        {
+          "id": "sanity-cdn",
+          "endpoint": "https://zp7mbokg.apicdn.sanity.io/v2025-02-19/data/query/production",
+          "nonce": true,
+          "auth": false
+        }
+      ],
+      "barkpark": {
+        "commit": "090e4c0fa58c93cfbca01db5ec639513f22a832e",
+        "apiTree": "121d766ae46f12f93d57973fb221413a10f40414",
+        "version": "0.2.41.0",
+        "where": "same runner, compose stack on localhost (no network hop)",
+        "dataset": "bench-groq-20261201"
+      },
+      "sanity": {
+        "project": "zp7mbokg",
+        "dataset": "production"
+      },
+      "source": {
+        "endpoint": "https://zp7mbokg.api.sanity.io/v2025-02-19/data/query/production",
+        "query": "*[!(_type match \"sanity.*\")] | order(_id asc)",
+        "fetchedAt": "2026-12-01T23:12:40.924Z",
+        "documents": 203,
+        "byType": {
+          "screening": 3,
+          "movie": 14,
+          "person": 186
+        },
+        "sha256": "5739462c828430bf75ea0f30ccdae5acd759ceeb7614eb82e530f25f8babcd0f"
+      },
+      "sanityRequests": 682
+    }
+  ],
+  "overall": {
+    "barkpark": {
+      "warm": {
+        "n": 600,
+        "p50": 8.9,
+        "p95": 337.9,
+        "max": 394.8
+      },
+      "cold": {
+        "n": 60,
+        "p50": 10.3,
+        "p95": 325.3,
+        "max": 495.5
+      },
+      "serverMs": {
+        "n": 600,
+        "p50": 5,
+        "p95": 334,
+        "max": 391
+      }
+    },
+    "sanity-api": {
+      "warm": {
+        "n": 600,
+        "p50": 154.6,
+        "p95": 188.8,
+        "max": 404.7
+      },
+      "cold": {
+        "n": 60,
+        "p50": 199.1,
+        "p95": 255.5,
+        "max": 452.3
+      },
+      "serverMs": {
+        "n": 600,
+        "p50": 6,
+        "p95": 35,
+        "max": 214
+      }
+    },
+    "sanity-cdn": {
+      "warm": {
+        "n": 600,
+        "p50": 18.4,
+        "p95": 22.5,
+        "max": 247
+      },
+      "cold": {
+        "n": 60,
+        "p50": 203.6,
+        "p95": 262.2,
+        "max": 428.7
+      },
+      "serverMs": {
+        "n": 600,
+        "p50": 5,
+        "p95": 30,
+        "max": 38
+      }
+    }
+  },
+  "queries": [
+    {
+      "id": "type-filter",
+      "label": "Filter by type",
+      "query": "*[_type == \"movie\"]{_id, title, releaseDate}",
+      "params": {},
+      "counts": {
+        "barkpark": 14,
+        "sanity-api": 14,
+        "sanity-cdn": 14
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 9,
+            "p95": 16.2,
+            "max": 26.2
+          },
+          "cold": {
+            "n": 6,
+            "p50": 11.7,
+            "p95": 13.3,
+            "max": 13.3
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 5,
+            "p95": 11,
+            "max": 20
+          },
+          "bytes": 1273,
+          "wireBytes": 481,
+          "coldConnectMs": 0.9
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 152,
+            "p95": 161.8,
+            "max": 172.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 173.2,
+            "p95": 452.3,
+            "max": 452.3
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 4,
+            "p95": 5,
+            "max": 51
+          },
+          "bytes": 1229,
+          "wireBytes": 456,
+          "coldConnectMs": 34.8
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 19.4,
+            "p95": 22.9,
+            "max": 245.6
+          },
+          "cold": {
+            "n": 6,
+            "p50": 159.6,
+            "p95": 322.7,
+            "max": 322.7
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 4,
+            "p95": 4,
+            "max": 4
+          },
+          "bytes": 1229,
+          "wireBytes": 452,
+          "coldConnectMs": 40.6
+        }
+      }
+    },
+    {
+      "id": "slug-lookup",
+      "label": "Slug lookup",
+      "query": "*[_type == \"movie\" && slug.current == $slug][0]{_id, title, releaseDate, genres}",
+      "params": {
+        "slug": "alien"
+      },
+      "counts": {
+        "barkpark": 1,
+        "sanity-api": 1,
+        "sanity-cdn": 1
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 8.8,
+            "p95": 10.7,
+            "max": 16.3
+          },
+          "cold": {
+            "n": 6,
+            "p50": 10.8,
+            "p95": 12.4,
+            "max": 12.4
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 5,
+            "p95": 6,
+            "max": 11
+          },
+          "bytes": 281,
+          "wireBytes": 236,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 109.8,
+            "p95": 164.2,
+            "max": 173.7
+          },
+          "cold": {
+            "n": 6,
+            "p50": 182.1,
+            "p95": 209.1,
+            "max": 209.1
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 5,
+            "max": 20
+          },
+          "bytes": 247,
+          "wireBytes": 212,
+          "coldConnectMs": 44.3
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 13,
+            "p95": 22.6,
+            "max": 23.3
+          },
+          "cold": {
+            "n": 6,
+            "p50": 203.6,
+            "p95": 428.7,
+            "max": 428.7
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 2,
+            "p95": 3,
+            "max": 3
+          },
+          "bytes": 247,
+          "wireBytes": 202,
+          "coldConnectMs": 40.8
+        }
+      }
+    },
+    {
+      "id": "order-slice",
+      "label": "Order + slice",
+      "query": "*[_type == \"person\"] | order(name asc) [0...20]{_id, name}",
+      "params": {},
+      "counts": {
+        "barkpark": 20,
+        "sanity-api": 20,
+        "sanity-cdn": 20
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 8.3,
+            "p95": 10,
+            "max": 15.4
+          },
+          "cold": {
+            "n": 6,
+            "p50": 9.8,
+            "p95": 11.2,
+            "max": 11.2
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 4,
+            "p95": 6,
+            "max": 6
+          },
+          "bytes": 1202,
+          "wireBytes": 482,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 119.8,
+            "p95": 164,
+            "max": 167.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 147.3,
+            "p95": 213.4,
+            "max": 213.4
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 5,
+            "max": 19
+          },
+          "bytes": 1157,
+          "wireBytes": 452,
+          "coldConnectMs": 43.5
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 12.3,
+            "p95": 22.1,
+            "max": 23
+          },
+          "cold": {
+            "n": 6,
+            "p50": 216,
+            "p95": 297.3,
+            "max": 297.3
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 3,
+            "max": 3
+          },
+          "bytes": 1157,
+          "wireBytes": 448,
+          "coldConnectMs": 52.5
+        }
+      }
+    },
+    {
+      "id": "projection",
+      "label": "Projection + count()",
+      "query": "*[_type == \"movie\"] | order(popularity desc){title, \"slug\": slug.current, genres, \"cast\": count(castMembers), \"crew\": count(crewMembers)}",
+      "params": {},
+      "counts": {
+        "barkpark": 14,
+        "sanity-api": 14,
+        "sanity-cdn": 14
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 8.8,
+            "p95": 10,
+            "max": 10.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 9.2,
+            "p95": 10.2,
+            "max": 10.2
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 5,
+            "p95": 6,
+            "max": 6
+          },
+          "bytes": 1688,
+          "wireBytes": 565,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 155.7,
+            "p95": 166.2,
+            "max": 169.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 201.8,
+            "p95": 255.5,
+            "max": 255.5
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 6,
+            "p95": 7,
+            "max": 10
+          },
+          "bytes": 1644,
+          "wireBytes": 543,
+          "coldConnectMs": 28
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 10.1,
+            "p95": 20.1,
+            "max": 20.9
+          },
+          "cold": {
+            "n": 6,
+            "p50": 143.6,
+            "p95": 258.2,
+            "max": 258.2
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 6,
+            "p95": 30,
+            "max": 30
+          },
+          "bytes": 1644,
+          "wireBytes": 530,
+          "coldConnectMs": 32
+        }
+      }
+    },
+    {
+      "id": "join",
+      "label": "Reference join (->)",
+      "query": "*[_type == \"movie\"] | order(popularity desc) [0...5]{title, \"director\": crewMembers[job == \"Director\"][0].person->name}",
+      "params": {},
+      "counts": {
+        "barkpark": 5,
+        "sanity-api": 5,
+        "sanity-cdn": 5
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 9.4,
+            "p95": 11,
+            "max": 12.4
+          },
+          "cold": {
+            "n": 6,
+            "p50": 10.1,
+            "p95": 11.3,
+            "max": 11.3
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 6,
+            "p95": 7,
+            "max": 8
+          },
+          "bytes": 772,
+          "wireBytes": 430,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 160.9,
+            "p95": 169.3,
+            "max": 178
+          },
+          "cold": {
+            "n": 6,
+            "p50": 174.9,
+            "p95": 241.3,
+            "max": 241.3
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 6,
+            "p95": 10,
+            "max": 76
+          },
+          "bytes": 502,
+          "wireBytes": 340,
+          "coldConnectMs": 49.2
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 17,
+            "p95": 22.9,
+            "max": 24.6
+          },
+          "cold": {
+            "n": 6,
+            "p50": 141.2,
+            "p95": 220.7,
+            "max": 220.7
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 7,
+            "p95": 8,
+            "max": 8
+          },
+          "bytes": 502,
+          "wireBytes": 334,
+          "coldConnectMs": 25.1
+        }
+      }
+    },
+    {
+      "id": "join-nested",
+      "label": "Nested array + join",
+      "query": "*[_type == \"movie\" && \"Drama\" in genres] | order(title asc){title, \"cast\": castMembers[0...3]{characterName, \"actor\": person->name}}",
+      "params": {},
+      "counts": {
+        "barkpark": 4,
+        "sanity-api": 4,
+        "sanity-cdn": 4
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 9,
+            "p95": 10.2,
+            "max": 10.9
+          },
+          "cold": {
+            "n": 6,
+            "p50": 9.4,
+            "p95": 10.5,
+            "max": 10.5
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 5,
+            "p95": 6,
+            "max": 7
+          },
+          "bytes": 1733,
+          "wireBytes": 706,
+          "coldConnectMs": 0.6
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 150.3,
+            "p95": 190.3,
+            "max": 211.6
+          },
+          "cold": {
+            "n": 6,
+            "p50": 145.4,
+            "p95": 243.9,
+            "max": 243.9
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 16,
+            "p95": 27,
+            "max": 54
+          },
+          "bytes": 1122,
+          "wireBytes": 536,
+          "coldConnectMs": 26.4
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 11.1,
+            "p95": 19.5,
+            "max": 30.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 218.3,
+            "p95": 230.8,
+            "max": 230.8
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 18,
+            "p95": 20,
+            "max": 20
+          },
+          "bytes": 1122,
+          "wireBytes": 527,
+          "coldConnectMs": 42.3
+        }
+      }
+    },
+    {
+      "id": "count",
+      "label": "count()",
+      "query": "{\"movies\": count(*[_type == \"movie\"]), \"people\": count(*[_type == \"person\"]), \"screenings\": count(*[_type == \"screening\"])}",
+      "params": {},
+      "counts": {
+        "barkpark": 1,
+        "sanity-api": 1,
+        "sanity-cdn": 1
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 6.7,
+            "p95": 7.9,
+            "max": 20.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 7,
+            "p95": 8,
+            "max": 8
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 3,
+            "max": 10
+          },
+          "bytes": 391,
+          "wireBytes": 230,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 145.3,
+            "p95": 198.9,
+            "max": 404.7
+          },
+          "cold": {
+            "n": 6,
+            "p50": 145.5,
+            "p95": 225.4,
+            "max": 225.4
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 7,
+            "p95": 37,
+            "max": 214
+          },
+          "bytes": 254,
+          "wireBytes": 180,
+          "coldConnectMs": 34.3
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 13.7,
+            "p95": 23.7,
+            "max": 26.2
+          },
+          "cold": {
+            "n": 6,
+            "p50": 138.5,
+            "p95": 229.3,
+            "max": 229.3
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 6,
+            "p95": 7,
+            "max": 7
+          },
+          "bytes": 254,
+          "wireBytes": 173,
+          "coldConnectMs": 29.7
+        }
+      }
+    },
+    {
+      "id": "text-match",
+      "label": "Text match",
+      "query": "*[_type == \"person\" && name match \"jo*\"] | order(name asc){_id, name}",
+      "params": {},
+      "counts": {
+        "barkpark": 12,
+        "sanity-api": 12,
+        "sanity-cdn": 12
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 12.1,
+            "p95": 13.8,
+            "max": 15.5
+          },
+          "cold": {
+            "n": 6,
+            "p50": 12.7,
+            "p95": 16.8,
+            "max": 16.8
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 8,
+            "p95": 10,
+            "max": 12
+          },
+          "bytes": 822,
+          "wireBytes": 371,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 154.6,
+            "p95": 172.9,
+            "max": 201.8
+          },
+          "cold": {
+            "n": 6,
+            "p50": 146.3,
+            "p95": 246.2,
+            "max": 246.2
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 7,
+            "max": 42
+          },
+          "bytes": 787,
+          "wireBytes": 353,
+          "coldConnectMs": 41.3
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 14.5,
+            "p95": 19.2,
+            "max": 19.6
+          },
+          "cold": {
+            "n": 6,
+            "p50": 151.2,
+            "p95": 210.9,
+            "max": 210.9
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 4,
+            "p95": 5,
+            "max": 5
+          },
+          "bytes": 787,
+          "wireBytes": 343,
+          "coldConnectMs": 39.4
+        }
+      }
+    },
+    {
+      "id": "reverse-refs",
+      "label": "references() subquery",
+      "query": "*[_type == \"person\" && count(*[_type == \"movie\" && references(^._id)]) > 1] | order(name asc){name, \"movies\": count(*[_type == \"movie\" && references(^._id)])}",
+      "params": {},
+      "counts": {
+        "barkpark": 14,
+        "sanity-api": 14,
+        "sanity-cdn": 14
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 337.9,
+            "p95": 390.2,
+            "max": 394.8
+          },
+          "cold": {
+            "n": 6,
+            "p50": 325.3,
+            "p95": 495.5,
+            "max": 495.5
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 334,
+            "p95": 386,
+            "max": 391
+          },
+          "bytes": 836,
+          "wireBytes": 402,
+          "coldConnectMs": 0.7
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 156.4,
+            "p95": 221.5,
+            "max": 274
+          },
+          "cold": {
+            "n": 6,
+            "p50": 170,
+            "p95": 355.2,
+            "max": 355.2
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 33,
+            "p95": 64,
+            "max": 109
+          },
+          "bytes": 781,
+          "wireBytes": 363,
+          "coldConnectMs": 29
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 14.5,
+            "p95": 22.4,
+            "max": 22.6
+          },
+          "cold": {
+            "n": 6,
+            "p50": 168.6,
+            "p95": 262.2,
+            "max": 262.2
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 30,
+            "p95": 38,
+            "max": 38
+          },
+          "bytes": 781,
+          "wireBytes": 358,
+          "coldConnectMs": 30.7
+        }
+      }
+    },
+    {
+      "id": "doc-by-id",
+      "label": "Whole document by _id",
+      "query": "*[_id == $id][0]",
+      "params": {
+        "id": "movie_10681"
+      },
+      "counts": {
+        "barkpark": 1,
+        "sanity-api": 1,
+        "sanity-cdn": 1
+      },
+      "match": true,
+      "excluded": false,
+      "reasons": [],
+      "targets": {
+        "barkpark": {
+          "warm": {
+            "n": 60,
+            "p50": 6.3,
+            "p95": 7,
+            "max": 10.2
+          },
+          "cold": {
+            "n": 6,
+            "p50": 6.9,
+            "p95": 7.6,
+            "max": 7.6
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 3,
+            "max": 5
+          },
+          "bytes": 4833,
+          "wireBytes": 1785,
+          "coldConnectMs": 0.6
+        },
+        "sanity-api": {
+          "warm": {
+            "n": 60,
+            "p50": 141.5,
+            "p95": 173.5,
+            "max": 192.3
+          },
+          "cold": {
+            "n": 6,
+            "p50": 198.7,
+            "p95": 250.9,
+            "max": 250.9
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 5,
+            "max": 42
+          },
+          "bytes": 4760,
+          "wireBytes": 1759,
+          "coldConnectMs": 42.7
+        },
+        "sanity-cdn": {
+          "warm": {
+            "n": 60,
+            "p50": 9.7,
+            "p95": 19.6,
+            "max": 247
+          },
+          "cold": {
+            "n": 6,
+            "p50": 136.4,
+            "p95": 221.6,
+            "max": 221.6
+          },
+          "serverMs": {
+            "n": 60,
+            "p50": 3,
+            "p95": 4,
+            "max": 4
+          },
+          "bytes": 4760,
+          "wireBytes": 1758,
+          "coldConnectMs": 28.4
+        }
+      }
+    }
+  ]
+}
