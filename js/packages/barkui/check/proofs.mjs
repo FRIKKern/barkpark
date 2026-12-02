@@ -302,8 +302,14 @@ export const readStop = (page, name) =>
     if (!el || !document.querySelector(`[data-part="${n}"]`).contains(el)) return { done: true }
     return el.matches(':focus-visible') ? { at: h.describe(h.shownAs(el)), ...h.ring(h.shownAs(el)) } : { at: h.describe(el), fail: 'focused but not :focus-visible' }
   }, name)
-/** What one stop of the focus walk turns the focus light off with, by name. */
-export const stopFails = (r2) => (!r2.done && r2.fail ? [`focus on ${r2.at}: ${r2.fail}`] : [])
+/** What one stop of the focus walk turns the focus light off with, by name: the ring's own fail (probes.mjs ring: a
+    ground that cannot be read is one), or a stop whose edge holds no number all the same. A stop is measured or red,
+    never neither. */
+export const stopFails = (r2) => {
+  if (r2.done) return []
+  if (r2.fail) return [`focus on ${r2.at}: ${r2.fail}`]
+  return Number.isFinite(r2.ratio) ? [] : [`focus on ${r2.at}: its ring edge reads ${r2.ratio}, not a number, so it cannot be measured at 3:1`]
+}
 export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const traces = {}
   const sig = {}
@@ -415,7 +421,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
       keep(() => {
         for (const f of unnamed) bad[scheme].push(`${at}: Tab to ${r2.at ?? 'past the stage'}: ${f}`)
         if (r2.done) return
-        if (r2.ratio) Object.assign(focus, { min: Math.min(focus.min, r2.ratio), max: Math.max(focus.max, r2.ratio) })
+        if (Number.isFinite(r2.ratio)) Object.assign(focus, { min: Math.min(focus.min, r2.ratio), max: Math.max(focus.max, r2.ratio) })
         for (const f of stopFails(r2)) bad[scheme].push(`${at}: ${f}`)
       })
       if (r2.done) break
