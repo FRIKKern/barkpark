@@ -368,6 +368,61 @@ defmodule Barkpark.Content.Revisions do
   end
 
   @doc """
+  Document `id` (a published id or a `drafts.` id) as it was, for Sanity's
+  history read: `{:rev, rev}` reads the revision that captured that `_rev`,
+  `{:time, %DateTime{}}` the newest revision at or before that time. Answers
+  `{:ok, revision, created_at}`, `created_at` being the oldest revision of the
+  same id, or `{:error, :not_found}`.
+
+  Revisions store the PUBLISHED id, so the two twins are told apart by status:
+  the writer never stores `"published"` on a draft row and a publish always
+  does. A `drafts.` id reads every other status; a published id reads
+  `"published"`. At a time, a newest revision that is a delete or a discarded
+  draft means the document did not exist then, so it is not found. The row a
+  BPML push keeps of the Paper BEFORE the push is left out: it holds an older
+  state. Scoping and the owner rule are `get_revision/3`'s.
+  """
+  def document_at(id, dataset, at, opts \\ []) when is_binary(id) do
+    base = twin_revisions(id, dataset, opts)
+
+    with %Revision{} = rev <-
+           base
+           |> at_point(at)
+           |> order_by([r], desc: r.inserted_at, desc: r.id)
+           |> limit(1)
+           |> Repo.one(),
+         false <- gone_at?(rev, at),
+         {:ok, rev} <- owner_filtered(rev, dataset, opts) do
+      {:ok, rev, Repo.one(select(base, [r], min(r.inserted_at)))}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp twin_revisions(id, dataset, opts) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(id))
+    |> where([r], is_nil(r.action) or r.action != ^PushRevision.before_action())
+    |> twin(Content.draft?(id))
+    |> scope_to_dataset(dataset, opts)
+    # global-read: the same dataset, workspace and grant clauses as get_revision/3, keyed by document id
+    |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_scope_to_grants(opts)
+  end
+
+  defp twin(query, true), do: where(query, [r], is_nil(r.status) or r.status != "published")
+  defp twin(query, false), do: where(query, [r], r.status == "published")
+
+  defp at_point(query, {:rev, rev}), do: where(query, [r], r.rev == ^rev)
+  defp at_point(query, {:time, %DateTime{} = at}), do: where(query, [r], r.inserted_at <= ^at)
+
+  defp gone_at?(%Revision{action: action}, {:time, _}), do: action in ["delete", "discardDraft"]
+  defp gone_at?(_rev, _at), do: false
+
+  @doc """
   Restore a document to a specific revision.
 
   Always produces a DRAFT regardless of the revision's captured status. The
