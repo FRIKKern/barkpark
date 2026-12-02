@@ -1,0 +1,94 @@
+name: wallflake-proof
+# Throwaway proof for the BarkUI load wall test. Runs on a push to its own branch only; never merged.
+on:
+  push:
+    branches: [barkui/wallflake-proof]
+jobs:
+  suite:
+    name: "suite ${{ matrix.variant }} ${{ matrix.n }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [fix]
+        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        include:
+          - { variant: main, n: 1 }
+          - { variant: main, n: 2 }
+          - { variant: main, n: 3 }
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-${{ hashFiles('js/pnpm-lock.yaml') }}
+      - run: npx playwright install --with-deps chromium
+      - name: The test as on main
+        if: matrix.variant == 'main'
+        run: git fetch -q --depth=1 origin main && git show origin/main:js/packages/barkui/tests/wall.test.mjs > packages/barkui/tests/wall.test.mjs && git diff --stat
+      - name: barkui writes a JSON report beside its usual one
+        run: node -e "const f='packages/barkui/package.json',p=JSON.parse(require('fs').readFileSync(f));p.scripts.test='vitest run --reporter=default --reporter=json --outputFile.json=wall-proof.json';require('fs').writeFileSync(f,JSON.stringify(p,null,2))"
+      - run: pnpm exec turbo run build
+      - name: Test, the full graph as Build + test + gates runs it on a full-scope head
+        continue-on-error: true
+        run: pnpm exec turbo run test --continue --force
+      - name: The wall test's time
+        run: node ../.github/wallflake-proof/judge.mjs packages/barkui/wall-proof.json "${{ matrix.variant }} ${{ matrix.n }}" ${{ matrix.variant == 'fix' && 'strict' || 'report' }}
+      - name: Each child run on its own
+        working-directory: js/packages/barkui
+        run: node ../../../.github/wallflake-proof/times.mjs
+  plant:
+    name: "plants"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: js/packages/barkui
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+        working-directory: js
+      - run: git fetch -q --depth=1 origin main && git show origin/main:js/packages/barkui/tests/wall.test.mjs > tests/wall-main.test.mjs
+      - name: Unplanted, both copies green
+        run: pnpm exec vitest run tests/wall.test.mjs tests/wall-main.test.mjs -t "refuses the library"
+      - name: Each plant against the fix (must be red) and against main's copy
+        run: |
+          bad=0
+          for plant in open late; do
+            git checkout -- check/load-wall.mjs
+            node ../../../.github/wallflake-proof/plant.mjs $plant check/load-wall.mjs
+            git diff --stat check/load-wall.mjs
+            for t in wall wall-main; do
+              set +e
+              pnpm exec vitest run tests/$t.test.mjs -t "refuses the library" > out.txt 2>&1
+              code=$?
+              set -e
+              grep -E "✓|×|FAIL|AssertionError|Expected|Received|expected" out.txt | head -20
+              echo "PLANT $plant on tests/$t.test.mjs: exit $code"
+              if [ "$t" = wall ] && [ "$code" = 0 ]; then echo "::error::plant $plant left the fixed test green"; bad=1; fi
+            done
+          done
+          git checkout -- check/load-wall.mjs
+          exit $bad
