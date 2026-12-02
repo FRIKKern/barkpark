@@ -519,14 +519,16 @@ a:hover { text-decoration: underline; }
 /* ---------------------------------------------------------- wordmark */
 .wordmark { display: inline-flex; align-items: center; gap: 9px; color: var(--text); }
 .wordmark:hover { text-decoration: none; }
-/* The mark is a real inline SVG in the markup (an evergreen — decision 27),
-   drawn in currentColor so it themes for free through this one rule. */
+/* The mark is a real inline SVG in the markup: the Barkpark dog with its
+   tongue out, 16 by 16 square stitches at two px a stitch (whole px, so the
+   size stays a multiple of 16). The dog is ink, drawn in currentColor so it
+   themes through this one rule; the tongue stitch carries its own rose. */
 .wordmark-mark {
-  width: 18px;
-  height: 18px;
+  width: 32px;
+  height: 32px;
   display: block;
   flex: 0 0 auto;
-  color: var(--primary);
+  color: var(--text);
 }
 .wordmark-text { font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
 .wordmark-text b { font-weight: 700; }

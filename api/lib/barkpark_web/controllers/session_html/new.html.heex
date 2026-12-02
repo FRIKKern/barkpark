@@ -12,9 +12,7 @@
       <div class="bp-auth-stack">
         <%= if @cloud_login_href do %>
           <a class="bp-auth-btn" href={@cloud_login_href} data-cloud-login>
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path d="M12 2 6.5 10H9l-4.5 7h6v3.5h3V17h6L15 10h2.5Z" />
-            </svg>
+            <BarkparkWeb.BarkparkMark.dog size={16} />
             <%= gettext("Log in with Barkpark Cloud") %>
           </a>
         <% end %>
