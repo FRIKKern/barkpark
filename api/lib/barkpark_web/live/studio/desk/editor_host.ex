@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.Desk.ShareMenu
   alias BarkparkWeb.Studio.Desk.SlugInUse
   alias BarkparkWeb.Studio.Desk.Tree
@@ -87,7 +88,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
        desk_published: nil,
        desk_published_view: nil,
        desk_changes: nil,
-       desk_review: nil
+       desk_review: nil,
+       desk_schedule: nil
      )
      # The open Incoming references panel reads again when someone saves.
      |> attach_hook(:desk_incoming_refs, :handle_info, &on_info/2)
@@ -477,6 +479,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> NewDoc.settle()
       |> SlugInUse.refresh()
       |> JustSaved.follow()
+      |> SchedulePublish.follow()
       |> assign(:panes, [])
 
   # A document the desk opens from a document node of its own (an
@@ -913,6 +916,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               {if PublishedView.shown?(assigns), do: PublishedView.title(assigns), else: @page_title}
             </span>
           </div>
+          <%!-- A pending scheduled publish and its Cancel (`SchedulePublish`). --%>
+          <SchedulePublish.pending
+            id={"#{@view.id}-schedule"}
+            state={assigns[:desk_schedule]}
+            doc={PostIdentity.of(%{assigns: assigns})}
+          />
           <div :if={!document_node?(@view.pane)} class="view-tabs" role="tablist" aria-label={gettext("Views")}>
             <button type="button" role="tab" aria-selected="true" tabindex="0">{gettext("Editor")}</button>
             <button
@@ -1063,6 +1072,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             rows={DocDialog.rows(assigns[:desk_used_in])}
             base={@base}
             return_to={"#{@view.id}-actions-button"}
+          />
+          <SchedulePublish.dialog
+            :if={match?(%{open?: true}, assigns[:desk_schedule]) and !@edit_failed and !gone?(assigns)}
+            id={"#{@view.id}-schedule-dialog"}
+            state={@desk_schedule}
+            doc={PostIdentity.of(%{assigns: assigns})}
           />
         </div>
       </div>
