@@ -168,6 +168,7 @@ defmodule BarkparkWeb.Studio.Caps do
     scope-menu-toggle scope-menu-close scope-menu-ws scope-menu-proj scope-open
     desk-scope-load desk-scope-go
     jump-to-user show-profile preview-profile close-profile
+    schedule-publish-close
     toggle-content-preview toggle-diff toggle-category editor-set-mode
     width-bucket
     search reload-remote-doc
@@ -208,7 +209,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # so on top of `:write` the seat must not be draft-only (`contributor`).
   # Same gate, one more question; see `gate/3`.
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
-  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master)
+  # The desk's Schedule publish… publishes later, as the seat that set it
+  # (`Desk.SchedulePublish`): setting and cancelling one are publish-side too.
+  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
+                     schedule-publish schedule-publish-confirm schedule-publish-cancel)
 
   @admin_events ~w(
     shares-open shares-add shares-remove

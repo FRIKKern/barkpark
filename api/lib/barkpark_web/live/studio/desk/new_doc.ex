@@ -44,7 +44,7 @@ defmodule BarkparkWeb.Studio.Desk.NewDoc do
 
   # The document's actions: none acts on a document not stored yet.
   @actions ~w(publish unpublish discard-draft duplicate-doc delete-doc confirm-delete
-              schema_action restore-revision)
+              schema_action restore-revision schedule-publish schedule-publish-confirm)
 
   @type choice :: %{id: String.t(), title: String.t(), type: String.t(), value: map()}
 

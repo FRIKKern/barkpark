@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.Desk.ShareMenu
   alias BarkparkWeb.Studio.Desk.SlugInUse
   alias BarkparkWeb.Studio.Desk.Tree
@@ -87,7 +88,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
        desk_published: nil,
        desk_published_view: nil,
        desk_changes: nil,
-       desk_review: nil
+       desk_review: nil,
+       desk_schedule: nil
      )
      # The open Incoming references panel reads again when someone saves.
      |> attach_hook(:desk_incoming_refs, :handle_info, &on_info/2)
@@ -155,7 +157,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       desk_published: nil,
       desk_published_view: nil,
       desk_changes: nil,
-      desk_review: nil
+      desk_review: nil,
+      desk_schedule: nil,
+      show_schedule: false
     )
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
@@ -340,6 +344,18 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     {:noreply, Discarded.seen(socket)}
   end
 
+  # The desk's Schedule publish… (`SchedulePublish`): as every write, not
+  # into a document deleted elsewhere, nor while an old revision or the
+  # published version is shown.
+  @schedule_events ~w(schedule-publish schedule-publish-close schedule-publish-confirm
+                      schedule-publish-cancel)
+
+  def handle_event(event, params, socket) when event in @schedule_events do
+    if shut?(socket.assigns),
+      do: {:noreply, socket},
+      else: event |> SchedulePublish.handle(params, socket) |> ours()
+  end
+
   # The open document was deleted by someone else (J32): a save of the form
   # would write it back as a draft. The pane drops the form (`pane/2`); a
   # save still in flight from it is dropped here. So is a save from the form
@@ -477,6 +493,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> NewDoc.settle()
       |> SlugInUse.refresh()
       |> JustSaved.follow()
+      |> SchedulePublish.follow()
       |> assign(:panes, [])
 
   # A document the desk opens from a document node of its own (an
@@ -893,6 +910,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         >
           {Components.beta_identity_error_message(@editor_blocks_identity_error)}
         </p>
+        <%!-- A pending scheduled publish, and its Cancel schedule. --%>
+        <SchedulePublish.pending
+          :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+          schedule={assigns[:desk_schedule]}
+          zone={SchedulePublish.zone(assigns)}
+          doc={PostIdentity.of(%{assigns: assigns})}
+        />
         <Discarded.note
           :if={!@edit_failed and !gone?(assigns) and Discarded.note?(assigns)}
           dropped={Discarded.dropped?(assigns)}
@@ -1063,6 +1087,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             rows={DocDialog.rows(assigns[:desk_used_in])}
             base={@base}
             return_to={"#{@view.id}-actions-button"}
+          />
+          <SchedulePublish.dialog
+            :if={assigns[:show_schedule] == true and !@edit_failed and !shut?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-schedule-dialog"}
+            zone={SchedulePublish.zone(assigns)}
+            error={assigns[:schedule_error]}
+            doc={PostIdentity.of(%{assigns: assigns})}
           />
         </div>
       </div>
