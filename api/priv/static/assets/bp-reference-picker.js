@@ -584,7 +584,7 @@ class BpReferencePicker extends HTMLElement {
     const input = this._searchInput;
     if (!input) return;
     // The desk's Replace, as TanStack's: the current title, selected, so the
-    // list shows it and typing starts a new search (refs.spec.ts:69).
+    // list shows it and typing starts a new search (refs.spec.ts J08).
     if (this._box && this._prior.title && this._prior.title !== this._prior.value) input.value = this._prior.title;
     input.focus();
     input.select();
@@ -980,7 +980,7 @@ class BpReferencePicker extends HTMLElement {
       const empty = document.createElement("div");
       empty.className = "bp-ref-dropdown-empty";
       if (this._box) {
-        // TanStack's words: No results for “<text>” (odd-refs.spec.ts:59).
+        // TanStack's words: No results for “<text>” (odd-refs.spec.ts J27).
         const quoted = document.createElement("b");
         quoted.textContent = this._t("quoted", "“%{query}”").replace("%{query}", term || "");
         empty.append(this._t("no_results_for", "No results for") + " ", quoted);

@@ -1,12 +1,12 @@
 // __desk_reference_search_states.test.mjs — WP5 (task-2c6090f9b29683ea):
 // the desk reference search's states, as TanStack's RefSearch (RefInput.tsx).
 //   - Replace puts the current title in the search, selected, and lists it
-//     (refs.spec.ts:67-69).
+//     (refs.spec.ts J08, its keyboard half).
 //   - While a typed text is out the list says "Searching…" (a status) and
 //     holds no option; ArrowDown then lights the first hit as it comes, and
-//     Enter picks it (refs.spec.ts:80-93).
+//     Enter picks it (refs.spec.ts J08).
 //   - An answer for an older text is dropped.
-//   - Nothing found reads No results for “<text>” (odd-refs.spec.ts:59).
+//   - Nothing found reads No results for “<text>” (odd-refs.spec.ts J27).
 // Outside the desk the picker keeps its own words ("No matches").
 //
 // Runs the TRACKED static asset api/priv/static/assets/bp-reference-picker.js
