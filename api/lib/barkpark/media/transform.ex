@@ -43,6 +43,7 @@ defmodule Barkpark.Media.Transform do
   """
 
   alias Barkpark.Media.Transform.Bounds
+  alias Barkpark.Media.Transform.ParamShape
 
   @fits ~w(clip crop fill fillmax max min scale)
   @crop_modes ~w(center focalpoint entropy attention top bottom left right)
@@ -142,7 +143,8 @@ defmodule Barkpark.Media.Transform do
   """
   @spec parse(map()) :: {:ok, plan()} | {:error, {:invalid_param, String.t(), String.t()}}
   def parse(params) when is_map(params) do
-    with {:ok, params} <- apply_dpr(params),
+    with :ok <- ParamShape.check(params, @params),
+         {:ok, params} <- apply_dpr(params),
          {:ok, params} <- Bounds.clamp_size(params),
          {:ok, w} <- dimension(params, "w"),
          {:ok, h} <- dimension(params, "h"),

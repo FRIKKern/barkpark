@@ -22,7 +22,9 @@
 #                                               in this red's OWN body (see M6)
 #   STALE-BASE               exit 0, ::warning  main's compared run tested NEWER code
 #                                               and passes; your base predates the fix
-#                                               your diff cannot reach (see M7)
+#                                               your diff cannot reach (see M7) — and
+#                                               only when NO changed file sits under
+#                                               what the failed step reads (see M8)
 #
 # VERDICT ORDER, and it is load-bearing (pinned by a textual arm, as #16384's
 # 22d pins RUNNER-LOCAL): RUNNER-LOCAL is decided FIRST, because a host-caused
@@ -321,7 +323,9 @@
 # runner-local signature data file, MAIN_RED_BREAKER_RUNS_FIXTURE=<file> supplies the runs listing,
 # MAIN_RED_BREAKER_FIXTURE=<file> main's jobs JSON and
 # MAIN_RED_BREAKER_LOG_FIXTURE=<file> main's raw job log, instead of the API
-# (the harness also stubs curl); nothing else differs.
+# (the harness also stubs curl); nothing else differs. M8's diff gate adds
+# MAIN_RED_BREAKER_PR_FILES_FIXTURE, MAIN_RED_BREAKER_WORKSPACE and
+# MAIN_RED_BREAKER_WORKFLOW_PATH (see the M8 block).
 set -uo pipefail
 
 say() { echo "main-red-breaker: $*"; }
@@ -1171,6 +1175,259 @@ fi
 if [ "$STATUS" = "NOJOB" ]; then
   undetermined "Main's run has NO job named '${JOB_NAME}' (nor any matrix leg '${JOB_NAME} (…)'). Either the job did not run on main, or its display name has drifted from the JOB_NAME this Decide step was given — a name mismatch is indistinguishable from a green job and must not be reported as one."
 fi
+# ── M8: THE DIFF GATE — STALE-BASE MAY FORGIVE ONLY WHAT THE DIFF CANNOT REACH ─
+# (task-3b7597670556d493). M7's STALE-BASE verdict exits 0 on one fact: main
+# passed the step on a commit NEWER than this PR's base. It never asked whether
+# the PR changed what failed. MEASURED 2026-12-02: PR #33814 head 710d02e,
+# doc-gates job 143283164229 ('Doc budgets + anchors') went GREEN while three
+# tests the PR had just added to design/theme-emit.test.mjs failed inside
+# 'Design-token drift gate' — main "passed" that step because those tests
+# existed only in the PR. The PR's own diff was the failure, and the breaker
+# called it a stale base.
+#
+# THE RULE, and it is deliberately the simplest one that fails closed. Each
+# failed step's READ SET is taken from the step itself in the workflow file:
+# every repo path its run/env/with/working-directory text names that exists in
+# the checkout (the breaker's own capture wrapper excepted — it is plumbing,
+# not what the gate reads). A path inside a PACKAGE (the nearest directory
+# below the repo root carrying package.json, mix.exs, go.mod, pyproject.toml
+# or Cargo.toml) reads that package. A path in no package — a script such as
+# scripts/check-*.sh or a loose design/*.mjs — is a PROGRAM whose inputs this
+# file cannot know: it may read docs, api/, anything. Then, in order:
+#   TOUCHES-STEP-PATHS     a changed file is a path a failed step NAMES (or sits
+#                          under a directory it names), or sits INSIDE a
+#                          package it reads -> UNDETERMINED, exit 1.
+#   DIFF-MAY-REACH         a changed file is ALWAYS-counted (any lockfile, test
+#                          or tool config, Dockerfile/compose/Makefile, anything
+#                          under .github/actions/, the step's workflow, the
+#                          breaker's own files — so it never forgives its own
+#                          PR), a manifest above a read package, or under the
+#                          top-level directory of a program outside any
+#                          package -> UNDETERMINED, exit 1.
+#   STEP-READS-WHOLE-REPO  some failed step runs a program outside any package
+#                          -> UNDETERMINED, exit 1: nothing shows the diff
+#                          misses what it reads.
+#   STEP-PATHS-UNREADABLE / DIFF-UNREADABLE -> UNDETERMINED, exit 1.
+#   UNRELATED              -> STALE-BASE stands, exit 0.
+# Every rule but UNRELATED is UNDETERMINED, never an accusation: on a BEHIND
+# tree main passed newer code, so even a diff that lands on the step cannot
+# rule out "main fixed it later" (M7's different-code problem). The red stays
+# (exit 1), the remedy is printed, and nobody is told it is theirs.
+# It gates EVERY failed gate step of the job, not only the PASSED ones,
+# because STALE-BASE's exit 0 waves the whole job through. The consequence is
+# stated, not hidden: STALE-BASE now forgives only steps that run code inside a
+# package the diff does not touch. A repo-wide gate script on a stale base
+# reads UNDETERMINED — the remedy (gh pr update-branch) is the same.
+#
+# HARNESS HOOKS: MAIN_RED_BREAKER_PR_FILES_FIXTURE=<file> (changed paths, one
+# per line) replaces the API read; MAIN_RED_BREAKER_WORKSPACE and
+# MAIN_RED_BREAKER_WORKFLOW_PATH replace the checkout and the workflow file.
+DG_RULE=""; DG_DETAIL=""
+diff_gate() {
+  local ws wf files="$TMPD/pr-files.txt" n_expect="" n_got pg ev pr_num="" ev_head="" api_head out
+  ws="${MAIN_RED_BREAKER_WORKSPACE:-${GITHUB_WORKSPACE:-$(cd "$(dirname "$0")/.." && pwd)}}"
+  wf="${MAIN_RED_BREAKER_WORKFLOW_PATH:-$ws/.github/workflows/${WORKFLOW_FILE}}"
+  : > "$files"
+  if [ -n "${MAIN_RED_BREAKER_PR_FILES_FIXTURE:-}" ]; then
+    sed '/^[[:space:]]*$/d' "$MAIN_RED_BREAKER_PR_FILES_FIXTURE" > "$files" 2>/dev/null || : > "$files"
+  else
+    # The PR number, the head this run tested and its changed-file count come
+    # from the event payload; the file list from the pulls API, every page,
+    # renames on both names — and only if the API's head is the tested head
+    # (a re-push or a re-run of an old job would otherwise read another diff).
+    ev="$(python3 -c 'import json,sys
+try:
+    p = json.load(open(sys.argv[1])).get("pull_request") or {}
+    print("%s %s %s" % (p.get("number") or "-", (p.get("head") or {}).get("sha") or "-", p.get("changed_files") if p.get("changed_files") is not None else "-"))
+except Exception:
+    print("- - -")' "${GITHUB_EVENT_PATH:-/nonexistent}" 2>/dev/null)"
+    read -r pr_num ev_head n_expect <<< "$ev"
+    [ "$pr_num" = "-" ] && pr_num=""; [ "$ev_head" = "-" ] && ev_head=""; [ "$n_expect" = "-" ] && n_expect=""
+    local gh_api="https://api.github.com/repos/${GITHUB_REPOSITORY:-}"
+    local -a gh_hdr=(-H "Authorization: Bearer ${GITHUB_TOKEN:-}" -H "Accept: application/vnd.github+json")
+    if [ -n "$pr_num" ] && [ -n "$ev_head" ]; then
+      api_head="$(curl -sS --max-time 20 "${gh_hdr[@]}" "${gh_api}/pulls/${pr_num}" -o "$TMPD/pr.json" 2>/dev/null \
+        && python3 -c 'import json,sys
+try:
+    print((json.load(open(sys.argv[1])).get("head") or {}).get("sha") or "")
+except Exception:
+    print("")' "$TMPD/pr.json" 2>/dev/null)"
+      if [ "$api_head" != "$ev_head" ]; then
+        DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's head is now ${api_head:-unreadable}, not the ${ev_head} this run tested, so the pulls API's file list is not this run's diff."
+        return
+      fi
+      for pg in $(seq 1 30); do
+        curl -sS --max-time 20 "${gh_hdr[@]}" "${gh_api}/pulls/${pr_num}/files?per_page=100&page=${pg}" -o "$TMPD/pr-files-${pg}.json" 2>/dev/null || { : > "$files"; break; }
+        n_got="$(python3 - "$TMPD/pr-files-${pg}.json" "$files" <<'PY' 2>/dev/null || echo ERR
+import json, sys
+d = json.load(open(sys.argv[1]))
+if not isinstance(d, list):
+    raise SystemExit(1)
+with open(sys.argv[2], "a") as out:
+    for f in d:
+        for k in ("filename", "previous_filename"):
+            if f.get(k):
+                out.write(f[k] + "\n")
+print(len(d))
+PY
+)"
+        case "$n_got" in ''|ERR) : > "$files"; break ;; esac
+        [ "$n_got" -lt 100 ] && break
+      done
+      # A push that landed while the pages were read would pair a newer diff
+      # with this run: read the head once more and refuse on any move.
+      if [ -s "$files" ]; then
+        api_head="$(curl -sS --max-time 20 "${gh_hdr[@]}" "${gh_api}/pulls/${pr_num}" -o "$TMPD/pr2.json" 2>/dev/null \
+          && python3 -c 'import json,sys
+try:
+    print((json.load(open(sys.argv[1])).get("head") or {}).get("sha") or "")
+except Exception:
+    print("")' "$TMPD/pr2.json" 2>/dev/null)"
+        if [ "$api_head" != "$ev_head" ]; then
+          DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's head moved to ${api_head:-unreadable} while its file list was being read, so that list is not this run's diff."
+          return
+        fi
+      fi
+    fi
+  fi
+  if [ ! -s "$files" ]; then
+    DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the PR's changed-file list could not be read (no PR number or head in the event, an API error, or an empty list), so nothing proves the diff misses what failed."
+    return
+  fi
+  if [ -z "${MAIN_RED_BREAKER_PR_FILES_FIXTURE:-}" ] && [ -n "$n_expect" ]; then
+    # Renames add a second (old) name, so count API entries, not lines; the
+    # read may never fall short of the event's count — that is a partial diff.
+    n_got="$(python3 - "$TMPD" <<'PY' 2>/dev/null
+import glob, json, os, sys
+print(sum(len(json.load(open(p))) for p in glob.glob(os.path.join(sys.argv[1], "pr-files-*.json"))))
+PY
+)"
+    if [ "${n_got:-0}" -lt "$n_expect" ] 2>/dev/null; then
+      DG_RULE="DIFF-UNREADABLE"; DG_DETAIL="the pulls API returned ${n_got:-0} of the PR's ${n_expect} changed files, so the diff read is partial."
+      return
+    fi
+  fi
+  out="$(python3 - "$wf" "$ws" "$TMPD/ours.txt" "$files" ".github/workflows/${WORKFLOW_FILE}" <<'PY' 2>&1
+import os, re, sys
+wf, ws, ours_path, files_path, wf_rel = sys.argv[1:6]
+ours = [l.rstrip("\n") for l in open(ours_path) if l.strip()]
+changed = sorted({l.strip() for l in open(files_path) if l.strip()})
+try:
+    import yaml
+    doc = yaml.safe_load(open(wf))
+    jobs = doc.get("jobs") or {}
+except Exception as e:
+    print("STEP-PATHS-UNREADABLE\tthe workflow file %s did not load (%s), so what the failed step(s) read is unknown." % (wf, type(e).__name__)); raise SystemExit
+MANIFESTS = ("package.json", "mix.exs", "go.mod", "pyproject.toml", "Cargo.toml")
+CAPTURE = "scripts/breaker-capture.sh"   # the breaker wrapper itself, not a read
+TOK = re.compile(r"[A-Za-z0-9_.@+*-]+(?:/[A-Za-z0-9_.@+*-]+)+|\b[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:sh|py|mjs|cjs|js|ts|tsx|exs|ex|go|json|ya?ml|toml)\b")
+def strings(v):
+    if isinstance(v, str): yield v
+    elif isinstance(v, dict):
+        for x in v.values(): yield from strings(x)
+    elif isinstance(v, list):
+        for x in v: yield from strings(x)
+def clean(t):
+    for pre in ("GITHUB_WORKSPACE/", "./"):
+        while t.startswith(pre): t = t[len(pre):]
+    segs = []
+    for s in t.split("/"):
+        if "*" in s or s in ("", ".", ".."): break
+        segs.append(s)
+    return "/".join(segs)
+def package(p):
+    d = p if os.path.isdir(os.path.join(ws, p)) else os.path.dirname(p)
+    while d:
+        if any(os.path.isfile(os.path.join(ws, d, m)) for m in MANIFESTS):
+            return d
+        d = os.path.dirname(d)
+    return None
+info = {}   # name -> (packages, top-level dirs of package-less programs)
+named = {}  # name -> the repo paths the step names outright
+for name in ours:
+    hits = []
+    for job in jobs.values():
+        if not isinstance(job, dict): continue
+        dwd = ((job.get("defaults") or {}).get("run") or {}).get("working-directory")
+        for st in job.get("steps") or []:
+            if isinstance(st, dict) and st.get("name") == name:
+                hits.append((st, st.get("working-directory") or dwd))
+    if not hits:
+        print("STEP-PATHS-UNREADABLE\tno step named '%s' was found in %s, so what it reads is unknown." % (name, wf_rel)); raise SystemExit
+    pkgs, tops, nm = set(), set(), set()
+    for st, wd in hits:
+        # Full-line shell comments are prose ABOUT the step, not what it runs.
+        text = ["\n".join(l for l in s.split("\n") if not l.lstrip().startswith("#"))
+                for k, v in st.items() if k not in ("name", "id", "if", "continue-on-error", "uses", "timeout-minutes", "shell") for s in strings(v)]
+        wdc = clean(wd) if isinstance(wd, str) else ""
+        cands = {wdc} if wdc else set()
+        for s in text:
+            for m in TOK.finditer(s):
+                t = clean(m.group(0))
+                if not t: continue
+                cands.add(t)
+                if wdc: cands.add(wdc + "/" + t)
+        for c in cands:
+            if c == CAPTURE or c.startswith("/") or not os.path.exists(os.path.join(ws, c)):
+                continue
+            nm.add(c)
+            pk = package(c)
+            if pk: pkgs.add(pk)
+            else: tops.add(c.split("/")[0])
+    if not pkgs and not tops:
+        print("STEP-PATHS-UNREADABLE\tstep '%s' names no repo path that exists in the checkout, so what it reads is unknown." % name); raise SystemExit
+    info[name] = (sorted(pkgs), sorted(tops))
+    named[name] = sorted(nm)
+ALWAYS_BASE = re.compile(r"^(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|mix\.lock|go\.sum|go\.work(\.sum)?|Cargo\.lock|poetry\.lock|uv\.lock|Pipfile\.lock|\.tool-versions|\.nvmrc|\.node-version|tsconfig(\..*)?\.json|(vitest|jest|playwright|karma|cypress|vite|babel)\.config\..*|\.mocharc.*|\.babelrc.*|\.npmrc|eslint\.config\..*|\.eslintrc.*|\.prettierrc.*|prettier\.config\..*|biome\.jsonc?|pytest\.ini|conftest\.py|test_helper\.exs|\.formatter\.exs|\.credo\.exs|Dockerfile(\.(?!md$)[A-Za-z0-9_-]+)?|[A-Za-z0-9_-]+\.Dockerfile|(docker-)?compose(\.[A-Za-z0-9_.-]+)?\.ya?ml|Makefile)$")
+ALWAYS_PATH = {wf_rel, "scripts/main-red-breaker.sh", "scripts/main-red-breaker.test.sh", "scripts/main-red-breaker.runner-local.json", CAPTURE}
+def under(f, d): return f == d or f.startswith(d.rstrip("/") + "/")
+def above_manifest(f, pkg):
+    d = os.path.dirname(pkg)
+    while True:
+        if f in [os.path.join(d, m) if d else m for m in MANIFESTS]: return True
+        if not d: return False
+        d = os.path.dirname(d)
+# STRONG evidence: a changed file the step NAMES outright (or sits under a
+# directory it names), or one inside a PACKAGE it reads. WEAK evidence (an always-counted file, a manifest above
+# the package, or a hit in the top-level directory of a program outside any
+# package — a whole-repo reader, which says no more than a docs hit) only
+# means the diff MAY reach the step: never forgiven, never blamed.
+strong, why, weak = set(), [], []
+for f in changed:
+    if f in ALWAYS_PATH or f.startswith(".github/actions/") or ALWAYS_BASE.match(os.path.basename(f)):
+        weak.append("%s (always counts: a lockfile, test/tool config, build file, the workflow or the breaker itself)" % f); continue
+    for name, (pkgs, tops) in info.items():
+        hit = next((c for c in named[name] if under(f, c)), None)
+        if hit:
+            strong.add(name); why.append("%s (the step names %s outright: '%s')" % (f, hit, name)); continue
+        hit = next((d for d in pkgs if under(f, d)), None)
+        if hit:
+            strong.add(name); why.append("%s (inside package %s/, read by '%s')" % (f, hit, name)); continue
+        hit = next((pk for pk in pkgs if above_manifest(f, pk)), None)
+        if hit:
+            weak.append("%s (a manifest above %s/, read by '%s')" % (f, hit, name)); continue
+        hit = next((d for d in tops if under(f, d)), None)
+        if hit:
+            weak.append("%s (under %s/, where '%s' runs a program outside any package)" % (f, hit, name))
+reads = "; ".join("'%s' reads %s" % (n, ", ".join([p + "/ (package)" for p in pk] + [t + "/ (program outside any package)" for t in tp])) for n, (pk, tp) in info.items())
+def cut(xs): return "; ".join(xs[:8]) + (" …" if len(xs) > 8 else "")
+if strong:
+    print("TOUCHES-STEP-PATHS\t%d of the %d changed file(s) sit inside a package the failed step(s) read: %s.%s (%s.)" % (len(why), len(changed), cut(why), (" Also: " + cut(weak) + ".") if weak else "", reads))
+elif weak:
+    print("DIFF-MAY-REACH\tno changed file sits inside a package the failed step(s) read, but %d may still reach them: %s. (%s.)" % (len(weak), cut(weak), reads))
+elif any(tp for _, tp in info.values()):
+    print("STEP-READS-WHOLE-REPO\tno changed file sits under a named read path, but a failed step runs a program outside any package, whose inputs cannot be read from the workflow — it may read any file this PR changed. (%s.)" % reads)
+else:
+    print("UNRELATED\tnone of the %d changed file(s) sits under what the failed step(s) read (%s), and none is a lockfile, test/tool config, build file, the workflow or the breaker." % (len(changed), reads))
+PY
+)"
+  DG_RULE="$(printf '%s\n' "$out" | head -1 | cut -f1)"
+  DG_DETAIL="$(printf '%s\n' "$out" | head -1 | cut -f2-)"
+  case "$DG_RULE" in
+    UNRELATED|TOUCHES-STEP-PATHS|DIFF-MAY-REACH|STEP-READS-WHOLE-REPO|STEP-PATHS-UNREADABLE) ;;
+    *) DG_RULE="STEP-PATHS-UNREADABLE"; DG_DETAIL="the step-path reader failed: $(printf '%s' "$out" | tail -1 | cut -c1-200)" ;;
+  esac
+}
 # PROVABLY PASSED OUTRANKS UNDETERMINED, and the order is load-bearing. If we
 # failed A and B, main provably ran and passed A, and main never reached B, then
 # the A-red IS the author's and hiding it behind "undetermined" would be this
@@ -1192,11 +1449,27 @@ if [ -n "$PASSED" ]; then
     behind)
       # STALE-BASE. Main's run tested NEWER code and passed; the PR's base
       # predates that. The red is neither main's (main is green there now) nor
-      # reachable by the PR's diff. This is NOT a failure of the PR, so the
-      # check is not failed on it — exit 0, with the remedy named.
+      # reachable by the PR's diff — but that last clause is a CLAIM, and M8's
+      # diff gate is what checks it before anything is waved through.
+      diff_gate
+      case "$DG_RULE" in
+        UNRELATED) ;;
+        *)
+          # NOT forgiven, and NOT blamed either. Even when the diff lands right
+          # on what the step reads, main's newer tree may pass BECAUSE of a fix
+          # the base predates — the same DIFFERENT-CODE problem M7 refuses for
+          # ahead/diverged. The exit code is 1 either way; only the label is at
+          # stake, and a confident mislabel is the one error this file exists
+          # to avoid. On a current base the comparison is like-for-like.
+          undetermined "Main's newer tree passes the failed step(s), so this could be a stale base — but the DIFF GATE could not show this PR's diff misses what failed (rule ${DG_RULE}: ${DG_DETAIL}), so it is NOT forgiven. Nor is it blamed on the PR: main's run tested newer code, which may be why it passes. REMEDY: gh pr update-branch, then re-run — on a current base the breaker compares like for like."
+          ;;
+      esac
+      if [ "$DG_RULE" = UNRELATED ]; then
+      say "DIFF GATE — rule UNRELATED: ${DG_DETAIL}"
       say "STALE-BASE — '${JOB_NAME}' failed on step(s) main's newer tree passes: $(printf '%s' "$PASSED" | tr '\n' ';'). Main's compared run ${MAIN_RUN_ID} tested head ${MAIN_RUN_SHA:-?}, which is AHEAD of this PR's base ${PR_BASE_SHA:-?} — so main may pass that step because of a fix your base predates, and your diff cannot reach it. REMEDY: gh pr update-branch, then re-run. This is not attributed to you and this job does not fail on it. ${MAIN_RUN_DESC}"
       echo "::warning title=Main-red breaker: stale base::'${JOB_NAME}' failed on step(s) main's NEWER tree passes. Your base (${PR_BASE_SHA:-?}) predates main's compared head (${MAIN_RUN_SHA:-?}). Remedy: gh pr update-branch."
       exit 0
+      fi
       ;;
   esac
   UNSETTLED="$(printf '%s\n%s' "$NOTREACHED" "$UNKNOWN" | sed '/^$/d' | tr '\n' ';')"
