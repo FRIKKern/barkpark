@@ -194,6 +194,14 @@ var nounBuiltins = []nounBuiltin{
 		},
 	},
 	{
+		Noun:    "doc",
+		Verb:    "groq",
+		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocGroq(out, g, ctx, tail)
+		},
+	},
+	{
 		Noun:     "media",
 		Verb:     "upload",
 		Summary:  "With several files, a folder or a batch flag: upload them a few at a time, one line per file (one file is the manifest verb).",
