@@ -181,6 +181,8 @@ await bp.patch('p1', 'post').unset(['subtitle', 'draftNote']).commit() // remove
 await bp.patch('p1', 'post').inc({ views: 1 }).dec({ stock: 2 }).commit() // numeric deltas
 await bp.patch('p1', 'post').setIfMissing({ slug: 'auto' }).commit() // set only if the key is absent
 await bp.patch('p1', 'post').append('tags', ['featured']).prepend('log', ['first']).commit() // array append/prepend
+await bp.patch('p1', 'post').insert('after', 'tags[-1]', ['x']).commit() // or 'before' / 'replace'; keyed paths like items[_key=="a"] work
+await bp.patch('p1', 'post').diffMatchPatch({ body: patchText }).commit() // a patch_toText string per path
 await bp.delete('p2', 'post')
 
 // …or batch many mutations atomically (the same patch ops work inside a transaction):

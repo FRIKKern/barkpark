@@ -196,13 +196,85 @@ describe('createPatch', () => {
     expect(() => createPatch(config, 'p1', 'post').unset(['_rev'])).toThrow(/system field/)
   })
 
-  it('insert / diffMatchPatch (still Phase 1A) throw helpful errors', () => {
-    expect(() => createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x'])).toThrow(
-      /Phase 1A/,
+  it('insert() sends {before|after|replace: path, items}, keyed paths as written', async () => {
+    const seen: Array<Record<string, unknown>> = []
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as { mutations: Array<{ patch: { id: string } }> }
+        const p = body.mutations[0]!.patch
+        seen.push(p)
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: p.id, operation: 'update', document: fakeDoc(p.id, {}) }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
     )
-    expect(() => createPatch(config, 'p1', 'post').diffMatchPatch({ body: '@@ -1 +1 @@' })).toThrow(
-      /patch\.diffMatchPatch.*Phase 1A/,
+
+    await createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x']).commit()
+    await createPatch(config, 'p1', 'post').insert('before', 'tags[0]', ['y', 'z']).commit()
+    await createPatch(config, 'p1', 'post')
+      .insert('replace', 'items[_key=="a"]', [{ _key: 'b', n: 1 }])
+      .commit()
+
+    expect(seen[0]).toEqual({
+      id: 'p1',
+      type: 'post',
+      set: {},
+      insert: { after: 'tags[-1]', items: ['x'] },
+    })
+    expect(seen[1]!.insert).toEqual({ before: 'tags[0]', items: ['y', 'z'] })
+    expect(seen[2]!.insert).toEqual({ replace: 'items[_key=="a"]', items: [{ _key: 'b', n: 1 }] })
+  })
+
+  it('diffMatchPatch() sends {path: patchText}; repeated calls merge', async () => {
+    let seen: Record<string, unknown> | undefined
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as { mutations: Array<{ patch: { id: string } }> }
+        seen = body.mutations[0]!.patch
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: 'p1', operation: 'update', document: fakeDoc('p1', {}) }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
     )
+
+    const text = '@@ -1,5 +1,5 @@\n-hello\n+howdy\n'
+    await createPatch(config, 'p1', 'post')
+      .diffMatchPatch({ body: text })
+      .diffMatchPatch({ 'seo.title': text })
+      .commit()
+    expect(seen).toEqual({
+      id: 'p1',
+      type: 'post',
+      set: {},
+      diffMatchPatch: { body: text, 'seo.title': text },
+    })
+  })
+
+  it('a bad insert / diffMatchPatch shape throws BarkparkValidationError before any request', () => {
+    let requests = 0
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, () => {
+        requests++
+        return HttpResponse.json({}, { status: 500 })
+      }),
+    )
+    const p = () => createPatch(config, 'p1', 'post')
+    const bad: Array<() => unknown> = [
+      () => p().insert('inside' as 'after', 'tags[0]', ['x']),
+      () => p().insert('after', '', ['x']),
+      () => p().insert('after', 'tags[0]', 'x' as unknown as unknown[]),
+      () => p().insert('after', '_rev', ['x']),
+      () => p().insert('after', 'tags[0]', ['x']).insert('before', 'tags[0]', ['y']),
+      () => p().diffMatchPatch(null as unknown as Record<string, string>),
+      () => p().diffMatchPatch({ body: 42 as unknown as string }),
+      () => p().diffMatchPatch({ _id: '@@ -1 +1 @@' }),
+    ]
+    for (const call of bad) expect(call).toThrow(BarkparkValidationError)
+    expect(requests).toBe(0)
   })
 
   it('append()/prepend() send patch.append/patch.prepend wire ops (Phase-1B)', async () => {

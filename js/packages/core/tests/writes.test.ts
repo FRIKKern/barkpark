@@ -255,6 +255,33 @@ describe('transaction', () => {
     expect(patch.prepend).toEqual({ tags: ['z'] })
   })
 
+  it('transaction patch carries insert and diffMatchPatch ops', async () => {
+    const { config, calls } = makeSpyConfig()
+    await createTransaction(config)
+      .patch('p1', 'post', (b) =>
+        b.insert('after', 'tags[-1]', ['x']).diffMatchPatch({ body: '@@ -1 +1 @@\n-a\n+b\n' }),
+      )
+      .patch('p2', 'post', (b) => b.insert('replace', 'items[_key=="a"]', [{ _key: 'b' }]))
+      .commit()
+    const muts = (calls[0]!.body as { mutations: Array<{ patch: Record<string, unknown> }> })
+      .mutations
+    expect(muts[0]!.patch.insert).toEqual({ after: 'tags[-1]', items: ['x'] })
+    expect(muts[0]!.patch.diffMatchPatch).toEqual({ body: '@@ -1 +1 @@\n-a\n+b\n' })
+    expect(muts[1]!.patch.insert).toEqual({ replace: 'items[_key=="a"]', items: [{ _key: 'b' }] })
+  })
+
+  it('transaction patch refuses a bad insert / diffMatchPatch shape before any request', () => {
+    const { config, calls } = makeSpyConfig()
+    const tx = createTransaction(config)
+    expect(() =>
+      tx.patch('p1', 'post', (b) => b.insert('inside' as 'after', 'tags', ['x'])),
+    ).toThrow(BarkparkValidationError)
+    expect(() =>
+      tx.patch('p1', 'post', (b) => b.diffMatchPatch({ body: 1 as unknown as string })),
+    ).toThrow(BarkparkValidationError)
+    expect(calls).toHaveLength(0)
+  })
+
   it('patch.set blocks reserved _-fields', () => {
     const { config } = makeSpyConfig()
     expect(() =>

@@ -1246,7 +1246,14 @@ export interface PatchBuilder {
    * @throws BarkparkValidationError on a non-array, non-string key, or system field.
    */
   unset(keys: string[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement array mutations. */
+  /**
+   * Insert items into an array at a position: `before` or `after` the item the
+   * path names, or `replace` it (`'tags[-1]'`, `'tags[0]'`, `'body[_key=="a"]'`,
+   * nested paths too). The path is sent as written. One insert per patch; use a
+   * transaction for more. Composes with the other ops in one commit.
+   * @throws BarkparkValidationError on a position other than before/after/replace,
+   *   an empty path, a non-array `items`, a system field, or a second insert.
+   */
   insert(at: 'before' | 'after' | 'replace', selector: string, items: unknown[]): PatchBuilder
   /**
    * Append items to the END of a top-level array field. The `selector` is the
@@ -1262,7 +1269,13 @@ export interface PatchBuilder {
    *   selector, or a system field.
    */
   prepend(selector: string, items: unknown[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement patch.diffMatchPatch. */
+  /**
+   * Patch string fields in place with diff-match-patch text, `{path: patchText}`
+   * (the `patch_toText` format). The server applies each patch to the string at
+   * its path, so concurrent edits to other spans merge. Repeated calls merge.
+   * @throws BarkparkValidationError on a non-object, a non-string patch, or a
+   *   system field.
+   */
   diffMatchPatch(fields: Record<string, string>): PatchBuilder
   /** Send the patch as a single-op mutation. Supply `ifMatch` for optimistic concurrency. */
   commit(opts?: CommitOptions): Promise<MutateResult>
