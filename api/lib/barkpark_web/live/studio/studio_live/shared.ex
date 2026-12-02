@@ -1496,17 +1496,19 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     Enum.find(fields, fn f -> Map.get(f, "name") == field_name end)
   end
 
+  # A row index as the page sent it; nil when it is missing or not a whole
+  # number ("x", "1abc"), so a stale press names no row instead of row 0.
   @doc false
   def parse_idx(idx) when is_integer(idx), do: idx
 
   def parse_idx(idx) when is_binary(idx) do
     case Integer.parse(idx) do
-      {n, _} -> n
-      :error -> 0
+      {n, ""} -> n
+      _ -> nil
     end
   end
 
-  def parse_idx(_), do: 0
+  def parse_idx(_), do: nil
 
   @doc false
   def find_field_by_path(socket, path) do

@@ -53,12 +53,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   def apply_op(action, current, idx, field, params, keyed_parent?)
 
   def apply_op("duplicate_row", current, idx, _field, _params, _keyed?)
-      when is_list(current) and idx >= 0 and idx < length(current) do
+      when is_list(current) and is_integer(idx) and idx >= 0 and idx < length(current) do
     List.insert_at(current, idx + 1, rekey(Enum.at(current, idx)))
   end
 
   def apply_op("insert_row", current, idx, field, params, keyed?)
-      when is_list(current) and idx >= 0 and idx <= length(current) do
+      when is_list(current) and is_integer(idx) and idx >= 0 and idx <= length(current) do
     case Fields.add_row(current, field, params["member"], keyed?) do
       added when length(added) == length(current) + 1 ->
         List.insert_at(current, idx, blank(typed(List.last(added), field, params["kind"]), field))
@@ -69,9 +69,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   end
 
   def apply_op("move_row", current, idx, _field, params, _keyed?)
-      when is_list(current) and idx >= 0 and idx < length(current) do
+      when is_list(current) and is_integer(idx) and idx >= 0 and idx < length(current) do
     case Shared.parse_idx(params["to"]) do
-      to when to >= 0 and to < length(current) and to != idx ->
+      to when is_integer(to) and to >= 0 and to < length(current) and to != idx ->
         {item, rest} = List.pop_at(current, idx)
         List.insert_at(rest, to, item)
 
@@ -195,7 +195,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
          list when is_list(list) <-
            StudioLive.list_value_at(socket.assigns[:editor_form] || %{}, path),
          idx = Shared.parse_idx(index),
-         true <- idx >= 0 and idx < length(list) do
+         true <- is_integer(idx) and idx >= 0 and idx < length(list) do
       id = DraftId.published_id(to_string(doc.doc_id))
       name = Enum.join(Enum.filter(path, &is_binary/1), ".")
 
