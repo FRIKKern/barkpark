@@ -74,9 +74,10 @@ defmodule Barkpark.Media.ImageBackend.Vix do
   def transform(src, dest, plan, watermark) do
     with {:ok, image} <- Image.open(src),
          :ok <- guard_dimensions(image),
+         {:ok, source} <- pipeline_source(src, image),
          {src_w, src_h} = oriented_size(image),
          geometry = Transform.geometry(plan, src_w, src_h),
-         {:ok, image} <- shape(src, geometry),
+         {:ok, image} <- shape(source, geometry),
          {:ok, image} <- crop(image, geometry.crop),
          {:ok, image} <- alpha_for_bg(image, Map.get(plan, :bg), plan.fm),
          {:ok, image} <- pad(image, geometry.pad, Map.get(plan, :bg)),
@@ -102,6 +103,7 @@ defmodule Barkpark.Media.ImageBackend.Vix do
 
     with {:ok, image} <- Image.open(src),
          :ok <- guard_dimensions(image),
+         :ok <- source_limits(src, image),
          {:ok, small} <- Image.thumbnail(src, @analyze_size),
          # In memory: the thumbnail streams from a sequential load, and the
          # pixels, the alpha check and the blurhash each read it again.
@@ -123,6 +125,114 @@ defmodule Barkpark.Media.ImageBackend.Vix do
     end
   rescue
     e -> {:error, {:analyze_failed, Exception.message(e)}}
+  end
+
+  # Width and height as the viewer sees them, read from the header only: what
+  # upload records for a format `Barkpark.Media.Probe` does not parse (TIFF,
+  # AVIF, HEIC).
+  @impl true
+  def header(src) do
+    with {:ok, image} <- Image.open(src) do
+      {w, h} = oriented_size(image)
+      {:ok, %{width: w, height: h}}
+    end
+  rescue
+    e -> {:error, {:header_failed, Exception.message(e)}}
+  end
+
+  # ── Untrusted TIFF, AVIF and HEIC originals ──
+  #
+  # A TIFF or HEIF file can declare a huge image or many pages. Before any
+  # pixel is decoded, the header's size and the file's bytes are held to
+  # these caps; past one the source is `{:not_transformable, limit}`. Within
+  # them the pipeline reads the first page only (the loaders' default), with
+  # sequential access and fail-on-error. PNG, JPEG, GIF and WebP keep the
+  # pipeline they had.
+  @max_source_side 12_000
+  @max_source_pixels 60_000_000
+  @max_source_bytes 100_000_000
+  @legacy_loaders ~w(jpegload pngload gifload webpload)
+
+  @doc "`:ok`, or `{:error, {:not_transformable, limit}}` naming the cap a source breaks."
+  @spec check_source_limits(non_neg_integer(), non_neg_integer(), non_neg_integer()) ::
+          :ok | {:error, {:not_transformable, String.t()}}
+  def check_source_limits(width, height, bytes) do
+    cond do
+      bytes > @max_source_bytes -> {:error, {:not_transformable, "source over 100 MB"}}
+      max(width, height) > @max_source_side -> too_large("12000 px on a side")
+      width * height > @max_source_pixels -> too_large("60 megapixels")
+      true -> :ok
+    end
+  end
+
+  defp too_large(limit), do: {:error, {:not_transformable, "source over #{limit}"}}
+
+  defp source_limits(src, image) do
+    if limited_source?(image), do: check_file(src, image), else: :ok
+  end
+
+  # A path for the formats the pipeline always took; for any other loader,
+  # the checked image reopened sequential and fail-on-error.
+  defp pipeline_source(src, image) do
+    if limited_source?(image) do
+      with :ok <- check_file(src, image),
+           do: Image.open(src, access: :sequential, fail_on: :error)
+    else
+      {:ok, src}
+    end
+  end
+
+  # `src` is the original's local path, from `Blobstore.ensure_local/1` in
+  # `Renditions` and `Processing`; no request data reaches it. The stat reads
+  # the size only.
+  defp check_file(src, image) do
+    case File.stat(src) do
+      {:ok, %File.Stat{size: bytes}} ->
+        check_source_limits(Image.width(image), Image.height(image), bytes)
+
+      {:error, reason} ->
+        {:error, reason}
+    end
+  end
+
+  # Fails closed: a loader this module cannot name is held to the caps.
+  defp limited_source?(image) do
+    case Vix.Vips.Image.header_value(image, "vips-loader") do
+      {:ok, loader} when is_binary(loader) -> not String.starts_with?(loader, @legacy_loaders)
+      _ -> true
+    end
+  end
+
+  @doc """
+  Whether this node's libvips decodes HEIC (HEVC in HEIF). The precompiled
+  libvips decodes AV1 only, so it is probed once per node and cached: a 16 x 16
+  HEVC image is written and read back. A build that decodes HEVC but cannot
+  encode it reads as false, which keeps HEIC not_transformable there.
+  """
+  @impl true
+  def heic?, do: probe_once(:heic?, &heic_round_trip?/0)
+
+  defp heic_round_trip? do
+    {:ok, img} = Image.new(16, 16)
+    {:ok, bin} = Vix.Vips.Image.write_to_buffer(img, ".heic[compression=hevc]")
+    {:ok, back} = Vix.Vips.Image.new_from_buffer(bin)
+    match?({:ok, _}, Vix.Vips.Image.write_to_binary(back))
+  rescue
+    _ -> false
+  catch
+    _, _ -> false
+  end
+
+  defp probe_once(key, probe) do
+    case :persistent_term.get({__MODULE__, key}, :unknown) do
+      :unknown ->
+        result = probe.()
+        :persistent_term.put({__MODULE__, key}, result)
+        result
+
+      cached ->
+        cached
+    end
   end
 
   # Sanity's thumbHash: the hash of the image thumbnailed to fit 100 x 100, as
@@ -245,7 +355,7 @@ defmodule Barkpark.Media.ImageBackend.Vix do
     do: Image.thumbnail(src, w, height: h, resize: :force)
 
   defp shape(src, %{rect: rect, resize: resize, crop: crop}) do
-    with {:ok, image} <- Image.open(src, access: :random),
+    with {:ok, image} <- random_access(src),
          {:ok, rotated} <- Image.autorotate(image) |> unwrap_rotate(),
          {:ok, cut} <- cut_rect(rotated, rect) do
       case {resize, crop} do
@@ -255,6 +365,11 @@ defmodule Barkpark.Media.ImageBackend.Vix do
       end
     end
   end
+
+  # A path opens for random access; a TIFF or HEIF source arrives already
+  # opened (`pipeline_source/2`).
+  defp random_access(src) when is_binary(src), do: Image.open(src, access: :random)
+  defp random_access(image), do: {:ok, image}
 
   defp cut_rect(image, nil), do: {:ok, image}
   defp cut_rect(image, {x, y, w, h}), do: Image.crop(image, x, y, w, h)

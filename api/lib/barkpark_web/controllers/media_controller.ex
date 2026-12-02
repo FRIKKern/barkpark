@@ -500,9 +500,15 @@ defmodule BarkparkWeb.MediaController do
         bad_request(
           conn,
           "not_transformable",
-          "image transforms apply to png, jpeg, gif and webp files only",
+          "image transforms apply to png, jpeg, gif, webp, avif and tiff files, " <>
+            "and heic where this server decodes it",
           %{}
         )
+
+      {:error, {:not_transformable, limit}} ->
+        bad_request(conn, "not_transformable", "image transforms refuse a #{limit}", %{
+          limit: limit
+        })
 
       {:error, :transforms_unsupported} ->
         bad_request(
@@ -544,10 +550,16 @@ defmodule BarkparkWeb.MediaController do
       source_size: stored_size(doc),
       accept: conn |> get_req_header("accept") |> Enum.join(","),
       source_mime: file.mime_type,
+      source_alpha: source_alpha?(doc),
       avif?: ImageBackend.avif?(),
       avif_ms_per_megapixel: &ImageBackend.avif_ms_per_megapixel/0
     )
   end
+
+  # Upload's analysis (`metadata.hasAlpha`) picks PNG over JPEG for a TIFF,
+  # AVIF or HEIC original requested without `fm`.
+  defp source_alpha?(%{content: %{"metadata" => %{"hasAlpha" => true}}}), do: true
+  defp source_alpha?(_doc), do: false
 
   defp stored_focal_point(%{content: %{"focalPoint" => %{"x" => x, "y" => y}}}) do
     with {fx, _} <- Float.parse(to_string(x)),
