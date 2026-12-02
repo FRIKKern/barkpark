@@ -2852,7 +2852,12 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "BarkUI selftest, surfaces"
         --expect-unrendered "BarkUI selftest, states with their own sheet or part"
         --expect-unrendered "BarkUI selftest, named boxes read open"
-        --expect-unrendered "BarkUI showroom check")
+        --expect-unrendered "BarkUI showroom check"
+        # ── 2026-12-02 (task-feb33889f4c33ce3): groq-bench.yml is dispatch-only,
+        # so no sampled head renders its two job names; their .exclusions rows
+        # landed with the workflow.
+        --expect-unrendered "GROQ bench (Barkpark vs Sanity)"
+        --expect-unrendered "GROQ bench summary (committed runs)")
 ACK=(--expect-unrendered "Elixir gate" --expect-unrendered "PR references an active task"
      "${ACK_EX[@]}")
 

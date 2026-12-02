@@ -130,8 +130,16 @@ defmodule BarkparkWeb.Studio.DeskListBigTest do
 
   @list ~s([data-pane-index="1"] [role="list"])
 
-  defp rows(view),
-    do: view |> render() |> then(&Regex.scan(~r/aria-posinset="(\d+)"/, &1)) |> length()
+  # The rows the list holds: all drawn, or a window of them (`RowWindow`)
+  # that says how many.
+  defp rows(view) do
+    html = render(view)
+
+    case Regex.run(~r/data-row-window="(\d+)"/, html) do
+      [_, n] -> String.to_integer(n)
+      nil -> html |> then(&Regex.scan(~r/aria-posinset="(\d+)"/, &1)) |> length()
+    end
+  end
 
   # Each page is read in its own task: wait for the rows themselves.
   defp await_rows(view, want, tries \\ 100) do
@@ -161,7 +169,9 @@ defmodule BarkparkWeb.Studio.DeskListBigTest do
     scroll_to_bottom(view)
     assert await_rows(view, 2_000) == 2_000
 
-    # Newest first, each row once, the 2,000th the 51st oldest.
+    # Newest first, each row once, the 2,000th the 51st oldest. Only the
+    # rows near the view are drawn: here the list's end.
+    view |> element(@list) |> render_hook("rows-window", %{"first" => 1_985, "last" => 1_999})
     html = view |> element(@list) |> render()
     assert html =~ ~s(aria-posinset="2000")
     refute html =~ ~s(aria-posinset="2001")

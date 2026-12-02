@@ -1,0 +1,41 @@
+[
+  {
+    "name": "movie",
+    "title": "Movie",
+    "fields": [
+      {"name": "title", "type": "string"},
+      {"name": "slug", "type": "slug", "options": {"source": "title"}},
+      {"name": "overview", "type": "array"},
+      {"name": "releaseDate", "type": "datetime"},
+      {"name": "externalId", "type": "number"},
+      {"name": "popularity", "type": "number"},
+      {"name": "poster", "type": "image"},
+      {"name": "genres", "type": "array"},
+      {"name": "castMembers", "type": "array"},
+      {"name": "crewMembers", "type": "array"},
+      {"name": "desc", "type": "string"}
+    ]
+  },
+  {
+    "name": "person",
+    "title": "Person",
+    "fields": [
+      {"name": "name", "type": "string"},
+      {"name": "slug", "type": "slug", "options": {"source": "name"}},
+      {"name": "image", "type": "image"}
+    ]
+  },
+  {
+    "name": "screening",
+    "title": "Screening",
+    "fields": [
+      {"name": "title", "type": "string"},
+      {"name": "movie", "type": "reference", "refType": "movie"},
+      {"name": "published", "type": "boolean"},
+      {"name": "beginAt", "type": "datetime"},
+      {"name": "endAt", "type": "datetime"},
+      {"name": "allowedGuests", "type": "string"},
+      {"name": "location", "type": "geopoint"}
+    ]
+  }
+]
