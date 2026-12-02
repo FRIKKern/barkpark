@@ -11,27 +11,23 @@ import type {
 } from './types'
 import { request } from './transport'
 import { dataPath } from './scope'
-import { FORBIDDEN_SET_KEYS, requireItems, selectorField } from './patch'
+import {
+  FORBIDDEN_SET_KEYS,
+  addDmp,
+  addInsert,
+  newOps,
+  patchWire,
+  requireItems,
+  selectorField,
+  type PatchWire,
+} from './patch'
 import { BarkparkValidationError } from './errors'
 
 type Mutation =
   | { create: Partial<BarkparkDocument> & { _type: string } }
   | { createOrReplace: Partial<BarkparkDocument> & { _id: string; _type: string } }
   | { createIfNotExists: Partial<BarkparkDocument> & { _id: string; _type: string } }
-  | {
-      patch: {
-        id: string
-        type: string
-        set: Record<string, unknown>
-        setIfMissing?: Record<string, unknown>
-        unset?: string[]
-        inc?: Record<string, number>
-        dec?: Record<string, number>
-        append?: Record<string, unknown[]>
-        prepend?: Record<string, unknown[]>
-        ifMatch?: string
-      }
-    }
+  | { patch: PatchWire }
   | { publish: { id: string; type: string } }
   | { unpublish: { id: string; type: string } }
   | { discardDraft: { id: string; type: string } }
@@ -44,8 +40,9 @@ type Mutation =
  * the entire batch back, so partial state is never persisted. Prefer
  * `client.transaction()`; this factory is for callers that only have a config.
  *
- * The inner `patch()` takes a builder callback: call `.set()` on the mini-builder
- * to accumulate field changes. Do NOT call the inner `.commit()` — use `tx.commit()`.
+ * The inner `patch()` takes a builder callback: call `.set()` (or any other patch
+ * op, `.insert()` and `.diffMatchPatch()` included) on the mini-builder to
+ * accumulate field changes. Do NOT call the inner `.commit()` — use `tx.commit()`.
  *
  * @example
  *   await createTransaction(config)
@@ -97,13 +94,8 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           field: 'id',
         })
       }
-      const set: Record<string, unknown> = {}
-      const setIfMissing: Record<string, unknown> = {}
-      const unset: string[] = []
-      const inc: Record<string, number> = {}
-      const dec: Record<string, number> = {}
-      const append: Record<string, unknown[]> = {}
-      const prepend: Record<string, unknown[]> = {}
+      const ops = newOps()
+      const { set, setIfMissing, unset, inc, dec, append, prepend } = ops
 
       // Local validators — mirror the standalone createPatch builder so a patch
       // means the same thing inside or outside a transaction.
@@ -174,10 +166,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           for (const k of keys) if (!unset.includes(k)) unset.push(k)
           return miniBuilder
         },
-        insert(_at, _selector, _items) {
-          throw new BarkparkValidationError('patch.insert not implemented in Phase 1A', {
-            field: 'insert',
-          })
+        insert(at, selector, items) {
+          addInsert(ops, at, selector, items)
+          return miniBuilder
         },
         append(selector, items) {
           requireItems('append', items)
@@ -191,10 +182,9 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
           prepend[field] = (prepend[field] ?? []).concat(items)
           return miniBuilder
         },
-        diffMatchPatch(_fields) {
-          throw new BarkparkValidationError('patch.diffMatchPatch not implemented in Phase 1A', {
-            field: 'diffMatchPatch',
-          })
+        diffMatchPatch(fields) {
+          addDmp(ops, fields)
+          return miniBuilder
         },
         async commit() {
           throw new BarkparkValidationError(
@@ -204,38 +194,12 @@ export function createTransaction(config: BarkparkClientConfig): TransactionBuil
         },
       }
       build(miniBuilder)
-      if (
-        Object.keys(set).length === 0 &&
-        Object.keys(setIfMissing).length === 0 &&
-        unset.length === 0 &&
-        Object.keys(inc).length === 0 &&
-        Object.keys(dec).length === 0 &&
-        Object.keys(append).length === 0 &&
-        Object.keys(prepend).length === 0
-      ) {
+      const patchOp = patchWire(id, type, ops, opts?.ifMatch)
+      if (!patchOp) {
         throw new BarkparkValidationError(`patch on ${id} inside transaction had no operations`, {
           field: 'set',
         })
       }
-      const patchOp: {
-        id: string
-        type: string
-        set: Record<string, unknown>
-        setIfMissing?: Record<string, unknown>
-        unset?: string[]
-        inc?: Record<string, number>
-        dec?: Record<string, number>
-        append?: Record<string, unknown[]>
-        prepend?: Record<string, unknown[]>
-        ifMatch?: string
-      } = { id, type, set }
-      if (Object.keys(setIfMissing).length > 0) patchOp.setIfMissing = setIfMissing
-      if (unset.length > 0) patchOp.unset = unset
-      if (Object.keys(inc).length > 0) patchOp.inc = inc
-      if (Object.keys(dec).length > 0) patchOp.dec = dec
-      if (Object.keys(append).length > 0) patchOp.append = append
-      if (Object.keys(prepend).length > 0) patchOp.prepend = prepend
-      if (opts?.ifMatch !== undefined) patchOp.ifMatch = opts.ifMatch
       mutations.push({ patch: patchOp })
       return tx
     },

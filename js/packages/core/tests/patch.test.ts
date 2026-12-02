@@ -196,15 +196,6 @@ describe('createPatch', () => {
     expect(() => createPatch(config, 'p1', 'post').unset(['_rev'])).toThrow(/system field/)
   })
 
-  it('insert / diffMatchPatch (still Phase 1A) throw helpful errors', () => {
-    expect(() => createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x'])).toThrow(
-      /Phase 1A/,
-    )
-    expect(() => createPatch(config, 'p1', 'post').diffMatchPatch({ body: '@@ -1 +1 @@' })).toThrow(
-      /patch\.diffMatchPatch.*Phase 1A/,
-    )
-  })
-
   it('append()/prepend() send patch.append/patch.prepend wire ops (Phase-1B)', async () => {
     let seen:
       | { id: string; append?: Record<string, unknown[]>; prepend?: Record<string, unknown[]> }
