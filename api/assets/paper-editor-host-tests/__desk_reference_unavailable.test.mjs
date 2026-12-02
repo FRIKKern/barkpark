@@ -1,6 +1,6 @@
 // __desk_reference_unavailable.test.mjs — WP5 (task-2c6090f9b29683ea): a
 // reference whose target no document holds is TanStack's unavailable card
-// (RefInput.tsx `Unavailable`, odd-refs.spec.ts:33-49): "Document
+// (RefInput.tsx `Unavailable`, odd-refs.spec.ts J27): "Document
 // unavailable", a help icon whose tip says why on hover or focus (Escape
 // hides it), and the same "Reference actions" menu, whose Clear empties the
 // field. The desk tells the card through `desk:ref-targets` (`missing: true`).
