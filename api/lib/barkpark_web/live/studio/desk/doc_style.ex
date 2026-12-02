@@ -85,7 +85,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
         --dk-selected-fill: rgb(238 238 241); --dk-tab-selected-fg: rgb(99 103 118); --dk-icon-muted: rgb(106 110 125); --dk-tag-x: rgb(102 106 121); --dk-fg-strong: rgb(13 14 18);
         --dk-icon-btn-hover: rgb(246 246 248); --dk-focus-ring: rgb(85 107 252); --dk-input-hover-ring: rgb(187 189 201);
         --dk-danger-text: rgb(189 51 40); --dk-placeholder: rgb(148 153 173);
-        --dk-error-muted: #a8554f; --dk-error-icon: #cc2719; --dk-tip-shadow: rgba(0, 0, 0, 0.12);
+        --dk-error-muted: rgb(168 85 79); --dk-error-icon: rgb(204 39 25); --dk-tip-shadow: rgba(0, 0, 0, 0.12);
         --dk-upload-fill: rgb(246 246 248); --dk-upload-ring: rgb(219 220 226); --dk-ghost-fg: rgb(56 61 81); --dk-hover-strong: rgb(233 234 238); --dk-glass: rgb(255 255 255 / 0.88);
         --bg: var(--dk-bg); background: var(--bg);
       }
@@ -94,7 +94,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
         --dk-selected-fill: rgb(42 45 63); --dk-tab-selected-fg: rgb(157 159 174); --dk-icon-muted: rgb(147 148 159); --dk-tag-x: rgb(144 145 155); --dk-fg-strong: rgb(255 255 255);
         --dk-icon-btn-hover: rgb(33 35 47); --dk-focus-ring: rgb(89 111 252); --dk-input-hover-ring: rgb(61 66 88);
         --dk-danger-text: rgb(255 123 114); --dk-placeholder: rgb(85 92 117);
-        --dk-error-muted: #c78a85; --dk-error-icon: #f87c6f; --dk-tip-shadow: rgba(0, 0, 0, 0.5);
+        --dk-error-muted: rgb(199 138 133); --dk-error-icon: rgb(248 124 111); --dk-tip-shadow: rgba(0, 0, 0, 0.5);
         --dk-upload-fill: rgb(13 14 18); --dk-upload-ring: rgb(37 40 55); --dk-ghost-fg: rgb(189 191 203); --dk-hover-strong: rgb(42 45 63); --dk-glass: rgb(19 20 27 / 0.85);
       }
       .dk :is(.dk-edit, .dk-docframe) > .doc-title-bar { box-sizing: border-box; height: 50px; flex: none; display: flex; align-items: center; padding: 0 20px; font-size: 13px; line-height: 19px; font-weight: 600; color: var(--dk-head-fg); }
