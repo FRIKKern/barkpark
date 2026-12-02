@@ -197,11 +197,16 @@ export interface QueryOptions {
 }
 
 /**
- * Filter for `client.listen()` — like a query filter but `op` is pinned to `'eq'`.
- * Real-time matching is eq-only in Phase 1A, so a non-eq op throws at runtime;
- * this type surfaces that as a compile error instead.
+ * Filter for `client.listen()`. The stream matches by equality only: `op: 'eq'`
+ * matches one value, `op: 'in'` any value in a non-empty list, sent comma-joined
+ * as `filter[field]=a,b` (so a listed value holding a comma is refused). Any
+ * other op throws at runtime, and this type makes it a compile error. For a
+ * richer match, pass a GROQ `query` in `ListenOptions`.
  */
-export type ListenFilter = Array<{ field: string; op: 'eq'; value: FilterValue }>
+export type ListenFilter = Array<
+  | { field: string; op: 'eq'; value: FilterValue }
+  | { field: string; op: 'in'; value: ReadonlyArray<string | number | boolean | Date> }
+>
 
 /** A raw document envelope as returned by Phoenix. */
 export interface BarkparkDocument {
@@ -1106,6 +1111,9 @@ export interface ListenEvent<T = BarkparkDocument> {
   previousRev?: string | null
   result?: T
   syncTags?: string[]
+  /** Under a `query` option: `appear` (matches now, did not before), `update`
+   *  (matched before and after) or `disappear` (matched, no longer does). */
+  transition?: 'appear' | 'update' | 'disappear'
 }
 
 /** listen() return value — AsyncIterable with manual unsubscribe. */
