@@ -55,6 +55,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Rows
+  alias BarkparkWeb.Studio.Desk.Scheduled
   alias BarkparkWeb.Studio.Desk.ScopeSwitch
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.Style
@@ -124,6 +125,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> attach_hook(:desk_leave, :after_render, &leave_follow/1)
       # The desk's own tool in place of the panes (`Vision`), from the URL.
       |> assign(:desk_tool, nil)
+      # The Scheduled view's buttons, and its read again (`Desk.Scheduled`).
+      |> assign(desk_scheduled_write?: false, desk_scheduled_timer: nil)
       # The navbar's workspace, project and dataset card (`ScopeSwitch`): closed.
       |> assign(:desk_scope, nil)
       # A rejoin after the socket dropped: its first render must hold the
@@ -195,6 +198,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
            page_title: gettext("Vision"),
            vision_datasets: Vision.datasets(socket.assigns)
          )}
+
+      # The dataset's scheduled publishes (`Desk.Scheduled`) in place of the panes.
+      params["panes"] == ["_tools", "scheduled"] ->
+        {:noreply, socket} = follow(Map.delete(params, "panes"), uri, socket)
+        {:noreply, Scheduled.open(socket)}
 
       true ->
         follow(params, uri, socket)
@@ -688,9 +696,17 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> update(:desk_opened, &KeptOpens.drop_doc(&1, doc_id))
       |> ListFrame.take(msg)
       |> tasks_changed(msg)
+      |> Scheduled.changed()
 
     {:noreply, LiveRefresh.changed(socket, msg)}
   end
+
+  # The Scheduled view reads again, or runs a row's action (`Desk.Scheduled`).
+  def handle_info(:desk_scheduled_refresh = message, socket),
+    do: Scheduled.handle_info(message, socket)
+
+  def handle_info({Scheduled, _action, _id} = message, socket),
+    do: Scheduled.handle_info(message, socket)
 
   # The open Tasks sidebar reads again, once for a burst of task saves.
   def handle_info(:desk_tasks_refresh, socket) do
@@ -899,9 +915,20 @@ defmodule BarkparkWeb.Studio.DeskLive do
         datasets={@vision_datasets}
         scope_prefix={@scope_prefix}
       />
+      <.live_component
+        :if={@desk_tool == :scheduled}
+        module={Scheduled}
+        id="dk-scheduled"
+        dataset={@dataset}
+        scope={@scope}
+        base={@base}
+        root={@desk.root}
+        zone={Barkpark.Tenancy.workspace_time_zone(assigns[:current_workspace])}
+        can_write={@desk_scheduled_write?}
+      />
       <%!-- One loop, so the panes are in the page in chain order: the layout
             and the keys read that order. --%>
-      <%= for view <- @desk_panes, @desk_tool != :vision do %>
+      <%= for view <- @desk_panes, is_nil(@desk_tool) do %>
       <%!-- The editor's section has an id of its own. On the pane's id the
             patch turned the pane into the editor in place, so the browser
             never let the pane's component go; a Back to that document then

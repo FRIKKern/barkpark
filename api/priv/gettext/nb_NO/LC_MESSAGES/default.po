@@ -16191,3 +16191,43 @@ msgstr "f.eks. %{example}"
 #, elixir-autogen, elixir-format
 msgid "Not a valid date. Use the format %{format}."
 msgstr "Ikke en gyldig dato. Bruk formatet %{format}."
+
+#: lib/barkpark_web/live/studio/desk/navbar.ex lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Scheduled"
+msgstr "Planlagt"
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Paused"
+msgstr "På pause"
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Pause"
+msgstr "Sett på pause"
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Resume"
+msgstr "Fortsett"
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Scheduled by"
+msgstr "Planlagt av"
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Someone"
+msgstr "Noen"
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing is scheduled to publish in this dataset."
+msgstr "Ingenting er planlagt publisert i dette datasettet."
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "This schedule could not be changed."
+msgstr "Den planlagte publiseringen kunne ikke endres."

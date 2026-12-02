@@ -10,9 +10,10 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   `data-test-id="top-menu-tab"` and its name. Structure points at the desk
   itself. Vision (`Desk.Vision`, the query tool) is the desk's own, after
   Structure as in TanStack's bar; the old bar has no such tab, so it carries
-  no `data-test-id`. A tab in the popover is a plain link: the popover is opened by its
-  button, Tab moves from the button into it, Escape and a click outside close
-  it (the browser's own popover).
+  no `data-test-id`. Nor does Scheduled (`Desk.Scheduled`), the desk's
+  scheduled publishes, first in the popover. A tab in the popover is a plain
+  link: the popover is opened by its button, Tab moves from the button into
+  it, Escape and a click outside close it (the browser's own popover).
 
   Under 900 px the bar has no room for the text tabs: they give way and the
   popover lists them first, as the TanStack Studio's bar puts its tools in its
@@ -88,7 +89,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
             href={tab.href}
             class={["studio-tab dk-nav-item", tab.active && "active"]}
             aria-current={tab.active && "page"}
-            data-test-id="top-menu-tab"
+            data-test-id={tab.test_id}
           >{tab.label}</a>
         <% end %>
       </div>
@@ -120,15 +121,16 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
 
     vision = vision_path(assigns)
     on_vision? = assigns[:current_path] == vision
+    scheduled = scheduled_path(assigns)
+    on_scheduled? = assigns[:current_path] == scheduled
+    on_tool? = on_vision? or on_scheduled?
 
     {main, more} =
       assigns
       |> Nav.top_menu_tabs()
       |> Enum.map(&view(&1, in_bar, assigns[:current_path]))
       # Structure's pattern takes every Studio path but a few tools'.
-      |> Enum.map(
-        &%{&1 | active: &1.active and not (on_vision? and &1.href == assigns.desk_base)}
-      )
+      |> Enum.map(&%{&1 | active: &1.active and not (on_tool? and &1.href == assigns.desk_base)})
       |> Enum.split_with(&(&1.in_bar and not &1.disabled))
 
     tool = %{
@@ -141,11 +143,24 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       test_id: nil
     }
 
+    # The desk's Scheduled view leads More: the old bar has no such tab.
+    more = [%{tool | label: gettext("Scheduled"), href: scheduled, active: on_scheduled?} | more]
+
     case Enum.split_with(main, &(&1.href == assigns.desk_base)) do
       {[structure], rest} -> {[structure, tool | rest], more}
       _ -> {[tool | main], more}
     end
   end
+
+  @doc "The desk's Scheduled view: `…/studio/_desk/_tools/scheduled` (`Desk.Scheduled`)."
+  @spec scheduled_path(map()) :: String.t()
+  def scheduled_path(assigns),
+    do:
+      Paths.studio_path(
+        assigns[:scope_prefix] || "",
+        ["_desk", "_tools", "scheduled"],
+        assigns.dataset
+      )
 
   @doc "The desk's Vision tool, beside the desk: `…/studio/_desk/_tools/vision`."
   @spec vision_path(map()) :: String.t()

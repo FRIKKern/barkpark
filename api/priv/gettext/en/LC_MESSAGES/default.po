@@ -16189,3 +16189,43 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Not a valid date. Use the format %{format}."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/navbar.ex lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Scheduled"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Paused"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Pause"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Resume"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Scheduled by"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Someone"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "Nothing is scheduled to publish in this dataset."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/scheduled.ex
+#, elixir-autogen, elixir-format
+msgid "This schedule could not be changed."
+msgstr ""
