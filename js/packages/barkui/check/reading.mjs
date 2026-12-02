@@ -173,5 +173,7 @@ export function verdict(view, where = '', waits = []) {
   for (const at of view.empty) fails.push(`${where}control has nothing to show at ${at}`)
   for (const at of view.unlabelled) fails.push(`${where}text-only ${at} has no text label`)
   for (const m of view.bounds.misnamed) if (m.ratio < 3) fails.push(`${where}text-only ${m.at} draws its ${m.by} at ${fmt(m.ratio)}:1; drop it or meet 3:1`)
+  // Highlighted rows (boundary.mjs): a bar missing or misplaced, a quiet fill under one step, a row that moves.
+  for (const f of view.bounds.highlight?.fails ?? []) fails.push(`${where}${f}`)
   return { fails, weakest, waited }
 }
