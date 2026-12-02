@@ -139,7 +139,8 @@ matches; a rule or a pair nobody judges fails the part by name.
   and each graphic (an `svg`, an `img`, a `::before` or `::after` with a box). The check captures the
   stage as drawn, with every glyph unpainted, and with every graphic unpainted (each a first-layer
   `!important` sheet put there from the isolated world), once per skin, scheme and surface, at 1440px
-  and at 390px, at a pixel ratio of 2; the browser draws text in grayscale, never LCD. For reference it draws
+  and at 390px, at a pixel ratio of 2; the browser draws text in grayscale, never LCD. Only graphics are
+  read from the last capture, so a reading that holds no graphic does not take it. For reference it draws
   each thing alone, in a blank tab of its own: the same words in the same font, or a copy of the node,
   in its own colours, on its own ground, at its own place within a pixel.
   - A label (each line a text node is laid out in) is its picture against its reference. The picture is
@@ -278,7 +279,9 @@ centre only if it is on top there, `leave` to take the pointer off the page, `ke
 again with the capture covering the stage and the open box, and closes it by its input. A layer that does
 not open or does not close fails by name. While a box is open, the ground behind it is its `::backdrop`,
 then what the page draws there, read from a capture taken with the open boxes hidden, never its DOM parent;
-what the box covers or a modal box blocks is read in the closed reading.
+what the box covers or a modal box blocks is read in the closed reading. That capture is taken only when some
+element in an open box stands on it (walking up from it, no opaque fill or backdrop before the box); a ground
+read from it when it was not taken fails by name ("the check took no capture behind the open boxes …").
 
 Every element that can open in the top layer (a `dialog`, or an element that carries `popover`) must be
 named by a layer, whether or not it ever opens. The check watches each page from its first frame, so it sees

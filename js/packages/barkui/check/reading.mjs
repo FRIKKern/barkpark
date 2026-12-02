@@ -4,6 +4,13 @@
 import { capture } from './capture.mjs'
 import { UNNAMED } from './layers.mjs'
 const fmt = (n) => n.toFixed(2)
+/** What this process's readings left out because nothing in them reads it: readings made, those with a named box
+    open, those that took no capture with every graphic unpainted, and those that took no capture behind the open
+    boxes. The selftest's rows read it. */
+export const skipped = { readings: 0, layer: 0, graphics: 0, under: 0 }
+/** The fail for a reading that took no capture behind the open boxes, as nothing in them stood on what the page
+    draws there, and then read a ground from it all the same: never green. */
+export const UNSEEN_UNDER = (at) => `the check took no capture behind the open boxes, as nothing in them stood on it, yet ${at} reads its ground from it`
 
 /** `waits`: this view's waits on the sheet (verdict); the reading marks each text drawn in one of their pairs. */
 export async function readView(page, part, waits = []) {
@@ -16,7 +23,7 @@ export async function readView(page, part, waits = []) {
   const shoot = (clip) => capture(page, world, clip)
   // The stage's box, widened to whole CSS pixels (so whole device pixels too): a capture's pixels are the page's own.
   // With a box of the part's layers open in the top layer, the capture covers that box too, and what the page draws
-  // behind it is captured first with the open boxes hidden (layers.mjs).
+  // behind it is captured first with the open boxes hidden (layers.mjs), when anything in them stands on it.
   // One call to the page asks both, in this order: rest first, then whether its first full-page shot is taken.
   const shotOnce = await world(async () => (await window.__barkCheck.still('a reading'), window.__barkFullShot === true))
   // A page's first shot is a full-page one (capture.mjs), and that shot lays the page out again: Playwright's drops a
@@ -50,7 +57,13 @@ export async function readView(page, part, waits = []) {
     const y = Math.floor(Math.min(...all.map((b) => b.y)))
     return { x, y, w: Math.ceil(Math.max(...all.map((b) => b.x + b.w))) - x, h: Math.ceil(Math.max(...all.map((b) => b.y + b.h))) - y }
   }, [sel, open.boxes])
-  if (open.boxes.length) {
+  skipped.readings++
+  if (open.boxes.length) skipped.layer++
+  // The capture behind the open boxes is read only by a ground that stands on it (effectiveBg, probes.mjs): it is
+  // taken when some element in an open box does, by the same walk, and otherwise not. A ground read from it all
+  // the same is red by name (UNSEEN_UNDER).
+  const behindRead = open.boxes.length > 0 && (await world(() => window.__barkCheck.seeThrough()))
+  if (behindRead) {
     try {
       await world(async () => (window.__barkCheck.hideLayers(true), await window.__barkCheck.frame()))
       const behind = await shoot(clip)
@@ -58,10 +71,15 @@ export async function readView(page, part, waits = []) {
     } finally {
       await world(async () => (window.__barkCheck.hideLayers(false), await window.__barkCheck.frame()))
     }
+  } else if (open.boxes.length) {
+    skipped.under++
+    await world(() => window.__barkCheck.skipUnder())
   }
   try {
     const can = page.barkCensus ? await page.barkCensus(part) : []
-    return { ...(await readNow(page, part, waits, { sel, world, scale, shoot, clip })), unnamed: open.unnamed, can }
+    const read = await readNow(page, part, waits, { sel, world, scale, shoot, clip })
+    const unseen = open.boxes.length && !behindRead ? await world(() => window.__barkCheck.unseenUnder()) : []
+    return { ...read, unnamed: open.unnamed, can, unseen }
   } finally {
     if (open.boxes.length) await world(() => window.__barkCheck.under(null))
   }
@@ -71,7 +89,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
-  const { missing } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
+  const { missing, graphics } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
@@ -95,7 +113,10 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
       await window.__barkCheck.frame()
     })
     drawn = await shoot(clip)
-    for (const what of ['glyphs', 'graphics']) {
+    // The capture with every graphic unpainted is read for the reading's graphics alone (judge, drawn.mjs): a
+    // reading with none takes no such capture.
+    if (!graphics) skipped.graphics++
+    for (const what of graphics ? ['glyphs', 'graphics'] : ['glyphs']) {
       await world(async (w) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame()), what)
       without[what] = await shoot(clip)
     }
@@ -108,7 +129,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     })
   }
   const pairs = waits.map((w) => [w.text, w.ground])
-  const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics, clip, scale, sel, pairs])
+  const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics ?? null, clip, scale, sel, pairs])
   return { ...seen, bounds }
 }
 
@@ -146,6 +167,7 @@ export function verdict(view, where = '', waits = []) {
     }
   }
   for (const at of view.unnamed ?? []) fails.push(`${where}${UNNAMED(at)}`)
+  for (const at of view.unseen ?? []) fails.push(`${where}${UNSEEN_UNDER(at)}`)
   for (const f of view.can ?? []) fails.push(`${where}${f}`)
   for (const at of view.grown ?? []) fails.push(`${where}a reader put a child into ${at}, an element it measures`)
   for (const at of view.empty) fails.push(`${where}control has nothing to show at ${at}`)

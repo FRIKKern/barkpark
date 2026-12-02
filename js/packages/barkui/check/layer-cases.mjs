@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
 import { buildShowroom, skinNames, tokensPath } from '../build/showroom.mjs'
 import { open } from './proofs.mjs'
-import { readView, verdict } from './reading.mjs'
+import { readView, skipped, UNSEEN_UNDER, verdict } from './reading.mjs'
 import { all, both, DRAWN, each, edit, esc, inDemo, reasons, skinsSay } from './plants.mjs'
 import { FRAME, installCensus, LATE, looks, NOT_OWN, REFUSED, UNNAMED_CAN } from './layers.mjs'
 import { LISTS } from './motion.mjs'
@@ -228,6 +228,47 @@ async function overTwoGrounds() {
   }
 }
 
+/** A capture skipped where the reading reads it is red by name, never green. The popover with no fill of its own,
+    over the page: read as the check reads it, it takes the capture behind it and passes the reading's own rows; told
+    that nothing in it stands on the page behind (seeThrough) it reads its ground all the same, and that is red by
+    name. Told that the stage holds no graphic, the reading of its icons stops, red by name. */
+async function wrongSkips() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    withPopover(join(dir, 'button'))
+    named(join(dir, 'button'))
+    const css = '#button-pop { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px 12px; border: 0; background-color: transparent; color: rgb(0, 0, 0); font: 16px/1.4 sans-serif; }'
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    await clickOn(page, '#button-pop-open')
+    const at = 'div#button-pop "Saved two minutes ago"'
+    const rows = {}
+    const before = { ...skipped }
+    const sound = verdict(await readView(page, part)).fails
+    rows['a box with no fill, read as the check reads it: the capture behind it taken, and no ground read unseen'] = skipped.under === before.under && !sound.some((f) => f.includes(UNSEEN_UNDER('')))
+    await page.barkCheck(() => {
+      window.__barkCheck.seeThrough = () => false
+    })
+    const told = verdict(await readView(page, part)).fails
+    rows['the same box, the capture behind it skipped by a wrong answer: its ground read unseen, red by name'] = told.includes(UNSEEN_UNDER(at))
+    await page.barkCheck(() => {
+      const things = window.__barkCheck.things
+      window.__barkCheck.things = (root) => ({ ...things(root), graphics: 0 })
+    })
+    const icons = await readView(page, part).then(() => 'read', (e) => String(e.message))
+    rows['the stage with its icons, the capture with every graphic unpainted skipped by a wrong count: red by name'] = icons.includes('the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ')
+    if (!Object.values(rows).every(Boolean)) console.log(`    with the capture: ${JSON.stringify(sound)}; told none stands on it: ${JSON.stringify(told)}; told no graphic: ${icons}`)
+    return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 // Four runs hold the top-layer readings and the census (each plant asserts its own fail), each under the selftest's
 // time for one case: the first reads the named popover open, the second unnamed boxes open and a named box late,
 // the third the named hint open, the fourth the boxes the census must name.
@@ -292,16 +333,33 @@ const faintAt = (id, label) => new RegExp(`${esc(OPEN)}text-only ui-menu-item#${
 const BLACK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%23000'/%3E%3C/svg%3E")`
 // The skin whose list alone is see-through in the third run: not the first, so the run reads skins on both sides.
 const CLEAR_SKIN = skinNames(readFileSync(tokensPath, 'utf8'))[1]
+/** What the readings of one run left out (reading.mjs `skipped`), counted from the run's plant on. */
+const since0 = { ...skipped }
+const skipsFrom = () => Object.assign(since0, skipped)
+const skipsNow = () => Object.fromEntries(Object.keys(skipped).map((k) => [k, skipped[k] - since0[k]]))
+const said = (s) => (console.log(`    readings: ${s.readings}, ${s.layer} with the list open; no capture with every graphic unpainted in ${s.graphics}; no capture behind the list in ${s.under}`), s)
 const skipRows = {
   missed: {
+    'every reading took no capture with every graphic unpainted, and every reading with the list open none behind it': () => {
+      const s = said(skipsNow())
+      return s.layer === 10 && s.graphics === s.readings && s.under === s.layer
+    },
     'a CSS background image in the text colour under an item, which no reading counts as a graphic: its label does not draw': menuBoth(new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-rename "Rename"`)),
     'a black picture loaded from a URL under an item, which no reading counts as a graphic: its label does not draw in light': menuSays('skins', new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-archive "Archive"`)),
     'a list at opacity 0.9 over a faint item fill: the fill is under 3:1 against the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
   },
   clear: {
+    'every reading with the list open took the capture behind it': () => {
+      const s = said(skipsNow())
+      return s.layer === 10 && s.under === 0
+    },
     'a list with no fill in light and a fill half see-through in dark, over a faint item fill: the fill is under 3:1 against what the page draws behind the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
   },
   oneSkin: {
+    [`the readings with the list open took the capture behind it in ${CLEAR_SKIN}'s two views alone`]: () => {
+      const s = said(skipsNow())
+      return s.layer === 10 && s.under === 8
+    },
     [`a list with no fill in ${CLEAR_SKIN} alone, over a faint item fill there: the fill is under 3:1 in both of its views`]: menuBoth(new RegExp(`^${CLEAR_SKIN} (light|dark) ${esc(OPEN)}text-only ui-menu-item#menu-page-duplicate`)),
     'and in no view of another skin': (p) => ['skins', 'schemes'].every((l) => menuReasons(p, l).filter((f) => faintAt('menu-page-duplicate', 'Duplicate').test(f)).every((f) => f.startsWith(`${CLEAR_SKIN} `))),
   },
@@ -379,6 +437,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    plant: skipsFrom,
     css: [
       '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); }',
       `#menu-page-archive { background-image: ${BLACK}; background-size: 100% 100%; }`,
@@ -392,6 +451,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    plant: skipsFrom,
     css: [
       `html[data-color-scheme="light"] ${MENU_BOX} { background-color: transparent; }`,
       `html[data-color-scheme="dark"] ${MENU_BOX} { background-color: color-mix(in srgb, var(--ui-background) 50%, transparent); }`,
@@ -404,6 +464,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    plant: skipsFrom,
     css: [`html[data-skin="${CLEAR_SKIN}"] ${MENU_BOX} { background-color: transparent; }`, `html[data-skin="${CLEAR_SKIN}"] ${FAINT('menu-page-duplicate')}`].join('\n'),
     expect: (p, ...rest) => each(skipRows.oneSkin)(p, ...rest),
   },
@@ -414,5 +475,9 @@ export const LAYER_CASES = [
   {
     name: 'the same box over two grounds of the page reads two ways: the ground is what is behind it, not its parent',
     direct: overTwoGrounds,
+  },
+  {
+    name: 'skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted',
+    direct: wrongSkips,
   },
 ]
