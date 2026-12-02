@@ -193,6 +193,40 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert row.content["lifecycle_status"] == "in_progress"
   end
 
+  # As DeskChromeCreateFreshTokenTest: a token cut to read, or revoked, while
+  # the desk is open changes nothing (task-6dd234b8f84baaf5's rule). A
+  # component's event never passes the LiveView's hooks, so the panel asks
+  # `Caps` itself, at the press.
+  for {label, change} <- [
+        {"cut to read", %{permissions: ["read"]}},
+        {"revoked", %{revoked_at: ~U[2026-01-01 00:00:00Z]}}
+      ] do
+    test "a token #{label} under the open desk changes no status", c do
+      id = "dts-t-#{c.n}"
+
+      task(id, "Cut token", c.scope, %{
+        "lifecycle_status" => "open",
+        "acceptance_criteria" => criterion(true)
+      })
+
+      view = open_view(c, id)
+      hash = Barkpark.Auth.ApiToken.hash_token(c.conn.private.plug_session["api_token"])
+
+      {:ok, _} =
+        Barkpark.Auth.ApiToken
+        |> Repo.get_by!(token_hash: hash)
+        |> Ecto.Changeset.change(unquote(Macro.escape(change)))
+        |> Repo.update()
+
+      view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+      row = stored(id)
+      assert row.content["lifecycle_status"] == "open"
+      assert is_nil(row.content["claim"])
+      assert has_element?(view, "#{@panel} [role=alert]")
+    end
+  end
+
   test "a task of another project forged into status is refused and not written", c do
     {ws_id, _} = c.scope
     p2 = Barkpark.TenancyFixtures.create_project!(c.ws)
