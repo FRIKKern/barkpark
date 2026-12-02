@@ -29,7 +29,7 @@ Payload under `result`, plus four outer keys: `schemaHash` · `etag` (change tok
 
 **Read-envelope `syncTags` are metadata-only here** (webhook `sync_tags` are not; pin: `js/packages/core/tests/synctags-read-envelope-pin.test.ts`).
 
-`result` for queries (§4): `{count, offset, limit, perspective, hasMore, documents:[...]}` (+`nextOffset` when more); for a single doc (§5), the envelope object.
+`result` for queries (§4): `{count,offset,limit,perspective,hasMore,documents:[...]}` (+`nextOffset` when more); for a single doc (§5), the envelope object.
 
 **Document envelope keys** (`result`, or each `result.documents[]`): `_id` full id, `drafts.` prefix when draft · `_type` schema name · `_rev` 32-char hex, new per write · `_draft` bool · `_publishedId` `_id` minus `drafts.` · `_createdAt`/`_updatedAt` ISO 8601 UTC `Z` (all strings but `_draft`).
 
@@ -54,7 +54,7 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 | `filter[]` (repeated) | — | `filter[]=status=published&filter[]=price>10` — each parses as `filter=`; clauses **AND** (OR: `filter[$or][i][f][op]`, any branch, ≤16); ops on one field compose; **same field+op twice → 400** (use `in`); **an unparseable element → 400** |
 | `expand` | — | `true` (all refs) \| `field1,field2` (named refs, §5a) |
 
-**Response:** `result` + outer keys per §3; `count` = page rows; `hasMore` = a row exists past this page — so **never infer truncation from `count == limit`**; `nextOffset` when more.
+**Response:** `result` + outer keys per §3; `count` = page rows; `hasMore` = a row exists past this page — so **never infer truncation from `count == limit`**.
 
 ## 4a. `GET|POST /w/:ws/p/:proj/v{apiVersion}/data/query/:dataset` [token]
 
@@ -72,7 +72,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ### 5b/5c. Graph reads + history [token]
 
-`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contracts/document-graph-and-history.md](contracts/document-graph-and-history.md).
+`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contracts/document-graph-and-history.md](contracts/document-graph-and-history.md). [Sanity transactions](contracts/sanity-history.md).
 
 ## 6. `POST /w/:ws/p/:proj/v1/data/mutate/:dataset` [token]
 
@@ -105,7 +105,7 @@ The next four take `{"<kind>":{"id":"my-post","type":"post"}}`; missing `id`/`ty
 - **`discardDraft`** — deletes `drafts.<id>` only.
 - **`delete`** — `<id>`: both rows, at either row's rev; `drafts.<id>`: only the draft, at its rev.
 
-**Success:** `{ "transactionId": "<hex>", "results": [ { "id": "drafts.my-post", "operation": "create", "document": {…envelope} } ] }`. May add non-blocking `warnings:[{code,severity,message}]` (`label_norm`, `schema_validation`).
+**Success:** `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…envelope}}]}`. May add non-blocking `warnings:[{code,severity,message}]` (`label_norm`, `schema_validation`).
 
 Failures: §9. Searchable text over the **1 048 575-byte** tsvector cap → `422 searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`), nothing written. A document's JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → `413 document_too_large` (`details.limit_bytes`/`.size_bytes`); `/v1/data` bodies cap at 3x that. `content.dedup_bypass: true` skips the duplicate scan.
 
@@ -135,10 +135,10 @@ First frame: `event: welcome`. `?query=*[…]`: docs matching before/after, with
 
 Flat: global `admin`. Scoped reads: member API token or seated login bearer; no grant/share-only sessions. Writes: `owner`/`admin`. `P=/w/:ws/p/:proj`; schema: `{name,title,icon,visibility,fields:[...]}`.
 
-- `GET P/v1/schemas/:dataset` → `{"_schemaVersion": 1, "schemas": [ <schema>, ... ]}`
-- `GET P/v1/schemas/:dataset/:name` → `{"_schemaVersion": 1, "schema": <schema>}`
+- `GET P/v1/schemas/:dataset` → `{"_schemaVersion":1,"schemas":[<schema>,...]}`
+- `GET P/v1/schemas/:dataset/:name` → `{"_schemaVersion":1,"schema":<schema>}`
 - `POST P/v1/schemas/:dataset` — upsert; 201 with the schema object.
-- `DELETE P/v1/schemas/:dataset/:name` → `{"deleted": "post"}`
+- `DELETE P/v1/schemas/:dataset/:name` → `{"deleted":"post"}`
 
 ## 8a. Plugin HTTP — Tickets `/v1/tickets`, Sheets, Bulldocs papers
 

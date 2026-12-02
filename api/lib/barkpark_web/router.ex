@@ -3978,6 +3978,15 @@ defmodule BarkparkWeb.Router do
 
     # task-d950c303ef58303d: editor reads share the seated bearer gate.
     get("/v1/data/history/:dataset/:type/:doc_id", HistoryController, :index)
+    # Sanity's transactions call at its dated apiVersion: the same history as
+    # NDJSON, one line per revision. Below the route above, so `/v1/…` keeps
+    # meaning history by type; a Sanity client sends a dated version.
+    get(
+      "/v:api_version/data/history/:dataset/transactions/:ids",
+      HistoryTransactionsController,
+      :transactions
+    )
+
     get("/v1/data/revision/:dataset/:id", HistoryController, :show)
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 
