@@ -27,9 +27,10 @@
 // Contract: docs/studio/web-components.md
 
 // TanStack's icons (barkpark-studio components/icons.tsx: Ellipsis, Trash,
-// SyncIcon), drawn at 25 px.
+// SyncIcon, Add), drawn at 25 px.
 const BP_REF_SVG = '<svg width="25" height="25" viewBox="0 0 25 25" fill="none" xmlns="http://www.w3.org/2000/svg">';
 const BP_REF_ICONS = {
+  add: BP_REF_SVG.replace("<svg ", '<svg aria-hidden="true" ') + '<path d="M12.5 5V20M5 12.5H20" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
   ellipsis:
     BP_REF_SVG +
     '<path d="M6.5 11C7.33 11 8 11.67 8 12.5C8 13.33 7.33 14 6.5 14C5.67 14 5 13.33 5 12.5C5 11.67 5.67 11 6.5 11Z" fill="currentColor"/>' +
@@ -291,6 +292,21 @@ class BpReferencePicker extends HTMLElement {
       item(this._t("replace", "Replace"), BP_REF_ICONS.sync, () => this._switchToSearch())
     );
 
+    const close = this._wireMenu(wrap, button, menu, true);
+    wrap.append(button, menu);
+
+    box.append(preview, wrap);
+    this.appendChild(box);
+    this._changeButton = button;
+    this._openLink = href ? preview : null;
+  }
+
+  // A button that opens a menu of `[role=menuitem]` buttons beside it, as
+  // TanStack's menus: Escape, a click outside and Tab close it, the arrows
+  // walk it. `focusMenu`: a click focuses the menu itself, no item lit (the
+  // card's RefMenu); otherwise its first item (CreateMenu). The close it
+  // returns takes whether to give the button the focus back.
+  _wireMenu(wrap, button, menu, focusMenu) {
     const items = () => Array.from(menu.querySelectorAll('[role="menuitem"]'));
     const outside = (e) => {
       if (!wrap.contains(e.target)) close(false);
@@ -299,8 +315,7 @@ class BpReferencePicker extends HTMLElement {
       menu.hidden = false;
       button.setAttribute("aria-expanded", "true");
       document.addEventListener("mousedown", outside);
-      // As TanStack's: a click focuses the menu (no item lit); a key the first item.
-      (first ? items()[0] : menu).focus();
+      (first || !focusMenu ? items()[0] : menu).focus();
     };
     const close = (refocus) => {
       if (menu.hidden) return;
@@ -339,12 +354,80 @@ class BpReferencePicker extends HTMLElement {
     wrap.addEventListener("focusout", (e) => {
       if (!wrap.contains(e.relatedTarget)) close(false);
     });
-    wrap.append(button, menu);
+    return close;
+  }
 
-    box.append(preview, wrap);
-    this.appendChild(box);
-    this._changeButton = button;
-    this._openLink = href ? preview : null;
+  // The ways to start a new document of this field's types, as the desk's
+  // own Create new offers them (`data-new-choices` on the panes, from
+  // `NewDocMenu.all/2`): `[{type, id, title}]`. None outside the desk's edit
+  // pane, or for a field the host gave no path (one inside an object or an
+  // array), which the desk cannot point a new document's pane at.
+  _createChoices() {
+    if (!this._box || !this.getAttribute("data-input-id")) return [];
+    const host = this.closest && this.closest("[data-new-choices]");
+    let all = {};
+    try {
+      all = JSON.parse((host && host.getAttribute("data-new-choices")) || "{}") || {};
+    } catch (_e) {
+      all = {};
+    }
+    return this._refTypes.flatMap((type) =>
+      (Array.isArray(all[type]) ? all[type] : []).map((c) => ({ type, id: c.id, title: c.title }))
+    );
+  }
+
+  // TanStack's Create beside the search (RefSearch in RefInput.tsx): one way
+  // to start is one button; several are "Create…", a menu of them. Each is
+  // the desk's own Create new (`new-document`, `EditorHost`), opened in the
+  // pane after this one, with this field's path and the search text: the
+  // page names the field in the new pane's URL (`parentRefPath`) and starts
+  // the new document's title from the text.
+  _renderCreate(input) {
+    const choices = this._createChoices();
+    if (!choices.length) return null;
+    const paneEl = this.closest("[data-pane-index]");
+    const send = (el, choice) => {
+      el.setAttribute("phx-click", "new-document");
+      el.setAttribute("phx-value-type", choice.type);
+      el.setAttribute("phx-value-template", choice.id);
+      if (paneEl) el.setAttribute("phx-value-desk-pane", paneEl.getAttribute("data-pane-index"));
+      el.setAttribute("phx-value-ref-path", this.getAttribute("data-input-id"));
+      // Read as it is pressed, before LiveView's own click handler on window.
+      el.addEventListener("click", () => el.setAttribute("phx-value-ref-title", input.value.trim()));
+    };
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "bp-ref-create";
+    button.innerHTML = BP_REF_ICONS.add;
+    if (choices.length === 1) {
+      button.append(this._t("create", "Create"));
+      send(button, choices[0]);
+      return button;
+    }
+    button.append(this._t("create_menu", "Create…"));
+    button.setAttribute("aria-haspopup", "menu");
+    button.setAttribute("aria-expanded", "false");
+    const wrap = document.createElement("div");
+    wrap.className = "menu-wrap bp-ref-create-wrap";
+    const menu = document.createElement("div");
+    menu.className = "dk-menu ref-menu";
+    menu.setAttribute("role", "menu");
+    menu.tabIndex = -1;
+    menu.hidden = true;
+    const close = this._wireMenu(wrap, button, menu, false);
+    for (const choice of choices) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "dk-menu-item";
+      item.setAttribute("role", "menuitem");
+      item.tabIndex = -1;
+      item.textContent = choice.title;
+      send(item, choice);
+      item.addEventListener("click", () => close(false));
+      menu.appendChild(item);
+    }
+    wrap.append(button, menu);
+    return wrap;
   }
 
   // The path that opens the picked document in the pane after this one, in
@@ -514,6 +597,9 @@ class BpReferencePicker extends HTMLElement {
       cancel.addEventListener("click", () => this._cancelChange());
       wrap.appendChild(cancel);
     }
+
+    const create = this._renderCreate(input);
+    if (create) wrap.appendChild(create);
 
     const dropdown = document.createElement("div");
     dropdown.className = "bp-ref-dropdown";

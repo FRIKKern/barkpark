@@ -16181,3 +16181,8 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "“%{query}”"
 msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Create…"
+msgstr ""
