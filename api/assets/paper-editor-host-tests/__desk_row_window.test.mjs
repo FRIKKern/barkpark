@@ -282,6 +282,15 @@ assert.ok(W, "the script registers itself");
   pushes[0].reply();
   assert.notEqual(doc.activeElement, doc.querySelector("#r-159 a"));
   hook.destroyed();
+
+  // A held key owes at most 50 steps, as bp-desk.js's own: 80 presses past
+  // row 180 ask for rows 181 to 230, once each, and no further.
+  ({ rows } = list(100, 180, 170));
+  ({ hook, pushes } = mount());
+  doc.querySelector("#r-179 a").focus();
+  for (let i = 0; i < 80; i++) keyOn(doc.activeElement, "ArrowDown");
+  assert.deepEqual([pushes.length, pushes[0].payload.first, pushes.at(-1).payload.first], [50, 180, 229]);
+  hook.destroyed();
 }
 
 console.log("desk row window: ok");
