@@ -54,7 +54,7 @@ describe('lintPartCss', () => {
     const css = `/* red on #fff in [data-skin="x"] is wrong */
       [data-slot="button"] {
         color: var(--ui-foreground);
-        background: var(--bark-primary-hover);
+        background: var(--ui-primary-hover);
         border-color: transparent;
         fill: currentColor;
         --bark-button-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='currentColor'/%3E");

@@ -51,12 +51,12 @@ The showroom is the one home for which parts exist and what is proven for each: 
 | What | Read from the files |
 |---|---|
 | Skins in the sheet | 5: evergreen, charple, ember, fjord, iris |
-| Surfaces a part can sit on | 5: base, raised, sunken, primary, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 262 `--bark-*` (BarkUI's own) |
+| Surfaces a part can sit on | 4: base, raised, sunken, inverse |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and package.json; last changed on 2026-11-19.
-<!-- stamp: d530f31c45bd0f58 -->
+Read from the sheet and package.json; last changed on 2026-12-02.
+<!-- stamp: bfe6b653fd60ffec -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |

@@ -1,7 +1,7 @@
 // design/emit/barkui-surfaces.mjs — the BarkUI sheet's surface and depth values.
 // Part of the BarkUI sheet (design/emit/barkui.mjs builds the rules from these).
 //
-// The BarkUI base has five surfaces a part can sit on, each a full set of the
+// The BarkUI base has four surfaces a part can sit on, each a full set of the
 // colour roles parts read, and five depth steps that move a surface's ground.
 // This module works them out per skin and mode from the roles of the base
 // surface (the sheet's existing name table), using the deriver's own OKLCH
@@ -23,20 +23,6 @@
 //            from the ground, its muted-foreground is walked until it reads at
 //            4.5:1 on that muted fill, and its control edge until 3:1 on the
 //            ground; every other role is base's.
-//   primary  a brand fill. background is the primary slot, foreground and the
-//            strong edges are primary-fg, and --ui-primary flips to primary-fg
-//            with primary as its text. border is the ground stepped toward the
-//            foreground by base's own border offset. muted, the disabled fill,
-//            is the ground walked away from the foreground to 1.2:1, close to
-//            the ground and never like the primary fill, and selected one step
-//            further (1.44:1), so the foreground gains room on both (an ink
-//            ground with no room there steps toward the foreground); muted-foreground is
-//            the palest mix of the foreground into the muted fill that reads at
-//            4.5:1 on both fills and on the ground, so disabled text is
-//            readable and clearly weaker than the foreground.
-//            input (the control edge) is that border walked toward the
-//            foreground with the deriver's contrast walk until it stands at 3:1
-//            on the ground; no slot is drawn for the brand ground.
 //   inverse  the other mode's base, role for role: a dark band on a light page
 //            and a light band on a dark page, in the skin's own designed values.
 //            (The BarkUI base uses the ink as the ground instead; the other
@@ -44,7 +30,7 @@
 //
 // Tones (success, warning, danger, info; each a fill, a -foreground on the
 // fill and a -text) and destructive, per surface. Base and inverse use the
-// mode's own designed tones. Raised, sunken and primary keep base's tone where
+// mode's own designed tones. Raised and sunken keep base's tone where
 // it passes on their ground; where it does not, the deriver's contrast walk
 // (aaWalk: OKLCH lightness moved, hue and chroma held) moves it until
 // destructive reads at 4.5:1 and the fill stands at 3:1 against the ground, and
@@ -59,11 +45,8 @@
 // -soft, or on its hover and pressed, is walked until it does (labels give way
 // to their fill's states; design/emit/barkui-states.mjs).
 //
-// On a neutral ground (base, raised, sunken, inverse) a tone's text keeps its
-// tone: Studio's hue and most of its chroma. On a brand ground (BRAND_SURFACES)
-// status is carried by the fill: there a tone's text only has to read at 4.5:1
-// on its soft fill and on the ground, and walking it that far may take most of
-// its colour.
+// On every ground a tone's text keeps its tone: Studio's hue and most of its
+// chroma.
 //
 // On each ground the muted fill and the soft fills sit on one side (sideOf):
 // away from the label where every one of them fits there with both its steps,
@@ -77,10 +60,10 @@
 // lighter, so positive depth there equals the ground and the elevation comes
 // from the depth shadow, as in the base.
 
-import { aaWalk, contrast, mixOklch, oklchToSrgb, onAccent, parseColor, srgbToOklch, toHslTriplet } from "../derive.mjs";
+import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch, toHslTriplet } from "../derive.mjs";
 import { paint, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
 
-export const SURFACES = ["base", "raised", "sunken", "primary", "inverse"];
+export const SURFACES = ["base", "raised", "sunken", "inverse"];
 export const TONES = ["success", "warning", "danger", "info"];
 const TONE_ROLES = TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`]);
 // Every fill a control can have, with its label and its kind: the primary fill,
@@ -105,9 +88,6 @@ const DARK_SUNKEN_STEP = 1.05; // a dark sunken ground off base; its rim does th
 const RIM_STEP = 1.25; // a sunken well's inset rim off the base ground it is cut into
 const SOFT_STEP = 1.1; // a tone's soft fill off its ground: visibly tinted
 const SOFT_CHROMA = 0.06; // a soft fill's OKLCH chroma, where the gamut allows it
-// The surfaces whose ground is the brand colour, not a neutral one.
-export const BRAND_SURFACES = ["primary"];
-const MUTED_STEP = 1.2; // the primary surface's disabled fill off its ground
 const DEPTH_STEP = { light: { up: 0.02, down: 0.022 }, dark: { up: 0.045, down: 0.02 } };
 const DARK_FLOOR = 0.145;
 
@@ -127,16 +107,6 @@ function depths(ground, mode) {
     out[depthKey(n)] = atL(ground, from + d);
   }
   return out;
-}
-
-// The palest mix of `fg` into `into` that reads at 4.5:1 on every fill and on
-// `ground`.
-function quiet(fg, into, fills, ground) {
-  for (let pct = 0; pct <= 100; pct++) {
-    const c = css(mixOklch(fg, into, pct));
-    if ([...fills, ground].every((f) => contrast(c, f) >= 4.5)) return c;
-  }
-  return fg;
 }
 
 // `ground` walked at its hue and chroma, `dir` (+1 lighter, -1 darker), until it
@@ -273,10 +243,10 @@ function withSofts(s, walk) {
 /**
  * Every surface's roles and depth grounds for one skin.
  * `base[mode]` is { role: css } from the name table; `raisedGround[mode]` is
- * the studioChrome.surface-raised value; `primaryRing[mode]` is primary-fg at
- * the soft-tint alpha. Returns { mode: { surface: { ...roles, depth: { k: css } } } }.
+ * the studioChrome.surface-raised value. Returns
+ * { mode: { surface: { ...roles, depth: { k: css } } } }.
  */
-export function surfaceValues(base, raisedGround, primaryRing) {
+export function surfaceValues(base, raisedGround) {
   const one = (mode) => {
     const b = base[mode];
     const offset = (role) => L(b[role]) - L(b.background);
@@ -296,21 +266,6 @@ export function surfaceValues(base, raisedGround, primaryRing) {
       selected: atL(b.selected, L(sunkGround) + offset("selected")),
       ...tonesOn(b, sunkGround),
     };
-    const ground = b.primary, fg = b["primary-foreground"];
-    const towardFg = Math.sign(L(fg) - L(ground));
-    // Disabled (muted) and selected fills step away from the foreground, so
-    // both give its text more room; selected one step past muted.
-    // An ink ground at the end of the lightness range has no room away from the
-    // foreground; there both step toward it instead.
-    const side = contrast(stepOff(ground, -towardFg, MUTED_STEP ** 2), ground) >= MUTED_STEP ** 2 ? -towardFg : towardFg;
-    const pMuted = stepOff(ground, side, MUTED_STEP), pSelected = stepOff(ground, side, MUTED_STEP ** 2);
-    const pBorder = atL(ground, L(ground) + towardFg * Math.abs(offset("border")));
-    const primary = {
-      background: ground, foreground: fg, muted: pMuted, "muted-foreground": quiet(fg, pMuted, [pMuted, pSelected], ground),
-      border: pBorder, input: walkTo(pBorder, ground, 3), primary: fg, "primary-foreground": ground,
-      ring: primaryRing[mode], "ring-border": fg, accent: fg, selected: pSelected,
-      ...tonesOn(b, ground),
-    };
     const rg = raisedGround[mode];
     // Raised keeps base's muted offset from its own ground, as sunken does.
     const rMuted = atL(b.muted, L(rg) + offset("muted"));
@@ -318,7 +273,7 @@ export function surfaceValues(base, raisedGround, primaryRing) {
       ...b, background: rg, muted: rMuted, "muted-foreground": walkTo(b["muted-foreground"], rMuted, 4.5),
       input: walkTo(b.input, rg, 3), ...tonesOn(b, rg),
     };
-    const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true), primary: withSofts(primary, true) };
+    const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true) };
     for (const s of Object.keys(out)) out[s] = { ...withStates(out[s], `${mode}/${s}`), depth: depths(out[s].background, mode) };
     return out;
   };
