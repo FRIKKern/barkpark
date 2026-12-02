@@ -103,7 +103,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           :target,
           :base,
           :root,
-          :write_scope
+          :write_scope,
+          :write_authz
         ])
       )
 
@@ -139,7 +140,14 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   end
 
   def handle_event("create", %{"task" => params}, socket) when is_map(params) do
-    case TaskCreate.file(params, socket.assigns.dataset, socket.assigns[:write_scope] || []) do
+    %{assigns: assigns} = socket
+
+    case TaskCreate.file(
+           params,
+           assigns.dataset,
+           assigns[:write_scope] || [],
+           assigns[:write_authz]
+         ) do
       {:ok, id} ->
         {:noreply,
          socket |> assign(creating?: false, create_error: nil, tab: "all", back_to: id) |> load()}

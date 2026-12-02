@@ -112,6 +112,30 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     assert tasks() == []
   end
 
+  # As DeskChromeCreateFreshTokenTest: a token cut to read, or revoked, while
+  # the desk is open files nothing (task-6dd234b8f84baaf5's rule).
+  for {label, change} <- [
+        {"cut to read", %{permissions: ["read"]}},
+        {"revoked", %{revoked_at: ~U[2026-01-01 00:00:00Z]}}
+      ] do
+    test "a token #{label} under the open desk files no task", c do
+      view = open_sidebar(c)
+      view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+      hash = Barkpark.Auth.ApiToken.hash_token(c.conn.private.plug_session["api_token"])
+
+      {:ok, _} =
+        Barkpark.Auth.ApiToken
+        |> Repo.get_by!(token_hash: hash)
+        |> Ecto.Changeset.change(unquote(Macro.escape(change)))
+        |> Repo.update()
+
+      view |> element(@form) |> render_submit(filled("Cut token #{c.n}"))
+      assert tasks() == []
+      assert has_element?(view, ~s(#{@form} [role=alert]))
+    end
+  end
+
   test "Discard goes back to the list and files nothing", c do
     view = open_sidebar(c)
     view |> element(~s(#{@panel} button.tasks-new)) |> render_click()

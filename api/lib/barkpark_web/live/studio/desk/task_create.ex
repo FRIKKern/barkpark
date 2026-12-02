@@ -15,15 +15,34 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   `DeskLive`): its workspace, project and dataset, and the caller who signs
   the revision. A refusal comes back in the API's words
   (`Content.Errors.to_envelope/1`).
+
+  ## Who may
+
+  The panel is a LiveComponent, and a component's event never passes the
+  LiveView's hooks. So `file/4` asks `Studio.Caps.write_capable_now?/1` at the
+  press, from the plain map of authorization assigns `DeskLive` hands the panel
+  (`authz/1`), as `SheetGrid` does: a token cut to read, or revoked, after the
+  desk opened files nothing.
   """
 
   alias Barkpark.Content
   alias Barkpark.Content.Errors
   alias Barkpark.Content.Writer
+  alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.StudioLive.Shared
 
+  @authz_keys [:api_token, :current_user, :current_workspace, :current_project, :dataset]
+
   @doc """
-  Files the task the form describes. `params` is the form's `"task"` map:
+  The authorization slice of `DeskLive`'s assigns, for the panel's `write_authz`
+  attr: a plain map of the same terms every render. `file/4` decides from it,
+  freshly, at the press.
+  """
+  @spec authz(map()) :: map()
+  def authz(assigns) when is_map(assigns), do: Map.take(assigns, @authz_keys)
+
+  @doc """
+  Files the task the form describes, if the principal in `authz` may write now. `params` is the form's `"task"` map:
   `"title"`, `"description"` and `"tags"` (`%{"0" => %{"tag", "strength",
   "rationale"}, ...}`; a row with no tag is left out). `scope` is the desk's
   write scope.
@@ -31,12 +50,13 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   Returns `{:ok, doc_id}`, `{:error, :title_required}`, or `{:error, words}`
   with the refusal as the API words it.
   """
-  @spec file(map(), String.t(), keyword()) ::
+  @spec file(map(), String.t(), keyword(), map() | nil) ::
           {:ok, String.t()} | {:error, :title_required | String.t()}
-  def file(params, dataset, scope) when is_map(params) and is_binary(dataset) do
-    case text(params["title"]) do
-      "" -> {:error, :title_required}
-      title -> write(title, params, dataset, scope)
+  def file(params, dataset, scope, authz) when is_map(params) and is_binary(dataset) do
+    cond do
+      not (is_map(authz) and Caps.write_capable_now?(authz)) -> {:error, words(:forbidden)}
+      text(params["title"]) == "" -> {:error, :title_required}
+      true -> write(text(params["title"]), params, dataset, scope)
     end
   end
 

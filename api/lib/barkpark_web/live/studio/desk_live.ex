@@ -810,6 +810,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       base={@base}
       root={@desk.root}
       write_scope={BarkparkWeb.ScopeHelpers.scope_opts_from_assigns(assigns)}
+      write_authz={BarkparkWeb.Studio.Desk.TaskCreate.authz(assigns)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it
