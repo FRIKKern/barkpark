@@ -363,21 +363,23 @@ function primaryVars(theme, indent, t = tokens) {
   return lines.map((l) => indent + l).join("\n");
 }
 
-// ── ink: the main action and focus ──────────────────────────────────────────
-// Barkpark has no brand colour (the owner, 2026-12-01): the main action and the
-// focus ring are drawn in ink, the skin's text, with the skin's ground on them,
-// as BarkUI's sheet draws them (design/emit/barkui.mjs BARKUI_NAMES:
-// --ui-primary is text, --ui-primary-foreground is bg, --ui-ring-border is
-// text). A surface's emitter passes its palette through inkPalette() and emits
-// as before, so its --primary, --primary-fg, --ring, --accent and the
-// --primary-hsl/-soft/-text that follow from them read ink. The hover and
+// ── ink: the main action ────────────────────────────────────────────────────
+// Barkpark has no brand colour (the owner, 2026-12-01): the main action is
+// drawn in ink, the skin's text, with the skin's ground on it, as BarkUI's
+// sheet draws it (design/emit/barkui.mjs BARKUI_NAMES: --ui-primary is text,
+// --ui-primary-foreground is bg). A surface's emitter passes its palette
+// through inkPalette() and emits as before, so its --primary, --primary-fg,
+// --accent and the --primary-hsl/-soft/-text that follow from them read ink.
+// The focus ring is not here: a skin keeps its own colour on it (the owner,
+// 2026-12-03), walked to 3:1 on the surface's grounds by ringFor
+// (design/emit/barkui-states.mjs); the neutral skin's ring is ink. The hover and
 // pressed steps are BarkUI's own (barkui-states.mjs, on the base ground), so a
 // Studio button and a BarkUI button move alike. Colour is left to the states
 // (ok, warn, danger, info).
 //
 // The source slots (color.primary, ring, …) still carry each skin's accent seed,
 // which goes on tinting the greys; only what a surface draws changes here.
-export const INK_SLOTS = Object.freeze({ primary: "text", "primary-fg": "bg", ring: "text", accent: "text" });
+export const INK_SLOTS = Object.freeze({ primary: "text", "primary-fg": "bg", accent: "text" });
 const MODES = ["light", "dark"];
 const channels = (css) => css.replace(/^hsl\((.*)\)$/, "$1");
 

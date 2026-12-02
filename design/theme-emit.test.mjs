@@ -552,14 +552,15 @@ const SOURCE_TONE_FLOORS = {
 };
 
 // Studio draws its main action in ink as BarkUI does (design/emit/vocab.mjs
-// inkPalette): the fill, its label, the ring and the hover and pressed steps are
-// the BarkUI base surface's, so a Studio button and a BarkUI button match.
+// inkPalette): the fill, its label and the hover and pressed steps are the
+// BarkUI base surface's, so a Studio button and a BarkUI button match. (The
+// focus ring keeps the skin's colour; design/check.mjs Part H measures it.)
 const STUDIO_INK = {
-  primary: "--primary", "primary-foreground": "--primary-fg", "ring-border": "--ring",
+  primary: "--primary", "primary-foreground": "--primary-fg",
   "primary-hover": "--primary-hover", "primary-pressed": "--primary-pressed",
 };
 
-test("Studio's ink fill is BarkUI's base primary: fill, label, ring, hover and pressed, in every skin and mode", () => {
+test("Studio's ink fill is BarkUI's base primary: fill, label, hover and pressed, in every skin and mode", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
   const themes = loadThemes();

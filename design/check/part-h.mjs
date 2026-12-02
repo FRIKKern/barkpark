@@ -12,6 +12,7 @@ import { RAW_SURFACE_PATH, readDesignSource } from "./part-e.mjs";
 import { themeCache, themeFiles } from "./part-f.mjs";
 import { themePalette } from "../emit/source.mjs";
 import { INK_SLOTS, inkPalette } from "../emit/vocab.mjs";
+import { skinSurfaces } from "../emit/barkui.mjs";
 
 // ── Part H: WCAG-AA fg×surface contrast gate (studio-ui-premium D15/D8) ───────
 // derive.mjs already ships the WCAG contrast() (Part I); this part makes AA a
@@ -38,6 +39,10 @@ const TOKEN_SLOT = {
   "--text": "text", "--fg": "text",
   "--fg-dim": "studioChrome.fg-dim",
   "--bg-accent": "studioChrome.bg-accent",
+  // The selected-row fills are BarkUI's muted-pressed on its base and raised
+  // surfaces (design/emit/studio.mjs), not derive slots: computed per theme
+  // below from the same function the emitter reads.
+  "--bg-selected": "studio.bg-selected", "--bg-selected-raised": "studio.bg-selected-raised",
   "--surface-raised": "studioChrome.surface-raised",
   // Studio draws its primary roles in ink (design/emit/vocab.mjs INK_SLOTS):
   // --primary is the skin's text, --primary-fg its ground.
@@ -50,7 +55,14 @@ for (const f of themeFiles) {
   const theme = themeCache[f];
   if (!theme) continue;
   const name = theme.name || f.replace(/\.json$/, "");
-  try { contrastThemes[name] = derive(theme).values; }
+  try {
+    contrastThemes[name] = { ...derive(theme).values };
+    const sv = skinSurfaces(name, theme);
+    for (const mode of ["light", "dark"]) {
+      contrastThemes[name][`studio.bg-selected.${mode}`] = sv[mode].base["muted-pressed"];
+      contrastThemes[name][`studio.bg-selected-raised.${mode}`] = sv[mode].raised["muted-pressed"];
+    }
+  }
   catch (e) { console.error(`  Part H SKIP: derive(${name}) threw — ${e.message} (theme skipped, non-fatal)`); }
 }
 
@@ -74,20 +86,22 @@ function ruleColor(sel) {
 // the mirrored CSS rule. NOT a cartesian product.
 const PAIRINGS = [
   // Pane document rows (sup-w2 desk anatomy: subtitle .pane-doc-sub, hover
-  // fill --bg-muted, selected fill --bg-accent; the rightmost focus pane rides
+  // fill --bg-muted, selected fill --bg-selected (--bg-selected-raised there); the rightmost focus pane rides
   // --surface-raised via .pane-column--last).
   { sel: ".pane-doc-badge",                        surface: "--bg-muted",       kind: "text",    where: "root.html.heex .pane-doc-badge — pill paints its own --bg-muted fill" },
   { sel: ".pane-doc-sub",                          surface: "--surface",        kind: "text",    where: "root.html.heex .pane-doc-sub — subtitle on a non-last .pane-column --bg-card(=surface)" },
   { sel: ".pane-doc-sub",                          surface: "--surface-raised", kind: "text",    where: "root.html.heex .pane-doc-sub — subtitle on the .pane-column--last focus pane" },
   { sel: ".pane-doc-sub",                          surface: "--bg-muted",       kind: "text",    where: "root.html.heex .pane-doc-item:hover — hover row fill" },
-  { sel: ".pane-doc-item.selected .pane-doc-sub",  surface: "--bg-accent",      kind: "text",    where: "root.html.heex .pane-doc-item.selected — selected row fill (escalates to --fg)" },
+  { sel: ".pane-doc-item.selected .pane-doc-sub",  surface: "--bg-selected",    kind: "text",    where: "root.html.heex .pane-doc-item.selected — selected row fill (escalates to --fg)" },
+  { sel: ".pane-doc-item.selected .pane-doc-sub",  surface: "--bg-selected-raised", kind: "text", where: "root.html.heex .pane-column--last .pane-doc-item.selected — selected row fill in the last column" },
   // sup-w4 row-state ladder: the doc TITLE now paints the plain --fg-muted tier
   // (was body --fg, brighter than every nav label) on the same grounds as the
-  // subtitle; the selected title escalates to --fg to clear the --bg-accent fence.
+  // subtitle; the selected title escalates to --fg on the selected fill.
   { sel: ".pane-doc-title",                        surface: "--surface",        kind: "text",    where: "root.html.heex .pane-doc-title — title plain tier on a non-last .pane-column --bg-card(=surface)" },
   { sel: ".pane-doc-title",                        surface: "--surface-raised", kind: "text",    where: "root.html.heex .pane-doc-title — title plain tier on the .pane-column--last focus pane" },
   { sel: ".pane-doc-title",                        surface: "--bg-muted",       kind: "text",    where: "root.html.heex .pane-doc-item:hover — hover lifts the title to --fg over the --bg-muted fill (this row proves the plain tier before the lift)" },
-  { sel: ".pane-doc-item.selected .pane-doc-title", surface: "--bg-accent",     kind: "text",    where: "root.html.heex .pane-doc-item.selected — selected title escalates to --fg on the --bg-accent fill" },
+  { sel: ".pane-doc-item.selected .pane-doc-title", surface: "--bg-selected",     kind: "text",    where: "root.html.heex .pane-doc-item.selected — selected title escalates to --fg on the --bg-accent fill" },
+  { sel: ".pane-doc-item.selected .pane-doc-title", surface: "--bg-selected-raised", kind: "text", where: "root.html.heex .pane-column--last .pane-doc-item.selected — selected title in the last column" },
   // Pane chrome (headers/counts) — the focus pane ground is --surface-raised.
   { sel: ".pane-section-header",                   surface: "--surface",        kind: "text",    where: "root.html.heex .pane-section-header — section label on a non-last pane" },
   { sel: ".pane-column--last .pane-section-header", surface: "--surface-raised", kind: "text",   where: "root.html.heex .pane-column--last .pane-section-header — escalated on the raised focus pane" },
@@ -95,12 +109,15 @@ const PAIRINGS = [
   // Pane navigation items.
   { sel: ".pane-item",                             surface: "--surface",        kind: "text",    where: "root.html.heex .pane-item — nav row on .pane-column surface" },
   { sel: ".pane-item",                             surface: "--surface-raised", kind: "text",    where: "root.html.heex .pane-item — nav row on the .pane-column--last focus pane" },
-  { sel: ".pane-item.selected",                    surface: "--bg-accent",      kind: "text",    where: "root.html.heex .pane-item.selected — selected-row-on-bg-accent" },
+  { sel: ".pane-item.selected",                    surface: "--bg-selected",    kind: "text",    where: "root.html.heex .pane-item.selected — selected row on its grey fill" },
+  { sel: ".pane-item.selected",                    surface: "--bg-selected-raised", kind: "text", where: "root.html.heex .pane-column--last .pane-item.selected — selected row in the last column" },
   // sup-w4: the nav drill chevron is hover-revealed (opacity 0 at rest), so its
-  // REAL visible grounds are the hover fill (--bg-muted) and the selected fill
-  // (--bg-accent) — the old --surface row became a phantom co-occurrence.
+  // REAL visible grounds are the hover fill (--bg-muted) and the selected fills
+  // (--bg-selected, --bg-selected-raised), where it takes --fg — the old
+  // --surface row became a phantom co-occurrence.
   { sel: ".pane-item-chevron",                     surface: "--bg-muted",       kind: "nontext", where: "root.html.heex .pane-item:hover .pane-item-chevron — revealed glyph on the hover fill" },
-  { sel: ".pane-item-chevron",                     surface: "--bg-accent",      kind: "nontext", where: "root.html.heex .pane-item.selected .pane-item-chevron — revealed glyph on the selected fill" },
+  { sel: ".pane-item.selected .pane-item-chevron", surface: "--bg-selected", kind: "nontext", where: "root.html.heex .pane-item.selected .pane-item-chevron — the revealed glyph takes --fg on the selected fill" },
+  { sel: ".pane-item.selected .pane-item-chevron", surface: "--bg-selected-raised", kind: "nontext", where: "root.html.heex — the same glyph on the last column's selected fill" },
   // sup-w4 row-state ladder: plugin-contributed nav rows (e.g. Projects) now paint
   // the SAME --fg-muted plain tier as sibling .pane-item rows (was color:inherit →
   // body --fg, the "Projects outshines its siblings" bug). Gate the fixed color so
@@ -246,25 +263,27 @@ function blockVars(name, mode) {
 }
 
 // ── Part H (ink arm): Studio's ink fills, their focus ring, and their grounds ──
-// Studio draws its main action and its focus ring in ink, the skin's text, as
-// BarkUI does (the owner, 2026-12-01; design/emit/vocab.mjs inkPalette). This
+// Studio draws its main action in ink, the skin's text, as BarkUI does (the
+// owner, 2026-12-01; design/emit/vocab.mjs inkPalette). Its focus ring keeps
+// the skin's own colour (the owner, 2026-12-03), walked to 3:1 by ringFor. This
 // arm reads every skin's generated block out of the committed root.html.heex,
 // in both modes, and measures what Studio paints, not what the source says:
 //   1. the block's primary roles ARE the ink palette (--primary, --primary-fg,
-//      --primary-hover, --primary-pressed, --ring): no brand colour is left;
-//   2. the ring stands 3:1 (WCAG 1.4.11) on every ground Studio draws on;
+//      --primary-hover, --primary-pressed): no brand colour is on the main action;
+//   2. the ring, whatever its colour, stands 3:1 (WCAG 1.4.11) on every ground
+//      Studio draws on, both selected-row fills included;
 //   3. ink as text (--primary) stands 4.5:1 on every one of those grounds;
 //   4. the ground-coloured label (--primary-fg) stands 4.5:1 on the ink fill at
 //      rest, hover and pressed.
 // And one shape claim: each of the four ink-filled controls draws its ring with
 // a positive outline-offset, so a gap in the ground sits between the ink fill
-// and the ink ring, and claim 2 is the contrast a person sees. An inset ink
-// ring on an ink fill would be ink on ink.
+// and the ring, and claim 2 is the contrast a person sees. An inset ring on an
+// ink fill would sit on the ink, where the neutral skin's ink ring vanishes.
 {
   const failedBeforeInk = failed;
-  const INK_GROUNDS = ["--bg", "--surface", "--surface-raised", "--muted-surface", "--bg-accent"];
-  const INK_ROLES = ["--primary", "--primary-fg", "--primary-hover", "--primary-pressed", "--ring"];
-  const PALETTE_SLOT = { "--primary": "primary", "--primary-fg": "primary-fg", "--primary-hover": "primary-hover", "--primary-pressed": "primary-pressed", "--ring": "ring" };
+  const INK_GROUNDS = ["--bg", "--surface", "--surface-raised", "--muted-surface", "--bg-accent", "--bg-selected", "--bg-selected-raised"];
+  const INK_ROLES = ["--primary", "--primary-fg", "--primary-hover", "--primary-pressed"];
+  const PALETTE_SLOT = { "--primary": "primary", "--primary-fg": "primary-fg", "--primary-hover": "primary-hover", "--primary-pressed": "primary-pressed" };
   // The four ink-filled controls, and the rule that gives each its outline.
   const INK_RINGS = [
     { sel: ".btn-primary:focus-visible", outlineFrom: ".btn:focus-visible", what: "the primary button" },
@@ -284,7 +303,7 @@ function blockVars(name, mode) {
       fail(`  Part H FAIL: ink ring — ${r.outlineFrom} does not draw "outline: 2px solid var(--ring)" (${r.what})`);
     const off = own.match(/outline-offset:\s*(-?\d+(?:\.\d+)?)px/);
     if (!off || Number(off[1]) < 2)
-      fail(`  Part H FAIL: ink ring — ${r.sel} has outline-offset ${off ? off[1] + "px" : "unset"}; ${r.what} is filled in ink, so its ink ring must stand off it by at least 2px of ground`);
+      fail(`  Part H FAIL: ink ring — ${r.sel} has outline-offset ${off ? off[1] + "px" : "unset"}; ${r.what} is filled in ink, so its ring must stand off it by at least 2px of ground`);
   }
 
   const worst = {}; // pairing → { ratio, at }
@@ -324,7 +343,7 @@ function blockVars(name, mode) {
   // Gated on the Part's head, as the verdict arm is, so an injected fault
   // (--selftest) withholds this line too.
   if (failed === failedBeforeInk && failed === failedBeforeH) {
-    console.log(`  ok   ink arm: ${INK_RINGS.length} ink fills ring offset ≥ 2px; ${inkChecks} measures across ${themeFiles.length} skins × 2 modes (ring 3.0, text 4.5). Lowest of each:`);
+    console.log(`  ok   ink arm: ${INK_RINGS.length} ink fills ring offset ≥ 2px; the ring 3:1 on every ground, its colour free; ${inkChecks} measures across ${themeFiles.length} skins × 2 modes (ring 3.0, text 4.5). Lowest of each:`);
     for (const [label, { ratio, at }] of Object.entries(worst)) console.log(`         ${label}: ${ratio.toFixed(2)}:1 (${at})`);
   }
 }

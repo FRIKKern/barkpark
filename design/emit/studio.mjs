@@ -2,8 +2,10 @@
 // Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
-import { loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
+import { DEFAULT_THEME, loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
 import { baseVars, hsl, inkPalette, LIFE_ORDER, motionVars, primaryVars, statusVars, TYPE_STEPS } from "./vocab.mjs";
+import { skinSurfaces } from "./barkui.mjs";
+import { ringFor } from "./barkui-states.mjs";
 
 // ── surface: Studio (api/lib/barkpark_web/layouts/root.html.heex inline style) ─
 // ADOPTION (W2.7): base roles now cascade to the hand-authored html[data-theme]
@@ -62,13 +64,35 @@ function lifeVars(theme, indent) {
   return LIFE_ORDER.map((s) => indent + `--life-${s}: ${life[s].color[theme]};`).join("\n");
 }
 
-// Studio draws its main action and focus in ink (inkPalette, design/emit/vocab.mjs):
-// every block below emits from the ink palette, so --primary, --primary-fg,
-// --primary-hover, --primary-hsl/-soft, --primary-text, --ring and --accent are
-// the skin's text and ground, and the hover is BarkUI's. --primary-pressed is
-// BarkUI's pressed step for the same fill, Studio-only (no other surface draws a
-// pressed ink fill yet).
-const pressedVar = (theme, indent, t) => indent + `--primary-pressed: ${hsl(t.color["primary-pressed"][theme])};`;
+// Studio draws its main action in ink (inkPalette, design/emit/vocab.mjs): every
+// block below emits from the ink palette, so --primary, --primary-fg,
+// --primary-hover, --primary-hsl/-soft, --primary-text and --accent are the
+// skin's text and ground, and the hover is BarkUI's.
+//
+// The focus ring keeps the skin's own colour (the owner, 2026-12-03), walked by
+// ringFor until it stands 3:1 on every ground Studio draws it over in that mode:
+// the page, its panels, the hover and accent fills and both selected-row fills.
+// The neutral skin's ring is ink and passes untouched.
+const STUDIO_GROUNDS = (t, s, mode) => [
+  t.color.bg[mode], t.color.surface[mode], t.color["muted-surface"][mode],
+  t.color.studioChrome["surface-raised"][mode], t.color.studioChrome["bg-accent"][mode],
+  s[mode].base["muted-pressed"], s[mode].raised["muted-pressed"],
+];
+const studioPalette = (skin, surfaces) => {
+  const t = inkPalette(skin);
+  const ring = Object.fromEntries(["light", "dark"].map((m) => [m, ringFor(t.color.ring[m], STUDIO_GROUNDS(t, surfaces, m))]));
+  return { ...t, color: { ...t.color, ring } };
+};
+//
+// One line of BarkUI's state steps, Studio-only: --primary-pressed is the
+// pressed step of the ink fill; --bg-selected and --bg-selected-raised are the
+// selected-row fills, a quiet grey at a step a person sees. They are BarkUI's
+// muted-pressed on its base and raised surfaces (skinSurfaces), which Studio's
+// list pane (--surface) and last column (--surface-raised) correspond to.
+// design/check.mjs Part H measures each against its pane.
+const stateVars = (theme, indent, t, surfaces) =>
+  indent + `--primary-pressed: ${hsl(t.color["primary-pressed"][theme])}; ` +
+  `--bg-selected: ${surfaces[theme].base["muted-pressed"]}; --bg-selected-raised: ${surfaces[theme].raised["muted-pressed"]};`;
 
 // Studio theme block: base + primary + status + on-status + chrome under the
 // theme attribute (all inside the <style>, so the 4-space block indent). The
@@ -76,13 +100,13 @@ const pressedVar = (theme, indent, t) => indent + `--primary-pressed: ${hsl(t.co
 // toggle carries status dark too (a superset of the bare @media path). Chrome
 // type-scale (theme-invariant px) and --life-* glyph tones (positional
 // passthrough, Part B) are excluded (D25).
-const studioThemeBlock = (name, skin) => {
+const studioThemeBlock = (name, skin, surfaces) => {
   const ind = "    ";
-  const t = inkPalette(skin);
+  const t = studioPalette(skin, surfaces);
   return [
     ind + `html[data-bp-theme="${name}"] {`,
     baseVars("light", ind + "  ", t),
-    pressedVar("light", ind + "  ", t),
+    stateVars("light", ind + "  ", t, surfaces),
     primaryVars("light", ind + "  ", t),
     statusVars("light", ind + "  ", t),
     onStatusVars("light", ind + "  ", t),
@@ -91,7 +115,7 @@ const studioThemeBlock = (name, skin) => {
     ind + "}",
     ind + `html[data-bp-theme="${name}"][data-theme="dark"] {`,
     baseVars("dark", ind + "  ", t),
-    pressedVar("dark", ind + "  ", t),
+    stateVars("dark", ind + "  ", t, surfaces),
     primaryVars("dark", ind + "  ", t),
     statusVars("dark", ind + "  ", t),
     onStatusVars("dark", ind + "  ", t),
@@ -103,11 +127,15 @@ const studioThemeBlock = (name, skin) => {
 
 function studioBlock(themes = loadThemes()) {
   const ind = "    ";
-  const ink = inkPalette();
+  // The bare :root and dark blocks are the default skin's; each skin block
+  // below takes its own surfaces.
+  const def = loadThemes().find((th) => th.name === DEFAULT_THEME);
+  const rootSurfaces = skinSurfaces(def.name, def.spec);
+  const ink = studioPalette(tokens, rootSurfaces);
   const lines = [
     ind + ":root {",
     baseVars("light", ind + "  ", ink),
-    pressedVar("light", ind + "  ", ink),
+    stateVars("light", ind + "  ", ink, rootSurfaces),
     primaryVars("light", ind + "  ", ink),
     statusVars("light", ind + "  "),
     onStatusVars("light", ind + "  "),
@@ -119,7 +147,7 @@ function studioBlock(themes = loadThemes()) {
     ind + "}",
     ind + 'html[data-theme="dark"] {',
     baseVars("dark", ind + "  ", ink),
-    pressedVar("dark", ind + "  ", ink),
+    stateVars("dark", ind + "  ", ink, rootSurfaces),
     primaryVars("dark", ind + "  ", ink),
     // The status hues follow the explicit theme too (task-9dfa7ee60e6b0589):
     // before, they flipped only on the OS media query, so the theme the user
@@ -145,7 +173,8 @@ function studioBlock(themes = loadThemes()) {
     onTintVars("light", ind + "  ", ink),
     ind + "}",
   ];
-  const themed = themeBlocks(themes, studioThemeBlock);
+  const surfacesOf = Object.fromEntries(themes.map(({ name, spec }) => [name, skinSurfaces(name, spec)]));
+  const themed = themeBlocks(themes, (name, skin) => studioThemeBlock(name, skin, surfacesOf[name]));
   if (themed) lines.push(ind + THEME_BANNER, themed);
   return lines.join("\n");
 }
