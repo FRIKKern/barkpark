@@ -64,12 +64,41 @@ defmodule Barkpark.Groq.Match do
     |> Enum.map(&hd/1)
   end
 
-  defp pattern_regexes(text) do
-    text
+  @doc "The terms of a string pattern as `match?/2` splits it; `*` is a wildcard."
+  @spec terms(String.t()) :: [String.t()]
+  def terms(pattern) when is_binary(pattern) do
+    pattern
     |> strip_edges()
     |> then(&Regex.scan(@pattern_term, &1))
-    |> Enum.flat_map(fn [term] ->
-      term = term |> String.slice(0, @max_term) |> String.replace("*", ".*")
+    |> Enum.map(fn [term] -> String.slice(term, 0, @max_term) end)
+  end
+
+  # The other forms the caseless `iu` regexes above give an ASCII letter:
+  # Unicode folds the Kelvin sign to k and the long s to s.
+  @more_cases %{"k" => "\u212A", "s" => "\u017F"}
+
+  @doc """
+  A case-sensitive POSIX regex that finds `word`, ASCII letters and digits,
+  in a text in any case `match?/2` accepts. Each letter is the class of its
+  forms, so no database locale decides the case folding.
+  """
+  @spec word_regex(String.t()) :: String.t()
+  def word_regex(word) do
+    word
+    |> String.downcase()
+    |> String.graphemes()
+    |> Enum.map_join(fn ch ->
+      if ch =~ ~r/^[a-z]$/,
+        do: "[" <> ch <> String.upcase(ch) <> Map.get(@more_cases, ch, "") <> "]",
+        else: ch
+    end)
+  end
+
+  defp pattern_regexes(text) do
+    text
+    |> terms()
+    |> Enum.flat_map(fn term ->
+      term = String.replace(term, "*", ".*")
 
       # groq-js builds the regex from the raw term, so a `.` in a term matches
       # any character. Keep that, but never let an odd term crash the query.

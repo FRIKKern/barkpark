@@ -69,6 +69,12 @@ defmodule Barkpark.Groq.Pushdown do
       over the indexes each branch uses. A branch is exact when each of its
       conjuncts is one `exact/2` takes; the check is exact when every branch
       is
+    * `a.b match "jo*"` or `a.b match $q`, with a string pattern whose every
+      term (as `Barkpark.Groq.Match.terms/1` splits it) is ASCII letters and
+      digits with at most a trailing `*` -> `checks` as `{:match, path,
+      words}`. It only narrows, never in `exact/2`: a row whose value at the
+      path is a string must hold each word in any case; anything else is kept
+      for the evaluator
 
   A probe in `any` is a JSON containment map, `{:refs, ids}` or `{:ids, ids}`.
 
@@ -86,7 +92,7 @@ defmodule Barkpark.Groq.Pushdown do
   afterwards.
   """
 
-  alias Barkpark.Groq.Parser
+  alias Barkpark.Groq.{Match, Parser}
 
   @system_paths ~w(_rev _createdAt _updatedAt _originalId title)
 
@@ -114,6 +120,7 @@ defmodule Barkpark.Groq.Pushdown do
           | {:views, :views_7d | :views_30d | :score, String.t(), number()}
           | {:timestamp, :inserted_at | :updated_at, String.t(), String.t()}
           | {:id_path, String.t()}
+          | {:match, [String.t()], [String.t()]}
   @type scalar :: String.t() | number() | boolean()
   @type order_key ::
           {:path, [String.t()]}
@@ -665,7 +672,8 @@ defmodule Barkpark.Groq.Pushdown do
 
   defp apply_conjunct(node, acc, resolve) do
     with :error <- check(node, resolve),
-         :error <- narrowing_check(node) do
+         :error <- narrowing_check(node),
+         :error <- match_check(node, resolve) do
       apply_match(node, acc, resolve)
     else
       {:ok, check} -> %{acc | checks: [check | acc.checks]}
@@ -683,6 +691,27 @@ defmodule Barkpark.Groq.Pushdown do
     do: some_check(node, :narrow)
 
   defp narrowing_check(_node), do: :error
+
+  # `a.b match "jo*"`: Match keeps a document only when each term matches a
+  # whole token, and a token matching `jo*` or `jo` holds `jo`, so each word
+  # must occur in the text. A term with anything but ASCII letters and digits
+  # (a trailing `*` aside) could match in a case or form SQL folds otherwise,
+  # or matches any token, so the pattern adds no check.
+  defp match_check({:group, inner}, resolve), do: match_check(inner, resolve)
+
+  defp match_check({:op, "match", l, r}, resolve) do
+    with {:ok, path} <- content_path(l),
+         {:ok, pattern} when is_binary(pattern) <- value(r, resolve),
+         [_ | _] = terms <- Match.terms(pattern),
+         true <- Enum.all?(terms, &(&1 =~ ~r/\A[A-Za-z0-9]+\*?\z/)) do
+      words = terms |> Enum.map(&String.trim_trailing(&1, "*")) |> Enum.uniq()
+      {:ok, {:match, path, words}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp match_check(_node, _resolve), do: :error
 
   defp apply_match({:op, op, _l, _r} = node, acc, resolve) when op in ["==", "in"] do
     case orient(node, resolve) do

@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
-  alias Barkpark.Groq.{Evaluator, LimitError, Pushdown, VirtualAsset}
+  alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
   alias Barkpark.Search.Views
@@ -705,7 +705,7 @@ defmodule Barkpark.Groq.DocumentSource do
     do: 0
 
   defp check_reads({:defined, _path, nil}), do: 1
-  defp check_reads({kind, _path, _a}) when kind in [:in, :member, :some, :ne], do: 1
+  defp check_reads({kind, _path, _a}) when kind in [:in, :member, :some, :ne, :match], do: 1
   defp check_reads(_check), do: 2
 
   # The conditions of a key that the indexes serve, on the stored `content`
@@ -1712,6 +1712,37 @@ defmodule Barkpark.Groq.DocumentSource do
         type(^Jason.encode!(value), :string)
       )
     )
+  end
+
+  # `a.b match "jo*"` only narrows: a string at the path must hold every
+  # word (`Match.word_regex/1`), with the dots Match strips from a text
+  # taken out. Any other value is kept, and the evaluator decides.
+  defp check_condition({:match, path, words}) do
+    other =
+      dynamic(
+        [bp_content: c],
+        fragment(
+          "jsonb_typeof(? #> ?) IS DISTINCT FROM 'string'",
+          c.content,
+          type(^path, {:array, :string})
+        )
+      )
+
+    holds_all =
+      Enum.reduce(words, dynamic(true), fn word, acc ->
+        dynamic(
+          [bp_content: c],
+          ^acc and
+            fragment(
+              "replace(? #>> ?, '.', '') ~ ?",
+              c.content,
+              type(^path, {:array, :string}),
+              type(^Match.word_regex(word), :string)
+            )
+        )
+      end)
+
+    dynamic(^other or ^holds_all)
   end
 
   # `a.b op v`: GROQ orders two numbers, two strings or two booleans and
