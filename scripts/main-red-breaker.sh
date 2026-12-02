@@ -1421,7 +1421,8 @@ if [ -n "$PASSED" ]; then
         TOUCHES-STEP-PATHS)
           # Accuse only a step main passed AND whose own read set the diff
           # reached; a touch on some other failed step proves nothing about it.
-          _dg_own="$(printf '%s\n' "$PASSED" | grep -Fx -f <(printf '%s\n' "$DG_TOUCHED") || true)"
+          printf '%s\n' "$DG_TOUCHED" > "$TMPD/dg-touched.txt"
+          _dg_own="$(printf '%s\n' "$PASSED" | grep -Fx -f "$TMPD/dg-touched.txt" || true)"
           if [ -z "$_dg_own" ]; then
             undetermined "Main's newer tree passes step(s) $(printf '%s' "$PASSED" | tr '\n' ';') — the DIFF GATE (rule TOUCHES-STEP-PATHS) found this PR's diff reaching a DIFFERENT failed step, not those, so this is neither forgiven as a stale base nor blamed on the PR. ${DG_DETAIL}"
           fi
