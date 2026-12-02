@@ -7,6 +7,10 @@
 //     Enter picks it (refs.spec.ts J08).
 //   - An answer for an older text is dropped.
 //   - Nothing found reads No results for “<text>” (odd-refs.spec.ts J27).
+//   - The arm is spent: after a pick, Replace then Enter with no ArrowDown
+//     picks nothing. A list closed by Escape stays closed when a search
+//     still out answers, so two Escapes bring the card back.
+// Outside the desk ArrowDown arms nothing: Enter there picks nothing, as before.
 // Outside the desk the picker keeps its own words ("No matches").
 //
 // Runs the TRACKED static asset api/priv/static/assets/bp-reference-picker.js
@@ -128,6 +132,34 @@ try {
   assert.deepEqual(emitted, ["author-ada"], "Enter picks the first hit, lit by the ArrowDown before it");
   assert.equal(document.activeElement, picker.querySelector('a[href$="parentRefPath=author"]'), "the focus lands on the new card's link");
 
+  // ── The arm is spent with the pick: Replace, then Enter alone picks nothing ─
+  picker.querySelector('button[aria-label="Reference actions"]').click();
+  [...picker.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === "Replace").click();
+  const spent = picker.querySelector("input.bp-ref-search-input");
+  await answer("Ada Lovelace");
+  assert.deepEqual(options(picker).map((o) => o.textContent), ["Ada Lovelace"]);
+  key(spent, "Enter");
+  assert.deepEqual(emitted, ["author-ada"], "no ArrowDown since the pick: Enter picks nothing");
+
+  // ── Escape before the answer: the late answer does not reopen the list ───
+  key(spent, "Escape");
+  key(spent, "Escape");
+  assert.equal(picker.querySelector(".ref-box .t").textContent, "Ada Lovelace", "two Escapes: the card");
+  picker.querySelector('button[aria-label="Reference actions"]').click();
+  [...picker.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === "Replace").click();
+  const early = picker.querySelector("input.bp-ref-search-input");
+  key(early, "ArrowDown");
+  for (let i = 0; i < 50 && !held["Ada Lovelace"]; i++) await tick(10);
+  assert.ok(held["Ada Lovelace"], "the search is out");
+  key(early, "Escape");
+  assert.equal(list(picker).hidden, true, "Escape closes the list while the search is out");
+  await answer("Ada Lovelace");
+  assert.equal(list(picker).hidden, true, "the late answer leaves it closed");
+  key(early, "Enter");
+  assert.deepEqual(emitted, ["author-ada"], "and Escape spent the ArrowDown too");
+  key(early, "Escape");
+  assert.equal(picker.querySelector(".ref-box .t").textContent, "Ada Lovelace", "the second Escape: the card");
+
   // ── An answer for an older text is dropped ────────────────────────────────
   picker.querySelector('button[aria-label="Reference actions"]').click();
   [...picker.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent === "Replace").click();
@@ -167,6 +199,16 @@ try {
   await answer("zz");
   assert.equal(list(studio).textContent, "No matches");
   assert.equal(list(studio).getAttribute("role"), "listbox");
+  // ArrowDown before an answer arms nothing there: Enter then picks nothing.
+  const studioPicks = [];
+  studio.addEventListener("bp-change", (e) => studioPicks.push(e.detail.value));
+  type(box, "ada");
+  const down = new window.KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+  box.dispatchEvent(down);
+  assert.equal(down.defaultPrevented, false, "nothing to move to: the key is the browser's, as before");
+  await answer("ada");
+  key(box, "Enter");
+  assert.deepEqual(studioPicks, [], "outside the desk, Enter in the search picks nothing");
 
   console.log("desk reference search states: ok");
   process.exit(0);

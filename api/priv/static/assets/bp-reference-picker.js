@@ -163,6 +163,8 @@ class BpReferencePicker extends HTMLElement {
   }
 
   _render() {
+    // A pick, a Clear, Replace or its Cancel: whatever ArrowDown armed is gone.
+    this._armed = false;
     this.replaceChildren();
     if (this._value) {
       if (this._box) this._renderBox();
@@ -479,7 +481,10 @@ class BpReferencePicker extends HTMLElement {
       this._onSearchInput(e.target.value);
     });
     input.addEventListener("change", (e) => e.stopPropagation());
-    input.addEventListener("focus", () => this._onSearchInput(input.value));
+    input.addEventListener("focus", () => {
+      this._armed = false;
+      this._onSearchInput(input.value);
+    });
     input.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
         // The first Escape closes an open list; the next one, after Change,
@@ -489,16 +494,21 @@ class BpReferencePicker extends HTMLElement {
           this._cancelChange();
           return;
         }
-        this._hideDropdown();
+        this._closeList();
       }
       if (e.key === "ArrowDown") {
         const first = this._options()[0];
-        e.preventDefault();
-        if (first) first.focus();
-        // Nothing to move to yet (TanStack's: the first hit is lit as it comes).
-        else this._armed = true;
+        if (first) {
+          e.preventDefault();
+          first.focus();
+        } else if (this._box) {
+          // The desk's, as TanStack's: nothing to move to yet, so the first
+          // hit is lit as it comes, and Enter picks it.
+          e.preventDefault();
+          this._armed = true;
+        }
       }
-      if (e.key === "Enter" && this._armed) {
+      if (e.key === "Enter" && this._box && this._armed) {
         e.preventDefault();
         const first = this._options()[0];
         if (first) first.click();
@@ -554,8 +564,7 @@ class BpReferencePicker extends HTMLElement {
     // floating over the fields below (task-99bc7de193ae9efe).
     wrap.addEventListener("focusout", (e) => {
       if (wrap.contains(e.relatedTarget) || this._inHostEditor(e.relatedTarget)) return;
-      if (this._debounceTimer) clearTimeout(this._debounceTimer);
-      this._hideDropdown();
+      this._closeList();
     });
 
     this.appendChild(wrap);
@@ -1088,6 +1097,16 @@ class BpReferencePicker extends HTMLElement {
     }
     btn.appendChild(main);
     return true;
+  }
+
+  // The list closed by the person (Escape, focus gone): nothing armed, and a
+  // search still out is dropped when it answers, so it cannot open it again.
+  _closeList() {
+    if (this._debounceTimer) clearTimeout(this._debounceTimer);
+    this._debounceTimer = null;
+    this._searchSeq++;
+    this._armed = false;
+    this._hideDropdown();
   }
 
   _hideDropdown() {
