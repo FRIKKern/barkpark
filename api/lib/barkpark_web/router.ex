@@ -3978,6 +3978,10 @@ defmodule BarkparkWeb.Router do
 
     # task-d950c303ef58303d: editor reads share the seated bearer gate.
     get("/v1/data/history/:dataset/:type/:doc_id", HistoryController, :index)
+    # Sanity's history document read at its dated apiVersion: documents as they
+    # were at `?revision=` or `?time=` (docs/api-v1.md §4b). A `/v1/…` spelling
+    # of it matches the revision listing above, as before.
+    get("/v:api_version/data/history/:dataset/documents/:ids", HistoryDocumentsController, :show)
     get("/v1/data/revision/:dataset/:id", HistoryController, :show)
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 

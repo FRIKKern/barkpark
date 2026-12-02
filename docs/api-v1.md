@@ -9,7 +9,7 @@ Frozen `/v1`: breaking changes need `/v2`; additive stay in v1.
 
 ## 1a. Workspace → Project → Dataset hierarchy
 
-A **Workspace** is the token-bound tenant of **Projects**, **Datasets**, **Documents** (§3). Canonical paths start `/w/:workspace_slug/p/:project_slug/v1/data/...`.
+A **Workspace** is the token-bound tenant of **Projects**, **Datasets**, **Documents** (§3). Canonical paths: `/w/:workspace_slug/p/:project_slug/v1/data/...`.
 
 **Flat alias.** Unprefixed `/v1/*` resolves to `Default`/`Default`. A scoped twin answers `Deprecation: true` + `rel="successor-version"` `Link`; no `Sunset`.
 
@@ -35,7 +35,7 @@ Payload under `result`, plus four outer keys: `schemaHash` · `etag` (change tok
 
 Other keys = stored content plus `title`; user fields shadowing reserved keys are dropped on write.
 
-## 4. `GET /w/:workspace_slug/p/:project_slug/v1/data/query/:dataset/:type` [public]
+## 4. `GET /w/…/p/…/v1/data/query/:dataset/:type` [public]
 
 List documents. 404 if the schema is `"private"`; 404/403 per §2.
 
@@ -56,11 +56,15 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 
 **Response:** `result` + outer keys per §3; `count` = page rows; `hasMore` = a row exists past this page — so **never infer truncation from `count == limit`**; `nextOffset` when more.
 
-## 4a. `GET|POST /w/:workspace_slug/p/:project_slug/v{apiVersion}/data/query/:dataset` [token]
+## 4a. `GET|POST /w/…/p/…/v{apiVersion}/data/query/:dataset` [token]
 
-GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contracts/groq-query.md](contracts/groq-query.md).
+GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contracts/groq-query.md).
 
-## 5. `GET /w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id` [public]
+## 4b. `GET /w/…/p/…/v{apiVersion}/data/history/:dataset/documents/:ids` [token]
+
+`?revision=<_rev>` or `?time=<ISO 8601>` → `{documents:[…]}` as then (§3, redacted); CSV ids; `drafts.` = draft; none → omitted; bad → 400.
+
+## 5. `GET /w/…/p/…/v1/data/doc/:dataset/:type/:doc_id` [public]
 
 One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` (§5a) and `?perspective=` (§4); `drafts` prefers the `drafts.` twin, else published, and `raw` prefers the exact id, else the twin; a bare `_publishedId` reaches an unpublished doc under both.
 
@@ -72,9 +76,9 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ### 5b/5c. Graph reads + history [token]
 
-`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contracts/document-graph-and-history.md](contracts/document-graph-and-history.md).
+`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contract](contracts/document-graph-and-history.md).
 
-## 6. `POST /w/:workspace_slug/p/:project_slug/v1/data/mutate/:dataset` [token]
+## 6. `POST /w/…/p/…/v1/data/mutate/:dataset` [token]
 
 Atomic: one failure rolls back all. Body: `{"mutations":[…]}`. `"dryRun":true`: runs, rolls back, answers `results`. `"restore":true`: no initial values or derived title. Non-boolean → `400`. `"visibility":"async"`/`deferred` answers at commit, edges follow. Unknown keys → `mutate.unknown_key` warning.
 
@@ -105,17 +109,17 @@ The next four take `{"<kind>":{"id":"my-post","type":"post"}}`; missing `id`/`ty
 - **`discardDraft`** — deletes `drafts.<id>` only.
 - **`delete`** — `<id>`: both rows, at either row's rev; `drafts.<id>`: only the draft, at its rev.
 
-**Success:** `{ "transactionId": "<hex>", "results": [ { "id": "drafts.my-post", "operation": "create", "document": {…envelope} } ] }`. May add non-blocking `warnings:[{code,severity,message}]` (`label_norm`, `schema_validation`).
+**Success:** `{"transactionId":"<hex>","results":[{"id":"drafts.my-post","operation":"create","document":{…envelope}}]}`. May add non-blocking `warnings:[{code,severity,message}]` (`label_norm`, `schema_validation`).
 
 Failures: §9. Searchable text over the **1 048 575-byte** tsvector cap → `422 searchable_text_too_large` (`details.limit_bytes`/`.field`/`.field_bytes`), nothing written. A document's JSON over `BARKPARK_MAX_DOCUMENT_BYTES` (default 10 MB) → `413 document_too_large` (`details.limit_bytes`/`.size_bytes`); `/v1/data` bodies cap at 3x that. `content.dedup_bypass: true` skips the duplicate scan.
 
-### 6a. `POST /w/:workspace_slug/p/:project_slug/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
+### 6a. `POST /w/…/p/…/v1/data/doc/:dataset/:type/:doc_id/ops` [token]
 
-PortableDoc block ops on any document type. Body `{"op":{…},"ifRev":"<_rev>"}` or `"ops":[…]` (atomic, `result.results[]`); `ifRev` required; edits `drafts.<id>` if any. Stale rev → `412`; papers/sessions → `422 invalid_op`; unknown type → `404`. Success: `{result}`.
+PortableDoc block ops, any doc type. Body `{"op":{…},"ifRev":"<_rev>"}` or `"ops":[…]` (atomic, `result.results[]`); `ifRev` required; edits `drafts.<id>` if any. Stale rev → `412`; papers/sessions → `422 invalid_op`; unknown type → `404`. Success: `{result}`.
 
 `…/fields/:field/ops`: `{"ops":[…],"ifRev"}` on one `editor: blocks` field, atomic; `result.rev` = new rev.
 
-## 7. `GET /w/:ws/p/:proj/v{1|apiVersion}/data/listen/:dataset` [token]
+## 7. `GET /w/…/p/…/v{1|apiVersion}/data/listen/:dataset` [token]
 
 SSE: a `/w/…/p/…` URL streams a project, a flat URL a workspace.
 
@@ -133,18 +137,18 @@ First frame: `event: welcome`. `?query=*[…]`: docs matching before/after, with
 
 ## 8. Schema endpoints [admin]
 
-Flat: global `admin`. Scoped reads: member API token or seated login bearer; no grant/share-only sessions. Writes: `owner`/`admin`. `P=/w/:workspace_slug/p/:project_slug`; schema: `{name,title,icon,visibility,fields:[...]}`.
+Flat: global `admin`. Scoped reads: member API token or seated login bearer; no grant/share-only sessions. Writes: `owner`/`admin`. `P=/w/…/p/…`; schema: `{name,title,icon,visibility,fields:[...]}`.
 
-- `GET P/v1/schemas/:dataset` → `{"_schemaVersion": 1, "schemas": [ <schema>, ... ]}`
-- `GET P/v1/schemas/:dataset/:name` → `{"_schemaVersion": 1, "schema": <schema>}`
+- `GET P/v1/schemas/:dataset` → `{"_schemaVersion":1,"schemas":[<schema>,…]}`
+- `GET P/v1/schemas/:dataset/:name` → `{"_schemaVersion":1,"schema":<schema>}`
 - `POST P/v1/schemas/:dataset` — upsert; 201 with the schema object.
-- `DELETE P/v1/schemas/:dataset/:name` → `{"deleted": "post"}`
+- `DELETE P/v1/schemas/:dataset/:name` → `{"deleted":"post"}`
 
 ## 8a. Plugin HTTP — Tickets `/v1/tickets`, Sheets, Bulldocs papers
 
 [Contract](contracts/plugin-http-api.md): ticket keys and limits, Sheets and paper ops, create-only `/papers/:slug/create`.
 
-## 8c. CycleFleet — `/w/:workspace_slug/p/:project_slug/v1/cycles/:epic_id/:wave_id` [token]
+## 8c. CycleFleet — `/w/…/p/…/v1/cycles/:epic_id/:wave_id` [token]
 
 Immutable Epic/Legendary ledger; scoped routes canonical, flat = projectless legacy aliases. [Contract](contracts/cycle-fleet.md).
 

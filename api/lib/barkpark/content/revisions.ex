@@ -324,6 +324,91 @@ defmodule Barkpark.Content.Revisions do
     |> owner_filtered(dataset, opts)
   end
 
+  @doc """
+  The revision holding document `id` as it was `at` `{:rev, rev}` or
+  `{:time, %DateTime{}}`, for Sanity's history document read
+  (`GET /v{apiVersion}/data/history/:dataset/documents/:ids`). Returns
+  `{:ok, revision, created_at}`, `created_at` being the time of the document's
+  oldest revision, or `{:error, :not_found}`.
+
+  Revisions store the published id, so the twin is told by status: a published
+  row's is `"published"` (the writer never stamps it on a draft), any other is
+  the draft's. A `drafts.` id reads the draft's rows, any other id the
+  published row's. At a time, the newest of that twin's rows at or before it
+  answers, unless a later row ended that twin by then (`twin_ends/1`): then the
+  document did not exist and the answer is `:not_found`. BPML push rows are
+  left out, as in `get_revision_by_rev/3`. Same scope clauses and owner rule
+  as `get_revision/3`.
+  """
+  def revision_at(id, dataset, at, opts \\ [])
+
+  def revision_at(id, dataset, {:rev, rev}, opts) when is_binary(rev) and rev != "" do
+    id
+    |> history_of(dataset, opts)
+    |> where([r], r.rev == ^rev)
+    |> where(^twin_rows(id))
+    |> newest()
+    |> with_created_at(id, dataset, opts)
+  end
+
+  def revision_at(id, dataset, {:time, %DateTime{} = time}, opts) do
+    ends = twin_ends(id)
+    # `inserted_at` is `:utc_datetime_usec`, which takes microsecond precision.
+    time = %{time | microsecond: {elem(time.microsecond, 0), 6}}
+
+    id
+    |> history_of(dataset, opts)
+    |> where([r], r.inserted_at <= ^time)
+    |> where(^dynamic([r], ^twin_rows(id) or r.action in ^ends))
+    |> newest()
+    |> then(fn rev -> if rev && rev.action in ends, do: nil, else: rev end)
+    |> with_created_at(id, dataset, opts)
+  end
+
+  def revision_at(_id, _dataset, _at, _opts), do: {:error, :not_found}
+
+  # The actions after which a twin no longer exists: a publish or delete ends
+  # the draft, an unpublish or delete ends the published row.
+  defp twin_ends(id) do
+    if Content.draft?(id),
+      do: ["publish", "delete", "discardDraft"],
+      else: ["unpublish", "delete"]
+  end
+
+  defp twin_rows(id) do
+    if Content.draft?(id),
+      do: dynamic([r], is_nil(r.status) or r.status != "published"),
+      else: dynamic([r], r.status == "published")
+  end
+
+  defp history_of(id, dataset, opts) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(id))
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+    |> scope_to_dataset(dataset, opts)
+    # global-read: the same three clauses as get_revision/3, under its scope_opts; the one route reading this is workspace-scoped
+    |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_scope_to_grants(opts)
+  end
+
+  defp newest(query),
+    do: query |> order_by([r], desc: r.inserted_at, desc: r.id) |> limit(1) |> Repo.one()
+
+  defp with_created_at(rev, id, dataset, opts) do
+    with {:ok, rev} <- owner_filtered(rev, dataset, opts) do
+      created_at =
+        id
+        |> history_of(dataset, opts)
+        |> select([r], min(r.inserted_at))
+        |> Repo.one()
+
+      {:ok, rev, created_at || rev.inserted_at}
+    end
+  end
+
   # ── The owner rule on history (OWNER RULING 2026-10-03 #9) ─────────────────
   #
   # A revision carries no `owner_id`, so on an `owner_scoped` type its
