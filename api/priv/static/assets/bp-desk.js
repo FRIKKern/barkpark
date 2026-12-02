@@ -771,11 +771,12 @@
       deskScript("data-desk-datepicker", window.BarkparkDatePicker);
       // A localized text's language tabs (bp-desk-lang-tabs.js).
       deskScript("data-desk-lang-tabs", window.BarkparkDeskLangTabs);
-      root.bpPush = function (event, payload) { hook.pushEvent(event, payload); };
+      root.bpPush = function (event, payload, reply, to) { to ? hook.pushEventTo(to, event, payload, reply) : hook.pushEvent(event, payload, reply); };
       // The Validation panel's jump to a field (bp-desk-validation.js).
       deskScript("data-desk-validation", window.BarkparkDeskValidation);
       // A list's selection (bp-desk-bulk.js): the modified clicks, Escape, the toast.
       deskScript("data-desk-bulk", window.BarkparkDeskBulk);
+      deskScript("data-desk-row-window", window.BarkparkDeskRowWindow); // a long list's rows near the view
       // An array item's handle, "…" menu and dialog (bp-desk-array-menu.js).
       deskScript("data-desk-array-menu", window.BarkparkDeskArrayMenu);
       // An image's hotspot and crop dialog and its fields (bp-desk-image.js).
@@ -1199,6 +1200,7 @@
         var to = Math.min(rows.length - 1, Math.max(0, rows.indexOf(row) + step));
         e.preventDefault();
         if (step !== 1 || !hook._owed || hook._owed.row !== row) hook._forgive();
+        if (Math.abs(step) === Infinity && window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.edge(row, step > 0)) return; // a long list's own ends
         // J41: past the last row of a list that is reading more (its
         // `.dk-list-more` room is there), the steps are owed and taken once
         // the rows land, as on a loaded list.

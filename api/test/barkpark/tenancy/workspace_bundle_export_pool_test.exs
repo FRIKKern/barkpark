@@ -62,6 +62,15 @@ defmodule Barkpark.Tenancy.WorkspaceBundleExportPoolTest do
   # served by the member the COPY is or is not holding.
   @peer_hold_s 4
 
+  # How DBConnection drops a client from the queue. Up to db_connection 2.10.2
+  # the pool disconnected the connection once the client's deadline passed,
+  # logging the HOLDER line (the incident's sentence). 2.10.3 "Reject checkouts
+  # after deadline" refuses the expired checkout in the queue instead, logging
+  # the QUEUE line. Same mechanism, the probe is dropped either way, so both
+  # count as the drop and both must be absent after the fix.
+  @holder_drop "timed out because it queued and checked out the connection for longer than"
+  @queue_drop "connection not available because deadline reached while in queue"
+
   setup do
     {:ok, shared_name, shared_pid} = start_real_pool(@shared_pool_size)
 
@@ -91,10 +100,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundleExportPoolTest do
       #   queued and checked out the connection for longer than 15000ms
       # and this one is the same sentence at this test's scaled budget, raised
       # against the probe standing in for that worker.
-      assert log =~ "timed out because it queued and checked out the connection for longer than"
+      assert log =~ @holder_drop or log =~ @queue_drop,
+             "the probe was not dropped from the queue: #{inspect(log)}"
 
-      assert log =~ "longer than #{@probe_timeout_ms}ms",
-             "the disconnect must be the PROBE's budget, not some other hold: #{inspect(log)}"
+      if log =~ @holder_drop do
+        assert log =~ "longer than #{@probe_timeout_ms}ms",
+               "the disconnect must be the PROBE's budget, not some other hold: #{inspect(log)}"
+      end
 
       # And the cost is real whether or not DBConnection eventually retries the
       # probe onto a replacement connection: the client spent MORE than its whole
@@ -125,7 +137,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleExportPoolTest do
         disconnect logged ......... #{inspect(disconnect_line(log))}
       """)
 
-      refute log =~ "timed out because it queued and checked out the connection for longer than",
+      refute log =~ @holder_drop or log =~ @queue_drop,
              "the background worker was still disconnected: #{inspect(disconnect_line(log))}"
 
       assert probe.outcome == :ok, "the background worker was still starved: #{inspect(probe)}"
@@ -213,7 +225,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundleExportPoolTest do
   defp disconnect_line(log) do
     log
     |> String.split("\n")
-    |> Enum.find(:none, &String.contains?(&1, "timed out because it queued"))
+    |> Enum.find(
+      :none,
+      &(String.contains?(&1, @holder_drop) or String.contains?(&1, @queue_drop))
+    )
   end
 
   # The stand-in for EdgeProjector.ProjectorWorker: an unrelated, trivial query

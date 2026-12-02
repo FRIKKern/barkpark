@@ -17,7 +17,7 @@ defmodule BarkparkWeb.Studio.DeskIncomingRefsTest do
 
   @dataset "production"
   @inspect_param "inspect=sanity%2Fstructure%2Fincoming-references"
-  @header_menu ~s([data-pane-editing] .pane-header [role="menu"][id$="-editor-actions"])
+  @header_menu ~s([data-pane-editing] [role="menu"][id$="-editor-actions"])
   @footer_menu ~s([data-pane-editing] .doc-footer [role="menu"])
   @item ~s(#{@header_menu} button[role="menuitem"][data-desk-doc-action="incoming-references"])
   @panel ~s|[data-pane-editing] aside.inspector.incoming[aria-label="Incoming references"]:not([hidden])|
@@ -158,6 +158,45 @@ defmodule BarkparkWeb.Studio.DeskIncomingRefsTest do
 
     assert view |> element(@panel) |> render() =~
              ~s(data-inspect="sanity/structure/incoming-references")
+  end
+
+  # refs-used-in.spec.ts J17 (desk target) finds the open panel by the first
+  # "Incoming references" text on the page. TanStack's menu is not in the page
+  # while closed; the desk's popover is, so its list is drawn after the
+  # inspectors, and the panel's heading comes first (task-215245f89d52a1d7).
+  test "the open panel's heading comes before the closed menu's item in the page", c do
+    view = open(c, "#{c.author};#{c.ada},#{@inspect_param}")
+    assert has_element?(view, ~s(#{@panel} h2), "Incoming references")
+    html = render(view)
+    {heading, _} = :binary.match(html, ~s(aria-label="Incoming references"))
+    {item, _} = :binary.match(html, ~s(data-desk-doc-action="incoming-references"))
+    assert heading < item
+
+    # The button stays in the header and still opens that list.
+    button = ~s([data-pane-editing] .pane-header button[aria-label="Show document actions"])
+
+    [target] =
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(button)
+      |> LazyHTML.attribute("popovertarget")
+
+    assert has_element?(view, ~s([data-pane-editing] [id="#{target}"][popover][role="menu"]))
+  end
+
+  # Under 600 px an open History takes the edit body: every child of it that
+  # is not an inspector is hidden (`HistoryPanel`'s narrow rule). The header
+  # menu's list sits outside the body, so it still opens there (#32745 review).
+  test "the header menu's list is not a child of the edit body, which narrow History hides", c do
+    view = open(c, "#{c.author};#{c.ada},#{@inspect_param}")
+    assert has_element?(view, @header_menu)
+    refute has_element?(view, ~s([data-pane-editing] .dk-edit-body > [role="menu"][popover]))
+
+    refute has_element?(
+             view,
+             ~s([data-pane-editing] .dk-edit-body [id$="-editor-actions"][popover])
+           )
   end
 
   test "a row opens the referring document in the next pane, at the field that refers", c do
