@@ -10,6 +10,28 @@ defmodule BarkparkWeb.MutateController do
   action_fallback BarkparkWeb.FallbackController
 
   def mutate(conn, %{"dataset" => dataset, "mutations" => mutations}) when is_list(mutations) do
+    warn = fn ->
+      warn_unknown_keys(conn.body_params)
+      warn_unknown_mutation_keys(mutations)
+    end
+
+    case apply_batch(conn, dataset, mutations, warn) do
+      {:ok, body} -> json(conn, body)
+      {:error, reason} -> respond_with_error(conn, reason)
+    end
+  end
+
+  def mutate(conn, _params) do
+    respond_with_error(conn, :malformed)
+  end
+
+  @doc false
+  # The batch behind `mutate/2`, shared with `ActionsController` (Sanity's
+  # Actions API maps its actions onto these mutations): the flags, the If-Match
+  # header, the write scope, the reader check and the one transaction. Answers
+  # the success body or the error reason; `warn` queues advisories after the
+  # reset.
+  def apply_batch(conn, dataset, mutations, warn \\ fn -> :ok end) do
     with {:ok, dry_run} <- dry_run_flag(conn.params["dryRun"]),
          {:ok, visibility} <- visibility_flag(conn.params["visibility"]),
          {:ok, restore} <- restore_flag(conn.params["restore"]),
@@ -24,8 +46,7 @@ defmodule BarkparkWeb.MutateController do
       # applies; they ride the SUCCESS envelope only. Reset before the batch so
       # a prior request on a reused test process can never leak entries in.
       Warnings.reset()
-      warn_unknown_keys(conn.body_params)
-      warn_unknown_mutation_keys(mutations)
+      warn.()
 
       case reader_checked(conn, mutations, dataset, opts) do
         {:ok, {tx_id, results}} ->
@@ -43,26 +64,15 @@ defmodule BarkparkWeb.MutateController do
               warnings -> Map.put(body, :warnings, warnings)
             end
 
-          json(conn, body)
+          {:ok, body}
 
-        {:error, {:halted, reason}} ->
-          # Lifecycle-hook veto (per plan §0 Q4): a plugin's before_* hook
-          # returned {:halt, reason}. Route through the CANONICAL envelope (409)
-          # so the bp CLI + SDK can key on error.code and read request_id — was a
-          # bare %{error: "halted", reason: reason} that carried neither and
-          # broke every machine consumer. The reason becomes error.message.
-          respond_with_error(conn, {:halted, reason})
-
-        {:error, reason} ->
-          respond_with_error(conn, reason)
+        # A lifecycle-hook veto (`{:halted, reason}`, plan §0 Q4) goes out
+        # through the canonical envelope (409) like every other reason, so the
+        # bp CLI + SDK key on error.code and read request_id.
+        {:error, _reason} = error ->
+          error
       end
-    else
-      {:error, reason} -> respond_with_error(conn, reason)
     end
-  end
-
-  def mutate(conn, _params) do
-    respond_with_error(conn, :malformed)
   end
 
   # The Sanity-shaped route (`/v<apiVersion>/data/mutate`, which carries
@@ -241,7 +251,8 @@ defmodule BarkparkWeb.MutateController do
 
   defp slugs(workspaces), do: Enum.map(workspaces, & &1.slug)
 
-  defp respond_with_error(conn, reason) do
+  @doc false
+  def respond_with_error(conn, reason) do
     env = Errors.to_envelope({:error, reason}, conn)
     body = render_error_body(conn, env)
 
