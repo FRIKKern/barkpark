@@ -22,14 +22,13 @@ interface PatchState {
   dec: Record<string, number>
   append: Record<string, unknown[]>
   prepend: Record<string, unknown[]>
+  insert?: InsertOp
+  diffMatchPatch: Record<string, string>
   ifMatch?: string
 }
 
-// Migration hint for the positional array `insert` op, which is not implemented.
-// (Tail/head appends ARE — use patch.append / patch.prepend.)
-const ARRAY_OP_HINT =
-  'Positional array insert is not implemented in Barkpark Phase 1A. Use patch.append / ' +
-  'patch.prepend for tail/head, or read the array, modify it, and patch.set the whole field.'
+/** Wire shape of a positional insert: exactly one anchor path, plus the items. */
+type InsertOp = { before?: string; after?: string; replace?: string; items: unknown[] }
 
 // System fields Phoenix will not allow in patch.set (content.ex rejects via
 // Ecto changesets; we catch at the client boundary for a faster + clearer error).
@@ -67,6 +66,70 @@ export function requireItems(op: string, items: unknown): void {
   if (!Array.isArray(items)) {
     throw new BarkparkValidationError(`patch.${op} requires an array of items`, { field: op })
   }
+}
+
+/**
+ * Assert a path (`body`, `seo.title`, `items[_key=="a"]`) is a non-empty string that
+ * does not start at a system field; the path itself goes to the server as is.
+ *
+ * @internal Shared by the insert and diffMatchPatch checks below.
+ */
+function requirePath(op: string, path: unknown): string {
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new BarkparkValidationError(`patch.${op} requires a path`, { field: op })
+  }
+  const head = path.replace(/[.[][^]*$/, '')
+  if (FORBIDDEN_SET_KEYS.has(head)) {
+    throw new BarkparkValidationError(`patch.${op} cannot modify system field: ${head}`, {
+      field: head,
+    })
+  }
+  return path
+}
+
+/**
+ * Check a positional insert and return its wire op, `{before|after|replace: path,
+ * items}`. A patch carries at most one insert, so a second one (`prev` set) throws.
+ *
+ * @internal Shared by {@link createPatch} and the transaction builder so an insert
+ * means the same thing in either; consumers call `patch.insert`.
+ */
+export function insertOp(prev: unknown, at: unknown, path: unknown, items: unknown): InsertOp {
+  if (prev !== undefined) {
+    throw new BarkparkValidationError('patch.insert takes one insert per patch', {
+      field: 'insert',
+    })
+  }
+  if (at !== 'before' && at !== 'after' && at !== 'replace') {
+    throw new BarkparkValidationError("patch.insert needs 'before', 'after' or 'replace'", {
+      field: 'insert',
+    })
+  }
+  requireItems('insert', items)
+  return { [at]: requirePath('insert', path), items } as InsertOp
+}
+
+/**
+ * Check a diffMatchPatch argument, `{path: patch text}`, and merge it into `into`.
+ *
+ * @internal Shared by {@link createPatch} and the transaction builder; consumers
+ * call `patch.diffMatchPatch`.
+ */
+export function addDmp(into: Record<string, string>, fields: unknown): void {
+  if (fields === null || typeof fields !== 'object' || Array.isArray(fields)) {
+    throw new BarkparkValidationError('patch.diffMatchPatch requires an object of path→patch', {
+      field: 'diffMatchPatch',
+    })
+  }
+  for (const [k, v] of Object.entries(fields)) {
+    requirePath('diffMatchPatch', k)
+    if (typeof v !== 'string') {
+      throw new BarkparkValidationError(`patch.diffMatchPatch requires a string patch (${k})`, {
+        field: k,
+      })
+    }
+  }
+  Object.assign(into, fields)
 }
 
 /**
@@ -139,17 +202,7 @@ export function createPatch(
     dec: {},
     append: {},
     prepend: {},
-  }
-
-  // Phoenix implements set/unset/inc/dec/setIfMissing and array append/prepend; only
-  // positional array `insert` and `diffMatchPatch` are not yet implemented. They are
-  // declared so migrants reaching for them get a clear, actionable error at
-  // chain-time (not a cryptic "x is not a function" or a confusing 422).
-  const notInPhase1A = (op: string, hint: string): never => {
-    throw new BarkparkValidationError(
-      `patch.${op} is not implemented in Barkpark Phase 1A. ${hint}`,
-      { field: op },
-    )
+    diffMatchPatch: {},
   }
 
   // Shared validation for inc/dec: a plain object of field→finite-number deltas,
@@ -251,8 +304,11 @@ export function createPatch(
       return b
     },
 
-    insert(_at, _selector, _items) {
-      return notInPhase1A('insert', ARRAY_OP_HINT)
+    // Sanity's positional insert: `path` may be `tags[-1]`, `tags[0]` or a keyed
+    // `items[_key=="a"]`, sent as is; the server places the items.
+    insert(at, path, items) {
+      state.insert = insertOp(state.insert, at, path, items)
+      return b
     },
 
     // Phase-1B: extend a top-level array field. The server creates the list if
@@ -271,8 +327,10 @@ export function createPatch(
       return b
     },
 
-    diffMatchPatch(_fields) {
-      return notInPhase1A('diffMatchPatch', 'Use patch.set with the full new string value.')
+    // Sanity's diffMatchPatch: `{path: patch text}`, merged into the string there.
+    diffMatchPatch(fields) {
+      addDmp(state.diffMatchPatch, fields)
+      return b
     },
 
     async commit(opts?: CommitOptions): Promise<MutateResult> {
@@ -285,10 +343,12 @@ export function createPatch(
         Object.keys(state.inc).length === 0 &&
         Object.keys(state.dec).length === 0 &&
         Object.keys(state.append).length === 0 &&
-        Object.keys(state.prepend).length === 0
+        Object.keys(state.prepend).length === 0 &&
+        state.insert === undefined &&
+        Object.keys(state.diffMatchPatch).length === 0
       ) {
         throw new BarkparkValidationError(
-          'patch.commit requires at least one set() / setIfMissing() / unset() / inc() / dec() / append() / prepend() call before commit',
+          'patch.commit requires at least one operation (set, unset, append, insert, …) before commit',
           { field: 'set' },
         )
       }
@@ -303,6 +363,8 @@ export function createPatch(
         dec?: Record<string, number>
         append?: Record<string, unknown[]>
         prepend?: Record<string, unknown[]>
+        insert?: InsertOp
+        diffMatchPatch?: Record<string, string>
         ifMatch?: string
       } = {
         id: state.id,
@@ -315,6 +377,10 @@ export function createPatch(
       if (Object.keys(state.dec).length > 0) patchBody.dec = state.dec
       if (Object.keys(state.append).length > 0) patchBody.append = state.append
       if (Object.keys(state.prepend).length > 0) patchBody.prepend = state.prepend
+      if (state.insert !== undefined) patchBody.insert = state.insert
+      if (Object.keys(state.diffMatchPatch).length > 0) {
+        patchBody.diffMatchPatch = state.diffMatchPatch
+      }
       if (state.ifMatch !== undefined) patchBody.ifMatch = state.ifMatch
 
       const body = { mutations: [{ patch: patchBody }] }
