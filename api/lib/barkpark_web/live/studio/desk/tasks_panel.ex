@@ -89,7 +89,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           :target,
           :base,
           :root,
-          :actor
+          :actor,
+          :write_authz
         ])
       )
 
@@ -110,7 +111,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   # "Change status", in a row or in the task's view (`TaskStatus`).
   def handle_event("status", %{"id" => id}, socket) when is_binary(id) do
-    case TaskStatus.toggle(id, socket.assigns[:actor], read_opts(socket)) do
+    %{assigns: assigns} = socket
+
+    case TaskStatus.toggle(id, assigns[:actor], assigns[:write_authz], read_opts(socket)) do
       :ok ->
         socket = socket |> assign(refusal: nil) |> load()
 
