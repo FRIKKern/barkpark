@@ -294,8 +294,8 @@ const BLACK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'
 const CLEAR_SKIN = skinNames(readFileSync(tokensPath, 'utf8'))[1]
 const skipRows = {
   missed: {
-    'a CSS background image in the text colour under an item, which no reading counts as a graphic: its label does not draw': menuBoth(new RegExp(`${esc(OPEN)}${DRAWN} at ui-menu-item#menu-page-rename "Rename"`)),
-    'a black picture loaded from a URL under an item, which no reading counts as a graphic: its label does not draw in light': menuSays('skins', new RegExp(`${esc(OPEN)}${DRAWN} at ui-menu-item#menu-page-archive "Archive"`)),
+    'a CSS background image in the text colour under an item, which no reading counts as a graphic: its label does not draw': menuBoth(new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-rename "Rename"`)),
+    'a black picture loaded from a URL under an item, which no reading counts as a graphic: its label does not draw in light': menuSays('skins', new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-archive "Archive"`)),
     'a list at opacity 0.9 over a faint item fill: the fill is under 3:1 against the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
   },
   clear: {
