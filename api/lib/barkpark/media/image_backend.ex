@@ -73,7 +73,22 @@ defmodule Barkpark.Media.ImageBackend do
   """
   @callback analyze(src :: Path.t(), opts :: keyword()) :: {:ok, map()} | {:error, term()}
 
-  @optional_callbacks transform: 4, avif?: 0, avif_ms_per_megapixel: 0, analyze: 2
+  @doc "Whether this backend decodes HEIC originals. Optional; absent means no."
+  @callback heic?() :: boolean()
+
+  @doc """
+  The original's width and height as the viewer sees them, read from its
+  header without decoding pixels. Optional.
+  """
+  @callback header(src :: Path.t()) ::
+              {:ok, %{width: pos_integer(), height: pos_integer()}} | {:error, term()}
+
+  @optional_callbacks transform: 4,
+                      avif?: 0,
+                      avif_ms_per_megapixel: 0,
+                      analyze: 2,
+                      heic?: 0,
+                      header: 1
 
   @doc "Whether the selected backend runs URL-parameter transforms."
   @spec transforms?() :: boolean()
@@ -87,6 +102,23 @@ defmodule Barkpark.Media.ImageBackend do
   def avif? do
     mod = impl()
     Code.ensure_loaded?(mod) and function_exported?(mod, :avif?, 0) and mod.avif?()
+  end
+
+  @doc "Whether the selected backend decodes HEIC."
+  @spec heic?() :: boolean()
+  def heic? do
+    mod = impl()
+    Code.ensure_loaded?(mod) and function_exported?(mod, :heic?, 0) and mod.heic?()
+  end
+
+  @doc "The original's header size, or `{:error, :header_unsupported}`."
+  @spec header(Path.t()) :: {:ok, map()} | {:error, term()}
+  def header(src) do
+    mod = impl()
+
+    if Code.ensure_loaded?(mod) and function_exported?(mod, :header, 1),
+      do: mod.header(src),
+      else: {:error, :header_unsupported}
   end
 
   @doc "The selected backend's measured AVIF cost in ms per megapixel, or nil."
