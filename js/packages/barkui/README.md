@@ -6,6 +6,8 @@
   <img alt="The button's section of the BarkUI showroom: every state, with its proof lights" src="docs/images/showroom-light.png">
 </picture>
 
+<sub>The pictures on this page still show the evergreen skin, from before neutral became the default; they are pending a retake (task-4cb4eb035ac1d799).</sub>
+
 **One look for every Barkpark app.** BarkUI is meant to draw the parts our apps are made of, from buttons to page trees, and every block of a PortableDoc document, in one set of skins. What stands today: the sheet of skins, the parts the showroom lists, and the showroom check that proves each one. What is not built yet reads as planned, with no dates. It lives in Barkpark for now as the private package `@barkpark/barkui`.
 
 ## Vision
@@ -48,13 +50,13 @@ The showroom is the one home for which parts exist and what is proven for each: 
 <!-- status:start -->
 | What | Read from the files |
 |---|---|
-| Skins in the sheet | 5: evergreen, charple, ember, fjord, iris |
+| Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
 | Colour names in the sheet | 15 `--ui-*` (UI SDK's), 211 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
 Read from the sheet and package.json; last changed on 2026-12-02.
-<!-- stamp: afa74f590a20e068 -->
+<!-- stamp: adc3d76d671c0d2d -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |

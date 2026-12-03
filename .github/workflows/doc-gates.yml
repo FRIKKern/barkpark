@@ -129,6 +129,8 @@ on:
       - "design/derive.mjs"
       - "design/derive.test.mjs"
       - "design/themes/**"
+      # BarkUI's own skins (neutral), read by the BarkUI sheet's emitter alone.
+      - "design/barkui-skins/**"
       # theme-system Wave 4 (D24) — the N-theme emission proof + its fixture theme.
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
@@ -544,6 +546,8 @@ on:
       - "design/derive.mjs"
       - "design/derive.test.mjs"
       - "design/themes/**"
+      # BarkUI's own skins (neutral), read by the BarkUI sheet's emitter alone.
+      - "design/barkui-skins/**"
       # theme-system Wave 4 (D24) — the N-theme emission proof + its fixture theme.
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.

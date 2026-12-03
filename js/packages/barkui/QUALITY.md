@@ -3,6 +3,8 @@
 
 ![The button's name and its five proof lights in the showroom](docs/images/lights-light.png)
 
+<sub>This picture still shows the evergreen skin, from before neutral became the default; it is pending a retake (task-4cb4eb035ac1d799).</sub>
+
 The showroom is the scoreboard ([0004](docs/decisions/0004-ready-before-any-switch.md)). Each part shows its lights, written by `pnpm run check`, which presses every part in headless Chromium. The full rules are in [docs/PARTS.md](docs/PARTS.md); this page says what they add up to.
 
 ## The lights

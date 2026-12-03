@@ -60,8 +60,8 @@
 // lighter, so positive depth there equals the ground and the elevation comes
 // from the depth shadow, as in the base.
 
-import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch, toHslTriplet } from "../derive.mjs";
-import { paint, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
+import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch } from "../derive.mjs";
+import { css, paint, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
 
 export const SURFACES = ["base", "raised", "sunken", "inverse"];
 export const TONES = ["success", "warning", "danger", "info"];
@@ -92,7 +92,6 @@ const DEPTH_STEP = { light: { up: 0.02, down: 0.022 }, dark: { up: 0.045, down: 
 const DARK_FLOOR = 0.145;
 
 const L = (v) => srgbToOklch(v).L;
-const css = (rgb) => `hsl(${toHslTriplet(rgb)})`;
 // `ref`'s hue and chroma at lightness `l`.
 function atL(ref, l) {
   const { C, h } = srgbToOklch(ref);
