@@ -2838,6 +2838,7 @@ defmodule BarkparkWeb.Router do
     # reversing.
     post("/search/:dataset/reindex", SearchController, :reindex)
     get("/export/:dataset", ExportController, :export)
+    get("/validate/:dataset", ValidateController, :validate)
 
     get("/history/:dataset/:type/:doc_id", HistoryController, :index)
     get("/revision/:dataset/:id", HistoryController, :show)
@@ -3959,14 +3960,13 @@ defmodule BarkparkWeb.Router do
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    get("/v1/data/validate/:dataset", ValidateController, :validate)
     get("/v1/data/analytics/:dataset", AnalyticsController, :index)
-    # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the
-    # masters an author may insert into paper :slug. Writes (save/insert/
-    # pin/detach) ride the scoped-mutate pipeline below.
+    # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the masters an author
+    # may insert into paper :slug. Writes (save/insert/pin/detach) ride scoped-mutate below.
     get("/v1/papers/:slug/masters", PaperMastersController, :index)
-    # A paper's fleet blocks (task list/board/detail, roadmap, …), rendered
-    # server-side (task-4feb8efa46a0ed33) — read-only, so it rides this
-    # token-required scoped-read pipeline like the masters list above.
+    # A paper's fleet blocks (task list/board/detail, roadmap, …), rendered server-side
+    # (task-4feb8efa46a0ed33) — read-only, so it rides this pipeline like the masters above.
     get("/v1/papers/:slug/fleet-blocks", PaperFleetBlocksController, :show)
   end
 

@@ -187,6 +187,14 @@ var nounBuiltins = []nounBuiltin{
 	},
 	{
 		Noun:    "doc",
+		Verb:    "validate",
+		Summary: "Run every document's schema rules and list the errors and warnings by document (exits 1 on an error).",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocValidate(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "doc",
 		Verb:    "duplicate",
 		Summary: "Copy a document's content into a new draft and print the new id.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
