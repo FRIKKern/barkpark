@@ -2838,6 +2838,9 @@ defmodule BarkparkWeb.Router do
     # reversing.
     post("/search/:dataset/reindex", SearchController, :reindex)
     get("/export/:dataset", ExportController, :export)
+    # Every stored document's schema rules, as NDJSON (`bp doc validate`).
+    # Rows come through Content.Export's builder, so it narrows as export does.
+    get("/validate/:dataset", ValidateController, :validate)
 
     get("/history/:dataset/:type/:doc_id", HistoryController, :index)
     get("/revision/:dataset/:id", HistoryController, :show)
@@ -3959,6 +3962,7 @@ defmodule BarkparkWeb.Router do
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    get("/v1/data/validate/:dataset", ValidateController, :validate)
     get("/v1/data/analytics/:dataset", AnalyticsController, :index)
     # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the
     # masters an author may insert into paper :slug. Writes (save/insert/
