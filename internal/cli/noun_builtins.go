@@ -212,6 +212,14 @@ var nounBuiltins = []nounBuiltin{
 		},
 	},
 	{
+		Noun:    "media",
+		Verb:    "download",
+		Summary: "Save assets' files (or a collection's, or an image rendition with --transform) to a folder under their file names.",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runMediaDownload(out, g, ctx, tail)
+		},
+	},
+	{
 		Noun:    "schema",
 		Verb:    "pull",
 		Summary: "Write every schema of the dataset to a folder, one <name>.json per schema.",
