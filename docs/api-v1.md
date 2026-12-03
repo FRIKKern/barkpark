@@ -58,7 +58,7 @@ List documents. 404 if the schema is `"private"`; 404/403 per §2.
 
 ## 4a. `GET|POST /w/:ws/p/:proj/v{apiVersion}/data/query/:dataset` [token]
 
-GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contracts/groq-query.md](contracts/groq-query.md).
+GROQ as Sanity's query API (client `apiHost`: `/w/…/p/…`): [contract](contracts/groq-query.md).
 
 ## 5. `GET /w/:ws/p/:proj/v1/data/doc/:dataset/:type/:doc_id` [public]
 
@@ -72,7 +72,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ### 5b/5c. Graph reads + history [token]
 
-`/v1/data/{backlinks,related,tags,counts,history,revision}`: [contracts/document-graph-and-history.md](contracts/document-graph-and-history.md).
+`/v1/data/{backlinks,related,tags,counts,history,revision}`: [doc](contracts/document-graph-and-history.md). [Sanity transactions](contracts/sanity-history.md).
 
 ## 6. `POST /w/:ws/p/:proj/v1/data/mutate/:dataset` [token]
 

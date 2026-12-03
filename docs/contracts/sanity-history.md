@@ -1,0 +1,26 @@
+<!-- doc-tier: agent | canonical-for: sanity-history-transactions | budget: 500tok -->
+# Sanity's transactions call
+
+`GET /w/:ws/p/:proj/v{apiVersion}/data/history/:dataset/transactions/:ids` lists the revisions of the named documents as Sanity's transactions API does, for audit scripts and Sanity's history tooling. It rides the scoped history read: a member API token or a seated login bearer, the same dataset, grant and owner checks, and the same field redaction as `GET …/v1/data/revision`. A dated version is required; `/v1/data/history/:dataset/transactions/:id` is the by-type history of a document typed `transactions`.
+
+The answer is `application/x-ndjson`, one line per revision, oldest first:
+
+| Key | Value |
+|---|---|
+| `id` | the revision's `_rev` |
+| `timestamp` | when it was written, ISO 8601 UTC |
+| `author` | the actor id (user, API token or share), `null` when unrecorded |
+| `documentIDs` | the id it belongs to |
+| `mutations` | `[{createOrReplace: <document>}]`, the snapshot as the GROQ API renders it, without `_createdAt`; `[{delete: {id}}]` for a delete or a discarded draft |
+
+`ids` is comma-separated, at most 100. A `drafts.` id reads the revisions its draft wrote (stored status other than `published`); a bare id reads the published ones.
+
+| Parameter | Effect |
+|---|---|
+| `reverse=true` | newest first |
+| `limit` | 1 to 1,000, default 100 |
+| `fromTime`, `toTime` | ISO 8601 with an offset, inclusive |
+| `fromTransaction`, `toTransaction` | a revision `_rev` of these documents; its time is the bound, inclusive |
+| `excludeContent=true` | leaves out `mutations` |
+
+A bad value, more than 100 ids, or a transaction id that names none of these documents answers 400 `malformed`, naming the parameter in `details.field`. Revisions are read 200 at a time and written as they are read. Code: `BarkparkWeb.TransactionsController`, `Barkpark.Content.Revisions.list_transactions/3`.

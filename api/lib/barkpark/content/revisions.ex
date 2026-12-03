@@ -134,6 +134,68 @@ defmodule Barkpark.Content.Revisions do
   end
 
   @doc """
+  One page of the revisions of `doc_ids` for Sanity's transactions call:
+  `{rows, cursor}`, oldest first (newest first with `reverse: true`). `cursor`
+  is the last row's `{inserted_at, id}`, passed back as `:after`, or nil when
+  the page was not full. A `drafts.` id reads the rows its draft wrote (stored
+  status other than `"published"`), a bare id the published rows. Scope is
+  `list_revisions/4`'s: dataset, workspace, grants, and the owner rule.
+
+  Options: `:limit`, `:after`, `:reverse`, `:from` / `:to` (inclusive), `:rev`.
+  """
+  def list_transactions(doc_ids, dataset, opts) do
+    {drafts, published} = Enum.split_with(doc_ids, &Content.draft?/1)
+    drafts = Enum.map(drafts, &Content.published_id/1)
+    dir = if Keyword.get(opts, :reverse, false), do: :desc, else: :asc
+    limit = Keyword.fetch!(opts, :limit)
+
+    rows =
+      Revision
+      |> where(
+        [r],
+        (r.doc_id in ^published and r.status == "published") or
+          (r.doc_id in ^drafts and (is_nil(r.status) or r.status != "published"))
+      )
+      |> scope_to_dataset(dataset, opts)
+      # global-read: same clauses as list_revisions/4 (dataset, grants, owner rule); its one caller is an HTTP door
+      |> scope_to_workspace_or_global(opts[:workspace_id], opts[:project_id])
+      |> maybe_scope_to_grants(opts)
+      |> transaction_window(opts, dir)
+      |> order_by([r], [{^dir, r.inserted_at}, {^dir, r.id}])
+      |> limit(^limit)
+      |> Repo.all()
+
+    cursor =
+      case List.last(rows) do
+        %Revision{} = last when length(rows) == limit -> {last.inserted_at, last.id}
+        _ -> nil
+      end
+
+    readable =
+      rows
+      |> Enum.uniq_by(&{&1.doc_id, &1.type})
+      |> Map.new(&{{&1.doc_id, &1.type}, owner_may_read?(&1.doc_id, &1.type, dataset, opts)})
+
+    {Enum.filter(rows, &readable[{&1.doc_id, &1.type}]), cursor}
+  end
+
+  defp transaction_window(query, opts, dir) do
+    Enum.reduce(opts, query, fn
+      {:from, %DateTime{} = t}, q -> where(q, [r], r.inserted_at >= ^t)
+      {:to, %DateTime{} = t}, q -> where(q, [r], r.inserted_at <= ^t)
+      {:rev, rev}, q when is_binary(rev) -> where(q, [r], r.rev == ^rev)
+      {:after, {t, id}}, q -> after_cursor(q, t, id, dir)
+      _, q -> q
+    end)
+  end
+
+  defp after_cursor(q, t, id, :asc),
+    do: where(q, [r], r.inserted_at > ^t or (r.inserted_at == ^t and r.id > ^id))
+
+  defp after_cursor(q, t, id, :desc),
+    do: where(q, [r], r.inserted_at < ^t or (r.inserted_at == ^t and r.id < ^id))
+
+  @doc """
   Whether any revision of the document, in the same scope as
   `list_revisions/4`, holds `value` at `key` (a field name, or a path into a
   `composite`; `"title"` is the title column; `{:row, field, _key, sub}` a
