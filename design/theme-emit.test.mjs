@@ -836,9 +836,12 @@ test("BarkUI sheet: on each ground the muted and soft fills sit on one side, awa
 
 // A tone's text walks only to read on its soft fill's states. On every ground
 // it keeps its tone: OKLCH hue within 1 degree of Studio's tone text, at least
-// TONE_TEXT_CHROMA of its chroma (the least any walk keeps is charple's light
-// sunken warning text, 0.91), and at least Studio's contrast on the ground.
-const TONE_TEXT_CHROMA = 0.9;
+// TONE_TEXT_CHROMA of its chroma (the least any walk keeps is neutral's dark
+// raised info text, 0.893: neutral's grey raised ground in dark walks the blue
+// a little lighter, where sRGB holds less of its chroma; among the other skins
+// the least is charple's dark raised info text, 0.905), and at least Studio's
+// contrast on the ground.
+const TONE_TEXT_CHROMA = 0.89;
 test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
   const themes = barkuiSkins();
   const studio = cssRules(build("layouts/root.html.heex", themes));
