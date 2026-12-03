@@ -164,8 +164,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "weight" => "bold",
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -173,8 +172,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "italic" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -183,8 +181,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "strike" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -192,8 +189,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "underline" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -204,8 +200,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "highlight" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -215,8 +210,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "sub" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -224,8 +218,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
     %{
       "kind" => "PdText",
       "sup" => true,
-      "children" =>
-        Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+      "children" => Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     }
   end
 
@@ -257,8 +250,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   end
 
   defp compose_inline(%{"type" => "link"} = n, inside_link, depth) do
-    children =
-      Enum.map(Map.get(n, "children", []), &compose_inline_for_link_children(&1, true, depth + 1))
+    children = Enum.map(kids(n), &compose_inline_for_link_children(&1, true, depth + 1))
 
     if inside_link do
       # Nested link — flatten to a plain text wrapper to keep links non-recursive.
@@ -272,7 +264,7 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   # Markdown). Targets are UNRESOLVED here; a render-time resolver task turns
   # them into hrefs/titles. Renderers degrade gracefully (raw target/name text).
   defp compose_inline(%{"type" => "wikilink"} = n, inside_link, depth) do
-    children = Enum.map(Map.get(n, "children", []), &compose_inline(&1, inside_link, depth + 1))
+    children = Enum.map(kids(n), &compose_inline(&1, inside_link, depth + 1))
     base = %{"kind" => "PdWikilink", "target" => Map.get(n, "target", ""), "children" => children}
 
     base =
@@ -480,6 +472,11 @@ defmodule Barkpark.PortableDoc.Render.Inline do
   end
 
   defp flatten_inline_text_node(other), do: flatten_inline_text(other)
+
+  # A wrapper's `children`: Validate leaves inline nodes open, so a `true` or a
+  # map there must draw as no children instead of raising in Enum.map/2.
+  defp kids(%{"children" => children}) when is_list(children), do: children
+  defp kids(_), do: []
 
   # Fail-soft coercion for a text leaf's `value` — binaries pass through,
   # numbers stringify, anything else (map / list / bool / nil) → "". NEVER calls
