@@ -20,12 +20,14 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
       (List 68, default `04` "Active", overridable via
       `marketPublishingStatus`). The status is required by the XSD content
       model; omitting it renders an XSD-invalid `<MarketPublishingDetail>`.
+      A `<MarketDate>` per `marketDates[]` entry follows the status.
     * `<SupplyDetail>` — emitted once per `supplyDetails[]` entry, or a
       synthesized default when `supplyDetails` is empty. Carries
       `<Supplier>` (SupplierRole defaults to `09` "Publisher to retailers";
       `supplierIdentifier` writes `<SupplierIdentifier>`; with neither an
       identifier nor a `supplierName`, the publisher name below is used),
-      `<ProductAvailability>` (defaults to `20` "Available"), and
+      `<ProductAvailability>` (defaults to `20` "Available"), a
+      `<SupplyDate>` per `supplyDates[]` entry, and
       `<Price>` for each `prices[]` entry. PriceType defaults to `02` (RRP
       including tax) and CurrencyCode defaults to `NOK` when omitted.
 
@@ -51,7 +53,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
   `ArgumentError` on unknown codes via `Barkpark.Plugins.OnixEdit.Export.Codelists`.
   """
 
-  alias Barkpark.Plugins.OnixEdit.Export.Codelists
+  alias Barkpark.Plugins.OnixEdit.Export.{Codelists, PublishingDetail}
 
   @default_country "NO"
   @default_currency "NOK"
@@ -197,7 +199,10 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
       |> presence()
       |> Kernel.||(@default_market_publishing_status)
 
-    children = reps ++ [XmlBuilder.element(:MarketPublishingStatus, status)]
+    dates =
+      build_dates(Map.get(mpd, "marketDates"), :MarketDate, :MarketDateRole, "marketDateRole")
+
+    children = reps ++ [XmlBuilder.element(:MarketPublishingStatus, status)] ++ dates
 
     XmlBuilder.element(:MarketPublishingDetail, children)
   end
@@ -234,11 +239,15 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
   defp build_supply_detail(detail, ctx) when is_map(detail) do
     supplier = build_supplier(Map.get(detail, "supplier"), ctx)
     availability = build_product_availability(Map.get(detail, "productAvailability"))
+
+    dates =
+      build_dates(Map.get(detail, "supplyDates"), :SupplyDate, :SupplyDateRole, "supplyDateRole")
+
     prices = build_prices(Map.get(detail, "prices", []))
     unpriced = build_unpriced(Map.get(detail, "unpricedItemType"), prices, ctx)
 
     children =
-      ([supplier, availability] ++ prices ++ List.wrap(unpriced))
+      ([supplier, availability] ++ dates ++ prices ++ List.wrap(unpriced))
       |> List.flatten()
       |> Enum.reject(&is_nil/1)
 
@@ -351,6 +360,28 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
       ])
     end
   end
+
+  # ---- MarketDate / SupplyDate ----------------------------------------------
+
+  # XSD: `<role>, DateFormat?, Date`. The role (List 163 for a market date,
+  # List 166 for a supply date) is written as given; an entry missing its role
+  # or its date is dropped, since both are required.
+  defp build_dates(list, tag, role_tag, role_key) when is_list(list) do
+    Enum.flat_map(list, fn
+      %{} = item ->
+        role = presence(Map.get(item, role_key))
+        date = PublishingDetail.date_element(Map.get(item, "date"))
+
+        if role && date,
+          do: [XmlBuilder.element(tag, [XmlBuilder.element(role_tag, role), date])],
+          else: []
+
+      _ ->
+        []
+    end)
+  end
+
+  defp build_dates(_list, _tag, _role_tag, _role_key), do: []
 
   # ---- Helpers --------------------------------------------------------------
 
