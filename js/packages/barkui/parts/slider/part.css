@@ -77,7 +77,7 @@
     inset: 0;
     box-sizing: border-box;
     border: 1px solid var(--ui-background);
-    border-radius: 50%;
+    border-radius: inherit;
   }
 
   &:hover:not([data-disabled], [data-readonly]) {

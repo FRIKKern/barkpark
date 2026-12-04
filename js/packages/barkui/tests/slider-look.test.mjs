@@ -16,12 +16,14 @@ const block = (css, head) => {
   }
   return null
 }
-const decls = (body) => body.replace(/&[^{]*\{[^}]*\}/g, '').split(';').map((d) => d.trim()).filter(Boolean).map((d) => d.split(':')[0].trim())
+const decls = (body) => body.replace(/\/\*[\s\S]*?\*\//g, '').replace(/&[^{]*\{[^}]*\}/g, '').split(';').map((d) => d.trim()).filter(Boolean).map((d) => d.split(':')[0].trim())
 
 describe.skipIf(!slider)('the slider thumb', () => {
   const thumb = slider ? block(slider.css, '[data-slot="slider-thumb"] {') : ''
   it('is one solid disc in the fill colour, with no hole: its ::before is a hairline edge with no fill', () => {
+    expect(thumb).toMatch(/--bark-slider-thumb: var\(--bark-slider-fill\);/)
     expect(thumb).toMatch(/background: var\(--bark-slider-thumb\);/)
+    expect(thumb).toMatch(/\n\s*border: 0;/)
     const before = block(thumb, '&::before {')
     expect(before).toMatch(/border: 1px solid var\(--ui-background\);/)
     expect(before).not.toMatch(/background/)
