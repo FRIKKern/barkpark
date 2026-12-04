@@ -130,9 +130,16 @@ echo "== 6. every COPY source of the image is dispatched, derived from api/Docke
 # named by docker-compose.yml. The SUBJECT must dispatch every source on main.
 # The PR scope must dispatch every source too, except the ONE exemption below,
 # which is the point of the PR scope: an api/lib edit is booted on main.
-DOCKERFILE="${COMPOSE_SMOKE_DOCKERFILE:-$ROOT/api/Dockerfile}"
+COMPOSE_FILE="${COMPOSE_SMOKE_COMPOSE:-$ROOT/docker-compose.yml}"
+named="$(sed -n 's/^[[:space:]]*dockerfile:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$COMPOSE_FILE" 2>/dev/null | head -1)"
+check "docker-compose.yml names its Dockerfile" 1 "$([ -n "$named" ] && echo 1 || echo 0)"
+DOCKERFILE="${COMPOSE_SMOKE_DOCKERFILE:-$ROOT/${named:-api/Dockerfile}}"
 PR_EXEMPT_SOURCES="api/lib"
 if [ -r "$DOCKERFILE" ]; then
+  # Refuse forms this parser cannot read rather than skip them: ADD, a JSON-array
+  # COPY, a COPY continued onto the next line, a heredoc COPY.
+  odd="$(grep -nE '^[[:space:]]*ADD[[:space:]]|^[[:space:]]*COPY[[:space:]]+(--[^[:space:]]+[[:space:]]+)*\[|^[[:space:]]*COPY[[:space:]].*(\\|<<)[[:space:]]*$|^[[:space:]]*COPY[[:space:]].*<<' "$DOCKERFILE" || true)"
+  check "api/Dockerfile holds only COPY forms this parser reads" "" "$odd"
   sources="$(awk '/^[[:space:]]*COPY[[:space:]]/ && $0 !~ /--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$DOCKERFILE" | sed 's#/*$##' | sort -u)"
   check "api/Dockerfile names COPY sources" 1 "$([ "$(printf '%s\n' "$sources" | grep -c .)" -ge 5 ] && echo 1 || echo 0)"
   for src in $sources; do
