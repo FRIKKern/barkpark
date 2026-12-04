@@ -541,6 +541,12 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           |> Enum.map(&parse_supporting_resource/1)
           |> Enum.reject(&empty_map?/1)
 
+        prizes =
+          cd
+          |> xpath(~x"./Prize"l)
+          |> Enum.map(&parse_prize/1)
+          |> Enum.reject(&empty_map?/1)
+
         block =
           %{}
           |> maybe_put("textContents", if(text_contents == [], do: nil, else: text_contents))
@@ -548,6 +554,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
             "supportingResources",
             if(supporting_resources == [], do: nil, else: supporting_resources)
           )
+          |> maybe_put("prizes", if(prizes == [], do: nil, else: prizes))
 
         if empty_map?(block), do: acc, else: Map.put(acc, "collateralDetail", block)
     end
@@ -585,6 +592,16 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "ContentAudience", "contentAudience")
     |> put_scalar(node, "ResourceMode", "resourceMode")
     |> maybe_put("resourceVersions", if(versions == [], do: nil, else: versions))
+  end
+
+  defp parse_prize(node) do
+    %{}
+    |> put_scalar(node, "PrizeName", "prizeName")
+    |> put_scalar(node, "PrizeYear", "prizeYear")
+    |> put_scalar(node, "PrizeCountry", "prizeCountry")
+    |> put_scalar(node, "PrizeCode", "prizeCode")
+    |> put_scalar(node, "PrizeStatement", "prizeStatement")
+    |> put_scalar(node, "PrizeJury", "prizeJury")
   end
 
   defp parse_resource_version(node) do
