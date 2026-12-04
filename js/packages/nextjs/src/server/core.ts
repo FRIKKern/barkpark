@@ -615,7 +615,8 @@ function throwDecodedBody(response: Response, raw: string, url: string): never {
 
 /**
  * Phase 5 v0.1 fetch helper. Branches on `draftMode()`:
- *   - !isEnabled → cache: 'force-cache' + next.tags = [bp:ds:<ds>:_all, ...userTags, ...syncTags]
+ *   - !isEnabled → cache: 'force-cache' + next.tags = [bp:ds:<ds>:_all, ...userTags, ...syncTags];
+ *                  with opts.revalidate set, next.revalidate instead of cache (Next takes one)
  *   - isEnabled  → cache: 'no-store'   (NEVER set next.tags — Next 15.5.15 silently ignores tags
  *                  on no-store and breaks the SWR / revalidate contract; docs/decisions/0003-sync-tags.md)
  *                + perspective=drafts query param + Authorization: Bearer ${serverToken}
@@ -740,7 +741,10 @@ async function runRequest<T>(
       // ignores tags on no-store, breaking revalidateTag(). See docs/decisions/0003-sync-tags.md.
       init.cache = 'no-store'
     } else {
-      init.cache = 'force-cache'
+      // Next takes ONE of `cache` and `next.revalidate` and warns on every call
+      // that sends both, so force-cache rides only when the caller set no
+      // revalidate (the same rule sanityFetch follows).
+      if (input.revalidate === undefined) init.cache = 'force-cache'
       const seen = new Set<string>()
       const tags: string[] = []
       // The `typeof t === 'string'` below is an ELEMENT filter, not a container
