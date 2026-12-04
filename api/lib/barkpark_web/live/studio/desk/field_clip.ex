@@ -18,6 +18,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   fields with its signature. Nothing here reads or writes a document.
   """
 
+  alias BarkparkWeb.Components.FieldInputs
+
   @string_types ~w(string text url email select)
 
   @doc "A field's signature, as `clipboard.ts` `signature()`."
@@ -38,10 +40,15 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   def sig(%{"type" => type}) when is_binary(type), do: type
   def sig(_field), do: "?"
 
-  # The type a reference field takes.
-  defp ref_types(%{"refType" => type}) when is_binary(type), do: type
-
-  defp ref_types(_field), do: "?"
+  # The types a reference field takes, as the form's picker reads them
+  # (`refType`, Sanity's `to`, `refTypes`): one is `author`, several are
+  # `author,editor`, as `clipboard.ts` joins them.
+  defp ref_types(field) do
+    case FieldInputs.reference_types(field) do
+      [] -> "?"
+      types -> Enum.join(types, ",")
+    end
+  end
 
   # An array's member: one type, or several (a list of one is that one).
   defp member_sig(%{} = member), do: sig(member)

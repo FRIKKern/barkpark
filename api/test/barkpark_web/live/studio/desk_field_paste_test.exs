@@ -58,6 +58,8 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
             f.("when", "datetime", %{}),
             f.("choice", "select", %{"options" => ["a", "b", "c"]}),
             f.("reviewer", "reference", %{"refType" => author}),
+            f.("writer", "reference", %{"to" => [%{"type" => author}]}),
+            f.("either", "reference", %{"to" => [%{"type" => author}, %{"type" => other}]}),
             f.("cover", "image", %{}),
             f.("cta", "composite", %{
               "fields" => [
@@ -165,6 +167,7 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
      author: "fpa-#{n}",
      other: "fpo-#{n}",
      author_type: author,
+     other_type: other,
      desk: "#{root}/_desk/#{type};#{id}"}
   end
 
@@ -307,6 +310,20 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
 
       assert changes(c, view, "reviewer", clip(sig, ref)) ==
                %{"reviewer" => {nil, %{"_ref" => c.author, "_type" => "reference"}}}
+    end
+
+    test "a reference declared with Sanity's to takes a document of any of its types", c do
+      view = desk(c)
+      either = %{"type" => "reference", "to" => [%{"type" => "a"}, %{"type" => "b"}]}
+      assert BarkparkWeb.Studio.Desk.FieldClip.sig(either) == "reference:a,b"
+
+      assert changes(c, view, "writer", clip("reference:#{c.author_type}", %{"_ref" => c.author})) ==
+               %{"writer" => {nil, %{"_ref" => c.author, "_type" => "reference"}}}
+
+      sig = "reference:#{c.author_type},#{c.other_type}"
+
+      assert changes(c, view, "either", clip(sig, %{"_ref" => c.other})) ==
+               %{"either" => {nil, %{"_ref" => c.other, "_type" => "reference"}}}
     end
 
     test "an object keeps its declared subfields; underscore keys are dropped", c do
@@ -492,6 +509,26 @@ defmodule BarkparkWeb.Studio.DeskFieldPasteTest do
         assert changes(c, view, "reviewer", clip(sig, %{"_ref" => id})) == %{}, id
         assert_push_event(view, @toast, %{tone: "critical", title: "Invalid clipboard item"})
       end
+    end
+
+    test "a to reference: no document, or a document of none of its types", c do
+      view = desk(c)
+      sig = "reference:#{c.author_type},#{c.other_type}"
+
+      refused(
+        c,
+        view,
+        "either",
+        clip(sig, %{"_ref" => "no-such-doc"}),
+        ~s(References of type "?" is not allowed in reference field that accepts types "#{c.author_type},#{c.other_type}")
+      )
+
+      assert changes(c, view, "either", clip(sig, %{"_ref" => c.id})) == %{}
+      assert_push_event(view, @toast, %{tone: "critical", title: "Invalid clipboard item"})
+
+      sig = "reference:#{c.author_type}"
+      assert changes(c, view, "writer", clip(sig, %{"_ref" => c.other})) == %{}
+      assert_push_event(view, @toast, %{tone: "critical", title: "Invalid clipboard item"})
     end
 
     test "a list of another member type", c do
