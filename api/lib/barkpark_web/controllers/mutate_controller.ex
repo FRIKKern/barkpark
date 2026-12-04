@@ -13,6 +13,7 @@ defmodule BarkparkWeb.MutateController do
     with {:ok, dry_run} <- dry_run_flag(conn.params["dryRun"]),
          {:ok, visibility} <- visibility_flag(conn.params["visibility"]),
          {:ok, restore} <- restore_flag(conn.params["restore"]),
+         {:ok, auto_keys} <- auto_keys_flag(conn.params["autoGenerateArrayKeys"]),
          {:ok, mutations} <- apply_if_match_header(conn, mutations),
          {:ok, scope, resolved} <- resolve_write_scope(conn) do
       opts =
@@ -26,6 +27,7 @@ defmodule BarkparkWeb.MutateController do
       Warnings.reset()
       warn_unknown_keys(conn.body_params)
       warn_unknown_mutation_keys(mutations)
+      mutations = if auto_keys, do: Enum.map(mutations, &fill_array_keys/1), else: mutations
 
       case reader_checked(conn, mutations, dataset, opts) do
         {:ok, {tx_id, results}} ->
@@ -101,6 +103,41 @@ defmodule BarkparkWeb.MutateController do
   defp restore_flag(flag) when flag in [false, "false"], do: {:ok, false}
   defp restore_flag(other), do: {:error, {:invalid_restore, other}}
 
+  # `autoGenerateArrayKeys`, Sanity's flag (body field or query param): every
+  # object item without a `_key` in an array of a created document, or of a
+  # patch's set / setIfMissing / insert value, gets a random one before the
+  # batch runs, as @sanity/client expects. A key already sent is kept; a
+  # scalar item is never keyed. Anything but a boolean is refused.
+  defp auto_keys_flag(nil), do: {:ok, false}
+  defp auto_keys_flag(flag) when flag in [true, "true"], do: {:ok, true}
+  defp auto_keys_flag(flag) when flag in [false, "false"], do: {:ok, false}
+  defp auto_keys_flag(other), do: {:error, {:invalid_auto_array_keys, other}}
+
+  @keyed_creates ~w(create createOrReplace createIfNotExists)
+  @keyed_patch_ops ~w(set setIfMissing insert)
+
+  defp fill_array_keys(%{} = mutation) do
+    Map.new(mutation, fn
+      {verb, %{} = doc} when verb in @keyed_creates -> {verb, key_arrays(doc)}
+      {"patch", %{} = patch} -> {"patch", Map.new(patch, &key_patch_op/1)}
+      pair -> pair
+    end)
+  end
+
+  defp fill_array_keys(mutation), do: mutation
+
+  defp key_patch_op({op, value}) when op in @keyed_patch_ops, do: {op, key_arrays(value)}
+  defp key_patch_op(pair), do: pair
+
+  defp key_arrays(list) when is_list(list), do: Enum.map(list, &key_item/1)
+  defp key_arrays(%{} = map), do: Map.new(map, fn {k, v} -> {k, key_arrays(v)} end)
+  defp key_arrays(value), do: value
+
+  defp key_item(%{} = item), do: item |> key_arrays() |> Map.put_new_lazy("_key", &random_key/0)
+  defp key_item(item), do: key_arrays(item)
+
+  defp random_key, do: :crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower)
+
   # `visibility` (task-6e2552cdeb223fa2), Sanity's name for it. `sync`, the
   # default, answers once the batch has committed AND its published documents'
   # graph edges are written. `async` answers once the batch has committed; the
@@ -116,7 +153,7 @@ defmodule BarkparkWeb.MutateController do
   # (task-778e3617070bce11). Named in a non-fatal warning, never refused: a
   # 400 here could break clients that send harmless extras.
   # `transactionId`: @sanity/client sends its own; Barkpark mints the id.
-  @known_body_keys ~w(mutations dryRun visibility restore transactionId)
+  @known_body_keys ~w(mutations dryRun visibility restore transactionId autoGenerateArrayKeys)
 
   defp warn_unknown_keys(%{} = body) do
     case body |> Map.keys() |> Enum.reject(&(&1 in @known_body_keys)) |> Enum.sort() do

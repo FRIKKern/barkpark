@@ -964,6 +964,14 @@ defmodule Barkpark.Content.Errors do
       details: %{field: "restore"}
     }
 
+  defp build({:error, {:invalid_auto_array_keys, value}}),
+    do: %{
+      code: "malformed",
+      message: "autoGenerateArrayKeys must be true or false, got: #{inspect(value)}",
+      status: 400,
+      details: %{field: "autoGenerateArrayKeys"}
+    }
+
   defp build({:error, {:malformed_blocks, details}}),
     do: %{
       code: "malformed",
