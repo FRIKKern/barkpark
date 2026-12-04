@@ -2083,6 +2083,8 @@
     .pane-doc-dot.active { background: var(--primary); }
     .pane-doc-dot.completed { background: var(--success); }
     .pane-doc-dot.planning { background: var(--fg-dim); }
+    .pane-doc-item.selected .pane-doc-dot.draft { color: var(--warning); background: currentColor; box-shadow: 0 0 0 2px var(--bg); }
+    .pane-doc-item.selected .pane-doc-dot.planning { color: var(--fg-dim); background: currentColor; box-shadow: 0 0 0 2px var(--bg); }
     /* Real subtitle line under the title — a declared/manifest summary or a
        humanized "updated" time (never a bare mono id). fg-muted keeps it a
        legible secondary tier (AA), truncating on overflow. */
@@ -4151,6 +4153,7 @@
     .pane-doc-item.selected .pane-doc-chevron { opacity: 1; color: var(--fg); }
     .pane-doc-item { padding: 0; }  /* row padding moves to body for click target */
     .pane-doc-item.is-bulk-checked { background: hsl(var(--primary-hsl) / 0.07); }
+    .pane-doc-item.selected.is-bulk-checked { background: var(--bg-selected); }
     .bp-doc-checkbox {
       display: inline-flex; align-items: center; justify-content: center;
       width: 28px; padding: 12px 0 0 10px; flex-shrink: 0; cursor: pointer;

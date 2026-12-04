@@ -37,6 +37,7 @@ const TOKEN_SLOT = {
   "--muted-surface": "muted-surface", "--bg-muted": "muted-surface",
   "--muted-text": "muted-text", "--fg-muted": "muted-text",
   "--text": "text", "--fg": "text",
+  "--warning": "status.warn",
   "--fg-dim": "studioChrome.fg-dim",
   "--bg-accent": "studioChrome.bg-accent",
   // The selected-row fills are BarkUI's muted-pressed on its base and raised
@@ -118,6 +119,10 @@ const PAIRINGS = [
   { sel: ".pane-item-chevron",                     surface: "--bg-muted",       kind: "nontext", where: "root.html.heex .pane-item:hover .pane-item-chevron — revealed glyph on the hover fill" },
   { sel: ".pane-item.selected .pane-item-chevron", surface: "--bg-selected", kind: "nontext", where: "root.html.heex .pane-item.selected .pane-item-chevron — the revealed glyph takes --fg on the selected fill" },
   { sel: ".pane-item.selected .pane-item-chevron", surface: "--bg-selected-raised", kind: "nontext", where: "root.html.heex — the same glyph on the last column's selected fill" },
+  // On a selected doc row the draft and planning dots sit in a 2px ring of the page ground (box-shadow), so the
+  // colour beside each dot is --bg, not the selected grey.
+  { sel: ".pane-doc-item.selected .pane-doc-dot.draft", surface: "--bg", kind: "nontext", where: "root.html.heex — the draft dot in its ground ring on a selected row" },
+  { sel: ".pane-doc-item.selected .pane-doc-dot.planning", surface: "--bg", kind: "nontext", where: "root.html.heex — the planning dot in its ground ring on a selected row" },
   // sup-w4 row-state ladder: plugin-contributed nav rows (e.g. Projects) now paint
   // the SAME --fg-muted plain tier as sibling .pane-item rows (was color:inherit →
   // body --fg, the "Projects outshines its siblings" bug). Gate the fixed color so
@@ -327,7 +332,7 @@ function blockVars(name, mode) {
       const measure = (fgRole, bgRole, need, label) => {
         const fg = v[fgRole], bg = v[bgRole];
         if (!fg || !bg || fg.startsWith("var(") || bg.startsWith("var(")) { fail(`  Part H FAIL: ink arm — ${at} cannot measure ${fgRole} on ${bgRole} (${fg} / ${bg})`); return; }
-        const ratio = contrast(fg, bg);
+        const ratio = contrast(paint(fg), paint(bg)); // the 8-bit colours a screen paints, as ringFor holds them
         inkChecks++;
         note(label, ratio, at);
         if (ratio < need - 1e-9) fail(`  Part H FAIL: ink arm — ${label} = ${ratio.toFixed(2)} < ${need} in ${at}`);
@@ -365,6 +370,7 @@ function blockVars(name, mode) {
     { sel: ".pane-doc-item.selected", ground: "--surface" },
     { sel: ".pane-column--last .pane-item.selected", ground: "--surface-raised" },
     { sel: ".pane-column--last .pane-doc-item.selected", ground: "--surface-raised" },
+    { sel: ".pane-doc-item.selected.is-bulk-checked", ground: "--surface" },
   ];
   const lightness = (c) => srgbToOklch(paint(c)).L;
   const worst = {};
