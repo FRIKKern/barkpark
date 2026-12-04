@@ -843,6 +843,97 @@ defmodule Barkpark.Content.ValidationTest do
     end
   end
 
+  describe "v2 — exact length, uppercase, lowercase" do
+    # The `meta` composite makes the schema v2.
+    defp string_rule_schema(rule) do
+      %{
+        "fields" => [
+          %{"name" => "s", "type" => "string", "validation" => rule},
+          %{
+            "name" => "tags",
+            "type" => "arrayOf",
+            "validation" => rule,
+            "of" => %{"type" => "string"}
+          },
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "note", "type" => "string"}]
+          }
+        ]
+      }
+    end
+
+    defp rule_findings(content, rule, level \\ :errors) do
+      content
+      |> Map.put("meta", %{"note" => "ok"})
+      |> Validation.check_findings(nil, string_rule_schema(rule))
+      |> Map.fetch!(level)
+    end
+
+    defp rule_codes(content, rule, level \\ :errors),
+      do: content |> rule_findings(rule, level) |> Enum.map(& &1.code)
+
+    test "length 5 flags abcd and abcdef, passes abcde" do
+      assert [%{code: :string_wrong_length, params: %{length: 5}, path: "/s"}] =
+               rule_findings(%{"s" => "abcd"}, %{"length" => 5})
+
+      assert rule_codes(%{"s" => "abcdef"}, %{"length" => 5}) == [:string_wrong_length]
+      assert rule_codes(%{"s" => "abcde"}, %{"length" => 5}) == []
+    end
+
+    test "a write of 4 characters to a length 5 field is refused" do
+      content = %{"s" => "abcd", "meta" => %{"note" => "ok"}}
+
+      assert {:error, %{"s" => msgs}} =
+               Validation.validate(content, nil, string_rule_schema(%{"length" => 5}))
+
+      assert Enum.any?(msgs, &String.contains?(&1, "Must be exactly 5 characters"))
+    end
+
+    test "length 5 flags a 4-item array, passes 5 items" do
+      assert [%{code: :list_wrong_length, params: %{length: 5}, path: "/tags"}] =
+               rule_findings(%{"tags" => ~w(a b c d)}, %{"length" => 5})
+
+      assert rule_codes(%{"tags" => ~w(a b c d e)}, %{"length" => 5}) == []
+    end
+
+    test "uppercase flags Abc, passes ABC-1" do
+      assert rule_codes(%{"s" => "Abc"}, %{"uppercase" => true}) == [:string_not_uppercase]
+      assert rule_codes(%{"s" => "ABC-1"}, %{"uppercase" => true}) == []
+    end
+
+    test "lowercase flags abC, passes abc-1" do
+      assert rule_codes(%{"s" => "abC"}, %{"lowercase" => true}) == [:string_not_lowercase]
+      assert rule_codes(%{"s" => "abc-1"}, %{"lowercase" => true}) == []
+    end
+
+    test "level info lands in warnings, not errors" do
+      rule = %{"length" => 5, "uppercase" => true, "level" => "info"}
+      assert rule_codes(%{"s" => "abcd"}, rule) == []
+
+      assert rule_codes(%{"s" => "abcd"}, rule, :warnings) ==
+               [:string_wrong_length, :string_not_uppercase]
+    end
+
+    test "a message override replaces the wording" do
+      rule = %{"length" => 5, "message" => "Five letters"}
+
+      assert [%{code: :custom, message: "Five letters"}] = rule_findings(%{"s" => "abcd"}, rule)
+    end
+
+    test "a non-integer length is a no-op" do
+      for len <- ["5", 5.0, nil] do
+        assert rule_codes(%{"s" => "abcd", "tags" => ~w(a)}, %{"length" => len}) == []
+      end
+    end
+
+    test "the schema check does not call these keys unknown" do
+      rule = %{"length" => 5, "uppercase" => true, "lowercase" => true}
+      assert Barkpark.Content.SchemaUnknownKeys.unknown(string_rule_schema(rule)) == []
+    end
+  end
+
   # ─── v2 — text in a number field is a finding, not a silent string ────────
 
   describe "v2 — a number leaf holding a non-number" do

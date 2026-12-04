@@ -67,7 +67,7 @@ defmodule Barkpark.Content.SchemaUnknownKeys do
                  fallbackChain groups fieldset fieldsets default required? search)
 
   @rule_keys ~w(required min max pattern invert options unique message level
-                positive negative greaterThan lessThan precision)
+                positive negative greaterThan lessThan precision length uppercase lowercase)
 
   @type advisory :: %{path: String.t(), key: String.t(), message: String.t()}
 

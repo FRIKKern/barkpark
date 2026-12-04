@@ -149,6 +149,7 @@ defmodule Barkpark.Content.Validation do
     number_not_positive number_not_negative number_not_greater_than
     number_not_less_than number_too_precise
     string_too_short string_too_long portable_text_not_portabledoc custom
+    string_wrong_length list_wrong_length string_not_uppercase string_not_lowercase
     cross_validation unknown_desk_icon unknown_desk_preset
     pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
     pt_mark_undeclared pt_style_undeclared pt_list_undeclared pt_level_shape
@@ -1535,6 +1536,16 @@ defmodule Barkpark.Content.Validation do
       end
     end)
     |> then(fn acc ->
+      # Sanity's `Rule.length(n)` on an array: exactly n items.
+      case rules do
+        %{"length" => len} when is_integer(len) and n != len ->
+          [f("Must have exactly #{len} items", :list_wrong_length, %{length: len}) | acc]
+
+        _ ->
+          acc
+      end
+    end)
+    |> then(fn acc ->
       # Sanity's `Rule.unique()` on an array (task-bd4b556125fe702e): opt-in, so
       # no schema without `"unique": true` sees a new finding.
       if match?(%{"unique" => true}, rules) and duplicate_items?(list),
@@ -1763,6 +1774,8 @@ defmodule Barkpark.Content.Validation do
     |> check_required(value, rules)
     |> check_min(value, rules, field)
     |> check_max(value, rules, field)
+    |> check_length(value, rules)
+    |> check_case(value, rules)
     |> check_pattern(value, rules)
     |> Enum.reverse()
     |> apply_message(rules)
@@ -1834,6 +1847,40 @@ defmodule Barkpark.Content.Validation do
   end
 
   defp check_max(errors, _value, _rules, _field), do: errors
+
+  # Sanity's `Rule.length(n)` on a string: exactly n characters. Like `min`,
+  # an empty string is left to `required`; a non-integer length is a no-op.
+  defp check_length(errors, value, %{"length" => len})
+       when is_binary(value) and byte_size(value) > 0 and is_integer(len) do
+    if String.length(value) != len do
+      [f("Must be exactly #{len} characters", :string_wrong_length, %{length: len}) | errors]
+    else
+      errors
+    end
+  end
+
+  defp check_length(errors, _value, _rules), do: errors
+
+  # Sanity's `uppercase()` / `lowercase()`: the string equals its own upper or
+  # lower case, so digits and punctuation pass.
+  defp check_case(errors, value, rules) when is_binary(value) and byte_size(value) > 0 do
+    errors
+    |> case_finding(
+      rules["uppercase"] == true and value != String.upcase(value),
+      "Must be all uppercase letters",
+      :string_not_uppercase
+    )
+    |> case_finding(
+      rules["lowercase"] == true and value != String.downcase(value),
+      "Must be all lowercase letters",
+      :string_not_lowercase
+    )
+  end
+
+  defp check_case(errors, _value, _rules), do: errors
+
+  defp case_finding(errors, true, message, code), do: [f(message, code) | errors]
+  defp case_finding(errors, false, _message, _code), do: errors
 
   # Sanity's `regex(re, {invert: true})`: a match is the finding and a
   # non-match passes. `invert` is read beside `pattern` or under `options`.
