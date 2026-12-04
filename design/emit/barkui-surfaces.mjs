@@ -227,27 +227,32 @@ function highlightOf(s) {
       const c = paint(oklchToSrgb(g.L + dl, C, p.h)), o = srgbToOklch(c);
       if (hueOff(o.h, p.h) <= 1 && contrast(c, ground) >= STEP && Math.abs(o.L - gl) >= STEP_L && contrast(fg, c) >= 4.5) return css(c);
     }
-  throw new Error(`barkui: no highlight at the hue of ${s.primary} keeps a step off ${s.background} and its words at 4.5:1`);
+  // A primary too faint to tint by (no chroma that holds the rules above) keeps the grey.
+  return grey;
 }
 
-// The focus edge for one mode: `edge` itself where it stands 3:1 off every
-// ground and off the halo over it, else walked in OKLCH lightness, hue and
+// The focus edge for one mode: `edge` itself where it stands RING_AIM:1 off
+// every ground and off the halo over it, else walked in OKLCH lightness, hue and
 // chroma held (eased only to stay in gamut), by the smallest step either way
-// that does. The halo is `halo` (an hsl() with an alpha) over each ground.
+// that does and whose painted hue stays within 1 degree of the edge's (a grey
+// stays grey). The halo is `halo` (an hsl() with an alpha) over each ground.
+// RING_AIM is a little past 3:1, so a browser's own blending keeps 3:1.
+const RING_AIM = 3.03;
 function ringOf(edge, halo, grounds) {
   const m = /^hsl\(([\d.]+ [\d.]+% [\d.]+%) \/ ([\d.]+)\)$/.exec(halo);
   if (!m) throw new Error(`barkui: the focus halo ${halo} is not an hsl() at an alpha`);
   const h = paint(`hsl(${m[1]})`), a = Number(m[2]);
   const pairs = grounds.map((g) => { const gr = paint(g); return [gr, h.map((c, i) => Math.round((c * a + gr[i] * (1 - a)) * 255) / 255)]; });
-  const holds = (c) => pairs.every(([g, over]) => contrast(c, g) >= 3 && contrast(c, over) >= 3);
-  if (holds(paint(edge))) return edge;
   const o = srgbToOklch(paint(edge));
+  const keepsHue = (c) => { const x = srgbToOklch(c); return o.C < NEUTRAL ? x.C < NEUTRAL : hueOff(x.h, o.h) <= 1; };
+  const holds = (c) => pairs.every(([g, over]) => contrast(c, g) >= RING_AIM && contrast(c, over) >= RING_AIM);
+  if (holds(paint(edge))) return edge;
   for (let d = 0.001; d <= 1; d += 0.001)
     for (const dir of [-1, 1]) {
       const l = o.L + dir * d;
       if (l < 0 || l > 1) continue;
       const c = paint(oklchToSrgb(l, o.C, o.h));
-      if (holds(c)) return css(c);
+      if (holds(c) && keepsHue(c)) return css(c);
     }
   throw new Error(`barkui: no lightness of ${edge} stands 3:1 off every ground and its halo`);
 }

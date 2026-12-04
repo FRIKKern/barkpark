@@ -444,6 +444,7 @@ test("BarkUI sheet: the focus ring is the skin's primary, its edge 3:1 off every
     const p = ok(get("primary")), e = ok(get("ring-border")), turn = Math.abs(e.h - p.h) % 360;
     const keeps = p.C < 0.02 ? e.C < 0.02 : Math.min(turn, 360 - turn) <= 1;
     if (get("ring-border") !== get("primary") && !keeps) misses.push(`${at}: --ui-ring-border is ${get("ring-border")}, neither the primary ${get("primary")} nor it walked with its hue held`);
+    if (get("ring-border") !== get("primary") && Math.abs(e.C - p.C) > 0.03) misses.push(`${at}: the walked focus edge's chroma ${e.C.toFixed(3)} is more than 0.03 off the primary's ${p.C.toFixed(3)}`);
     const grounds = [["ground", get("background")], ...DEPTHS.map(([n, k]) => [`depth ${n}`, get(`depth-${k}`)])];
     const edge = [], halo = [], apart = [];
     for (const [where, g] of grounds) {
