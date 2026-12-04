@@ -36,6 +36,30 @@ defmodule Barkpark.Content.PatchPathTest do
     assert PatchPath.update(%{"tags" => [1]}, segs, true, fn _ -> {:put, 2} end) == :unmatched
   end
 
+  test "a write through a key stored as null treats it as absent" do
+    {:ok, segs} = PatchPath.parse("seo.metaTitle")
+    put = fn _ -> {:put, "x"} end
+
+    assert PatchPath.update(%{"seo" => nil}, segs, true, put) ==
+             {:ok, %{"seo" => %{"metaTitle" => "x"}}}
+
+    assert PatchPath.update(%{"seo" => nil}, segs, false, put) == :unmatched
+
+    {:ok, deep} = PatchPath.parse("seo.og.title")
+
+    assert PatchPath.update(%{"seo" => %{"og" => nil}}, deep, true, put) ==
+             {:ok, %{"seo" => %{"og" => %{"title" => "x"}}}}
+  end
+
+  test "a write through a string, number or list is still refused" do
+    {:ok, segs} = PatchPath.parse("seo.metaTitle")
+    put = fn _ -> {:put, "x"} end
+
+    for value <- ["str", 3, ["a"]] do
+      assert {:error, _} = PatchPath.update(%{"seo" => value}, segs, true, put)
+    end
+  end
+
   test "insert after [-1] or before [0] into an empty array adds the items" do
     for {path, position} <- [{"tags[-1]", :after}, {"tags[0]", :before}, {"tags[0]", :after}] do
       {:ok, segs} = PatchPath.parse(path)
