@@ -246,14 +246,23 @@ await bp.revokeCollectionShare('col-id') // revoke it
 
 ## Listen (real-time)
 
-`bp.listen()` returns an `AsyncIterable` of change events plus an `.unsubscribe()` method; it reconnects automatically. The optional second-argument filter is eq-only.
+`bp.listen()` returns an `AsyncIterable` of change events plus an `.unsubscribe()` method; it reconnects automatically. The optional second-argument filter takes `eq` (one value) and `in` (any of a list); other ops throw.
 
 ```ts
-const handle = bp.listen('post') // optional 2nd arg: an eq-only filter
+const handle = bp.listen('post', [{ field: 'status', op: 'in', value: ['draft', 'review'] }])
 for await (const ev of handle) {
   console.log(ev.mutation) // present-tense verb: create / update / delete / publish / unpublish / discardDraft
 }
 handle.unsubscribe() // in your cleanup
+```
+
+For a richer match, pass a GROQ filter as `query` (with `params`). Only changes to documents that match before or after arrive, each with `ev.transition`: `appear`, `update` or `disappear`. `includeResult: false` leaves `ev.result` out.
+
+```ts
+bp.listen(undefined, undefined, {
+  query: '*[_type == "post" && rank > $min]',
+  params: { min: 3 },
+})
 ```
 
 ## Manage webhooks
