@@ -26,10 +26,6 @@ defmodule Barkpark.Content.Export do
   import Barkpark.Content.Scope,
     only: [scope_to_workspace_or_global: 3, maybe_scope_to_grants: 2, scope_to_owner: 2]
 
-  # Rows the cursor fetches per round trip, so memory stays flat whatever the
-  # dataset's size.
-  @chunk_rows 500
-
   @doc """
   Stream all documents for a dataset as envelope maps. Optionally filter by type.
 
@@ -62,27 +58,47 @@ defmodule Barkpark.Content.Export do
   `test/barkpark_web/integration/export_revision_grant_narrowing_test.exs`.
   """
   def export_stream(dataset, opts \\ []) do
+    caller_context = Keyword.get(opts, :caller_context)
+    shape = Keyword.get(opts, :shape, fn doc, _schema -> doc end)
+
+    dataset
+    |> row_stream(opts)
+    |> Stream.map(fn {doc, schema} ->
+      shape.(Envelope.render(doc, schema, caller_context), schema)
+    end)
+  end
+
+  @doc """
+  The rows `export_stream/2` reads, each with its type's schema (nil when the
+  type has none), before rendering: the same dataset, workspace, grant,
+  owner-row and perspective narrowing. `opts[:types]` narrows to a list of
+  types and `opts[:max_rows]` sets how many rows the cursor fetches at a time
+  (`Repo.stream`'s default is 500). `Barkpark.Content.DatasetValidation` runs
+  the schema rules over it.
+  """
+  def row_stream(dataset, opts \\ []) do
     type = Keyword.get(opts, :type)
     types = Keyword.get(opts, :types)
-    shape = Keyword.get(opts, :shape, fn doc, _schema -> doc end)
     workspace_id = Keyword.get(opts, :workspace_id)
     project_id = Keyword.get(opts, :project_id)
-    caller_context = Keyword.get(opts, :caller_context)
 
     Document
     |> scope_to_dataset(dataset, opts)
     |> scope_to_workspace_or_global(workspace_id, project_id)
     |> maybe_scope_to_grants(opts)
     |> then(fn q ->
-      if type, do: where(q, [d], d.type == ^type), else: q
+      cond do
+        type -> where(q, [d], d.type == ^type)
+        is_list(types) -> where(q, [d], d.type in ^types)
+        true -> q
+      end
     end)
-    |> then(fn q -> if types, do: where(q, [d], d.type in ^types), else: q end)
     |> scope_owner_rows(dataset, opts)
     |> apply_perspective(Keyword.get(opts, :perspective, :raw))
-    |> Repo.stream(max_rows: @chunk_rows)
+    |> Repo.stream(max_rows: Keyword.get(opts, :max_rows, 500))
     |> Stream.transform(%{}, fn doc, schema_cache ->
       {schema, schema_cache} = fetch_schema(schema_cache, doc.type, dataset, opts)
-      {[shape.(Envelope.render(doc, schema, caller_context), schema)], schema_cache}
+      {[{doc, schema}], schema_cache}
     end)
   end
 
