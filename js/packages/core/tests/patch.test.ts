@@ -239,10 +239,11 @@ describe('createPatch', () => {
         const body = (await request.json()) as {
           mutations: Array<{ patch: Record<string, unknown> & { id: string } }>
         }
-        seen = body.mutations[0]!.patch
+        const patch = body.mutations[0]!.patch
+        seen = patch
         const env: MutateEnvelope = {
           transactionId: TEST_TX_ID,
-          results: [{ id: seen.id, operation: 'update', document: fakeDoc(seen.id, {}) }],
+          results: [{ id: patch.id, operation: 'update', document: fakeDoc(patch.id, {}) }],
         }
         return HttpResponse.json(env, { status: 200 })
       }),
