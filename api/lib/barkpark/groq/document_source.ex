@@ -2511,8 +2511,8 @@ defmodule Barkpark.Groq.DocumentSource do
   defp member_name(%{"name" => name}) when is_binary(name) and name != "", do: name
   defp member_name(_of), do: nil
 
-  defp put_item_types(doc, %{fields: fields}) when is_list(fields), do: typed_fields(doc, fields)
-  defp put_item_types(doc, _schema), do: doc
+  def put_item_types(doc, %{fields: fields}) when is_list(fields), do: typed_fields(doc, fields)
+  def put_item_types(doc, _schema), do: doc
 
   defp typed_fields(obj, fields) do
     Enum.reduce(fields, obj, fn
@@ -2733,7 +2733,7 @@ defmodule Barkpark.Groq.DocumentSource do
   # stays exactly as the envelope emits it. A document written without a title
   # renders `title: nil`; it is dropped, as a Sanity document has no such key,
   # and GROQ reads a missing key and a null the same way.
-  defp to_sanity(doc) do
+  def to_sanity(doc) do
     doc = Map.drop(doc, ["_draft", "_publishedId"])
 
     if is_nil(doc["title"]), do: Map.delete(doc, "title"), else: doc

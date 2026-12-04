@@ -3953,13 +3953,13 @@ defmodule BarkparkWeb.Router do
     # the admin-gated PATCH below this block is the only write.
     get("/v1/workspace/locale", WorkspaceLocaleController, :show)
 
-    # A codelist registry read (task-93b24f20348f6df0) — any member token.
-    # Not tenant data (Codelists keys on plugin_name/list_id/issue, no
-    # workspace scope); scoped here only for member-token authentication
-    # parity with the rest of this block.
+    # A codelist registry read (task-93b24f20348f6df0) — any member token. Not tenant data
+    # (keyed on plugin_name/list_id/issue); scoped here for member-token authentication parity.
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    # Sanity's export (@sanity/export, `sanity dataset export`): Sanity NDJSON, `?types=a,b`.
+    get("/v:api_version/data/export/:dataset", ExportController, :sanity_export)
     get("/v1/data/validate/:dataset", ValidateController, :validate)
     get("/v1/data/analytics/:dataset", AnalyticsController, :index)
     # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the masters an author
