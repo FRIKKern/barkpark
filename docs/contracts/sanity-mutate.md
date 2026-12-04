@@ -24,6 +24,7 @@ On `/v1` a `delete` with `ifExists: true` gets the same noop for a missing id; w
 | `discard` | `discardDraft` |
 | `delete` (`includeDrafts`) | `delete` of both rows when `includeDrafts` names the draft, else `unpublish` when a draft exists |
 | `create` (`attributes`, `ifExists: fail\|ignore`) | `create` / `createIfNotExists` of `drafts.<publishedId>` |
+| `replaceDraft` (`attributes`) | `createOrReplace` of `drafts.<publishedId>`: the draft holds exactly `attributes`, made when missing |
 | `edit` (`patch`) | `patch` of the draft, made from the published document when missing |
 
 Any other `actionType` (version and release actions too) is 400 `malformed` with Sanity's `statusCode`, `message` and `error.description`. The revision fences are read just before the batch runs.
