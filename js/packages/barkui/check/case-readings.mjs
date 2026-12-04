@@ -115,7 +115,7 @@ export const CASE_READINGS = {
       "states, with one light: a run without every light names no rule unread": 1.8,
       "a checked box drawn blank, at rest and in its pinned row, fails by name": 19.8,
       "a checked change no pinned row shows, and a click that leaves the stage changed, each fail by name": 23.1,
-      "highlighted rows, the bar: a command row whose bar is laid in flow fails by name": 5.3,
+      "highlighted rows, no bar: a command row that draws a bar as its left edge fails by name": 5.3,
     },
   },
   layers: {
@@ -181,9 +181,7 @@ export const CASE_READINGS = {
       "skipped captures: in the menu, a list with no fill or a fill half see-through, over a faint item fill, is red by name against what the page draws behind it": 13.7,
       "skipped captures: in the menu, a list with no fill in one skin alone, over a faint item fill there, is red by name in that skin and no other": 12.9,
       "highlighted rows, quiet: a fill under one step, a second shaded row, a row that moves, a faint label and a plain button on the quiet fill each fail by name": 5.7,
-      "highlighted rows, the bar: a combobox row with no bar, and a text box that drops aria-controls once its list opens, each fail by name": 9.8,
-      "highlighted rows, the bar: an autocomplete bar in its row's own fill fails by name": 6.3,
-      "highlighted rows, the bar: a trigger menu bar in the list's ground, and one placed by left, each fail by name": 6.2,
+      "highlighted rows, no bar: a combobox row that draws a bar in its ::before, and a text box that drops aria-controls once its list opens, each fail by name": 9.8,
     },
   },
 }

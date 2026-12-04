@@ -2,7 +2,7 @@
 // check's isolated world after installHelpers (it is serialised, so it may not
 // reach anything outside its own body) and adds its readers to the helper object.
 // `rows` is check/highlight.mjs ROWS: how a highlighted row is read (docs/PARTS.md "Highlighted rows").
-export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infinity, roles: [] }) {
+export function installBoundary(rows = { step: Infinity, stepL: Infinity, roles: [] }) {
   const h = window.__barkCheck
   // Everything a person can operate: native controls, links, anything with a control's role or a tabindex.
   const ROLES = ['button', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'slider', 'spinbutton', 'combobox', 'textbox', 'searchbox', 'link', 'treeitem']
@@ -75,7 +75,6 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
       highlight's fails): no comparison with that ground can hold, so none passes in silence. */
   const boundaries = (root, textOnly = []) => {
     const all = controls(root)
-    const driven = boxDriven(root)
     const bare = []
     const misnamed = []
     const read = []
@@ -94,7 +93,7 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
         continue
       }
       const [by, ratio] = best(marks(el))
-      const row = isRow(el) ? rowReading(el, [by, ratio], fadeOver(el), driven) : null
+      const row = isRow(el) ? rowReading(el, [by, ratio], fadeOver(el)) : null
       if (row) {
         highlight.fails.push(...row.fails)
         if (row.quiet) highlight.quiet.push(row.quiet)
@@ -114,23 +113,12 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
   }
 
   // Highlighted rows (docs/PARTS.md "Highlighted rows"). A row is an option or a menu item that UI SDK marks
-  // data-highlighted. Where focus stays in a text box while the keys move the highlight, the row is only the box's
-  // aria-activedescendant, so the row itself must stand at 3:1: by a 2px ink bar on its leading edge. Elsewhere the
-  // row has focus, base.css's ring marks it, and a quiet fill one step off its list is enough.
+  // data-highlighted. Its highlight is a quiet fill one step off its list, and nothing else: no bar on an edge (the
+  // owner, 2026-12-04). Where the keys put focus on the row, base.css's ring marks it too; where focus stays in a
+  // text box, the box points at the row with aria-activedescendant (the keys' drive below holds that).
   const fmt = (n) => n.toFixed(2)
   const isRow = (el) => rows.roles.includes(el.getAttribute('role')) && el.hasAttribute('data-highlighted')
   const ids = (el, attr) => (el.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean)
-  /** The row slots driven from a text box in `root` as it stands now: an input or textarea that names a list in
-      aria-controls and points at a row in that list with aria-activedescendant. */
-  const boxDriven = (root) => {
-    const out = new Set()
-    for (const box of root.querySelectorAll('input, textarea')) {
-      const row = ids(box, 'aria-activedescendant')[0]
-      if (row?.dataset.slot && ids(box, 'aria-controls').some((list) => list.contains(row))) out.add(row.dataset.slot)
-    }
-    return out
-  }
-  const needsBar = (el, driven) => rows.bars.includes(el.dataset.slot) || driven.has(el.dataset.slot)
   const over = (top, under) => top.slice(0, 3).map((c, i) => c * top[3] + under[i] * (1 - top[3])).concat(1)
   /** OKLCH lightness of an sRGB colour (0 to 255). */
   const okL = ([r, g, b]) => {
@@ -141,43 +129,33 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B)
     return 0.2104542553 * l + 0.793617785 * m - 0.004072077 * s
   }
-  /** The row's ink bar: its ::before, placed out of flow on the row's leading edge, at least 2px wide and the row's
-      full height inside its edge. `fails` names what is missing or misplaced; `onFill` and `onGround` are its
-      contrast against the row's fill and against the list's ground, at the opacity drawn. */
-  const barOf = (el, fade) => {
+  const SIDES = ['top', 'right', 'bottom', 'left']
+  /** Whether a box draws its edge on side `d`: a width, a style and a colour that shows. */
+  const edgeOn = (st, d) => parseFloat(st.getPropertyValue(`border-${d}-width`)) > 0 && st.getPropertyValue(`border-${d}-style`) !== 'none' && h.rgba(st.getPropertyValue(`border-${d}-color`))[3] > 0
+  /** A bar on a highlighted row, by name: a ::before or ::after that paints a fill, an edge or a shadow, or an edge
+      the row draws on its left or right side alone. A highlighted row is its quiet fill and nothing else. */
+  const barsOf = (el) => {
     const at = h.describe(el)
-    const ps = getComputedStyle(el, '::before')
-    if (/^(none|normal)$/.test(ps.content) || ps.display === 'none' || ps.visibility === 'hidden' || ps.position !== 'absolute')
-      return { fails: [`highlighted row at ${at} has no ink bar on its leading edge (its ::before, placed out of flow)`] }
-    const s = getComputedStyle(el)
-    const r = el.getBoundingClientRect()
-    const px = (v) => parseFloat(v) || 0
-    const rtl = s.direction === 'rtl'
-    const start = rtl ? r.right - px(s.borderRightWidth) - px(ps.right) : r.left + px(s.borderLeftWidth) + px(ps.left)
-    const tall = r.height - px(s.borderTopWidth) - px(s.borderBottomWidth)
     const fails = []
-    if (!(px(ps.width) >= 2)) fails.push(`ink bar at ${at} is ${fmt(px(ps.width))}px wide, needs 2px`)
-    if (Math.abs(px(ps.height) - tall) > 1) fails.push(`ink bar at ${at} is ${fmt(px(ps.height))}px tall in a row ${fmt(tall)}px tall inside its edge, needs its full height`)
-    if (Math.abs(start - (rtl ? r.right : r.left)) > 1.5) fails.push(`ink bar at ${at} is not on the leading edge${rtl ? ' in RTL' : ''}: it starts ${fmt(Math.abs(start - (rtl ? r.right : r.left)))}px in from the row's ${rtl ? 'right' : 'left'}`)
-    const ground = h.effectiveBg(el.parentElement)
-    const fillC = h.rgba(s.backgroundColor)
-    fillC[3] *= fade
-    const fill = over(fillC, ground)
-    const barFade = fade * parseFloat(ps.opacity)
-    return { fails, onFill: h.against(ps.backgroundColor, fill, barFade), onGround: h.against(ps.backgroundColor, ground, barFade) }
+    for (const p of ['::before', '::after']) {
+      const ps = getComputedStyle(el, p)
+      if (/^(none|normal)$/.test(ps.content) || ps.display === 'none' || ps.visibility === 'hidden') continue
+      if (h.rgba(ps.backgroundColor)[3] > 0 || SIDES.some((d) => edgeOn(ps, d)) || ps.boxShadow !== 'none')
+        fails.push(`highlighted row at ${at} draws a bar in its ${p}: a highlighted row is its quiet fill alone`)
+    }
+    const s = getComputedStyle(el)
+    const on = SIDES.filter((d) => edgeOn(s, d))
+    if (on.length && on.every((d) => d === 'left' || d === 'right') && on.length < 2)
+      fails.push(`highlighted row at ${at} draws a bar on its ${on[0]} edge alone: a highlighted row is its quiet fill alone`)
+    return fails
   }
   /** A highlighted row's reading, given the best of its fill and edge (`best`), or null when it is read as any
       control: { read } joins the 3:1 boundary, { quiet } the highlight line, `fails` by name. Its list ground has
       been read (boundaries: a ground that cannot be read is red by name before any reading). */
-  const rowReading = (el, [by, ratio], fade, driven) => {
+  const rowReading = (el, [by, ratio], fade) => {
     const at = h.describe(el)
-    if (needsBar(el, driven)) {
-      const b = barOf(el, fade)
-      if (b.onFill === undefined) return { fails: b.fails }
-      const weaker = b.onFill <= b.onGround ? ['ink bar against its row\'s fill', b.onFill] : ['ink bar against the list ground', b.onGround]
-      return { fails: b.fails, read: { at, by: weaker[0], ratio: weaker[1] } }
-    }
-    if (ratio >= 3) return null
+    const bars = barsOf(el)
+    if (ratio >= 3) return bars.length ? { fails: bars, read: { at, by, ratio } } : null
     const s = getComputedStyle(el)
     const ground = h.effectiveBg(el.parentElement)
     const c = h.rgba(s.backgroundColor)
@@ -185,7 +163,7 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     const step = h.against(s.backgroundColor, ground, fade)
     const dL = Math.abs(okL(over(c, ground)) - okL(ground))
     const fails = step < rows.step || dL < rows.stepL ? [`highlighted row ${fmt(step)}:1 off its list at ${at} by its fill, lightness ${dL.toFixed(3)} apart, needs ${rows.step}:1 and ${rows.stepL} lightness (one step)`] : []
-    return { fails, quiet: { at, ratio: step } }
+    return { fails: [...bars, ...fails], quiet: { at, ratio: step } }
   }
   /** Whether the highlight moves anything: each highlighted row the check may let go (one not live: outside an open
       box, without focus, pointed at by no aria-activedescendant) is read with and without data-highlighted, and
@@ -231,26 +209,6 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     })
     return fails
   }
-  /** Each row slot that needs the bar, read right to left: the first pinned highlighted row of each is set in a
-      right-to-left list for one reading, and its bar must stand on its right edge. */
-  const rtlBars = (root) => {
-    const driven = boxDriven(root)
-    const seen = new Set()
-    const fails = []
-    for (const el of root.querySelectorAll('[data-highlighted]')) {
-      if (!isRow(el) || off(el) || !needsBar(el, driven) || seen.has(el.dataset.slot) || !el.getClientRects().length || el.closest(h.TOP)) continue
-      seen.add(el.dataset.slot)
-      const list = el.parentElement
-      const had = list.getAttribute('dir')
-      h.restyle('a list set right to left for one reading', () => list.setAttribute('dir', 'rtl'))
-      try {
-        fails.push(...barOf(el, fadeOver(el)).fails.filter((f) => /leading edge/.test(f)))
-      } finally {
-        h.restyle('a list set right to left for one reading', () => (had === null ? list.removeAttribute('dir') : list.setAttribute('dir', had)))
-      }
-    }
-    return { fails, read: [...seen] }
-  }
   /** The keys' drive (proofs.mjs keyFails): `mark` notes the rows highlighted now; `look` names each row highlighted
       since, where focus is, and whether a text box drives it. */
   const keyMark = (root) => void (h.state.keyBefore = new Set([...root.querySelectorAll('[data-highlighted]')].filter(isRow)))
@@ -279,5 +237,5 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     return h.describe(el)
   }
 
-  Object.assign(h, { CONTROLS, FIELDS, controls, boundaries, moves, rtlBars, keyMark, keyLook, liveBoxes, focusBox, boxDriven })
+  Object.assign(h, { CONTROLS, FIELDS, controls, boundaries, moves, keyMark, keyLook, liveBoxes, focusBox })
 }
