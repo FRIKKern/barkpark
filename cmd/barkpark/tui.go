@@ -199,6 +199,9 @@ type model struct {
 	historyOpen   bool
 	historyRevs   []apiclient.Revision
 	historyCursor int
+	// historyRestoreArmed: the first R on a history row arms the restore of
+	// that row; the second R restores it. Any other key disarms.
+	historyRestoreArmed bool
 	// Bulk marks (space on doc-list rows — bulk.go), in the order marked.
 	// ctrl+p / U over the set when focus is a pane; esc clears first.
 	marked []bulkMark
