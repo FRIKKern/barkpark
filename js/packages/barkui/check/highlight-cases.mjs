@@ -70,7 +70,7 @@ export const HIGHLIGHT_CASES = [
     layers: true,
     states: ['#combobox-section-input'],
     plant: (d) => demoWith(d, "  { const box = root.querySelector('#combobox-section-input'); new MutationObserver(() => box.hasAttribute('aria-controls') && box.removeAttribute('aria-controls')).observe(box, { attributes: true, attributeFilter: ['aria-controls'] }) }"),
-    css: '#combobox-pin-food::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 2px; background: var(--ui-foreground); }',
+    css: '#combobox-pin-food { position: relative; }\n#combobox-pin-food::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 2px; background: var(--ui-foreground); }',
     expect: each(barRows.combobox),
   },
   {
