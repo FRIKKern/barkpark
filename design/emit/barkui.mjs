@@ -7,8 +7,8 @@
 // surfaces read. Each skin writes every colour once as `light-dark(<light>,
 // <dark>)`; each arm is the exact string an existing region writes for that
 // slot and mode, so the two cannot drift. That is the Studio region's
-// `hsl(<channels>)` for every name but --ui-ring, which is the cloud and login
-// regions' --ring-soft, `hsl(<ring channels> / <soft alpha>)`.
+// `hsl(<channels>)` for every name but --ui-ring, the focus halo, which is
+// Studio's ink channels at HALO_ALPHA, `hsl(<text channels> / 0.15)`.
 // Nothing reads the sheet yet; it changes no page.
 //
 // The names
@@ -17,7 +17,6 @@
 //     --ui-border, --ui-input, --ui-ring, --ui-ring-border, --ui-primary,
 //     --ui-primary-foreground, --ui-destructive
 //   BarkUI's own:
-//     --bark-accent    ink, as --ui-foreground (no part reads it)
 //     --bark-selected  a selected fill, one step past muted
 //   Tones, one set per tone in success, warning, danger, info:
 //     --bark-<tone>             the tone itself (a dot, an icon, a solid fill)
@@ -67,14 +66,19 @@
 //   because the dark rule comes after the light one.
 
 import { DEFAULT_THEME, loadThemes, themePalette } from "./source.mjs";
-import { alpha, hsl, softAlpha, STATUS_ROLES } from "./vocab.mjs";
+import { alpha, hsl, STATUS_ROLES } from "./vocab.mjs";
 import { depthKey, DEPTHS, pointedName, SURFACE_ROLES, SURFACES, surfaceValues } from "./barkui-surfaces.mjs";
 
 const TONE_NAMES = { ok: "success", warn: "warning", danger: "danger", info: "info" };
 
-// [BarkUI name, source slot under tokens.color, "soft"?]. A slot is a dotted
-// path; the value at `<slot>.<mode>` is an HSL channel string. "soft" writes it
-// at the soft-tint alpha of that mode.
+// The focus halo's alpha, one for both modes: ink at it stands 1.33 to 1.58:1
+// off every ground and depth of every skin, pale beside the edge. (At the dark
+// soft-tint alpha, 0.2, dark grounds read up to 1.85:1: no longer pale.)
+const HALO_ALPHA = 0.15;
+
+// [BarkUI name, source slot under tokens.color, alpha?]. A slot is a dotted
+// path; the value at `<slot>.<mode>` is an HSL channel string. An alpha writes
+// it at that alpha in both modes.
 export const BARKUI_NAMES = [
   ["--ui-background", "bg"],
   ["--ui-foreground", "text"],
@@ -88,23 +92,22 @@ export const BARKUI_NAMES = [
   // slot that clears 3:1 on the base, raised and sunken grounds of every skin:
   // fg-dim, Studio's dim neutral (3.84 to 5.28:1), still far quieter than text.
   ["--ui-input", "studioChrome.fg-dim"],
-  // UI SDK draws --ui-ring as a 4px solid halo around a focused control, pale
-  // on the ground (its defaults: 1.30:1 light, 1.64:1 dark). The halo is the
-  // ring at the soft-tint alpha, the --ring-soft the cloud and login regions
-  // already write: 1.20 to 1.49:1 against --ui-background across the skins.
-  ["--ui-ring", "ring", "soft"],
-  // No 1:1 slot. UI SDK draws a focused control's edge in --ui-ring-border;
-  // Barkpark draws its focused edges and outlines in --ring.
-  ["--ui-ring-border", "ring"],
-  // Barkpark has no brand colour: the main action is drawn in ink, the skin's
-  // text, with the ground's colour on it. These are UI SDK's own defaults
-  // (--ui-primary: var(--ui-foreground)), so ink on the ground keeps the body
-  // text's contrast in every skin and on every surface.
+  // Focus is ink, as the main action is: the skin's text, no colour of its own.
+  // base.css draws the ring offset, a 2px gap in the ground between the control
+  // and a 2px edge in --ui-ring-border, so the edge reads against the ground (the
+  // body text's contrast) and the gap sets it off an ink control as it sets the
+  // control off the page. --ui-ring is the pale halo UI SDK draws outside the
+  // edge: the same ink at HALO_ALPHA, a grey that widens the ring without
+  // standing in for it.
+  ["--ui-ring", "text", HALO_ALPHA],
+  ["--ui-ring-border", "text"],
+  // The main action is drawn in ink, the skin's text, with the ground's colour
+  // on it: colour marks only a state (the owner's decision, 2026-12-01). These
+  // are UI SDK's own defaults (--ui-primary: var(--ui-foreground)), so ink on
+  // the ground keeps the body text's contrast in every skin and on every surface.
   ["--ui-primary", "text"],
   ["--ui-primary-foreground", "bg"],
   ["--ui-destructive", "status.danger"],
-  // No part reads it; it is ink until it is removed.
-  ["--bark-accent", "text"],
   // No 1:1 slot. Studio's bg-accent is the neutral fill one step past
   // muted-surface that it uses for hover and selected rows.
   ["--bark-selected", "studioChrome.bg-accent"],
@@ -115,13 +118,13 @@ export const BARKUI_NAMES = [
   ]),
 ];
 
-function slotValue(color, slot, mode, soft) {
+function slotValue(color, slot, mode, a) {
   let node = color;
   for (const key of slot.split(".")) node = node?.[key];
   const v = node?.[mode];
   if (typeof v !== "string" || !/^[\d.]+ [\d.]+% [\d.]+%$/.test(v))
     throw new Error(`barkui: color.${slot}.${mode} is ${JSON.stringify(v)}, not HSL channels`);
-  return soft ? `hsl(${v} / ${alpha(softAlpha[mode])})` : hsl(v);
+  return a === undefined ? hsl(v) : `hsl(${v} / ${alpha(a)})`;
 }
 
 const SKINS = (name) => [`[data-skin="${name}"]`, `[data-bp-theme="${name}"]`];
@@ -136,7 +139,7 @@ function skinRule(name, spec) {
   const color = themePalette(spec).color;
   const selectors = [...(name === DEFAULT_THEME ? [":root"] : []), ...SKINS(name)];
   const perMode = (f) => ({ light: f("light"), dark: f("dark") });
-  const base = perMode((mode) => Object.fromEntries(BARKUI_NAMES.map(([n, slot, soft]) => [ROLE_BY_NAME.get(n), slotValue(color, slot, mode, soft)])));
+  const base = perMode((mode) => Object.fromEntries(BARKUI_NAMES.map(([n, slot, a]) => [ROLE_BY_NAME.get(n), slotValue(color, slot, mode, a)])));
   let v;
   try {
     v = surfaceValues(base, perMode((m) => slotValue(color, "studioChrome.surface-raised", m)));

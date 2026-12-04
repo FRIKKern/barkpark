@@ -54,24 +54,44 @@ defmodule Barkpark.Content.Export do
   `test/barkpark_web/integration/export_revision_grant_narrowing_test.exs`.
   """
   def export_stream(dataset, opts \\ []) do
+    caller_context = Keyword.get(opts, :caller_context)
+
+    dataset
+    |> row_stream(opts)
+    |> Stream.map(fn {doc, schema} -> Envelope.render(doc, schema, caller_context) end)
+  end
+
+  @doc """
+  The rows `export_stream/2` reads, each with its type's schema (nil when the
+  type has none), before rendering: the same dataset, workspace, grant,
+  owner-row and perspective narrowing. `opts[:types]` narrows to a list of
+  types and `opts[:max_rows]` sets how many rows the cursor fetches at a time
+  (`Repo.stream`'s default is 500). `Barkpark.Content.DatasetValidation` runs
+  the schema rules over it.
+  """
+  def row_stream(dataset, opts \\ []) do
     type = Keyword.get(opts, :type)
+    types = Keyword.get(opts, :types)
     workspace_id = Keyword.get(opts, :workspace_id)
     project_id = Keyword.get(opts, :project_id)
-    caller_context = Keyword.get(opts, :caller_context)
 
     Document
     |> scope_to_dataset(dataset, opts)
     |> scope_to_workspace_or_global(workspace_id, project_id)
     |> maybe_scope_to_grants(opts)
     |> then(fn q ->
-      if type, do: where(q, [d], d.type == ^type), else: q
+      cond do
+        type -> where(q, [d], d.type == ^type)
+        is_list(types) -> where(q, [d], d.type in ^types)
+        true -> q
+      end
     end)
     |> scope_owner_rows(dataset, opts)
     |> apply_perspective(Keyword.get(opts, :perspective, :raw))
-    |> Repo.stream()
+    |> Repo.stream(max_rows: Keyword.get(opts, :max_rows, 500))
     |> Stream.transform(%{}, fn doc, schema_cache ->
       {schema, schema_cache} = fetch_schema(schema_cache, doc.type, dataset, opts)
-      {[Envelope.render(doc, schema, caller_context)], schema_cache}
+      {[{doc, schema}], schema_cache}
     end)
   end
 

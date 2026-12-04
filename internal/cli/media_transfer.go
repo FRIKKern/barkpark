@@ -191,13 +191,17 @@ func parseRetryAfter(v string, now time.Time) (time.Duration, bool) {
 // (a bundle whose manifest names no workspace) it falls back to the flat
 // route, which is all such a bundle can say.
 func blobFetchURL(base, workspace string, ref mediaBlobRef) string {
+	query := ""
+	if ref.query != "" {
+		query = "?" + ref.query
+	}
 	if workspace == "" {
-		return base + "/media/files/" + escapeBlobPath(ref.path)
+		return base + "/media/files/" + escapeBlobPath(ref.path) + query
 	}
 	project := ref.project
 	if project == "" {
 		project = "default"
 	}
 	return base + "/w/" + url.PathEscape(workspace) + "/p/" + url.PathEscape(project) +
-		"/media/files/" + escapeBlobPath(ref.path)
+		"/media/files/" + escapeBlobPath(ref.path) + query
 }
