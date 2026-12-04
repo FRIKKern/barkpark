@@ -43,7 +43,7 @@ defmodule BarkparkWeb.TransactionsControllerTest do
     admin = "hist-tx-admin-#{System.unique_integer([:positive])}"
     {:ok, _} = Auth.create_token(reader, "reader", @dataset, ["read"], ws.id)
     {:ok, _} = Auth.create_token(admin, "admin", @dataset, ["admin"], ws.id)
-    {:ok, reader: reader, admin: admin}
+    {:ok, reader: reader, admin: admin, scope: scope}
   end
 
   defp call(token, ids, query \\ "") do
@@ -120,6 +120,40 @@ defmodule BarkparkWeb.TransactionsControllerTest do
     tx = Enum.at(all, 1)["id"]
     assert [_ | _] = from_tx = call(t, "n1,n2", "?fromTransaction=#{tx}") |> lines()
     assert Enum.all?(from_tx, &(&1["timestamp"] >= from))
+  end
+
+  test "authors lists only those actors' revisions, and limit counts only theirs", ctx do
+    for {who, body} <- [{"B", "b1"}, {"A", "a1"}, {"B", "b2"}, {"A", "a2"}] do
+      attrs = %{"doc_id" => "w1", "title" => "w1", "content" => %{"body" => body}}
+      {:ok, _} = Content.upsert_document("note", attrs, @dataset, [{:user_id, who} | ctx.scope])
+    end
+
+    t = ctx.reader
+    assert call(t, "drafts.w1") |> lines() |> Enum.map(& &1["author"]) == ~w(B A B A)
+
+    oldest = call(t, "drafts.w1", "?authors=A") |> lines()
+    assert Enum.map(oldest, &{&1["author"], doc(&1)["body"]}) == [{"A", "a1"}, {"A", "a2"}]
+
+    newest = call(t, "drafts.w1", "?authors=A&reverse=true") |> lines()
+    assert Enum.map(newest, &doc(&1)["body"]) == ["a2", "a1"]
+
+    assert [one] = call(t, "drafts.w1", "?authors=A&limit=1") |> lines()
+    assert {one["author"], doc(one)["body"]} == {"A", "a1"}
+
+    assert [last] = call(t, "drafts.w1", "?authors=A&limit=1&reverse=true") |> lines()
+    assert {last["author"], doc(last)["body"]} == {"A", "a2"}
+
+    assert call(t, "drafts.w1", "?authors=A,B") |> lines() |> length() == 4
+    assert [] == call(t, "drafts.w1", "?authors=nobody") |> lines()
+
+    too_many = Enum.map_join(1..101, ",", &"u#{&1}")
+
+    for query <- ["?authors=", "?authors=,", "?authors=" <> too_many] do
+      conn = call(t, "drafts.w1", query)
+      assert conn.status == 400
+      assert %{"error" => err} = Jason.decode!(conn.resp_body)
+      assert %{"code" => "malformed", "details" => %{"field" => "authors"}} = err
+    end
   end
 
   test "an id with no readable document lists nothing", %{reader: t} do

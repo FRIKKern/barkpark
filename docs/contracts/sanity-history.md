@@ -22,8 +22,9 @@ The answer is `application/x-ndjson`, one line per revision, oldest first:
 | `fromTime`, `toTime` | ISO 8601 with an offset, inclusive |
 | `fromTransaction`, `toTransaction` | a revision `_rev` of these documents; its time is the bound, inclusive |
 | `excludeContent=true` | leaves out `mutations` |
+| `authors` | comma-separated actor ids, at most 100: only revisions one of them wrote; `limit` counts those |
 
-A bad value, more than 100 ids, or a transaction id that names none of these documents answers 400 `malformed`, naming the parameter in `details.field`. An id the caller cannot read, or whose document is no longer stored, lists nothing.
+A bad value, more than 100 ids or authors, an empty `authors`, or a transaction id that names none of these documents answers 400 `malformed`, naming the parameter in `details.field`. An id the caller cannot read, or whose document is no longer stored, lists nothing.
 
 It adds no read of its own: each id's type comes from the scoped id read (`Content.get_documents_by_ids/3`), its revisions, and the revision a `fromTransaction` / `toTransaction` names, from `Content.list_revisions/4` (the `/v1/data/history` read). Revisions are read 200 at a time. Newest first writes them as they are read; oldest first reads back to `fromTime` (or the first revision) and keeps the oldest `limit`. Code: `BarkparkWeb.TransactionsController`.
 

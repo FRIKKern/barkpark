@@ -28,6 +28,7 @@ defmodule BarkparkWeb.TransactionsController do
 
     with {:ok, ids} <- parse_ids(raw_ids),
          {:ok, limit} <- parse_limit(params["limit"]),
+         {:ok, authors} <- parse_authors(params),
          {:ok, from} <- parse_time(params, "fromTime"),
          {:ok, to} <- parse_time(params, "toTime"),
          srcs = sources(ids, dataset, opts),
@@ -38,6 +39,7 @@ defmodule BarkparkWeb.TransactionsController do
         opts: opts,
         from: from,
         to: to,
+        authors: authors,
         ctx: CallerContext.from_conn(conn),
         content?: params["excludeContent"] != "true",
         schemas: %{}
@@ -101,7 +103,8 @@ defmodule BarkparkWeb.TransactionsController do
   defp wanted?(rev, src, w) do
     side? = if src.draft?, do: rev.status != "published", else: rev.status == "published"
 
-    side? and (w.from == nil or DateTime.compare(rev.inserted_at, w.from) != :lt) and
+    side? and (w.authors == nil or MapSet.member?(w.authors, author(rev))) and
+      (w.from == nil or DateTime.compare(rev.inserted_at, w.from) != :lt) and
       (w.to == nil or DateTime.compare(rev.inserted_at, w.to) != :gt)
   end
 
@@ -189,7 +192,7 @@ defmodule BarkparkWeb.TransactionsController do
     base = %{
       id: rev.rev,
       timestamp: DateTime.to_iso8601(rev.inserted_at),
-      author: rev.actor_id || rev.actor_user_id,
+      author: author(rev),
       documentIDs: [id]
     }
 
@@ -230,6 +233,24 @@ defmodule BarkparkWeb.TransactionsController do
       ids == [] -> {:error, "ids", "name at least one document id"}
       length(ids) > @max_ids -> {:error, "ids", "at most #{@max_ids} document ids per call"}
       true -> {:ok, Enum.uniq(ids)}
+    end
+  end
+
+  defp author(rev), do: rev.actor_id || rev.actor_user_id
+
+  # Sanity's `authors=<id,id>`: only revisions one of these actors wrote.
+  defp parse_authors(params) when not is_map_key(params, "authors"), do: {:ok, nil}
+
+  defp parse_authors(%{"authors" => raw}) do
+    ids =
+      if is_binary(raw),
+        do: raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == "")),
+        else: []
+
+    cond do
+      ids == [] -> {:error, "authors", "name at least one author id"}
+      length(ids) > @max_ids -> {:error, "authors", "at most #{@max_ids} author ids per call"}
+      true -> {:ok, MapSet.new(ids)}
     end
   end
 
