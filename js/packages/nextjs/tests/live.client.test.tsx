@@ -429,6 +429,120 @@ describe('beforeunload teardown', () => {
 })
 
 // ---------------------------------------------------------------------------
+// refreshOnFocus + onError
+// ---------------------------------------------------------------------------
+
+describe('refreshOnFocus', () => {
+  it('a focus event refreshes once after the debounce', () => {
+    const handle = makeFakeListenHandle()
+    const refresh = vi.fn()
+    const teardown = startLiveSubscription({
+      client: makeFakeClient(handle),
+      refresh,
+      debounceMs: 500,
+      devWarnMs: 0,
+    })
+
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(499)
+    expect(refresh).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(2)
+    expect(refresh).toHaveBeenCalledOnce()
+
+    teardown()
+  })
+
+  it('refreshOnFocus false does not refresh on focus', () => {
+    const handle = makeFakeListenHandle()
+    const refresh = vi.fn()
+    const teardown = startLiveSubscription({
+      client: makeFakeClient(handle),
+      refresh,
+      debounceMs: 500,
+      devWarnMs: 0,
+      refreshOnFocus: false,
+    })
+
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(1000)
+    expect(refresh).not.toHaveBeenCalled()
+
+    teardown()
+  })
+
+  it('teardown removes the focus and visibilitychange listeners', () => {
+    const handle = makeFakeListenHandle()
+    const refresh = vi.fn()
+    const teardown = startLiveSubscription({
+      client: makeFakeClient(handle),
+      refresh,
+      debounceMs: 500,
+      devWarnMs: 0,
+    })
+
+    teardown()
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(1000)
+    expect(refresh).not.toHaveBeenCalled()
+  })
+
+  it('<BarkparkLive /> refreshes the router on focus, and not after unmount', () => {
+    const handle = makeFakeListenHandle()
+    mount(<BarkparkLive client={makeFakeClient(handle)} debounceMs={500} devWarnMs={0} />)
+
+    window.dispatchEvent(new Event('focus'))
+    vi.advanceTimersByTime(500)
+    expect(routerRefreshMock).toHaveBeenCalledOnce()
+
+    unmount()
+    window.dispatchEvent(new Event('focus'))
+    vi.advanceTimersByTime(1000)
+    expect(routerRefreshMock).toHaveBeenCalledOnce()
+  })
+})
+
+function makeThrowingHandle(err: Error): AsyncIterable<ListenEvent> & { unsubscribe: () => void } {
+  return {
+    [Symbol.asyncIterator](): AsyncIterator<ListenEvent> {
+      return { next: () => Promise.reject(err) }
+    },
+    unsubscribe: vi.fn(),
+  }
+}
+
+describe('onError', () => {
+  it('a throwing listen handle calls onError with the error', async () => {
+    const err = new Error('stream died')
+    const client = { listen: vi.fn(() => makeThrowingHandle(err)) } as unknown as BarkparkClient
+    const onError = vi.fn()
+    const teardown = startLiveSubscription({ client, refresh: () => {}, devWarnMs: 0, onError })
+
+    await act(async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+    })
+    expect(onError).toHaveBeenCalledOnce()
+    expect(onError).toHaveBeenCalledWith(err)
+
+    teardown()
+  })
+
+  it('<BarkparkLiveProvider onError> receives the error from a dead stream', async () => {
+    const err = new Error('stream died')
+    const client = { listen: vi.fn(() => makeThrowingHandle(err)) } as unknown as BarkparkClient
+    const onError = vi.fn()
+    mount(<BarkparkLiveProvider client={client} devWarnMs={0} onError={onError} />)
+
+    await act(async () => {
+      for (let i = 0; i < 5; i++) await Promise.resolve()
+    })
+    expect(onError).toHaveBeenCalledWith(err)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // HMR dispose teardown
 // ---------------------------------------------------------------------------
 

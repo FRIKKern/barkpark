@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-import { createContext, useContext, useEffect, type JSX, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, type JSX, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   BarkparkEdgeRuntimeError,
@@ -60,6 +60,10 @@ export interface BarkparkLiveProps {
   debounceMs?: number
   /** Dev-only "no SSE event in N ms" warning. 0 disables. Default 5000. */
   devWarnMs?: number
+  /** Refresh (debounced) when the tab regains focus or becomes visible. Default true. */
+  refreshOnFocus?: boolean
+  /** Called with the error when the listen stream dies; updates stop until remount. */
+  onError?: (err: unknown) => void
 }
 
 /**
@@ -94,6 +98,12 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const client = props.client ?? ctxClient
   const debounceMs = props.debounceMs ?? DEBOUNCE_MS
   const devWarnMs = props.devWarnMs ?? DEV_FIRST_EVENT_WARN_MS
+  const refreshOnFocus = props.refreshOnFocus ?? true
+  // A ref, so an inline onError does not tear down and reopen the stream on every render.
+  const onErrorRef = useRef(props.onError)
+  useEffect(() => {
+    onErrorRef.current = props.onError
+  })
 
   useEffect(() => {
     if (client === null) return undefined
@@ -104,8 +114,13 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
       },
       debounceMs,
       devWarnMs,
+      refreshOnFocus,
+      onError: (err) => {
+        if (onErrorRef.current !== undefined) onErrorRef.current(err)
+        else warnTerminated(err)
+      },
     })
-  }, [client, router, debounceMs, devWarnMs])
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
 
   return null
 }
@@ -115,6 +130,8 @@ export interface BarkparkLiveProviderProps {
   children?: ReactNode
   debounceMs?: number
   devWarnMs?: number
+  refreshOnFocus?: boolean
+  onError?: (err: unknown) => void
 }
 
 /**
@@ -143,6 +160,8 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   const liveProps: BarkparkLiveProps = { client: props.client }
   if (props.debounceMs !== undefined) liveProps.debounceMs = props.debounceMs
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
+  if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
+  if (props.onError !== undefined) liveProps.onError = props.onError
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -156,6 +175,10 @@ export interface StartLiveOpts {
   refresh: () => void
   debounceMs?: number
   devWarnMs?: number
+  /** Default true: window `focus`, or `visibilitychange` to visible, schedules a refresh. */
+  refreshOnFocus?: boolean
+  /** Receives the error that ended the listen loop. Without it, development builds warn. */
+  onError?: (err: unknown) => void
 }
 
 function isProductionEnv(): boolean {
@@ -163,6 +186,12 @@ function isProductionEnv(): boolean {
     typeof process !== 'undefined' &&
     (process as { env?: Record<string, string | undefined> }).env?.NODE_ENV === 'production'
   )
+}
+
+function warnTerminated(err: unknown): void {
+  if (!isProductionEnv()) {
+    console.warn('@barkpark/nextjs <BarkparkLive /> SSE subscription terminated:', err)
+  }
 }
 
 type HotApi = { dispose?: (cb: () => void) => void }
@@ -198,6 +227,10 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   assertNotEdge()
   const debounceMs = opts.debounceMs ?? DEBOUNCE_MS
   const devWarnMs = opts.devWarnMs ?? DEV_FIRST_EVENT_WARN_MS
+  const refreshOnFocus = opts.refreshOnFocus ?? true
+  const hasWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+  const hasDocument =
+    typeof document !== 'undefined' && typeof document.addEventListener === 'function'
 
   let disposed = false
   let firstEventReceived = false
@@ -205,6 +238,23 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   let warnTimerId: ReturnType<typeof setTimeout> | null = null
 
   const handle = opts.client.listen()
+
+  const scheduleRefresh = (): void => {
+    if (timerId !== null) clearTimeout(timerId)
+    timerId = setTimeout(() => {
+      timerId = null
+      if (!disposed) opts.refresh()
+    }, debounceMs)
+  }
+
+  // Returning to the tab may have missed events (a sleeping laptop, a throttled
+  // background tab), so it refreshes. focus and visibilitychange often fire
+  // together; the debounce turns them into one refresh.
+  const onFocus = (): void => {
+    if (disposed) return
+    if (hasDocument && document.visibilityState === 'hidden') return
+    scheduleRefresh()
+  }
 
   if (devWarnMs > 0 && !isProductionEnv()) {
     warnTimerId = setTimeout(() => {
@@ -227,9 +277,11 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
       clearTimeout(warnTimerId)
       warnTimerId = null
     }
-    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+    if (hasWindow) {
       window.removeEventListener('beforeunload', onBeforeUnload)
+      window.removeEventListener('focus', onFocus)
     }
+    if (hasDocument) document.removeEventListener('visibilitychange', onFocus)
     handle.unsubscribe()
   }
 
@@ -237,9 +289,11 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
     teardown()
   }
 
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  if (hasWindow) {
     window.addEventListener('beforeunload', onBeforeUnload)
+    if (refreshOnFocus) window.addEventListener('focus', onFocus)
   }
+  if (refreshOnFocus && hasDocument) document.addEventListener('visibilitychange', onFocus)
 
   const hot = getHotApi()
   if (hot?.dispose !== undefined) {
@@ -258,16 +312,13 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
         if (disposed) return
         firstEventReceived = true
         if (evt.type !== 'mutation') continue
-        if (timerId !== null) clearTimeout(timerId)
-        timerId = setTimeout(() => {
-          timerId = null
-          if (!disposed) opts.refresh()
-        }, debounceMs)
+        scheduleRefresh()
       }
     } catch (e) {
-      if (!disposed && !isProductionEnv()) {
-        console.warn('@barkpark/nextjs <BarkparkLive /> SSE subscription terminated:', e)
-      }
+      if (disposed) return
+      // A dead stream is reported in production too, so the page can say so.
+      if (opts.onError !== undefined) opts.onError(e)
+      else warnTerminated(e)
     }
   })()
 
