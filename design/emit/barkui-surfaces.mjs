@@ -54,6 +54,22 @@
 // so in dark mode muted sits above the page (not Studio's muted-surface, which
 // sits below it), with its muted-foreground walked on it.
 //
+// The skin's own colour, its primary, marks the main action, focus and the
+// highlighted row (the owner, 2026-12-04); the neutral skin's primary is its ink.
+//   primary    the skin's primary slot on every surface (inverse: the other
+//              mode's), with the ground's colour on it; withStates walks that
+//              label to 4.5:1 on rest, hover and pressed.
+//   ring-border  the focus ring's edge: the primary, walked in OKLCH lightness
+//              (hue held) only where it must be, until it stands 3:1 off every
+//              ground and depth of the mode's base, raised and sunken surfaces,
+//              and 3:1 off the halo (the primary at its alpha) over each. Ink
+//              passes untouched.
+//   highlight  a highlighted row's fill: the muted fill's pressed step, at the
+//              primary's OKLCH hue with up to SOFT_CHROMA of its chroma, so it
+//              stands a step off the list as the grey one does and the
+//              foreground reads at 4.5:1 on it. A grey primary (under NEUTRAL
+//              chroma: ink) leaves it the grey muted-pressed itself.
+//
 // Depth is the BarkUI base's: each surface's ground moved in OKLCH lightness by
 // n x 0.02 up / 0.022 down (light) or n x 0.045 up / 0.02 down (dark), hue and
 // chroma held, for n in -2, -1, 1, 2, 3. In light mode a white ground cannot get
@@ -61,7 +77,7 @@
 // from the depth shadow, as in the base.
 
 import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch } from "../derive.mjs";
-import { css, paint, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
+import { css, NEUTRAL, paint, STEP, STEP_L, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
 
 export const SURFACES = ["base", "raised", "sunken", "inverse"];
 export const TONES = ["success", "warning", "danger", "info"];
@@ -73,14 +89,14 @@ const TONE_ROLES = TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
 export const SURFACE_ROLES = [
   "background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "selected",
+  "primary", "primary-foreground", "ring", "ring-border", "selected", "highlight",
   ...TONE_ROLES, "destructive",
   ...STATE_FILLS.flatMap(([fill]) => stateNames(fill)),
 ];
 export const DEPTHS = [-2, -1, 1, 2, 3];
 export const depthKey = (n) => (n < 0 ? `m${-n}` : String(n));
 // The name a part reads for a role: UI SDK's --ui-* or BarkUI's --bark-*.
-const BARK_ROLES = new Set(["selected", ...TONE_ROLES, ...TONES.flatMap((t) => stateNames(`${t}-soft`))]);
+const BARK_ROLES = new Set(["selected", "highlight", ...TONE_ROLES, ...TONES.flatMap((t) => stateNames(`${t}-soft`))]);
 export const pointedName = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 
 const SUNKEN_LIGHT = 0.028;
@@ -196,6 +212,51 @@ export function softSides(fill, ground) {
   return [at(-1), at(1)];
 }
 
+// The highlighted row's fill on surface `s` (its states worked out): the grey
+// muted-pressed at the primary's hue, with the most chroma up to SOFT_CHROMA
+// that keeps a step off the ground, the foreground at 4.5:1 and, as painted to
+// 8 bits, the primary's hue within 1 degree (the lightness may move up to 0.008
+// to find a painted colour that holds it). A grey primary leaves the grey.
+const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
+function highlightOf(s) {
+  const grey = s["muted-pressed"], p = srgbToOklch(paint(s.primary));
+  if (p.C < NEUTRAL) return grey;
+  const g = srgbToOklch(paint(grey)), ground = paint(s.background), fg = paint(s.foreground), gl = srgbToOklch(ground).L;
+  for (let C = Math.min(p.C, SOFT_CHROMA); C > 0.01; C -= 0.002)
+    for (const dl of [0, 0.002, -0.002, 0.004, -0.004, 0.006, -0.006, 0.008, -0.008]) {
+      const c = paint(oklchToSrgb(g.L + dl, C, p.h)), o = srgbToOklch(c);
+      if (hueOff(o.h, p.h) <= 1 && contrast(c, ground) >= STEP && Math.abs(o.L - gl) >= STEP_L && contrast(fg, c) >= 4.5) return css(c);
+    }
+  // A primary too faint to tint by (no chroma that holds the rules above) keeps the grey.
+  return grey;
+}
+
+// The focus edge for one mode: `edge` itself where it stands RING_AIM:1 off
+// every ground and off the halo over it, else walked in OKLCH lightness, hue and
+// chroma held (eased only to stay in gamut), by the smallest step either way
+// that does and whose painted hue stays within 1 degree of the edge's (a grey
+// stays grey). The halo is `halo` (an hsl() with an alpha) over each ground.
+// RING_AIM is a little past 3:1, so a browser's own blending keeps 3:1.
+const RING_AIM = 3.03;
+function ringOf(edge, halo, grounds) {
+  const m = /^hsl\(([\d.]+ [\d.]+% [\d.]+%) \/ ([\d.]+)\)$/.exec(halo);
+  if (!m) throw new Error(`barkui: the focus halo ${halo} is not an hsl() at an alpha`);
+  const h = paint(`hsl(${m[1]})`), a = Number(m[2]);
+  const pairs = grounds.map((g) => { const gr = paint(g); return [gr, h.map((c, i) => Math.round((c * a + gr[i] * (1 - a)) * 255) / 255)]; });
+  const o = srgbToOklch(paint(edge));
+  const keepsHue = (c) => { const x = srgbToOklch(c); return o.C < NEUTRAL ? x.C < NEUTRAL : hueOff(x.h, o.h) <= 1; };
+  const holds = (c) => pairs.every(([g, over]) => contrast(c, g) >= RING_AIM && contrast(c, over) >= RING_AIM);
+  if (holds(paint(edge))) return edge;
+  for (let d = 0.001; d <= 1; d += 0.001)
+    for (const dir of [-1, 1]) {
+      const l = o.L + dir * d;
+      if (l < 0 || l > 1) continue;
+      const c = paint(oklchToSrgb(l, o.C, o.h));
+      if (holds(c) && keepsHue(c)) return css(c);
+    }
+  throw new Error(`barkui: no lightness of ${edge} stands 3:1 off every ground and its halo`);
+}
+
 // A surface with hover and pressed for every control fill. The step is fixed;
 // the label gives way: it is walked away from its fill until it reads 4.5:1 on
 // rest, hover and pressed, one label for all three.
@@ -209,6 +270,7 @@ function withStates(s, at) {
     if (contrast(out[label], s.background) >= 4.5) on.push(s.background);
     out[label] = walkLabel(out[label], on, L(out[label]) >= L(out[fill]) ? 1 : -1);
   }
+  out.highlight = highlightOf(out);
   return out;
 }
 // A label walked to 4.5:1 on every colour in `on`. Where the walk's colour, as
@@ -274,6 +336,9 @@ export function surfaceValues(base, raisedGround) {
     };
     const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true) };
     for (const s of Object.keys(out)) out[s] = { ...withStates(out[s], `${mode}/${s}`), depth: depths(out[s].background, mode) };
+    const grounds = Object.values(out).flatMap((x) => [x.background, ...Object.values(x.depth)]);
+    const ring = ringOf(b["ring-border"], b.ring, grounds);
+    for (const x of Object.values(out)) x["ring-border"] = ring;
     return out;
   };
   const light = one("light"), dark = one("dark");

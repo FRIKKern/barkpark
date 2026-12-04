@@ -5,7 +5,7 @@
    the arrows move the highlight, so the list is pointed at by aria-activedescendant, never focused.
    The palette is one box with the text field's --ui-input edge, the sheet's ground and text. The search box inside
    it carries the same edge of its own, so it stands at 3:1 as a control. The list keeps UI SDK's 18rem cap and
-   scrolls past it; the stage's list fits under it. The highlighted command takes a quiet --ui-muted-pressed fill with
+   scrolls past it; the stage's list fits under it. The highlighted command takes a quiet --bark-highlight fill with
    --ui-foreground words and nothing else (see the rule); every other command is text only. A disabled command keeps UI SDK's faded look, as
    the menu's does; it never takes the highlight, since UI SDK's arrows pass over it and the pointer does not land
    on it. A pending command (its action still running) keeps its label at full strength, UI SDK's fade off, with
@@ -87,11 +87,11 @@ ui-command-empty:not(:defined) {
   color: var(--ui-foreground);
 }
 
-/* The highlighted row: a quiet --ui-muted-pressed fill with --ui-foreground words, one step off the list (the
+/* The highlighted row: a quiet --bark-highlight fill with --ui-foreground words, one step off the list (the
    check's quiet highlight), and nothing else: no bar, no ring, so nothing moves when it lands. Focus stays in the
    text box here, and the box points at the row with aria-activedescendant, so a screen reader reads it. */
 [data-slot="command-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-muted-pressed);
+  background: var(--bark-highlight);
   color: var(--ui-foreground);
 }
 

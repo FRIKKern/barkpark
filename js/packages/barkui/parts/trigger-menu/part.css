@@ -6,7 +6,7 @@
    resize handle off, and the textarea's field states. Invalid takes the --bark-danger-text edge;
    read-only and disabled sit on --ui-muted, disabled with --ui-muted-foreground text at full opacity. The list takes
    the text field's --ui-input edge, so it stands at 3:1 against the page, and the menu's type. The highlighted item
-   takes a quiet --ui-muted-pressed fill and nothing else (see the rule); every other item is text only. A disabled
+   takes a quiet --bark-highlight fill and nothing else (see the rule); every other item is text only. A disabled
    item keeps UI SDK's faded look at rest, as the menu's and the command list's do; the arrows stop on it, as the
    listbox pattern asks, and Enter there chooses nothing. Focus never leaves the text box, so no ring can show where
    the arrows are on it: a highlighted disabled item takes no fill, and its edge turns --ui-foreground instead. An
@@ -122,11 +122,11 @@ ui-trigger-menu-group:not(:defined) {
   border: 1px solid transparent;
 }
 
-/* The highlighted row: a quiet --ui-muted-pressed fill with --ui-foreground words, one step off the list (the
+/* The highlighted row: a quiet --bark-highlight fill with --ui-foreground words, one step off the list (the
    check's quiet highlight), and nothing else: no bar, no ring, so nothing moves when it lands. Focus stays in the
    text box here, and the box points at the row with aria-activedescendant, so a screen reader reads it. */
 [data-slot="trigger-menu-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-muted-pressed);
+  background: var(--bark-highlight);
   color: var(--ui-foreground);
 }
 

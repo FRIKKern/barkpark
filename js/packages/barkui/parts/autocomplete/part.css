@@ -8,7 +8,7 @@
    ground when read-only or disabled, a disabled box with --ui-muted-foreground text at full opacity in place of
    UI SDK's half fade. The list is the select's: the same --ui-input edge, so it stands at 3:1 against the page, and
    the same type. The highlighted
-   suggestion takes a quiet --ui-muted-pressed fill and nothing else (see the rule); every other suggestion is
+   suggestion takes a quiet --bark-highlight fill and nothing else (see the rule); every other suggestion is
    text only. The empty line is --ui-foreground. At phone width the typed text is 1rem, the size UI SDK gives a coarse
    pointer. With no script, the list is printed under the box, so every suggestion is read.
    The highlight is kept off a disabled suggestion. The look keys only on what UI SDK writes:
@@ -80,11 +80,11 @@ ui-autocomplete-empty:not(:defined) {
   color: var(--ui-foreground);
 }
 
-/* The highlighted row: a quiet --ui-muted-pressed fill with --ui-foreground words, one step off the list (the
+/* The highlighted row: a quiet --bark-highlight fill with --ui-foreground words, one step off the list (the
    check's quiet highlight), and nothing else: no bar, no ring, so nothing moves when it lands. Focus stays in the
    text box here, and the box points at the row with aria-activedescendant, so a screen reader reads it. */
 [data-slot="autocomplete-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-muted-pressed);
+  background: var(--bark-highlight);
   color: var(--ui-foreground);
 }
 

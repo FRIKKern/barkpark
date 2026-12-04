@@ -291,7 +291,6 @@ const BARKUI_SOURCES = {
   "--ui-foreground": "--text",
   "--ui-border": "--border",
   "--ui-input": "--fg-dim",
-  "--ui-primary": "--text",
   "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
   "--bark-selected": "--bg-accent",
@@ -311,10 +310,12 @@ const TONE_TEXT_SOURCES = { success: "--ok-text", warning: "--warn-text", danger
 // muted-foreground is walked on it.
 const BARKUI_LIGHT_SOURCES = { "--ui-muted": "--muted-surface", "--ui-muted-foreground": "--muted-text" };
 
-// Focus is ink, no colour of its own: the ring's edge is Studio's --text, and
-// its halo is the same channels at the halo alpha written here, one for both
-// modes (Studio writes no ink at an alpha, so the alpha is pinned here).
-const BARKUI_FOCUS_SOURCES = { "--ui-ring-border": ["--text"], "--ui-ring": ["--text", "0.15"] };
+// The skin's one colour, its primary slot (the skin file's own colour; neutral's
+// is its ink), draws the main action and the focus halo: --ui-primary is the
+// slot's channels, --ui-ring the same at the halo alpha written here, one for
+// both modes. The focus edge (--ui-ring-border) starts from it too; the focus
+// test below holds where it may be walked.
+const BARKUI_PRIMARY_SOURCES = { "--ui-primary": [], "--ui-ring": ["0.15"] };
 
 // The surface and depth axes (the BarkUI base's names). A skin rule declares
 // every surface's roles as --bark-<surface>-<role> and its depth grounds as
@@ -323,17 +324,17 @@ const BARKUI_FOCUS_SOURCES = { "--ui-ring-border": ["--text"], "--ui-ring": ["--
 const SURFACES = ["base", "raised", "sunken", "inverse"];
 const TONES = ["success", "warning", "danger", "info"];
 const ROLES = ["background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "selected",
+  "primary", "primary-foreground", "ring", "ring-border", "selected", "highlight",
   ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`]), "destructive",
   ...["primary", "muted", ...TONES.map((t) => `${t}-soft`)].flatMap((f) => [`${f}-hover`, `${f}-pressed`])];
 const DEPTHS = [["-2", "m2"], ["-1", "m1"], ["1", "1"], ["2", "2"], ["3", "3"]];
-const BARK_ROLES = new Set(["selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
+const BARK_ROLES = new Set(["selected", "highlight", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
 const pointed = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 // Where a table name lives in the skin rule: a pointed name as --bark-base-<role>.
 const skinVar = (name) => { const r = ROLES.find((x) => pointed(x) === name); return r ? `--bark-base-${r}` : name; };
 const SKIN_NAMES = [
   ...SURFACES.flatMap((s) => [...ROLES.map((r) => `--bark-${s}-${r}`), ...DEPTHS.map(([, k]) => `--bark-${s}-depth-${k}`)]),
-  ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_FOCUS_SOURCES }).filter((n) => skinVar(n) === n),
+  ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_PRIMARY_SOURCES }).filter((n) => skinVar(n) === n),
   "--bark-sunken-rim",
 ];
 
@@ -375,7 +376,7 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
   let compared = 0;
-  for (const { name } of themes) {
+  for (const { name, spec } of themes) {
     const found = rulesFor(rules, `[data-skin="${name}"]`);
     assert.equal(found.length, 1, `${name}: expected one skin rule, found ${found.length}`);
     const [rule] = found;
@@ -394,15 +395,17 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
       assert.equal(arms(rule.vars[skinVar(barkui)]).light, resolveStudio(studioLight.vars, source), `${name}/light: ${barkui} differs from Studio's ${source}`);
       compared += 1;
     }
-    for (const [barkui, [source, a]] of Object.entries(BARKUI_FOCUS_SOURCES)) {
-      const { light, dark } = arms(rule.vars[skinVar(barkui)]);
-      const at = (s) => (a === undefined ? s : s.replace(/\)$/, ` / ${a})`));
-      assert.equal(light, at(resolveStudio(studioLight.vars, source)), `${name}/light: ${barkui} is not Studio's ${source}${a ? ` at ${a}` : ""}`);
-      assert.equal(dark, at(resolveStudio(studioDark.vars, source)), `${name}/dark: ${barkui} is not Studio's ${source}${a ? ` at ${a}` : ""}`);
-      compared += 2;
+    const primary = themePalette(spec).color.primary;
+    for (const [barkui, [a]] of Object.entries(BARKUI_PRIMARY_SOURCES)) {
+      const pair = arms(rule.vars[skinVar(barkui)]);
+      for (const mode of ["light", "dark"]) {
+        const want = a === undefined ? `hsl(${primary[mode]})` : `hsl(${primary[mode]} / ${a})`;
+        assert.equal(pair[mode], want, `${name}/${mode}: ${barkui} is not the skin's primary${a ? ` at ${a}` : ""}`);
+        compared += 1;
+      }
     }
   }
-  assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_FOCUS_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
+  assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_PRIMARY_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
 });
 
 // `hsl(H S% L%)` or `hsl(H S% L% / a)` -> sRGB 0..255 and alpha.
@@ -419,21 +422,29 @@ function contrastOver(fg, ground) {
 }
 
 // The focus ring (css/base.css) is drawn offset: a 2px gap in the ground, a 2px
-// edge in --ui-ring-border, then the --ui-ring halo outside. Focus is ink: on
-// every surface the edge is that surface's foreground. The edge sits between the
-// gap (the ground) and the halo (ink at its alpha over the ground), so on every
+// edge in --ui-ring-border, then the --ui-ring halo outside. Focus is the skin's
+// primary: on every surface the edge is the mode's primary, or the primary
+// walked in lightness with its hue held (within 1 degree; a grey stays grey) where
+// it must be. The edge sits between the
+// gap (the ground) and the halo (the primary at its alpha over the ground), so on every
 // surface, and on each of its depth grounds, it must stand 3:1 off the ground
 // and 3:1 off the halo, the WCAG floor for a control's boundary. The halo is
 // held visible and pale (1.1 to 1.7:1 off the ground; UI SDK's own: 1.30:1
 // light, 1.64:1 dark). The edge never touches the control: the gap lies
-// between, so on an ink control (a primary button, a checked box) the gap is
-// the ink fill's own ground pair, printed as "gap vs ink fill". Readings are
+// between, so on a primary control (a primary button, a checked box) the gap is
+// the primary fill's own ground pair, printed as "gap vs primary fill". Readings are
 // printed per skin, scheme and surface on the 8-bit colours a screen paints.
-test("BarkUI sheet: the focus ring is ink, its edge 3:1 off every ground and its halo, on every surface and depth", (t) => {
+test("BarkUI sheet: the focus ring is the skin's primary, its edge 3:1 off every ground and its halo, on every surface and depth", (t) => {
   const misses = [], rows = [];
   const lo = (xs) => Math.min(...xs).toFixed(2), hi = (xs) => Math.max(...xs).toFixed(2);
   eachSurface((at, mode, s, get) => {
-    if (get("ring-border") !== get("foreground")) misses.push(`${at}: --ui-ring-border is ${get("ring-border")}, not the ink ${get("foreground")}`);
+    // The mode's primary: inverse is the other mode's base, so its own primary.
+    // Painted to 8 bits, as a screen shows it; a colour under 0.02 OKLCH chroma is a grey, its hue noise.
+    const ok = (c) => srgbToOklch(parseColor(c).map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255) / 255));
+    const p = ok(get("primary")), e = ok(get("ring-border")), turn = Math.abs(e.h - p.h) % 360;
+    const keeps = p.C < 0.02 ? e.C < 0.02 : Math.min(turn, 360 - turn) <= 1;
+    if (get("ring-border") !== get("primary") && !keeps) misses.push(`${at}: --ui-ring-border is ${get("ring-border")}, neither the primary ${get("primary")} nor it walked with its hue held`);
+    if (get("ring-border") !== get("primary") && Math.abs(e.C - p.C) > 0.03) misses.push(`${at}: the walked focus edge's chroma ${e.C.toFixed(3)} is more than 0.03 off the primary's ${p.C.toFixed(3)}`);
     const grounds = [["ground", get("background")], ...DEPTHS.map(([n, k]) => [`depth ${n}`, get(`depth-${k}`)])];
     const edge = [], halo = [], apart = [];
     for (const [where, g] of grounds) {
@@ -447,8 +458,8 @@ test("BarkUI sheet: the focus ring is ink, its edge 3:1 off every ground and its
       if (!(h > 1.1 && h < 1.7)) misses.push(`${at} on ${where}: halo ${h.toFixed(2)}:1 off the ground, outside 1.1..1.7`);
     }
     const gap = contrastOver(get("primary"), get("background"));
-    if (gap < 3) misses.push(`${at}: the gap is ${gap.toFixed(2)}:1 off the ink fill, under 3`);
-    rows.push(`${at}: edge vs ground ${lo(edge)} to ${hi(edge)}, edge vs halo ${lo(apart)} to ${hi(apart)}, halo ${lo(halo)} to ${hi(halo)}, gap vs ink fill ${gap.toFixed(2)}, edge vs ink fill ${contrastOver(get("ring-border"), get("primary")).toFixed(2)}`);
+    if (gap < 3) misses.push(`${at}: the gap is ${gap.toFixed(2)}:1 off the primary fill, under 3`);
+    rows.push(`${at}: edge vs ground ${lo(edge)} to ${hi(edge)}, edge vs halo ${lo(apart)} to ${hi(apart)}, halo ${lo(halo)} to ${hi(halo)}, gap vs primary fill ${gap.toFixed(2)}, edge vs primary fill ${contrastOver(get("ring-border"), get("primary")).toFixed(2)}`);
   });
   for (const r of rows) t.diagnostic(r);
   assert.deepEqual(misses, []);
@@ -559,34 +570,36 @@ const SOURCE_TONE_FLOORS = {
   "iris/dark": { success: 2.35, warning: 2.53, danger: 2.64, info: 2.5 },
 };
 
-// Studio draws its main action in ink as BarkUI does (design/emit/vocab.mjs
-// inkPalette): the fill, its label and the hover and pressed steps are the
-// BarkUI base surface's, so a Studio button and a BarkUI button match. (The
-// focus ring keeps the skin's colour; design/check.mjs Part H measures it.)
-const STUDIO_INK = {
-  primary: "--primary", "primary-foreground": "--primary-fg",
-  "primary-hover": "--primary-hover", "primary-pressed": "--primary-pressed",
-};
-
-test("Studio's ink fill is BarkUI's base primary: fill, label, hover and pressed, in every skin and mode", () => {
+// Studio draws its main action in ink (design/emit/vocab.mjs inkPalette), as
+// the neutral skin does; BarkUI's other skins draw theirs in the skin's primary.
+// Studio's ink is still BarkUI's: the fill is the BarkUI base surface's
+// foreground, the label its ground, and the hover and pressed are BarkUI's own
+// steps of that ink (design/emit/barkui-states.mjs stepsFor), read on the 8-bit
+// colours a screen paints. (The focus ring keeps the skin's colour;
+// design/check.mjs Part H measures it.)
+test("Studio's ink fill is BarkUI's ink: fill, label, hover and pressed, in every skin and mode", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
   const themes = loadThemes();
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
+  const px = (c) => parseColor(c).map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255)).join(",");
   let compared = 0;
   for (const { name } of themes) {
     const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
     for (const [mode, sel] of [["light", `html[data-bp-theme="${name}"]`], ["dark", `html[data-bp-theme="${name}"][data-theme="dark"]`]]) {
       const sv = ruleFor(studio, sel).vars;
-      for (const [role, studioVar] of Object.entries(STUDIO_INK)) {
-        assert.equal(resolveStudio(sv, studioVar), arms(v[`--bark-base-${role}`])[mode],
-          `${name}/${mode}: Studio's ${studioVar} is not BarkUI's --bark-base-${role}`);
-        compared++;
-      }
+      const ink = arms(v["--bark-base-foreground"])[mode], ground = arms(v["--bark-base-background"])[mode];
+      assert.equal(resolveStudio(sv, "--primary"), ink, `${name}/${mode}: Studio's --primary is not BarkUI's ink --bark-base-foreground`);
+      assert.equal(resolveStudio(sv, "--primary-fg"), ground, `${name}/${mode}: Studio's --primary-fg is not BarkUI's ground --bark-base-background`);
+      const steps = stepsFor("primary", ink, ground);
+      assert.ok(steps, `${name}/${mode}: BarkUI has no steps for an ink fill`);
+      assert.equal(px(resolveStudio(sv, "--primary-hover")), px(steps[0]), `${name}/${mode}: Studio's --primary-hover is not BarkUI's hover step of the ink`);
+      assert.equal(px(resolveStudio(sv, "--primary-pressed")), px(steps[1]), `${name}/${mode}: Studio's --primary-pressed is not BarkUI's pressed step of the ink`);
+      compared += 4;
     }
   }
-  assert.equal(compared, themes.length * 2 * Object.keys(STUDIO_INK).length);
+  assert.equal(compared, themes.length * 2 * 4);
 });
 
 test("BarkUI sheet: tones and fills read on every surface, in every skin and mode", () => {
@@ -775,25 +788,55 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
   assert.deepEqual(misses, []);
 });
 
-// The main action is ink, as colour marks only a state: on every surface,
-// --ui-primary is that surface's foreground and --ui-primary-foreground the
-// ground it was drawn from (raised and sunken keep the page's, base's), so a
-// primary fill, dot or edge stands off the ground, and words on it read, at the
-// body text's own contrast. The readings are printed per skin,
-// scheme and surface on the 8-bit colours a screen paints.
-test("BarkUI sheet: primary is ink on every surface, the ground's colour on it", (t) => {
+// The main action is the skin's primary, one colour per skin (neutral's is its
+// ink): on every surface --ui-primary is the mode's primary slot (inverse: the
+// other mode's) and --ui-primary-foreground the ground it was drawn from (raised
+// and sunken keep the page's, base's), so a primary fill, dot or edge stands 3:1
+// off the ground, and words on it read 4.5:1 (AA) at rest, hover and pressed, in
+// every skin, light and dark. The readings are printed per skin, scheme and
+// surface on the 8-bit colours a screen paints.
+test("BarkUI sheet: primary is the skin's own colour on every surface, the ground's colour on it at AA", (t) => {
   const misses = [], rows = [];
+  const slot = Object.fromEntries(barkuiSkins().map(({ name, spec }) => [name, themePalette(spec).color.primary]));
   eachSurface((at, mode, s, get) => {
-    if (get("primary") !== get("foreground")) misses.push(`${at}: --ui-primary is ${get("primary")}, not the foreground ${get("foreground")}`);
-    const from = get("background", s === "raised" || s === "sunken" ? "base" : s);
-    if (get("primary-foreground") !== from) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${from}`);
-    const bg = paint(get("background")), ink = paint(get("primary")), on = paint(get("primary-foreground"));
-    const fill = contrast(ink, bg), words = contrast(on, ink);
+    const [name] = at.split("/"), from = s === "inverse" ? (mode === "light" ? "dark" : "light") : mode;
+    if (get("primary") !== `hsl(${slot[name][from]})`) misses.push(`${at}: --ui-primary is ${get("primary")}, not the skin's primary hsl(${slot[name][from]})`);
+    const ground = get("background", s === "raised" || s === "sunken" ? "base" : s);
+    if (get("primary-foreground") !== ground) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${ground}`);
+    const bg = paint(get("background")), fill = paint(get("primary")), on = paint(get("primary-foreground"));
+    const off = contrast(fill, bg), words = contrast(on, fill);
     const [hover, pressed] = ["-hover", "-pressed"].map((x) => contrast(on, paint(get(`primary${x}`))));
     const offGround = contrast(paint(get("primary-pressed")), bg);
-    if (fill < 3) misses.push(`${at}: the ink fill is ${fill.toFixed(2)}:1 off the ground, under 3`);
-    if (Math.min(words, hover, pressed) < 4.5) misses.push(`${at}: words on the ink fill read ${Math.min(words, hover, pressed).toFixed(2)}:1, under 4.5`);
-    rows.push(`${at}: ink vs ground ${fill.toFixed(2)}, words on ink ${words.toFixed(2)} (hover ${hover.toFixed(2)}, pressed ${pressed.toFixed(2)}), pressed vs ground ${offGround.toFixed(2)}`);
+    if (off < 3) misses.push(`${at}: the primary fill is ${off.toFixed(2)}:1 off the ground, under 3`);
+    if (Math.min(words, hover, pressed) < 4.5) misses.push(`${at}: words on the primary fill read ${Math.min(words, hover, pressed).toFixed(2)}:1, under 4.5`);
+    rows.push(`${at}: primary vs ground ${off.toFixed(2)}, words on primary ${words.toFixed(2)} (hover ${hover.toFixed(2)}, pressed ${pressed.toFixed(2)}), pressed vs ground ${offGround.toFixed(2)}`);
+  });
+  for (const r of rows) t.diagnostic(r);
+  assert.deepEqual(misses, []);
+});
+
+// A highlighted row's fill (--bark-highlight) is the muted fill's pressed step at
+// the primary's hue: a step a person sees off the ground (1.12:1 and 0.03 OKLCH
+// lightness, the quiet highlight's), with the foreground at 4.5:1 on it, on every
+// surface. Under a grey primary (neutral's ink) it is the grey muted-pressed
+// itself; under a coloured one it keeps the primary's hue within 1 degree, at no
+// more chroma than a soft fill (0.06), and at muted-pressed's lightness.
+test("BarkUI sheet: the highlighted row is a quiet step at the primary's hue, grey under ink", (t) => {
+  const misses = [], rows = [];
+  eachSurface((at, mode, s, get) => {
+    const bg = paint(get("background")), hl = paint(get("highlight")), p = srgbToOklch(paint(get("primary")));
+    const o = srgbToOklch(hl), grey = srgbToOklch(paint(get("muted-pressed")));
+    const step = contrast(hl, bg), dL = Math.abs(o.L - srgbToOklch(bg).L), words = contrast(paint(get("foreground")), hl);
+    if (step < STATE.step || dL < STATE.stepL) misses.push(`${at}: the highlight stands ${step.toFixed(3)}:1 and ${dL.toFixed(3)} lightness off the ground, under one step`);
+    if (words < 4.5) misses.push(`${at}: the foreground reads ${words.toFixed(2)}:1 on the highlight, under 4.5`);
+    if (p.C < STATE.neutral) {
+      if (get("highlight") !== get("muted-pressed")) misses.push(`${at}: under a grey primary the highlight is ${get("highlight")}, not muted-pressed ${get("muted-pressed")}`);
+    } else {
+      if (hueOff(o.h, p.h) > STATE.hue) misses.push(`${at}: the highlight's hue is ${hueOff(o.h, p.h).toFixed(2)} degrees off the primary's`);
+      if (o.C > 0.06 + 0.005) misses.push(`${at}: the highlight's chroma ${o.C.toFixed(3)} is past a soft fill's`);
+      if (Math.abs(o.L - grey.L) > 0.01) misses.push(`${at}: the highlight's lightness ${o.L.toFixed(3)} is not muted-pressed's ${grey.L.toFixed(3)}`);
+    }
+    rows.push(`${at}: highlight ${step.toFixed(2)}:1 and ${dL.toFixed(3)} lightness off the ground, words ${words.toFixed(2)}:1, chroma ${o.C.toFixed(3)}`);
   });
   for (const r of rows) t.diagnostic(r);
   assert.deepEqual(misses, []);
@@ -1009,10 +1052,11 @@ test("BarkUI sheet: neutral's greys have zero chroma, on every surface, depth an
   assert.deepEqual(misses, []);
 });
 
-// Neutral has no accent: the page is pure white and #0a0a0a ink in light, and
-// the same ink and 95% white in dark; on every surface the focus ring's edge is
-// the ink, its halo the ink at its alpha, the main action ink, and the
-// highlighted row (muted-pressed) and the selected fill are greys.
+// Neutral has no colour of its own: its primary is its ink. The page is pure
+// white and #0a0a0a ink in light, and the same ink and 95% white in dark; on
+// every surface the focus ring's edge is the ink, its halo the ink at its alpha,
+// the main action ink, and the highlighted row (muted-pressed itself) and the
+// selected fill are greys.
 test("BarkUI sheet: neutral has no accent: ring, primary and highlight are ink or grey", () => {
   const v = neutralVars();
   const get = (s, r, mode) => v[`--bark-${s}-${r}`][mode];
@@ -1026,7 +1070,8 @@ test("BarkUI sheet: neutral has no accent: ring, primary and highlight are ink o
       if (get(s, "ring-border", mode) !== ink) misses.push(`${at}: the focus edge is ${get(s, "ring-border", mode)}, not the ink ${ink}`);
       if (get(s, "ring", mode) !== ink.replace(/\)$/, " / 0.15)")) misses.push(`${at}: the focus halo is ${get(s, "ring", mode)}, not the ink at 0.15`);
       if (get(s, "primary", mode) !== ink) misses.push(`${at}: primary is ${get(s, "primary", mode)}, not the ink ${ink}`);
-      for (const r of ["primary-hover", "primary-pressed", "muted", "muted-hover", "muted-pressed", "selected"])
+      if (get(s, "highlight", mode) !== get(s, "muted-pressed", mode)) misses.push(`${at}: the highlight is ${get(s, "highlight", mode)}, not muted-pressed ${get(s, "muted-pressed", mode)}`);
+      for (const r of ["primary-hover", "primary-pressed", "muted", "muted-hover", "muted-pressed", "selected", "highlight"])
         if (!GREY.test(get(s, r, mode))) misses.push(`${at}: ${r} is ${get(s, r, mode)}, not a grey`);
     }
   assert.deepEqual(misses, []);
