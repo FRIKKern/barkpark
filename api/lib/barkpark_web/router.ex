@@ -4030,12 +4030,9 @@ defmodule BarkparkWeb.Router do
     pipe_through(:scoped_mutate)
 
     post("/v1/data/mutate/:dataset", MutateController, :mutate)
-    # @sanity/client's writes (task-c6cbf346a07ff01e): the same pipeline and
-    # controller, with Sanity's exact-id semantics. Server-side only: no CORS
-    # on this path (an owner decision, task-5e59bca0170d8eda).
+    # @sanity/client's writes and client.action() (task-c6cbf346a07ff01e, sanity-mutate.md):
+    # Sanity's exact-id semantics; no CORS here (an owner decision, task-5e59bca0170d8eda).
     post("/v:api_version/data/mutate/:dataset", MutateController, :mutate)
-    # Sanity's Actions API (`client.action()`), mapped onto the same mutate
-    # batch: docs/contracts/sanity-mutate.md.
     post("/v:api_version/data/actions/:dataset", SanityActionsController, :create)
     post("/v1/data/doc/:dataset/:type/:doc_id/ops", DocumentOpsController, :apply_op)
     post("/v1/data/disconnect/:dataset/:doc_id", DisconnectController, :create)
