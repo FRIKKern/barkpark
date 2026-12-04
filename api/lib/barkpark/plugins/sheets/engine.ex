@@ -206,17 +206,17 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       a 1-D simplification of Excel's `SORT(array, sort_index, sort_order)`:
       the flattened vector has a single sort key, so the second arg is the
       ORDER, not a column index.)
-    * `FILTER(range, include)` — keeps each `range` value whose positionally
-      aligned `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and
-      text are falsy). `range` and `include` must flatten to the same length,
-      else `#VALUE!`.
+    * `FILTER(range, include, [if_empty])` — keeps the rows of `range` whose
+      `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and text are
+      falsy); a one-row `include` keeps columns. Another shape is `#VALUE!`;
+      keeping nothing answers `if_empty`, else an empty array.
     * `SEQUENCE(rows, [cols], [start], [step])` — pure generation, row-major;
       `start`/`step` default to `1`. A non-positive dimension is `#VALUE!` and
       `rows*cols` beyond the array cap is `#NUM!`.
     * `COUNTUNIQUE(args…)` — the count of distinct non-blank values across its
       arguments (ranges, arrays and scalars).
     * `TRANSPOSE(range)` — the genuinely 2-D one: rows become columns. Where
-      `UNIQUE`/`SORT`/`FILTER` flatten their source to a vector, `TRANSPOSE`
+      `UNIQUE`/`SORT` flatten their source to a vector, `TRANSPOSE`
       reads a RECTANGULAR grid, keeps blanks, and keeps an element error IN
       PLACE (Excel transposes an error cell like any other value). An empty
       source is `#VALUE!` and a result past the array cap is `#NUM!`.
@@ -460,6 +460,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
+  alias Barkpark.Plugins.Sheets.ArrayFilter
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -825,7 +826,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ),
       fspec(
         "FILTER",
-        [farg("range"), farg("condition")],
+        [farg("range"), farg("condition"), fopt("if_empty")],
         "Returns the rows in a range that meet a condition."
       ),
       fspec(
@@ -4125,25 +4126,17 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp call("FILTER", [data_ast, cond_ast], ctx) do
-    data = array_vector(data_ast, ctx)
-    mask = array_vector(cond_ast, ctx)
-
-    cond do
-      e = Enum.find(data ++ mask, &match?({:error, _}, &1)) ->
-        e
-
-      data == [] or length(data) != length(mask) ->
-        err(:value)
-
-      true ->
-        kept =
-          data
-          |> Enum.zip(mask)
-          |> Enum.filter(fn {_d, c} -> truthy(c) == {:ok, true} end)
-          |> Enum.map(&elem(&1, 0))
-
-        {:array, Enum.map(kept, &[&1])}
+  # FILTER keeps whole rows (or, for a one-row include, columns): ArrayFilter.
+  # Nothing kept answers the optional third argument, else an empty array.
+  defp call("FILTER", [data_ast, cond_ast | if_empty], ctx) when length(if_empty) < 2 do
+    with {:ok, data} <- array_grid(data_ast, ctx),
+         {:ok, mask} <- array_grid(cond_ast, ctx),
+         nil <- Enum.find(List.flatten([data, mask]), &match?({:error, _}, &1)),
+         {:ok, kept} <- ArrayFilter.keep(data, mask, &(truthy(&1) == {:ok, true})) do
+      if kept == [] and if_empty != [], do: eval(hd(if_empty), ctx), else: {:array, kept}
+    else
+      :mismatch -> err(:value)
+      e -> e
     end
   end
 
@@ -4177,7 +4170,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE/SORT/FILTER
+  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE/SORT
   # (which flatten to a vector) this is genuinely 2-D, so it reads the argument
   # through `array_grid/2`: a rectangular, row-major grid that KEEPS blanks and
   # keeps element errors IN PLACE (Excel transposes an error cell like any other
@@ -5483,18 +5476,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # Like raw_flat but KEEPS blanks (as the :blank sentinel) so FILTER can align
-  # a data vector against its include vector by position.
-  defp array_vector({:range, p1, p2}, ctx), do: List.flatten(range_grid(p1, p2, ctx))
-  defp array_vector({:ref, pos}, ctx), do: [cell_at(pos, ctx)]
-
-  defp array_vector(ast, ctx) do
-    case eval(ast, ctx) do
-      {:array, rows} -> List.flatten(rows)
-      other -> [other]
-    end
-  end
-
   # Flatten an intermediate {:array, rows} for a consumer (aggregate/AND/OR/
   # TEXTJOIN), dropping blanks exactly as those drop blank range cells.
   defp array_flatten(rows), do: rows |> List.flatten() |> Enum.reject(&(&1 == :blank))
@@ -5526,7 +5507,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   # ── 2-D array helpers (TRANSPOSE / HSTACK / VSTACK / CONCAT) ────────────────
   #
-  # `array_grid/2` is the 2-D counterpart of `raw_flat`/`array_vector`: it
+  # `array_grid/2` is the 2-D counterpart of `raw_flat`: it
   # materialises an argument as a RECTANGULAR row-major grid instead of a
   # vector, so the shape survives (that is the whole point of TRANSPOSE and the
   # stackers). Blanks stay as the `:blank` sentinel and element errors stay in
