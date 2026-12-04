@@ -190,7 +190,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
          pending: nil,
          edit_failed: false
        )
-       |> load_inspectors()}
+       |> load_inspectors()
+       |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
     rescue
       error in [DBConnection.ConnectionError, Postgrex.Error] ->
         Logger.warning(

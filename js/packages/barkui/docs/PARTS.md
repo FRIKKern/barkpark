@@ -50,9 +50,9 @@ neither base.css nor a part mixes a tint of its own.
 - `pnpm run check` builds, presses every part in headless Chromium, and writes `dist/proof.json`:
   pressed by real keys, every skin (each element takes one skin variable in every skin and scheme, and
   everything in the stage is drawn in full, as itself, at contrast, on every surface; the focus ring's
-  edge is at least 3:1 on every Tab stop), light and dark (the same, in dark), a 390px window read in
-  full in every skin, scheme and surface, printed and seen with no script (see "What part.css may
-  condition on" for which light crosses what). The page shows a light only when the
+  edge is at least 3:1 on every Tab stop on the base surface), light and dark (the same, in dark), a
+  390px window read in full in every skin, scheme and surface, printed and seen with no script (see
+  "What part.css may condition on" for which light crosses what). The page shows a light only when the
   last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check
   code. It exits non-zero on an incomplete folder, a failed step, an unlit light, any page error or
   network request, a step (5s) or part (120s for each part running at the same time) past its time
@@ -62,7 +62,7 @@ neither base.css nor a part mixes a tint of its own.
   for the right reason, naming the planted control. One plant per reading; plants on different controls
   share a run. Breaks in paint go in through a sheet only the selftest can add
   (`runCheck({ plantCss })`); other cases prove demo.mjs cannot be that route. To keep within CI's
-  limit, a case reads the four other surfaces, the reading with motion allowed, and real states against
+  limit, a case reads the three other surfaces, the reading with motion allowed, and real states against
   their pins, only when its plant is there; the check itself always reads all three.
 - In CI (`.github/workflows/barkui.yml`, which runs on every change) the showroom check and the
   selftest run only when a change touches `js/packages/barkui/**` (either side of a move), the sheet
@@ -83,7 +83,8 @@ neither base.css nor a part mixes a tint of its own.
   change only the plan and the closing check run. The fast tests run with
   the rest of the js suite (`js-tests.yml`).
 - `build/sheet-waits.mjs` lists the contrast the tokens sheet does not deliver yet, each wait bound to one
-  skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below).
+  skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below). Today
+  the list is empty.
 - `pnpm test` runs the fast tests: discovery, refusals, and the part.css lint.
 - `node check/shots.mjs <dir>` writes light and dark shots of the built page.
 
@@ -139,7 +140,8 @@ matches; a rule or a pair nobody judges fails the part by name.
   and each graphic (an `svg`, an `img`, a `::before` or `::after` with a box). The check captures the
   stage as drawn, with every glyph unpainted, and with every graphic unpainted (each a first-layer
   `!important` sheet put there from the isolated world), once per skin, scheme and surface, at 1440px
-  and at 390px, at a pixel ratio of 2; the browser draws text in grayscale, never LCD. For reference it draws
+  and at 390px, at a pixel ratio of 2; the browser draws text in grayscale, never LCD. Only graphics are
+  read from the last capture, so a reading that holds no graphic does not take it. For reference it draws
   each thing alone, in a blank tab of its own: the same words in the same font, or a copy of the node,
   in its own colours, on its own ground, at its own place within a pixel.
   - A label (each line a text node is laid out in) is its picture against its reference. The picture is
@@ -172,6 +174,42 @@ matches; a rule or a pair nobody judges fails the part by name.
   its ground, and it has a drawn text label. One that draws an edge or a fill is held to 3:1 like any
   other ("text-only … draws its edge at 1.01:1; drop it or meet 3:1"); one with no text fails. The
   showroom prints the controls that pass ("text-only, no boundary, label held to text rules").
+- A control's ground that cannot be read (behind an open box, with no capture there or a sample outside it) is
+  read no further and fails by name, text-only or not, as no boundary can be measured against it ("the ground
+  under the control at … could not be read, so its boundary cannot be measured at 3:1").
+- Highlighted rows. A row is an option or a menu item that UI SDK marks `data-highlighted`; a disabled one is
+  read as any disabled control (`check/boundary.mjs`, `check/highlight.mjs`).
+  - Where focus stays in a text box while the keys move the highlight (command, combobox, autocomplete, trigger
+    menu: `BAR_ROWS`), the row is only the box's `aria-activedescendant`, and no ring marks it. Its boundary is
+    then a 2px ink bar on its leading edge, its `::before` placed out of flow: at least 2px wide, the row's full
+    height inside its edge, starting on its left edge (its right edge right to left), and at 3:1 against the
+    row's fill and against the list's ground ("highlighted row at … has no ink bar on its leading edge"; "control
+    boundary 2.40:1 at … by its ink bar against its row's fill, needs 3:1"). Once per part the first pinned
+    highlighted row of each such slot is read in a right-to-left list ("… is not on the leading edge in RTL").
+  - Every other highlighted row has focus (the menu's, the menubar's, the select's), so base.css's ring shows
+    where the keys are. Its boundary passes at 3:1, or as a quiet highlight: a fill at least one step off the list
+    as the sheet defines a step a person sees (`STEP` 1.12:1 and `STEP_L` 0.03 of OKLCH lightness,
+    `design/emit/barkui-states.mjs`; a test holds the two equal). The rows at rest are text-only, so the
+    highlighted row is the only shaded one, and its words are held to 4.5:1 on its fill like any text. A quiet
+    row's reading is printed as `highlight` ("highlighted rows 1.27:1 or more off the list, one step"), apart
+    from the 3:1 boundary line; under a step it fails ("highlighted row 1.01:1 off its list at … by its fill,
+    …, needs 1.12:1 and 0.03 lightness (one step)").
+  - A row's list ground that cannot be read fails by name, bar or quiet fill alike, as any control's does ("the
+    ground under the highlighted row at … could not be read, so its highlight cannot be measured against its
+    list").
+  - Nothing moves when the highlight lands: once per part, on every surface at 1440px and at 390px as a phone
+    shows it (a skin and a scheme change no layout), each highlighted row that is not live (outside an open box,
+    without focus, pointed at by no `aria-activedescendant`) is read with and without `data-highlighted`, and
+    its box and each line of its text must stand where they stood, to 0.5px ("… moves its text when
+    highlighted").
+  - The keys find the rows that need the bar. Once per part whose stage holds a row, on a page of its own, the
+    check opens each layer by its own input (or, with no layer, focuses each live text box), presses ArrowDown,
+    and reads each row the highlight moved to: focus on the row is the ring's case; focus in an input or a
+    textarea that names the row's list in `aria-controls` and points at it with `aria-activedescendant` is the
+    bar's; anything else fails by name ("keys move the highlight to … while focus stays in …: the row needs the
+    ink bar"). The slots found driven from a text box must be exactly those `BAR_ROWS` names among the stage's
+    rows, so a new list whose focus stays in a text box cannot slip in unmarked; a test holds `BAR_ROWS` as an
+    exact set.
 - part.css is judged as the browser parses it, not only as text. The text lint refuses any backslash
   (so no escape can spell a name one way for the lint and another for the browser), braces that do not
   balance, and any at-rule but the three `@media` conditions below. Then the check parses part.css in
@@ -244,13 +282,18 @@ matches; a rule or a pair nobody judges fails the part by name.
   text and never by an id a page could also give; a reset must still hold every selector the baseline's had. Any
   other rule, in those sheets or in a sheet of the page's own, fails as before. A page that writes UI SDK's
   exact text itself passes too, since it reads the same: the reset only clears a popover's look, which part.css
-  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`.
+  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`. UI SDK writes
+  these sheets at once only before the page first paints; after that, it writes them in an idle callback with no
+  time limit, which can come after the page is ready and at rest. So when a read's one finding is a UI SDK sheet of
+  the baseline's missing, the guard waits for an idle callback of its own and reads again: idle callbacks run in the
+  order they were asked for, so UI SDK's earlier ones have run by then, and a sheet still missing is gone, as
+  before. A read with any other finding fails at once. If the page is not idle once in 10 s, the fail says so too.
 
 ## Surfaces
 
-The surface switch sets `data-surface` (base, raised, sunken, primary, inverse) on each part's stage.
+The surface switch sets `data-surface` (base, raised, sunken, inverse) on each part's stage.
 The check reads every surface in every skin and scheme, at 1440px and at 390px, and the lights are
-proved on all five; the page says so. Each view, a skin in a scheme, is read on one of two pages of
+proved on all four; the page says so. Each view, a skin in a scheme, is read on one of two pages of
 the one browser at once, by one rule over the list of views (`check/view-pages.mjs`), and what each
 view finds is made in the list's order, so the lights read the same as on one page. The check prints
 "views the skins light read: N of N; on two pages: 0; on none: 0" from the list, and the same for the
@@ -259,8 +302,7 @@ names its skin, scheme and surface, whose two tokens its fill and ground resolve
 measures no worse than the wait records. Any other text under 4.5:1, any control boundary under 3:1, and
 any label gone, cut or not drawn as itself, on any surface, turns "every skin" (light views), "light
 and dark" (dark views) or "phone" (390px) off. Each wait prints as "waiting on the sheet" with what the last run measured,
-and the sheet's work that ends it. Today eight wait, all `--ui-muted-foreground` on `--ui-background` on
-primary (the demo labels), at 3.75 to 3.78:1. For each surface the check also records, as numbers only,
+and the sheet's work that ends it. Today none wait. For each surface the check also records, as numbers only,
 a disabled control's fill against its ground and against the primary fill.
 
 ## The top layer
@@ -273,7 +315,9 @@ centre only if it is on top there, `leave` to take the pointer off the page, `ke
 again with the capture covering the stage and the open box, and closes it by its input. A layer that does
 not open or does not close fails by name. While a box is open, the ground behind it is its `::backdrop`,
 then what the page draws there, read from a capture taken with the open boxes hidden, never its DOM parent;
-what the box covers or a modal box blocks is read in the closed reading.
+what the box covers or a modal box blocks is read in the closed reading. That capture is taken only when some
+element in an open box stands on it (walking up from it, no opaque fill or backdrop before the box); a ground
+read from it when it was not taken fails by name ("the check took no capture behind the open boxes …").
 
 Every element that can open in the top layer (a `dialog`, or an element that carries `popover`) must be
 named by a layer, whether or not it ever opens. The check watches each page from its first frame, so it sees
@@ -428,7 +472,7 @@ refused on the sheet as the browser parses it (`check/cssom.mjs`) before any lig
 |---|---|---|---|
 | Skin | all 5 | only through `--ui-*` / `--bark-*` values; a skin selector is refused | every scheme, surface and width: "every skin" and "light and dark" at 1440px, "phone" at 390px |
 | Scheme | light, dark | only through those values; `prefers-color-scheme` and a scheme selector are refused | the same |
-| Surface | base, raised, sunken, primary, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
+| Surface | base, raised, sunken, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
 | Width | 1440px, 390px | `@media (max-width: 600px)`, inside which only layout and type may change: no paint, no decoration, no custom property | 390px with every skin, scheme and surface ("phone") |
 | Motion | reduced, allowed | `@media (prefers-reduced-motion: …)`, inside which only transition, animation and scroll-behavior may change; animation names from the shared keyframes, which only turn their element | every light reads with motion reduced; the drawn readings run again with motion allowed in one skin, light, on every surface at 1440px and on base at 390px, animations held finished and halfway |
 | State | as `example.html` shows it, and as the real pointer and the press steps make it | selectors on the part's own markup (`[data-disabled]` and the like); `:hover`, `:active`, `:checked` only on the element a rule styles | each pinned row (`data-pin`) and each state shown at rest (the pending row) with every skin, scheme, surface and width. Each real state, on every live control a state rule matches, held to equal that control pinned and read as drawn so in the first skin, light, on base at 1440px, and held to change exactly as a pinned row changes, which carries it to every other view ("every skin"). Each press step's result read as drawn in that same view ("pressed by real keys") |
@@ -445,6 +489,9 @@ Tab stop, below. The motion pass reads one skin in light on purpose:
 part.css cannot tell skins or schemes apart, and with motion allowed it can change only timing and,
 through the shared keyframes, turn an element, so what motion changes is the same in every skin. The
 focus ring's edge is measured on every Tab stop on the base surface at 1440px, in every skin and scheme.
+A Tab stop whose ground cannot be read (in an open box with no fill: the walk keeps no capture behind the
+open boxes) fails by name ("focus on …: the ground under it could not be read, so its ring edge cannot be
+measured at 3:1"); a stop is measured or red, never neither.
 A rule counts as read only when every branch of its selector list applied at a judged moment. A branch
 is one selector of the rule's own list; a nested rule's branches are each of its own crossed with each of
 its parent's. In

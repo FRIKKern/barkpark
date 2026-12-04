@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { renderPage, SURFACES } from '../build/page.mjs'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
+import { verdict } from '../check/reading.mjs'
 
 const part = { name: 'aa', hash: 'h1', example: '<p>x</p>', json: { family: 'f', element: 'ui-x', summary: 's' } }
 const allOn = { pressed: { pass: true }, skins: { pass: true }, schemes: { pass: true }, phone: { pass: true }, noscript: { pass: true } }
 const page = (run, extra = {}) =>
   renderPage({ parts: [part], skins: ['a', 'b'], foundation: 'f1', uiSdkVersion: '0', proof: { ranAt: '2026-01-01T00:00:00Z', browser: 'B', foundation: 'f1', parts: { aa: run }, ...extra } })
 const lit = (html) => (html.match(/data-on="true"/g) ?? []).length
+// A wait planted by the test itself: the sheet's own list is empty today, and these rows hold the machinery that
+// lets one through, prints it, and turns red when its text measures worse than it records.
+const PLANTED = { skin: 'fjord', scheme: 'light', surface: 'raised', text: '--ui-muted-foreground', ground: '--ui-background', measured: 3.75, needs: 4.5, until: 'the sheet makes muted text on the raised surface readable', task: 'task-0123456789abcdef' }
 
 describe('renderPage notCovered', () => {
   it('prints what a part does not cover in one place under its summary, and nothing when it covers all', () => {
@@ -33,9 +37,9 @@ describe('renderPage proof lights', () => {
   })
 
   it('prints each wait on the sheet the run measured short, bound to its view and tokens, and drops it when the sheet delivers', () => {
-    const w = { ...SHEET_WAITS.find((x) => x.skin === 'fjord' && x.scheme === 'light') }
+    const w = PLANTED
     const weak = page({ hash: 'h1', lights: allOn, measures: { waits: [{ ...w, now: 3.75 }] } })
-    expect(weak).toContain(`waiting on the sheet: --ui-muted-foreground on --ui-background, fjord light on primary, 3.75:1, needs 4.5:1, until the sheet makes muted text on the primary surface readable in every skin`)
+    expect(weak).toContain(`waiting on the sheet: --ui-muted-foreground on --ui-background, fjord light on raised, 3.75:1, needs 4.5:1, until the sheet makes muted text on the raised surface readable`)
     expect(weak).toContain(`data-task="${w.task}"`)
     const strong = page({ hash: 'h1', lights: allOn, measures: { waits: [{ ...w, now: 4.6 }] } })
     expect(strong).not.toContain('waiting on the sheet')
@@ -56,21 +60,30 @@ describe('renderPage proof lights', () => {
   })
 
   it('binds every wait to one skin, scheme, surface and token pair, with the number it measured', () => {
-    for (const w of SHEET_WAITS) {
+    for (const w of [...SHEET_WAITS, PLANTED]) {
       expect(Object.keys(w).sort()).toEqual(['ground', 'measured', 'needs', 'scheme', 'skin', 'surface', 'task', 'text', 'until'])
       expect(SURFACES).toContain(w.surface)
       expect(w.measured).toBeLessThan(w.needs)
     }
-    expect(waitsFor('fjord', 'light', 'primary')).toHaveLength(1)
-    expect(waitsFor('fjord', 'light', 'raised')).toEqual([])
-    expect(waitsFor('fjord', 'dark', 'primary')).toEqual([])
+    expect(waitsFor('fjord', 'light', 'raised', [PLANTED])).toEqual([PLANTED])
+    expect(waitsFor('fjord', 'light', 'sunken', [PLANTED])).toEqual([])
+    expect(waitsFor('fjord', 'dark', 'raised', [PLANTED])).toEqual([])
+  })
+
+  it('lets a text in a wait\'s pair through while it measures no worse than the wait records, and is red by name past it', () => {
+    const view = (ratio) => ({ things: [{ kind: 'text', draws: true, share: null, ratio, fits: 0, at: 'span#aa-l "Label"' }], empty: [], unlabelled: [], bounds: { misnamed: [] } })
+    const held = verdict(view(3.75), 'fjord light on raised: ', [PLANTED])
+    expect(held.fails).toEqual([])
+    expect(held.waited.map((x) => x.wait)).toEqual([PLANTED])
+    expect(verdict(view(3.7), 'fjord light on raised: ', [PLANTED]).fails).toEqual(['fjord light on raised: drawn text 3.70:1 at span#aa-l "Label", under the 3.75:1 its wait on the sheet records'])
+    expect(verdict(view(3.75), 'fjord light on raised: ', []).fails).toEqual(['fjord light on raised: drawn text 3.75:1 at span#aa-l "Label"'])
   })
 
   it('prints the control boundary it proved, and names the controls that are text-only', () => {
     const html = page({
       hash: 'h1',
       lights: allOn,
-      measures: { boundary: { min: 4.61, max: 9.2, at: 'button#aa-s "Save draft"' }, 'boundary:primary': { min: 3.04, max: 8.9 } },
+      measures: { boundary: { min: 4.61, max: 9.2, at: 'button#aa-s "Save draft"' }, 'boundary:inverse': { min: 3.04, max: 8.9 } },
       textOnly: [{ selector: '[data-variant="ghost"]', controls: ['Cancel', 'Rest'] }],
     })
     expect(html).toContain('control boundary 3.04:1 or more on every control on all 2 surfaces, needs 3:1')

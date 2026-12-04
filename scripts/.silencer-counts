@@ -65,4 +65,4 @@ status-manifest 45
 # them: scripts/go-literal-check.sh, web-literal-check.sh, studio-literal-check.sh.
 lit-allow-go 3
 lit-allow-web 0
-lit-allow-api 8
+lit-allow-api 9

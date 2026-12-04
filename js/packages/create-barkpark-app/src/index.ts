@@ -110,6 +110,7 @@ async function main(argv: string[]): Promise<number> {
       targetDir,
       projectName: answers.projectName,
       pmCommand: pm.runCommand,
+      keep: targetState.keep,
     })
   } catch (err) {
     s.stop('Scaffold failed.')

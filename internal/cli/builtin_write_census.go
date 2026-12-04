@@ -270,6 +270,13 @@ var builtinWriteCensus = []builtinWriteReceipt{
 			"empty or HTML 200 refuses the import before any document is written.",
 	},
 	{
+		File: "internal/cli/media_upload_batch.go", Func: "uploadMediaBatchFile", Sites: 1,
+		Endpoint: "POST /v1/media/:dataset/upload (one file of a bp media upload batch)", Class: machineRendered,
+		Disposition: dispScreened,
+		Why: "the 2xx goes through builtinWriteReceiptErr, and the file counts as uploaded only when the receipt " +
+			"decodes a non-empty result.id, so an empty or HTML 200 is a failed line and a non-zero exit.",
+	},
+	{
 		File: "internal/cli/schema_copy.go", Func: "applySchemas", Sites: 1,
 		Endpoint: "POST /v1/schemas/:dataset (one schema of a bp import --schemas)", Class: machineRendered,
 		Disposition: dispScreened,

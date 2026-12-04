@@ -13,7 +13,8 @@ defmodule Barkpark.Webhooks.PayloadRebuild do
       file struct at delete time; nothing persists it), so the body is read back
       verbatim from the row's `payload_snapshot`, and a TRANSIENT (unpersisted)
       `%Webhook{}` carrying the snapshotted url/secret re-signs the attempt.
-      `endpoint_id` / `event_id` are NULL for these.
+      `event_id` is NULL; so is `endpoint_id` for a config endpoint, while a
+      dataset webhook's row names it and re-signs with that live row.
 
   Returns `{:ok, webhook, body}`, `{:disabled, reason}` when the endpoint was
   disabled by a person (the caller abandons the row), or `:gone` when the row is no longer recoverable
@@ -39,6 +40,21 @@ defmodule Barkpark.Webhooks.PayloadRebuild do
     do: {:disabled, "endpoint_disabled: a person disabled this webhook"}
 
   defp live_endpoint(%Webhook{}), do: :ok
+
+  # A media row for a DATASET webhook (`endpoint_id` set) re-signs with the live
+  # `webhooks` row, like chat_blocked: the snapshot holds the body, never the
+  # secret. MUST precede the config-endpoint media clause below.
+  def rebuild(%Delivery{source_kind: "media", endpoint_id: endpoint_id} = delivery)
+      when is_binary(endpoint_id) do
+    with %Webhook{} = webhook <- Repo.get(Webhook, endpoint_id),
+         :ok <- live_endpoint(webhook),
+         %{"body" => body} when is_binary(body) <- delivery.payload_snapshot do
+      {:ok, webhook, body}
+    else
+      {:disabled, _reason} = disabled -> disabled
+      _ -> :gone
+    end
+  end
 
   def rebuild(%Delivery{source_kind: "media"} = delivery) do
     case delivery.payload_snapshot do

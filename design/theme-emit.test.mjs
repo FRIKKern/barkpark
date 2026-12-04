@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARTIFACTS, themePalette, loadThemes, TEMPLATE_TOKENS_MARKER_BEGIN } from "./emit.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
-import { BRAND_SURFACES, softSides } from "./emit/barkui-surfaces.mjs";
+import { softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
 import { contrast, hexToRgb, hslToHex, maxChroma, oklchToSrgb, parseColor, rgbToHex, srgbToOklch, toHslTriplet } from "./derive.mjs";
 
@@ -286,11 +286,9 @@ const BARKUI_SOURCES = {
   "--ui-foreground": "--text",
   "--ui-border": "--border",
   "--ui-input": "--fg-dim",
-  "--ui-ring-border": "--ring",
-  "--ui-primary": "--primary",
-  "--ui-primary-foreground": "--primary-fg",
+  "--ui-primary": "--text",
+  "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
-  "--bark-accent": "--primary-text",
   "--bark-selected": "--bg-accent",
   ...Object.fromEntries(
     [["success", "ok"], ["warning", "warn"], ["danger", "danger"], ["info", "info"]].flatMap(([tone, role]) => [
@@ -308,28 +306,29 @@ const TONE_TEXT_SOURCES = { success: "--ok-text", warning: "--warn-text", danger
 // muted-foreground is walked on it.
 const BARKUI_LIGHT_SOURCES = { "--ui-muted": "--muted-surface", "--ui-muted-foreground": "--muted-text" };
 
-// Names whose source is a value the cloud region writes and Studio does not:
-// the focus halo is the ring at the soft-tint alpha, `--ring-soft`.
-const BARKUI_CLOUD_SOURCES = { "--ui-ring": "--ring-soft" };
+// Focus is ink, no colour of its own: the ring's edge is Studio's --text, and
+// its halo is the same channels at the halo alpha written here, one for both
+// modes (Studio writes no ink at an alpha, so the alpha is pinned here).
+const BARKUI_FOCUS_SOURCES = { "--ui-ring-border": ["--text"], "--ui-ring": ["--text", "0.15"] };
 
 // The surface and depth axes (the BarkUI base's names). A skin rule declares
 // every surface's roles as --bark-<surface>-<role> and its depth grounds as
 // --bark-<surface>-depth-<k>; the axis rules point the names parts read
-// (--ui-<role>, --bark-accent, --bark-selected, --bark-depth-<k>) at one surface.
-const SURFACES = ["base", "raised", "sunken", "primary", "inverse"];
+// (--ui-<role>, --bark-selected, --bark-depth-<k>) at one surface.
+const SURFACES = ["base", "raised", "sunken", "inverse"];
 const TONES = ["success", "warning", "danger", "info"];
 const ROLES = ["background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "accent", "selected",
+  "primary", "primary-foreground", "ring", "ring-border", "selected",
   ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`]), "destructive",
   ...["primary", "muted", ...TONES.map((t) => `${t}-soft`)].flatMap((f) => [`${f}-hover`, `${f}-pressed`])];
 const DEPTHS = [["-2", "m2"], ["-1", "m1"], ["1", "1"], ["2", "2"], ["3", "3"]];
-const BARK_ROLES = new Set(["accent", "selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
+const BARK_ROLES = new Set(["selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
 const pointed = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 // Where a table name lives in the skin rule: a pointed name as --bark-base-<role>.
 const skinVar = (name) => { const r = ROLES.find((x) => pointed(x) === name); return r ? `--bark-base-${r}` : name; };
 const SKIN_NAMES = [
   ...SURFACES.flatMap((s) => [...ROLES.map((r) => `--bark-${s}-${r}`), ...DEPTHS.map(([, k]) => `--bark-${s}-depth-${k}`)]),
-  ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_CLOUD_SOURCES }).filter((n) => skinVar(n) === n),
+  ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_FOCUS_SOURCES }).filter((n) => skinVar(n) === n),
   "--bark-sunken-rim",
 ];
 
@@ -370,7 +369,6 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
 
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
-  const cloud = cssRules(build("static/app.css", themes));
   let compared = 0;
   for (const { name } of themes) {
     const found = rulesFor(rules, `[data-skin="${name}"]`);
@@ -391,17 +389,15 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
       assert.equal(arms(rule.vars[skinVar(barkui)]).light, resolveStudio(studioLight.vars, source), `${name}/light: ${barkui} differs from Studio's ${source}`);
       compared += 1;
     }
-    const cloudLight = ruleFor(cloud, `html[data-bp-theme="${name}"]`);
-    const cloudDark = ruleFor(cloud, `html[data-bp-theme="${name}"][data-theme="dark"]`);
-    assert.ok(cloudLight && cloudDark, `${name}: the cloud region lacks a light or dark block to compare against`);
-    for (const [barkui, source] of Object.entries(BARKUI_CLOUD_SOURCES)) {
+    for (const [barkui, [source, a]] of Object.entries(BARKUI_FOCUS_SOURCES)) {
       const { light, dark } = arms(rule.vars[skinVar(barkui)]);
-      assert.equal(light, resolveStudio(cloudLight.vars, source), `${name}/light: ${barkui} differs from the cloud's ${source}`);
-      assert.equal(dark, resolveStudio(cloudDark.vars, source), `${name}/dark: ${barkui} differs from the cloud's ${source}`);
+      const at = (s) => (a === undefined ? s : s.replace(/\)$/, ` / ${a})`));
+      assert.equal(light, at(resolveStudio(studioLight.vars, source)), `${name}/light: ${barkui} is not Studio's ${source}${a ? ` at ${a}` : ""}`);
+      assert.equal(dark, at(resolveStudio(studioDark.vars, source)), `${name}/dark: ${barkui} is not Studio's ${source}${a ? ` at ${a}` : ""}`);
       compared += 2;
     }
   }
-  assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_CLOUD_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
+  assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_FOCUS_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
 });
 
 // `hsl(H S% L%)` or `hsl(H S% L% / a)` -> sRGB 0..255 and alpha.
@@ -417,28 +413,40 @@ function contrastOver(fg, ground) {
   return contrast(rgbToHex(mixed), rgbToHex(g.rgb));
 }
 
-// UI SDK draws --ui-ring as a 4px solid halo around a focused control and
-// --ui-ring-border as the control's edge. Its own defaults give the halo 1.30:1
-// (light) and 1.64:1 (dark) against --ui-background, the edge 2.68:1 and 3.88:1.
-// The halo bounds keep it visible (> 1.1) and pale (< 1.7, which admits UI SDK's
-// own dark halo). The edge must reach 3:1, the WCAG floor for a control's
-// boundary; Barkpark's ring clears it in every skin.
-test("BarkUI sheet: --ui-ring is a pale halo and --ui-ring-border the strong edge, in every skin and mode", () => {
-  const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
-  assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
-  const rules = cssRules(sheet.build(themes));
-  for (const { name } of themes) {
-    const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
-    for (const mode of ["light", "dark"]) {
-      const bg = arms(v[skinVar("--ui-background")])[mode];
-      const halo = contrastOver(arms(v[skinVar("--ui-ring")])[mode], bg);
-      const edge = contrastOver(arms(v[skinVar("--ui-ring-border")])[mode], bg);
-      assert.ok(halo > 1.1 && halo < 1.7, `${name}/${mode}: halo contrast ${halo.toFixed(2)} is outside 1.1..1.7`);
-      assert.ok(edge >= 3, `${name}/${mode}: edge contrast ${edge.toFixed(2)} is under 3`);
-      assert.ok(halo < edge, `${name}/${mode}: the halo is not paler than the edge`);
+// The focus ring (css/base.css) is drawn offset: a 2px gap in the ground, a 2px
+// edge in --ui-ring-border, then the --ui-ring halo outside. Focus is ink: on
+// every surface the edge is that surface's foreground. The edge sits between the
+// gap (the ground) and the halo (ink at its alpha over the ground), so on every
+// surface, and on each of its depth grounds, it must stand 3:1 off the ground
+// and 3:1 off the halo, the WCAG floor for a control's boundary. The halo is
+// held visible and pale (1.1 to 1.7:1 off the ground; UI SDK's own: 1.30:1
+// light, 1.64:1 dark). The edge never touches the control: the gap lies
+// between, so on an ink control (a primary button, a checked box) the gap is
+// the ink fill's own ground pair, printed as "gap vs ink fill". Readings are
+// printed per skin, scheme and surface on the 8-bit colours a screen paints.
+test("BarkUI sheet: the focus ring is ink, its edge 3:1 off every ground and its halo, on every surface and depth", (t) => {
+  const misses = [], rows = [];
+  const lo = (xs) => Math.min(...xs).toFixed(2), hi = (xs) => Math.max(...xs).toFixed(2);
+  eachSurface((at, mode, s, get) => {
+    if (get("ring-border") !== get("foreground")) misses.push(`${at}: --ui-ring-border is ${get("ring-border")}, not the ink ${get("foreground")}`);
+    const grounds = [["ground", get("background")], ...DEPTHS.map(([n, k]) => [`depth ${n}`, get(`depth-${k}`)])];
+    const edge = [], halo = [], apart = [];
+    for (const [where, g] of grounds) {
+      const e = contrastOver(get("ring-border"), g), h = contrastOver(get("ring"), g);
+      const f = hslRgba(get("ring")), b = hslRgba(g);
+      const haloRgb = rgbToHex(f.rgb.map((c, i) => Math.round(c * f.a + b.rgb[i] * (1 - f.a))));
+      const eh = contrast(rgbToHex(hslRgba(get("ring-border")).rgb), haloRgb);
+      edge.push(e); halo.push(h); apart.push(eh);
+      if (e < 3) misses.push(`${at} on ${where}: edge ${e.toFixed(2)}:1 off the ground, under 3`);
+      if (eh < 3) misses.push(`${at} on ${where}: edge ${eh.toFixed(2)}:1 off the halo, under 3`);
+      if (!(h > 1.1 && h < 1.7)) misses.push(`${at} on ${where}: halo ${h.toFixed(2)}:1 off the ground, outside 1.1..1.7`);
     }
-  }
+    const gap = contrastOver(get("primary"), get("background"));
+    if (gap < 3) misses.push(`${at}: the gap is ${gap.toFixed(2)}:1 off the ink fill, under 3`);
+    rows.push(`${at}: edge vs ground ${lo(edge)} to ${hi(edge)}, edge vs halo ${lo(apart)} to ${hi(apart)}, halo ${lo(halo)} to ${hi(halo)}, gap vs ink fill ${gap.toFixed(2)}, edge vs ink fill ${contrastOver(get("ring-border"), get("primary")).toFixed(2)}`);
+  });
+  for (const r of rows) t.diagnostic(r);
+  assert.deepEqual(misses, []);
 });
 
 test("BarkUI sheet: the surface and depth rules point the names parts read at one surface", () => {
@@ -483,7 +491,7 @@ test("BarkUI sheet: every surface reads in every skin and mode, raised and sunke
         const fg = contrast(get(`--bark-${s}-foreground`), bg);
         const quiet = contrast(get(`--bark-${s}-muted-foreground`), bg);
         assert.ok(fg >= 4.5, `${name}/${mode}/${s}: foreground ${fg.toFixed(2)} under 4.5`);
-        assert.ok(quiet >= 3, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 3`);
+        assert.ok(quiet >= 4.5, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 4.5`);
         const d = Object.fromEntries(DEPTHS.map(([, k]) => [k, L(get(`--bark-${s}-depth-${k}`))]));
         const g = L(bg), e = 1e-6;
         assert.ok(d.m2 < d.m1 && d.m1 < g, `${name}/${mode}/${s}: negative depths not below the ground in order`);
@@ -636,16 +644,10 @@ test("BarkUI sheet: every tone's soft fill keeps its tone, is visibly tinted, an
 // Disabled controls draw on the muted fill with muted-foreground. They read as
 // inactive when that fill sits close to the ground, its text is readable but
 // clearly weaker than the foreground, and the fill can never be taken for the
-// primary fill. On the primary surface the muted fill is computed, so it is
-// held between 1.1 and 1.6:1 from the ground; the base muted fill is the colour
-// source's own and is not held to that band.
+// primary fill.
 test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
   eachSurface((at, mode, s, get) => {
-    const bg = get("background"), muted = get("muted");
-    if (s === "primary") {
-      const step = contrast(muted, bg);
-      assert.ok(step >= 1.1 && step <= 1.6, `${at}: muted fill is ${step.toFixed(2)}:1 from the ground, outside 1.1 to 1.6`);
-    }
+    const muted = get("muted");
     const quiet = contrast(get("muted-foreground"), muted), loud = contrast(get("foreground"), muted);
     assert.ok(loud >= 1.2 * quiet, `${at}: muted-foreground ${quiet.toFixed(2)}:1 is not clearly weaker than the foreground ${loud.toFixed(2)}:1 on the muted fill`);
     const vsPrimary = contrast(get("primary"), muted);
@@ -694,10 +696,11 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
 //     least 0.03 in OKLCH lightness.
 //   - One label for all three states, reading 4.5:1 on each.
 //   - Soft states keep the soft fill's hue within 1 degree and at least 0.016
-//     chroma; primary states keep its hue within 1 degree; muted states gain at
-//     most 0.002 chroma.
+//     chroma; a coloured primary fill's states keep its hue within 1 degree;
+//     muted states, and a neutral primary fill's (ink, OKLCH chroma under
+//     0.02, whose hue is noise once painted), gain at most 0.002 chroma.
 //   - A fill that stands 3:1 off its ground at rest still does in both states.
-const STATE = { step: 1.12, stepL: 0.03, ground: 1.1, hue: 1, softC: 0.016, greyGain: 0.002 };
+const STATE = { step: 1.12, stepL: 0.03, ground: 1.1, hue: 1, softC: 0.016, greyGain: 0.002, neutral: 0.02 };
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
 const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
 const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
@@ -710,6 +713,7 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
       const [rest] = fills, label = paint(get(lab));
       const o = fills.map((c) => srgbToOklch(c)), g = fills.map((c) => contrast(c, bg));
       const miss = (m) => misses.push(`${at}: ${f} ${m}`);
+      const grey = kind === "muted" || (kind === "primary" && o[0].C < STATE.neutral);
       for (const k of [1, 2]) {
         const n = k === 1 ? "hover" : "pressed";
         if (contrast(fills[k], fills[k - 1]) < STATE.step) miss(`${n} is ${contrast(fills[k], fills[k - 1]).toFixed(3)}:1 off the state before, under ${STATE.step}`);
@@ -717,9 +721,9 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
         if (g[k] < STATE.ground) miss(`${n} is ${g[k].toFixed(3)}:1 off the ground, under ${STATE.ground}`);
         if (g[0] >= 3 && g[k] < 3) miss(`${n} is ${g[k].toFixed(2)}:1 off the ground, under 3`);
         if (contrast(label, fills[k]) < 4.5) miss(`${lab} on ${n} is ${contrast(label, fills[k]).toFixed(2)}, under 4.5`);
-        if (kind !== "muted" && hueOff(o[k].h, o[0].h) > STATE.hue) miss(`${n} is ${hueOff(o[k].h, o[0].h).toFixed(1)} degrees off the fill's hue`);
+        if (!grey && hueOff(o[k].h, o[0].h) > STATE.hue) miss(`${n} is ${hueOff(o[k].h, o[0].h).toFixed(1)} degrees off the fill's hue`);
         if (kind === "soft" && o[k].C < STATE.softC) miss(`${n} has chroma ${o[k].C.toFixed(4)}, under ${STATE.softC}`);
-        if (kind === "muted" && o[k].C > o[0].C + STATE.greyGain) miss(`${n} gains chroma ${(o[k].C - o[0].C).toFixed(4)}`);
+        if (grey && o[k].C > o[0].C + STATE.greyGain) miss(`${n} gains chroma ${(o[k].C - o[0].C).toFixed(4)}`);
       }
       if (contrast(label, rest) < 4.5) miss(`${lab} on rest is ${contrast(label, rest).toFixed(2)}, under 4.5`);
       if (Math.sign(o[1].L - o[0].L) !== Math.sign(o[2].L - o[1].L)) miss("hover and pressed move in different directions");
@@ -730,6 +734,30 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
       }
     }
   });
+  assert.deepEqual(misses, []);
+});
+
+// The main action is ink, as colour marks only a state: on every surface,
+// --ui-primary is that surface's foreground and --ui-primary-foreground the
+// ground it was drawn from (raised and sunken keep the page's, base's), so a
+// primary fill, dot or edge stands off the ground, and words on it read, at the
+// body text's own contrast. The readings are printed per skin,
+// scheme and surface on the 8-bit colours a screen paints.
+test("BarkUI sheet: primary is ink on every surface, the ground's colour on it", (t) => {
+  const misses = [], rows = [];
+  eachSurface((at, mode, s, get) => {
+    if (get("primary") !== get("foreground")) misses.push(`${at}: --ui-primary is ${get("primary")}, not the foreground ${get("foreground")}`);
+    const from = get("background", s === "raised" || s === "sunken" ? "base" : s);
+    if (get("primary-foreground") !== from) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${from}`);
+    const bg = paint(get("background")), ink = paint(get("primary")), on = paint(get("primary-foreground"));
+    const fill = contrast(ink, bg), words = contrast(on, ink);
+    const [hover, pressed] = ["-hover", "-pressed"].map((x) => contrast(on, paint(get(`primary${x}`))));
+    const offGround = contrast(paint(get("primary-pressed")), bg);
+    if (fill < 3) misses.push(`${at}: the ink fill is ${fill.toFixed(2)}:1 off the ground, under 3`);
+    if (Math.min(words, hover, pressed) < 4.5) misses.push(`${at}: words on the ink fill read ${Math.min(words, hover, pressed).toFixed(2)}:1, under 4.5`);
+    rows.push(`${at}: ink vs ground ${fill.toFixed(2)}, words on ink ${words.toFixed(2)} (hover ${hover.toFixed(2)}, pressed ${pressed.toFixed(2)}), pressed vs ground ${offGround.toFixed(2)}`);
+  });
+  for (const r of rows) t.diagnostic(r);
   assert.deepEqual(misses, []);
 });
 
@@ -798,16 +826,12 @@ test("BarkUI sheet: on each ground the muted and soft fills sit on one side, awa
   assert.deepEqual(misses, []);
 });
 
-// A tone's text walks only to read on its soft fill's states (and, on a brand
-// ground, on the ground). On a neutral ground it keeps its tone: OKLCH hue
-// within 1 degree of Studio's tone text, at least TONE_TEXT_CHROMA of its
-// chroma (the least any walk keeps is charple's light sunken warning text,
-// 0.91), and at least Studio's contrast on the ground. On a brand ground
-// (BRAND_SURFACES, from the generator) status is carried by the fill: every
-// tone's soft fill keeps its tone (hue within 1 degree, chroma at least 0.016)
-// and the text reads 4.5:1 on it and on the ground; its own chroma is not held.
+// A tone's text walks only to read on its soft fill's states. On every ground
+// it keeps its tone: OKLCH hue within 1 degree of Studio's tone text, at least
+// TONE_TEXT_CHROMA of its chroma (the least any walk keeps is charple's light
+// sunken warning text, 0.91), and at least Studio's contrast on the ground.
 const TONE_TEXT_CHROMA = 0.9;
-test("BarkUI sheet: a tone's text keeps its tone on a neutral ground; on a brand ground the soft fill carries it", () => {
+test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
   const themes = loadThemes();
   const studio = cssRules(build("layouts/root.html.heex", themes));
   const misses = [];
@@ -818,15 +842,6 @@ test("BarkUI sheet: a tone's text keeps its tone on a neutral ground; on a brand
     const bg = paint(get("background"));
     for (const t of TONES) {
       const text = paint(get(`${t}-text`));
-      if (BRAND_SURFACES.includes(s)) {
-        // the soft fill's tone is read as the soft fill test reads it, on the written value
-        const soft = paint(get(`${t}-soft`)), tone = srgbToOklch(get(t)), o = srgbToOklch(get(`${t}-soft`));
-        if (hueOff(o.h, tone.h) > 1) misses.push(`${at}: ${t}-soft is ${hueOff(o.h, tone.h).toFixed(2)} degrees off its tone`);
-        if (o.C < STATE.softC) misses.push(`${at}: ${t}-soft has chroma ${o.C.toFixed(4)}`);
-        for (const [n, c] of [["soft fill", soft], ["ground", bg]])
-          if (contrast(text, c) < 4.5) misses.push(`${at}: ${t}-text reads ${contrast(text, c).toFixed(2)} on the ${n}`);
-        continue;
-      }
       const src = paint(resolveStudio(block.vars, TONE_TEXT_SOURCES[t]));
       const a = srgbToOklch(src), b = srgbToOklch(text);
       if (hueOff(a.h, b.h) > 1) misses.push(`${at}: ${t}-text is ${hueOff(a.h, b.h).toFixed(2)} degrees off Studio's`);

@@ -182,6 +182,9 @@ defmodule Barkpark.Content.SchemaRedactionCallSiteTripwireTest do
                               "barkpark_web/channels/search_channel.ex:schema_resolver",
                               "barkpark_web/controllers/history_controller.ex:show",
                               "barkpark_web/controllers/history_controller.ex:restore_with",
+                              # Sanity's transactions call: each revision's snapshot
+                              # is Envelope.render'd for the caller, as show/2 does
+                              "barkpark_web/controllers/transactions_controller.ex:put_schema",
                               "barkpark_web/controllers/listen_controller.ex:fetch_schema",
                               "barkpark_web/controllers/tasks_controller.ex:seal_ctx",
                               "barkpark/content/export.ex:fetch_schema",
