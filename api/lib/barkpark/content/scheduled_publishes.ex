@@ -94,12 +94,38 @@ defmodule Barkpark.Content.ScheduledPublishes do
   @doc """
   The schedules visible in this request's workspace (and project, when the URL
   names one) for `dataset`, soonest first. Filters: `"id"` (a document id,
-  draft or published spelling), `"type"`, and `"status"` (default
-  `"scheduled"`; `"all"` for every status). `"order"` `"desc"` lists the latest
+  draft or published spelling), `"type"`, and `"status"` (see `parse_status/1`;
+  default `"scheduled"`). `"order"` `"desc"` lists the latest
   first. At most 500 rows; see `list_page/3` for the rest.
   """
   def list(dataset, filters, opts) when is_binary(dataset) and is_map(filters),
     do: list_page(dataset, filters, opts).rows
+
+  @doc """
+  Reads a `"status"` filter: absent or blank is `["scheduled"]`, `"all"` (alone
+  or in the list) is `:all`, else a comma list of `ScheduledPublish.statuses/0`,
+  such as `"scheduled,paused"`. An unknown word or a value that is not a string
+  is `:error`; the list then reads no rows, and the HTTP index refuses it.
+  """
+  def parse_status(nil), do: {:ok, ["scheduled"]}
+
+  def parse_status(raw) when is_binary(raw) do
+    words =
+      raw
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    cond do
+      words == [] -> {:ok, ["scheduled"]}
+      "all" in words -> {:ok, :all}
+      Enum.all?(words, &(&1 in ScheduledPublish.statuses())) -> {:ok, words}
+      true -> :error
+    end
+  end
+
+  def parse_status(_), do: :error
 
   @doc """
   One page of `list/3` (task-44cfe871ea0edc30): `"limit"` (1..500, default 500)
@@ -122,7 +148,7 @@ defmodule Barkpark.Content.ScheduledPublishes do
       |> where([s], s.dataset == ^dataset)
       |> filter_doc(filters["id"])
       |> filter_type(filters["type"])
-      |> filter_status(Map.get(filters, "status", "scheduled"))
+      |> filter_status(filters["status"])
       |> order_publish(filters["order"])
       |> limit(^(limit + 1))
       |> offset(^offset)
@@ -483,12 +509,13 @@ defmodule Barkpark.Content.ScheduledPublishes do
   defp order_publish(query, _),
     do: order_by(query, [s], asc: s.publish_at, asc: s.inserted_at, asc: s.id)
 
-  defp filter_status(query, "all"), do: query
-
-  defp filter_status(query, status) when is_binary(status),
-    do: where(query, [s], s.status == ^status)
-
-  defp filter_status(query, _), do: query
+  defp filter_status(query, raw) do
+    case parse_status(raw) do
+      {:ok, :all} -> query
+      {:ok, statuses} -> where(query, [s], s.status in ^statuses)
+      :error -> where(query, false)
+    end
+  end
 
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"

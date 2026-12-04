@@ -5,7 +5,9 @@ defmodule BarkparkWeb.ScheduleController do
     * `POST   /v1/data/schedules/:dataset` — `{"id", "type", "publishAt",
       "ifRevisionID"?}` schedules the draft. `ifRevisionID` pins the draft rev.
     * `GET    /v1/data/schedules/:dataset` — `?id=&type=&status=&order=&limit=&offset=`
-      lists them (default: pending only; `status=all` for every status) as
+      lists them (default: `scheduled` only; a comma list such as
+      `status=scheduled,paused`, or `status=all` for every status; an unknown
+      status is a 400 `malformed`) as
       `{"result": {"schedules": [...], "page": {"limit", "offset", "hasMore", "nextOffset"}}}`;
       `nextOffset` is null on the last page.
     * `DELETE /v1/data/schedules/:dataset/:schedule_id` — cancels a pending or
@@ -43,6 +45,13 @@ defmodule BarkparkWeb.ScheduleController do
   end
 
   def index(conn, %{"dataset" => dataset} = params) do
+    case ScheduledPublishes.parse_status(params["status"]) do
+      {:ok, _} -> list(conn, dataset, params)
+      :error -> refuse_status(conn, params["status"])
+    end
+  end
+
+  defp list(conn, dataset, params) do
     opts = scope_opts(conn)
 
     page =
@@ -65,6 +74,19 @@ defmodule BarkparkWeb.ScheduleController do
         }
       }
     })
+  end
+
+  defp refuse_status(conn, requested) do
+    statuses = ScheduledPublish.statuses()
+
+    ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "unknown status #{inspect(requested)}: status takes a comma list of " <>
+        Enum.join(statuses, ", ") <> ", or all",
+      %{parameter: "status", requested: requested, allowed: statuses ++ ["all"]}
+    )
   end
 
   # Newly admitted personal readers must not discover another owner's draft
