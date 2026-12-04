@@ -35,6 +35,12 @@ name: compose-smoke
 # name, which is why this file never spells it: skipping the image build would
 # be the D4 anti-pattern inside the D1 gate.
 #
+# THE PR SCOPE IS NOT THAT HATCH (2026-12-04). On a pull request whose diff
+# reaches this gate's subject but not the image/stack surface, the dispatcher's
+# `image` output skips the build and boot steps and says so in a ::notice. The
+# image is still built and booted on every main sha; nothing here can skip it
+# there. See THE PR SCOPE in the dispatcher.
+#
 # Jobs:
 #   0. changes       — the DISPATCHER. Always runs. Computes the changed-path
 #                      set and emits the one boolean the arms are gated on.
@@ -242,6 +248,7 @@ jobs:
           IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/'
           if [ "$smoke" = "true" ] && ! grep -Eq -- "$IMAGE_SURFACE_ERE" <<<"$changed"; then
             echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the census and blessing grep run here; the image build and boot arms run on main."
+            echo "::notice title=Compose smoke: image build deferred to main::This PR reaches the compose-smoke subject but not the image/stack surface, so the census and blessing grep ran here and the image build and boot arms were SKIPPED. This is the PR scope (owner rule 2026-12-02), not the forbidden skip-the-image hatch: every main sha still builds and boots the image."
             echo "image=false" >> "$GITHUB_OUTPUT"
           fi
 

@@ -442,7 +442,7 @@ jobs:
               api/test/*_test.exs)
                 t="$f" ;;
               api/lib/*.ex)
-                rc=0; bash scripts/elixir-impacted-tests.sh --is-door "$f" >/dev/null 2>&1 || rc=$?
+                rc=0; bash scripts/elixir-impacted-tests.sh --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
                 case "$rc" in
                   1) ;;
                   0) full "$f is a door (the selector widens a door to the whole suite)" ;;

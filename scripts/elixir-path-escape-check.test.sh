@@ -1989,7 +1989,7 @@ other_runs = "".join(str(st.get("run", "")) for st in dsteps if st.get("id") != 
 pairs = re.findall(r"^\s*emit_scope '(\[[0-9,]*\])' ([0-9]+) ", scope_run, re.M)
 # every CALL of emit_scope must be one of the matched literal pairs (a call
 # with variable arguments would slip past the regex above)
-calls = re.findall(r"^\s*(?:[^#\n]*\s)?emit_scope\s", scope_run, re.M)
+calls = re.findall(r"(?<![A-Za-z0-9_])emit_scope(?!\(\))", scope_run)
 body = re.search(r"emit_scope\(\)\s*\{\s*\n\s*(.*?)\n\s*\}", scope_run, re.S)
 body_ok = bool(body) and body.group(1).strip() == (
     "printf 'test_cells=%s\\ntest_partitions=%s\\ntest_mode=%s\\ntest_direct=%s\\n' "
