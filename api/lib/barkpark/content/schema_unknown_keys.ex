@@ -66,7 +66,8 @@ defmodule Barkpark.Content.SchemaUnknownKeys do
                  editor blocks ordered codelistId version issue_version languages format
                  fallbackChain groups fieldset fieldsets default required? search)
 
-  @rule_keys ~w(required min max pattern invert options unique message level)
+  @rule_keys ~w(required min max pattern invert options unique message level
+                positive negative greaterThan lessThan precision)
 
   @type advisory :: %{path: String.t(), key: String.t(), message: String.t()}
 

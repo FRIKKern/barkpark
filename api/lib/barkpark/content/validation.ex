@@ -146,6 +146,8 @@ defmodule Barkpark.Content.Validation do
     rect_shape rect_out_of_range missing_type unknown_type
     block_fields_invalid not_in_list list_too_short list_too_long
     list_not_unique number_too_small number_too_large not_a_number
+    number_not_positive number_not_negative number_not_greater_than
+    number_not_less_than number_too_precise
     string_too_short string_too_long portable_text_not_portabledoc custom
     cross_validation unknown_desk_icon unknown_desk_preset
     pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
@@ -1632,6 +1634,10 @@ defmodule Barkpark.Content.Validation do
     []
     |> number_min(value, rules)
     |> number_max(value, rules)
+    |> number_greater_than(value, rules)
+    |> number_less_than(value, rules)
+    |> number_sign(value, rules)
+    |> number_precision(value, rules)
     |> Enum.reverse()
   end
 
@@ -1652,6 +1658,64 @@ defmodule Barkpark.Content.Validation do
   end
 
   defp number_max(errors, _value, _rules), do: errors
+
+  # Sanity's strict bounds: `greaterThan(n)` and `lessThan(n)` refuse n itself.
+  defp number_greater_than(errors, value, %{"greaterThan" => n}) when is_number(n) do
+    if value <= n,
+      do: [f("Must be greater than #{n}", :number_not_greater_than, %{threshold: n}) | errors],
+      else: errors
+  end
+
+  defp number_greater_than(errors, _value, _rules), do: errors
+
+  defp number_less_than(errors, value, %{"lessThan" => n}) when is_number(n) do
+    if value >= n,
+      do: [f("Must be less than #{n}", :number_not_less_than, %{threshold: n}) | errors],
+      else: errors
+  end
+
+  defp number_less_than(errors, _value, _rules), do: errors
+
+  # As Sanity's Rule: `positive()` is `min(0)`, so 0 passes; `negative()` is
+  # `lessThan(0)`, so 0 fails.
+  defp number_sign(errors, value, rules) do
+    errors =
+      if rules["positive"] == true and value < 0,
+        do: [f("Must be a positive number", :number_not_positive) | errors],
+        else: errors
+
+    if rules["negative"] == true and value >= 0,
+      do: [f("Must be a negative number", :number_not_negative) | errors],
+      else: errors
+  end
+
+  # `precision(n)`: at most n digits after the decimal point.
+  defp number_precision(errors, value, %{"precision" => n})
+       when is_integer(n) and n >= 0 do
+    if decimals(value) > n,
+      do: [f("Max precision is #{n}", :number_too_precise, %{limit: n}) | errors],
+      else: errors
+  end
+
+  defp number_precision(errors, _value, _rules), do: errors
+
+  defp decimals(value) when is_integer(value), do: 0
+
+  defp decimals(value) when is_float(value) do
+    {mantissa, exp} =
+      case String.split(Float.to_string(value), "e") do
+        [m, e] -> {m, String.to_integer(e)}
+        [m] -> {m, 0}
+      end
+
+    frac =
+      case String.split(mantissa, ".") do
+        [_, frac] -> String.trim_trailing(frac, "0")
+        _ -> ""
+      end
+
+    max(String.length(frac) - exp, 0)
+  end
 
   defp field_rules(%Field{raw: raw}, level) when is_map(raw) do
     rules_at(Map.get(raw, "validation") || Map.get(raw, :validation), level)
