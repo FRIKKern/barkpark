@@ -3,7 +3,9 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
   Sanity's slug rule in the desk's editor, the TanStack Studio's way
   (`lib/slug-unique.ts` `useSlugInUse`, `slugsTakenNow`): a slug another
   document of the same type already has is an error, "Slug is already in
-  use". So a duplicate shows its copied slug as taken.
+  use". So a duplicate shows its copied slug as taken. A slug inside an
+  object (`seo.slug`) is asked at its own path, as Sanity does; a slug in an
+  array's row is not asked.
 
   The answers are kept in `desk_slugs`, one per document, field and value,
   each for 10 seconds, as TanStack keeps its query's (`staleTime`). After a
@@ -56,14 +58,14 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
 
   @doc "The open document's slug fields that are taken, as `ValidationPanel` problems."
   def problems(assigns) do
-    for {field, value} <- slugs(assigns), taken?(assigns, field, value) do
+    for {slug, value} <- slugs(assigns), taken?(assigns, slug, value) do
       %{
-        path: field["name"],
-        title: field["title"] || field["name"],
-        parents: [],
+        path: Enum.join(slug.names, "."),
+        title: slug.title,
+        parents: slug.parents,
         message: words(),
         level: "error",
-        group: group(field),
+        group: group(slug.top),
         item: nil,
         slug_in_use: true
       }
@@ -116,14 +118,14 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
 
   defp words, do: gettext("Slug is already in use")
 
-  # The asks for the open document: {key, field, value} per slug field with a value.
+  # The asks for the open document: {{doc, names, value}, id} per slug with a value.
   defp asks(assigns) do
     case doc_key(assigns) do
       nil ->
         []
 
       {_type, id} = doc ->
-        for {field, value} <- slugs(assigns), do: {{doc, field["name"], value}, id}
+        for {slug, value} <- slugs(assigns), do: {{doc, slug.names, value}, id}
     end
   end
 
@@ -153,33 +155,71 @@ defmodule BarkparkWeb.Studio.Desk.SlugInUse do
     do: {Rule.taken?(type, name, value, id, dataset, opts), now()}
 
   defp taken_titles(assigns, asks) do
-    for {{_doc, name, _value} = key, _id} <- asks,
+    slugs = slugs(assigns)
+
+    for {{_doc, names, _value} = key, _id} <- asks,
         match?({true, _}, Map.get(assigns.desk_slugs, key)),
-        field = Enum.find(fields(assigns), &(&1["name"] == name)),
-        do: field["title"] || name
+        slug = Enum.find_value(slugs, fn {s, _} -> s.names == names && s end),
+        do: slug.title
   end
 
-  defp taken?(assigns, field, value) do
+  defp taken?(assigns, slug, value) do
     case doc_key(assigns) do
       nil -> false
-      doc -> match?({true, _}, Map.get(assigns[:desk_slugs] || %{}, {doc, field["name"], value}))
+      doc -> match?({true, _}, Map.get(assigns[:desk_slugs] || %{}, {doc, slug.names, value}))
     end
   end
 
-  # The open document's slug fields that hold a value, with its text.
-  defp slugs(assigns) do
+  # The open document's slugs that hold a value, with its text: a top-level
+  # slug field, or one inside an object (`seo.slug`), each at its own path,
+  # as Sanity checks it. A slug in an array's row is not walked.
+  defp slugs(%{editor_schema: %{fields: fields}} = assigns) when is_list(fields) do
     content = (assigns[:editor_doc] && assigns.editor_doc.content) || %{}
 
-    for field <- fields(assigns),
-        value = Rule.text(Map.get(content, field["name"])),
-        value != nil,
-        do: {field, value}
+    for field <- fields,
+        named?(field),
+        slug <- walk(field, content, [], [], field),
+        do: slug
   end
 
-  defp fields(%{editor_schema: %{fields: fields}}) when is_list(fields),
-    do: Enum.filter(fields, &(is_map(&1) and &1["type"] == "slug" and is_binary(&1["name"])))
+  defp slugs(_assigns), do: []
 
-  defp fields(_assigns), do: []
+  defp walk(%{"type" => "slug", "name" => name} = field, content, names, parents, top) do
+    case Rule.text(Map.get(content, name)) do
+      nil ->
+        []
+
+      value ->
+        slug = %{
+          names: Enum.reverse([name | names]),
+          title: field["title"] || name,
+          parents: Enum.reverse(parents),
+          top: top
+        }
+
+        [{slug, value}]
+    end
+  end
+
+  defp walk(%{"name" => name, "fields" => subfields} = field, content, names, parents, top)
+       when is_list(subfields) do
+    case Map.get(content, name) do
+      %{} = inner ->
+        parents = [field["title"] || name | parents]
+
+        for sub <- subfields,
+            named?(sub),
+            slug <- walk(sub, inner, [name | names], parents, top),
+            do: slug
+
+      _ ->
+        []
+    end
+  end
+
+  defp walk(_field, _content, _names, _parents, _top), do: []
+
+  defp named?(field), do: is_map(field) and is_binary(field["name"]) and field["name"] != ""
 
   defp doc_key(%{editor_type: type, editor_doc: %{doc_id: doc_id}})
        when is_binary(type) and is_binary(doc_id),
