@@ -442,6 +442,7 @@ jobs:
               api/test/*_test.exs)
                 t="$f" ;;
               api/lib/*.ex)
+                [ -f "$f" ] || full "$f is deleted (the selector runs the whole suite for a removed module)"
                 rc=0; bash scripts/elixir-impacted-tests.sh --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
                 case "$rc" in
                   1) ;;
