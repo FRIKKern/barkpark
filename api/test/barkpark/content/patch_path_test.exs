@@ -35,4 +35,21 @@ defmodule Barkpark.Content.PatchPathTest do
     {:ok, segs} = PatchPath.parse("tags[5]")
     assert PatchPath.update(%{"tags" => [1]}, segs, true, fn _ -> {:put, 2} end) == :unmatched
   end
+
+  test "insert after [-1] or before [0] into an empty array adds the items" do
+    for {path, position} <- [{"tags[-1]", :after}, {"tags[0]", :before}, {"tags[0]", :after}] do
+      {:ok, segs} = PatchPath.parse(path)
+      assert PatchPath.insert(%{"tags" => []}, segs, position, ["a"]) == {:ok, %{"tags" => ["a"]}}
+    end
+  end
+
+  test "insert into an empty array stays unmatched for other indexes and for replace" do
+    {:ok, at5} = PatchPath.parse("tags[5]")
+    {:ok, last} = PatchPath.parse("tags[-1]")
+    {:ok, keyed} = PatchPath.parse(~s(tags[_key=="k"]))
+
+    assert PatchPath.insert(%{"tags" => []}, at5, :after, ["a"]) == :unmatched
+    assert PatchPath.insert(%{"tags" => []}, last, :replace, ["a"]) == :unmatched
+    assert PatchPath.insert(%{"tags" => []}, keyed, :after, ["a"]) == :unmatched
+  end
 end
