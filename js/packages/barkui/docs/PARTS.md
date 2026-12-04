@@ -180,6 +180,8 @@ matches; a rule or a pair nobody judges fails the part by name.
 - Highlighted rows. A row is an option or a menu item that UI SDK marks `data-highlighted`; a disabled one is
   read as any disabled control (`check/boundary.mjs`, `check/highlight.mjs`).
   - A highlighted row is a quiet fill and nothing else, in every list: no bar on an edge (the owner, 2026-12-04).
+    The fill is the sheet's `--bark-highlight`: grey in the neutral skin, a quiet tint of the skin's primary in the
+    others.
     Its boundary passes at 3:1, or as a quiet highlight: a fill at least one step off the list as the sheet
     defines a step a person sees (`STEP` 1.12:1 and `STEP_L` 0.03 of OKLCH lightness,
     `design/emit/barkui-states.mjs`; a test holds the two equal). The rows at rest are text-only, so the

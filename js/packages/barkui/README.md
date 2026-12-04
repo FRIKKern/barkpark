@@ -12,7 +12,7 @@
 
 ## Vision
 
-Barkpark Studio, Barkdown, Barkever, BarkBot and the Barkpark desk each draw their own controls and name their own colours today. BarkUI is to give them one set, and an app will pick a skin. Each skin file names a ground, an ink and an accent colour for light and for dark; the deriver works out the rest, and where a worked-out colour has to stay as it was, the skin pins it in `overrides` with a reason for each pin. BarkUI draws no accent colour: its main action and its focus ring are the skin's ink, and colour marks only a state.
+Barkpark Studio, Barkdown, Barkever, BarkBot and the Barkpark desk each draw their own controls and name their own colours today. BarkUI is to give them one set, and an app will pick a skin. Each skin file names a ground, an ink and an accent colour for light and for dark; the deriver works out the rest, and where a worked-out colour has to stay as it was, the skin pins it in `overrides` with a reason for each pin. Each skin has one colour of its own, its primary: it draws the main action, the focus ring and the highlighted row. The default skin, neutral, is pure ink on paper, so there its primary is the ink.
 
 UI SDK supplies the behaviour: focus, menus, trees, grids, drag. BarkUI supplies the look and follows UI SDK's own way of naming parts, states and colours ([0001](docs/decisions/0001-ui-sdk-names-are-the-contract.md)). The plan: PortableDoc keeps what a document is and BarkUI draws it ([0002](docs/decisions/0002-barkui-draws-portable-doc-defines.md)); a table in a document and a table in an app become one part ([0003](docs/decisions/0003-a-block-is-a-part.md)).
 
@@ -52,11 +52,11 @@ The showroom is the one home for which parts exist and what is proven for each: 
 |---|---|
 | Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 211 `--bark-*` (BarkUI's own) |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and package.json; last changed on 2026-12-02.
-<!-- stamp: adc3d76d671c0d2d -->
+Read from the sheet and package.json; last changed on 2026-12-04.
+<!-- stamp: 549154cd89ac853f -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |

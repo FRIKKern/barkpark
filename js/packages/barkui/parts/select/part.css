@@ -2,7 +2,7 @@
    list it opens over the page in the top layer, each option a <ui-select-item>.
    The trigger has the text field's height and type and UI SDK's --ui-input edge, so a form reads as one. The list
    takes the same edge. The edge does not change on hover: the list's layer is opened by a click, which leaves the
-   pointer resting on the trigger. The highlighted option takes a quiet --ui-muted-pressed fill with --ui-foreground
+   pointer resting on the trigger. The highlighted option takes a quiet --bark-highlight fill with --ui-foreground
    words, one step off the list (the check's quiet highlight); the keys put focus on it, so base.css's ring shows
    where they are. Every other option is text only, and a disabled option takes no fill. The rest of the list is UI SDK's: its ground and shadow, a
    disabled option faded and passed over by the arrows. With no script, each list is printed open under its
@@ -41,7 +41,7 @@ ui-select {
 }
 
 [data-slot="select-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-muted-pressed);
+  background: var(--bark-highlight);
   color: var(--ui-foreground);
 }
 

@@ -12,7 +12,7 @@
    beside it; the look needs that row in the markup, as example.html prints it. The button takes no look under the
    pointer: a click on it opens the list, which leaves the pointer resting there. It holds the chevron as an inline
    SVG in --ui-muted-foreground, turned while the list is open, as the select's trigger does. The list takes the select's look: the text field's --ui-input edge, so it
-   stands at 3:1 against the page, the highlighted option on a quiet --ui-muted-pressed fill and nothing
+   stands at 3:1 against the page, the highlighted option on a quiet --bark-highlight fill and nothing
    else (see the rule), every other option text only, and the chosen option marked by a dot in currentColor. The empty line is
    --ui-foreground. A list printed in place casts no shadow; the live one keeps UI SDK's. At phone width an option
    keeps UI SDK's touch height whatever the pointer, and the typed text is 1rem, the size UI SDK gives a coarse
@@ -145,11 +145,11 @@ ui-combobox-list:not(:defined) {
   color: var(--ui-foreground);
 }
 
-/* The highlighted row: a quiet --ui-muted-pressed fill with --ui-foreground words, one step off the list (the
+/* The highlighted row: a quiet --bark-highlight fill with --ui-foreground words, one step off the list (the
    check's quiet highlight), and nothing else: no bar, no ring, so nothing moves when it lands. Focus stays in the
    text box here, and the box points at the row with aria-activedescendant, so a screen reader reads it. */
 [data-slot="combobox-item"][data-highlighted]:not([data-disabled]) {
-  background: var(--ui-muted-pressed);
+  background: var(--bark-highlight);
   color: var(--ui-foreground);
 }
 
