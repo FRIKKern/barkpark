@@ -8,6 +8,7 @@ defmodule BarkparkWeb.TransactionsControllerTest do
   use BarkparkWeb.ConnCase, async: false
 
   alias Barkpark.{Auth, Content, Tenancy}
+  alias Barkpark.Content.CallerContext
 
   @dataset "hist_tx_ds"
 
@@ -43,7 +44,7 @@ defmodule BarkparkWeb.TransactionsControllerTest do
     admin = "hist-tx-admin-#{System.unique_integer([:positive])}"
     {:ok, _} = Auth.create_token(reader, "reader", @dataset, ["read"], ws.id)
     {:ok, _} = Auth.create_token(admin, "admin", @dataset, ["admin"], ws.id)
-    {:ok, reader: reader, admin: admin}
+    {:ok, reader: reader, admin: admin, scope: scope}
   end
 
   defp call(token, ids, query \\ "") do
@@ -125,6 +126,51 @@ defmodule BarkparkWeb.TransactionsControllerTest do
   test "an id with no readable document lists nothing", %{reader: t} do
     assert [] == call(t, "nope") |> lines()
     assert call(t, "n2,nope") |> lines() |> Enum.all?(&(&1["documentIDs"] == ["n2"]))
+  end
+
+  # Writes attributed to an API token id, as `/v1/data/mutate` stamps them.
+  defp as(token_id, scope),
+    do: [caller_context: %CallerContext{principal_type: :api_token, token_id: token_id}] ++ scope
+
+  test "authors lists only those authors' revisions, before limit", %{reader: t, scope: scope} do
+    attrs = %{"_id" => "w1", "title" => "w1", "content" => %{"body" => "a1"}}
+    {:ok, _} = Content.create_document("note", attrs, @dataset, as("tok-a", scope))
+
+    for {who, body} <- [{"tok-b", "b1"}, {"tok-a", "a2"}, {"tok-b", "b2"}] do
+      edit = %{"doc_id" => "w1", "title" => "w1", "content" => %{"body" => body}}
+      {:ok, _} = Content.upsert_document("note", edit, @dataset, as(who, scope))
+    end
+
+    all = call(t, "drafts.w1") |> lines()
+    assert Enum.map(all, & &1["author"]) == ["tok-a", "tok-b", "tok-a", "tok-b"]
+
+    only_a = call(t, "drafts.w1", "?authors=tok-a") |> lines()
+    assert Enum.map(only_a, &doc(&1)["body"]) == ["a1", "a2"]
+    assert Enum.all?(only_a, &(&1["author"] == "tok-a"))
+
+    newest = call(t, "drafts.w1", "?authors=tok-a&reverse=true") |> lines()
+    assert Enum.map(newest, &doc(&1)["body"]) == ["a2", "a1"]
+
+    # limit counts matching rows: newest-first unfiltered would be b2.
+    assert [one] = call(t, "drafts.w1", "?authors=tok-a&limit=1&reverse=true") |> lines()
+    assert doc(one)["body"] == "a2"
+    assert [first] = call(t, "drafts.w1", "?authors=tok-a&limit=1") |> lines()
+    assert doc(first)["body"] == "a1"
+
+    assert length(call(t, "drafts.w1", "?authors=tok-a,%20tok-b") |> lines()) == 4
+    assert [] == call(t, "drafts.w1", "?authors=nobody") |> lines()
+  end
+
+  test "an empty or over-long authors list answers 400 naming authors", %{reader: t} do
+    long = Enum.map_join(1..101, ",", &"u#{&1}")
+
+    for query <- ["?authors=", "?authors=,%20", "?authors=" <> long] do
+      conn = call(t, "n1", query)
+      assert conn.status == 400
+      error = Jason.decode!(conn.resp_body)["error"]
+      assert error["code"] == "malformed"
+      assert error["details"]["field"] == "authors"
+    end
   end
 
   test "a bad time, a limit past 1,000 or too many ids answer 400", %{reader: t} do
