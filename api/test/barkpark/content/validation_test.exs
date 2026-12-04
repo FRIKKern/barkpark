@@ -755,6 +755,94 @@ defmodule Barkpark.Content.ValidationTest do
     end
   end
 
+  # ─── v2 — Sanity's other number rules ──────────────────────────────────────
+
+  describe "v2 — positive, negative, greaterThan, lessThan, precision" do
+    # The `meta` composite makes the schema v2, where number rules run.
+    defp number_rule_schema(rule) do
+      %{
+        "fields" => [
+          %{"name" => "n", "type" => "number", "validation" => rule},
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "note", "type" => "string"}]
+          }
+        ]
+      }
+    end
+
+    defp number_codes(value, rule, level \\ :errors) do
+      %{"n" => value, "meta" => %{"note" => "ok"}}
+      |> Validation.check_findings(nil, number_rule_schema(rule))
+      |> Map.fetch!(level)
+      |> Enum.map(& &1.code)
+    end
+
+    test "a write of -5 to a positive field is refused" do
+      content = %{"n" => -5, "meta" => %{"note" => "ok"}}
+
+      assert {:error, %{"n" => msgs}} =
+               Validation.validate(content, nil, number_rule_schema(%{"positive" => true}))
+
+      assert Enum.any?(msgs, &String.contains?(&1, "Must be a positive number"))
+    end
+
+    test "positive flags -1, passes 0 and 1 (Sanity's positive() is min(0))" do
+      assert number_codes(-1, %{"positive" => true}) == [:number_not_positive]
+      assert number_codes(0, %{"positive" => true}) == []
+      assert number_codes(1, %{"positive" => true}) == []
+    end
+
+    test "negative flags 0 and 1, passes -1" do
+      assert number_codes(0, %{"negative" => true}) == [:number_not_negative]
+      assert number_codes(1, %{"negative" => true}) == [:number_not_negative]
+      assert number_codes(-1, %{"negative" => true}) == []
+    end
+
+    test "greaterThan and lessThan are strict" do
+      assert number_codes(5, %{"greaterThan" => 5}) == [:number_not_greater_than]
+      assert number_codes(5.01, %{"greaterThan" => 5}) == []
+      assert number_codes(10, %{"lessThan" => 10}) == [:number_not_less_than]
+      assert number_codes(9.99, %{"lessThan" => 10}) == []
+    end
+
+    test "precision 2 flags 1.234, passes 1.23, 1.0 and 7" do
+      assert number_codes(1.234, %{"precision" => 2}) == [:number_too_precise]
+      assert number_codes(0.00001, %{"precision" => 2}) == [:number_too_precise]
+
+      for ok <- [1.23, 1.0, 7] do
+        assert number_codes(ok, %{"precision" => 2}) == []
+      end
+    end
+
+    test "level warning lands in warnings, not errors" do
+      rule = %{"positive" => true, "level" => "warning"}
+      assert number_codes(-1, rule) == []
+      assert number_codes(-1, rule, :warnings) == [:number_not_positive]
+    end
+
+    test "a message override replaces the wording" do
+      rule = %{"lessThan" => 3, "message" => "Too many"}
+      content = %{"n" => 4, "meta" => %{"note" => "ok"}}
+
+      assert [%{code: :custom, message: "Too many"}] =
+               Validation.check_findings(content, nil, number_rule_schema(rule)).errors
+    end
+
+    test "the schema check does not call these keys unknown" do
+      rule = %{
+        "positive" => true,
+        "negative" => true,
+        "greaterThan" => 1,
+        "lessThan" => 9,
+        "precision" => 2
+      }
+
+      assert Barkpark.Content.SchemaUnknownKeys.unknown(number_rule_schema(rule)) == []
+    end
+  end
+
   # ─── v2 — text in a number field is a finding, not a silent string ────────
 
   describe "v2 — a number leaf holding a non-number" do
