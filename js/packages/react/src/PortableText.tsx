@@ -61,9 +61,11 @@ export interface PortableTextComponents {
     Record<string, ComponentType<{ children: ReactNode; value?: unknown; markType: string }>>
   >
   types?: Partial<Record<string, ComponentType<{ value: CustomBlock; isInline?: boolean }>>>
-  list?: Partial<Record<'bullet' | 'number', ComponentType<{ children: ReactNode }>>>
+  /** Keyed by `listItem` type. A type other than bullet/number without an
+   * entry renders as `<ul>` and is reported to `onMissingComponent`. */
+  list?: Partial<Record<string, ComponentType<{ children: ReactNode }>>>
   listItem?: Partial<
-    Record<'bullet' | 'number', ComponentType<{ children: ReactNode; value: PortableTextBlock }>>
+    Record<string, ComponentType<{ children: ReactNode; value: PortableTextBlock }>>
   >
   unknownMark?: ComponentType<{ children: ReactNode; markType: string }>
   unknownBlockStyle?: ComponentType<{ children: ReactNode; value: PortableTextBlock }>
@@ -211,57 +213,70 @@ function renderBlock(
   return createElement('p', { key }, children)
 }
 
-// Renders a run of same-`listItem` blocks as a (possibly nested) list. Items
-// nest by their 1-based `level`: a level-N item becomes a child of the most
-// recent level-(N-1) item; same-level items are siblings. Missing/zero levels
-// render flat (level 1). Custom `components.list`/`listItem` apply at every
-// level. (A list of a DIFFERENT `listItem` type starts its own run upstream, so
-// mixed-type nesting isn't merged — same-type nesting is the common case.)
+// `level` is used as an array length (`stack.length = lvl`), so it MUST be a
+// non-negative integer. `Math.max` alone only clamps the lower bound and
+// coerces numeric strings — a fractional (`1.5`) or non-numeric (`"abc"` → NaN)
+// `level` would slip through and throw `RangeError: Invalid array length`,
+// crashing the entire PortableText render. Floor to an integer ≥ 1.
+function levelOf(block: PortableTextBlock): number {
+  const raw = Number(block.level)
+  return Number.isFinite(raw) ? Math.max(1, Math.floor(raw)) : 1
+}
+
+// Renders a run of list blocks (see PortableText) as nested lists, as
+// @portabletext/toolkit does. Items nest by their 1-based `level`: a level-N
+// item becomes a child of the most recent shallower item; missing/zero levels
+// render flat (level 1). Each item's children split into one sub-list per
+// consecutive `listItem` type, so a numbered level 2 under a bullet renders
+// ul > li > ol. Custom `components.list`/`listItem` apply at every level; a
+// type other than bullet/number with no `components.list` entry renders as
+// <ul> and is reported to onMissingComponent.
 function renderNestedList(
   blocks: PortableTextBlock[],
-  listType: 'bullet' | 'number',
   components: PortableTextComponents,
   miss: Miss | undefined,
   key: string,
-): ReactElement {
-  type TNode = { block: PortableTextBlock; children: TNode[] }
-  const roots: TNode[] = []
+): ReactElement[] {
+  // A parent's children, split into one list per consecutive `listItem` type.
+  type TList = { type: string; items: TNode[] }
+  type TNode = { block: PortableTextBlock; lists: TList[] }
+  const roots: TList[] = []
   const stack: TNode[] = [] // stack[k] = the open node at level k+1
 
   for (const block of blocks) {
-    // `lvl` is used as an array length (`stack.length = lvl`), so it MUST be a
-    // non-negative integer. `Math.max` alone only clamps the lower bound and
-    // coerces numeric strings — a fractional (`1.5`) or non-numeric (`"abc"` →
-    // NaN) `level` would slip through and throw `RangeError: Invalid array
-    // length`, crashing the entire PortableText render. Floor to an integer ≥ 1.
-    const raw = Number(block.level)
-    const lvl = Number.isFinite(raw) ? Math.max(1, Math.floor(raw)) : 1
-    const tnode: TNode = { block, children: [] }
+    const lvl = levelOf(block)
+    const type = block.listItem as string
+    const tnode: TNode = { block, lists: [] }
     if (stack.length > lvl - 1) stack.length = lvl - 1
-    const parent = stack[stack.length - 1]
-    if (parent) parent.children.push(tnode)
-    else roots.push(tnode)
+    const lists = stack.at(-1)?.lists ?? roots
+    const last = lists.at(-1)
+    if (last?.type === type) last.items.push(tnode)
+    else lists.push({ type, items: [tnode] })
     stack[lvl - 1] = tnode
     stack.length = lvl
   }
 
-  const renderLevel = (nodes: TNode[], lkey: string): ReactElement => {
-    const items = nodes.map((tnode, j) => {
-      const liKey = tnode.block._key ?? `${lkey}-${j}`
-      const inline = renderChildren(tnode.block, components, miss)
-      const sub = tnode.children.length > 0 ? renderLevel(tnode.children, `${liKey}s`) : null
-      const liChildren: ReactNode[] = sub ? [...inline, sub] : inline
-      const userLi = components.listItem && components.listItem[listType]
-      if (userLi)
-        return createElement(userLi, { value: tnode.block, key: liKey, children: liChildren })
-      return createElement('li', { key: liKey }, liChildren)
+  const renderLists = (lists: TList[], lkey: string): ReactElement[] =>
+    lists.map(({ type, items }, n) => {
+      const k = `${lkey}~${n}`
+      const lis = items.map((tnode, j) => {
+        const liKey = tnode.block._key ?? `${k}-${j}`
+        const liChildren: ReactNode[] = [
+          ...renderChildren(tnode.block, components, miss),
+          ...renderLists(tnode.lists, `${liKey}s`),
+        ]
+        const userLi = components.listItem?.[type]
+        if (userLi)
+          return createElement(userLi, { value: tnode.block, key: liKey, children: liChildren })
+        return createElement('li', { key: liKey }, liChildren)
+      })
+      const userList = components.list?.[type]
+      if (userList) return createElement(userList, { key: k, children: lis })
+      if (type !== 'bullet' && type !== 'number') miss?.({ _type: type })
+      return createElement(type === 'number' ? 'ol' : 'ul', { key: k }, lis)
     })
-    const userList = components.list && components.list[listType]
-    if (userList) return createElement(userList, { key: lkey, children: items })
-    return createElement(listType === 'bullet' ? 'ul' : 'ol', { key: lkey }, items)
-  }
 
-  return renderLevel(roots, key)
+  return renderLists(roots, key)
 }
 
 function renderType(
@@ -283,9 +298,10 @@ function renderType(
 /**
  * Renders a Portable Text value to React elements.
  *
- * Consecutive `block` nodes with the same `listItem` value are grouped into
- * a single `<ul>` / `<ol>`. Newlines inside a span render as `<br/>` (override
- * with `components.hardBreak`, or `false` to disable). Unknown block styles,
+ * Consecutive list blocks are grouped into a single `<ul>` / `<ol>`, deeper
+ * levels nested inside their parent item, whatever their `listItem` type.
+ * Newlines inside a span render as `<br/>` (override with
+ * `components.hardBreak`, or `false` to disable). Unknown block styles,
  * mark types, and custom `_type`s fall back to optional `unknownBlockStyle` /
  * `unknownMark` / `unknownType` components, or sensible default HTML.
  *
@@ -329,16 +345,24 @@ export function PortableText(props: PortableTextProps): ReactElement {
     }
     const blk = node as PortableTextBlock
     if (blk.listItem) {
-      const listType = blk.listItem
+      // One run holds every following list block that is nested (level > 1)
+      // or level 1 of the run's own type; a level-1 item of another type
+      // starts the next run, a sibling list.
       const blocks: PortableTextBlock[] = []
       const startKey = blk._key ?? String(i)
       while (i < value.length) {
-        const n = value[i]
-        if (!n || n._type !== 'block' || (n as PortableTextBlock).listItem !== listType) break
-        blocks.push(n as PortableTextBlock)
+        const n = value[i] as PortableTextBlock | undefined
+        if (
+          !n ||
+          n._type !== 'block' ||
+          !n.listItem ||
+          (n.listItem !== blk.listItem && levelOf(n) < 2)
+        )
+          break
+        blocks.push(n)
         i++
       }
-      out.push(renderNestedList(blocks, listType, components, miss, startKey))
+      out.push(...renderNestedList(blocks, components, miss, startKey))
       continue
     }
     out.push(renderBlock(blk, components, miss, i))

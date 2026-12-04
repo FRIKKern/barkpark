@@ -1,21 +1,21 @@
 [
  {
-  "name": "PortableText root import — 2026-10-10 rebase (task-8e96278fc4ee7097, renderer chrome words via an explicit per-render ctx): 1196 B -> 1196 B (+0); isolated legacy shim",
+  "name": "PortableText root import — 2026-12-04 (a deeper list item of another type nests inside its parent item, as @portabletext/toolkit does; an unknown list type renders ul and is reported): 1.23 kB measured on main -> about +80 B estimated (not built on the build Macs); limit raised by 0.1 kB; isolated legacy shim",
   "path": "dist/index.mjs",
   "import": "{ PortableText }",
-  "limit": "1.3 KB",
+  "limit": "1.4 KB",
   "gzip": true
  },
  {
-  "name": "PortableDoc client — 2026-11-18 (task-f5d63db9de4b082d, BarkparkImage and core imageUrl read the reference image shape {asset:{_ref}}): 27.67 kB -> 27961 B (about +290 B); limit raised by 0.3 kB, 189 B headroom kept",
+  "name": "PortableDoc client — 2026-12-04 (mixed-type nested lists in the bundled PortableText): 28.1 kB measured on main -> about +80 B estimated; limit raised by 0.1 kB. Before: 2026-11-18, BarkparkImage and core imageUrl read the reference image shape {asset:{_ref}}, 27.67 kB -> 27961 B",
   "path": "dist/index.mjs",
-  "limit": "28.15 KB",
+  "limit": "28.25 KB",
   "gzip": true
  },
  {
-  "name": "RSC server — 2026-11-18 (task-f5d63db9de4b082d, BarkparkImage and core imageUrl read the reference image shape {asset:{_ref}}): 26.67 kB -> 26965 B (about +290 B); limit raised by 0.3 kB, 185 B headroom kept",
+  "name": "RSC server — 2026-12-04 (mixed-type nested lists in the bundled PortableText): 27.1 kB measured on main -> about +80 B estimated; limit raised by 0.1 kB. Before: 2026-11-18, BarkparkImage and core imageUrl read the reference image shape {asset:{_ref}}, 26.67 kB -> 26965 B",
   "path": "dist/server.mjs",
-  "limit": "27.15 KB",
+  "limit": "27.25 KB",
   "gzip": true
  },
  {
@@ -29,9 +29,9 @@
   ]
  },
  {
-  "name": "PortableText subpath — 2026-10-10 rebase (task-8e96278fc4ee7097, renderer chrome words via an explicit per-render ctx): 1327 B -> 1327 B (+0); legacy shim alone",
+  "name": "PortableText subpath — 2026-12-04 (mixed-type nested lists, as the root import entry): 1.36 kB measured on main -> about +80 B estimated; limit raised by 0.1 kB; legacy shim alone",
   "path": "dist/portable-text.mjs",
-  "limit": "1.4 KB",
+  "limit": "1.5 KB",
   "gzip": true
  },
  {

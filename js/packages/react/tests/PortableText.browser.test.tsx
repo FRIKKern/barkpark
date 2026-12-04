@@ -117,6 +117,36 @@ describe('PortableText', () => {
     expect(() => renderToString(<PortableText value={badString} />)).not.toThrow()
   })
 
+  it('nests a numbered level-2 item inside a bullet item (ul > li > ol), as @portabletext/toolkit does', () => {
+    const value: PortableTextNode[] = [
+      { _type: 'block', listItem: 'bullet', level: 1, children: [{ _type: 'span', text: 'a' }] },
+      { _type: 'block', listItem: 'number', level: 2, children: [{ _type: 'span', text: 'b' }] },
+      { _type: 'block', listItem: 'number', level: 2, children: [{ _type: 'span', text: 'c' }] },
+      { _type: 'block', listItem: 'bullet', level: 1, children: [{ _type: 'span', text: 'd' }] },
+    ]
+    const html = renderToString(<PortableText value={value} />)
+    expect(html).toBe('<ul><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ul>')
+  })
+
+  it('a level-1 item of another type still starts a sibling list', () => {
+    const value: PortableTextNode[] = [
+      { _type: 'block', listItem: 'bullet', level: 1, children: [{ _type: 'span', text: 'a' }] },
+      { _type: 'block', listItem: 'number', level: 1, children: [{ _type: 'span', text: 'b' }] },
+    ]
+    const html = renderToString(<PortableText value={value} />)
+    expect(html).toBe('<ul><li>a</li></ul><ol><li>b</li></ol>')
+  })
+
+  it('renders an unknown list type as <ul> and calls onMissingComponent', () => {
+    const value = [
+      { _type: 'block', listItem: 'checklist', level: 1, children: [{ _type: 'span', text: 'x' }] },
+    ] as unknown as PortableTextNode[]
+    const miss = vi.fn()
+    const html = renderToString(<PortableText value={value} onMissingComponent={miss} />)
+    expect(html).toBe('<ul><li>x</li></ul>')
+    expect(miss).toHaveBeenCalledWith({ _type: 'checklist' })
+  })
+
   it('renders a block with missing/invalid children gracefully (no crash)', () => {
     // Loosely-typed query/migration data — a block missing its `children` array.
     // Without the guard, `block.children.map` throws and the whole render dies.
