@@ -96,9 +96,11 @@ defmodule Barkpark.Groq do
 
     tag_project = opts |> Keyword.get(:scope_opts, []) |> Keyword.get(:project_id)
 
+    # One instant per query, as Sanity's `now()`: every evaluator round and
+    # the `resultSourceMap` pass read this value.
     eval_opts = [
       source_map: Keyword.get(opts, :source_map),
-      now: Keyword.get(opts, :now),
+      now: Keyword.get(opts, :now) || DateTime.utc_now(),
       identity: Keyword.get(opts, :identity),
       project_id: Keyword.get(opts, :project_id),
       dataset: dataset
