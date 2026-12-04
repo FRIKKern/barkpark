@@ -25,6 +25,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export do
     Message,
     PublishingDetail,
     ProductSupply,
+    RelatedMaterial,
     Validator
   }
 
@@ -378,7 +379,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export do
         [
           descriptive_detail(book_doc, opts),
           collateral_detail(book_doc, opts),
-          publishing_detail(book_doc, opts)
+          publishing_detail(book_doc, opts),
+          RelatedMaterial.build(book_doc, opts)
         ] ++
         List.wrap(product_supply(book_doc, opts))
 

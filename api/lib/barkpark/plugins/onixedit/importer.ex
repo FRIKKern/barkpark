@@ -337,6 +337,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_descriptive_detail(product_node)
     |> put_collateral_detail(product_node)
     |> put_publishing_detail(product_node)
+    |> put_related_material(product_node)
     |> put_product_supplies(product_node)
     |> prune_empties()
   end
@@ -759,6 +760,70 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp compact_to_iso(other), do: other
+
+  # ── RelatedMaterial (RelatedWork*, RelatedProduct*) ─────────────────────
+
+  defp put_related_material(acc, product_node) do
+    case xpath(product_node, ~x"./RelatedMaterial"o) do
+      nil ->
+        acc
+
+      rm ->
+        works =
+          rm
+          |> xpath(~x"./RelatedWork"l)
+          |> Enum.map(&parse_related_work/1)
+          |> Enum.reject(&empty_map?/1)
+
+        products =
+          rm
+          |> xpath(~x"./RelatedProduct"l)
+          |> Enum.map(&parse_related_product/1)
+          |> Enum.reject(&empty_map?/1)
+
+        block =
+          %{}
+          |> maybe_put("relatedWorks", if(works == [], do: nil, else: works))
+          |> maybe_put("relatedProducts", if(products == [], do: nil, else: products))
+
+        if empty_map?(block), do: acc, else: Map.put(acc, "relatedMaterial", block)
+    end
+  end
+
+  defp parse_related_work(node) do
+    id =
+      case xpath(node, ~x"./WorkIdentifier"o) do
+        nil ->
+          %{}
+
+        id_node ->
+          %{}
+          |> put_scalar(id_node, "WorkIDType", "workIDType")
+          |> put_scalar(id_node, "IDValue", "idValue")
+      end
+
+    %{}
+    |> put_scalar(node, "WorkRelationCode", "workRelationCode")
+    |> maybe_put("workIdentifier", if(empty_map?(id), do: nil, else: id))
+  end
+
+  defp parse_related_product(node) do
+    id =
+      case xpath(node, ~x"./ProductIdentifier"o) do
+        nil ->
+          %{}
+
+        id_node ->
+          %{}
+          |> put_scalar(id_node, "ProductIDType", "productIDType")
+          |> put_scalar(id_node, "IDValue", "idValue")
+      end
+
+    %{}
+    |> put_scalar(node, "ProductRelationCode", "productRelationCode")
+    |> maybe_put("productIdentifier", if(empty_map?(id), do: nil, else: id))
+    |> put_scalar(node, "ProductForm", "productForm")
+  end
 
   # ── ProductSupply ───────────────────────────────────────────────────────
 
