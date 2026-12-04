@@ -274,6 +274,7 @@ defmodule Barkpark.Plugins.Bulldocs do
         # #25) and is deliberately left alone.
         visibility: Map.get(raw, "visibility", "private"),
         fields: Map.get(raw, "fields", []),
+        groups: Map.get(raw, "groups", []),
         dataset: "production"
       }
     end

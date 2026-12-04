@@ -134,6 +134,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_no_bare_required()
     |> validate_array_of()
     |> validate_unique_field_names()
+    |> validate_declared_sets()
     |> validate_rich_text_formats()
     |> validate_inline_field_names()
     |> validate_visible_when_scopes()
@@ -235,6 +236,25 @@ defmodule Barkpark.Content.SchemaDefinition do
 
       _ ->
         changeset
+    end
+  end
+
+  # A field's fieldset and group are ones the schema declares, and no
+  # fieldset or group name is declared twice (`DeclaredSets`). Checked only
+  # when `fields`, `fieldsets` or `groups` changed, so an unrelated update to
+  # an old row is never blocked.
+  defp validate_declared_sets(changeset) do
+    if Enum.any?([:fields, :fieldsets, :groups], &Map.has_key?(changeset.changes, &1)) do
+      problems =
+        Barkpark.Content.SchemaDefinition.DeclaredSets.problems(
+          get_field(changeset, :fields),
+          get_field(changeset, :fieldsets),
+          get_field(changeset, :groups)
+        )
+
+      Enum.reduce(problems, changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
+    else
+      changeset
     end
   end
 

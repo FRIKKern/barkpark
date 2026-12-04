@@ -3,6 +3,10 @@
   "title": "Session",
   "icon": "messages-square",
   "visibility": "private",
+  "groups": [
+    {"name": "meta", "title": "Meta"},
+    {"name": "trail", "title": "Trail"}
+  ],
   "fields": [
     {"name": "title", "title": "Title", "type": "string", "group": "meta",
      "description": "Human-readable session title."},
