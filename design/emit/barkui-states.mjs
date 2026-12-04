@@ -43,7 +43,13 @@ export const stateNames = (fill) => [`${fill}-hover`, `${fill}-pressed`];
 
 /** The 8-bit sRGB colour a screen paints for `c`. */
 export const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
-const css = (rgb) => `hsl(${toHslTriplet(rgb)})`;
+// A colour with no saturation, or at white or black, has no hue. The deriver's
+// hue there is noise from the conversion, so such a colour is written as the
+// plain grey it is, hsl(0 0% L%): the same colour, without a stray hue in the text.
+export const css = (rgb) => {
+  const [h, sat, l] = toHslTriplet(rgb).split(" ");
+  return sat === "0%" || l === "100%" || l === "0%" ? `hsl(0 0% ${l})` : `hsl(${h} ${sat} ${l})`;
+};
 const ok = (c) => srgbToOklch(paint(c));
 const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 

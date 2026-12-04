@@ -41,10 +41,12 @@ defmodule BarkparkWeb.Layouts.StudioLayoutTest do
       assert html =~ ~s|phx-hook="PressAnswer"|
 
       # Brand (Sanity-style): the WORKSPACE is the identity — its avatar
-      # (initial) lives in the scope chip; the standalone "B" square +
+      # (initial) lives in the scope chip; the standalone brand mark (the
+      # Barkpark dog with its tongue out, which replaced the "B" square) +
       # "Barkpark" wordmark render only when no workspace resolves
       # (StudioChrome gives every studio-layout surface one, so never here).
       assert html =~ ~s|class="scope-avatar"|
+      refute html =~ ~s|data-mark="barkpark-dog"|
       refute html =~ ~s|<div class="sidebar-brand-icon">B</div>|
       assert html =~ ~s|class="scope-switcher"|
 

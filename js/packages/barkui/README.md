@@ -6,6 +6,8 @@
   <img alt="The button's section of the BarkUI showroom: every state, with its proof lights" src="docs/images/showroom-light.png">
 </picture>
 
+<sub>The pictures on this page still show the evergreen skin, from before neutral became the default; they are pending a retake (task-4cb4eb035ac1d799).</sub>
+
 **One look for every Barkpark app.** BarkUI is meant to draw the parts our apps are made of, from buttons to page trees, and every block of a PortableDoc document, in one set of skins. What stands today: the sheet of skins, the parts the showroom lists, and the showroom check that proves each one. What is not built yet reads as planned, with no dates. It lives in Barkpark for now as the private package `@barkpark/barkui`.
 
 ## Vision
@@ -32,13 +34,13 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Tuesday 1 December.** The command list, the editor's command palette, the menubar and the tooltip joined the BarkUI showroom, each with its keyboard rows red on a planted break. The check now captures a stage taller than the phone view with an open list over it in pieces of the view, where before it gave up. It reads 2 parts at a time, and the menubar, which timed out at 360 s on main, read in 197 to 233 s. [The full day](../../../docs/news/2026-12-01.md)
-- **Showroom:** the command list filters as you type; the menubar is one Tab stop moved by the arrows; the tooltip names each format button with its shortcut ([#31704](https://github.com/FRIKKern/barkpark/pull/31704), [#31691](https://github.com/FRIKKern/barkpark/pull/31691), [#30683](https://github.com/FRIKKern/barkpark/pull/30683))
-- **Check:** a tall phone stage with an open list is shot in pieces of the view; 2 parts at a time, no part over two thirds of its limit ([#31868](https://github.com/FRIKKern/barkpark/pull/31868), [#33365](https://github.com/FRIKKern/barkpark/pull/33365))
+**Thursday 3 December.** One BarkUI pull request merged. The check now fails by name a control or highlighted row whose ground, the colour behind it, could not be read; before, such a row passed in silence. A selftest row that could not fail on one half now goes red under a planted break, and decision 0006 says the focus ring is held on the base surface. All 22 parts read in under 240 s. [The full day](../../../docs/news/2026-12-03.md)
+- **Check:** an unread ground under a highlighted row or a control is red by name; the wrong-skip row can fail on both halves; 0006 says what the check reads ([#34114](https://github.com/FRIKKern/barkpark/pull/34114))
 
-**Monday 30 November.** The toolbar, the editor's format bar, and the popover, the editor's link box, joined the BarkUI showroom, each with its keyboard rows red on a planted break. The tabs and the segmented control now show UI SDK's own sliding indicator. The check measures a stage where it stands after the page's first full-page shot, and its style guard lets through the sheets UI SDK writes itself. [The full day](../../../docs/news/2026-11-30.md)
-- **Showroom:** the toolbar and the popover, read in every skin, scheme and at phone width; the tabs' and segmented control's indicator slides to the chosen item ([#30686](https://github.com/FRIKKern/barkpark/pull/30686), [#30545](https://github.com/FRIKKern/barkpark/pull/30545), [#29024](https://github.com/FRIKKern/barkpark/pull/29024))
-- **Check:** a stage moved by the first full-page shot is shot where it stands; UI SDK's own hidden and popover sheets pass, a rule written into them fails by name ([#30938](https://github.com/FRIKKern/barkpark/pull/30938), [#30939](https://github.com/FRIKKern/barkpark/pull/30939))
+**Wednesday 2 December.** The autocomplete, the combobox and the trigger menu, an editor's slash menu, joined the BarkUI showroom, each with its keyboard rows red on a planted break. BarkUI's colours turned to ink: the main action and the focus ring take the skin's text colour in every skin, a highlighted row is a quiet grey, and the README pictures were retaken in ink on a hosted runner. With 4 surfaces read instead of 5 and two unused captures skipped, the check took 21.4% less time over its 22 parts on one run. [The full day](../../../docs/news/2026-12-02.md)
+- **Showroom:** the autocomplete fills a link box as you type; the combobox picks one section from a filtered list; the trigger menu opens on / ([#31687](https://github.com/FRIKKern/barkpark/pull/31687), [#31690](https://github.com/FRIKKern/barkpark/pull/31690), [#30692](https://github.com/FRIKKern/barkpark/pull/30692))
+- **Ink:** primary and the focus ring are ink in every skin; a highlighted row is quiet grey, with an ink bar where focus stays in a text box; the README pictures retaken on a hosted runner ([#33814](https://github.com/FRIKKern/barkpark/pull/33814), [#33943](https://github.com/FRIKKern/barkpark/pull/33943), [#33828](https://github.com/FRIKKern/barkpark/pull/33828), [#33875](https://github.com/FRIKKern/barkpark/pull/33875), [#34003](https://github.com/FRIKKern/barkpark/pull/34003), [#34098](https://github.com/FRIKKern/barkpark/pull/34098), [#33820](https://github.com/FRIKKern/barkpark/pull/33820))
+- **Check:** captures no reading uses are skipped; the style guard waits for UI SDK's late reset; the load wall test no longer loads the browser library ([#33864](https://github.com/FRIKKern/barkpark/pull/33864), [#33497](https://github.com/FRIKKern/barkpark/pull/33497), [#34113](https://github.com/FRIKKern/barkpark/pull/34113))
 <!-- news:end -->
 
 ## Where things stand
@@ -48,13 +50,13 @@ The showroom is the one home for which parts exist and what is proven for each: 
 <!-- status:start -->
 | What | Read from the files |
 |---|---|
-| Skins in the sheet | 5: evergreen, charple, ember, fjord, iris |
+| Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
 | Surfaces a part can sit on | 4: base, raised, sunken, inverse |
 | Colour names in the sheet | 15 `--ui-*` (UI SDK's), 211 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
 Read from the sheet and package.json; last changed on 2026-12-02.
-<!-- stamp: afa74f590a20e068 -->
+<!-- stamp: adc3d76d671c0d2d -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |

@@ -755,15 +755,15 @@
     .studio { display: flex; height: 100vh; overflow: hidden; }
 
     /* ── Brand mark ───────────────────────────────────────────────────── */
-    /* All that survives of the legacy admin shell: the "B" square that
-       studio.html.heex renders when no workspace resolves. The .sidebar/
-       .main layout rules that used to surround it had zero template
-       consumers anywhere in api/lib and were deleted. */
+    /* The Barkpark mark (BarkparkWeb.BarkparkMark: the dog with its tongue
+       out) that studio.html.heex renders when no workspace resolves, where the
+       "B" square used to be. Two px a stitch; the dog is ink (currentColor),
+       the tongue carries its own colour. The .sidebar/.main layout rules that
+       used to surround it had zero template consumers anywhere in api/lib and
+       were deleted. */
     .sidebar-brand-icon {
-      width: 28px; height: 28px; border-radius: var(--radius-sm);
-      background: var(--primary); color: var(--primary-fg);
-      display: flex; align-items: center; justify-content: center;
-      font-size: var(--text-base); font-weight: 700;
+      width: 32px; height: 32px; flex: none; display: block;
+      color: var(--fg);
     }
 
     /* ── Typography ───────────────────────────────────────────────────── */
@@ -3622,7 +3622,7 @@
     }
     .scope-title:hover { background: var(--bg-muted); border-color: var(--fg-dim); }
     /* The avatar IS the workspace (its initial; the full name rides the chip
-       tooltip/aria) — same square as .sidebar-brand-icon, chip-sized. */
+       tooltip/aria) — the square the old "B" brand mark used, chip-sized. */
     .scope-avatar {
       width: 22px; height: 22px; border-radius: var(--radius-sm); flex-shrink: 0;
       background: var(--primary); color: var(--primary-fg);

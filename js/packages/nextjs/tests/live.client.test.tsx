@@ -215,6 +215,54 @@ describe('startLiveSubscription', () => {
     expect(handle.unsubscribe).toHaveBeenCalledOnce()
   })
 
+  it('a welcome frame never refreshes; a mutation does', async () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const refresh = vi.fn()
+    const teardown = startLiveSubscription({ client, refresh, debounceMs: 500, devWarnMs: 0 })
+
+    handle.push({ eventId: '', type: 'welcome' })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    vi.advanceTimersByTime(1000)
+    expect(refresh).not.toHaveBeenCalled()
+
+    handle.push({ eventId: '1', type: 'mutation' })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    vi.advanceTimersByTime(500)
+    expect(refresh).toHaveBeenCalledOnce()
+
+    teardown()
+  })
+
+  it('a welcome frame still silences the dev no-event warning', async () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const teardown = startLiveSubscription({
+      client,
+      refresh: () => {},
+      debounceMs: 0,
+      devWarnMs: 5000,
+    })
+
+    handle.push({ eventId: '', type: 'welcome' })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    vi.advanceTimersByTime(6000)
+
+    expect(warnSpy).not.toHaveBeenCalled()
+    teardown()
+    warnSpy.mockRestore()
+  })
+
   it('teardown clears the pending debounce timer (no late refresh)', async () => {
     const handle = makeFakeListenHandle()
     const client = makeFakeClient(handle)
@@ -310,6 +358,19 @@ describe('<BarkparkLive />', () => {
     // Unmount: subscription tears down (HMR-safe)
     unmount()
     expect(handle.unsubscribe).toHaveBeenCalledOnce()
+  })
+  it('mounting on an idle dataset (welcome frame only) never calls router.refresh()', async () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+
+    mount(<BarkparkLive client={client} debounceMs={500} devWarnMs={0} />)
+    handle.push({ eventId: '', type: 'welcome' })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    vi.advanceTimersByTime(2000)
+    expect(routerRefreshMock).not.toHaveBeenCalled()
   })
 })
 

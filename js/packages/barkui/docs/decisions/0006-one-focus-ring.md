@@ -7,6 +7,8 @@ Date: 2026-11-18 · Status: accepted
 |---|---|
 | ![Primary and secondary buttons focused by Tab, light](../images/focus-light.png) | ![Primary and secondary buttons focused by Tab, dark](../images/focus-dark.png) |
 
+<sub>These pictures still show the evergreen skin, from before neutral became the default; they are pending a retake (task-4cb4eb035ac1d799).</sub>
+
 ## Context
 
 When each part draws its own focus ring, rings differ from part to part and a part that forgets one is unusable by keyboard.
@@ -15,7 +17,7 @@ When each part draws its own focus ring, rings differ from part to part and a pa
 
 `css/base.css` draws one ring for every part, in the last layer so no part's own shadow can cover it: a 2px gap in `--ui-background`, a 2px edge in `--ui-ring-border`, then the pale `--ui-ring` halo. The ring is ink, the skin's text colour, as the main action is; the halo is that ink at 0.15 alpha. The gap keeps the edge off a filled control, so the ring shows around an ink button too; the edge reads against the ground. A transparent outline sits on the edge and shows in forced-colours mode.
 
-A part never draws its own: the lint refuses a focus rule or an outline in `part.css`. The check holds the ring's edge at 3:1 or more on every Tab stop, in every skin and scheme; the sheet test holds it at 3:1 off the ground and off the halo on every surface and depth.
+A part never draws its own: the lint refuses a focus rule or an outline in `part.css`. The check holds the ring's edge at 3:1 or more on every Tab stop on the base surface, in every skin and scheme; the sheet test holds the ring at 3:1 off the ground and off the halo on every surface and depth.
 
 ## What would change it
 

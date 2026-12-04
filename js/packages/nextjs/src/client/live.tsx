@@ -64,7 +64,8 @@ export interface BarkparkLiveProps {
 
 /**
  * Mounts a server-sent-events subscription to the configured Barkpark client and
- * triggers a debounced `router.refresh()` on each event. Renders nothing.
+ * triggers a debounced `router.refresh()` on each mutation event (the welcome
+ * frame sent on connect does not refresh). Renders nothing.
  *
  * Edge guard: throws synchronously in render AND inside the subscription when
  * `@barkpark/core`'s {@link detectEdgeRuntime} returns a signal. A plain browser
@@ -247,14 +248,16 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
 
   // Fire-and-forget consumer loop: errors are handled INSIDE (the catch
   // below), so the promise is deliberately unawaited — `void` marks that
-  // intent for the linter. The loop body ignores the event payload (any
-  // event just bumps the debounce window), hence the unnamed iteration.
+  // intent for the linter. Any event proves the stream is alive (it silences
+  // the dev warning), but only a mutation bumps the debounce window: the
+  // server sends a welcome frame on every connect, and refreshing on it
+  // would cost a wasted server render on each page load and reconnect.
   void (async () => {
     try {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      for await (const _evt of handle) {
+      for await (const evt of handle) {
         if (disposed) return
         firstEventReceived = true
+        if (evt.type !== 'mutation') continue
         if (timerId !== null) clearTimeout(timerId)
         timerId = setTimeout(() => {
           timerId = null

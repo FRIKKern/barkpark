@@ -143,7 +143,7 @@ Server cache: every successful `connect` upserts into `known_servers` in `~/.con
 
 ## `bp migrate`
 
-Copies documents between saved servers. Dry-run by default; `--yes` gates writes. Cloud-target guard prints `⚠ writing N docs to <url> [cloud]`. Uses `createOrReplace` mutations keyed by `_id` (both drafts and published via `perspective=raw`). 50 docs/batch, paged 100 at a time from source.
+Copies documents between servers or datasets (`--to-dataset`). Dry-run by default; `--yes` writes. Cloud targets print `⚠ writing N docs to <url> [cloud]`. `createOrReplace` by `_id` (drafts and published, `perspective=raw`), 50 docs/batch, paged 100. `--media` copies media first (other server only).
 
 ```bash
 bp migrate local barkpark               # dry-run plan (nothing written)

@@ -180,4 +180,28 @@ defmodule BarkparkWeb.Components.Fields.CompositeFieldTest do
       assert html =~ "deeply nested"
     end
   end
+
+  describe "text subfield rows" do
+    defp text_sub_rows(sub) do
+      field = %Field{name: "seo", type: "composite", fields: [sub]}
+      html = render_component(&CompositeField.composite_field/1, %{field: field, value: %{}})
+      [_, rows] = Regex.run(~r{<textarea[^>]*rows="([^"]*)"}, html)
+      rows
+    end
+
+    test "rows on the subfield (kept in raw) sets the textarea height" do
+      sub = %Field{name: "description", type: "text", raw: %{"type" => "text", "rows" => 2}}
+      assert text_sub_rows(sub) == "2"
+    end
+
+    test "options.rows sets it too" do
+      sub = %Field{name: "description", type: "text", options: %{"rows" => 5}}
+      assert text_sub_rows(sub) == "5"
+    end
+
+    test "a non-integer rows falls back to 3" do
+      sub = %Field{name: "description", type: "text", raw: %{"rows" => "x"}}
+      assert text_sub_rows(sub) == "3"
+    end
+  end
 end

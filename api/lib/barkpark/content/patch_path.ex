@@ -157,7 +157,8 @@ defmodule Barkpark.Content.PatchPath do
 
   @doc """
   Insert `items` relative to the array item at `segs` (`:before`, `:after`) or
-  in its place (`:replace`). The last segment must select an array item.
+  in its place (`:replace`). The last segment must select an array item. On an
+  empty array, `:before`/`:after` index 0 or -1 puts `items` in it.
   """
   @spec insert(term(), [segment], :before | :after | :replace, list()) ::
           {:ok, term()} | :unmatched | error
@@ -168,6 +169,10 @@ defmodule Barkpark.Content.PatchPath do
       {:error, "an insert path must end in an array item selector such as [_key==\"…\"] or [-1]"}
     else
       update_container(data, parent_segs, fn
+        # Sanity's first append into an empty array: after [-1] or before [0].
+        [] when position != :replace and last in [{:index, 0}, {:index, -1}] ->
+          {:ok, items}
+
         list when is_list(list) ->
           case item_index(list, last) do
             nil ->
