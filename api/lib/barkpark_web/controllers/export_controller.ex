@@ -19,7 +19,7 @@ defmodule BarkparkWeb.ExportController do
        `Ecto.Query.CastError` INSIDE the already-chunked response, where
        `phoenix_ecto`'s CastError→400 mapping cannot reach it. The caller got a
        200 with an empty body and no terminating chunk; nothing was logged.
-       `validate_type/1` now refuses the request with a real 400 while the conn
+       `parse_types/2` now refuses the request with a real 400 while the conn
        is still unchunked.
 
     2. **Say so when the stream fails anyway.** Everything after
@@ -56,9 +56,9 @@ defmodule BarkparkWeb.ExportController do
   @stream_timeout :timer.minutes(10)
 
   def export(conn, %{"dataset" => dataset} = params) do
-    with {:ok, type} <- validate_type(params["type"]),
+    with {:ok, types} <- parse_types(params["type"], "type"),
          {:ok, perspective} <- resolve_perspective(conn, params) do
-      stream_export(conn, dataset, if(type, do: [type: type], else: []), perspective)
+      stream_export(conn, dataset, if(types, do: [types: types], else: []), perspective)
     else
       {:refuse_perspective, value} ->
         # Refused before `send_chunked/2`, the same door and envelope every
@@ -69,17 +69,11 @@ defmodule BarkparkWeb.ExportController do
               "published, drafts and raw"
         )
 
-      :error ->
+      {:error, message} ->
         # Refused BEFORE `send_chunked/2` — the status line is still ours to
         # choose, which is the whole point of validating here rather than
         # letting the cast blow up inside the chunked body.
-        ErrorResponse.emit_custom(
-          conn,
-          400,
-          "invalid_filter",
-          "the `type` filter must be a single string — a repeated or nested " <>
-            "`type` parameter (`?type[]=post`, `?type[k]=post`) is not supported"
-        )
+        ErrorResponse.emit_custom(conn, 400, "invalid_filter", message)
     end
   end
 
@@ -94,7 +88,7 @@ defmodule BarkparkWeb.ExportController do
   @max_types 50
 
   def sanity_export(conn, %{"dataset" => dataset} = params) do
-    case parse_types(params["types"]) do
+    case parse_types(params["types"], "types") do
       {:ok, types} ->
         perspective = if AnonPerspective.anon_pinned?(conn), do: :published, else: :raw
         filter = if(types, do: [types: types], else: []) ++ [shape: &sanity_shape/2]
@@ -109,9 +103,13 @@ defmodule BarkparkWeb.ExportController do
     doc |> DocumentSource.to_sanity() |> DocumentSource.put_item_types(schema)
   end
 
-  defp parse_types(nil), do: {:ok, nil}
+  # `?type` (/v1) and `?types` (Sanity) read alike: a comma list of at most
+  # @max_types valid names, and a blank value means every type. The value is
+  # query-string input, so a list or map shape (`?type[]=post`) is refused here,
+  # before the stream, rather than cast inside the chunked body.
+  defp parse_types(nil, _param), do: {:ok, nil}
 
-  defp parse_types(raw) when is_binary(raw) do
+  defp parse_types(raw, param) when is_binary(raw) do
     names = raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
 
     cond do
@@ -119,26 +117,20 @@ defmodule BarkparkWeb.ExportController do
         {:ok, nil}
 
       length(names) > @max_types ->
-        {:error, "`types` takes at most #{@max_types} type names, got #{length(names)}"}
+        {:error, "`#{param}` takes at most #{@max_types} type names, got #{length(names)}"}
 
       bad = Enum.find(names, &(not type_name?(&1))) ->
-        {:error, "`types` names an invalid type: #{inspect(bad)}"}
+        {:error, "`#{param}` names an invalid type: #{inspect(bad)}"}
 
       true ->
         {:ok, Enum.uniq(names)}
     end
   end
 
-  defp parse_types(_other),
-    do: {:error, "`types` must be one comma-separated string, as in ?types=post,author"}
+  defp parse_types(_other, param),
+    do: {:error, "`#{param}` must be one comma-separated string, as in ?#{param}=post,author"}
 
   defp type_name?(name), do: Regex.match?(~r/\A[A-Za-z0-9_][A-Za-z0-9_.:-]{0,254}\z/, name)
-
-  # `type` is query-string input with nothing to override it, so its SHAPE is
-  # attacker-chosen. Only a bare string (or nothing) may reach the query.
-  defp validate_type(nil), do: {:ok, nil}
-  defp validate_type(type) when is_binary(type), do: {:ok, type}
-  defp validate_type(_other), do: :error
 
   # WHICH LENS, AND WHO GETS WHICH DEFAULT.
   #
@@ -278,10 +270,9 @@ defmodule BarkparkWeb.ExportController do
   defp count(counter), do: :counters.get(counter, 1)
 
   defp filter_label(filter) do
-    case filter[:types] || filter[:type] do
+    case filter[:types] do
       nil -> "*"
-      types when is_list(types) -> Enum.join(types, ",")
-      type -> type
+      types -> Enum.join(types, ",")
     end
   end
 

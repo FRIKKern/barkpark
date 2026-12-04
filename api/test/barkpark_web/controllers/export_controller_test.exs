@@ -135,6 +135,78 @@ defmodule BarkparkWeb.ExportControllerTest do
     assert reader["body"] == "x"
   end
 
+  # ── ?type: a comma list, blank means every type ─────────────────────────────
+
+  defp export_ids(query) do
+    resp =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer exp-admin-token")
+      |> get("/v1/data/export/#{@dataset}?perspective=raw&#{query}")
+
+    assert resp.status == 200
+
+    resp.resp_body
+    |> String.split("\n", trim: true)
+    |> Enum.map(fn line -> Jason.decode!(line)["_id"] end)
+    |> Enum.sort()
+  end
+
+  defp export_refused(query) do
+    resp =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer exp-admin-token")
+      |> get("/v1/data/export/#{@dataset}?#{query}")
+
+    assert resp.status == 400
+    refute resp.state == :chunked
+    Jason.decode!(resp.resp_body)["error"]
+  end
+
+  defp author_doc! do
+    Content.upsert_schema(
+      %{
+        "name" => "author",
+        "title" => "Author",
+        "visibility" => "public",
+        "fields" => [%{"name" => "name", "type" => "string"}]
+      },
+      @dataset
+    )
+
+    {:ok, _} =
+      Content.create_document(
+        "author",
+        %{"doc_id" => "drafts.a1", "title" => "A1", "content" => %{"name" => "Ada"}},
+        @dataset
+      )
+  end
+
+  test "?type=post,author streams both types and nothing else" do
+    author_doc!()
+
+    assert export_ids("type=post,author") == ["drafts.a1", "drafts.p1"]
+    assert export_ids("type=post") == ["drafts.p1"]
+  end
+
+  test "a blank ?type= streams every type" do
+    author_doc!()
+
+    assert export_ids("type=") == ["drafts.a1", "drafts.p1", "drafts.s1"]
+    assert export_ids("type=") == export_ids("")
+  end
+
+  test "51 types or an invalid type name is a 400 before the stream starts" do
+    many = Enum.map_join(1..51, ",", &"t#{&1}")
+
+    assert %{"code" => "invalid_filter", "message" => message} = export_refused("type=#{many}")
+    assert message =~ "at most 50"
+
+    assert %{"code" => "invalid_filter", "message" => bad} =
+             export_refused("type=post,#{URI.encode_www_form("no good")}")
+
+    assert bad =~ "invalid type"
+  end
+
   test "encrypted field never exports plaintext to a non-admin (ciphertext-at-rest)" do
     enc = FieldCipher.encrypt("ssn-secret", "dataset:#{@dataset}")
 
