@@ -323,10 +323,8 @@ func (m model) renderPaneItem(item PaneItem, width int, selected, isCursor, isDo
 		// Bulk mark (space — bulk.go): marked rows swap the leading space for
 		// a highlighted ✓, same physical width so nothing shifts.
 		lead := " "
-		if item.Doc != nil && m.marked != nil {
-			if _, ok := m.marked[strings.TrimPrefix(item.Doc.ID, "drafts.")]; ok {
-				lead = lipgloss.NewStyle().Bold(true).Foreground(highlight).Render("✓")
-			}
+		if item.Doc != nil && m.markIndex(strings.TrimPrefix(item.Doc.ID, "drafts.")) >= 0 {
+			lead = lipgloss.NewStyle().Bold(true).Foreground(highlight).Render("✓")
 		}
 
 		line1 := fmt.Sprintf("%s%s %s", lead, dot, style.Render(title))
