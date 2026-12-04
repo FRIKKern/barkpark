@@ -72,7 +72,7 @@ One document; 404 if missing or schema `"private"`. Takes `?fields=`/`?expand=` 
 
 ### 5b/5c. Graph reads + history [token]
 
-`/v1/data/{backlinks,related,tags,counts,history,revision}`: [doc](contracts/document-graph-and-history.md). [Sanity transactions](contracts/sanity-history.md).
+`/v1/data/{backlinks,related,tags,counts,history,revision}`: [doc](contracts/document-graph-and-history.md). [Sanity history](contracts/sanity-history.md).
 
 ## 6. `POST /w/:ws/p/:proj/v1/data/mutate/:dataset` [token]
 
