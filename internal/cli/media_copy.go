@@ -464,17 +464,9 @@ func (m *importMedia) resolve(rows []*importRow) error {
 		if err := json.Unmarshal(raw[len(prefix):len(raw)-1], &doc); err != nil {
 			return fmt.Errorf("line %d: %v", r.Line, err)
 		}
-		info := map[string]any{}
-		if fi, ok := doc["fileInfo"]; ok {
-			_ = json.Unmarshal(fi, &info)
-		}
-		info["path"] = path
-		info["url"] = "/media/files/" + path
-		fi, err := json.Marshal(info)
-		if err != nil {
+		if err := setAssetFilePath(doc, path); err != nil {
 			return err
 		}
-		doc["fileInfo"] = fi
 		body, err := json.Marshal(doc)
 		if err != nil {
 			return err

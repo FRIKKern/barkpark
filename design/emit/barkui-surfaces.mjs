@@ -34,8 +34,8 @@
 // it passes on their ground; where it does not, the deriver's contrast walk
 // (aaWalk: OKLCH lightness moved, hue and chroma held) moves it until
 // destructive reads at 4.5:1 and the fill stands at 3:1 against the ground, and
-// a walked fill takes the deriver's on-accent pick (warm white or near ink) as
-// its -foreground. Each -text reads at 4.5:1 on the ground.
+// a walked fill takes the deriver's text-on-fill pick, onAccent (warm white or
+// near ink), as its -foreground. Each -text reads at 4.5:1 on the ground.
 //
 // Each tone also has a soft fill, -soft, for soft controls (a destructive
 // button, a soft badge) that draw the tone's -text on it: the tone's hue and
@@ -73,14 +73,14 @@ const TONE_ROLES = TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
 export const SURFACE_ROLES = [
   "background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "accent", "selected",
+  "primary", "primary-foreground", "ring", "ring-border", "selected",
   ...TONE_ROLES, "destructive",
   ...STATE_FILLS.flatMap(([fill]) => stateNames(fill)),
 ];
 export const DEPTHS = [-2, -1, 1, 2, 3];
 export const depthKey = (n) => (n < 0 ? `m${-n}` : String(n));
 // The name a part reads for a role: UI SDK's --ui-* or BarkUI's --bark-*.
-const BARK_ROLES = new Set(["accent", "selected", ...TONE_ROLES, ...TONES.flatMap((t) => stateNames(`${t}-soft`))]);
+const BARK_ROLES = new Set(["selected", ...TONE_ROLES, ...TONES.flatMap((t) => stateNames(`${t}-soft`))]);
 export const pointedName = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 
 const SUNKEN_LIGHT = 0.028;
@@ -151,7 +151,7 @@ function tonesOn(b, ground) {
   for (const t of TONES) {
     const fill = walkTo(b[t], ground, 3, -side);
     let fg = fill === b[t] ? b[`${t}-foreground`] : css(parseColor(onAccent(fill).color));
-    // A walked fill's on-accent pick that reads under 4.5:1 on it is walked
+    // A walked fill's text-on-fill pick that reads under 4.5:1 on it is walked
     // away from the fill until it does; the fill keeps its place on the ground.
     if (fill !== b[t] && contrast(fg, fill) < 4.5) fg = walkTo(fg, fill, 4.5);
     out[t] = fill;

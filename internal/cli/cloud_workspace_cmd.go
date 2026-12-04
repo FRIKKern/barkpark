@@ -840,7 +840,17 @@ func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace
 	if cerr != nil {
 		return 0, false, cerr, exitGeneric
 	}
-	n, copyErr := io.Copy(f, resp.Body)
+	// The declared size (else ref.maxBytes) bounds the read: a longer body
+	// stops one byte over and fails below.
+	var body io.Reader = resp.Body
+	limit, bounded := ref.maxBytes, ref.maxBytes > 0
+	if ref.sizeKnown {
+		limit, bounded = ref.size, true
+	}
+	if bounded {
+		body = io.LimitReader(resp.Body, limit+1)
+	}
+	n, copyErr := io.Copy(f, body)
 	if closeErr := f.Close(); closeErr != nil && copyErr == nil {
 		copyErr = closeErr
 	}
@@ -851,6 +861,10 @@ func fetchOneBlob(client *http.Client, pacer *mediaPacer, base, token, workspace
 		// bytes in place is only half honest.
 		_ = os.Remove(dest)
 		return 0, false, copyErr, exitGeneric
+	}
+	if bounded && n > limit {
+		_ = os.Remove(dest)
+		return 0, false, fmt.Errorf("size mismatch: the server sent more than %d bytes", limit), exitGeneric
 	}
 	if !ref.sizeKnown {
 		return n, false, nil, exitOK
@@ -1020,6 +1034,11 @@ type mediaBlobRef struct {
 	// "asset-<id>" (Barkpark.Plugins.Media.Assets). "" when the bundle
 	// declares no id column.
 	id string
+	// query is a raw query string added to the file URL (an image transform,
+	// `bp media download --transform`); "" reads the original bytes.
+	query string
+	// maxBytes bounds a read whose size is not known (a rendition); 0 is no bound.
+	maxBytes int64
 }
 
 // assetID is the id of the asset document this file belongs to, or "" when
