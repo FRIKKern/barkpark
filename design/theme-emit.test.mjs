@@ -14,6 +14,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARTIFACTS, themePalette, loadThemes, TEMPLATE_TOKENS_MARKER_BEGIN } from "./emit.mjs";
+import { BARKUI_DEFAULT_SKIN, barkuiSkins } from "./emit/barkui.mjs";
+import { DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
@@ -276,9 +278,12 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 
 // ── the BarkUI sheet: today's skins under UI SDK's variable names ────────────
 // api/priv/barkui/tokens.css is one more whole generated file. It must carry
-// every shipped skin x {light, dark} under BarkUI's names, and each value must be
+// every BarkUI skin x {light, dark} under BarkUI's names, and each value must be
 // the same string the Studio region writes for the slot it comes from, so the two
-// can never drift. The names and their Studio sources are written out here, not
+// can never drift. BarkUI's skins (barkuiSkins) are its own skins in
+// design/barkui-skins/, neutral first as the default, then Barkpark's themes.
+// A skin of BarkUI's own has no Studio region on disk, so these tests build
+// Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
 // read from the module, so a rename on either side reds this test.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
 const BARKUI_SOURCES = {
@@ -364,8 +369,8 @@ function arms(value) {
 test("BarkUI sheet: every skin carries exactly the table's names, each a light-dark() of Studio's light and dark strings", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
-  assert.ok(themes.length > 1, "loadThemes() returned too few skins for this check to mean anything");
+  const themes = barkuiSkins();
+  assert.ok(themes.length > 1, "barkuiSkins() returned too few skins for this check to mean anything");
 
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
@@ -452,7 +457,7 @@ test("BarkUI sheet: the focus ring is ink, its edge 3:1 off every ground and its
 test("BarkUI sheet: the surface and depth rules point the names parts read at one surface", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const rules = cssRules(sheet.build(loadThemes()));
+  const rules = cssRules(sheet.build(barkuiSkins()));
   const index = (selector) => rules.findIndex((r) => r.selectors.includes(selector));
   // Base is the default, and a skin element starts its subtree on base, as in the BarkUI base.
   const base = rules[index('[data-surface="base"]')];
@@ -479,7 +484,7 @@ test("BarkUI sheet: the surface and depth rules point the names parts read at on
 test("BarkUI sheet: every surface reads in every skin and mode, raised and sunken differ from base, depth steps are ordered", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
   const L = (v) => srgbToOklch(v).L;
   for (const { name } of themes) {
@@ -515,7 +520,7 @@ const VALUE = new RegExp(`^(?:light-dark\\(${COLOUR}, ${COLOUR}\\)|${COLOUR}|var
 test("BarkUI sheet: every declared value is a colour pair, a colour or a pointer, and every surface has every role", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
   let seen = 0;
   for (const r of rules)
@@ -541,6 +546,9 @@ test("BarkUI sheet: every declared value is a colour pair, a colour or a pointer
 const SOURCE_TONE_FLOORS = {
   "evergreen/light": { success: 4.5, warning: 3.88, danger: 4.5, info: 3.67 },
   "evergreen/dark": { success: 2.22, warning: 1.93, danger: 3.19, info: 3.67 },
+  // neutral pins evergreen's state colours, so its pairs are evergreen's.
+  "neutral/light": { success: 4.5, warning: 3.88, danger: 4.5, info: 3.67 },
+  "neutral/dark": { success: 2.22, warning: 1.93, danger: 3.19, info: 3.67 },
   "charple/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
   "charple/dark": { success: 2.37, warning: 2.52, danger: 2.62, info: 2.5 },
   "ember/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
@@ -554,7 +562,7 @@ const SOURCE_TONE_FLOORS = {
 test("BarkUI sheet: tones and fills read on every surface, in every skin and mode", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
   // Every (status fill, onStatus foreground) pair the colour source writes, as
@@ -598,7 +606,7 @@ test("BarkUI sheet: tones and fills read on every surface, in every skin and mod
 function eachSurface(f) {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
   let n = 0;
   for (const { name } of themes) {
@@ -662,7 +670,7 @@ test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
 // Raised in light is left out: its shadow marks it (the light raised panel is its own task).
 const DARK_RAISED_STEP = 1.1, SUNKEN_STEP = 1.05, RIM_STEP = 1.25;
 test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, with or without a depth", () => {
-  const css = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build(loadThemes());
+  const css = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build(barkuiSkins());
   const rim = ':where([data-surface="sunken"]) {\n  box-shadow: inset 0 0 0 1px var(--bark-sunken-rim);\n}';
   const both = ':where([data-surface="sunken"][data-depth="1"], [data-surface="sunken"][data-depth="2"], [data-surface="sunken"][data-depth="3"]) {\n  box-shadow: inset 0 0 0 1px var(--bark-sunken-rim), var(--ui-shadow, 0 0 #0000);\n}';
   const shadow = css.indexOf(':where([data-depth="1"], [data-depth="2"], [data-depth="3"]) {');
@@ -828,11 +836,14 @@ test("BarkUI sheet: on each ground the muted and soft fills sit on one side, awa
 
 // A tone's text walks only to read on its soft fill's states. On every ground
 // it keeps its tone: OKLCH hue within 1 degree of Studio's tone text, at least
-// TONE_TEXT_CHROMA of its chroma (the least any walk keeps is charple's light
-// sunken warning text, 0.91), and at least Studio's contrast on the ground.
-const TONE_TEXT_CHROMA = 0.9;
+// TONE_TEXT_CHROMA of its chroma (the least any walk keeps is neutral's dark
+// raised info text, 0.893: neutral's grey raised ground in dark walks the blue
+// a little lighter, where sRGB holds less of its chroma; among the other skins
+// the least is charple's dark raised info text, 0.905), and at least Studio's
+// contrast on the ground.
+const TONE_TEXT_CHROMA = 0.89;
 test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const studio = cssRules(build("layouts/root.html.heex", themes));
   const misses = [];
   eachSurface((at, mode, s, get) => {
@@ -860,7 +871,7 @@ test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
 test("BarkUI sheet: the control edge stands at 3:1 on every surface and stays quieter than text", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
   let checked = 0;
   for (const { name } of themes) {
@@ -879,14 +890,20 @@ test("BarkUI sheet: the control edge stands at 3:1 on every surface and stays qu
   assert.equal(checked, themes.length * 2 * SURFACES.length);
 });
 
-test("BarkUI sheet: one rule per skin under both namings, and the scheme attributes set color-scheme", () => {
+// A Barkpark theme is one rule under both namings, data-skin and Studio's
+// data-bp-theme. A skin of BarkUI's own is no Studio theme, so it is named by
+// data-skin alone.
+test("BarkUI sheet: one rule per skin, Barkpark's themes under both namings, and the scheme attributes set color-scheme", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
+  const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
+  const barkpark = new Set(loadThemes().map((t) => t.name));
   for (const { name } of themes) {
     const rule = ruleFor(rules, `[data-skin="${name}"]`);
-    assert.ok(rule && rule.selectors.includes(`[data-bp-theme="${name}"]`), `${name}: skin rule lacks [data-bp-theme]`);
+    assert.ok(rule, `${name}: no skin rule`);
+    if (barkpark.has(name)) assert.ok(rule.selectors.includes(`[data-bp-theme="${name}"]`), `${name}: skin rule lacks [data-bp-theme]`);
+    else assert.ok(!rules.some((r) => r.selectors.includes(`[data-bp-theme="${name}"]`)), `${name} is BarkUI's own skin, yet a rule names it as [data-bp-theme]`);
   }
   // One form: no selector ties a skin to a scheme.
   for (const r of rules)
@@ -908,6 +925,81 @@ test("BarkUI sheet: one rule per skin under both namings, and the scheme attribu
   assert.ok(at('[data-theme="light"]', "color-scheme") > at(":root", "color-scheme"), "light scheme rule must follow the :root default");
   // A skin design/themes/ does not ship must be absent.
   assert.equal(ruleFor(rules, '[data-skin="__no_such_theme__"]'), undefined);
+});
+
+// The default. BarkUI's default skin is neutral, ink on paper, and it is the
+// sheet's first skin, the one :root carries. Barkpark's own theme list and its
+// default theme stay as they were: neutral is BarkUI's alone.
+test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's themes and default theme are unchanged", () => {
+  assert.equal(BARKUI_DEFAULT_SKIN, "neutral");
+  const skins = barkuiSkins().map((t) => t.name);
+  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's five themes");
+  const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());
+  const named = rules.flatMap((r) => r.selectors.filter((x) => /^\[data-skin="[\w-]+"\]$/.test(x)).map((x) => ({ name: x.slice(12, -2), r })));
+  assert.deepEqual(named.map((n) => n.name), skins, "the sheet's skin rules are not BarkUI's skins, in order");
+  const root = named.filter((n) => n.r.selectors.includes(":root"));
+  assert.deepEqual(root.map((n) => n.name), ["neutral"], ":root does not carry neutral alone");
+  // Barkpark's own: the same five themes in the same order, and the same default.
+  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris"]);
+  assert.equal(DEFAULT_THEME, "evergreen");
+  // No generated file outside the BarkUI sheet names neutral as a theme.
+  for (const a of ARTIFACTS) {
+    const text = readFileSync(join(here, "..", a.path), "utf8");
+    assert.ok(!/data-bp-theme="neutral"/.test(text), `${a.path} names neutral as a Barkpark theme`);
+  }
+});
+
+// A colour the sheet writes is a true grey when it is hsl(0 0% L%), at any alpha:
+// no hue and no saturation, so zero chroma.
+const GREY = /^hsl\(0 0% [\d.]+%(?: \/ [\d.]+)?\)$/;
+// Neutral's own values, as { "--bark-<surface>-<role>": { light, dark } }.
+function neutralVars() {
+  const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());
+  const rule = ruleFor(rules, '[data-skin="neutral"]');
+  assert.ok(rule, "the sheet has no neutral skin");
+  return Object.fromEntries(Object.entries(rule.vars).map(([n, v]) => [n, arms(v)]));
+}
+
+// Neutral is ink on paper. Every colour it writes is a true grey (zero chroma),
+// on every surface, depth and scheme, except the state colours: each tone, its
+// text, its soft fill and their states, and destructive, which keep evergreen's.
+test("BarkUI sheet: neutral's greys have zero chroma, on every surface, depth and scheme", () => {
+  const v = neutralVars();
+  const misses = [];
+  let read = 0;
+  for (const [name, pair] of Object.entries(v)) {
+    const role = name.replace(/^--bark-(?:base|raised|sunken|inverse)-/, "");
+    if (/^(?:success|warning|danger|info)(?:-|$)|^destructive$/.test(role)) continue;
+    for (const mode of ["light", "dark"]) {
+      read++;
+      if (!GREY.test(pair[mode])) misses.push(`neutral/${mode}: ${name} is ${pair[mode]}, not a true grey`);
+    }
+  }
+  assert.ok(read >= 2 * SURFACES.length * (ROLES.length - 1 - 6 * TONES.length), `read only ${read} values`);
+  assert.deepEqual(misses, []);
+});
+
+// Neutral has no accent: the page is pure white and #0a0a0a ink in light, and
+// the same ink and 95% white in dark; on every surface the focus ring's edge is
+// the ink, its halo the ink at its alpha, the main action ink, and the
+// highlighted row (muted-pressed) and the selected fill are greys.
+test("BarkUI sheet: neutral has no accent: ring, primary and highlight are ink or grey", () => {
+  const v = neutralVars();
+  const get = (s, r, mode) => v[`--bark-${s}-${r}`][mode];
+  assert.deepEqual(v["--bark-base-background"], { light: "hsl(0 0% 100%)", dark: "hsl(0 0% 3.9%)" });
+  assert.deepEqual(v["--bark-base-foreground"], { light: "hsl(0 0% 3.9%)", dark: "hsl(0 0% 95%)" });
+  const misses = [];
+  for (const mode of ["light", "dark"])
+    for (const s of SURFACES) {
+      const at = `neutral/${mode}/${s}`, ink = get(s, "foreground", mode);
+      if (!GREY.test(ink)) misses.push(`${at}: the ink ${ink} is not a grey`);
+      if (get(s, "ring-border", mode) !== ink) misses.push(`${at}: the focus edge is ${get(s, "ring-border", mode)}, not the ink ${ink}`);
+      if (get(s, "ring", mode) !== ink.replace(/\)$/, " / 0.15)")) misses.push(`${at}: the focus halo is ${get(s, "ring", mode)}, not the ink at 0.15`);
+      if (get(s, "primary", mode) !== ink) misses.push(`${at}: primary is ${get(s, "primary", mode)}, not the ink ${ink}`);
+      for (const r of ["primary-hover", "primary-pressed", "muted", "muted-hover", "muted-pressed", "selected"])
+        if (!GREY.test(get(s, r, mode))) misses.push(`${at}: ${r} is ${get(s, r, mode)}, not a grey`);
+    }
+  assert.deepEqual(misses, []);
 });
 
 test("templates: the artifact DERIVES its theme blocks — an injected theme appears, unnamed by any literal", () => {

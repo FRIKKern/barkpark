@@ -1,6 +1,6 @@
 // The selftest's cases for highlighted rows (check/highlight.mjs, docs/PARTS.md "Highlighted rows"): each planted
 // break turns the skins light off by its own name. Each runs on the part it breaks, its views narrowed to the drive's
-// skin (a states list, proofs.mjs viewSkins), on base: every plant here fails in evergreen light on base.
+// skin (a states list, proofs.mjs viewSkins), on base: every plant here fails in the first skin's light on base (neutral, the default).
 import { appendFileSync, existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { each, inDemo } from './plants.mjs'

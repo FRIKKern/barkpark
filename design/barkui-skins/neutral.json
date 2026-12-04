@@ -1,0 +1,53 @@
+{
+  "name": "neutral",
+  "_note": "BarkUI's default skin: ink on paper with no accent anywhere. It is a BarkUI skin only, not a Barkpark theme: design/emit/barkui.mjs reads it (barkuiSkins), and no Studio, Cloud, Go or Elixir artifact does, so it does not live in design/themes/. It has a theme's shape so derive.mjs reads it unchanged. The accent is the ink in each mode, because derive requires one and BarkUI reads no accent slot. `tint: none` sets the grey ladder's OKLCH chroma to 0, so every grey is a true grey. The state colours are pinned to evergreen's exact values, because the status formula scales a tone's chroma by the accent's, and a grey accent would dull every state.",
+  "tint": "none",
+  "modes": {
+    "light": {
+      "bg": "0 0% 100%",
+      "ink": "0 0% 3.9%",
+      "accent": "0 0% 3.9%"
+    },
+    "dark": {
+      "bg": "0 0% 3.9%",
+      "ink": "0 0% 95%",
+      "accent": "0 0% 95%"
+    }
+  },
+  "overrides": {
+    "status.ok.light": "142 72% 26%",
+    "status.ok.dark": "142 52% 52%",
+    "status.warn.light": "35 92% 38%",
+    "status.warn.dark": "38 94% 56%",
+    "status.danger.light": "0 68% 42%",
+    "status.danger.dark": "0 82% 66%",
+    "status.info.light": "217.2 91.2% 59.8%",
+    "status.info.dark": "217.2 91.2% 59.8%",
+    "onStatus.danger-fg.light": "0 0% 98%"
+  },
+  "_overrideReasons": {
+    "status.ok.light": "state colours unchanged: evergreen's exact value (the formula scales status chroma by the accent's, and this accent is grey)",
+    "status.ok.dark": "state colours unchanged: evergreen's exact value",
+    "status.warn.light": "state colours unchanged: evergreen's exact value",
+    "status.warn.dark": "state colours unchanged: evergreen's exact value",
+    "status.danger.light": "state colours unchanged: evergreen's exact value",
+    "status.danger.dark": "state colours unchanged: evergreen's exact value",
+    "status.info.light": "state colours unchanged: evergreen's exact value",
+    "status.info.dark": "state colours unchanged: evergreen's exact value",
+    "onStatus.danger-fg.light": "state colours unchanged: evergreen's exact near-white on the danger fill"
+  },
+  "_aaExceptions": [],
+  "passthrough": [
+    "presence",
+    "sheetCf",
+    "matchQuality",
+    "provider",
+    "statusHealth",
+    "statusChrome",
+    "errorPage",
+    "readerInfo",
+    "lifecycle",
+    "instanceLifecycle",
+    "authButton"
+  ]
+}

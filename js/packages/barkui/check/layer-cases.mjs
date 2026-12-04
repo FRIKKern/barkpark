@@ -386,6 +386,8 @@ async function unreadStop() {
 // Four runs hold the top-layer readings and the census (each plant asserts its own fail), each under the selftest's
 // time for one case: the first reads the named popover open, the second unnamed boxes open and a named box late,
 // the third the named hint open, the fourth the boxes the census must name.
+// Every view the skins light reads: each skin of the sheet in light and dark.
+const VIEWS = 2 * skinNames(readFileSync(tokensPath, 'utf8')).length
 const BOXES_CSS = [faint('button-pop', 8), faint('button-open', 72), faint('button-tip', 136), faint('button-hint', 200)].join('\n')
 /** What one open state and the looks after real input cost on this runner, for the record (the hosted job prints it). */
 const measured = (p) => {
@@ -396,7 +398,7 @@ const measured = (p) => {
 /** The first run's rows: the named popover read open. `m` is the part's measure of its layers. */
 const popoverRows = (m) => ({
   'a named popover, opened by a click, read open': both(/with #button-pop open: drawn text [\d.]+:1 at div#button-pop "Saved two minutes ago"/),
-  'every layer that opens at once read in every view': () => m?.readings === 10,
+  'every layer that opens at once read in every view': () => m?.readings === VIEWS,
 })
 /** The second run's rows: boxes no layer names read open, and a named box that opens late. */
 const unnamedRows = () => ({
@@ -408,7 +410,7 @@ const unnamedRows = () => ({
 /** The third run's rows: the named hint read open. `m` is the part's measure of its layers. */
 const hintRows = (m) => ({
   'a named hint, opened by hover, read open': both(/with #button-hint open: drawn text [\d.]+:1 at div#button-hint "Shown on hover"/),
-  'the named hint read in every view': () => m?.readings === 10,
+  'the named hint read in every view': () => m?.readings === VIEWS,
 })
 /** The fourth run's rows: every box the census must name. `n` is the looks made. */
 const censusRows = (n) => ({
@@ -456,7 +458,7 @@ const skipRows = {
   missed: {
     'every reading took no capture with every graphic unpainted, and every reading with the list open none behind it': () => {
       const s = said(skipsNow())
-      return s.layer === 10 && s.graphics === s.readings && s.under === s.layer
+      return s.layer === VIEWS && s.graphics === s.readings && s.under === s.layer
     },
     'a CSS background image in the text colour under an item, which no reading counts as a graphic: its label does not draw': menuBoth(new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-rename "Rename"`)),
     'a black picture loaded from a URL under an item, which no reading counts as a graphic: its label does not draw in light': menuSays('skins', new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-archive "Archive"`)),
@@ -465,14 +467,14 @@ const skipRows = {
   clear: {
     'every reading with the list open took the capture behind it': () => {
       const s = said(skipsNow())
-      return s.layer === 10 && s.under === 0
+      return s.layer === VIEWS && s.under === 0
     },
     'a list with no fill in light and a fill half see-through in dark, over a faint item fill: the fill is under 3:1 against what the page draws behind the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
   },
   oneSkin: {
     [`the readings with the list open took the capture behind it in ${CLEAR_SKIN}'s two views alone`]: () => {
       const s = said(skipsNow())
-      return s.layer === 10 && s.under === 8
+      return s.layer === VIEWS && s.under === VIEWS - 2
     },
     [`a list with no fill in ${CLEAR_SKIN} alone, over a faint item fill there: the fill is under 3:1 in both of its views`]: menuBoth(new RegExp(`^${CLEAR_SKIN} (light|dark) ${esc(OPEN)}text-only ui-menu-item#menu-page-duplicate`)),
     'and in no view of another skin': (p) => ['skins', 'schemes'].every((l) => menuReasons(p, l).filter((f) => faintAt('menu-page-duplicate', 'Duplicate').test(f)).every((f) => f.startsWith(`${CLEAR_SKIN} `))),
