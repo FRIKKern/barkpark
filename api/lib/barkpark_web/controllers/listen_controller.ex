@@ -12,7 +12,7 @@ defmodule BarkparkWeb.ListenController do
     # `?types=`, `?perspective=` and `filter[…]` narrow the stream server-side
     # (task-684369333a0f0deb). A value the stream cannot honour is refused
     # HERE, before any subscription or chunk, as a plain 400.
-    case ListenFilter.parse(params) do
+    case ListenFilter.parse(params, conn.path_params) do
       {:ok, lf} ->
         capped_stream(conn, dataset, params, lf)
 
@@ -307,6 +307,7 @@ defmodule BarkparkWeb.ListenController do
     matched =
       case Barkpark.Groq.query("(#{q.text})[0...#{@seed_cap + 1}]._id", q.params,
              dataset: dataset,
+             project_id: Map.get(q, :project_id),
              perspective: :raw,
              scope_opts: scope
            ) do

@@ -347,7 +347,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// ── History (`H`, editor only) — revision list + diff-vs-current
-	//    (history.go). Read-only; restore stays in Studio / the API. ──
+	//    (history.go). R R on a row restores it as the draft. ──
 	if key == "H" && m.focus.Target == FocusEditor {
 		m.openHistoryView()
 		return m, nil
