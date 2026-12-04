@@ -183,24 +183,23 @@ func TestRefPickerEmptyErrorMapping(t *testing.T) {
 	}
 }
 
-// cacheRefTitlesFor marks a reference "broken" with a "" sentinel. It used to
-// gate that on len(docs) > 0, a proxy wrong in BOTH directions: a FAILED read
-// marked nothing (right, by luck) but so did a SUCCESSFUL read of an empty
-// type — leaving a genuinely dangling reference unflagged.
-func TestCacheRefTitlesMarksBrokenOnlyOnASuccessfulRead(t *testing.T) {
+// cacheRefTitlesFor marks a reference "broken" with a "" sentinel. Only a 404
+// on the referenced id is evidence the target is gone; a failed read must
+// mark nothing.
+func TestCacheRefTitlesMarksBrokenOnlyOnNotFound(t *testing.T) {
 	schema := &Schema{
 		Name:   "post",
 		Fields: []Field{{Name: "author", Type: FieldReference, RefType: "person"}},
 	}
 
-	// A successful read of an EMPTY type: the reference is genuinely dangling.
-	ok := modelAgainst(t, 200, emptyPage)
+	// A 404 on the referenced id: the reference is genuinely dangling.
+	ok := modelAgainst(t, 404, `{"error":"not_found"}`)
 	ok.selectedDoc = &Doc{ID: "p1", Values: map[string]string{"author": "person-gone"}}
 	ok.editorSchema = schema
 	ok.refTitles = map[string]string{}
 	ok.cacheRefTitlesFor(schema)
 	if title, marked := ok.refTitles["person-gone"]; !marked || title != "" {
-		t.Errorf("a successful read of an empty type must mark the dangling ref broken; got (%q, %v)", title, marked)
+		t.Errorf("a 404 on the referenced id must mark the dangling ref broken; got (%q, %v)", title, marked)
 	}
 
 	// A FAILED read: we learned nothing, so nothing may be marked broken.

@@ -258,9 +258,15 @@ func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 }
 
 // cacheRefTitlesFor resolves the titles of reference values already set on the
-// opened document — one Query per reference field whose value is not yet in
-// the cache — so the field renders "Title  id" instead of a bare id. Called on
-// editor open (drill-in / search drill); fields with no value are skipped.
+// opened document — one direct read of the referenced id per reference field
+// whose value is not yet in the cache — so the field renders "Title  id"
+// instead of a bare id. Called on editor open (drill-in / search drill); fields
+// with no value are skipped.
+//
+// It reads the id itself, not the whole refType list: a list read gets the
+// server's default 100-row page, so a valid target past that page was marked
+// not found. The read uses the client's perspective (the TUI's "drafts"), so a
+// draft-only target resolves just as it does in the picker list.
 func (m *model) cacheRefTitlesFor(schema *Schema) {
 	if schema == nil {
 		return
@@ -276,22 +282,18 @@ func (m *model) cacheRefTitlesFor(schema *Schema) {
 		if _, ok := m.refTitles[val]; ok {
 			continue
 		}
-		docs, outcome := m.ds.QueryResult(f.RefType, "")
+		doc, outcome := m.ds.GetPerspectiveResult(f.RefType, val, m.ds.Perspective)
 		if m.refTitles == nil {
 			m.refTitles = make(map[string]string)
 		}
-		for i := range docs {
-			m.refTitles[publishedID(docs[i].ID)] = docs[i].Title
-		}
-		// The whole refType list was just fetched; a value still missing
-		// from it points at a deleted doc. The "" sentinel means "checked,
-		// not found" — renderField shows the broken-reference warning. A
-		// FAILED fetch returns zero docs and would mark every ref broken,
-		// so only mark when the READ SUCCEEDED. This replaces a len(docs)>0
-		// proxy that was wrong in BOTH directions: it stayed silent about a
-		// genuinely broken ref whenever the type happened to be empty, and it
-		// could not see a successful read that returned nothing.
-		if _, ok := m.refTitles[val]; !ok && outcome == apiclient.DocReadOK {
+		switch {
+		case outcome == apiclient.DocReadOK && doc.Title != "":
+			m.refTitles[val] = doc.Title
+		case outcome == apiclient.DocReadNotFound:
+			// The "" sentinel means "checked, not found" — renderField shows
+			// the broken-reference warning. Only a 404 says the target is
+			// gone; a refused, failed or unreachable read proves nothing, so
+			// it leaves the ref unmarked and the field shows the bare id.
 			m.refTitles[val] = ""
 		}
 	}

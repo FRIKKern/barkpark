@@ -53,6 +53,9 @@ func refServer(mutates *[][]byte) http.HandlerFunc {
 		case strings.Contains(r.URL.Path, "/v1/data/query/production/post"):
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"result":{"documents":[` + postWithRefJSON + `]}}`))
+		case strings.Contains(r.URL.Path, "/v1/data/doc/production/author/author-1"):
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"result":{"_id":"drafts.author-1","_type":"author","_draft":true,"title":"Alice"}}`))
 		case strings.Contains(r.URL.Path, "/v1/data/query/production/author"):
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"result":{"documents":` + authorDocsJSON + `}}`))
@@ -230,6 +233,47 @@ func TestReferenceFieldRendersResolvedTitle(t *testing.T) {
 	}
 	if !strings.Contains(out, "author-1") {
 		t.Errorf("reference field must keep the id beside the title:\n%s", out)
+	}
+}
+
+// The bug this pins: the title lookup read the whole target type, which gets
+// the server's default 100-row page, so a valid target past that page was
+// drawn "not found". The lookup must read the referenced id itself, and only a
+// 404 on that read marks the reference broken.
+func TestCacheRefTitlesReadsTheReferencedIDPastTheFirstPage(t *testing.T) {
+	var page strings.Builder
+	for i := 0; i < 100; i++ {
+		if i > 0 {
+			page.WriteString(",")
+		}
+		fmt.Fprintf(&page, `{"_id":"author-%d","_type":"author","title":"Author %d"}`, i, i)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/v1/data/query/production/author"):
+			_, _ = w.Write([]byte(`{"result":{"documents":[` + page.String() + `]}}`))
+		case strings.HasSuffix(r.URL.Path, "/v1/data/doc/production/author/author-101"):
+			_, _ = w.Write([]byte(`{"result":{"_id":"author-101","_type":"author","title":"Ada"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	schema := &Schema{Name: "post", Fields: []Field{{Name: "author", Type: FieldReference, RefType: "author"}}}
+	m := model{ds: apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t", Dataset: "production"})}
+	m.editorSchema = schema
+
+	m.selectedDoc = &Doc{ID: "p1", Values: map[string]string{"author": "author-101"}}
+	m.cacheRefTitlesFor(schema)
+	if got := m.refTitles["author-101"]; got != "Ada" {
+		t.Errorf("refTitles[author-101] = %q, want Ada (the target is past the first 100 documents)", got)
+	}
+
+	m.selectedDoc = &Doc{ID: "p1", Values: map[string]string{"author": "author-gone"}}
+	m.cacheRefTitlesFor(schema)
+	if title, marked := m.refTitles["author-gone"]; !marked || title != "" {
+		t.Errorf("a 404 on the referenced id must mark it broken; got (%q, %v)", title, marked)
 	}
 }
 
