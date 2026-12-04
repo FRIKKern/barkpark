@@ -88,6 +88,7 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	importRestoreWarned = false
 	var path string
 	overwrite := false
+	missing := false
 	dryRun := g.dryRun
 	yes := g.yes
 	fromLine := 0
@@ -102,6 +103,9 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		switch key {
 		case "--overwrite":
 			overwrite = true
+			i++
+		case "--missing":
+			missing = true
 			i++
 		case "--dry-run":
 			dryRun = true
@@ -151,7 +155,7 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		default:
 			if strings.HasPrefix(a, "-") && a != "-" {
 				return usageErrf(out, func() { usageImport(out, false) },
-					"unknown import flag %q (want --dry-run / --overwrite / --from-line / --batch-bytes / --media / --replace-media / --schemas / --yes)", a)
+					"unknown import flag %q (want --dry-run / --overwrite / --missing / --from-line / --batch-bytes / --media / --replace-media / --schemas / --yes)", a)
 			}
 			if path != "" {
 				return usageErrf(out, func() { usageImport(out, false) }, "import takes one file; got %q and %q", path, a)
@@ -162,6 +166,9 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 	}
 	if path == "" {
 		return usageErrf(out, func() { usageImport(out, false) }, "import needs the NDJSON file a `bp export` wrote")
+	}
+	if missing && overwrite {
+		return usageErrf(out, func() { usageImport(out, false) }, "--missing skips the documents that exist and --overwrite replaces them; give one")
 	}
 	if replaceMedia && mediaDir == "" {
 		return usageErrf(out, func() { usageImport(out, false) }, "--replace-media works only with --media <dir>")
@@ -271,8 +278,14 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 			r.Action = "overwrite"
 			// The asset document of a file this import uploads is created by
 			// the upload, so it is overwritten on every run, not refused.
+			// --missing skips every other row the target already holds, as
+			// Sanity's `dataset import --missing` does.
 			if media == nil || !media.owns(r) {
-				collisions = append(collisions, r.ID)
+				if missing {
+					r.Action = "skip"
+				} else {
+					collisions = append(collisions, r.ID)
+				}
 			}
 		} else {
 			r.Action = "create"
@@ -324,9 +337,10 @@ func runImport(out *writer, g globals, ctx manifest.Context, args []string) int 
 		details, _ := json.Marshal(map[string]any{"ids": collisions})
 		msg := fmt.Sprintf("import: %d document(s) in %s already exist in %s and would be replaced: %s. Nothing was written.",
 			len(collisions), path, scope, strings.Join(collisions, ", "))
-		if !renderErrorEnvelopeRemedy(out, "conflict", msg, "", "re-run with --overwrite to replace them, or import into an empty dataset", details, "") {
+		remedy := "re-run with --overwrite to replace them or --missing to skip them, or import into an empty dataset"
+		if !renderErrorEnvelopeRemedy(out, "conflict", msg, "", remedy, details, "") {
 			out.userErr("%s", msg)
-			out.errf("  hint: re-run with --overwrite to replace them, or import into an empty dataset")
+			out.errf("  hint: %s", remedy)
 			humanErrorCode(out, "conflict")
 		}
 		return exitConflict
@@ -850,7 +864,7 @@ func importRenderPlan(out *writer, path, scope string, rows []*importRow, batche
 	out.outf("%d to create, %d to overwrite, %d to skip, in %d batch(es)",
 		counts["create"], counts["overwrite"], counts["skip"], batches)
 	if len(refusedIDs) > 0 {
-		out.outf("a real run would be refused: %d document(s) already exist: %s. Add --overwrite to replace them.",
+		out.outf("a real run would be refused: %d document(s) already exist: %s. Add --overwrite to replace them or --missing to skip them.",
 			len(refusedIDs), strings.Join(refusedIDs, ", "))
 	}
 }
@@ -862,7 +876,7 @@ func usageImport(out *writer, toStdout bool) {
 	if toStdout {
 		p = out.outf
 	}
-	p("usage: bp import <file.ndjson | sanity-export.tar.gz> [--dry-run] [--overwrite] [--from-line N] [--batch-bytes N] [--media <dir>] [--replace-media] [--schemas <file>] [--yes]")
+	p("usage: bp import <file.ndjson | sanity-export.tar.gz> [--dry-run] [--overwrite | --missing] [--from-line N] [--batch-bytes N] [--media <dir>] [--replace-media] [--schemas <file>] [--yes]")
 	p("")
 	p("Restore a `bp export` NDJSON backup into the active dataset (set it with -d).")
 	p("")
@@ -879,6 +893,9 @@ func usageImport(out *writer, toStdout bool) {
 	p("                     or skipped, and write nothing")
 	p("  --overwrite        replace documents that already exist in the target. Without it")
 	p("                     the import refuses and names the ids that exist")
+	p("  --missing          create only the documents the target lacks and skip the ids")
+	p("                     it already holds. A published row is skipped when its id or")
+	p("                     its draft exists. Cannot be combined with --overwrite")
 	p("  --from-line N      resume a failed import: skip every row applied before the row")
 	p("                     on line N. A failed batch prints the line to resume from")
 	p("  --batch-bytes N    request body cap. By default batches are packed to 5000000")
