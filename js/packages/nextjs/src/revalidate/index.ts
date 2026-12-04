@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-import { revalidateTag, revalidatePath } from 'next/cache'
+import { revalidateTag as nextRevalidateTag, revalidatePath } from 'next/cache'
 import { formatTagPrefix } from '../tag-prefix'
+
+// Next 16 takes a cache-life profile as revalidateTag's second argument and
+// deprecates the one-argument form. `{ expire: 0 }` expires the tag at once,
+// which is what the one-argument form did. Next 15 types the function with one
+// parameter and ignores the second at runtime, so the cast is safe on both.
+const revalidateTag = nextRevalidateTag as (tag: string, profile: { expire: number }) => void
 
 /**
  * Payload accepted by {@link revalidateBarkpark}.
@@ -188,7 +194,7 @@ export function revalidateBarkpark(payload?: RevalidatePayload | string): void {
     }
   }
 
-  for (const tag of tags) revalidateTag(tag)
+  for (const tag of tags) revalidateTag(tag, { expire: 0 })
 
   // Path-based revalidation. The env-gate was already enforced at the top of
   // the function, so these calls can fire unconditionally here.
