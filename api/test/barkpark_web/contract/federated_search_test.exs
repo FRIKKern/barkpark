@@ -140,4 +140,21 @@ defmodule BarkparkWeb.Contract.FederatedSearchTest do
     # Media surface unchanged by the view param.
     assert is_map(body["results"]["media"])
   end
+
+  test "?perspective=draft is a 400 malformed naming perspective, not published hits",
+       %{conn: conn} do
+    resp = get(conn, "/v1/search/test", %{"q" => "phoenix", "perspective" => "draft"})
+
+    body = json_response(resp, 400)
+    assert body["error"]["code"] == "malformed"
+    assert body["error"]["details"]["parameter"] == "perspective"
+    assert body["error"]["details"]["received"] == "draft"
+    refute Map.has_key?(body, "results")
+  end
+
+  test "?perspective=drafts is still answered", %{conn: conn} do
+    resp = get(conn, "/v1/search/test", %{"q" => "phoenix", "perspective" => "drafts"})
+
+    assert is_map(json_response(resp, 200)["results"])
+  end
 end
