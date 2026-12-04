@@ -232,9 +232,8 @@ function frozen(traces) {
 /** The keys' drive for highlighted rows (docs/PARTS.md "Highlighted rows"), once per part whose stage holds a
     row: each layer opened by its own input, and each live text box of a stage with no layer focused, then
     ArrowDown. Each row the highlight moves to is read where focus is: on the row (the ring marks it), or in a text
-    box that names its list and points at it (the row needs the ink bar), or neither (red by name). The rows found
-    driven from a text box must be exactly those check/highlight.mjs BAR_ROWS names among the stage's rows. Then each
-    row slot that needs the bar is read once right to left. Its own page, at 1440px. */
+    box that names its list and points at it (a screen reader reads the row), or neither (red by name). Its own
+    page, at 1440px. */
 export async function keyFails(ctx, part) {
   if (!holdsRows(part.example)) return []
   const page = await open(ctx)
@@ -255,10 +254,7 @@ export async function keyFails(ctx, part) {
         await root((r, k) => window.__barkCheck.focusBox([r, k]), i)
         await down()
       }
-    const slots = await root((r, roles) => [...new Set([...r.querySelectorAll(roles.map((x) => `[role="${x}"]`).join(', '))].map((el) => el.dataset.slot ?? ''))], ROWS.roles)
-    fails.push(...keyVerdict(seen, slots))
-    const rtl = await root((r) => window.__barkCheck.rtlBars(r))
-    fails.push(...rtl.fails)
+    fails.push(...keyVerdict(seen))
     const placed = await rowMoves(ctx, part, page, 1440)
     await stillStyled(ctx, page, 'keys')
     fails.push(...placed)

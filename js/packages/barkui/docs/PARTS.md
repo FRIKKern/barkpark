@@ -179,37 +179,33 @@ matches; a rule or a pair nobody judges fails the part by name.
   under the control at … could not be read, so its boundary cannot be measured at 3:1").
 - Highlighted rows. A row is an option or a menu item that UI SDK marks `data-highlighted`; a disabled one is
   read as any disabled control (`check/boundary.mjs`, `check/highlight.mjs`).
-  - Where focus stays in a text box while the keys move the highlight (command, combobox, autocomplete, trigger
-    menu: `BAR_ROWS`), the row is only the box's `aria-activedescendant`, and no ring marks it. Its boundary is
-    then a 2px ink bar on its leading edge, its `::before` placed out of flow: at least 2px wide, the row's full
-    height inside its edge, starting on its left edge (its right edge right to left), and at 3:1 against the
-    row's fill and against the list's ground ("highlighted row at … has no ink bar on its leading edge"; "control
-    boundary 2.40:1 at … by its ink bar against its row's fill, needs 3:1"). Once per part the first pinned
-    highlighted row of each such slot is read in a right-to-left list ("… is not on the leading edge in RTL").
-  - Every other highlighted row has focus (the menu's, the menubar's, the select's), so base.css's ring shows
-    where the keys are. Its boundary passes at 3:1, or as a quiet highlight: a fill at least one step off the list
-    as the sheet defines a step a person sees (`STEP` 1.12:1 and `STEP_L` 0.03 of OKLCH lightness,
+  - A highlighted row is a quiet fill and nothing else, in every list: no bar on an edge (the owner, 2026-12-04).
+    Its boundary passes at 3:1, or as a quiet highlight: a fill at least one step off the list as the sheet
+    defines a step a person sees (`STEP` 1.12:1 and `STEP_L` 0.03 of OKLCH lightness,
     `design/emit/barkui-states.mjs`; a test holds the two equal). The rows at rest are text-only, so the
     highlighted row is the only shaded one, and its words are held to 4.5:1 on its fill like any text. A quiet
     row's reading is printed as `highlight` ("highlighted rows 1.27:1 or more off the list, one step"), apart
     from the 3:1 boundary line; under a step it fails ("highlighted row 1.01:1 off its list at … by its fill,
     …, needs 1.12:1 and 0.03 lightness (one step)").
-  - A row's list ground that cannot be read fails by name, bar or quiet fill alike, as any control's does ("the
-    ground under the highlighted row at … could not be read, so its highlight cannot be measured against its
-    list").
+  - A bar fails by name: a `::before` or `::after` on the row that paints a fill, an edge or a shadow ("…
+    draws a bar in its ::before"), or an edge on the row's left or right side alone ("… draws a bar on its left
+    edge alone"). A fast test also fails a part.css whose highlighted-row rule draws either.
+  - Where the keys put focus on the row (the menu, the menubar's lists, the select), base.css's ring shows where
+    they are too. Where focus stays in a text box (the command list, the combobox, the autocomplete, the trigger
+    menu), the box points at the row with `aria-activedescendant`, so a screen reader reads it; there the quiet
+    step (1.12:1 or more) is all a person sees of the highlight, with no ring, by the owner's choice.
+  - A row's list ground that cannot be read fails by name, as any control's does ("the ground under the
+    highlighted row at … could not be read, so its highlight cannot be measured against its list").
   - Nothing moves when the highlight lands: once per part, on every surface at 1440px and at 390px as a phone
     shows it (a skin and a scheme change no layout), each highlighted row that is not live (outside an open box,
     without focus, pointed at by no `aria-activedescendant`) is read with and without `data-highlighted`, and
     its box and each line of its text must stand where they stood, to 0.5px ("… moves its text when
     highlighted").
-  - The keys find the rows that need the bar. Once per part whose stage holds a row, on a page of its own, the
-    check opens each layer by its own input (or, with no layer, focuses each live text box), presses ArrowDown,
-    and reads each row the highlight moved to: focus on the row is the ring's case; focus in an input or a
-    textarea that names the row's list in `aria-controls` and points at it with `aria-activedescendant` is the
-    bar's; anything else fails by name ("keys move the highlight to … while focus stays in …: the row needs the
-    ink bar"). The slots found driven from a text box must be exactly those `BAR_ROWS` names among the stage's
-    rows, so a new list whose focus stays in a text box cannot slip in unmarked; a test holds `BAR_ROWS` as an
-    exact set.
+  - The keys' drive. Once per part whose stage holds a row, on a page of its own, the check opens each layer by
+    its own input (or, with no layer, focuses each live text box), presses ArrowDown, and reads each row the
+    highlight moved to: focus on the row, or focus in an input or a textarea that names the row's list in
+    `aria-controls` and points at it with `aria-activedescendant`, passes; anything else fails by name ("keys
+    move the highlight to … while focus stays in …: a screen reader is not told where the keys are").
 - part.css is judged as the browser parses it, not only as text. The text lint refuses any backslash
   (so no escape can spell a name one way for the lint and another for the browser), braces that do not
   balance, and any at-rule but the three `@media` conditions below. Then the check parses part.css in

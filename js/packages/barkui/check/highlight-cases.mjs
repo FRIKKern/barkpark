@@ -33,20 +33,15 @@ const quietRows = {
   'a plain button on the quiet fill, held to 3:1': partSays('menu', /control boundary 1\.\d\d:1 at button#menu-q-plain "Plain" by its fill, needs 3:1/),
   'a highlight whose words fade under 4.5:1': partSays('menu', /drawn text [\d.]+:1 at ui-menu-item#menu-q-faint/),
 }
+// A highlighted row is its quiet fill alone: a bar drawn on it, in a pseudo-element or as one side's edge, is red by
+// name, and so is a text box that drives the highlight without pointing at the row.
 const barRows = {
   combobox: {
-    'a bar left off a combobox row': partSays('combobox', /highlighted row at div#combobox-pin-food "Food" has no ink bar on its leading edge/),
-    'a text box that drops aria-controls once its list opens': partSays('combobox', /the keys on the highlight: keys move the highlight to .* while focus stays in input#combobox-section-input .*the row needs the ink bar/),
+    'a bar drawn in a combobox row\'s ::before': partSays('combobox', /highlighted row at div#combobox-pin-food "Food" draws a bar in its ::before/),
+    'a text box that drops aria-controls once its list opens': partSays('combobox', /the keys on the highlight: keys move the highlight to .* while focus stays in input#combobox-section-input .*a screen reader is not told where the keys are/),
   },
   command: {
-    'a bar laid in flow on a command row': partSays('command', /highlighted row at div#command-pin-highlighted "Italic" moves/),
-  },
-  autocomplete: {
-    "a bar in the row's own fill": partSays('autocomplete', /control boundary 1\.00:1 at div#autocomplete-pin-links "\/docs\/links" by its ink bar against its row's fill, needs 3:1/),
-  },
-  'trigger-menu': {
-    "a bar in the list's ground": partSays('trigger-menu', /control boundary 1\.00:1 at div#trigger-menu-pin-code "Code block" by its ink bar against the list ground, needs 3:1/),
-    'a bar placed by left, not by the leading edge': partSays('trigger-menu', /the keys on the highlight: ink bar at div#trigger-menu-pin-code "Code block" is not on the leading edge in RTL/),
+    'a bar drawn as the left edge of a command row': partSays('command', /highlighted row at div#command-pin-highlighted "Italic" draws a bar on its left edge alone/),
   },
 }
 
@@ -69,43 +64,22 @@ export const HIGHLIGHT_CASES = [
     expect: each(quietRows),
   },
   {
-    name: 'highlighted rows, the bar: a combobox row with no bar, and a text box that drops aria-controls once its list opens, each fail by name',
+    name: "highlighted rows, no bar: a combobox row that draws a bar in its ::before, and a text box that drops aria-controls once its list opens, each fail by name",
     part: 'combobox',
     only: ['skins'],
     layers: true,
     states: ['#combobox-section-input'],
     plant: (d) => demoWith(d, "  { const box = root.querySelector('#combobox-section-input'); new MutationObserver(() => box.hasAttribute('aria-controls') && box.removeAttribute('aria-controls')).observe(box, { attributes: true, attributeFilter: ['aria-controls'] }) }"),
-    css: '#combobox-pin-food::before { content: none; }',
+    css: '#combobox-pin-food { position: relative; }\n#combobox-pin-food::before { content: ""; position: absolute; inset-block: 0; inset-inline-start: 0; inline-size: 2px; background: var(--ui-foreground); }',
     expect: each(barRows.combobox),
   },
   {
-    name: 'highlighted rows, the bar: a command row whose bar is laid in flow fails by name',
+    name: 'highlighted rows, no bar: a command row that draws a bar as its left edge fails by name',
     part: 'command',
     only: ['skins'],
     states: ['#command-palette-input'],
-    css: '#command-pin-highlighted::before { content: none; }\n#command-pin-highlighted[data-highlighted] { border-inline-start: 2px solid var(--ui-foreground); }',
+    css: '#command-pin-highlighted[data-highlighted] { border-inline-start: 2px solid var(--ui-foreground); }',
     expect: each(barRows.command),
-  },
-  {
-    name: "highlighted rows, the bar: an autocomplete bar in its row's own fill fails by name",
-    part: 'autocomplete',
-    only: ['skins'],
-    layers: true,
-    states: ['#autocomplete-link-input'],
-    css: '#autocomplete-pin-links::before { background: var(--ui-muted-pressed); }',
-    expect: each(barRows.autocomplete),
-  },
-  {
-    name: "highlighted rows, the bar: a trigger menu bar in the list's ground, and one placed by left, each fail by name",
-    part: 'trigger-menu',
-    only: ['skins'],
-    layers: true,
-    states: ['#trigger-menu-note'],
-    css: [
-      '#trigger-menu-pin-code::before { background: var(--ui-background); }',
-      '[data-slot="trigger-menu-item"][data-highlighted]:not([data-disabled])::before { inset-inline-start: auto; left: 0; }',
-    ].join('\n'),
-    expect: each(barRows['trigger-menu']),
   },
 ]
 
