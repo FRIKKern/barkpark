@@ -54,14 +54,18 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
     Plug.Test.init_test_session(conn, %{"user_session" => raw})
   end
 
+  # The desk opens only for an admin seat (`DeskLive`), so the seat that may not
+  # publish is a custom role that reads and administers but holds no write.
   defp reader_role(ws_id) do
     name = "sched-reader-#{System.unique_integer([:positive])}"
     {:ok, role} = Repo.insert(Role.changeset(%Role{}, %{name: name, workspace_id: ws_id}))
 
-    {:ok, _} =
-      Repo.insert(
-        RolePermission.changeset(%RolePermission{}, %{role_id: role.id, action: "read"})
-      )
+    for action <- ~w(read admin) do
+      {:ok, _} =
+        Repo.insert(
+          RolePermission.changeset(%RolePermission{}, %{role_id: role.id, action: action})
+        )
+    end
 
     name
   end
@@ -109,7 +113,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
 
   test "Schedule publish on a draft makes a pending schedule, and the header shows it",
        %{conn: conn} = c do
-    view = open(user_conn(conn, c.ws_id, "member"), c)
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
     assert "Schedule publish…" in items(view), inspect(items(view))
     refute has_element?(view, @pending)
 
@@ -134,7 +138,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
   end
 
   test "Cancel schedule cancels it, and the header stops showing it", %{conn: conn} = c do
-    view = open(user_conn(conn, c.ws_id, "member"), c)
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
     {value, _at, _local} = ahead(c.zone)
     schedule(view, value)
     assert [%{status: "scheduled"}] = rows(c.id)
@@ -147,7 +151,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
   end
 
   test "a past time is refused with a message, and nothing is scheduled", %{conn: conn} = c do
-    view = open(user_conn(conn, c.ws_id, "member"), c)
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
     schedule(view, "2020-01-01T10:00")
 
     assert has_element?(
@@ -178,7 +182,7 @@ defmodule BarkparkWeb.Studio.DeskSchedulePublishTest do
 
   test "a document with no draft has no menu item", %{conn: conn} = c do
     {:ok, _} = Content.publish_document(c.id, c.type, @dataset)
-    view = open(user_conn(conn, c.ws_id, "member"), c)
+    view = open(user_conn(conn, c.ws_id, "admin"), c)
 
     # Control: its menu offers Unpublish instead of Publish.
     assert "Unpublish" in items(view), inspect(items(view))
