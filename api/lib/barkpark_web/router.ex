@@ -3970,15 +3970,15 @@ defmodule BarkparkWeb.Router do
     get("/v1/papers/:slug/fleet-blocks", PaperFleetBlocksController, :show)
   end
 
-  # The editor streams: an API token or a member's login-session bearer
-  # (task-cc6ad07a8aa36338, `:require_token_or_member_session`). A signed-in
-  # editor's studio joins presence and listens with their own session.
+  # The editor streams: an API token or a member's login-session bearer (task-cc6ad07a8aa36338,
+  # `:require_token_or_member_session`); a signed-in editor's studio uses its own session.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :require_token_or_member_session])
 
-    # task-d950c303ef58303d: editor reads share the seated bearer gate.
+    # task-d950c303ef58303d: editor reads share the seated bearer gate (Sanity's dated ones too).
     get("/v1/data/history/:dataset/:type/:doc_id", HistoryController, :index)
     get("/v:api_version/data/history/:dataset/transactions/:ids", TransactionsController, :index)
+    get("/v:api_version/data/history/:dataset/documents/:ids", HistoryController, :documents)
     get("/v1/data/revision/:dataset/:id", HistoryController, :show)
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 

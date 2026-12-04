@@ -1,5 +1,5 @@
 <!-- doc-tier: agent | canonical-for: sanity-history-transactions | budget: 650tok -->
-# Sanity's transactions call
+# Sanity's history calls
 
 `GET /w/:ws/p/:proj/v{apiVersion}/data/history/:dataset/transactions/:ids` lists the revisions of the named documents as Sanity's transactions API does, for audit scripts and Sanity's history tooling. It rides the scoped history read: a member API token or a seated login bearer, the same dataset, grant and owner checks, and the same field redaction as `GET …/v1/data/revision`. A dated version is required; `/v1/data/history/:dataset/transactions/:id` is the by-type history of a document typed `transactions`.
 
@@ -26,3 +26,7 @@ The answer is `application/x-ndjson`, one line per revision, oldest first:
 A bad value, more than 100 ids, or a transaction id that names none of these documents answers 400 `malformed`, naming the parameter in `details.field`. An id the caller cannot read, or whose document is no longer stored, lists nothing.
 
 It adds no read of its own: each id's type comes from the scoped id read (`Content.get_documents_by_ids/3`), its revisions, and the revision a `fromTransaction` / `toTransaction` names, from `Content.list_revisions/4` (the `/v1/data/history` read). Revisions are read 200 at a time. Newest first writes them as they are read; oldest first reads back to `fromTime` (or the first revision) and keeps the oldest `limit`. Code: `BarkparkWeb.TransactionsController`.
+
+## Documents at a time
+
+`…/data/history/:dataset/documents/:ids` with `?revision=<_rev>` or `?time=<ISO 8601>`: `{documents}` as they were, redacted as above; ≤100 ids, `drafts.` reads the draft, an id with no revision there is left out; a bad `time`, neither or both: 400.
