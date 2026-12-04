@@ -432,6 +432,23 @@ jobs:
           git -c core.quotepath=false diff -z --name-only --no-renames "${BASE_SHA}...HEAD" >"$changed_z" \
             || full "the PR diff could not be read"
           [ -s "$changed_z" ] || full "the PR diff is empty"
+          # Both classifiers are read from the head, so a PR that edits one
+          # tests its own edit. A head whose merge base predates one gets the
+          # base's copy, rooted at this checkout; in neither, three cells.
+          door_sh="scripts/elixir-impacted-tests.sh"
+          match_sh="scripts/elixir-path-escape-check.sh"
+          mkdir -p "$tmp/scope-base/scripts"
+          [ -f "$door_sh" ] || {
+            git show "${BASE_SHA}:scripts/elixir-impacted-tests.sh" >"$tmp/scope-base/$door_sh" 2>/dev/null \
+              || full "$door_sh is in neither the head nor the base"
+            door_sh="$tmp/scope-base/$door_sh"
+          }
+          [ -f "$match_sh" ] || {
+            git show "${BASE_SHA}:scripts/elixir-path-escape-check.sh" >"$tmp/scope-base/$match_sh" 2>/dev/null \
+              || full "$match_sh is in neither the head nor the base"
+            match_sh="$tmp/scope-base/$match_sh"
+          }
+          export BP_IMPACTED_ROOT="$PWD" ELIXIR_PATH_ESCAPE_ROOT="$PWD"
           : >"$others_z"
           direct=""
           while IFS= read -r -d '' f; do
@@ -443,7 +460,7 @@ jobs:
                 t="$f" ;;
               api/lib/*.ex)
                 [ -f "$f" ] || full "$f is deleted (the selector runs the whole suite for a removed module)"
-                rc=0; bash scripts/elixir-impacted-tests.sh --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
+                rc=0; bash "$door_sh" --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
                 case "$rc" in
                   1) ;;
                   0) full "$f is a door (the selector widens a door to the whole suite)" ;;
@@ -459,7 +476,7 @@ jobs:
             [ -f "$t" ] && direct="${direct}${t#api/}"$'\n'
           done <"$changed_z"
           if [ -s "$others_z" ]; then
-            reach="$(bash scripts/elixir-path-escape-check.sh --match test --null <"$others_z")" \
+            reach="$(bash "$match_sh" --match test --null <"$others_z")" \
               || full "the TEST path-set classifier failed"
             case "$reach" in
               false) ;;
