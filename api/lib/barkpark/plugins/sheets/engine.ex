@@ -462,6 +462,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
+  alias Barkpark.Plugins.Sheets.TextSplit
 
   # Excel grid bounds: column XFD, row 1_048_576.
   @max_col 16_384
@@ -507,7 +508,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
                 TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
-                PMT FV PV NPV IRR RATE NPER)
+                PMT FV PV NPV IRR RATE NPER
+                TEXTBEFORE TEXTAFTER TEXTSPLIT)
   @aggregates ~w(SUM AVG AVERAGE MIN MAX COUNT COUNTA)
   @cmp_ops [:eq, :ne, :lt, :le, :gt, :ge]
   @error_values ~w(#CYCLE! #REF! #VALUE! #DIV/0! #N/A #NUM! #SPILL! #NAME?)
@@ -648,6 +650,42 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         "TEXTJOIN",
         [farg("delimiter"), farg("ignore_empty"), farg("text1"), frest("text2")],
         "Joins text with a delimiter, optionally skipping empty values."
+      ),
+      fspec(
+        "TEXTBEFORE",
+        [
+          farg("text"),
+          farg("delimiter"),
+          fopt("instance_num"),
+          fopt("match_mode"),
+          fopt("match_end"),
+          fopt("if_not_found")
+        ],
+        "Returns the text before the nth delimiter; a negative n counts from the end."
+      ),
+      fspec(
+        "TEXTAFTER",
+        [
+          farg("text"),
+          farg("delimiter"),
+          fopt("instance_num"),
+          fopt("match_mode"),
+          fopt("match_end"),
+          fopt("if_not_found")
+        ],
+        "Returns the text after the nth delimiter; a negative n counts from the end."
+      ),
+      fspec(
+        "TEXTSPLIT",
+        [
+          farg("text"),
+          farg("col_delimiter"),
+          fopt("row_delimiter"),
+          fopt("ignore_empty"),
+          fopt("match_mode"),
+          fopt("pad_with")
+        ],
+        "Splits text into columns and rows by delimiters, spilling the result."
       ),
       fspec(
         "EXACT",
@@ -3421,6 +3459,54 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
+  # TEXTBEFORE / TEXTAFTER(text, delimiter, [instance_num], [match_mode],
+  # [match_end], [if_not_found]) — Excel's cut at the nth delimiter match; a
+  # negative instance counts from the end, match_mode 1 ignores case. An
+  # instance of 0 or past the text's length, or a match_mode other than 0/1, is
+  # #VALUE!; no match answers if_not_found, else #N/A.
+  defp call(name, [text_ast, delim_ast | opts], ctx)
+       when name in ["TEXTBEFORE", "TEXTAFTER"] and length(opts) <= 4 do
+    with t when is_binary(t) <- eval_text(text_ast, ctx),
+         {:ok, delims} <- delim_texts(delim_ast, ctx),
+         n when is_number(n) <- seq_arg(opts, 0, 1, ctx),
+         {:ok, ci?} <- match_mode_arg(opts, 1, ctx),
+         {:ok, match_end?} <- opt_bool(opts, 2, ctx) do
+      side = if name == "TEXTBEFORE", do: :before, else: :after
+
+      case TextSplit.cut(side, t, delims, trunc(n), ci?, match_end?) do
+        {:ok, s} -> s
+        :bad_instance -> err(:value)
+        :not_found -> if_not_found(Enum.at(opts, 3), ctx)
+      end
+    else
+      {:error, _} = e -> e
+    end
+  end
+
+  # TEXTSPLIT(text, col_delimiter, [row_delimiter], [ignore_empty], [match_mode],
+  # [pad_with]) — cuts text into a grid that SPILLS like SEQUENCE. Ragged rows
+  # pad with pad_with, else #N/A (Excel). No delimiter on either axis, or
+  # nothing left after ignore_empty, is #VALUE!; past the array cap is #NUM!.
+  defp call("TEXTSPLIT", [text_ast, col_ast | opts], ctx) when length(opts) <= 4 do
+    with t when is_binary(t) <- eval_text(text_ast, ctx),
+         {:ok, cols} <- delim_texts(col_ast, ctx),
+         {:ok, rows} <- opt_delims(Enum.at(opts, 0), ctx),
+         {:ok, ignore?} <- opt_bool(opts, 1, ctx),
+         {:ok, ci?} <- match_mode_arg(opts, 2, ctx) do
+      grid = TextSplit.split(t, cols, rows, ignore?, ci?)
+      width = grid |> Enum.map(&length/1) |> Enum.max(fn -> 0 end)
+
+      cond do
+        Enum.all?(cols ++ rows, &(&1 == "")) -> err(:value)
+        width == 0 -> err(:value)
+        length(grid) * width > @array_cap -> err(:num)
+        true -> {:array, Enum.map(grid, &pad_with(&1, width, Enum.at(opts, 3), ctx))}
+      end
+    else
+      {:error, _} = e -> e
+    end
+  end
+
   # REPT caps the result at the Excel cell-text limit (32,767) so a huge count
   # can't materialise a runaway binary and recompute stays total.
   defp call("REPT", [text, n], ctx) do
@@ -5627,6 +5713,47 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp subtotal_target(10), do: "VAR"
   defp subtotal_target(11), do: "VARP"
   defp subtotal_target(_), do: nil
+
+  # A delimiter argument as a list of texts: a scalar is one delimiter, a range
+  # or array is several (blanks dropped); a blank source is the empty delimiter.
+  defp delim_texts(ast, ctx) do
+    case flat_values(ast, ctx) do
+      {:error, _} = e -> e
+      {:ok, []} -> {:ok, [""]}
+      {:ok, vals} -> {:ok, Enum.map(vals, &to_text/1)}
+    end
+  end
+
+  defp opt_delims(nil, _ctx), do: {:ok, []}
+  defp opt_delims(ast, ctx), do: delim_texts(ast, ctx)
+
+  # An optional boolean flag (match_end, ignore_empty), FALSE when absent.
+  defp opt_bool(opts, idx, ctx) do
+    case Enum.at(opts, idx) do
+      nil -> {:ok, false}
+      ast -> bool_arg(ast, ctx)
+    end
+  end
+
+  # match_mode: 0 (default) is case-sensitive, 1 ignores case, else #VALUE!.
+  defp match_mode_arg(opts, idx, ctx) do
+    case seq_arg(opts, idx, 0, ctx) do
+      {:error, _} = e -> e
+      m when m == 0 -> {:ok, false}
+      m when m == 1 -> {:ok, true}
+      _ -> err(:value)
+    end
+  end
+
+  defp if_not_found(nil, _ctx), do: err(:na)
+  defp if_not_found(ast, ctx), do: scalarize(eval(ast, ctx))
+
+  defp pad_with(row, width, _ast, _ctx) when length(row) == width, do: row
+
+  defp pad_with(row, width, ast, ctx) do
+    pad = if ast, do: scalarize(eval(ast, ctx)), else: err(:na)
+    row ++ List.duplicate(pad, width - length(row))
+  end
 
   # SEQUENCE's optional cols/start/step, each defaulting when absent.
   defp seq_arg(rest, idx, default, ctx) do

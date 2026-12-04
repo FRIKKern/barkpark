@@ -5955,4 +5955,70 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert_rel(cells["A1"]["v"], -1_037.0320893591636)
     end
   end
+
+  describe "TEXTBEFORE / TEXTAFTER / TEXTSPLIT" do
+    test "the names reach function_names/0, so the formulas are no longer stale" do
+      for n <- ~w(TEXTBEFORE TEXTAFTER TEXTSPLIT), do: assert(n in Engine.function_names())
+      refute cell!(~s|TEXTSPLIT("a,b", ",")|)["stale"]
+    end
+
+    test "instance_num picks the nth delimiter; negative counts from the end" do
+      assert eval!(~s|TEXTBEFORE("a-b-c", "-", 2)|) == "a-b"
+      assert eval!(~s|TEXTAFTER("a-b-c", "-", -1)|) == "c"
+      assert eval!(~s|TEXTBEFORE("a-b-c", "-")|) == "a"
+      assert eval!(~s|TEXTAFTER("a-b-c", "-")|) == "b-c"
+      assert eval!(~s|TEXTBEFORE("a-b-c", "-", -1)|) == "a-b"
+    end
+
+    test "a missing delimiter is #N/A unless if_not_found is given" do
+      assert eval!(~s|TEXTBEFORE("a-b-c", "/")|) == "#N/A"
+      assert eval!(~s|TEXTAFTER("a-b-c", "-", 3)|) == "#N/A"
+      assert eval!(~s|TEXTAFTER("a-b-c", "/", 1, 0, 0, "none")|) == "none"
+    end
+
+    test "match_mode 1 ignores case; instance 0 and a bad match_mode are #VALUE!" do
+      assert eval!(~s|TEXTAFTER("aXb", "x")|) == "#N/A"
+      assert eval!(~s|TEXTAFTER("aXb", "x", 1, 1)|) == "b"
+      assert eval!(~s|TEXTBEFORE("a-b", "-", 0)|) == "#VALUE!"
+      assert eval!(~s|TEXTBEFORE("a-b", "-", 1, 2)|) == "#VALUE!"
+    end
+
+    test "match_end treats the end of the text as a delimiter" do
+      assert eval!(~s|TEXTBEFORE("a-b", "-", 2, 0, 1)|) == "a-b"
+      assert eval!(~s|TEXTAFTER("a-b", "-", 2, 0, 1)|) == ""
+    end
+
+    test "TEXTSPLIT spills a 2x2 grid by column and row delimiters" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c,d", ",", ";")|}})
+
+      assert [out["A1"]["v"], out["B1"]["v"]] == ["a", "b"]
+      assert [out["A2"]["v"], out["B2"]["v"]] == ["c", "d"]
+      assert out["A1"]["spill_dims"] == [2, 2]
+    end
+
+    test "TEXTSPLIT of a cell spills across the row" do
+      out = run(%{"A1" => %{"v" => "x,y,z"}, "B1" => %{"f" => ~s|=TEXTSPLIT(A1, ",")|}})
+      assert [out["B1"]["v"], out["C1"]["v"], out["D1"]["v"]] == ["x", "y", "z"]
+    end
+
+    test "ragged rows pad with #N/A, or with pad_with" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c", ",", ";")|}})
+      assert out["B2"]["v"] == "#N/A"
+
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c", ",", ";", 0, 0, "-")|}})
+      assert out["B2"]["v"] == "-"
+    end
+
+    test "ignore_empty drops empty pieces" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,,b", ",", ";", 1)|}})
+      assert [out["A1"]["v"], out["B1"]["v"]] == ["a", "b"]
+      assert out["A1"]["spill_dims"] == [1, 2]
+    end
+
+    test "a blocked spill is #SPILL!" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b", ",")|}, "B1" => %{"v" => 9}})
+      assert out["A1"]["v"] == "#SPILL!"
+      assert out["B1"] == %{"v" => 9}
+    end
+  end
 end
