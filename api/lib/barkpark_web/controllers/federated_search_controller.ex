@@ -11,6 +11,7 @@ defmodule BarkparkWeb.FederatedSearchController do
   alias Barkpark.Search.HitEnvelope
   alias Barkpark.Search.Intelligence
   alias BarkparkWeb.AnonPerspective
+  alias BarkparkWeb.ReadPerspective
   alias BarkparkWeb.SearchIntel
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
@@ -18,8 +19,20 @@ defmodule BarkparkWeb.FederatedSearchController do
 
   @default_surfaces ["documents", "media"]
   @max_limit 100
+  @search_perspectives ["published", "drafts", "raw"]
 
-  def search(conn, %{"dataset" => dataset} = params) do
+  # An unsupported `?perspective` is REFUSED before any retrieval, exactly as
+  # `/v1/data/search` refuses it. `AnonPerspective.parse/1` maps an unknown
+  # value to published, so `?perspective=draft` used to answer published hits
+  # labelled published, telling the caller nothing about the typo.
+  def search(conn, params) do
+    case ReadPerspective.unsupported(params, @search_perspectives) do
+      nil -> do_search(conn, params)
+      bad -> ReadPerspective.refuse(conn, bad, @search_perspectives)
+    end
+  end
+
+  defp do_search(conn, %{"dataset" => dataset} = params) do
     t0 = System.monotonic_time(:microsecond)
     q = bin(params["q"]) || ""
     limit = bound_limit(params["limit"])
