@@ -58,7 +58,7 @@ var helpSections = []helpSection{
 		{"ctrl+p", "publish draft"},
 		{"U", "unpublish"},
 		{"d", "diff draft ↔ published"},
-		{"H", "revision history (enter: diff vs current)"},
+		{"H", "revision history (enter: diff · R R: restore)"},
 		{"R R / D D", "discard draft / delete"},
 		{"esc", "back to the list"},
 	}},
