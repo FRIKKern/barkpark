@@ -7,6 +7,7 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
   use ExUnit.Case, async: true
 
   doctest Barkpark.Plugins.Sheets.Engine
+  doctest Barkpark.Plugins.Sheets.ArraySort
 
   alias Barkpark.Plugins.Sheets.Engine
 
@@ -2697,6 +2698,42 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "numbers sort before text" do
       cells = %{"A1" => %{"v" => "z"}, "A2" => %{"v" => 5}, "A3" => %{"v" => "a"}}
       assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3))}, cells) == "5,a,z"
+    end
+
+    test "SORT(A1:B3,2,-1) spills whole rows ordered by column B descending" do
+      cells = %{
+        "A1" => %{"v" => "x"},
+        "B1" => %{"v" => 20},
+        "A2" => %{"v" => "y"},
+        "B2" => %{"v" => 30},
+        "A3" => %{"v" => "z"},
+        "B3" => %{"v" => 10},
+        "D1" => %{"f" => "=SORT(A1:B3,2,-1)"}
+      }
+
+      out = run(cells)
+      rows = for r <- 1..3, do: [out["D#{r}"]["v"], out["E#{r}"]["v"]]
+      assert rows == [["y", 30], ["x", 20], ["z", 10]]
+      assert out["D1"]["spill_dims"] == [3, 2]
+    end
+
+    test "SORT(A1:A3,1,-1) descends by the first column", %{cells: cells} do
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1,-1))}, cells) == "3,2,1"
+    end
+
+    test "a sort_index past the width is #VALUE!", %{cells: cells} do
+      assert eval!("SORT(A1:A3,2)", cells) == "#VALUE!"
+    end
+
+    test "by_col TRUE moves whole columns ordered by a row" do
+      cells = %{
+        "A1" => %{"v" => 3},
+        "B1" => %{"v" => 1},
+        "A2" => %{"v" => "c"},
+        "B2" => %{"v" => "a"}
+      }
+
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:B2,1,1,TRUE))}, cells) == "1,3,a,c"
     end
   end
 

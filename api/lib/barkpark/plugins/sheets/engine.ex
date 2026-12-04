@@ -201,11 +201,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
     * `UNIQUE(range)` — the range's non-blank values in coordinate order,
       duplicates dropped keeping first occurrence.
-    * `SORT(range, [order])` — `order` `-1` sorts descending, anything else
-      (default) ascending; numbers sort before text before booleans. (This is
-      a 1-D simplification of Excel's `SORT(array, sort_index, sort_order)`:
-      the flattened vector has a single sort key, so the second arg is the
-      ORDER, not a column index.)
+    * `SORT(range, [sort_index], [sort_order], [by_col])` — Excel's: whole
+      rows (`by_col` TRUE: columns) ordered by column `sort_index` (default 1),
+      `sort_order` `1` ascending or `-1` descending; numbers before text before
+      booleans, all-blank rows dropped. An index past the width is `#VALUE!`.
+      The old two-argument `SORT(range, -1)` still flattens and descends.
     * `FILTER(range, include, [if_empty])` — keeps the rows of `range` whose
       `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and text are
       falsy); a one-row `include` keeps columns. Another shape is `#VALUE!`;
@@ -216,7 +216,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     * `COUNTUNIQUE(args…)` — the count of distinct non-blank values across its
       arguments (ranges, arrays and scalars).
     * `TRANSPOSE(range)` — the genuinely 2-D one: rows become columns. Where
-      `UNIQUE`/`SORT` flatten their source to a vector, `TRANSPOSE`
+      `UNIQUE` flattens its source to a vector, `TRANSPOSE`
       reads a RECTANGULAR grid, keeps blanks, and keeps an element error IN
       PLACE (Excel transposes an error cell like any other value). An empty
       source is `#VALUE!` and a result past the array cap is `#NUM!`.
@@ -461,6 +461,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   """
 
   alias Barkpark.Plugins.Sheets.ArrayFilter
+  alias Barkpark.Plugins.Sheets.ArraySort
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -821,8 +822,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ),
       fspec(
         "SORT",
-        [farg("range"), fopt("is_ascending")],
-        "Returns the values in a range sorted in order."
+        [farg("range"), fopt("sort_index"), fopt("sort_order"), fopt("by_col")],
+        "Sorts the rows of a range by one of its columns."
       ),
       fspec(
         "FILTER",
@@ -4113,13 +4114,15 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp call("SORT", [ast], ctx), do: call("SORT", [ast, {:num, 1}], ctx)
-
-  defp call("SORT", [ast, order_ast], ctx) do
-    with {:ok, vals} <- flat_values(ast, ctx),
-         ord when is_number(ord) <- eval_number(order_ast, ctx) do
-      dir = if ord < 0, do: :desc, else: :asc
-      {:array, vals |> Enum.sort_by(&sort_key/1, dir) |> Enum.map(&[&1])}
+  # SORT(array, [sort_index], [sort_order], [by_col]) moves whole rows (by_col:
+  # columns): ArraySort. The old two-argument SORT(x, -1) still flattens.
+  defp call("SORT", [ast | opts], ctx) when length(opts) < 4 do
+    with i when is_number(i) <- seq_arg(opts, 0, 1, ctx),
+         o when is_number(o) <- seq_arg(opts, 1, 1, ctx),
+         {:ok, by_col} <- sort_by_col(opts, ctx),
+         {:ok, grid, i, o} <- sort_source(ast, opts, i, o, ctx),
+         {:ok, rows} <- ArraySort.sort(grid, trunc(i), o, by_col) do
+      {:array, rows}
     else
       {:error, _} = e -> e
       _ -> err(:value)
@@ -5498,12 +5501,24 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # Total sort order for SORT: numbers, then text (case-folded), then booleans,
-  # then anything else — mirroring Excel's type grouping.
-  defp sort_key(n) when is_number(n), do: {0, n}
-  defp sort_key(s) when is_binary(s), do: {1, String.downcase(s)}
-  defp sort_key(b) when is_boolean(b), do: {2, bool_rank(b)}
-  defp sort_key(other), do: {3, other}
+  defp sort_source(ast, [_], i, _o, ctx) when i < 0 do
+    with {:ok, vals} <- flat_values(ast, ctx), do: {:ok, Enum.map(vals, &[&1]), 1, -1}
+  end
+
+  defp sort_source(ast, _opts, i, o, ctx) do
+    with {:ok, grid} <- array_grid(ast, ctx),
+         nil <- Enum.find(List.flatten(grid), &match?({:error, _}, &1)),
+         do: {:ok, grid, i, o}
+  end
+
+  defp sort_by_col([_, _, ast], ctx) do
+    case scalarize(eval(ast, ctx)) do
+      {:error, _} = e -> e
+      v -> truthy(v)
+    end
+  end
+
+  defp sort_by_col(_opts, _ctx), do: {:ok, false}
 
   # ── 2-D array helpers (TRANSPOSE / HSTACK / VSTACK / CONCAT) ────────────────
   #
