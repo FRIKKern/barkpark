@@ -1714,9 +1714,7 @@ defmodule Barkpark.Groq.DocumentSource do
     )
   end
 
-  # `a.b match "jo*"` only narrows; the evaluator applies `match` itself.
   defp check_condition({:match, path, words}), do: jsonpath_condition(Match.jsonpath(path, words))
-
   # `a.b op v`: GROQ orders two numbers, two strings or two booleans and
   # answers null for any other pair, so the value at the path must have the
   # type of `v`. Numbers and booleans compare as jsonb, which orders numbers
@@ -2331,9 +2329,8 @@ defmodule Barkpark.Groq.DocumentSource do
     %{constraints | eq: kept, checks: constraints.checks ++ checks}
   end
 
-  # `slug.current in [...]`, `defined()` and `match` the same way; and
-  # `!defined(slug.current)`, which a bare slug must NOT satisfy, keeps the
-  # check and adds `!defined(slug)` for the declaring types only.
+  # `slug.current in [...]`, `defined()` and `match` the same way; `!defined(slug.current)`,
+  # which a bare slug must NOT satisfy, keeps the check, adds `!defined(slug)` for declarers.
   defp widen_shape_checks(%{checks: checks} = constraints, positions, state) do
     %{
       constraints
