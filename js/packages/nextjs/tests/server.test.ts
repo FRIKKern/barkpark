@@ -95,6 +95,44 @@ describe('barkparkFetch — published branch', () => {
     expect(headers.Accept).toBe('application/vnd.barkpark+json')
   })
 
+  it('revalidate: 60 sends next.revalidate and no cache key', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(jsonResponse(envelope({ documents: [] })))
+    await barkparkFetch(makeCfg(), { type: 'post', revalidate: 60 })
+    const i = fetchSpy.mock.calls[0]![1] as RequestInit & {
+      next?: { tags?: string[]; revalidate?: number | false }
+    }
+    expect('cache' in i).toBe(false)
+    expect(i.next?.revalidate).toBe(60)
+    expect(i.next?.tags).toContain('bp:ds:production:_all')
+  })
+
+  it('revalidate: false sends no cache key', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(jsonResponse(envelope({ documents: [] })))
+    await barkparkFetch(makeCfg(), { type: 'post', revalidate: false })
+    const i = fetchSpy.mock.calls[0]![1] as RequestInit & {
+      next?: { tags?: string[]; revalidate?: number | false }
+    }
+    expect('cache' in i).toBe(false)
+    expect(i.next?.revalidate).toBe(false)
+  })
+
+  it('no revalidate still sends force-cache with tags and no next.revalidate', async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(jsonResponse(envelope({ documents: [] })))
+    await barkparkFetch(makeCfg(), { type: 'post' })
+    const i = fetchSpy.mock.calls[0]![1] as RequestInit & {
+      next?: { tags?: string[]; revalidate?: number | false }
+    }
+    expect(i.cache).toBe('force-cache')
+    expect(i.next?.tags).toContain('bp:ds:production:_all')
+    expect(i.next && 'revalidate' in i.next).toBe(false)
+  })
+
   it('omits perspective when caller did not supply one', async () => {
     const fetchSpy = vi
       .spyOn(globalThis, 'fetch')
