@@ -1,14 +1,14 @@
 [
   {
-    "name": "ESM bundle (re-based 2026-12-02: measured 17.63 kB on main + about 0.35 kB, estimated, for listen's in filter, query, params, includeResult and transition (irremovable per js/CLAUDE.md's bundle-budget rule) + about 0.01 kB headroom)",
+    "name": "ESM bundle (re-based 2026-12-04: main's 17.89 kB cap, which holds patch.insert and patch.diffMatchPatch, + about 0.35 kB, estimated, for listen's in filter, query, params, includeResult and transition (irremovable per js/CLAUDE.md's bundle-budget rule))",
     "path": "dist/index.mjs",
-    "limit": "17.99 KB",
+    "limit": "18.24 KB",
     "gzip": true
   },
   {
-    "name": "CJS bundle (re-based 2026-12-02: measured 18.38 kB on main + about 0.35 kB, estimated, for listen's in filter, query, params, includeResult and transition, irremovable)",
+    "name": "CJS bundle (re-based 2026-12-04: main's 18.63 kB cap + about 0.35 kB for listen's in filter, query, params, includeResult and transition, irremovable)",
     "path": "dist/index.cjs",
-    "limit": "18.73 KB",
+    "limit": "18.98 KB",
     "gzip": true
   }
 ]
