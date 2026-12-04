@@ -1134,4 +1134,75 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
       assert cell(imported, 0, "A1")["f"] == ~S/AVERAGE(A2:A3)&" AVG("/
     end
   end
+
+  # ── Excel future-function prefix (_xlfn.) ───────────────────────────────────
+
+  describe "_xlfn. future-function prefix" do
+    test "XLOOKUP exports as _xlfn.XLOOKUP and re-imports bare" do
+      content = %{
+        "tabs" => [
+          %{
+            "name" => "Lookup",
+            "cells" => %{
+              "A1" => %{"v" => 1},
+              "A2" => %{"v" => 2},
+              "B1" => %{"f" => "XLOOKUP(2,A1:A2,A1:A2)", "v" => 2, "t" => "n"},
+              "B2" => %{"f" => "SORT(A1:A2)", "v" => 1, "t" => "n"}
+            }
+          }
+        ]
+      }
+
+      {:ok, binary} = XlsxExport.to_binary(content)
+      xml = sheet1_xml(binary)
+
+      assert xml =~ "_xlfn.XLOOKUP(2,A1:A2,A1:A2)"
+      assert xml =~ "_xlfn._xlws.SORT(A1:A2)"
+
+      imported = import!(binary)
+      assert cell(imported, 0, "B1")["f"] == "XLOOKUP(2,A1:A2,A1:A2)"
+      assert cell(imported, 0, "B2")["f"] == "SORT(A1:A2)"
+    end
+
+    test "an Excel _xlfn._xlws.SORT cell imports bare and computes, not stale" do
+      content =
+        package("""
+        <row r="1">
+          <c r="A1" t="n"><v>3</v></c>
+          <c r="B1" t="n"><f>_xlfn._xlws.SORT(A1:A3)</f><v>0</v></c>
+        </row>
+        <row r="2"><c r="A2" t="n"><v>1</v></c></row>
+        <row r="3"><c r="A3" t="n"><v>2</v></c></row>
+        """)
+        |> import!()
+
+      assert cell(content, 0, "B1")["f"] == "SORT(A1:A3)"
+
+      b1 = get_in(Engine.recompute(content), ["tabs", Access.at(0), "cells", "B1"])
+
+      # Computed by the engine (1, the sorted top-left), not the cached 0 kept
+      # under a stale flag.
+      assert b1["v"] == 1
+      refute Map.has_key?(b1, "stale")
+    end
+
+    test "_xlfn. inside a string literal stays as written on import and export" do
+      imported =
+        package("""
+        <row r="1">
+          <c r="A1" t="n"><f>"_xlfn.X"&amp;_xlfn.IFNA(1,0)</f><v>0</v></c>
+        </row>
+        """)
+        |> import!()
+
+      assert cell(imported, 0, "A1")["f"] == ~S/"_xlfn.X"&IFNA(1,0)/
+
+      content = %{
+        "tabs" => [%{"name" => "Lit", "cells" => %{"A1" => %{"f" => ~S/"IFNA("&IFNA(1,0)/}}}]
+      }
+
+      {:ok, binary} = XlsxExport.to_binary(content)
+      assert sheet1_xml(binary) =~ ~S/"IFNA("&amp;_xlfn.IFNA(1,0)/
+    end
+  end
 end

@@ -125,6 +125,15 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # engine's function set, so a re-import recomputes identically.
   @dialect %{"AVG" => "AVERAGE"}
 
+  # Functions Excel added after 2007 are stored in the file with a future-
+  # function prefix (`_xlfn.`, and `_xlfn._xlws.` for SORT and FILTER); written
+  # bare, Excel opens them as `#NAME?`. Only names the engine evaluates are
+  # listed — the import half strips the prefix again.
+  @xlfn ~w(CONCAT TEXTJOIN IFS SWITCH MAXIFS MINIFS XOR IFNA DAYS NUMBERVALUE
+           ISFORMULA XLOOKUP UNIQUE SEQUENCE HSTACK VSTACK)
+  @xlws ~w(SORT FILTER)
+  @xlfn_call ~r/(?<![\w.])(#{Enum.join(@xlfn ++ @xlws, "|")})\s*\(/i
+
   # Barkpark-engine-only functions with NO Excel spelling: exported as a formula
   # they open as `#NAME?` and the engine's computed value (a bar string / a
   # count) is lost. Mirror the CSV posture instead — write the cached literal
@@ -844,8 +853,19 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   defp translate_segment(<<?"::utf8, _rest::binary>> = literal), do: literal
 
   defp translate_segment(segment) do
-    Enum.reduce(@dialect, segment, fn {from, to}, acc ->
+    @dialect
+    |> Enum.reduce(segment, fn {from, to}, acc ->
       Regex.replace(~r/\b#{from}\s*\(/i, acc, "#{to}(")
+    end)
+    |> add_xlfn_prefix()
+  end
+
+  defp add_xlfn_prefix(code) do
+    Regex.replace(@xlfn_call, code, fn _call, name ->
+      case String.upcase(name) do
+        name when name in @xlws -> "_xlfn._xlws.#{name}("
+        name -> "_xlfn.#{name}("
+      end
     end)
   end
 

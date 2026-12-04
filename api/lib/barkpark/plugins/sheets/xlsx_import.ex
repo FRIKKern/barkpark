@@ -20,8 +20,8 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       `"date"`/`"datetime"` (serials converted against the workbook's
       epoch — 1900 or 1904 system). Datetimes are NAIVE — xlsx has no
       timezone, so a trailing offset never appears.
-    * formulas → `"f"` (any leading `"="` stripped — the canonical stored
-      form); a numeric cached value rides along as `"v"`. The save path
+    * formulas → `"f"` (any leading `"="` and Excel's `_xlfn.` future-function
+      prefix stripped — the canonical stored form); a numeric cached value rides along as `"v"`. The save path
       runs `Barkpark.Plugins.Sheets.Engine.recompute/1`, which keeps the file's
       cached value and flags `"stale" => true` for functions the engine
       does not know (bound grill decision). Excel SHARED formulas (a filled
@@ -470,7 +470,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       %{}
       |> maybe_put("v", v)
       |> maybe_put("t", t)
-      |> maybe_put("f", formula_override || normalize_formula(cell.formula))
+      |> maybe_put("f", normalize_formula(formula_override || cell.formula))
       |> maybe_put("fmt", fmt)
       |> put_unless_empty("s", style)
 
@@ -481,13 +481,29 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
   defp maybe_put(map, key, value), do: Map.put(map, key, value)
 
   defp normalize_formula(f) when is_binary(f) and f != "" do
-    case String.trim(f) do
-      "=" <> rest -> rest
-      other -> other
-    end
+    code =
+      case String.trim(f) do
+        "=" <> rest -> rest
+        other -> other
+      end
+
+    strip_future_prefix(code)
   end
 
   defp normalize_formula(_), do: nil
+
+  # Excel stores post-2007 functions as `_xlfn.XLOOKUP(` / `_xlfn._xlws.SORT(`;
+  # the engine knows them by their bare names. Strip the prefix in code only —
+  # string literals (`"…"`, `""` escapes) are kept as written.
+  defp strip_future_prefix(f) do
+    ~r/"(?:[^"]|"")*"/
+    |> Regex.split(f, include_captures: true)
+    |> Enum.map(fn
+      <<?"::utf8, _rest::binary>> = literal -> literal
+      code -> Regex.replace(~r/\b_xlfn\.(?:_xlws\.)?/i, code, "")
+    end)
+    |> Enum.join()
+  end
 
   # value (+ fmt class) → {v, t, fmt}. xlsx_reader converts serials it
   # recognizes itself; serials under formats it does not recognize arrive
