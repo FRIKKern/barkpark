@@ -50,9 +50,9 @@ neither base.css nor a part mixes a tint of its own.
 - `pnpm run check` builds, presses every part in headless Chromium, and writes `dist/proof.json`:
   pressed by real keys, every skin (each element takes one skin variable in every skin and scheme, and
   everything in the stage is drawn in full, as itself, at contrast, on every surface; the focus ring's
-  edge is at least 3:1 on every Tab stop), light and dark (the same, in dark), a 390px window read in
-  full in every skin, scheme and surface, printed and seen with no script (see "What part.css may
-  condition on" for which light crosses what). The page shows a light only when the
+  edge is at least 3:1 on every Tab stop on the base surface), light and dark (the same, in dark), a
+  390px window read in full in every skin, scheme and surface, printed and seen with no script (see
+  "What part.css may condition on" for which light crosses what). The page shows a light only when the
   last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check
   code. It exits non-zero on an incomplete folder, a failed step, an unlit light, any page error or
   network request, a step (5s) or part (120s for each part running at the same time) past its time
@@ -174,6 +174,9 @@ matches; a rule or a pair nobody judges fails the part by name.
   its ground, and it has a drawn text label. One that draws an edge or a fill is held to 3:1 like any
   other ("text-only … draws its edge at 1.01:1; drop it or meet 3:1"); one with no text fails. The
   showroom prints the controls that pass ("text-only, no boundary, label held to text rules").
+- A control's ground that cannot be read (behind an open box, with no capture there or a sample outside it) is
+  read no further and fails by name, text-only or not, as no boundary can be measured against it ("the ground
+  under the control at … could not be read, so its boundary cannot be measured at 3:1").
 - Highlighted rows. A row is an option or a menu item that UI SDK marks `data-highlighted`; a disabled one is
   read as any disabled control (`check/boundary.mjs`, `check/highlight.mjs`).
   - Where focus stays in a text box while the keys move the highlight (command, combobox, autocomplete, trigger
@@ -191,6 +194,9 @@ matches; a rule or a pair nobody judges fails the part by name.
     row's reading is printed as `highlight` ("highlighted rows 1.27:1 or more off the list, one step"), apart
     from the 3:1 boundary line; under a step it fails ("highlighted row 1.01:1 off its list at … by its fill,
     …, needs 1.12:1 and 0.03 lightness (one step)").
+  - A row's list ground that cannot be read fails by name, bar or quiet fill alike, as any control's does ("the
+    ground under the highlighted row at … could not be read, so its highlight cannot be measured against its
+    list").
   - Nothing moves when the highlight lands: once per part, on every surface at 1440px and at 390px as a phone
     shows it (a skin and a scheme change no layout), each highlighted row that is not live (outside an open box,
     without focus, pointed at by no `aria-activedescendant`) is read with and without `data-highlighted`, and
@@ -483,6 +489,9 @@ Tab stop, below. The motion pass reads one skin in light on purpose:
 part.css cannot tell skins or schemes apart, and with motion allowed it can change only timing and,
 through the shared keyframes, turn an element, so what motion changes is the same in every skin. The
 focus ring's edge is measured on every Tab stop on the base surface at 1440px, in every skin and scheme.
+A Tab stop whose ground cannot be read (in an open box with no fill: the walk keeps no capture behind the
+open boxes) fails by name ("focus on …: the ground under it could not be read, so its ring edge cannot be
+measured at 3:1"); a stop is measured or red, never neither.
 A rule counts as read only when every branch of its selector list applied at a judged moment. A branch
 is one selector of the rule's own list; a nested rule's branches are each of its own crossed with each of
 its parent's. In

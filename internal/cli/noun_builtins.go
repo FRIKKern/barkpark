@@ -187,10 +187,26 @@ var nounBuiltins = []nounBuiltin{
 	},
 	{
 		Noun:    "doc",
+		Verb:    "validate",
+		Summary: "Run every document's schema rules and list the errors and warnings by document (exits 1 on an error).",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocValidate(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "doc",
 		Verb:    "duplicate",
 		Summary: "Copy a document's content into a new draft and print the new id.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runDocDuplicate(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "doc",
+		Verb:    "groq",
+		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocGroq(out, g, ctx, tail)
 		},
 	},
 	{
@@ -201,6 +217,14 @@ var nounBuiltins = []nounBuiltin{
 		When:     func(g globals, tail []string) bool { return mediaUploadBatchGated(tail) },
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runMediaUploadBatch(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "media",
+		Verb:    "download",
+		Summary: "Save assets' files (or a collection's, or an image rendition with --transform) to a folder under their file names.",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runMediaDownload(out, g, ctx, tail)
 		},
 	},
 	{

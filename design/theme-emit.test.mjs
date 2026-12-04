@@ -286,11 +286,9 @@ const BARKUI_SOURCES = {
   "--ui-foreground": "--text",
   "--ui-border": "--border",
   "--ui-input": "--fg-dim",
-  "--ui-ring-border": "--ring",
   "--ui-primary": "--text",
   "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
-  "--bark-accent": "--text",
   "--bark-selected": "--bg-accent",
   ...Object.fromEntries(
     [["success", "ok"], ["warning", "warn"], ["danger", "danger"], ["info", "info"]].flatMap(([tone, role]) => [
@@ -308,28 +306,29 @@ const TONE_TEXT_SOURCES = { success: "--ok-text", warning: "--warn-text", danger
 // muted-foreground is walked on it.
 const BARKUI_LIGHT_SOURCES = { "--ui-muted": "--muted-surface", "--ui-muted-foreground": "--muted-text" };
 
-// Names whose source is a value the cloud region writes and Studio does not:
-// the focus halo is the ring at the soft-tint alpha, `--ring-soft`.
-const BARKUI_CLOUD_SOURCES = { "--ui-ring": "--ring-soft" };
+// Focus is ink, no colour of its own: the ring's edge is Studio's --text, and
+// its halo is the same channels at the halo alpha written here, one for both
+// modes (Studio writes no ink at an alpha, so the alpha is pinned here).
+const BARKUI_FOCUS_SOURCES = { "--ui-ring-border": ["--text"], "--ui-ring": ["--text", "0.15"] };
 
 // The surface and depth axes (the BarkUI base's names). A skin rule declares
 // every surface's roles as --bark-<surface>-<role> and its depth grounds as
 // --bark-<surface>-depth-<k>; the axis rules point the names parts read
-// (--ui-<role>, --bark-accent, --bark-selected, --bark-depth-<k>) at one surface.
+// (--ui-<role>, --bark-selected, --bark-depth-<k>) at one surface.
 const SURFACES = ["base", "raised", "sunken", "inverse"];
 const TONES = ["success", "warning", "danger", "info"];
 const ROLES = ["background", "foreground", "muted", "muted-foreground", "border", "input",
-  "primary", "primary-foreground", "ring", "ring-border", "accent", "selected",
+  "primary", "primary-foreground", "ring", "ring-border", "selected",
   ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`]), "destructive",
   ...["primary", "muted", ...TONES.map((t) => `${t}-soft`)].flatMap((f) => [`${f}-hover`, `${f}-pressed`])];
 const DEPTHS = [["-2", "m2"], ["-1", "m1"], ["1", "1"], ["2", "2"], ["3", "3"]];
-const BARK_ROLES = new Set(["accent", "selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
+const BARK_ROLES = new Set(["selected", ...TONES.flatMap((t) => [t, `${t}-foreground`, `${t}-text`, `${t}-soft`, `${t}-soft-hover`, `${t}-soft-pressed`])]);
 const pointed = (role) => (BARK_ROLES.has(role) ? `--bark-${role}` : `--ui-${role}`);
 // Where a table name lives in the skin rule: a pointed name as --bark-base-<role>.
 const skinVar = (name) => { const r = ROLES.find((x) => pointed(x) === name); return r ? `--bark-base-${r}` : name; };
 const SKIN_NAMES = [
   ...SURFACES.flatMap((s) => [...ROLES.map((r) => `--bark-${s}-${r}`), ...DEPTHS.map(([, k]) => `--bark-${s}-depth-${k}`)]),
-  ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_CLOUD_SOURCES }).filter((n) => skinVar(n) === n),
+  ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_FOCUS_SOURCES }).filter((n) => skinVar(n) === n),
   "--bark-sunken-rim",
 ];
 
@@ -370,7 +369,6 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
 
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
-  const cloud = cssRules(build("static/app.css", themes));
   let compared = 0;
   for (const { name } of themes) {
     const found = rulesFor(rules, `[data-skin="${name}"]`);
@@ -391,17 +389,15 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
       assert.equal(arms(rule.vars[skinVar(barkui)]).light, resolveStudio(studioLight.vars, source), `${name}/light: ${barkui} differs from Studio's ${source}`);
       compared += 1;
     }
-    const cloudLight = ruleFor(cloud, `html[data-bp-theme="${name}"]`);
-    const cloudDark = ruleFor(cloud, `html[data-bp-theme="${name}"][data-theme="dark"]`);
-    assert.ok(cloudLight && cloudDark, `${name}: the cloud region lacks a light or dark block to compare against`);
-    for (const [barkui, source] of Object.entries(BARKUI_CLOUD_SOURCES)) {
+    for (const [barkui, [source, a]] of Object.entries(BARKUI_FOCUS_SOURCES)) {
       const { light, dark } = arms(rule.vars[skinVar(barkui)]);
-      assert.equal(light, resolveStudio(cloudLight.vars, source), `${name}/light: ${barkui} differs from the cloud's ${source}`);
-      assert.equal(dark, resolveStudio(cloudDark.vars, source), `${name}/dark: ${barkui} differs from the cloud's ${source}`);
+      const at = (s) => (a === undefined ? s : s.replace(/\)$/, ` / ${a})`));
+      assert.equal(light, at(resolveStudio(studioLight.vars, source)), `${name}/light: ${barkui} is not Studio's ${source}${a ? ` at ${a}` : ""}`);
+      assert.equal(dark, at(resolveStudio(studioDark.vars, source)), `${name}/dark: ${barkui} is not Studio's ${source}${a ? ` at ${a}` : ""}`);
       compared += 2;
     }
   }
-  assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_CLOUD_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
+  assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_FOCUS_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
 });
 
 // `hsl(H S% L%)` or `hsl(H S% L% / a)` -> sRGB 0..255 and alpha.
@@ -417,28 +413,40 @@ function contrastOver(fg, ground) {
   return contrast(rgbToHex(mixed), rgbToHex(g.rgb));
 }
 
-// UI SDK draws --ui-ring as a 4px solid halo around a focused control and
-// --ui-ring-border as the control's edge. Its own defaults give the halo 1.30:1
-// (light) and 1.64:1 (dark) against --ui-background, the edge 2.68:1 and 3.88:1.
-// The halo bounds keep it visible (> 1.1) and pale (< 1.7, which admits UI SDK's
-// own dark halo). The edge must reach 3:1, the WCAG floor for a control's
-// boundary; Barkpark's ring clears it in every skin.
-test("BarkUI sheet: --ui-ring is a pale halo and --ui-ring-border the strong edge, in every skin and mode", () => {
-  const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
-  assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = loadThemes();
-  const rules = cssRules(sheet.build(themes));
-  for (const { name } of themes) {
-    const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
-    for (const mode of ["light", "dark"]) {
-      const bg = arms(v[skinVar("--ui-background")])[mode];
-      const halo = contrastOver(arms(v[skinVar("--ui-ring")])[mode], bg);
-      const edge = contrastOver(arms(v[skinVar("--ui-ring-border")])[mode], bg);
-      assert.ok(halo > 1.1 && halo < 1.7, `${name}/${mode}: halo contrast ${halo.toFixed(2)} is outside 1.1..1.7`);
-      assert.ok(edge >= 3, `${name}/${mode}: edge contrast ${edge.toFixed(2)} is under 3`);
-      assert.ok(halo < edge, `${name}/${mode}: the halo is not paler than the edge`);
+// The focus ring (css/base.css) is drawn offset: a 2px gap in the ground, a 2px
+// edge in --ui-ring-border, then the --ui-ring halo outside. Focus is ink: on
+// every surface the edge is that surface's foreground. The edge sits between the
+// gap (the ground) and the halo (ink at its alpha over the ground), so on every
+// surface, and on each of its depth grounds, it must stand 3:1 off the ground
+// and 3:1 off the halo, the WCAG floor for a control's boundary. The halo is
+// held visible and pale (1.1 to 1.7:1 off the ground; UI SDK's own: 1.30:1
+// light, 1.64:1 dark). The edge never touches the control: the gap lies
+// between, so on an ink control (a primary button, a checked box) the gap is
+// the ink fill's own ground pair, printed as "gap vs ink fill". Readings are
+// printed per skin, scheme and surface on the 8-bit colours a screen paints.
+test("BarkUI sheet: the focus ring is ink, its edge 3:1 off every ground and its halo, on every surface and depth", (t) => {
+  const misses = [], rows = [];
+  const lo = (xs) => Math.min(...xs).toFixed(2), hi = (xs) => Math.max(...xs).toFixed(2);
+  eachSurface((at, mode, s, get) => {
+    if (get("ring-border") !== get("foreground")) misses.push(`${at}: --ui-ring-border is ${get("ring-border")}, not the ink ${get("foreground")}`);
+    const grounds = [["ground", get("background")], ...DEPTHS.map(([n, k]) => [`depth ${n}`, get(`depth-${k}`)])];
+    const edge = [], halo = [], apart = [];
+    for (const [where, g] of grounds) {
+      const e = contrastOver(get("ring-border"), g), h = contrastOver(get("ring"), g);
+      const f = hslRgba(get("ring")), b = hslRgba(g);
+      const haloRgb = rgbToHex(f.rgb.map((c, i) => Math.round(c * f.a + b.rgb[i] * (1 - f.a))));
+      const eh = contrast(rgbToHex(hslRgba(get("ring-border")).rgb), haloRgb);
+      edge.push(e); halo.push(h); apart.push(eh);
+      if (e < 3) misses.push(`${at} on ${where}: edge ${e.toFixed(2)}:1 off the ground, under 3`);
+      if (eh < 3) misses.push(`${at} on ${where}: edge ${eh.toFixed(2)}:1 off the halo, under 3`);
+      if (!(h > 1.1 && h < 1.7)) misses.push(`${at} on ${where}: halo ${h.toFixed(2)}:1 off the ground, outside 1.1..1.7`);
     }
-  }
+    const gap = contrastOver(get("primary"), get("background"));
+    if (gap < 3) misses.push(`${at}: the gap is ${gap.toFixed(2)}:1 off the ink fill, under 3`);
+    rows.push(`${at}: edge vs ground ${lo(edge)} to ${hi(edge)}, edge vs halo ${lo(apart)} to ${hi(apart)}, halo ${lo(halo)} to ${hi(halo)}, gap vs ink fill ${gap.toFixed(2)}, edge vs ink fill ${contrastOver(get("ring-border"), get("primary")).toFixed(2)}`);
+  });
+  for (const r of rows) t.diagnostic(r);
+  assert.deepEqual(misses, []);
 });
 
 test("BarkUI sheet: the surface and depth rules point the names parts read at one surface", () => {
@@ -729,7 +737,7 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
   assert.deepEqual(misses, []);
 });
 
-// Barkpark has no brand colour. The main action is ink: on every surface,
+// The main action is ink, as colour marks only a state: on every surface,
 // --ui-primary is that surface's foreground and --ui-primary-foreground the
 // ground it was drawn from (raised and sunken keep the page's, base's), so a
 // primary fill, dot or edge stands off the ground, and words on it read, at the

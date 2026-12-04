@@ -4,7 +4,7 @@ defmodule BarkparkWeb.ListenController do
   use BarkparkWeb, :controller
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope, EventLog}
+  alias Barkpark.Content.{CallerContext, Envelope, EventLog, Revision}
   alias Barkpark.Realtime.DrainSignal
   alias BarkparkWeb.{ErrorResponse, ListenFilter, PeerProbe, ReadPerspective, StreamCap}
 
@@ -191,6 +191,7 @@ defmodule BarkparkWeb.ListenController do
                 |> Map.put(:document, result)
                 |> Map.put(:transition, if(lf.query, do: "update"))
                 |> Map.put(:include_result, lf.include_result)
+                |> put_previous(lf, dataset, caller_context, scope)
 
               case chunk(c, format_event(ev, dataset)) do
                 {:ok, c2} -> {:cont, {:ok, c2}}
@@ -350,7 +351,11 @@ defmodule BarkparkWeb.ListenController do
         rev: ev.rev,
         previousRev: ev.previous_rev,
         result: ev.document,
-        syncTags: sync_tags
+        syncTags: sync_tags,
+        # Sanity's per-event keys, beside Barkpark's own `rev`.
+        resultRev: ev.rev,
+        timestamp: event_timestamp(ev),
+        visibility: "query"
       }
       # `?query=` adds Sanity's `transition`; `includeResult=false` leaves
       # `result` out (task-72331698ada8a2f6). Without them the frame is as before.
@@ -360,6 +365,10 @@ defmodule BarkparkWeb.ListenController do
       |> then(fn d ->
         if Map.get(ev, :include_result, true), do: d, else: Map.delete(d, :result)
       end)
+      # `includePreviousRevision=true` adds `previous` (see `put_previous/5`).
+      |> then(fn d ->
+        if Map.has_key?(ev, :previous), do: Map.put(d, :previous, ev.previous), else: d
+      end)
       |> Jason.encode!()
 
     "id: #{ev.id}\nevent: mutation\ndata: #{data}\n\n"
@@ -367,6 +376,59 @@ defmodule BarkparkWeb.ListenController do
 
   defp listen_mutation("create", previous_rev) when is_binary(previous_rev), do: "update"
   defp listen_mutation(mutation, _previous_rev), do: mutation
+
+  # The event's time: the stored row's `inserted_at` on replay, the same value
+  # the broadcast carries as `timestamp` on the live leg, so both give one frame.
+  defp event_timestamp(ev) do
+    case Map.get(ev, :timestamp) || Map.get(ev, :inserted_at) do
+      %DateTime{} = t -> DateTime.to_iso8601(t)
+      %NaiveDateTime{} = t -> NaiveDateTime.to_iso8601(t) <> "Z"
+      _ -> DateTime.to_iso8601(DateTime.utc_now())
+    end
+  end
+
+  # ── `includePreviousRevision` ──────────────────────────────────────────────
+  #
+  # Sanity's `previous`: the document as it was at `previousRev`, or null for a
+  # create. Called only for an event that passed every filter, just before it is
+  # sent, so a dropped event reads nothing. One indexed read by rev
+  # (`Revisions.get_revision_by_rev/3`, scoped by this stream's `scope` exactly
+  # as the history API is), rendered and redacted for this caller as `result`
+  # is. A revision row has no `owner_id`, so an `owner_only` field is left out
+  # of `previous` for a non-admin (fail closed). Over `previous_max_bytes`
+  # (1 MB) encoded, `previous` is null.
+  defp put_previous(ev, %ListenFilter{include_previous: true}, dataset, ctx, scope),
+    do: Map.put(ev, :previous, previous_result(ev, dataset, ctx, scope))
+
+  defp put_previous(ev, _lf, _dataset, _ctx, _scope), do: ev
+
+  @doc false
+  def previous_result(%{previous_rev: prev} = ev, dataset, ctx, scope)
+      when is_binary(prev) and prev != "" do
+    with {:ok, %Revision{} = r} <- Content.get_revision_by_rev(prev, dataset, scope),
+         true <- r.doc_id == Content.published_id(ev.doc_id) do
+      %{
+        doc_id: ev.doc_id,
+        type: ev.type,
+        title: r.title,
+        content: r.content,
+        rev: r.rev,
+        inserted_at: r.inserted_at,
+        updated_at: r.inserted_at
+      }
+      |> Envelope.render(fetch_schema(ev.type, dataset, scope), ctx)
+      |> within_previous_cap()
+    else
+      _ -> nil
+    end
+  end
+
+  def previous_result(_ev, _dataset, _ctx, _scope), do: nil
+
+  defp within_previous_cap(rendered) do
+    size = rendered |> Jason.encode_to_iodata!() |> IO.iodata_length()
+    if size > env(:previous_max_bytes, 1_000_000), do: nil, else: rendered
+  end
 
   # Build the SSE event map for a LIVE broadcast `msg` (the same shape
   # `format_event/2` serializes for the replay path). `previous_rev` is carried
@@ -388,6 +450,7 @@ defmodule BarkparkWeb.ListenController do
       previous_rev: Map.get(msg, :previous_rev),
       workspace_id: Map.get(msg, :workspace_id),
       project_id: Map.get(msg, :project_id),
+      timestamp: Map.get(msg, :timestamp),
       document: result
     }
   end
@@ -542,6 +605,7 @@ defmodule BarkparkWeb.ListenController do
               |> live_event(result)
               |> Map.put(:transition, transition)
               |> Map.put(:include_result, lf.include_result)
+              |> put_previous(lf, dataset, caller_context, scope)
 
             case chunk(conn, format_event(ev, dataset)) do
               {:ok, c} -> listen_loop(c, dataset, workspace_id, caller_context, scope, lf)
