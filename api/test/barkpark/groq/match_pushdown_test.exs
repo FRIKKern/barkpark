@@ -176,6 +176,7 @@ defmodule Barkpark.Groq.MatchPushdownTest do
             # A slug or reference may be stored bare: left to the evaluator.
             ~s'slug.current match "jo*"',
             ~s'author._ref match "jo*"',
+            ~s'author._type match "ref*"',
             ~s'(name match "jo*" || slug.current match "jo*")'
           ] do
         assert checks(filter) == [], filter

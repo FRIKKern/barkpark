@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.Pushdown do
       conjuncts is one `exact/2` takes; the check is exact when every branch
       is
     * `a.b match "jo* smith"` or `a.b match $q` with a string pattern, on a
-      content path not ending in `current` or `_ref` -> `checks` as
+      content path not ending in `current`, `_ref`, `_type` or `_weak` -> `checks` as
       `{:match, path, words}`: each term of the
       pattern made only of ASCII letters and digits, less a trailing `*`, in
       lower case. The text holds each word, as Match's case-insensitive
@@ -684,14 +684,14 @@ defmodule Barkpark.Groq.Pushdown do
 
   # `a.b match "jo* smith"`: the text holds each of `Match.words/1`. The
   # check only narrows; the evaluator applies `match` itself. A path ending in
-  # `current` or `_ref` adds none: a declared slug or reference may be stored
+  # `current`, `_ref`, `_type` or `_weak` adds none: a declared slug or reference may be stored
   # as a bare string, which the SQL test on that path would miss, and inside
   # an `||` branch nothing widens the check back (`DocumentSource`).
   defp match_check({:group, inner}, resolve), do: match_check(inner, resolve)
 
   defp match_check({:op, "match", l, r}, resolve) do
     with {:ok, path} <- content_path(l),
-         false <- List.last(path) in ["current", "_ref"],
+         false <- List.last(path) in ["current", "_ref", "_type", "_weak"],
          {:ok, pattern} when is_binary(pattern) <- value(r, resolve),
          [_ | _] = words <- Match.words(pattern) do
       {:ok, {:match, path, words}}
