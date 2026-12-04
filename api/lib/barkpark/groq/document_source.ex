@@ -2329,7 +2329,7 @@ defmodule Barkpark.Groq.DocumentSource do
     %{constraints | eq: kept, checks: constraints.checks ++ checks}
   end
 
-  # `slug.current in [...]`, `defined()` and `match` the same way; `!defined(slug.current)`,
+  # `slug.current in [...]` and `defined(slug.current)` the same way; `!defined(slug.current)`,
   # which a bare slug must NOT satisfy, keeps the check, adds `!defined(slug)` for declarers.
   defp widen_shape_checks(%{checks: checks} = constraints, positions, state) do
     %{
@@ -2339,7 +2339,7 @@ defmodule Barkpark.Groq.DocumentSource do
   end
 
   defp widen_shape_check({kind, path, arg} = check, positions, _types, _state)
-       when kind in [:in, :defined, :match] do
+       when kind in [:in, :defined] do
     case shape_types(positions, path) do
       [] ->
         check
