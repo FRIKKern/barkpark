@@ -1,9 +1,15 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"testing"
+
+	"github.com/FRIKKern/barkpark/internal/apiclient"
 )
 
 // numberFieldAccepts mirrors the finite-number guard in commitFieldEdit's
@@ -33,5 +39,75 @@ func TestNumberFieldFiniteGuard(t *testing.T) {
 		if got := numberFieldAccepts(c.in); got != c.want {
 			t.Errorf("numberFieldAccepts(%q) = %v, want %v", c.in, got, c.want)
 		}
+	}
+}
+
+// An author renamed in Studio keeps its old title (the title column is derived
+// from the name only while blank). The desk must show and save the stored
+// name, never the title, and an edit to the name must leave the title alone.
+func TestNameFieldReadsAndSavesTheStoredName(t *testing.T) {
+	var captured []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"result":{"documents":[],"count":0}}`))
+			return
+		}
+		captured, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	m := model{
+		selectedDoc: &Doc{ID: "drafts.a1", Title: "Old", Values: map[string]string{"name": "New"}},
+		editorSchema: &apiclient.Schema{Name: "author", Fields: []Field{
+			{Name: "name", Title: "Name", Type: FieldString},
+		}},
+		ds: apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t"}),
+	}
+	if got := m.getFieldValue("name"); got != "New" {
+		t.Fatalf("Name shows %q, want the stored name \"New\"", got)
+	}
+
+	m.dirty = true
+	m.dirtyValues = map[string]string{"name": "Newer"}
+	m.applyDirtyToDoc()
+	if m.selectedDoc.Title != "Old" {
+		t.Errorf("editing name changed Doc.Title to %q, want it left \"Old\"", m.selectedDoc.Title)
+	}
+	m.saveDocument()
+
+	var body struct {
+		Mutations []struct {
+			Patch struct {
+				Set map[string]json.RawMessage `json:"set"`
+			} `json:"patch"`
+		} `json:"mutations"`
+	}
+	if err := json.Unmarshal(captured, &body); err != nil || len(body.Mutations) != 1 {
+		t.Fatalf("bad captured body: %v %s", err, captured)
+	}
+	set := body.Mutations[0].Patch.Set
+	if string(set["name"]) != `"Newer"` {
+		t.Errorf("save body name = %s, want \"Newer\"", set["name"])
+	}
+	if _, ok := set["title"]; ok {
+		t.Errorf("save body must not set title, got %s", set["title"])
+	}
+	if got := m.getFieldValue("name"); got != "Newer" {
+		t.Errorf("after save Name shows %q, want \"Newer\"", got)
+	}
+}
+
+// A name field with no stored value is an empty box, not the title; a schema
+// with no name field still reads the title for "name".
+func TestNameFieldFallsBackToTitleOnlyWithoutANameField(t *testing.T) {
+	doc := &Doc{ID: "a1", Title: "Old", Values: map[string]string{}}
+	withName := model{selectedDoc: doc, editorSchema: &apiclient.Schema{Name: "author", Fields: []Field{{Name: "name", Type: FieldString}}}}
+	if got := withName.getFieldValue("name"); got != "" {
+		t.Errorf("unset name shows %q, want an empty box", got)
+	}
+	withoutName := model{selectedDoc: doc, editorSchema: &apiclient.Schema{Name: "post", Fields: []Field{{Name: "title", Type: FieldString}}}}
+	if got := withoutName.getFieldValue("name"); got != "Old" {
+		t.Errorf("schema without name reads %q for name, want the title", got)
 	}
 }

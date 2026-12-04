@@ -95,8 +95,10 @@ func (m *model) openDiffView() {
 func (m *model) buildDiffLines(pub *Doc) []string {
 	pubValue := func(name string) string {
 		switch name {
-		case "title", "name":
+		case "title":
 			return pub.Title
+		case "name":
+			return nameFieldValue(pub, m.editorField("name") != nil)
 		case "status":
 			return pub.Status
 		default:

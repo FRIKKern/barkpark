@@ -84,6 +84,24 @@ func TestBuildDiffLinesIdentical(t *testing.T) {
 	}
 }
 
+// The name row compares the published and draft NAME, not their titles: an
+// author renamed in Studio keeps its old title on both sides.
+func TestBuildDiffLinesNameComparesNames(t *testing.T) {
+	m := model{
+		selectedDoc: &Doc{ID: "drafts.a1", Title: "Same", Values: map[string]string{"name": "Draft Name"}},
+		editorSchema: &apiclient.Schema{Name: "author", Fields: []Field{
+			{Name: "name", Title: "Name", Type: FieldString},
+		}},
+	}
+	pub := Doc{ID: "a1", Title: "Same", Values: map[string]string{"name": "Published Name"}}
+	out := strings.Join(m.buildDiffLines(&pub), "\n")
+	for _, want := range []string{"- Published Name", "+ Draft Name"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("name diff missing %q in:\n%s", want, out)
+		}
+	}
+}
+
 func TestOpenDiffViewGuards(t *testing.T) {
 	// Published doc → no modal, status explains (no fetch needed).
 	m := diffModel()
