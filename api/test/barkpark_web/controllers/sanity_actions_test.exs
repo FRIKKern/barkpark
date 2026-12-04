@@ -23,7 +23,10 @@ defmodule BarkparkWeb.SanityActionsTest do
           "name" => "note",
           "title" => "Note",
           "visibility" => "public",
-          "fields" => [%{"name" => "title", "type" => "string"}]
+          "fields" => [
+            %{"name" => "title", "type" => "string"},
+            %{"name" => "body", "type" => "string"}
+          ]
         },
         @dataset,
         scope
@@ -184,6 +187,58 @@ defmodule BarkparkWeb.SanityActionsTest do
     assert json_response(resp, 200)["transactionId"]
     assert row("drafts.e1", ctx.scope).title == "edited"
     assert row("e1", ctx.scope).title == "live"
+  end
+
+  test "replaceDraft makes the draft exactly its attributes, or makes a missing one", ctx do
+    replace = fn attrs ->
+      act(ctx, [
+        a("replaceDraft", %{
+          "publishedId" => "rd1",
+          "attributes" => Map.put(attrs, "_type", "note")
+        })
+      ])
+    end
+
+    assert json_response(replace.(%{"title" => "first", "body" => "old"}), 200)["transactionId"]
+    assert row("drafts.rd1", ctx.scope).content["body"] == "old"
+
+    assert json_response(replace.(%{"title" => "second"}), 200)["transactionId"]
+    draft = row("drafts.rd1", ctx.scope)
+    assert draft.title == "second"
+    refute Map.has_key?(draft.content || %{}, "body")
+    refute row("rd1", ctx.scope)
+  end
+
+  test "replaceDraft refuses an attributes._id that is not the draft, nothing written", ctx do
+    resp =
+      act(ctx, [
+        a("replaceDraft", %{
+          "publishedId" => "rd2",
+          "attributes" => %{"_id" => "rd2", "_type" => "note", "title" => "x"}
+        })
+      ])
+
+    body = json_response(resp, 400)
+    assert body["error"]["code"] == "malformed"
+    assert body["error"]["message"] =~ "attributes._id"
+    refute row("drafts.rd2", ctx.scope) || row("rd2", ctx.scope)
+  end
+
+  test "replaceDraft then publish in one batch publishes the replaced content", ctx do
+    draft!("rd3", "old", ctx.scope)
+
+    resp =
+      act(ctx, [
+        a("replaceDraft", %{
+          "publishedId" => "rd3",
+          "attributes" => %{"_type" => "note", "title" => "new"}
+        }),
+        a("publish", %{"draftId" => "drafts.rd3", "publishedId" => "rd3"})
+      ])
+
+    assert json_response(resp, 200)["transactionId"]
+    assert row("rd3", ctx.scope).title == "new"
+    refute row("drafts.rd3", ctx.scope)
   end
 
   test "an unknown actionType is 400 in the Sanity-shaped envelope, nothing written", ctx do

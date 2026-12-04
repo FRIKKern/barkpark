@@ -16,7 +16,8 @@ defmodule BarkparkWeb.SanityActionsController do
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
   @prefix "sanity.action.document."
-  @supported Enum.map(~w(create delete discard edit publish unpublish), &(@prefix <> &1))
+  @actions ~w(create delete discard edit publish replaceDraft unpublish)
+  @supported Enum.map(@actions, &(@prefix <> &1))
 
   def create(conn, %{"dataset" => dataset} = params) do
     opts = scope_opts(conn)
@@ -87,13 +88,20 @@ defmodule BarkparkWeb.SanityActionsController do
   defp at(reason, _i), do: reason
 
   defp action(%{"actionType" => @prefix <> "create", "attributes" => %{} = attrs} = a, _, _, ts) do
-    with {:ok, pid} <- published_id(a),
-         did = DraftId.draft_id(pid),
-         :ok <- same_id(Map.get(attrs, "_id", did), did, "attributes._id"),
-         {:ok, verb} <- if_exists(a["ifExists"]) do
-      ts = if is_binary(attrs["_type"]), do: Map.put(ts, pid, attrs["_type"]), else: ts
-      {:ok, %{verb => Map.put(attrs, "_id", did)}, ts}
-    end
+    with {:ok, did, ts} <- draft_target(a, attrs, ts),
+         {:ok, verb} <- if_exists(a["ifExists"]),
+         do: {:ok, %{verb => Map.put(attrs, "_id", did)}, ts}
+  end
+
+  # The draft's content becomes exactly `attributes`; a missing draft is made.
+  defp action(
+         %{"actionType" => @prefix <> "replaceDraft", "attributes" => %{} = attrs} = a,
+         _,
+         _,
+         ts
+       ) do
+    with {:ok, did, ts} <- draft_target(a, attrs, ts),
+         do: {:ok, %{"createOrReplace" => Map.put(attrs, "_id", did)}, ts}
   end
 
   defp action(%{"actionType" => @prefix <> "publish"} = a, dataset, opts, ts) do
@@ -162,6 +170,16 @@ defmodule BarkparkWeb.SanityActionsController do
   end
 
   defp published_id(_), do: {:error, {:bad_action, nil, "publishedId is required"}}
+
+  # `create` and `replaceDraft` write `drafts.<publishedId>`; an `attributes._id`
+  # must name it. Their `_type` types the document for later actions.
+  defp draft_target(a, attrs, ts) do
+    with {:ok, pid} <- published_id(a),
+         did = DraftId.draft_id(pid),
+         :ok <- same_id(Map.get(attrs, "_id", did), did, "attributes._id") do
+      {:ok, did, if(is_binary(attrs["_type"]), do: Map.put(ts, pid, attrs["_type"]), else: ts)}
+    end
+  end
 
   defp same_id(id, id, _field), do: :ok
 
