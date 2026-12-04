@@ -619,9 +619,18 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           %{}
           |> maybe_put("imprint", if(empty_map?(imprint), do: nil, else: imprint))
           |> maybe_put("publishers", if(publishers == [], do: nil, else: publishers))
+          |> put_scalar(pd, "CityOfPublication", "cityOfPublication")
+          |> put_scalar(pd, "CountryOfPublication", "countryOfPublication")
+          |> put_scalar(pd, "PublishingStatus", "publishingStatus")
+          |> put_scalar(pd, "PublishingStatusNote", "publishingStatusNote")
           |> maybe_put(
             "publishingDates",
             if(publishing_dates == [], do: nil, else: publishing_dates)
+          )
+          |> put_scalar(pd, "LatestReprintNumber", "latestReprintNumber")
+          |> maybe_put(
+            "copyrightStatement",
+            parse_copyright_statement(xpath(pd, ~x"./CopyrightStatement"o))
           )
 
         if empty_map?(block), do: acc, else: Map.put(acc, "publishingDetail", block)
@@ -669,6 +678,45 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "PublishingRole", "publishingRole")
     |> maybe_put("publisherIdentifier", identifier)
     |> put_scalar(node, "PublisherName", "publisherName")
+  end
+
+  # The book schema holds one statement; the first one is read.
+  defp parse_copyright_statement(nil), do: nil
+
+  defp parse_copyright_statement(node) do
+    owners =
+      node
+      |> xpath(~x"./CopyrightOwner"l)
+      |> Enum.map(&parse_copyright_owner/1)
+      |> Enum.reject(&empty_map?/1)
+
+    statement =
+      %{}
+      |> put_scalar(node, "CopyrightYear", "copyrightYear")
+      |> maybe_put("copyrightOwners", if(owners == [], do: nil, else: owners))
+
+    if empty_map?(statement), do: nil, else: statement
+  end
+
+  defp parse_copyright_owner(node) do
+    identifier =
+      case xpath(node, ~x"./CopyrightOwnerIdentifier"o) do
+        nil ->
+          nil
+
+        id_node ->
+          id =
+            %{}
+            |> put_scalar(id_node, "CopyrightOwnerIDType", "copyrightOwnerIDType")
+            |> put_scalar(id_node, "IDValue", "idValue")
+
+          if empty_map?(id), do: nil, else: id
+      end
+
+    %{}
+    |> maybe_put("copyrightOwnerIdentifier", identifier)
+    |> put_scalar(node, "PersonName", "personName")
+    |> put_scalar(node, "CorporateName", "corporateName")
   end
 
   # ONIX `<Date>` is compact `YYYYMMDD`. The exporter accepts ISO-8601
