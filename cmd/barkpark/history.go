@@ -19,9 +19,10 @@ import (
 // ║  list — `- revision  + current` — so "what changed since then?" is one   ║
 // ║  keypress; esc steps back to the list, esc again to the editor.          ║
 // ║                                                                          ║
-// ║  Read-only by design: restore stays in Studio (History pane) and the     ║
-// ║  API (POST /v1/data/revision/:dataset/:id/restore) — a destructive       ║
-// ║  overwrite earns more ceremony than a terminal modal in v1.              ║
+// ║  `R` then `R` restores the highlighted revision (POST /v1/data/revision/ ║
+// ║  <ds>/<uuid>/restore): the server writes it back as the doc's DRAFT, so  ║
+// ║  publish stays a separate step. Same two-press confirm as discard; any   ║
+// ║  other key disarms. Refused while the editor holds unsaved edits.        ║
 // ╚══════════════════════════════════════════════════════════════════════════╝
 
 const historyLimit = 50
@@ -52,8 +53,21 @@ func (m *model) openHistoryView() {
 // diff-over-history case never reaches here — the key router checks
 // diffOpen first.
 func (m model) handleHistoryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	// The restore confirm: the second R restores, esc only disarms (the list
+	// stays open), any other key disarms and then acts as usual.
+	armed := m.historyRestoreArmed
+	m.historyRestoreArmed = false
 	switch msg.String() {
+	case "R":
+		if armed {
+			return m.restoreRevision()
+		}
+		m.armRestore()
+		return m, nil
 	case "esc", "q", "H":
+		if armed {
+			return m, nil
+		}
 		m.historyOpen = false
 		m.historyRevs = nil
 		return m, nil
@@ -78,6 +92,50 @@ func (m model) handleHistoryKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m.diffAgainstRevision()
 	}
+	return m, nil
+}
+
+// armRestore arms the R×2 restore of the highlighted revision. Unsaved edits
+// refuse: the restore replaces the draft, and the editor would then hold
+// values from neither side. Tasks refuse too: a restored task draft carries no
+// claim block, so a claimed row could never publish it (the bp CLI guards the
+// same door).
+func (m *model) armRestore() {
+	if m.historyCursor >= len(m.historyRevs) || m.selectedDoc == nil || m.editorSchema == nil {
+		return
+	}
+	if m.dirty {
+		m.setStatus("unsaved edits — save (ctrl+s) or drop them before restoring", true)
+		return
+	}
+	if m.editorSchema.Name == "task" {
+		m.setStatus("tasks are not restored here — use bp doc revision, then bp doc patch", true)
+		return
+	}
+	rev := m.historyRevs[m.historyCursor]
+	m.historyRestoreArmed = true
+	m.setStatusInfo(fmt.Sprintf("restore the revision from %s as the draft? press R again · esc cancel", timeAgo(rev.Timestamp)))
+}
+
+// restoreRevision posts the restore, closes the list and reopens the editor
+// on the draft the server just wrote. A refusal (403, 404, a halt) leaves the
+// list open with the server's reason in the status line.
+func (m model) restoreRevision() (tea.Model, tea.Cmd) {
+	if m.historyCursor >= len(m.historyRevs) || m.selectedDoc == nil || m.editorSchema == nil {
+		return m, nil
+	}
+	rev := m.historyRevs[m.historyCursor]
+	typeName := m.editorSchema.Name
+	bare := strings.TrimPrefix(m.selectedDoc.ID, "drafts.")
+	if err := m.ds.RestoreRevision(typeName, rev.ID); err != nil {
+		m.setStatus(fmt.Sprintf("restore failed: %v", err), true)
+		return m, nil
+	}
+	m.historyOpen = false
+	m.historyRevs = nil
+	m.refreshDocViews()
+	m.selectAndOpenDoc("drafts."+bare, typeName)
+	m.setStatus("revision restored as the draft — ctrl+p publishes it", false)
 	return m, nil
 }
 
@@ -133,7 +191,7 @@ func (m model) renderHistoryView(width, height int) string {
 	}
 
 	lines = append(lines, "")
-	lines = append(lines, dimStyle.Render("  ↑↓/jk move  enter diff vs current  esc close"))
+	lines = append(lines, dimStyle.Render("  ↑↓/jk move  enter diff vs current  R R restore  esc close"))
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
 	modal := lipgloss.NewStyle().
