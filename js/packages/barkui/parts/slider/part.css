@@ -1,13 +1,13 @@
 /* Slider: UI SDK's <ui-slider> in a field, its label and value in a row above one thumb on a track. The control a
    person moves is the thumb; UI SDK hides a range input inside it, which takes focus and the keys, and base.css draws
-   the one focus ring on the thumb.
-   The track is the sheet's muted fill inside the text field's --ui-input edge, so its length stands at 3:1 against
-   the ground in every skin; the part filled up to the thumb is --ui-primary. The thumb is a --ui-primary disc in a
-   --ui-background rim with a --ui-primary-foreground dot, its ::before, so the check reads the dot as the thumb's
-   graphic; the disc marks the thumb against the track. Under the pointer the disc takes --ui-primary-hover, and while
-   it is dragged (UI SDK's data-dragging) --ui-primary-pressed. Read-only keeps its value and is drawn in
-   --ui-muted-foreground, so it does not look like a thumb a drag moves, and takes no hover; disabled fades the track
-   and the thumb on it.
+   the one focus ring on the thumb, its gap and edge outside the thumb as around every other control.
+   The track is a solid --ui-muted rail with no edge; the part filled up to the thumb is --ui-primary. The thumb is
+   a solid --ui-primary disc, the same colour as the fill, with no hole: a 1px --ui-background hairline inside its
+   edge, its ::before, sets it off the fill and the rail, and the check reads that hairline as the thumb's graphic.
+   The disc stands off the rail by its fill. Under the pointer the disc takes --ui-primary-hover, and while it is
+   dragged (UI SDK's data-dragging) --ui-primary-pressed: a shade, never another shape or size. Read-only keeps its
+   value and draws the fill and the disc in --ui-muted-foreground, the same shape, so it does not look like a thumb a
+   drag moves, and takes no hover; disabled fades the track and the thumb on it.
    At phone width the control, where a press lands, is 2.75rem tall whatever the pointer.
    The look keys only on what UI SDK writes: data-readonly, data-disabled and data-dragging, and on :hover. */
 
@@ -35,21 +35,17 @@
 
 [data-slot="slider-track"] {
   --bark-slider-fill: var(--ui-primary);
-  --bark-slider-thumb-bg: var(--ui-primary);
-  --bark-slider-thumb-dot: var(--ui-primary-foreground);
 
   display: flex;
   align-items: center;
   box-sizing: border-box;
   height: 0.375rem;
-  border: 1px solid var(--ui-input);
+  border: 0;
   border-radius: calc(var(--ui-radius) * 999);
   background: var(--ui-muted);
 
   &[data-readonly] {
     --bark-slider-fill: var(--ui-muted-foreground);
-    --bark-slider-thumb-bg: var(--ui-muted-foreground);
-    --bark-slider-thumb-dot: var(--ui-muted);
   }
 
   &[data-disabled] {
@@ -61,34 +57,36 @@
   background: var(--bark-slider-fill);
 }
 
-/* UI SDK places a live thumb on its track in its style attribute; a pinned thumb sits in the middle of its own. */
+/* UI SDK places a live thumb on its track in its style attribute; a pinned thumb sits in the middle of its own. The
+   disc is the fill's colour, so it reads as the fill's end; its hover and pressed only shade it. */
 [data-slot="slider-thumb"] {
+  --bark-slider-thumb: var(--bark-slider-fill);
+
   position: relative;
-  display: grid;
   flex-shrink: 0;
-  place-items: center;
   box-sizing: border-box;
   width: 1.125rem;
   height: 1.125rem;
-  border: 2px solid var(--ui-background);
-  background: var(--bark-slider-thumb-bg);
+  border: 0;
+  background: var(--bark-slider-thumb);
   transition: background-color 120ms ease-out;
 
   &::before {
     content: "";
-    width: 0.375rem;
-    height: 0.375rem;
+    position: absolute;
+    inset: 0;
+    box-sizing: border-box;
+    border: 1px solid var(--ui-background);
     border-radius: 50%;
-    background: var(--bark-slider-thumb-dot);
   }
 
   &:hover:not([data-disabled], [data-readonly]) {
-    --bark-slider-thumb-bg: var(--ui-primary-hover);
+    --bark-slider-thumb: var(--ui-primary-hover);
   }
 
   /* As strong as the hover rule and after it, so a drag under the pointer shows pressed. */
   &[data-dragging]:not([data-disabled], [data-readonly]) {
-    --bark-slider-thumb-bg: var(--ui-primary-pressed);
+    --bark-slider-thumb: var(--ui-primary-pressed);
   }
 
   /* The track it sits on is faded already. */
