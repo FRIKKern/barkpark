@@ -63,6 +63,7 @@ defmodule BarkparkWeb.ListenFilter do
             only_doc_ids: nil,
             query: nil,
             include_result: true,
+            include_mutations: true,
             include_previous: false,
             matched: nil
 
@@ -75,6 +76,7 @@ defmodule BarkparkWeb.ListenFilter do
           only_doc_ids: MapSet.t(String.t()) | nil,
           query: %{text: String.t(), params: map(), expr: tuple()} | nil,
           include_result: boolean(),
+          include_mutations: boolean(),
           include_previous: boolean(),
           matched: MapSet.t(String.t()) | :unknown | nil
         }
@@ -100,6 +102,8 @@ defmodule BarkparkWeb.ListenFilter do
          filter: filter,
          query: query,
          include_result: Map.get(params, "includeResult") not in ["false", false],
+         # Sanity's `includeMutations`: each event carries `mutations` unless false.
+         include_mutations: Map.get(params, "includeMutations") not in ["false", false],
          # Sanity's `includePreviousRevision`: each mutation event adds
          # `previous`, the document at `previousRev`. Off unless asked.
          include_previous: Map.get(params, "includePreviousRevision") in ["true", true]

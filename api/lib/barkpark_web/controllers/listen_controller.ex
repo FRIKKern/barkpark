@@ -191,6 +191,7 @@ defmodule BarkparkWeb.ListenController do
                 |> Map.put(:document, result)
                 |> Map.put(:transition, if(lf.query, do: "update"))
                 |> Map.put(:include_result, lf.include_result)
+                |> Map.put(:include_mutations, lf.include_mutations)
                 |> put_previous(lf, dataset, caller_context, scope)
 
               case chunk(c, format_event(ev, dataset)) do
@@ -362,6 +363,14 @@ defmodule BarkparkWeb.ListenController do
       |> then(fn d ->
         if t = Map.get(ev, :transition), do: Map.put(d, :transition, t), else: d
       end)
+      # Sanity's `mutations`, the write behind the event, derived as the history
+      # API does: built from `result` before `includeResult=false` drops it;
+      # `includeMutations=false` leaves it out.
+      |> then(fn d ->
+        if Map.get(ev, :include_mutations, true),
+          do: Map.put(d, :mutations, [listen_write(ev.mutation, ev.doc_id, ev.document)]),
+          else: d
+      end)
       |> then(fn d ->
         if Map.get(ev, :include_result, true), do: d, else: Map.delete(d, :result)
       end)
@@ -373,6 +382,12 @@ defmodule BarkparkWeb.ListenController do
 
     "id: #{ev.id}\nevent: mutation\ndata: #{data}\n\n"
   end
+
+  defp listen_write(mutation, doc_id, _doc)
+       when mutation in ["delete", "unpublish", "discardDraft"],
+       do: %{delete: %{id: doc_id}}
+
+  defp listen_write(_mutation, _doc_id, doc), do: %{createOrReplace: doc}
 
   defp listen_mutation("create", previous_rev) when is_binary(previous_rev), do: "update"
   defp listen_mutation(mutation, _previous_rev), do: mutation
@@ -605,6 +620,7 @@ defmodule BarkparkWeb.ListenController do
               |> live_event(result)
               |> Map.put(:transition, transition)
               |> Map.put(:include_result, lf.include_result)
+              |> Map.put(:include_mutations, lf.include_mutations)
               |> put_previous(lf, dataset, caller_context, scope)
 
             case chunk(conn, format_event(ev, dataset)) do
