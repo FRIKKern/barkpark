@@ -306,7 +306,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
       xml = sheet1_xml(binary)
 
       cell = cell_element(xml, "C1")
-      assert cell =~ ~s[<f>CONCAT("COUNTUNIQUE(x)",A1)</f>]
+      assert cell =~ ~s[<f>_xlfn.CONCAT("COUNTUNIQUE(x)",A1)</f>]
     end
 
     test "a real-Excel formula with a string cached value keeps its formula" do

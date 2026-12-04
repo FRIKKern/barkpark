@@ -470,7 +470,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       %{}
       |> maybe_put("v", v)
       |> maybe_put("t", t)
-      |> maybe_put("f", formula_override || normalize_formula(cell.formula))
+      |> maybe_put("f", strip_xlfn(formula_override || normalize_formula(cell.formula)))
       |> maybe_put("fmt", fmt)
       |> put_unless_empty("s", style)
 
@@ -488,6 +488,20 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
   end
 
   defp normalize_formula(_), do: nil
+
+  # Excel stores functions newer than 2007 as `_xlfn.XLOOKUP(` and the
+  # dynamic-array SORT/FILTER as `_xlfn._xlws.SORT(`. The engine knows them by
+  # their bare names, so the prefix goes; string literals keep it as written.
+  defp strip_xlfn(nil), do: nil
+
+  defp strip_xlfn(f) do
+    ~r/"(?:[^"]|"")*"/
+    |> Regex.split(f, include_captures: true)
+    |> Enum.map_join(fn
+      <<?"::utf8, _rest::binary>> = literal -> literal
+      code -> Regex.replace(~r/\b_xlfn\.(?:_xlws\.)?/i, code, "")
+    end)
+  end
 
   # value (+ fmt class) → {v, t, fmt}. xlsx_reader converts serials it
   # recognizes itself; serials under formats it does not recognize arrive
