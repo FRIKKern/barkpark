@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -196,5 +197,22 @@ func TestBuildDeskFallsBackOnOldServers(t *testing.T) {
 	}
 	if rootStructure == nil || len(rootStructure.Items) == 0 {
 		t.Fatal("fallback desk should have been built from schemas")
+	}
+}
+
+// A singleton declared with a documentId opens that document; without one it
+// opens the document named after its type.
+func TestFromDeskNodeSingletonDocID(t *testing.T) {
+	var raw apiclient.DeskNode
+	if err := json.Unmarshal([]byte(`{"type":"document","typeName":"settings","docId":"siteSettings"}`), &raw); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	pinned := fromDeskNode(raw)
+	if pinned == nil || pinned.DocID != "siteSettings" {
+		t.Fatalf("pinned singleton DocID = %+v, want siteSettings", pinned)
+	}
+	plain := fromDeskNode(apiclient.DeskNode{Type: "document", TypeName: "settings"})
+	if plain == nil || plain.DocID != "settings" {
+		t.Fatalf("plain singleton DocID = %+v, want settings", plain)
 	}
 }

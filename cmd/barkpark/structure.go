@@ -306,9 +306,12 @@ func fromDeskNode(n apiclientDeskNode) *StructureNode {
 		Filter:   n.FilterString(),
 	}
 	if t == NodeDocument {
-		// Singletons open the doc named after the type (the settings
-		// convention the client-side desk used too).
-		node.DocID = n.TypeName
+		// Singletons open the document the desk names (documentId); without
+		// one, the doc named after the type (the settings convention).
+		node.DocID = n.DocID
+		if node.DocID == "" {
+			node.DocID = n.TypeName
+		}
 	}
 	for _, it := range n.Items {
 		if c := fromDeskNode(it); c != nil {
