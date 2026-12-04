@@ -201,11 +201,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
     * `UNIQUE(range)` — the range's non-blank values in coordinate order,
       duplicates dropped keeping first occurrence.
-    * `SORT(range, [order])` — `order` `-1` sorts descending, anything else
-      (default) ascending; numbers sort before text before booleans. (This is
-      a 1-D simplification of Excel's `SORT(array, sort_index, sort_order)`:
-      the flattened vector has a single sort key, so the second arg is the
-      ORDER, not a column index.)
+    * `SORT(range, [sort_index], [sort_order], [by_col])` — Excel's form: the
+      grid's rows (columns when `by_col`) ordered by the `sort_index`th column
+      (row), each row kept whole; `sort_order` is `1` or `-1`; numbers sort
+      before text before booleans. An index past the width is `#VALUE!`. The
+      legacy 2-arg `SORT(range, -1)` still sorts descending.
     * `FILTER(range, include)` — keeps each `range` value whose positionally
       aligned `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and
       text are falsy). `range` and `include` must flatten to the same length,
@@ -216,7 +216,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     * `COUNTUNIQUE(args…)` — the count of distinct non-blank values across its
       arguments (ranges, arrays and scalars).
     * `TRANSPOSE(range)` — the genuinely 2-D one: rows become columns. Where
-      `UNIQUE`/`SORT`/`FILTER` flatten their source to a vector, `TRANSPOSE`
+      `UNIQUE`/`FILTER` flatten their source to a vector, `TRANSPOSE`
       reads a RECTANGULAR grid, keeps blanks, and keeps an element error IN
       PLACE (Excel transposes an error cell like any other value). An empty
       source is `#VALUE!` and a result past the array cap is `#NUM!`.
@@ -4112,13 +4112,26 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
+  # SORT(array, [sort_index], [sort_order], [by_col]) — Excel's form: sorts the
+  # 2-D grid's ROWS (columns when by_col is truthy) by the sort_index'th column
+  # (row), keeping each row whole; sort_order is 1 or -1. The legacy 2-arg
+  # SORT(x, -1) still means "descending by the first column". All-blank rows
+  # drop out and an element error propagates, as from the old 1-D form.
   defp call("SORT", [ast], ctx), do: call("SORT", [ast, {:num, 1}], ctx)
 
-  defp call("SORT", [ast, order_ast], ctx) do
-    with {:ok, vals} <- flat_values(ast, ctx),
-         ord when is_number(ord) <- eval_number(order_ast, ctx) do
-      dir = if ord < 0, do: :desc, else: :asc
-      {:array, vals |> Enum.sort_by(&sort_key/1, dir) |> Enum.map(&[&1])}
+  defp call("SORT", [ast, idx_ast], ctx) do
+    case eval_number(idx_ast, ctx) do
+      n when is_number(n) and n < 0 -> sort_grid(ast, 1, :desc, false, ctx)
+      n when is_number(n) -> sort_grid(ast, n, :asc, false, ctx)
+      e -> e
+    end
+  end
+
+  defp call("SORT", [ast, idx_ast, ord_ast | by_col], ctx) when length(by_col) <= 1 do
+    with idx when is_number(idx) <- eval_number(idx_ast, ctx),
+         ord when ord in [1, -1, 1.0, -1.0] <- eval_number(ord_ast, ctx),
+         {:ok, col?} <- by_col |> Enum.map(&scalarize(eval(&1, ctx))) |> sort_by_col() do
+      sort_grid(ast, idx, if(ord < 0, do: :desc, else: :asc), col?, ctx)
     else
       {:error, _} = e -> e
       _ -> err(:value)
@@ -5523,6 +5536,28 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp sort_key(s) when is_binary(s), do: {1, String.downcase(s)}
   defp sort_key(b) when is_boolean(b), do: {2, bool_rank(b)}
   defp sort_key(other), do: {3, other}
+
+  defp sort_by_col([]), do: {:ok, false}
+  defp sort_by_col([{:error, _} = e]), do: e
+  defp sort_by_col([v]), do: truthy(v)
+
+  defp sort_grid(ast, idx, dir, col?, ctx) do
+    with {:ok, grid} <- array_grid(ast, ctx),
+         nil <- grid |> List.flatten() |> Enum.find(&match?({:error, _}, &1)) do
+      lines = if col?, do: Enum.zip_with(grid, & &1), else: grid
+      lines = Enum.reject(lines, fn l -> Enum.all?(l, &(&1 == :blank)) end)
+      i = trunc(idx)
+
+      cond do
+        lines == [] -> {:array, []}
+        i < 1 or i > grid_width(lines) -> err(:value)
+        true -> sorted_lines(Enum.sort_by(lines, &sort_key(Enum.at(&1, i - 1)), dir), col?)
+      end
+    end
+  end
+
+  defp sorted_lines(lines, true), do: {:array, Enum.zip_with(lines, & &1)}
+  defp sorted_lines(lines, false), do: {:array, lines}
 
   # ── 2-D array helpers (TRANSPOSE / HSTACK / VSTACK / CONCAT) ────────────────
   #
