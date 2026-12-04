@@ -1,6 +1,7 @@
 defmodule BarkparkWeb.StrictReadParams do
   @moduledoc """
-  Refuses malformed `?limit`, `?offset` and `?expand` on the document read
+  Refuses malformed `?limit`, `?offset`, `?expand`, and list-shaped `?fields`
+  and `?order`, on the document read
   routes — `GET /v1/data/query/…`, `GET /v1/data/doc/…` and
   `GET /v1/data/history/…` — with the §9 `malformed` 400 that names the
   parameter (owner ruling #53, 2026-10-03; task-cf3ace9b87b9f98d and
@@ -62,6 +63,48 @@ defmodule BarkparkWeb.StrictReadParams do
       %{parameter: key, received: value, expected: "integer"},
       "Send ?#{key}= as a whole number (out-of-range values are clamped), or leave it out for the default."
     )
+  end
+
+  @doc """
+  The first of `keys` whose value is present but not a string (`?fields[]=title`
+  parses to a list, `?order[k]=v` to a map), as `{key, value}`, or `nil`. Such a
+  value used to be dropped: whole documents for `?fields`, the default sort for
+  `?order`.
+  """
+  @spec malformed_text(map(), [String.t()]) :: nil | {String.t(), term()}
+  def malformed_text(params, keys) when is_map(params) and is_list(keys) do
+    Enum.find_value(keys, fn key ->
+      case Map.get(params, key) do
+        value when is_nil(value) or is_binary(value) -> nil
+        other -> {key, other}
+      end
+    end)
+  end
+
+  @doc "Emit the 400 for a list- or map-shaped `?fields` / `?order`."
+  @spec refuse_text(Plug.Conn.t(), {String.t(), term()}) :: Plug.Conn.t()
+  def refuse_text(conn, {key, value}) do
+    ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "?#{key}= must be one comma-separated value; received #{inspect(value)}",
+      %{parameter: key, received: value, expected: "string"},
+      "Send ?#{key}=a,b as one value, not ?#{key}[]=a, or leave it out for the default."
+    )
+  end
+
+  @doc """
+  The 400 for the first malformed parameter, or `nil`: a non-integer among
+  `ints` (see `malformed_int/2`), then a non-string among `texts`.
+  """
+  @spec refusal(Plug.Conn.t(), map(), [String.t()], [String.t()]) :: nil | Plug.Conn.t()
+  def refusal(conn, params, ints, texts) do
+    cond do
+      bad = malformed_int(params, ints) -> refuse_int(conn, bad)
+      bad = malformed_text(params, texts) -> refuse_text(conn, bad)
+      true -> nil
+    end
   end
 
   @doc """
