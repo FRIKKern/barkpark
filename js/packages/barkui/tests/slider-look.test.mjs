@@ -26,7 +26,7 @@ describe.skipIf(!slider)('the slider thumb', () => {
     expect(thumb).toMatch(/\n\s*border: 0;/)
     const before = block(thumb, '&::before {')
     expect(before).toMatch(/border: 1px solid var\(--ui-background\);/)
-    expect(before).not.toMatch(/background/)
+    expect(before).not.toMatch(/(^|[;\s])background(-color|-image)?\s*:/)
   })
   it('changes only its colour under the pointer and while dragged, never its shape or size', () => {
     for (const head of ['&:hover:not([data-disabled], [data-readonly]) {', '&[data-dragging]:not([data-disabled], [data-readonly]) {'])
