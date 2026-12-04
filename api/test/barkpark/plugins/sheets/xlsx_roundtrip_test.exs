@@ -1134,4 +1134,65 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
       assert cell(imported, 0, "A1")["f"] == ~S/AVERAGE(A2:A3)&" AVG("/
     end
   end
+
+  # ── _xlfn. future-function prefix (export + import) ─────────────────────────
+
+  describe "_xlfn. prefix" do
+    test "export prefixes newer functions in sheet1.xml; a string literal stays as written" do
+      content = %{
+        "tabs" => [
+          %{
+            "name" => "Xl",
+            "cells" => %{
+              "A1" => %{"v" => 3},
+              "A2" => %{"v" => 1},
+              "A3" => %{"v" => 2},
+              "B1" => %{"f" => "XLOOKUP(1,A1:A3,A1:A3)", "v" => 1, "t" => "n"},
+              "B2" => %{"f" => ~s|TEXTJOIN(",",1,SORT(A1:A3))&"_xlfn. XLOOKUP("|}
+            }
+          }
+        ]
+      }
+
+      {:ok, binary} = XlsxExport.to_binary(content)
+      xml = sheet1_xml(binary)
+
+      assert xml =~ "<f>_xlfn.XLOOKUP(1,A1:A3,A1:A3)</f>"
+      assert xml =~ ~s|<f>_xlfn.TEXTJOIN(",",1,_xlfn._xlws.SORT(A1:A3))&amp;"_xlfn. XLOOKUP("</f>|
+
+      imported = import!(binary)
+      assert cell(imported, 0, "B1")["f"] == "XLOOKUP(1,A1:A3,A1:A3)"
+      assert cell(imported, 0, "B2")["f"] == ~s|TEXTJOIN(",",1,SORT(A1:A3))&"_xlfn. XLOOKUP("|
+    end
+
+    test "an Excel file's _xlfn._xlws.SORT imports bare and computes, not stale" do
+      content =
+        [
+          %Sheet{
+            name: "Xl",
+            rows: [
+              [3, {:formula, "_xlfn._xlws.SORT(A1:A3)", value: 1}],
+              [1, {:formula, ~s|_xlfn.TEXTJOIN(",",1,_xlfn._xlws.SORT(A1:A3))|}],
+              [2, {:formula, ~s|_xlfn.CONCAT("_xlfn.","ab")|}]
+            ]
+          }
+        ]
+        |> write_xlsx()
+        |> import!()
+
+      assert cell(content, 0, "B1")["f"] == "SORT(A1:A3)"
+      assert cell(content, 0, "B2")["f"] == ~s|TEXTJOIN(",",1,SORT(A1:A3))|
+      assert cell(content, 0, "B3")["f"] == ~s|CONCAT("_xlfn.","ab")|
+
+      recomputed = Engine.recompute(content)
+      cells = get_in(recomputed, ["tabs", Access.at(0), "cells"])
+
+      # B1 kept Excel's cached value: a name the engine does not know would
+      # leave it stale with stale_fn; the bare SORT is known, so it computes.
+      refute Map.has_key?(cells["B1"], "stale")
+      refute Map.has_key?(cells["B1"], "stale_fn")
+      assert cells["B2"]["v"] == "1,2,3"
+      assert cells["B3"]["v"] == "_xlfn.ab"
+    end
+  end
 end
