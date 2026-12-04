@@ -59,6 +59,14 @@ on:
       - ".github/workflows/studio-instrument-selftests.yml"
 
 concurrency:
+  # main-collapse: harness-ok - publishes no context in
+  # .github/required-checks.json's required set, deploys nothing, watches
+  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
+  # reached 116 queued runs and starved every other repo). Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. The
+  # long form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE
+  # MARKER.
   # One group per PUSH SHA on main, per REF everywhere else — the shape every
   # main-triggered workflow carries (elixir.yml:72) and the one
   # scripts/main-run-concurrency-check.sh keys on. GitHub keeps ONE
@@ -69,7 +77,7 @@ concurrency:
   # cancel-in-progress was `github.event_name == 'pull_request'` — the gate
   # accepts only the literal false or the never-cancel-main guard below.
   # (Shell harnesses red on main from #16423 until this landed; task-99bb8ca0d64618b1.)
-  group: studio-instrument-selftests-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: studio-instrument-selftests-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

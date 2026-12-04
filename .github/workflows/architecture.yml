@@ -83,6 +83,14 @@ permissions:
   contents: read
 
 concurrency:
+  # main-collapse: harness-ok - publishes no context in
+  # .github/required-checks.json's required set, deploys nothing, watches
+  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
+  # reached 116 queued runs and starved every other repo). Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. The
+  # long form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE
+  # MARKER.
   # One group per PUSH SHA on main, per REF everywhere else — the shape
   # elixir.yml:79 carries and the one scripts/main-run-concurrency-check.sh
   # names in its own FAIL text. GitHub keeps exactly ONE not-yet-started run per
@@ -100,7 +108,7 @@ concurrency:
   # gate is a real red rather than continue-on-error: its main verdict is what a
   # bisect for "which merge added the sideways edge" reads. A per-sha group is
   # what keeps that verdict per-merge. PR refs keep superseding.
-  group: architecture-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  group: architecture-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
   # NEVER a bare `true` now that this workflow has a push-to-main arm above.
   # scripts/never-cancel-main-check.sh (honest-gates D12) reds on exactly that
   # pair — `push:` with `main` among its branches AND a literal `true` — because
