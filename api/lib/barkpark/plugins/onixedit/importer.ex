@@ -822,11 +822,25 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       |> Enum.map(&parse_publisher_representative/1)
       |> Enum.reject(&empty_map?/1)
 
-    maybe_put(
-      %{},
-      "publisherRepresentatives",
-      if(reps == [], do: nil, else: reps)
-    )
+    dates = parse_dates(node, ~x"./MarketDate"l, "MarketDateRole", "marketDateRole")
+
+    %{}
+    |> maybe_put("publisherRepresentatives", if(reps == [], do: nil, else: reps))
+    |> put_scalar(node, "MarketPublishingStatus", "marketPublishingStatus")
+    |> maybe_put("marketDates", if(dates == [], do: nil, else: dates))
+  end
+
+  # `<MarketDate>` / `<SupplyDate>`: the role plus a compact `<Date>`,
+  # rehydrated to ISO like `<PublishingDate>` so export writes it back as is.
+  defp parse_dates(node, path, role_name, role_field) do
+    node
+    |> xpath(path)
+    |> Enum.map(fn date_node ->
+      %{}
+      |> put_scalar(date_node, role_name, role_field)
+      |> maybe_put("date", presence(compact_to_iso(text_at(date_node, ~x"./Date/text()"s))))
+    end)
+    |> Enum.reject(&empty_map?/1)
   end
 
   defp parse_publisher_representative(node) do
@@ -848,9 +862,12 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       |> Enum.map(&parse_price/1)
       |> Enum.reject(&empty_map?/1)
 
+    dates = parse_dates(node, ~x"./SupplyDate"l, "SupplyDateRole", "supplyDateRole")
+
     %{}
     |> maybe_put("supplier", if(empty_map?(supplier), do: nil, else: supplier))
     |> put_scalar(node, "ProductAvailability", "productAvailability")
+    |> maybe_put("supplyDates", if(dates == [], do: nil, else: dates))
     |> maybe_put("prices", if(prices == [], do: nil, else: prices))
     |> put_scalar(node, "UnpricedItemType", "unpricedItemType")
   end

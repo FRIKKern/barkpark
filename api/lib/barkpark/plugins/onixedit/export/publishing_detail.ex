@@ -255,6 +255,18 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
     end
   end
 
+  @doc """
+  Build a `<Date>` element from an ISO or compact date, or `nil` when blank.
+  Shared with `ProductSupply` for `<MarketDate>` and `<SupplyDate>`.
+  """
+  @spec date_element(term()) :: any() | nil
+  def date_element(value) do
+    case format_compact_date(value) do
+      nil -> nil
+      compact -> build_date_element(compact)
+    end
+  end
+
   # ONIX List 55 (Date format), per the vendored reference XSD
   # (`priv/onix/onix-3.0/ONIX_BookProduct_CodeLists.xsd`, List55):
   #   "00" YYYYMMDD · "01" YYYYMM · "05" YYYY.
