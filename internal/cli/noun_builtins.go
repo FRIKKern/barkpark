@@ -212,6 +212,16 @@ var nounBuiltins = []nounBuiltin{
 		},
 	},
 	{
+		Noun:     "doc",
+		Verb:     "patch",
+		Summary:  "With --unset, --inc, --dec or --set-if-missing: send those patch operations, with any --set (a plain --set is the manifest verb).",
+		GateHint: "--unset|--inc|--dec|--set-if-missing",
+		When:     docPatchOpsGated,
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocPatchOps(out, g, ctx, tail)
+		},
+	},
+	{
 		Noun:    "doc",
 		Verb:    "groq",
 		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
