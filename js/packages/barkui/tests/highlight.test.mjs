@@ -10,11 +10,11 @@ import { holdsRows, keyVerdict, STEP, STEP_L } from '../check/highlight.mjs'
 const parts = discoverParts(join(import.meta.dirname, '..', 'parts'))
 
 describe('a highlighted row', () => {
-  it('draws no bar in any part: no rule on a highlighted row gives it a ::before, an ::after or one side of an edge', () => {
+  it('draws no bar in any part: no rule on a highlighted row gives it a ::before, an ::after, a side edge or an inset shadow', () => {
     const rule = /\[data-highlighted\][^{]*\{([^{}]*(?:\{[^{}]*\}[^{}]*)*)\}/g
     const drawn = parts.flatMap((p) =>
       [...p.css.matchAll(rule)]
-        .filter((m) => /::(before|after)|&::|border-inline-(start|end)\s*:|border-(left|right)\s*:/.test(m[0]))
+        .filter((m) => /::(before|after)|&::|border-inline(-(start|end))?(-width)?\s*:|border-(left|right)(-width)?\s*:|box-shadow:\s*inset/.test(m[0]))
         .map((m) => `${p.name}: ${m[0].slice(0, m[0].indexOf('{')).trim()}`),
     )
     expect(drawn).toEqual([])
