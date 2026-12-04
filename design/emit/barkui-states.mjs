@@ -100,6 +100,35 @@ export function stepsFor(kind, rest, ground, solid) {
   return steps && steps.map(css);
 }
 
+// A coloured focus edge must stand RING_FLOOR:1 on every surface it can sit on
+// (WCAG 1.4.11; the owner's rule, 2026-12-03).
+export const RING_FLOOR = 3;
+
+/**
+ * The focus ring for an accent: the accent itself where its weakest contrast
+ * over `grounds` already reaches `floor`, else the accent walked in OKLCH
+ * lightness, keeping its hue (oklchToSrgb eases chroma only to stay in gamut),
+ * by the smallest step either way that brings every ground to `floor`, read on
+ * the painted colour. An ink accent already clears the floor, so ink comes back
+ * unchanged, byte for byte. `accent` and the return are HSL channels
+ * ("H S% L%"); `grounds` are HSL channels or any colour parseColor reads.
+ */
+export function ringFor(accent, grounds, floor = RING_FLOOR) {
+  const asCss = (c) => (/^[\d.]+ [\d.]+% [\d.]+%$/.test(c) ? `hsl(${c})` : c);
+  const painted = grounds.map((g) => paint(asCss(g)));
+  const weakest = (c) => Math.min(...painted.map((g) => contrast(paint(c), g)));
+  if (weakest(asCss(accent)) >= floor) return accent;
+  const o = ok(asCss(accent));
+  for (let d = 0.0005; d <= 1; d += 0.0005)
+    for (const dir of [-1, 1]) {
+      const l = o.L + dir * d;
+      if (l < 0 || l > 1) continue;
+      const ch = toHslTriplet(paint(oklchToSrgb(l, o.C, o.h)));
+      if (weakest(`hsl(${ch})`) >= floor) return ch;
+    }
+  throw new Error(`barkui: no lightness of ${accent} stands ${floor}:1 on every ground`);
+}
+
 /** stepsFor, throwing and naming the case where no step fits. */
 export function statesOf(kind, rest, ground, at, solid) {
   const steps = stepsFor(kind, rest, ground, solid);
