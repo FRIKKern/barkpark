@@ -196,12 +196,86 @@ describe('createPatch', () => {
     expect(() => createPatch(config, 'p1', 'post').unset(['_rev'])).toThrow(/system field/)
   })
 
-  it('insert / diffMatchPatch (still Phase 1A) throw helpful errors', () => {
-    expect(() => createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x'])).toThrow(
-      /Phase 1A/,
+  it('insert() sends the positional insert for before, after and replace, keyed paths kept', async () => {
+    const seen: Array<Record<string, unknown>> = []
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as {
+          mutations: Array<{ patch: Record<string, unknown> & { id: string } }>
+        }
+        const p = body.mutations[0]!.patch
+        seen.push(p)
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: p.id, operation: 'update', document: fakeDoc(p.id, {}) }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
     )
-    expect(() => createPatch(config, 'p1', 'post').diffMatchPatch({ body: '@@ -1 +1 @@' })).toThrow(
-      /patch\.diffMatchPatch.*Phase 1A/,
+
+    await createPatch(config, 'p1', 'post').insert('after', 'tags[-1]', ['x']).commit()
+    await createPatch(config, 'p1', 'post').insert('before', 'tags[0]', ['a', 'b']).commit()
+    await createPatch(config, 'p1', 'post')
+      .set({ title: 'T' })
+      .insert('replace', 'body[_key=="a"]', [{ _key: 'b', text: 'new' }])
+      .commit()
+
+    expect(seen[0]!.insert).toEqual({ after: 'tags[-1]', items: ['x'] })
+    expect(seen[1]!.insert).toEqual({ before: 'tags[0]', items: ['a', 'b'] })
+    expect(seen[2]!.insert).toEqual({
+      replace: 'body[_key=="a"]',
+      items: [{ _key: 'b', text: 'new' }],
+    })
+    expect(seen[2]!.set).toEqual({ title: 'T' })
+    // Ops a patch did not use stay off the wire.
+    expect(seen[0]!).not.toHaveProperty('diffMatchPatch')
+    expect(seen[0]!).not.toHaveProperty('append')
+  })
+
+  it('diffMatchPatch() sends {path: patch text}, merging calls', async () => {
+    let seen: Record<string, unknown> | undefined
+    server.use(
+      http.post(`${TEST_BASE_URL}/v1/data/mutate/:dataset`, async ({ request }) => {
+        const body = (await request.json()) as {
+          mutations: Array<{ patch: Record<string, unknown> & { id: string } }>
+        }
+        const patch = body.mutations[0]!.patch
+        seen = patch
+        const env: MutateEnvelope = {
+          transactionId: TEST_TX_ID,
+          results: [{ id: patch.id, operation: 'update', document: fakeDoc(patch.id, {}) }],
+        }
+        return HttpResponse.json(env, { status: 200 })
+      }),
+    )
+
+    const body = '@@ -1,5 +1,5 @@\n-Hello\n+Howdy\n'
+    await createPatch(config, 'p1', 'post')
+      .diffMatchPatch({ body })
+      .diffMatchPatch({ 'content[_key=="c1"].text': '@@ -1 +1 @@\n-a\n+b\n' })
+      .commit()
+    expect(seen?.diffMatchPatch).toEqual({
+      body,
+      'content[_key=="c1"].text': '@@ -1 +1 @@\n-a\n+b\n',
+    })
+    expect(seen).not.toHaveProperty('insert')
+  })
+
+  it('insert() / diffMatchPatch() refuse a bad shape before any request', () => {
+    // No handler is registered: any request would fail onUnhandledRequest: 'error'.
+    const bad = (fn: () => unknown) => expect(fn).toThrow(BarkparkValidationError)
+    const p = () => createPatch(config, 'p1', 'post')
+    bad(() => p().insert('middle' as unknown as 'after', 'tags[-1]', ['x']))
+    bad(() => p().insert('after', 'tags[-1]', 'x' as unknown as unknown[]))
+    bad(() => p().insert('after', '', ['x']))
+    bad(() => p().insert('after', '_rev', ['x']))
+    bad(() => p().insert('after', 'tags[-1]', ['x']).insert('before', 'tags[0]', ['y']))
+    bad(() => p().diffMatchPatch('body' as unknown as Record<string, string>))
+    bad(() => p().diffMatchPatch(['x'] as unknown as Record<string, string>))
+    bad(() => p().diffMatchPatch({ body: 42 as unknown as string }))
+    bad(() => p().diffMatchPatch({ _id: '@@ -1 +1 @@\n-a\n+b\n' }))
+    expect(() => p().insert('after', 'tags[-1]', ['x']).insert('after', 'tags', ['y'])).toThrow(
+      /one insert per patch/,
     )
   })
 
