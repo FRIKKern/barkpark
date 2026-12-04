@@ -382,6 +382,48 @@ defmodule BarkparkWeb.ScheduledPublishTest do
              "cancelled"
   end
 
+  test "status takes a comma list and refuses an unknown status", %{ws_id: ws_id} do
+    {raw, _} = token!(ws_id)
+
+    [pending, paused, cancelled] =
+      for _ <- 1..3 do
+        {id, _} = new_draft!()
+
+        schedule(raw, %{"id" => id, "type" => @type_name, "publishAt" => future()})
+        |> json_response(201)
+        |> get_in(["schedule", "_id"])
+      end
+
+    base = "/v1/data/schedules/#{@dataset}"
+    assert raw |> authed() |> post("#{base}/#{paused}/pause", "{}") |> json_response(200)
+    assert raw |> authed() |> delete("#{base}/#{cancelled}") |> json_response(200)
+
+    listed =
+      raw
+      |> authed()
+      |> get("#{base}?status=scheduled,paused")
+      |> json_response(200)
+      |> get_in(["result", "schedules"])
+
+    ids = Enum.map(listed, & &1["_id"])
+    assert pending in ids
+    assert paused in ids
+    refute cancelled in ids
+    assert Enum.all?(listed, &(&1["status"] in ["scheduled", "paused"]))
+
+    for query <- ["status=pending", "status=", "status[]=x"] do
+      error =
+        raw
+        |> authed()
+        |> get("#{base}?#{query}")
+        |> json_response(400)
+        |> Map.fetch!("error")
+
+      assert error["code"] == "malformed"
+      assert error["message"] =~ "scheduled, paused"
+    end
+  end
+
   test "a pinned rev that moved fails the schedule and leaves the draft", %{ws_id: ws_id} do
     {raw, _} = token!(ws_id)
     {id, draft} = new_draft!()

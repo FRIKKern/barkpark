@@ -95,11 +95,29 @@ defmodule Barkpark.Content.ScheduledPublishes do
   The schedules visible in this request's workspace (and project, when the URL
   names one) for `dataset`, soonest first. Filters: `"id"` (a document id,
   draft or published spelling), `"type"`, and `"status"` (default
-  `"scheduled"`; `"all"` for every status). `"order"` `"desc"` lists the latest
+  `"scheduled"`; a comma list such as `"scheduled,paused"`, or `"all"` for
+  every status; see `parse_status/1`). `"order"` `"desc"` lists the latest
   first. At most 500 rows; see `list_page/3` for the rest.
   """
   def list(dataset, filters, opts) when is_binary(dataset) and is_map(filters),
     do: list_page(dataset, filters, opts).rows
+
+  @doc """
+  Reads a `"status"` filter: `"all"`, or a comma list of
+  `ScheduledPublish.statuses/0` (`"scheduled,paused"`). Returns `{:ok, :all}` or
+  `{:ok, statuses}`; an empty, unknown or non-string value is `:error`.
+  """
+  def parse_status("all"), do: {:ok, :all}
+
+  def parse_status(value) when is_binary(value) do
+    wanted = value |> String.split(",") |> Enum.map(&String.trim/1)
+
+    if Enum.all?(wanted, &(&1 in ScheduledPublish.statuses())),
+      do: {:ok, Enum.uniq(wanted)},
+      else: :error
+  end
+
+  def parse_status(_), do: :error
 
   @doc """
   One page of `list/3` (task-44cfe871ea0edc30): `"limit"` (1..500, default 500)
@@ -483,12 +501,14 @@ defmodule Barkpark.Content.ScheduledPublishes do
   defp order_publish(query, _),
     do: order_by(query, [s], asc: s.publish_at, asc: s.inserted_at, asc: s.id)
 
-  defp filter_status(query, "all"), do: query
-
-  defp filter_status(query, status) when is_binary(status),
-    do: where(query, [s], s.status == ^status)
-
-  defp filter_status(query, _), do: query
+  # An unknown status lists nothing; the HTTP list refuses it before the query.
+  defp filter_status(query, status) do
+    case parse_status(status) do
+      {:ok, :all} -> query
+      {:ok, statuses} -> where(query, [s], s.status in ^statuses)
+      :error -> where(query, [_s], false)
+    end
+  end
 
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"

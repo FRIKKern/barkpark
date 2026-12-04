@@ -5,7 +5,9 @@ defmodule BarkparkWeb.ScheduleController do
     * `POST   /v1/data/schedules/:dataset` — `{"id", "type", "publishAt",
       "ifRevisionID"?}` schedules the draft. `ifRevisionID` pins the draft rev.
     * `GET    /v1/data/schedules/:dataset` — `?id=&type=&status=&order=&limit=&offset=`
-      lists them (default: pending only; `status=all` for every status) as
+      lists them (default: `status=scheduled`, the pending ones; a comma list
+      such as `status=scheduled,paused`, or `status=all`; any other status is a
+      400 `malformed`) as
       `{"result": {"schedules": [...], "page": {"limit", "offset", "hasMore", "nextOffset"}}}`;
       `nextOffset` is null on the last page.
     * `DELETE /v1/data/schedules/:dataset/:schedule_id` — cancels a pending or
@@ -42,7 +44,16 @@ defmodule BarkparkWeb.ScheduleController do
     end
   end
 
-  def index(conn, %{"dataset" => dataset} = params) do
+  def index(conn, %{"dataset" => _} = params) do
+    with {:ok, status} <- Map.fetch(params, "status"),
+         :error <- ScheduledPublishes.parse_status(status) do
+      refuse_status(conn, status)
+    else
+      _ -> list(conn, params)
+    end
+  end
+
+  defp list(conn, %{"dataset" => dataset} = params) do
     opts = scope_opts(conn)
 
     page =
@@ -65,6 +76,19 @@ defmodule BarkparkWeb.ScheduleController do
         }
       }
     })
+  end
+
+  defp refuse_status(conn, requested) do
+    allowed = ScheduledPublish.statuses()
+
+    ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "unknown status #{inspect(requested)}: status takes all or a comma list of " <>
+        Enum.join(allowed, ", "),
+      %{parameter: "status", requested: requested, allowed: ["all" | allowed]}
+    )
   end
 
   # Newly admitted personal readers must not discover another owner's draft
