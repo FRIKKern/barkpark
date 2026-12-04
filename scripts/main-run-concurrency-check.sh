@@ -306,6 +306,10 @@ DENY_PATTERNS = [
     "weekly-changelog.yml", # its group carries a dispatch input; never shared
     "architecture.yml",     # Boundary gate's per-merge main verdict is what a bisect reads
     "required-checks-drift.yml",  # stale-tree verdict per main sha, pinned by stale-tree-ci-wiring.test.sh
+    "security.yml",         # per-merge Sobelow verdict: a shared group once left 12 of 14 main commits unscanned (#15661)
+    "barkui.yml",           # its push dispatcher diffs event.before..sha: an evicted merge would never be checked
+    "astro-finder-render-smoke.yml",  # same: push dispatcher diffs event.before..sha, no nightly backstop
+    "search-starter-smoke.yml",       # same push-diff dispatcher; an evicted merge's surface would go untested
     "task-lease-renew.yml", # a skipped renewal lets a claim lapse
     "cron-overdue-probe.yml",
     "crown-reconcile.yml",
