@@ -171,17 +171,25 @@ for (const [n] of BARKUI_NAMES)
 // The one colour form the sheet writes: hsl(H S% L%), optionally with an alpha.
 const COLOUR = /^hsl\([\d.]+ [\d.]+% [\d.]+%(?: \/ [\d.]+)?\)$/;
 
-function skinRule({ name, spec, barkuiOnly }, isDefault) {
+/**
+ * One skin's BarkUI surfaces: { mode: { surface: { role: css } } }, the values
+ * the sheet writes. Studio reads its selected-row fills from here
+ * (design/emit/studio.mjs), so the two cannot drift.
+ */
+export function skinSurfaces(name, spec) {
   const color = themePalette(spec).color;
-  const selectors = [...(isDefault ? [":root"] : []), ...SKINS(name, barkuiOnly)];
   const perMode = (f) => ({ light: f("light"), dark: f("dark") });
   const base = perMode((mode) => Object.fromEntries(BARKUI_NAMES.map(([n, slot, a]) => [ROLE_BY_NAME.get(n), slotValue(color, slot, mode, a)])));
-  let v;
   try {
-    v = surfaceValues(base, perMode((m) => slotValue(color, "studioChrome.surface-raised", m)));
+    return surfaceValues(base, perMode((m) => slotValue(color, "studioChrome.surface-raised", m)));
   } catch (e) {
     throw new Error(e.message.replace(/^barkui: /, `barkui: ${name}/`));
   }
+}
+
+function skinRule({ name, spec, barkuiOnly }, isDefault) {
+  const selectors = [...(isDefault ? [":root"] : []), ...SKINS(name, barkuiOnly)];
+  const v = skinSurfaces(name, spec);
   const pair = (s, key, pick) => {
     const arm = (mode) => {
       const c = pick(v[mode]);

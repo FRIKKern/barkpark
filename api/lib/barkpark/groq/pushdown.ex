@@ -103,9 +103,10 @@ defmodule Barkpark.Groq.Pushdown do
   @views_fields %{"_views7d" => :views_7d, "_views30d" => :views_30d, "_popularity" => :score}
 
   # Functions with no hidden input: a call over `^` values and literals has
-  # one value per parent document. `references()` reads the filtered
-  # document and is not one of them.
-  @pure_functions ~w(defined count length lower upper coalesce string)
+  # one value per parent document. `now()` qualifies because `Barkpark.Groq`
+  # fixes it once per query. `references()` reads the filtered document and
+  # is not one of them.
+  @pure_functions ~w(defined count length lower upper coalesce string now)
 
   @type probe :: map() | {:refs, [String.t()]} | {:ids, [String.t()]}
   @type check ::
