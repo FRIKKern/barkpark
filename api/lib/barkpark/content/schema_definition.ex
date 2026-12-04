@@ -134,6 +134,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_no_bare_required()
     |> validate_array_of()
     |> validate_unique_field_names()
+    |> Barkpark.Content.SchemaDefinition.DeclaredSets.validate_declared_sets()
     |> validate_rich_text_formats()
     |> validate_inline_field_names()
     |> validate_visible_when_scopes()

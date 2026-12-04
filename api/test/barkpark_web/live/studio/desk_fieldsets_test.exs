@@ -58,7 +58,9 @@ defmodule BarkparkWeb.Studio.DeskFieldsetsTest do
       "fieldset" => "quiet",
       "visibleWhen" => @agreed
     },
-    %{"name" => "stray", "title" => "Stray", "type" => "string", "fieldset" => "undeclared"},
+    # A field in no fieldset is drawn on its own. Schema apply refuses one
+    # naming an undeclared fieldset; `Fieldsets.entries/2` below covers that.
+    %{"name" => "stray", "title" => "Stray", "type" => "string"},
     %{"name" => "gx", "title" => "Gx", "type" => "string", "fieldset" => "grid"},
     %{"name" => "gy", "title" => "Gy", "type" => "string", "fieldset" => "grid"},
     %{
@@ -200,11 +202,10 @@ defmodule BarkparkWeb.Studio.DeskFieldsetsTest do
     refute toggle =~ "push"
   end
 
-  test "a fieldset with no shown field is not drawn; an undeclared one is a lone field", c do
+  test "a fieldset with no shown field is not drawn; a field in none is a lone field", c do
     view = desk(c)
 
     refute has_element?(view, set("quiet"))
-    refute has_element?(view, set("undeclared"))
     assert has_element?(view, ~s(#{@form} > .editor-field [id="stray"]))
 
     change(view, %{"agree" => "true"})
