@@ -105,6 +105,26 @@ else
 fi
 
 echo ""
+echo "== 5. the PR scope: the image build runs on a PR only for the image/stack surface =="
+# The predicate above is the gate's SUBJECT (main runs it whole). A pull request
+# narrows it with IMAGE_SURFACE_ERE; extracted the same way, never copied.
+SURFACE="$(sed -n "s/^ *IMAGE_SURFACE_ERE='\(.*\)'$/\1/p" "$WF" | head -1)"
+check "the PR image-surface predicate is extractable" 1 "$([ -n "$SURFACE" ] && echo 1 || echo 0)"
+pr_dispatch() { # pr_dispatch <path> -> true|false, as the dispatcher decides on a pull_request
+  if [ "$(dispatch "$1")" = true ] && [ -n "$SURFACE" ] && grep -Eq -- "$SURFACE" <<<"$1"; then echo true; else echo false; fi
+}
+check "PR: api/Dockerfile builds the image"          true  "$(pr_dispatch 'api/Dockerfile')"
+check "PR: api/config/runtime.exs builds the image"  true  "$(pr_dispatch 'api/config/runtime.exs')"
+check "PR: api/mix.lock builds the image"            true  "$(pr_dispatch 'api/mix.lock')"
+check "PR: docker-compose.yml builds the image"      true  "$(pr_dispatch 'docker-compose.yml')"
+check "PR: VERSION builds the image"                 true  "$(pr_dispatch 'VERSION')"
+check "PR: cloud/config/runtime.exs builds the image" true "$(pr_dispatch 'cloud/config/runtime.exs')"
+check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/compose-smoke.yml')"
+check "PR: api/lib/barkpark/accounts.ex does NOT"    false "$(pr_dispatch 'api/lib/barkpark/accounts.ex')"
+check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cloud/lib/barkpark_cloud/github.ex')"
+check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"
+check "PR: docs/ops/PROD_OPS.md does NOT"            false "$(pr_dispatch 'docs/ops/PROD_OPS.md')"
+echo ""
 echo "---"
 echo "compose-smoke dispatcher: $pass passed, $fail failed"
 [ "$fail" = 0 ]

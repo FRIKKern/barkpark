@@ -217,6 +217,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       touched: ${{ steps.sets.outputs.touched }}
+      shape: ${{ steps.shape.outputs.shape }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -309,6 +310,28 @@ jobs:
             echo "no required-checks input touched — the gate is skipped on this PR"
           fi
           head -50 <<<"$files"
+
+      # The workflow-tree inputs of `workflow-job-shape` (2026-12-04, owner
+      # rule 2026-12-02: a PR starts only the jobs its diff can reach). That
+      # job's subject is the .github/workflows tree, and only a PR that edits
+      # the tree, the ledger it reads or one of its four scripts can change
+      # its verdict. Same polarity as `sets`: anything unreadable is TRUE.
+      - id: shape
+        name: Does this PR touch the workflow tree or its shape lints?
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "not a pull_request event — the shape lints run"; exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          if ! files="$(git diff --name-only "$base"...HEAD)" || [ -z "$files" ]; then
+            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "diff unreadable or empty — the shape lints run"; exit 0
+          fi
+          if grep -qE '^(\.github/workflows/.*|\.github/required-checks\.json|scripts/(workflow-job-shape-check|workflow-errexit-capture-check|unaccounted-workflow-ratchet|workflow-run-block-length-check)\.sh)$' <<<"$files"; then
+            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "this PR edits the workflow tree or a shape lint — the shape lints run"
+          else
+            echo "shape=false" >> "$GITHUB_OUTPUT"; echo "no workflow file and no shape lint touched — the shape lints are skipped on this PR"
+          fi
 
   # ── the hermetic half (see the header: not a required context today) ────────
   # Unmatrixed (one job, one rendered name — no `(27.0, 1.18.1)` tuple to pin),
@@ -495,6 +518,12 @@ jobs:
   # name; registering it is a branch-protection change and a lead call.
   workflow-job-shape:
     name: Every workflow job has runs-on+steps or uses
+    # Runs on every main push and on every PR that edits the workflow tree,
+    # the ledger or a shape lint (the `shape` step of `changes`); a PR that
+    # edits none of them cannot change this job's verdict. Skipped, it still
+    # renders (job-level `if:`), so the name never goes absent.
+    needs: changes
+    if: needs.changes.outputs.shape == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

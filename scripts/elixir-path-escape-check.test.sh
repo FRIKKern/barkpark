@@ -1977,9 +1977,23 @@ for n in ("mix-test", "mix-prod-compile", "validation-perf"):
 mt = jobs.get("mix-test", {})
 parts = ((mt.get("strategy") or {}).get("matrix") or {}).get("partition")
 total = str((mt.get("env") or {}).get("TEST_PARTITIONS", ""))
-emit("test_partitions_agree",
-     isinstance(parts, list) and total.isdigit() and int(total) >= 1
-     and parts == list(range(1, int(total) + 1)))
+# Two legal shapes. LITERAL: a list 1..N beside TEST_PARTITIONS "N". FROM THE
+# DISPATCHER (the PR test scope): both read the `changes` outputs that one
+# emit_scope call writes together, and every emit_scope call in the dispatcher
+# writes one of the two agreeing pairs [1,2,3]/3 or [1]/1 — nothing else.
+literal_ok = (isinstance(parts, list) and total.isdigit() and int(total) >= 1
+              and parts == list(range(1, int(total) + 1)))
+scope_run = "".join(str(st.get("run", "")) for st in (disp.get("steps") or [])
+                    if st.get("id") == "scope")
+pairs = re.findall(r"^\s*emit_scope '(\[[0-9,]*\])' ([0-9]+) ", scope_run, re.M)
+pairs_ok = bool(pairs) and all(
+    p.isdigit() and int(p) >= 1 and c == "[" + ",".join(str(i) for i in range(1, int(p) + 1)) + "]"
+    for c, p in pairs)
+emit("test_scope_pairs", ",".join(sorted("%s/%s" % cp for cp in set(pairs))))
+dispatched_ok = (parts == "${{ fromJSON(needs.changes.outputs.test_cells) }}"
+                 and total == "${{ needs.changes.outputs.test_partitions }}"
+                 and pairs_ok)
+emit("test_partitions_agree", literal_ok or dispatched_ok)
 # A matrix job's outputs are last-writer-wins, so the refusal channel may not
 # ride one ALONE: the job output stays (and stays bound as V_TEST, the shape
 # gate-refusal-vocabulary-check requires), and the per-cell records the gate
@@ -2049,7 +2063,7 @@ PY
   assert_fact_min decide_consumes_count 5
   assert_fact dispatcher_if ""
   assert_fact dispatcher_matrix False
-  assert_fact dispatcher_outputs "compile,test"
+  assert_fact dispatcher_outputs "compile,test,test_cells,test_direct,test_mode,test_partitions"
   assert_fact escape_if ""
   assert_fact escape_needs ""
   assert_fact "if::mix-test" "needs.changes.outputs.test == 'true'"
@@ -2059,6 +2073,7 @@ PY
   # aggregator's ONE run step (every shape harness extracts it by that rule)
   # and folds them itself.
   assert_fact test_partitions_agree True
+  assert_fact test_scope_pairs "[1,2,3]/3,[1]/1"
   assert_fact mix_test_outputs "verdict"
   assert_fact gate_run_steps 1
   assert_fact cells_downloaded True

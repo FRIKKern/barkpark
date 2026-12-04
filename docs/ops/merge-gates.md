@@ -176,6 +176,15 @@ is exactly that string), runs `if: always()`, and fails when any upstream job
 lands outside its allow-set. That is the one name branch protection is meant to
 require — `Test (…)` is a job underneath it.
 
+**What `mix-test` runs on a PR (since 2026-12-04).** Main runs the full suite in
+three cells at every sha. A PR whose diff names its own tests runs ONE cell: its
+changed `api/test/**/*_test.exs` files, the test mirroring each changed
+`api/lib/**.ex`, and the selector's pinned ALWAYS set (plugin boot, route and
+authz censuses). The dispatcher's `scope` step decides; a PR it cannot scope, or
+one labelled `full-ci` (read when a run starts, so push after labelling), keeps
+the three-cell impacted selection. A miss reds main and is fixed forward
+(`elixir-main-red-attribution.yml` files it against the merge).
+
 **Gate ORDER inside `mix-test` is load-bearing** (task-openapi-drift-chronic).
 The two generated-artifact freshness gates — `OpenAPI drift check` and
 `Paper-component golden-parity freshness` — plus the `Plugins-off boot

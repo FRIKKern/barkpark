@@ -220,6 +220,24 @@ jobs:
             smoke=false
           fi
 
+          # THE PR SCOPE (owner rule 2026-12-02: slow suites run on main and
+          # are fixed forward; a PR waits only on fast, crucial checks). The
+          # predicate above is this gate's SUBJECT and stays whole: push to
+          # main returned before this point, so every main sha still builds
+          # the image and boots it. On a pull request the ~4-minute image
+          # build runs only when the diff reaches what the image or the stack
+          # is BUILT and BOOTED from, not on every api/** or cloud/** edit:
+          # the compose files and their env template, VERSION, the Dockerfiles
+          # and entrypoint, the release config and overlays, mix.exs/mix.lock,
+          # the boot modules, the scrub file the build COPYs, and this gate's
+          # own scripts and workflow. A plain api/lib or cloud/lib edit is
+          # booted by main's run of this same job.
+          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/'
+          if [ "$smoke" = "true" ] && ! grep -Eq -- "$IMAGE_SURFACE_ERE" <<<"$changed"; then
+            echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the image build runs on main, not on this PR."
+            smoke=false
+          fi
+
           case "${smoke}" in
             true | false) ;;
             *)
