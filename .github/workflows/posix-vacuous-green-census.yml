@@ -71,7 +71,14 @@ on:
   # context in .github/required-checks.json's required set. It makes the census
   # RUN on the PR that adds the member, named, which is the only place the fix
   # is one line and one person's.
+  #
+  # AMENDED 2026-12-04: the PR arm now carries `paths:` equal to the `changes`
+  # job's `^scripts/` test, so the census still runs on the PR that adds a
+  # member, and a PR that touches no script no longer starts a job to say so.
+  # Nothing here is required, so ABSENT on such a PR blocks nothing.
   pull_request:
+    paths:
+      - "scripts/**"
   push:
     branches: [main]
   schedule:

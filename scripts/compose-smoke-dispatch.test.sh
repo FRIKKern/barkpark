@@ -105,6 +105,55 @@ else
 fi
 
 echo ""
+echo "== 5. the PR scope: the image build runs on a PR only for the image/stack surface =="
+# The predicate above is the gate's SUBJECT (main runs it whole). A pull request
+# narrows it with IMAGE_SURFACE_ERE; extracted the same way, never copied.
+SURFACE="$(sed -n "s/^ *IMAGE_SURFACE_ERE='\(.*\)'$/\1/p" "$WF" | head -1)"
+check "the PR image-surface predicate is extractable" 1 "$([ -n "$SURFACE" ] && echo 1 || echo 0)"
+pr_dispatch() { # pr_dispatch <path> -> true|false, as the dispatcher decides on a pull_request
+  if [ "$(dispatch "$1")" = true ] && [ -n "$SURFACE" ] && grep -Eq -- "$SURFACE" <<<"$1"; then echo true; else echo false; fi
+}
+check "PR: api/Dockerfile builds the image"          true  "$(pr_dispatch 'api/Dockerfile')"
+check "PR: api/config/runtime.exs builds the image"  true  "$(pr_dispatch 'api/config/runtime.exs')"
+check "PR: api/mix.lock builds the image"            true  "$(pr_dispatch 'api/mix.lock')"
+check "PR: docker-compose.yml builds the image"      true  "$(pr_dispatch 'docker-compose.yml')"
+check "PR: VERSION builds the image"                 true  "$(pr_dispatch 'VERSION')"
+check "PR: cloud/config/runtime.exs builds the image" true "$(pr_dispatch 'cloud/config/runtime.exs')"
+check "PR: the workflow itself builds the image"     true  "$(pr_dispatch '.github/workflows/compose-smoke.yml')"
+check "PR: api/lib/barkpark/accounts.ex does NOT"    false "$(pr_dispatch 'api/lib/barkpark/accounts.ex')"
+check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cloud/lib/barkpark_cloud/github.ex')"
+check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"
+check "PR: docs/ops/PROD_OPS.md does NOT"            false "$(pr_dispatch 'docs/ops/PROD_OPS.md')"
+echo ""
+echo "== 6. every COPY source of the image is dispatched, derived from api/Dockerfile =="
+# Not a typed list: each `COPY <src>... <dst>` (no --from) in the Dockerfile
+# named by docker-compose.yml. The SUBJECT must dispatch every source on main.
+# The PR scope must dispatch every source too, except the ONE exemption below,
+# which is the point of the PR scope: an api/lib edit is booted on main.
+COMPOSE_FILE="${COMPOSE_SMOKE_COMPOSE:-$ROOT/docker-compose.yml}"
+named="$(sed -n 's/^[[:space:]]*dockerfile:[[:space:]]*\([^[:space:]#]*\).*/\1/p' "$COMPOSE_FILE" 2>/dev/null | head -1)"
+check "docker-compose.yml names its Dockerfile" 1 "$([ -n "$named" ] && echo 1 || echo 0)"
+DOCKERFILE="${COMPOSE_SMOKE_DOCKERFILE:-$ROOT/${named:-api/Dockerfile}}"
+PR_EXEMPT_SOURCES="api/lib"
+if [ -r "$DOCKERFILE" ]; then
+  # Refuse forms this parser cannot read rather than skip them: ADD, a JSON-array
+  # COPY, a COPY continued onto the next line, a heredoc COPY.
+  odd="$(grep -nE '^[[:space:]]*ADD[[:space:]]|^[[:space:]]*COPY[[:space:]]+(--[^[:space:]]+[[:space:]]+)*\[|^[[:space:]]*COPY[[:space:]].*(\\|<<)[[:space:]]*$|^[[:space:]]*COPY[[:space:]].*<<' "$DOCKERFILE" || true)"
+  check "api/Dockerfile holds only COPY forms this parser reads" "" "$odd"
+  sources="$(awk '/^[[:space:]]*COPY[[:space:]]/ && $0 !~ /--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$DOCKERFILE" | sed 's#/*$##' | sort -u)"
+  check "api/Dockerfile names COPY sources" 1 "$([ "$(printf '%s\n' "$sources" | grep -c .)" -ge 5 ] && echo 1 || echo 0)"
+  for src in $sources; do
+    if [ -d "$ROOT/$src" ]; then probe="$src/x"; else probe="$src"; fi
+    check "subject dispatches COPY source $src" true "$(dispatch "$probe")"
+    case " $PR_EXEMPT_SOURCES " in
+      *" $src "*) check "PR scope exempts COPY source $src (booted on main)" false "$(pr_dispatch "$probe")" ;;
+      *) check "PR scope builds the image for COPY source $src" true "$(pr_dispatch "$probe")" ;;
+    esac
+  done
+else
+  check "api/Dockerfile is readable" 1 0
+fi
+echo ""
 echo "---"
 echo "compose-smoke dispatcher: $pass passed, $fail failed"
 [ "$fail" = 0 ]
