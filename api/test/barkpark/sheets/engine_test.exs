@@ -5955,4 +5955,68 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert_rel(cells["A1"]["v"], -1_037.0320893591636)
     end
   end
+
+  describe "text — TEXTBEFORE / TEXTAFTER / TEXTSPLIT (Excel semantics)" do
+    test "TEXTBEFORE and TEXTAFTER cut at the nth delimiter; a negative n counts from the end" do
+      assert eval!(~s|TEXTBEFORE("a-b-c","-",2)|) == "a-b"
+      assert eval!(~s|TEXTAFTER("a-b-c","-",-1)|) == "c"
+      assert eval!(~s|TEXTAFTER("a-b-c","-")|) == "b-c"
+      assert eval!(~s|TEXTBEFORE("a-b-c","-",-1)|) == "a-b"
+      assert eval!(~s|TEXTBEFORE(A1,".")|, %{"A1" => %{"v" => 12.5}}) == "12"
+    end
+
+    test "no match is #N/A or if_not_found; instance 0 or past the text is #VALUE!" do
+      assert eval!(~s|TEXTBEFORE("abc","-")|) == "#N/A"
+      assert eval!(~s|TEXTAFTER("a-b","-",-2)|) == "#N/A"
+      assert eval!(~s|TEXTBEFORE("abc","-",1,0,0,"none")|) == "none"
+      assert eval!(~s|TEXTBEFORE("a-b","-",0)|) == "#VALUE!"
+      assert eval!(~s|TEXTAFTER("a-b","-",4)|) == "#VALUE!"
+      assert eval!(~s|TEXTAFTER(1/0,"-")|) == "#DIV/0!"
+    end
+
+    test "match_mode, match_end and an empty delimiter" do
+      assert eval!(~s|TEXTAFTER("aXbxc","x")|) == "c"
+      assert eval!(~s|TEXTAFTER("aXbxc","x",1,1)|) == "bxc"
+      assert eval!(~s|TEXTBEFORE("a-b","-",2,0,1)|) == "a-b"
+      assert eval!(~s|TEXTAFTER("a-b","-",-2,0,1)|) == "a-b"
+      assert eval!(~s|TEXTBEFORE("abc","")|) == ""
+      assert eval!(~s|TEXTAFTER("abc","")|) == "abc"
+    end
+
+    test "TEXTSPLIT spills a 2x2 grid from column and row delimiters" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c,d",",",";")|}})
+
+      assert [out["A1"]["v"], out["B1"]["v"], out["A2"]["v"], out["B2"]["v"]] == ~w(a b c d)
+      assert out["A1"]["spill_dims"] == [2, 2]
+      assert out["B2"] == %{"v" => "d", "t" => "s", "spill" => "A1"}
+    end
+
+    test "a stale TEXTSPLIT of a cell now spills across cells" do
+      f = ~s|TEXTSPLIT(A1,",")|
+      stale = %{"f" => f, "v" => "x", "stale" => true, "stale_fn" => "TEXTSPLIT"}
+      out = run(%{"A1" => %{"v" => "x,y,z"}, "B1" => stale})
+
+      assert [out["B1"]["v"], out["C1"]["v"], out["D1"]["v"]] == ~w(x y z)
+      refute Map.has_key?(out["B1"], "stale")
+    end
+
+    test "padding, ignore_empty and an array of delimiters" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c",",",";")|}})
+      assert out["B2"] == %{"v" => "#N/A", "t" => "e", "spill" => "A1"}
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c",",",";",FALSE,0,"-")|}})
+      assert out["B2"]["v"] == "-"
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,,b",",")|}})
+      assert [out["A1"]["v"], out["B1"]["v"], out["C1"]["v"]] == ["a", "", "b"]
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,,b",",",";",TRUE)|}})
+      assert [out["A1"]["v"], out["B1"]["v"], out["C1"]] == ["a", "b", nil]
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b;c",{",",";"})|}})
+      assert [out["A1"]["v"], out["B1"]["v"], out["C1"]["v"]] == ~w(a b c)
+    end
+
+    test "a blocked TEXTSPLIT spill is #SPILL!" do
+      out = run(%{"A1" => %{"f" => ~s|=TEXTSPLIT("a,b",",")|}, "B1" => %{"v" => "x"}})
+      assert out["A1"]["v"] == "#SPILL!"
+      assert out["B1"] == %{"v" => "x"}
+    end
+  end
 end

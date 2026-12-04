@@ -461,7 +461,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   """
 
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
-  alias Barkpark.Plugins.Sheets.Fmt
+  alias Barkpark.Plugins.Sheets.{Fmt, TextSplit}
 
   # Excel grid bounds: column XFD, row 1_048_576.
   @max_col 16_384
@@ -506,7 +506,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 XLOOKUP SUMPRODUCT ADDRESS
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
-                TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
+                TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK TEXTBEFORE TEXTAFTER TEXTSPLIT
                 PMT FV PV NPV IRR RATE NPER)
   @aggregates ~w(SUM AVG AVERAGE MIN MAX COUNT COUNTA)
   @cmp_ops [:eq, :ne, :lt, :le, :gt, :ge]
@@ -1146,7 +1146,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ]
+    ] ++ TextSplit.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -4788,8 +4788,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # Known function, wrong arity (and the unreachable unknown-name fallthrough).
-  defp call(_name, _args, _ctx), do: err(:value)
+  # TEXTBEFORE/TEXTAFTER/TEXTSPLIT live in TextSplit; any other name here is #VALUE!.
+  defp call(name, args, ctx), do: TextSplit.call(name, args, &eval(&1, ctx), &to_text/1)
 
   # ── financial helpers ───────────────────────────────────────────────────────
 
