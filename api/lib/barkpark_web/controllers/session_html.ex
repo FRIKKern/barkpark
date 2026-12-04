@@ -4,16 +4,15 @@ defmodule BarkparkWeb.SessionHTML do
   embed_templates "session_html/*"
 
   @doc """
-  Brand mark + wordmark shared by the auth pages (login, MFA, reset). The
-  evergreen tree path is the same asset the Barkpark Cloud dashboard wordmark
-  uses (cloud/priv/static/index.html) — one mark across both front doors.
+  Brand mark + wordmark shared by the auth pages (login, MFA, reset). The mark
+  is the Barkpark dog with its tongue out (`BarkparkWeb.BarkparkMark`), at two
+  px a stitch; the Barkpark Cloud wordmark draws the same chart
+  (cloud/priv/static/index.html) — one mark across both front doors.
   """
   def auth_brand(assigns) do
     ~H"""
     <div class="bp-auth-brand">
-      <svg class="bp-auth-mark" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-        <path d="M12 2 6.5 10H9l-4.5 7h6v3.5h3V17h6L15 10h2.5Z" />
-      </svg>
+      <BarkparkWeb.BarkparkMark.dog class="bp-auth-mark" size={32} />
       <span class="bp-auth-wordmark">Barkpark <b>Studio</b></span>
     </div>
     """
@@ -193,7 +192,7 @@ defmodule BarkparkWeb.SessionHTML do
         margin-bottom: 20px;
         color: var(--fg);
       }
-      .bp-auth-mark { width: 22px; height: 22px; color: var(--primary); flex: none; }
+      .bp-auth-mark { width: 32px; height: 32px; color: var(--fg); flex: none; display: block; }
       .bp-auth-wordmark { font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
       .bp-auth-wordmark b { font-weight: 700; }
 
