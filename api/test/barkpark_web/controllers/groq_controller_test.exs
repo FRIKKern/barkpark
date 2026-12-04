@@ -196,6 +196,62 @@ defmodule BarkparkWeb.GroqControllerTest do
     assert body["result"] == 6
   end
 
+  describe "explain=true" do
+    test "names what SQL applies and what stays in memory", %{conn: conn, token: token} do
+      query = ~s'*[_type == "book" && title match "x"]'
+      body = conn |> get_query(token, query, %{"explain" => "true"}) |> json_response(200)
+
+      assert body["explain"] == [
+               %{
+                 "filter" => ~s'_type == "book" && title match "x"',
+                 "read" => "narrowed",
+                 "sql" => [~s'_type == "book"'],
+                 "memory" => [~s'title match "x"']
+               }
+             ]
+    end
+
+    test "a filter SQL answers alone reads exact", %{conn: conn, token: token} do
+      body =
+        conn
+        |> get_query(token, ~s'*[_type == "book"]._id', %{"explain" => "true"})
+        |> json_response(200)
+
+      assert [%{"read" => "exact", "sql" => [~s'_type == "book"'], "memory" => []}] =
+               body["explain"]
+    end
+
+    test "says whether a count and a slice ran in SQL", %{conn: conn, token: token} do
+      query = """
+      {"n": count(*[_type == "book"]),
+       "top": *[_type == "book"] | order(year asc)[0...2]._id,
+       "loose": count(*[_type == "book" && name match "fir*"])}
+      """
+
+      body =
+        conn
+        |> put_req_header("authorization", "Bearer " <> token)
+        |> put_req_header("content-type", "application/json")
+        |> post(path(), Jason.encode!(%{query: query, explain: true}))
+        |> json_response(200)
+
+      assert body["result"] == %{"n" => 3, "top" => ["b1", "b2"], "loose" => 1}
+
+      assert [
+               %{"read" => "exact", "count" => "sql"},
+               %{"read" => "exact", "slice" => "sql"},
+               %{"read" => "narrowed", "count" => "scan"}
+             ] = body["explain"]
+    end
+
+    test "is absent without the flag", %{conn: conn, token: token} do
+      for extra <- [%{}, %{"explain" => "false"}] do
+        body = conn |> get_query(token, ~s'*[_type == "book"]', extra) |> json_response(200)
+        refute Map.has_key?(body, "explain")
+      end
+    end
+  end
+
   test "reads stay inside the URL's workspace", %{conn: conn, token: token} do
     %{"result" => names} = conn |> get_query(token, ~s'*[_id == "b1"].name') |> json_response(200)
     assert names == ["First"]

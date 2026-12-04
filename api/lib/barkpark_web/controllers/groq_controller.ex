@@ -12,7 +12,9 @@ defmodule BarkparkWeb.GroqController do
       options in the query string (or the body).
 
   The response is `{"query", "result", "ms", "syncTags"}`; `query` is left out
-  when `returnQuery=false`. Errors carry Barkpark's `{error: {code, message,
+  when `returnQuery=false`. `explain=true` adds `explain`, Barkpark's plan of
+  each top-level `*[...]`: what SQL applies and what is checked in memory
+  (`Barkpark.Groq.Explain`). Errors carry Barkpark's `{error: {code, message,
   request_id}}` plus Sanity's `description` and `type`, and for a syntax error
   `query`, `start` and `end`, which `@sanity/client` formats into its message.
 
@@ -53,7 +55,8 @@ defmodule BarkparkWeb.GroqController do
       case result do
         {:ok, %{result_json: result_json, sync_tags: tags} = out} ->
           ms = div(System.monotonic_time(:microsecond) - t0, 1000)
-          respond(conn, params, query, result_json, tags, ms, out[:source_map])
+          explain = if explain?(params), do: Barkpark.Groq.Explain.explain(query, query_params)
+          respond(conn, params, query, result_json, tags, ms, out[:source_map], explain)
 
         {:error, {:parse, error}} ->
           parse_error(conn, query, error)
@@ -272,34 +275,58 @@ defmodule BarkparkWeb.GroqController do
     end
   end
 
-  defp respond(conn, params, query, result_json, tags, ms, source_map) do
+  defp respond(conn, params, query, result_json, tags, ms, source_map, explain) do
     return_query? = params["returnQuery"] not in ["false", false]
 
     result = Jason.Fragment.new(result_json)
 
     # Literal maps, so the /v1/data envelope convention can read them
     # (response_envelope_convention_test.exs): `result` plus Sanity's
-    # `query`, `ms` and `syncTags`, and `resultSourceMap` when asked.
-    cond do
-      source_map && return_query? ->
+    # `query`, `ms` and `syncTags`, `resultSourceMap` when asked, and
+    # `explain` when asked.
+    case {return_query?, source_map, explain} do
+      {true, nil, nil} ->
+        json(conn, %{query: query, result: result, ms: ms, syncTags: tags})
+
+      {false, nil, nil} ->
+        json(conn, %{result: result, ms: ms, syncTags: tags})
+
+      {true, map, nil} ->
+        json(conn, %{query: query, result: result, ms: ms, syncTags: tags, resultSourceMap: map})
+
+      {false, map, nil} ->
+        json(conn, %{result: result, ms: ms, syncTags: tags, resultSourceMap: map})
+
+      {true, nil, plan} ->
+        json(conn, %{query: query, result: result, ms: ms, syncTags: tags, explain: plan})
+
+      {false, nil, plan} ->
+        json(conn, %{result: result, ms: ms, syncTags: tags, explain: plan})
+
+      {true, map, plan} ->
         json(conn, %{
           query: query,
           result: result,
           ms: ms,
           syncTags: tags,
-          resultSourceMap: source_map
+          resultSourceMap: map,
+          explain: plan
         })
 
-      source_map ->
-        json(conn, %{result: result, ms: ms, syncTags: tags, resultSourceMap: source_map})
-
-      return_query? ->
-        json(conn, %{query: query, result: result, ms: ms, syncTags: tags})
-
-      true ->
-        json(conn, %{result: result, ms: ms, syncTags: tags})
+      {false, map, plan} ->
+        json(conn, %{
+          result: result,
+          ms: ms,
+          syncTags: tags,
+          resultSourceMap: map,
+          explain: plan
+        })
     end
   end
+
+  # `explain=true`, in the query string or a POST body: Barkpark's plan of
+  # each top-level `*[...]` (`Barkpark.Groq.Explain`).
+  defp explain?(params), do: params["explain"] in ["true", true]
 
   # `resultSourceMap=true` or `withKeyArraySelector` (task-640e8371b8e468ce),
   # in the query string or a POST body; anything else asks for no map.
