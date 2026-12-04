@@ -7,8 +7,6 @@ Date: 2026-11-18 · Status: accepted
 |---|---|
 | ![Primary and secondary buttons focused by Tab, light](../images/focus-light.png) | ![Primary and secondary buttons focused by Tab, dark](../images/focus-dark.png) |
 
-<sub>These pictures still show the evergreen skin, from before neutral became the default; they are pending a retake (task-4cb4eb035ac1d799).</sub>
-
 ## Context
 
 When each part draws its own focus ring, rings differ from part to part and a part that forgets one is unusable by keyboard.
