@@ -1,6 +1,6 @@
 defmodule BarkparkWeb.StrictReadParams do
   @moduledoc """
-  Refuses malformed `?limit`, `?offset` and `?expand` on the document read
+  Refuses malformed `?limit`, `?offset`, `?expand`, `?fields` and `?order` on the document read
   routes — `GET /v1/data/query/…`, `GET /v1/data/doc/…` and
   `GET /v1/data/history/…` — with the §9 `malformed` 400 that names the
   parameter (owner ruling #53, 2026-10-03; task-cf3ace9b87b9f98d and
@@ -61,6 +61,36 @@ defmodule BarkparkWeb.StrictReadParams do
       "?#{key}= must be a whole number; received #{inspect(value)}",
       %{parameter: key, received: value, expected: "integer"},
       "Send ?#{key}= as a whole number (out-of-range values are clamped), or leave it out for the default."
+    )
+  end
+
+  @doc """
+  The first of `keys` whose value is present but not a string, as
+  `{key, value}`, or `nil`. `?fields[]=title` decodes to a list, and the
+  projection and sort parsers used to ignore it: whole documents came back,
+  sorted by update time, as if the parameter had worked.
+  """
+  @spec malformed_shape(map(), [String.t()]) :: nil | {String.t(), term()}
+  def malformed_shape(params, keys) when is_map(params) and is_list(keys) do
+    Enum.find_value(keys, fn key ->
+      case Map.get(params, key) do
+        nil -> nil
+        value when is_binary(value) -> nil
+        other -> {key, other}
+      end
+    end)
+  end
+
+  @doc "Emit the 400 for a list- or map-shaped `?fields` / `?order`."
+  @spec refuse_shape(Plug.Conn.t(), {String.t(), term()}) :: Plug.Conn.t()
+  def refuse_shape(conn, {key, value}) do
+    ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "?#{key}= must be one comma-separated string; received #{inspect(value)}",
+      %{parameter: key, received: value, expected: "string"},
+      "Send ?#{key}=a,b once, not ?#{key}[]=a, or leave it out for the default."
     )
   end
 
