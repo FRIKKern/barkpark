@@ -570,6 +570,36 @@ const SOURCE_TONE_FLOORS = {
   "iris/dark": { success: 2.35, warning: 2.53, danger: 2.64, info: 2.5 },
 };
 
+// Studio draws its main action in ink as BarkUI does (design/emit/vocab.mjs
+// inkPalette): the fill, its label and the hover and pressed steps are the
+// BarkUI base surface's, so a Studio button and a BarkUI button match. (The
+// focus ring keeps the skin's colour; design/check.mjs Part H measures it.)
+const STUDIO_INK = {
+  primary: "--primary", "primary-foreground": "--primary-fg",
+  "primary-hover": "--primary-hover", "primary-pressed": "--primary-pressed",
+};
+
+test("Studio's ink fill is BarkUI's base primary: fill, label, hover and pressed, in every skin and mode", () => {
+  const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
+  assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
+  const themes = loadThemes();
+  const rules = cssRules(sheet.build(themes));
+  const studio = cssRules(build("layouts/root.html.heex", themes));
+  let compared = 0;
+  for (const { name } of themes) {
+    const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
+    for (const [mode, sel] of [["light", `html[data-bp-theme="${name}"]`], ["dark", `html[data-bp-theme="${name}"][data-theme="dark"]`]]) {
+      const sv = ruleFor(studio, sel).vars;
+      for (const [role, studioVar] of Object.entries(STUDIO_INK)) {
+        assert.equal(resolveStudio(sv, studioVar), arms(v[`--bark-base-${role}`])[mode],
+          `${name}/${mode}: Studio's ${studioVar} is not BarkUI's --bark-base-${role}`);
+        compared++;
+      }
+    }
+  }
+  assert.equal(compared, themes.length * 2 * Object.keys(STUDIO_INK).length);
+});
+
 test("BarkUI sheet: tones and fills read on every surface, in every skin and mode", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
