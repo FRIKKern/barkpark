@@ -202,6 +202,16 @@ var nounBuiltins = []nounBuiltin{
 		},
 	},
 	{
+		Noun:     "doc",
+		Verb:     "delete",
+		Summary:  "With several ids: run the delete once per id, one line each, non-zero exit if any failed (one id is the manifest verb).",
+		GateHint: "<id> <id>...",
+		When:     docDeleteManyGated,
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocDeleteMany(out, g, ctx, tail)
+		},
+	},
+	{
 		Noun:    "doc",
 		Verb:    "groq",
 		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
