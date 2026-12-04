@@ -790,9 +790,22 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "UnpricedItemType", "unpricedItemType")
   end
 
+  # The book schema holds one `supplierIdentifier`; the first one is kept.
   defp parse_supplier(node) do
+    identifier =
+      case xpath(node, ~x"./SupplierIdentifier"o) do
+        nil ->
+          nil
+
+        id ->
+          %{}
+          |> put_scalar(id, "SupplierIDType", "supplierIDType")
+          |> put_scalar(id, "IDValue", "idValue")
+      end
+
     %{}
     |> put_scalar(node, "SupplierRole", "supplierRole")
+    |> maybe_put("supplierIdentifier", if(empty_map?(identifier), do: nil, else: identifier))
     |> put_scalar(node, "SupplierName", "supplierName")
   end
 
