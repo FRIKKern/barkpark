@@ -202,11 +202,15 @@ jobs:
   # the name never goes absent and the deadlock the header warns about cannot
   # occur. That distinction is the whole reason this shape is legal.
   #
-  # `workflow-job-shape` is deliberately NOT conditioned. It costs 0.17 min, it
-  # is the reason this unfiltered home exists at all, and its subject is the
-  # WHOLE workflow tree — a job poisoned by an unrelated PR is invisible to any
-  # diff-derived condition. Conditioning it on its own inputs would be a
-  # category error: its input IS every PR.
+  # `workflow-job-shape` WAS unconditioned until 2026-12-04; it is now gated on
+  # the `shape` step below (owner rule 2026-12-02: a PR starts only the jobs its
+  # diff can reach). Its subject is the whole workflow tree, and a PR can only
+  # change that tree by editing a file under .github/workflows (or the ledger
+  # and lint scripts the step also lists), so every PR that can break a shape
+  # still runs it on its own head. A tree already broken on main is caught by
+  # main's own push run, which always sets shape=true. The one thing given up:
+  # a red `changes` dispatcher now skips this job too, and that red is itself
+  # visible on the PR.
   changes:
     # No `if:`, no paths filter, no matrix — it runs on every event so the jobs
     # behind it always have a defined answer. Never a silent false: on an

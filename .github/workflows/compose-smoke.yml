@@ -96,6 +96,10 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       smoke: ${{ steps.sets.outputs.smoke }}
+      # `false` only on a pull request whose diff reaches this gate's subject
+      # but not the image/stack surface (THE PR SCOPE below). Unset anywhere
+      # else, and the arm's build steps test `!= 'false'`, so unset runs them.
+      image: ${{ steps.sets.outputs.image }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -222,20 +226,23 @@ jobs:
 
           # THE PR SCOPE (owner rule 2026-12-02: slow suites run on main and
           # are fixed forward; a PR waits only on fast, crucial checks). The
-          # predicate above is this gate's SUBJECT and stays whole: push to
-          # main returned before this point, so every main sha still builds
-          # the image and boots it. On a pull request the ~4-minute image
-          # build runs only when the diff reaches what the image or the stack
-          # is BUILT and BOOTED from, not on every api/** or cloud/** edit:
-          # the compose files and their env template, VERSION, the Dockerfiles
-          # and entrypoint, the release config and overlays, mix.exs/mix.lock,
-          # the boot modules, the scrub file the build COPYs, and this gate's
-          # own scripts and workflow. A plain api/lib or cloud/lib edit is
-          # booted by main's run of this same job.
-          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/'
+          # predicate above is this gate's SUBJECT and stays whole, and so does
+          # `smoke`: the arm still starts on every PR that reaches it and still
+          # runs the env census and the blessing grep (seconds, no image). Push
+          # to main returned before this point, so every main sha also builds
+          # the image and boots it. On a pull request only the ~4-minute image
+          # build and the two boot arms are narrowed (output `image`), to the
+          # surface the image and the stack are BUILT and BOOTED from: the
+          # compose files, their env template and the Dockerfile's ignore file,
+          # VERSION, the Dockerfiles and entrypoint, api/config, api/rel,
+          # api/priv (migrations and seeds run at boot), api/assets (read at
+          # compile time), mix.exs/mix.lock, the boot modules, the scrub file
+          # the build copies, cloud/config, and this gate's own scripts and
+          # workflow. A plain api/lib or cloud/lib edit is booted by main.
+          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/'
           if [ "$smoke" = "true" ] && ! grep -Eq -- "$IMAGE_SURFACE_ERE" <<<"$changed"; then
-            echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the image build runs on main, not on this PR."
-            smoke=false
+            echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the census and blessing grep run here; the image build and boot arms run on main."
+            echo "image=false" >> "$GITHUB_OUTPUT"
           fi
 
           case "${smoke}" in
@@ -295,6 +302,9 @@ jobs:
           bash scripts/compose-smoke.sh blessing-grep
       - name: Green arm (compose up → healthy → exec wget /api/schemas + /login)
         id: s3
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: needs.changes.outputs.image != 'false'
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -310,6 +320,9 @@ jobs:
       # green build just produced (task-3713272ca8fd3110: one build per fire).
       - name: Refusal arm (container exit + log anchor, never HTTP)
         id: s4
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: needs.changes.outputs.image != 'false'
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block

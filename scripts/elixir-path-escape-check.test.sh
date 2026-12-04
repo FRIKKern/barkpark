@@ -1983,12 +1983,29 @@ total = str((mt.get("env") or {}).get("TEST_PARTITIONS", ""))
 # writes one of the two agreeing pairs [1,2,3]/3 or [1]/1 — nothing else.
 literal_ok = (isinstance(parts, list) and total.isdigit() and int(total) >= 1
               and parts == list(range(1, int(total) + 1)))
-scope_run = "".join(str(st.get("run", "")) for st in (disp.get("steps") or [])
-                    if st.get("id") == "scope")
+dsteps = disp.get("steps") or []
+scope_run = "".join(str(st.get("run", "")) for st in dsteps if st.get("id") == "scope")
+other_runs = "".join(str(st.get("run", "")) for st in dsteps if st.get("id") != "scope")
 pairs = re.findall(r"^\s*emit_scope '(\[[0-9,]*\])' ([0-9]+) ", scope_run, re.M)
-pairs_ok = bool(pairs) and all(
-    p.isdigit() and int(p) >= 1 and c == "[" + ",".join(str(i) for i in range(1, int(p) + 1)) + "]"
-    for c, p in pairs)
+# every CALL of emit_scope must be one of the matched literal pairs (a call
+# with variable arguments would slip past the regex above)
+calls = re.findall(r"^\s*(?:[^#\n]*\s)?emit_scope\s", scope_run, re.M)
+body = re.search(r"emit_scope\(\)\s*\{\s*\n\s*(.*?)\n\s*\}", scope_run, re.S)
+body_ok = bool(body) and body.group(1).strip() == (
+    "printf 'test_cells=%s\\ntest_partitions=%s\\ntest_mode=%s\\ntest_direct=%s\\n' "
+    "\"$1\" \"$2\" \"$3\" \"$4\" >> \"$GITHUB_OUTPUT\"")
+# nothing outside the emit_scope body writes the sizing outputs, in any step
+stray = (len(re.findall(r"test_(cells|partitions)=", scope_run)) != 2
+         or re.search(r"test_(cells|partitions)=", other_runs) is not None)
+outs = disp.get("outputs") or {}
+bound_ok = (outs.get("test_cells") == "${{ steps.scope.outputs.test_cells }}"
+            and outs.get("test_partitions") == "${{ steps.scope.outputs.test_partitions }}")
+pairs_ok = (bool(pairs) and len(calls) == len(pairs) and body_ok and not stray and bound_ok
+            and all(p.isdigit() and int(p) >= 1
+                    and c == "[" + ",".join(str(i) for i in range(1, int(p) + 1)) + "]"
+                    for c, p in pairs))
+emit("test_scope_shape", "calls=%d pairs=%d body=%s stray=%s bound=%s"
+     % (len(calls), len(pairs), body_ok, stray, bound_ok))
 emit("test_scope_pairs", ",".join(sorted("%s/%s" % cp for cp in set(pairs))))
 dispatched_ok = (parts == "${{ fromJSON(needs.changes.outputs.test_cells) }}"
                  and total == "${{ needs.changes.outputs.test_partitions }}"
@@ -2074,6 +2091,7 @@ PY
   # and folds them itself.
   assert_fact test_partitions_agree True
   assert_fact test_scope_pairs "[1,2,3]/3,[1]/1"
+  assert_fact test_scope_shape "calls=2 pairs=2 body=True stray=False bound=True"
   assert_fact mix_test_outputs "verdict"
   assert_fact gate_run_steps 1
   assert_fact cells_downloaded True

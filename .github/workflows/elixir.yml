@@ -382,19 +382,31 @@ jobs:
       # crucial checks; the slow suites run on main and are fixed forward).
       #
       # On push to main nothing changes: three cells, the full suite at every
-      # sha, plus elixir-nightly.yml. On a pull request whose diff names its
-      # own tests, ONE cell runs those tests, the test file mirroring each
-      # changed api/lib file (api/lib/x/y.ex -> api/test/x/y_test.exs) and the
-      # selector's pinned ALWAYS set (plugin boot, route and authz censuses).
-      # The wider compile-closure selection that used to run in three cells on
-      # every PR now runs on main; a test it would have caught reds main, and
+      # sha, plus elixir-nightly.yml. On a pull request this step may narrow
+      # the Test matrix to ONE cell that runs the PR's own test files, the
+      # test mirroring each changed api/lib file (api/lib/x/y.ex ->
+      # api/test/x/y_test.exs) and the selector's whole ALWAYS set
+      # (`--print-always`: the pinned runtime-edge tests AND every derived
+      # source-scanning census — tenancy, token, authz, secrets). The compile-
+      # closure selection that used to run in three cells on every PR runs on
+      # main; a test it would have caught reds main, and
       # elixir-main-red-attribution.yml files that red against the merge.
       #
-      # It falls back to today's behaviour (three cells, the impacted selector
-      # decides inside each, ALL when it cannot narrow) when this is not a pull
-      # request, when the PR carries the `full-ci` label, or when the diff
-      # names no test this step can find. A `full-ci` label is read when a run
-      # starts, so push a commit after adding it.
+      # It narrows ONLY when every changed path is one of: an api/test
+      # *_test.exs file; an api/lib .ex file that has a mirror test and is NOT
+      # a door (`elixir-impacted-tests.sh --is-door`: auth, tokens, tenancy,
+      # write scope — the modules the selector always widens to ALL); or a
+      # path outside the Elixir TEST path set (`elixir-path-escape-check.sh
+      # --match test`, the same classifier `sets` uses). Anything else — a
+      # door, an unmirrored lib file, config, priv, test/support, mix.lock, a
+      # cross-tree read, an unreadable diff, a quoted path, the `full-ci`
+      # label (read when a run starts: push after labelling), or any event
+      # that is not a pull request — keeps today's three cells and the
+      # impacted selector.
+      #
+      # The two outputs that size the matrix are written ONLY by emit_scope,
+      # ONLY as the pairs [1,2,3]/3 and [1]/1, and ONLY from this step;
+      # scripts/elixir-path-escape-check.test.sh pins all four facts.
       - id: scope
         name: Which Test cells run (a PR runs its own tests in one cell)
         env:
@@ -414,26 +426,49 @@ jobs:
           [ "$EVENT_NAME" = "pull_request" ] || full "event '$EVENT_NAME' is not a pull_request"
           [ "$FULL_CI" != "true" ] || full "this PR carries the full-ci label"
           [ -n "${BASE_SHA:-}" ] || full "the PR carries no base sha"
-          changed="$(git -c core.quotepath=false diff --name-only --no-renames "${BASE_SHA}...HEAD")" \
+          tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+          changed_z="$tmp/elixir-scope-changed.z"
+          others_z="$tmp/elixir-scope-others.z"
+          git -c core.quotepath=false diff -z --name-only --no-renames "${BASE_SHA}...HEAD" >"$changed_z" \
             || full "the PR diff could not be read"
+          [ -s "$changed_z" ] || full "the PR diff is empty"
+          : >"$others_z"
           direct=""
-          while IFS= read -r f; do
+          while IFS= read -r -d '' f; do
             case "$f" in
-              api/test/*_test.exs) t="$f" ;;
-              api/lib/*.ex) t="api/test/${f#api/lib/}"; t="${t%.ex}_test.exs" ;;
-              *) continue ;;
+              *[!A-Za-z0-9_./-]*) full "changed path '$f' holds a character this step does not pass through an output" ;;
             esac
-            # Trees only (this clone is blobless): a deleted or unmirrored file is dropped here.
-            if [ -n "$(git ls-tree --name-only HEAD -- "$t")" ]; then
-              direct="${direct}${t#api/}"$'\n'
-            fi
-          done <<<"$changed"
-          direct="$(printf '%s' "$direct" | sed '/^$/d' | sort -u | tr '\n' ' ' | sed 's/ $//')"
-          [ -n "$direct" ] || full "the diff names no Elixir test and no api/lib file with a mirrored test"
-          case "$direct" in
-            *[!A-Za-z0-9_./\ -]*) full "a test path holds a character this step does not pass through an output" ;;
-          esac
-          echo "test scope: ONE cell, this PR's own tests plus the pinned ALWAYS set:"
+            case "$f" in
+              api/test/*_test.exs)
+                t="$f" ;;
+              api/lib/*.ex)
+                rc=0; bash scripts/elixir-impacted-tests.sh --is-door "$f" >/dev/null 2>&1 || rc=$?
+                case "$rc" in
+                  1) ;;
+                  0) full "$f is a door (the selector widens a door to the whole suite)" ;;
+                  *) full "the door predicate could not classify $f (rc=$rc)" ;;
+                esac
+                t="api/test/${f#api/lib/}"; t="${t%.ex}_test.exs"
+                [ -f "$t" ] || full "$f has no mirror test at $t"
+                ;;
+              *)
+                printf '%s\0' "$f" >>"$others_z"
+                continue ;;
+            esac
+            [ -f "$t" ] && direct="${direct}${t#api/}"$'\n'
+          done <"$changed_z"
+          if [ -s "$others_z" ]; then
+            reach="$(bash scripts/elixir-path-escape-check.sh --match test --null <"$others_z")" \
+              || full "the TEST path-set classifier failed"
+            case "$reach" in
+              false) ;;
+              true) full "a changed path outside api/test and api/lib is in the Elixir TEST path set" ;;
+              *) full "the TEST path-set classifier answered '$reach'" ;;
+            esac
+          fi
+          direct="$(printf '%s' "$direct" | sed '/^$/d' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+          [ -n "$direct" ] || full "the diff names no Elixir test this step can run"
+          echo "test scope: ONE cell — this PR's own tests plus the ALWAYS set:"
           printf '  %s\n' $direct
           emit_scope '[1]' 1 direct "$direct"
 
@@ -1520,9 +1555,10 @@ jobs:
         # scales is to split the FILES across runners. `mix test --partitions`
         # does that deterministically, one cell per partition.
         #
-        # THIS LIST AND `TEST_PARTITIONS` BELOW MUST AGREE. They are not derived
-        # from each other (a matrix cannot read `env`), so `elixir-gate` checks
-        # them. Every cell uploads a record naming its partition and the total
+        # THIS LIST AND `TEST_PARTITIONS` ABOVE MUST AGREE. A matrix cannot
+        # read `env`, so both read the dispatcher outputs that one emit_scope
+        # call writes together (the `scope` step), and `elixir-gate` checks
+        # them anyway. Every cell uploads a record naming its partition and the total
         # it was told, and the gate refuses unless it holds EXACTLY the
         # partitions 1..total. A cell dropped from this list is RED, never a
         # silently smaller suite.
@@ -2031,19 +2067,19 @@ jobs:
 
           # A PR the dispatcher scoped to its own tests (TEST_MODE=direct):
           # those files that exist in this merge tree, plus the selector's
-          # pinned ALWAYS set. Never empty: the pins are asserted non-empty.
+          # whole ALWAYS set (pins + derived censuses), asserted non-empty.
           if [ "${TEST_MODE:-}" = "direct" ]; then
-            pins="$(bash scripts/elixir-impacted-tests.sh --print-pins | cut -f1 | sed '/^$/d')"
-            if [ -z "$pins" ]; then
-              echo "::error::test selector: the ALWAYS pin set is EMPTY — refusing a direct selection with no net."
+            always="$(bash scripts/elixir-impacted-tests.sh --print-always | sed '/^$/d')" || always=""
+            if [ -z "$always" ]; then
+              echo "::error::test selector: the ALWAYS set is EMPTY or unreadable — refusing a direct selection with no net."
               exit 1
             fi
             : >"$sel"
-            for t in $TEST_DIRECT $pins; do
+            for t in $TEST_DIRECT $always; do
               if [ -f "api/$t" ]; then printf '%s\n' "$t" >>"$sel"; fi
             done
             sort -u -o "$sel" "$sel"
-            echo "selection (direct): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — this PR's own tests and the ALWAYS pins; main runs the full suite."
+            echo "selection (direct): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
             cat "$sel"
             exit 0
           fi
