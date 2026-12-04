@@ -150,10 +150,11 @@ concurrency:
   # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
   # reached 116 queued runs and starved every other repo). Main pushes share
   # ONE group: at most one running and one pending run; a newer merge evicts
-  # only the pending intermediate, a running main run always completes. The
-  # long form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE
-  # MARKER.
-  group: studio-journey-smoke-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  # only the pending intermediate, a running main run always completes. Only
+  # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
+  # (run_id), so a merge never evicts a nightly or a hand-started run. The long
+  # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
+  group: studio-journey-smoke-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:

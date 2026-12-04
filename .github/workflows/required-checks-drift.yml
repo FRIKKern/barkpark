@@ -167,14 +167,6 @@ permissions:
   pull-requests: read
 
 concurrency:
-  # main-collapse: harness-ok - publishes no context in
-  # .github/required-checks.json's required set, deploys nothing, watches
-  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
-  # reached 116 queued runs and starved every other repo). Main pushes share
-  # ONE group: at most one running and one pending run; a newer merge evicts
-  # only the pending intermediate, a running main run always completes. The
-  # long form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE
-  # MARKER.
   # NOT main-collapsed (task-e376642d6d69fa3f, 2026-09-06). #16500 collapsed this
   # workflow with the other harness arms and reddened `Shell harnesses` on main
   # within the hour: this file hosts the stale-tree regression check, and
@@ -183,7 +175,7 @@ concurrency:
   # landing between two merges must not lose its reading to an eviction. The
   # per-sha shape is the same trade the collapse rejects elsewhere, kept here on
   # purpose; the other five harness workflows carry the marker, this one does not.
-  group: required-checks-drift-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
+  group: required-checks-drift-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   # Mirror elixir.yml: cancel superseded PR runs, never cancel main.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 

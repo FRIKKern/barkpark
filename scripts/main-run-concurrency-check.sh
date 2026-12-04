@@ -300,6 +300,12 @@ DENY_PATTERNS = [
     "cli-release.yml",      # publishes the CLI
     "landed-mark.yml",      # WRITES to the task ledger for the pushed sha
     "*-watch.yml",          # breakglass / main-gate / stale-verdict: a skipped watch is a blind window
+    "api-image.yml",        # builds and pushes the api image for the pushed sha
+    "main-red-owner.yml",   # owns main reds: its push arm is the fallback for a silent cron
+    "seal-reading.yml",     # one machine-taken reading per merged state
+    "weekly-changelog.yml", # its group carries a dispatch input; never shared
+    "architecture.yml",     # Boundary gate's per-merge main verdict is what a bisect reads
+    "required-checks-drift.yml",  # stale-tree verdict per main sha, pinned by stale-tree-ci-wiring.test.sh
     "task-lease-renew.yml", # a skipped renewal lets a claim lapse
     "cron-overdue-probe.yml",
     "crown-reconcile.yml",
