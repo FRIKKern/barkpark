@@ -40,6 +40,10 @@ defmodule Barkpark.Content.Export do
   the explicit `:internal` sentinel — never nil. The schema is resolved once
   per distinct `type` and memoised across the (lazy) stream via `Stream.transform`.
 
+  `opts[:types]` narrows to a list of types. `opts[:shape]`, a
+  `(envelope, schema) -> map` function, reshapes each rendered document; the
+  Sanity export passes the GROQ API's raw-document shape.
+
   GRANT ROW NARROWING (task-5fa8c834e1afa197). `maybe_scope_to_grants/2` runs
   AFTER the workspace clause and BEFORE the stream, exactly as
   `Content.Query.get_document/4` and the analytics aggregates do. Without it
@@ -55,10 +59,13 @@ defmodule Barkpark.Content.Export do
   """
   def export_stream(dataset, opts \\ []) do
     caller_context = Keyword.get(opts, :caller_context)
+    shape = Keyword.get(opts, :shape, fn doc, _schema -> doc end)
 
     dataset
     |> row_stream(opts)
-    |> Stream.map(fn {doc, schema} -> Envelope.render(doc, schema, caller_context) end)
+    |> Stream.map(fn {doc, schema} ->
+      shape.(Envelope.render(doc, schema, caller_context), schema)
+    end)
   end
 
   @doc """

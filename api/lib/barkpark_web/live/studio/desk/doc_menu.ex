@@ -23,6 +23,8 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   list's "List options" is: Enter or a click opens it, Escape or a click
   outside closes it and the focus goes back to the button. `bp-desk.js` focuses the first item on open, keeps
   `aria-expanded` on the button and moves the focus with the arrow keys.
+
+  After Publish, "Schedule publish…" (`SchedulePublish`), the desk's own.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -30,6 +32,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   alias Barkpark.Content.PreviewLocations
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.Menu
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.StudioLive.DocActions
 
   @typedoc "One menu item: what it is called, and what it sends or opens."
@@ -50,7 +53,10 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   def items(%{editor_doc: %{}} = assigns) do
     actions = DocActions.resolved_doc_actions(with_twin(assigns))
     admin? = Caps.admin_affordance?(assigns[:caps])
-    for(action <- actions, item = item(action, assigns, admin?), do: item) ++ mode_items(assigns)
+
+    for(action <- actions, item = item(action, assigns, admin?), do: item)
+    |> SchedulePublish.with_item(assigns)
+    |> Kernel.++(mode_items(assigns))
   end
 
   def items(_assigns), do: []
@@ -268,6 +274,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   # Each action's glyph, as the TanStack Studio's menus draw them (Sanity's
   # names; Barkpark's own glyph wins where it has one, `desk_icon/1`).
   defp icon("publish"), do: "publish"
+  defp icon("schedule-publish"), do: "calendar"
   defp icon("unpublish"), do: "unpublish"
   defp icon("show-history"), do: "restore"
   defp icon("discard-draft"), do: "reset"
