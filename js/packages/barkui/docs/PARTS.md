@@ -192,7 +192,8 @@ matches; a rule or a pair nobody judges fails the part by name.
     edge alone"). A fast test also fails a part.css whose highlighted-row rule draws either.
   - Where the keys put focus on the row (the menu, the menubar's lists, the select), base.css's ring shows where
     they are too. Where focus stays in a text box (the command list, the combobox, the autocomplete, the trigger
-    menu), the box points at the row with `aria-activedescendant`, so a screen reader reads it.
+    menu), the box points at the row with `aria-activedescendant`, so a screen reader reads it; there the quiet
+    step (1.12:1 or more) is all a person sees of the highlight, with no ring, by the owner's choice.
   - A row's list ground that cannot be read fails by name, as any control's does ("the ground under the
     highlighted row at … could not be read, so its highlight cannot be measured against its list").
   - Nothing moves when the highlight lands: once per part, on every surface at 1440px and at 390px as a phone
