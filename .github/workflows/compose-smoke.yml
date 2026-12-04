@@ -218,13 +218,19 @@ jobs:
           # census's roots from env-census.py's own `--root` choices — so
           # adding a third root, or re-narrowing this line, reds by name
           # instead of going quietly blind again.
+          # `^design/` and `^tooling/pds/` (2026-12-04) are COPY sources of
+          # api/Dockerfile that this set used to miss; harmless while the arm ran
+          # on every PR, a hole once the PR scope below narrows it. The harness
+          # now derives every COPY source from api/Dockerfile and reds when one
+          # is not dispatched (scripts/compose-smoke-dispatch.test.sh, part 6).
+          #
           # `VERSION` is in the set because it is a BUILD INPUT to the image,
           # not documentation: api/Dockerfile COPYs it and Barkpark.BuildInfo
           # reads it at compile time as the tier that gives a `.git`-less build
           # a real release (task-2ab4f5f0a07e887a). Without this alternative a
           # PR that edits ONLY VERSION skips the one gate that checks what the
           # image reports.
-          if printf '%s\n' "$changed" | grep -qE '^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/|^cloud/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/|^cloud/|^design/|^tooling/pds/'; then
             smoke=true
           else
             smoke=false
@@ -243,9 +249,11 @@ jobs:
           # VERSION, the Dockerfiles and entrypoint, api/config, api/rel,
           # api/priv (migrations and seeds run at boot), api/assets (read at
           # compile time), mix.exs/mix.lock, the boot modules, the scrub file
-          # the build copies, cloud/config, and this gate's own scripts and
-          # workflow. A plain api/lib or cloud/lib edit is booted by main.
-          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/'
+          # the build copies, cloud/config, design/ and tooling/pds/ (both
+          # COPYed into the image), and this gate's own scripts and workflow.
+          # A plain api/lib or cloud/lib edit is booted by main: api/lib is the
+          # ONE COPY source the PR scope exempts, by name, in the harness.
+          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/|^design/|^tooling/pds/'
           if [ "$smoke" = "true" ] && ! grep -Eq -- "$IMAGE_SURFACE_ERE" <<<"$changed"; then
             echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the census and blessing grep run here; the image build and boot arms run on main."
             echo "::notice title=Compose smoke: image build deferred to main::This PR reaches the compose-smoke subject but not the image/stack surface, so the census and blessing grep ran here and the image build and boot arms were SKIPPED. This is the PR scope (owner rule 2026-12-02), not the forbidden skip-the-image hatch: every main sha still builds and boots the image."

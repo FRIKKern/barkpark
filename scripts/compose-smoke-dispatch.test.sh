@@ -125,6 +125,28 @@ check "PR: cloud/lib/barkpark_cloud/github.ex does NOT" false "$(pr_dispatch 'cl
 check "PR: x/api/Dockerfile does NOT (anchored)"     false "$(pr_dispatch 'x/api/Dockerfile')"
 check "PR: docs/ops/PROD_OPS.md does NOT"            false "$(pr_dispatch 'docs/ops/PROD_OPS.md')"
 echo ""
+echo "== 6. every COPY source of the image is dispatched, derived from api/Dockerfile =="
+# Not a typed list: each `COPY <src>... <dst>` (no --from) in the Dockerfile
+# named by docker-compose.yml. The SUBJECT must dispatch every source on main.
+# The PR scope must dispatch every source too, except the ONE exemption below,
+# which is the point of the PR scope: an api/lib edit is booted on main.
+DOCKERFILE="${COMPOSE_SMOKE_DOCKERFILE:-$ROOT/api/Dockerfile}"
+PR_EXEMPT_SOURCES="api/lib"
+if [ -r "$DOCKERFILE" ]; then
+  sources="$(awk '/^[[:space:]]*COPY[[:space:]]/ && $0 !~ /--from=/ { for (i = 2; i < NF; i++) if ($i !~ /^--/) print $i }' "$DOCKERFILE" | sed 's#/*$##' | sort -u)"
+  check "api/Dockerfile names COPY sources" 1 "$([ "$(printf '%s\n' "$sources" | grep -c .)" -ge 5 ] && echo 1 || echo 0)"
+  for src in $sources; do
+    if [ -d "$ROOT/$src" ]; then probe="$src/x"; else probe="$src"; fi
+    check "subject dispatches COPY source $src" true "$(dispatch "$probe")"
+    case " $PR_EXEMPT_SOURCES " in
+      *" $src "*) check "PR scope exempts COPY source $src (booted on main)" false "$(pr_dispatch "$probe")" ;;
+      *) check "PR scope builds the image for COPY source $src" true "$(pr_dispatch "$probe")" ;;
+    esac
+  done
+else
+  check "api/Dockerfile is readable" 1 0
+fi
+echo ""
 echo "---"
 echo "compose-smoke dispatcher: $pass passed, $fail failed"
 [ "$fail" = 0 ]
