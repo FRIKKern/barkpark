@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
 import { buildShowroom, skinNames, tokensPath } from '../build/showroom.mjs'
-import { open } from './proofs.mjs'
+import { open, readStop, stopFails } from './proofs.mjs'
 import { readView, skipped, UNSEEN_UNDER, verdict } from './reading.mjs'
 import { all, both, DRAWN, each, edit, esc, inDemo, reasons, skinsSay } from './plants.mjs'
 import { FRAME, installCensus, LATE, looks, NOT_OWN, REFUSED, UNNAMED_CAN } from './layers.mjs'
@@ -332,6 +332,57 @@ async function unreadGround() {
   }
 }
 
+// A named box with no fill of its own, opened by its button, holding one button that draws the sheet's focus ring: a
+// Tab from the opener lands on it, inside the open box, where the focus walk reads its ring.
+const TAB_POPOVER = `
+<div data-demo-row>
+  <span data-demo-label>A Tab stop in a popover</span>
+  <ui-button><button id="button-stops-open" data-slot="button" type="button" popovertarget="button-stops">Stops</button></ui-button>
+  <div id="button-stops" popover><ui-button><button id="button-in-stops" data-slot="button" type="button">Inside</button></ui-button></div>
+</div>
+`
+const STOPS_LAYER = { box: '#button-stops', open: { click: '#button-stops-open' }, close: { keys: ['Escape'] } }
+const UNREAD_STOP = (at) => `focus on ${at}: the ground under it could not be read`
+
+/** A Tab stop whose ground cannot be read is red on the focus light by name, never left unmeasured. The focus walk
+    reads each stop as readStop does and fails it as stopFails says, with no capture behind the open boxes kept: a
+    button in an open box with no fill, reached by Tab, has no ground to read its ring against there. Given a ground
+    that reads (white, as a capture would give it), the same stop's ring is measured and passes; with none, it is red
+    by name, where a comparison with no colour held no fail and the stop was neither measured nor failed. */
+async function unreadStop() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    appendFileSync(join(dir, 'button', 'example.html'), TAB_POPOVER)
+    named(join(dir, 'button'), [STOPS_LAYER])
+    const css = '#button-stops { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px; border: 0; background-color: transparent; }'
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    await clickOn(page, '#button-stops-open')
+    await press(page, 'Tab')
+    const at = 'button#button-in-stops "Inside"'
+    const rows = {}
+    await page.barkCheck(() => {
+      window.__barkCheck.state.under = () => [255, 255, 255, 1]
+    })
+    const sound = await readStop(page, part.name)
+    rows['Tab from the opener lands on the button in the open box with no fill'] = sound.at === at
+    rows['that stop on a ground that reads (white, as a capture there gives it): its ring measured, and no fail'] = Number.isFinite(sound.ratio) && !stopFails(sound).length
+    // As on the focus walk: no capture behind the open boxes is kept (layers.mjs under).
+    await page.barkCheck(() => window.__barkCheck.under(null))
+    const told = await readStop(page, part.name)
+    rows['that stop, its ground no colour as on the focus walk: red on the focus light by name, never left unmeasured'] = stopFails(told).some((f) => f.startsWith(UNREAD_STOP(at)))
+    if (!Object.values(rows).every(Boolean)) console.log(`    on white: ${JSON.stringify(sound)}; its ground no colour: ${JSON.stringify(told)}, fails ${JSON.stringify(stopFails(told))}`)
+    return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 // Four runs hold the top-layer readings and the census (each plant asserts its own fail), each under the selftest's
 // time for one case: the first reads the named popover open, the second unnamed boxes open and a named box late,
 // the third the named hint open, the fourth the boxes the census must name.
@@ -546,5 +597,9 @@ export const LAYER_CASES = [
   {
     name: 'a ground that cannot be read: a highlighted row and a plain button on it are each red by name and never green',
     direct: unreadGround,
+  },
+  {
+    name: 'a Tab stop whose ground cannot be read: its ring is red on the focus light by name, never left unmeasured',
+    direct: unreadStop,
   },
 ]
