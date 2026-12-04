@@ -125,6 +125,16 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # engine's function set, so a re-import recomputes identically.
   @dialect %{"AVG" => "AVERAGE"}
 
+  # Functions newer than Excel 2007 are stored in the file with a future-
+  # function prefix: `_xlfn.XLOOKUP(`, and the dynamic-array SORT and FILTER
+  # as `_xlfn._xlws.SORT(`. Written bare they open as `#NAME?`. The import
+  # side strips the prefix again (`XlsxImport`).
+  @xlws ~w(SORT FILTER)
+  @xlfn ~w(CONCAT TEXTJOIN IFS SWITCH MAXIFS MINIFS XOR IFNA DAYS ISOWEEKNUM
+           XLOOKUP XMATCH UNIQUE SORTBY SEQUENCE RANDARRAY LET HSTACK VSTACK
+           NUMBERVALUE ISFORMULA FORMULATEXT STDEV.S STDEV.P VAR.S VAR.P) ++ @xlws
+  @xlfn_call ~r/(?<![\w.])(#{@xlfn |> Enum.map(&Regex.escape/1) |> Enum.join("|")})\s*\(/i
+
   # Barkpark-engine-only functions with NO Excel spelling: exported as a formula
   # they open as `#NAME?` and the engine's computed value (a bar string / a
   # count) is lost. Mirror the CSV posture instead — write the cached literal
@@ -831,9 +841,10 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
     end
   end
 
-  # Translate Barkpark-engine function names to their Excel spellings, leaving
-  # string literals untouched: split on quoted spans (`"…"`, with `""` escapes)
-  # keeping the captures, rewrite only the code segments, rejoin.
+  # Translate Barkpark-engine function names to their Excel spellings and
+  # prefix the newer ones (`@xlfn`), leaving string literals untouched: split
+  # on quoted spans (`"…"`, with `""` escapes) keeping the captures, rewrite
+  # only the code segments, rejoin.
   defp translate_dialect(f) do
     ~r/"(?:[^"]|"")*"/
     |> Regex.split(f, include_captures: true)
@@ -844,9 +855,16 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   defp translate_segment(<<?"::utf8, _rest::binary>> = literal), do: literal
 
   defp translate_segment(segment) do
-    Enum.reduce(@dialect, segment, fn {from, to}, acc ->
-      Regex.replace(~r/\b#{from}\s*\(/i, acc, "#{to}(")
-    end)
+    translated =
+      Enum.reduce(@dialect, segment, fn {from, to}, acc ->
+        Regex.replace(~r/\b#{from}\s*\(/i, acc, "#{to}(")
+      end)
+
+    Regex.replace(@xlfn_call, translated, fn _, name -> xlfn_prefix(name) <> name <> "(" end)
+  end
+
+  defp xlfn_prefix(name) do
+    if String.upcase(name) in @xlws, do: "_xlfn._xlws.", else: "_xlfn."
   end
 
   # elixlsx writes `<f>` content verbatim — escape XML metacharacters here;

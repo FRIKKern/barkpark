@@ -16,6 +16,11 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
       carries `resourceContentType` (List 158), `contentAudience` (List 154),
       `resourceMode` (List 159) and an `arrayOf` `resourceVersions[]`
       (with `resourceForm` List 161 and `resourceLink` URI).
+    * `<Prize>` — literary and other prizes, after every `<SupportingResource>`
+      (XSD `gp.prizes` follows `gp.descriptions`). Sourced from
+      `book.collateralDetail.prizes[]`: `prizeName`, `prizeYear`,
+      `prizeCountry` (List 91), `prizeCode` (List 41), `prizeStatement`,
+      `prizeJury`. A prize with no name is dropped (`<PrizeName>` is mandatory).
 
   ## Norwegian-locale contract
 
@@ -32,7 +37,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
 
   Sub-blocks emit only when their data is present. Missing
   `supportingResources` → no `<SupportingResource>` children. Missing
-  `textContents` → no `<TextContent>` children. If both are missing, the
+  `textContents` → no `<TextContent>` children. Missing `prizes` → no
+  `<Prize>` children. If all three are missing, the
   whole `<CollateralDetail>` is dropped (`build/2` returns `nil` so the
   Product orchestrator can filter it).
   """
@@ -77,7 +83,15 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
       |> Enum.map(&build_supporting_resource/1)
       |> Enum.reject(&is_nil/1)
 
-    case text_contents ++ supporting_resources do
+    prizes =
+      cd
+      |> Map.get("prizes", [])
+      |> List.wrap()
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(&build_prize/1)
+      |> Enum.reject(&is_nil/1)
+
+    case text_contents ++ supporting_resources ++ prizes do
       [] -> nil
       children -> XmlBuilder.element(:CollateralDetail, children)
     end
@@ -192,6 +206,54 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
       nil
     end
   end
+
+  # ---- Prize ----------------------------------------------------------------
+
+  # ONIX `<Prize>` mandates `<PrizeName>` (XSD minOccurs=1); every other child
+  # is optional. The children follow the XSD sequence: PrizeName, PrizeYear,
+  # PrizeCountry, PrizeCode, PrizeStatement, PrizeJury. Country and code pass
+  # through like `CountryOfPublication`; the XSD gate checks them against
+  # Lists 91 and 41.
+  defp build_prize(item) when is_map(item) do
+    case plain_text(Map.get(item, "prizeName")) do
+      nil ->
+        nil
+
+      name ->
+        children =
+          [
+            XmlBuilder.element(:PrizeName, name),
+            maybe_element(:PrizeYear, plain_text(Map.get(item, "prizeYear"))),
+            maybe_element(:PrizeCountry, plain_text(Map.get(item, "prizeCountry"))),
+            maybe_element(:PrizeCode, plain_text(Map.get(item, "prizeCode"))),
+            maybe_element(:PrizeStatement, plain_text(Map.get(item, "prizeStatement"))),
+            maybe_element(:PrizeJury, plain_text(Map.get(item, "prizeJury")))
+          ]
+          |> Enum.reject(&is_nil/1)
+
+        XmlBuilder.element(:Prize, children)
+    end
+  end
+
+  # A trimmed, non-empty string, or nil. A localized value (a map of language
+  # to text) resolves through the same chain as `<TextContent>`.
+  defp plain_text(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp plain_text(value) when is_integer(value), do: Integer.to_string(value)
+
+  defp plain_text(value) when is_map(value) and map_size(value) > 0 do
+    case LocalizedText.resolve(value, @text_content_chain) do
+      {:ok, _lang, text} -> plain_text(text)
+      {:error, :no_value} -> nil
+    end
+  end
+
+  defp plain_text(_), do: nil
 
   # ---- Codelist resolution helpers ------------------------------------------
 

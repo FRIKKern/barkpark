@@ -86,6 +86,14 @@ export interface BarkparkFetchOptions {
    * `{ filters: [makeFilterExpression('status', 'eq', 'published')], order: '_createdAt:desc', limit: 10 }`.
    */
   query?: BuilderState
+  /**
+   * A GROQ query, run against `/v1/data/groq/{ds}`; `barkparkFetch` resolves to
+   * its `result`. Cached under the dataset-wide tag plus `tags`. Cannot be
+   * combined with `id` or `query`.
+   */
+  groq?: string
+  /** Values for the GROQ query's `$name` parameters, each sent as JSON. */
+  params?: Record<string, unknown>
   /** Override the resolved perspective. Draft branch always wins this with 'drafts'. */
   perspective?: Perspective
   /** Additional Next.js cache tags merged with the dataset-wide tag. */

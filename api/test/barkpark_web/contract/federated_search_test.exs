@@ -129,7 +129,7 @@ defmodule BarkparkWeb.Contract.FederatedSearchTest do
     # Surface payload keeps its historical key set (no correctedTo/facets/
     # truncation/query — those never existed on this surface).
     assert Enum.sort(Map.keys(docs_payload)) ==
-             ~w(highlights hits parsedQuery recovery total)
+             ~w(hasMore highlights hits nextOffset offset parsedQuery recovery total)
 
     [card | _] = docs_payload["hits"]
     assert Enum.sort(Map.keys(card)) == ~w(highlights id slug snippet title type)
@@ -139,6 +139,101 @@ defmodule BarkparkWeb.Contract.FederatedSearchTest do
 
     # Media surface unchanged by the view param.
     assert is_map(body["results"]["media"])
+  end
+
+  # Paging: `?offset` reaches both surfaces, and each surface says where the
+  # next page starts. Before, both legs hard-coded offset 0, so page two
+  # answered page one again.
+  @media_ds "fed_paging_media_ds"
+
+  defp paged(conn, dataset, surface, offset) do
+    params = %{"q" => "quokka", "limit" => "2", "surfaces" => surface}
+    params = if offset, do: Map.put(params, "offset", offset), else: params
+
+    conn
+    |> get("/v1/search/#{dataset}", params)
+    |> json_response(200)
+    |> get_in(["results", surface])
+  end
+
+  describe "?offset paging" do
+    test "the documents surface pages with ?offset and says hasMore", %{conn: conn} do
+      for n <- 1..3 do
+        Content.create_document(
+          "post",
+          %{"doc_id" => "drafts.fpage#{n}", "title" => "Quokka Paging Post #{n}"},
+          "test"
+        )
+
+        Content.publish_document("fpage#{n}", "post", "test")
+      end
+
+      first = paged(conn, "test", "documents", nil)
+      assert first["total"] == 3
+      assert length(first["hits"]) == 2
+      assert first["hasMore"] == true
+      assert first["offset"] == 0
+      assert first["nextOffset"] == 2
+
+      second = paged(conn, "test", "documents", "2")
+      assert [third] = second["hits"]
+      refute third["_id"] in Enum.map(first["hits"], & &1["_id"])
+      assert third["_id"] =~ "fpage"
+      assert second["hasMore"] == false
+      assert second["offset"] == 2
+      assert second["nextOffset"] == nil
+    end
+
+    test "the media surface pages with ?offset and says hasMore" do
+      {ws, project} = Barkpark.TenancyFixtures.ensure_default_scope!()
+
+      for n <- 1..3 do
+        suffix = System.unique_integer([:positive])
+
+        {:ok, file} =
+          %Barkpark.Media.Storage.MediaFile{}
+          |> Barkpark.Media.Storage.MediaFile.changeset(%{
+            filename: "quokka-#{n}-#{suffix}.png",
+            original_name: "quokka-#{n}-#{suffix}.png",
+            path: "fixtures/paging-#{suffix}.png",
+            mime_type: "image/png",
+            size: 1,
+            dataset: @media_ds,
+            workspace_id: ws.id,
+            project_id: project.id
+          })
+          |> Barkpark.Repo.insert()
+
+        {:ok, _} =
+          %Barkpark.Content.Document{}
+          |> Barkpark.Content.Document.changeset(%{
+            doc_id: "paging-asset-#{suffix}",
+            type: "mediaAsset",
+            dataset: @media_ds,
+            title: "Quokka #{n}",
+            status: "draft",
+            rev: "r#{suffix}",
+            content: %{"mediaFileId" => file.id, "tags" => [], "bp_visibility" => "public"},
+            workspace_id: ws.id,
+            project_id: project.id
+          })
+          |> Barkpark.Repo.insert()
+      end
+
+      first = paged(scoped_conn(), @media_ds, "media", nil)
+      assert first["total"] == 3
+      assert length(first["hits"]) == 2
+      assert first["hasMore"] == true
+      assert first["offset"] == 0
+      assert first["nextOffset"] == 2
+
+      second = paged(scoped_conn(), @media_ds, "media", "2")
+      assert [third] = second["hits"]
+      refute third["id"] in Enum.map(first["hits"], & &1["id"])
+      assert second["hasMore"] == false
+      assert second["offset"] == 2
+      assert second["nextOffset"] == nil
+    end
   end
 
   test "?perspective=draft is a 400 malformed naming perspective, not published hits",
