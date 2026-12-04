@@ -214,4 +214,51 @@ defmodule BarkparkWeb.SearchIntel do
   # (FunctionClauseError). Fail soft to nil (→ the default period window),
   # matching the fail-open idiom used across the search param parsers.
   def parse_period_start(_), do: nil
+
+  @doc """
+  Reads `period` and `periodStart` for a search insights request. Absent or
+  empty means the default. A period other than day, week or month, or a
+  periodStart that is not an ISO date, is `{:error, parameter, received}`.
+  """
+  @spec insights_opts(map()) :: {:ok, keyword()} | {:error, String.t(), term()}
+  def insights_opts(params) do
+    with {:ok, period} <- insights_period(params["period"]),
+         {:ok, opts} <- insights_period_start(params["periodStart"]) do
+      {:ok, [period: period] ++ opts}
+    end
+  end
+
+  defp insights_period(p) when p in [nil, ""], do: {:ok, "week"}
+  defp insights_period(p) when p in ~w(day week month), do: {:ok, p}
+  defp insights_period(p), do: {:error, "period", p}
+
+  defp insights_period_start(v) when v in [nil, ""], do: {:ok, []}
+
+  defp insights_period_start(v) do
+    case parse_period_start(v) do
+      %Date{} = date -> {:ok, [period_start: date]}
+      nil -> {:error, "periodStart", v}
+    end
+  end
+
+  @doc "The 400 for a refused `insights_opts/1` parameter."
+  def insights_param_error(conn, "period", received) do
+    BarkparkWeb.ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "period must be day, week or month; got " <> inspect(received),
+      %{parameter: "period", received: received}
+    )
+  end
+
+  def insights_param_error(conn, "periodStart", received) do
+    BarkparkWeb.ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "periodStart must be an ISO date (YYYY-MM-DD); got " <> inspect(received),
+      %{parameter: "periodStart", received: received}
+    )
+  end
 end

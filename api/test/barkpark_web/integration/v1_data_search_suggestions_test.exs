@@ -126,6 +126,28 @@ defmodule BarkparkWeb.Integration.V1DataSearchSuggestionsTest do
     assert body["result"]["scope"] == "production"
   end
 
+  test "insights refuses an unknown period or periodStart and snaps a mid-week start", %{
+    conn: conn
+  } do
+    for query <- ["period=quarter", "periodStart=not-a-date", "periodStart[]=2026-11-04"] do
+      body =
+        conn
+        |> authed()
+        |> get("/v1/data/search/production/insights?" <> query)
+        |> json_response(400)
+
+      assert body["error"]["code"] == "malformed"
+    end
+
+    body =
+      conn
+      |> authed()
+      |> get(~p"/v1/data/search/production/insights?period=week&periodStart=2026-11-04")
+      |> json_response(200)
+
+    assert body["result"]["periodStart"] == "2026-11-02"
+  end
+
   test "interaction records click against search event", %{conn: conn} do
     search =
       conn

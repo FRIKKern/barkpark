@@ -118,24 +118,21 @@ defmodule BarkparkWeb.V1.MediaController do
   end
 
   def search_insights(conn, %{"dataset" => dataset} = params) do
-    period = params["period"] || "week"
+    case SearchIntel.insights_opts(params) do
+      {:ok, period_opts} ->
+        # Read the caller's resolved `current_workspace`, matching the workspace the
+        # record path stamps at ingest — so insights and events roll up on the SAME
+        # tenant row. On the flat `[:api, :require_admin]` route AssignDefaultScope
+        # resolves the seeded Default workspace; true per-tenant isolation comes via
+        # the scoped `/w/:ws/p/:project` mirror or a workspace-bound token upstream.
+        opts = [workspace_id: workspace_id(conn)] ++ period_opts
+        result = MediaIntelligence.insights(dataset, opts)
 
-    # Read the caller's resolved `current_workspace`, matching the workspace the
-    # record path stamps at ingest — so insights and events roll up on the SAME
-    # tenant row. On the flat `[:api, :require_admin]` route AssignDefaultScope
-    # resolves the seeded Default workspace; true per-tenant isolation comes via
-    # the scoped `/w/:ws/p/:project` mirror or a workspace-bound token upstream.
-    opts = [period: period, workspace_id: workspace_id(conn)]
+        json(conn, %{result: result, syncTags: ["bp:ds:#{dataset}:media:search:insights"]})
 
-    opts =
-      case SearchIntel.parse_period_start(params["periodStart"]) do
-        %Date{} = date -> Keyword.put(opts, :period_start, date)
-        _ -> opts
-      end
-
-    result = MediaIntelligence.insights(dataset, opts)
-
-    json(conn, %{result: result, syncTags: ["bp:ds:#{dataset}:media:search:insights"]})
+      {:error, parameter, received} ->
+        SearchIntel.insights_param_error(conn, parameter, received)
+    end
   end
 
   def search_synonyms(conn, %{"dataset" => dataset}) do

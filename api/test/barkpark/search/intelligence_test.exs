@@ -220,6 +220,25 @@ defmodule Barkpark.Search.IntelligenceTest do
     assert row.searchCountDelta == 3
   end
 
+  test "insights snaps a mid-week periodStart to its Monday and reads that week's crystal" do
+    week_key = ~D[2026-11-02]
+    at = DateTime.new!(Date.add(week_key, 2), ~T[10:00:00.000000], "Etc/UTC")
+    for _ <- 1..3, do: insert_event("midweek-q", "midweek-q", false, at)
+    Crystallizer.crystallize_period(@surface, @scope, :week, week_key)
+
+    result = Intelligence.insights(@surface, @scope, period: "week", period_start: ~D[2026-11-04])
+
+    assert result.periodStart == week_key
+    assert Enum.any?(result.topQueries, &(&1.query == "midweek-q"))
+
+    month = Intelligence.insights(@surface, @scope, period: "month", period_start: ~D[2026-11-18])
+    assert month.periodStart == ~D[2026-11-01]
+  end
+
+  test "insights reads an unknown period as the week it falls back to" do
+    assert Intelligence.insights(@surface, @scope, period: "quarter").period == "week"
+  end
+
   test "insights rates are period-exact — events after period_end are excluded" do
     day_key = ~D[2026-06-15]
     in_window = DateTime.new!(day_key, ~T[10:00:00.000000], "Etc/UTC")
