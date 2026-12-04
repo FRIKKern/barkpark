@@ -55,6 +55,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Rows
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.Desk.ScopeSwitch
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.Style
@@ -573,6 +574,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       do: {:noreply, assign(socket, :desk_tasks_open?, !socket.assigns.desk_tasks_open?)},
       else: {:noreply, socket}
   end
+
+  # Schedule publish and Cancel schedule (`SchedulePublish`).
+  def handle_event("desk-schedule-" <> _ = event, params, socket),
+    do: SchedulePublish.handle_event(event, params, socket)
 
   # The navbar's workspace, project and dataset switcher (`ScopeSwitch`).
   def handle_event("desk-scope-" <> _ = event, params, socket),

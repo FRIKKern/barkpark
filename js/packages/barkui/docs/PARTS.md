@@ -489,6 +489,9 @@ Tab stop, below. The motion pass reads one skin in light on purpose:
 part.css cannot tell skins or schemes apart, and with motion allowed it can change only timing and,
 through the shared keyframes, turn an element, so what motion changes is the same in every skin. The
 focus ring's edge is measured on every Tab stop on the base surface at 1440px, in every skin and scheme.
+A Tab stop whose ground cannot be read (in an open box with no fill: the walk keeps no capture behind the
+open boxes) fails by name ("focus on …: the ground under it could not be read, so its ring edge cannot be
+measured at 3:1"); a stop is measured or red, never neither.
 A rule counts as read only when every branch of its selector list applied at a judged moment. A branch
 is one selector of the rule's own list; a nested rule's branches are each of its own crossed with each of
 its parent's. In

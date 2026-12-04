@@ -308,6 +308,24 @@ defmodule BarkparkWeb.Components.FieldInputsTest do
       assert html =~ ~s(rows="10")
     end
 
+    test "options.rows sets the height; a non-integer rows falls back to 3" do
+      html =
+        render_input(%{
+          field: %{"type" => "text", "name" => "body", "options" => %{"rows" => 5}},
+          editor_form: %{}
+        })
+
+      assert html =~ ~s(rows="5")
+
+      html =
+        render_input(%{
+          field: %{"type" => "text", "name" => "body", "rows" => "x"},
+          editor_form: %{}
+        })
+
+      assert html =~ ~s(rows="3")
+    end
+
     test "id_prefix on textarea" do
       html =
         render_input(%{

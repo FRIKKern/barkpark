@@ -90,7 +90,10 @@ export interface BarkparkFetchOptions {
   perspective?: Perspective
   /** Additional Next.js cache tags merged with the dataset-wide tag. */
   tags?: readonly string[]
-  /** Forwarded to Next's fetch `next.revalidate`. Ignored on the draft branch. */
+  /**
+   * Forwarded to Next's fetch `next.revalidate`; when set, `cache: 'force-cache'`
+   * is not sent (Next takes one of the two). Ignored on the draft branch.
+   */
   revalidate?: number | false
   /** AbortSignal forwarded to fetch. */
   signal?: AbortSignal

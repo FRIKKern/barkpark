@@ -134,6 +134,41 @@ func TestRenderYAMLQuotesTypeAmbiguousStrings(t *testing.T) {
 	}
 }
 
+// A string led by a block indicator ("- item", "-", "?x") prints invalid YAML
+// bare; a date, hex or octal string reads back as a date or number. Each must
+// be double-quoted, as a value and as a key; ordinary text stays bare.
+func TestRenderYAMLQuotesIndicatorLedDateAndNumberStrings(t *testing.T) {
+	var buf bytes.Buffer
+	w := newWriter(&buf, &buf)
+	w.renderYAML(map[string]any{
+		"a": "- item",
+		"b": "2026-12-04",
+		"c": "0x1F",
+		"d": "?x",
+		"e": "-",
+		"f": "0o17",
+		"g": "1_000",
+		"h": ".inf",
+		"i": ".NaN",
+		"j": "2026-12-04T10:00:00Z",
+	})
+	out := buf.String()
+	for _, want := range []string{`a: "- item"`, `b: "2026-12-04"`, `c: "0x1F"`, `d: "?x"`, `e: "-"`,
+		`f: "0o17"`, `g: "1_000"`, `h: ".inf"`, `i: ".NaN"`, `j: "2026-12-04T10:00:00Z"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("expected quoted %q in output, got:\n%s", want, out)
+		}
+	}
+	for _, bare := range []string{"hello", "post-1", "-flag", "1.2.3", "v2026-12-04"} {
+		if got := scalarYAML(bare); got != bare {
+			t.Errorf("%q should stay bare, got %q", bare, got)
+		}
+	}
+	if got := keyYAML("2026-12-04"); got != `"2026-12-04"` {
+		t.Errorf("date key should be quoted, got %q", got)
+	}
+}
+
 // An empty map/slice VALUE must render inline (`key: {}` / `- {}`), not as a
 // `key:` header followed by a detached `{}` at column 0 — that reparses as
 // `key: null` plus a stray root node (silent data loss on `bp … -o yaml`).

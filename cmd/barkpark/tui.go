@@ -199,9 +199,9 @@ type model struct {
 	historyOpen   bool
 	historyRevs   []apiclient.Revision
 	historyCursor int
-	// Bulk marks (space on doc-list rows — bulk.go): bare published id → type.
+	// Bulk marks (space on doc-list rows — bulk.go), in the order marked.
 	// ctrl+p / U over the set when focus is a pane; esc clears first.
-	marked map[string]string
+	marked []bulkMark
 	// Help overlay (`?` — help.go): the full grouped key reference.
 	helpOpen   bool
 	helpScroll int

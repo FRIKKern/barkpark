@@ -243,7 +243,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
   def input(%{field: %{"type" => t, "name" => name} = f} = assigns)
       when t == "text" do
     val = scalar_text(Map.get(assigns.editor_form, name, ""))
-    rows = Map.get(f, "rows") || 3
+    rows = BarkparkWeb.Components.Fields.CompositeField.text_rows(f)
     assigns = assign(assigns, n: name, v: val, rows: rows)
 
     ~H"""

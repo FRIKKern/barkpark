@@ -1,0 +1,389 @@
+package cli
+
+// doc_groq_cmd.go is `bp doc groq`: a GROQ read over a dataset. The manifest
+// verb took the query as one shell argument and printed JSON only. This
+// built-in sends the same GET the manifest verb built (?query=, plus --params
+// and --perspective when given, on the manifest's path), and adds a query
+// file or stdin, a table for a list of objects, and --watch over the listen
+// stream. -o json and -o yaml render through renderSuccess, as before.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"os/signal"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/FRIKKern/barkpark/internal/apiclient"
+	"github.com/FRIKKern/barkpark/internal/manifest"
+	"github.com/mattn/go-runewidth"
+)
+
+const (
+	docGroqMaxQueryBytes = 32_753 // the GROQ read's own cap on a query
+	docGroqMaxTableRows  = 1000
+)
+
+var (
+	docGroqStdin io.Reader = os.Stdin
+	// docGroqWatchGap is the least time between two runs under --watch.
+	docGroqWatchGap = time.Second
+	// docGroqWatchContext ends --watch: Ctrl-C in a terminal, a cancel in a test.
+	docGroqWatchContext = func() (context.Context, context.CancelFunc) {
+		return signal.NotifyContext(context.Background(), os.Interrupt)
+	}
+)
+
+var docGroqScopedPrefix = "/w/:workspace_slug/p/:project_slug"
+
+// docGroqCommand is the manifest's doc.groq, so the URL is composed and the
+// json/yaml answer rendered by the same code the manifest verb used.
+var docGroqCommand = manifest.Command{
+	ID: "doc.groq", Noun: "doc", Verb: "groq", AuthTier: "none", DefaultOutput: "json",
+	HTTP:         manifest.HTTP{Method: "GET", PathTemplate: "/v1/data/groq/:dataset"},
+	ScopedPrefix: &docGroqScopedPrefix,
+}
+
+func printDocGroqHelp(out *writer) {
+	out.outf("usage: bp doc groq <query> | - | --query-file <path>")
+	out.outf("                   [--params <json>] [--perspective published|drafts|raw] [--watch] [-o json|table|yaml]")
+	out.outf("")
+	out.outf("Runs a GROQ query over the dataset, as Sanity's query API answers it.")
+	out.outf("The query is the argument, the file --query-file names, or stdin when the")
+	out.outf("argument is -. A file or stdin may hold up to 32,753 bytes.")
+	out.outf("")
+	out.outf("-o json (the default) prints the result as JSON. -o table prints a result")
+	out.outf("that is a list of objects as a table: a column per key, nested values as")
+	out.outf("compact JSON, lines cut to the terminal width, at most the first 1,000 rows.")
+	out.outf("Any other result prints as JSON.")
+	out.outf("")
+	out.outf("flags:")
+	out.outf("  --query-file <path>  read the query from a file")
+	out.outf("  --params <json>      the query's parameters as one JSON object, e.g. '{\"slug\":\"intro\"}'")
+	out.outf("  --perspective <p>    published (the server's default), drafts or raw")
+	out.outf("  --watch              keep listening and run the query again after each change")
+	out.outf("                       to what it matches, at most once a second, until Ctrl-C")
+	out.outf("")
+	out.outf("examples:")
+	out.outf("  bp doc groq '*[_type == \"post\"]{_id, title}' -o table")
+	out.outf("  bp doc groq --query-file posts.groq --watch")
+	out.outf("  echo '*[_type == \"post\"][0]' | bp doc groq -")
+}
+
+type docGroqArgs struct {
+	query, queryFile, params, perspective string
+	fromStdin, watch                      bool
+}
+
+func parseDocGroqArgs(tail []string) (docGroqArgs, error) {
+	var a docGroqArgs
+	var pos []string
+	for i := 0; i < len(tail); {
+		key, inline, hasInline := splitFlagToken(tail[i])
+		var dst *string
+		switch key {
+		case "--":
+			pos = append(pos, tail[i+1:]...)
+			i = len(tail)
+			continue
+		case "--watch":
+			if hasInline {
+				return a, fmt.Errorf("flag --watch takes no value")
+			}
+			a.watch = true
+			i++
+			continue
+		case "--query-file":
+			dst = &a.queryFile
+		case "--params":
+			dst = &a.params
+		case "--perspective":
+			dst = &a.perspective
+		default:
+			if strings.HasPrefix(key, "-") && key != "-" {
+				return a, fmt.Errorf("unknown flag %s", key)
+			}
+			pos = append(pos, tail[i])
+			i++
+			continue
+		}
+		v, ni, err := flagValue(tail, i, inline, hasInline, key)
+		if err != nil {
+			return a, err
+		}
+		if strings.TrimSpace(v) == "" {
+			return a, fmt.Errorf("flag %s needs a value", key)
+		}
+		*dst, i = v, ni
+	}
+	switch {
+	case len(pos) > 1:
+		return a, fmt.Errorf("give the query as one argument (quote it), or use --query-file")
+	case len(pos) == 1 && a.queryFile != "":
+		return a, fmt.Errorf("give the query once: as the argument or with --query-file, not both")
+	case len(pos) == 0 && a.queryFile == "":
+		return a, fmt.Errorf("name the query: an argument, - for stdin, or --query-file <path>")
+	case len(pos) == 1 && pos[0] == "-":
+		a.fromStdin = true
+	case len(pos) == 1:
+		a.query = pos[0]
+	}
+	return a, nil
+}
+
+// docGroqReadQuery returns the query from the argument, the file or stdin.
+// A file or stdin is read up to the read's cap and refused past it.
+func docGroqReadQuery(a docGroqArgs) (string, error) {
+	if !a.fromStdin && a.queryFile == "" {
+		return a.query, nil
+	}
+	r, src := docGroqStdin, "stdin"
+	if a.queryFile != "" && a.queryFile != "-" {
+		f, err := os.Open(a.queryFile)
+		if err != nil {
+			return "", fmt.Errorf("cannot read the query file: %v", err)
+		}
+		defer f.Close()
+		r, src = f, a.queryFile
+	}
+	b, err := io.ReadAll(io.LimitReader(r, docGroqMaxQueryBytes+1))
+	if err != nil {
+		return "", fmt.Errorf("cannot read the query from %s: %v", src, err)
+	}
+	if len(b) > docGroqMaxQueryBytes {
+		return "", fmt.Errorf("the query in %s is longer than %d bytes, the most a GROQ read takes", src, docGroqMaxQueryBytes)
+	}
+	q := strings.TrimSpace(string(b))
+	if q == "" {
+		return "", fmt.Errorf("%s holds no query", src)
+	}
+	return q, nil
+}
+
+// runDocGroq is `bp doc groq`.
+func runDocGroq(out *writer, g globals, ctx manifest.Context, tail []string) int {
+	if g.help {
+		printDocGroqHelp(out)
+		return exitOK
+	}
+	out.resolveOutputForCommand(g, docGroqCommand.DefaultOutput)
+	a, err := parseDocGroqArgs(tail)
+	if err != nil {
+		return usageErrf(out, func() { printDocGroqHelp(out) }, "doc groq: %v", err)
+	}
+	query, err := docGroqReadQuery(a)
+	if err != nil {
+		return usageErrf(out, nil, "doc groq: %v", err)
+	}
+	base, err := (&manifest.Manifest{}).BuildURL(docGroqCommand, ctx, nil)
+	if err != nil {
+		return usageErrf(out, nil, "doc groq: %v", err)
+	}
+	q := url.Values{"query": {query}}
+	if a.params != "" {
+		q.Set("params", a.params)
+	}
+	if a.perspective != "" {
+		q.Set("perspective", a.perspective)
+	}
+	u := base + "?" + q.Encode()
+	if g.dryRun {
+		return dryRun(out, docGroqCommand, u, ctxAuthHeaders(ctx), nil)
+	}
+	if a.watch {
+		return docGroqWatch(out, ctx, a, query, u)
+	}
+	return docGroqRun(out, ctx, u)
+}
+
+// docGroqRun sends the read once and prints the answer.
+func docGroqRun(out *writer, ctx manifest.Context, u string) int {
+	headers := ctxAuthHeaders(ctx)
+	out.credentialSent = headers["Authorization"] != ""
+	status, body, err := doRequest("GET", u, headers, nil)
+	if err != nil {
+		return useError(out, "request_failed", fmt.Sprintf("doc groq: the request failed: %v", err), exitGeneric)
+	}
+	if status < 200 || status >= 300 {
+		ae := classifyError(status, body)
+		ae.credentialSent = out.credentialSent
+		renderError(out, ae)
+		return ae.exit
+	}
+	if out.output == "table" {
+		payload := unwrapResult(body)
+		if !docGroqTable(out, payload) {
+			out.renderRaw(payload)
+		}
+		return exitOK
+	}
+	renderSuccess(out, docGroqCommand, body)
+	return exitOK
+}
+
+// docGroqTable prints a list of objects as a table and reports true, or
+// prints nothing and reports false for any other result.
+func docGroqTable(out *writer, payload []byte) bool {
+	var v any
+	if json.Unmarshal(payload, &v) != nil {
+		return false
+	}
+	rows, ok := v.([]any)
+	if !ok {
+		return false
+	}
+	for _, r := range rows {
+		if _, ok := r.(map[string]any); !ok {
+			return false
+		}
+	}
+	if len(rows) == 0 {
+		out.outf("(no rows)")
+		return true
+	}
+	left := 0
+	if len(rows) > docGroqMaxTableRows {
+		left, rows = len(rows)-docGroqMaxTableRows, rows[:docGroqMaxTableRows]
+	}
+	// pickColumns leads with the identity keys and hides the other _ keys;
+	// a GROQ projection names its keys on purpose, so those come back last.
+	cols := pickColumns(rows, nil)
+	seen := map[string]bool{}
+	for _, c := range cols {
+		seen[c] = true
+	}
+	var rest []string
+	for _, r := range rows {
+		for k := range r.(map[string]any) {
+			if !seen[k] {
+				seen[k] = true
+				rest = append(rest, k)
+			}
+		}
+	}
+	sort.Strings(rest)
+	cols = append(cols, rest...)
+	if len(cols) == 0 {
+		return false
+	}
+
+	widths := make([]int, len(cols))
+	for i, c := range cols {
+		widths[i] = runewidth.StringWidth(c)
+	}
+	cells := make([][]string, len(rows))
+	for n, r := range rows {
+		obj := r.(map[string]any)
+		cells[n] = make([]string, len(cols))
+		for i, c := range cols {
+			s := truncateCell(cellString(obj[c]), cellMaxRunes)
+			cells[n][i] = s
+			if w := runewidth.StringWidth(s); w > widths[i] {
+				widths[i] = w
+			}
+		}
+	}
+	termW := out.terminalWidth()
+	line := func(c []string) {
+		s := joinCols(c, widths)
+		if termW > 0 {
+			s = truncateCell(s, termW)
+		}
+		out.outf("%s", s)
+	}
+	line(cols)
+	sep := make([]string, len(cols))
+	for i := range cols {
+		sep[i] = strings.Repeat("-", widths[i])
+	}
+	line(sep)
+	for _, c := range cells {
+		line(c)
+	}
+	if left > 0 {
+		out.errf("%d more rows left out: the table draws the first %d; -o json prints them all", left, docGroqMaxTableRows)
+	}
+	return true
+}
+
+// docGroqWatch runs the read, then keeps the listen stream open on the same
+// query and runs it again after each change, folding a burst into one run.
+func docGroqWatch(out *writer, ctx manifest.Context, a docGroqArgs, query, u string) int {
+	opts := apiclient.ListenOptions{Query: query}
+	if a.params != "" {
+		if err := json.Unmarshal([]byte(a.params), &opts.Params); err != nil || opts.Params == nil {
+			return usageErrf(out, nil, "doc groq: --params must be one JSON object, e.g. '{\"slug\":\"intro\"}'")
+		}
+	}
+	if listenPerspectives[a.perspective] {
+		opts.Perspective = a.perspective
+	}
+	client := apiclient.New(apiclient.Config{
+		BaseURL: ctx.Server, Token: ctx.Token,
+		Workspace: ctx.Workspace, Project: ctx.Project, Dataset: ctx.Dataset,
+	})
+	watchCtx, stop := docGroqWatchContext()
+	defer stop()
+
+	if code := docGroqRun(out, ctx, u); code != exitOK {
+		return code
+	}
+	changed := make(chan struct{}, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- client.ListenWith(watchCtx, opts, func(event, _ string) error {
+			if event == "mutation" {
+				select {
+				case changed <- struct{}{}:
+				default:
+				}
+			}
+			return nil
+		}, nil)
+	}()
+	if out.isTTY {
+		out.errf("watching for changes — Ctrl-C to stop")
+	}
+	last := time.Now()
+	for {
+		select {
+		case <-watchCtx.Done():
+			<-done
+			return exitOK
+		case err := <-done:
+			if err == nil || watchCtx.Err() != nil {
+				return exitOK
+			}
+			out.errf("doc groq --watch: %v", err)
+			var refused *apiclient.ListenRefusedError
+			if errors.As(err, &refused) {
+				return classifyError(refused.Status, refused.Body).exit
+			}
+			return exitGeneric
+		case <-changed:
+			if wait := docGroqWatchGap - time.Since(last); wait > 0 {
+				select {
+				case <-watchCtx.Done():
+					continue
+				case <-time.After(wait):
+				}
+			}
+			select { // a change that came while waiting is part of this run
+			case <-changed:
+			default:
+			}
+			last = time.Now()
+			if out.isTTY {
+				out.errf("— changed, ran again at %s", last.Format("15:04:05"))
+			}
+			// A failed run is printed and the watch goes on.
+			_ = docGroqRun(out, ctx, u)
+		}
+	}
+}

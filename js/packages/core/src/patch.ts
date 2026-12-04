@@ -22,14 +22,20 @@ interface PatchState {
   dec: Record<string, number>
   append: Record<string, unknown[]>
   prepend: Record<string, unknown[]>
+  insert?: InsertOp
+  diffMatchPatch: Record<string, string>
   ifMatch?: string
 }
 
-// Migration hint for the positional array `insert` op, which is not implemented.
-// (Tail/head appends ARE — use patch.append / patch.prepend.)
-const ARRAY_OP_HINT =
-  'Positional array insert is not implemented in Barkpark Phase 1A. Use patch.append / ' +
-  'patch.prepend for tail/head, or read the array, modify it, and patch.set the whole field.'
+/**
+ * Sanity's positional insert as the mutate API takes it: exactly one anchor
+ * path (`before`, `after` or `replace`) and the items to put there.
+ *
+ * @internal The wire shape of one patch op. A consumer builds it with
+ * `patch.insert(at, selector, items)`, never by hand; it is exported only so
+ * the transaction builder's patch carries the same type as `createPatch`.
+ */
+export type InsertOp = { before?: string; after?: string; replace?: string; items: unknown[] }
 
 // System fields Phoenix will not allow in patch.set (content.ex rejects via
 // Ecto changesets; we catch at the client boundary for a faster + clearer error).
@@ -103,6 +109,79 @@ export function selectorField(op: string, selector: string): string {
 }
 
 /**
+ * Check a patch path (an insert anchor or a diffMatchPatch key): a non-empty
+ * string whose first key is not a system field. The path is kept as written,
+ * keyed segments (`body[_key=="a"].text`) included; the server parses it.
+ *
+ * @internal A fragment of `patch.insert` / `patch.diffMatchPatch`, shared by
+ * `createPatch` and the transaction builder so both refuse the same paths.
+ * A consumer reaches it by calling those ops, not directly.
+ */
+export function checkPath(op: string, path: unknown): void {
+  if (typeof path !== 'string' || path.length === 0) {
+    throw new BarkparkValidationError(`patch.${op} requires a path`, { field: op })
+  }
+  const root = path.split(/[.[]/)[0]!
+  if (FORBIDDEN_SET_KEYS.has(root)) {
+    throw new BarkparkValidationError(`patch.${op} cannot modify system field: ${root}`, {
+      field: root,
+    })
+  }
+}
+
+/**
+ * Validate one `patch.insert` call and return its wire op. The server takes one
+ * insert per patch, so a second call on the same patch throws.
+ *
+ * @internal The body of `patch.insert`, shared by `createPatch` and the
+ * transaction builder. Its output is a wire op only those builders send.
+ */
+export function insertOp(
+  prev: InsertOp | undefined,
+  at: unknown,
+  selector: string,
+  items: unknown[],
+): InsertOp {
+  if (prev) {
+    throw new BarkparkValidationError('patch.insert takes one insert per patch', {
+      field: 'insert',
+    })
+  }
+  if (at !== 'before' && at !== 'after' && at !== 'replace') {
+    throw new BarkparkValidationError(`patch.insert requires 'before', 'after' or 'replace'`, {
+      field: 'insert',
+    })
+  }
+  requireItems('insert', items)
+  checkPath('insert', selector)
+  return { [at]: selector, items } as InsertOp
+}
+
+/**
+ * Validate a `patch.diffMatchPatch` call (an object of path → patch text) and
+ * merge it into `target`.
+ *
+ * @internal The body of `patch.diffMatchPatch`, shared by `createPatch` and the
+ * transaction builder so both check the same shape before any request.
+ */
+export function addDiffMatchPatch(target: Record<string, string>, fields: unknown): void {
+  if (fields == null || typeof fields !== 'object' || Array.isArray(fields)) {
+    throw new BarkparkValidationError('patch.diffMatchPatch requires an object of path→patch', {
+      field: 'diffMatchPatch',
+    })
+  }
+  for (const [k, v] of Object.entries(fields)) {
+    checkPath('diffMatchPatch', k)
+    if (typeof v !== 'string') {
+      throw new BarkparkValidationError(`patch.diffMatchPatch requires a string patch (${k})`, {
+        field: k,
+      })
+    }
+  }
+  Object.assign(target, fields)
+}
+
+/**
  * Low-level single-document patch builder.
  *
  * Prefer `client.patch(id, type)` in application code. Use this factory when you need
@@ -110,7 +189,8 @@ export function selectorField(op: string, selector: string): string {
  * has a config.
  *
  * `.set(fields)` validates + merges into an internal state; `.unset(keys)` removes
- * content keys; `.inc(fields)`/`.dec(fields)` apply numeric deltas (Phase-1B). `.commit()`
+ * content keys; `.inc(fields)`/`.dec(fields)` apply numeric deltas; `.insert()` and
+ * `.diffMatchPatch()` carry Sanity's positional insert and string patches. `.commit()`
  * POSTs a single-mutation request and returns the resulting {@link MutateResult}.
  *
  * @throws BarkparkValidationError on missing id / forbidden set keys / empty commit.
@@ -139,17 +219,7 @@ export function createPatch(
     dec: {},
     append: {},
     prepend: {},
-  }
-
-  // Phoenix implements set/unset/inc/dec/setIfMissing and array append/prepend; only
-  // positional array `insert` and `diffMatchPatch` are not yet implemented. They are
-  // declared so migrants reaching for them get a clear, actionable error at
-  // chain-time (not a cryptic "x is not a function" or a confusing 422).
-  const notInPhase1A = (op: string, hint: string): never => {
-    throw new BarkparkValidationError(
-      `patch.${op} is not implemented in Barkpark Phase 1A. ${hint}`,
-      { field: op },
-    )
+    diffMatchPatch: {},
   }
 
   // Shared validation for inc/dec: a plain object of field→finite-number deltas,
@@ -251,8 +321,11 @@ export function createPatch(
       return b
     },
 
-    insert(_at, _selector, _items) {
-      return notInPhase1A('insert', ARRAY_OP_HINT)
+    // Sanity's positional insert: items go before, after or in place of the
+    // item the path names (`tags[-1]`, `body[_key=="a"]`). One per patch.
+    insert(at, selector, items) {
+      state.insert = insertOp(state.insert, at, selector, items)
+      return b
     },
 
     // Phase-1B: extend a top-level array field. The server creates the list if
@@ -271,8 +344,10 @@ export function createPatch(
       return b
     },
 
-    diffMatchPatch(_fields) {
-      return notInPhase1A('diffMatchPatch', 'Use patch.set with the full new string value.')
+    // Sanity's diffMatchPatch: {path: patch_toText} applied to the string there.
+    diffMatchPatch(fields) {
+      addDiffMatchPatch(state.diffMatchPatch, fields)
+      return b
     },
 
     async commit(opts?: CommitOptions): Promise<MutateResult> {
@@ -285,12 +360,13 @@ export function createPatch(
         Object.keys(state.inc).length === 0 &&
         Object.keys(state.dec).length === 0 &&
         Object.keys(state.append).length === 0 &&
-        Object.keys(state.prepend).length === 0
+        Object.keys(state.prepend).length === 0 &&
+        !state.insert &&
+        Object.keys(state.diffMatchPatch).length === 0
       ) {
-        throw new BarkparkValidationError(
-          'patch.commit requires at least one set() / setIfMissing() / unset() / inc() / dec() / append() / prepend() call before commit',
-          { field: 'set' },
-        )
+        throw new BarkparkValidationError('patch.commit requires at least one patch op', {
+          field: 'set',
+        })
       }
 
       const patchBody: {
@@ -303,6 +379,8 @@ export function createPatch(
         dec?: Record<string, number>
         append?: Record<string, unknown[]>
         prepend?: Record<string, unknown[]>
+        insert?: InsertOp
+        diffMatchPatch?: Record<string, string>
         ifMatch?: string
       } = {
         id: state.id,
@@ -315,6 +393,9 @@ export function createPatch(
       if (Object.keys(state.dec).length > 0) patchBody.dec = state.dec
       if (Object.keys(state.append).length > 0) patchBody.append = state.append
       if (Object.keys(state.prepend).length > 0) patchBody.prepend = state.prepend
+      if (state.insert) patchBody.insert = state.insert
+      if (Object.keys(state.diffMatchPatch).length > 0)
+        patchBody.diffMatchPatch = state.diffMatchPatch
       if (state.ifMatch !== undefined) patchBody.ifMatch = state.ifMatch
 
       const body = { mutations: [{ patch: patchBody }] }
