@@ -69,15 +69,24 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
 
   /** What marks where each control is: the best of its fill and its drawn edge (border, outline, inset ring),
       against the ground next to it. A control part.json calls text-only is left out only when, at rest, it
-      draws no fill and no edge of its own; one that does is held to 3:1 like any other and named. */
+      draws no fill and no edge of its own; one that does is held to 3:1 like any other and named. A control
+      whose ground cannot be read (effectiveBg gives no colour: behind an open box, with no capture there or a
+      sample outside it) is read no further and is red by name, in `unread` (or, a highlighted row, in the
+      highlight's fails): no comparison with that ground can hold, so none passes in silence. */
   const boundaries = (root, textOnly = []) => {
     const all = controls(root)
     const driven = boxDriven(root)
     const bare = []
     const misnamed = []
     const read = []
+    const unread = []
     const highlight = { quiet: [], fails: [] }
     for (const el of all) {
+      if (h.effectiveBg(el.parentElement).some(Number.isNaN)) {
+        if (isRow(el)) highlight.fails.push(`the ground under the highlighted row at ${h.describe(el)} could not be read, so its highlight cannot be measured against its list`)
+        else unread.push(h.describe(el))
+        continue
+      }
       const called = textOnly.some((sel) => el.matches(sel))
       const drawn = called ? atRest(el, (x) => marks(x).filter(([, r]) => r > 1.05)) : null
       if (called && !drawn.length) {
@@ -96,6 +105,7 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     h.state.bare = bare
     return {
       read,
+      unread,
       misnamed,
       highlight,
       bare: textOnly.map((selector) => ({ selector, controls: bare.filter((el) => el.matches(selector)).map((el) => h.describe(el)) })),
@@ -157,7 +167,8 @@ export function installBoundary(rows = { bars: [], step: Infinity, stepL: Infini
     return { fails, onFill: h.against(ps.backgroundColor, fill, barFade), onGround: h.against(ps.backgroundColor, ground, barFade) }
   }
   /** A highlighted row's reading, given the best of its fill and edge (`best`), or null when it is read as any
-      control: { read } joins the 3:1 boundary, { quiet } the highlight line, `fails` by name. */
+      control: { read } joins the 3:1 boundary, { quiet } the highlight line, `fails` by name. Its list ground has
+      been read (boundaries: a ground that cannot be read is red by name before any reading). */
   const rowReading = (el, [by, ratio], fade, driven) => {
     const at = h.describe(el)
     if (needsBar(el, driven)) {

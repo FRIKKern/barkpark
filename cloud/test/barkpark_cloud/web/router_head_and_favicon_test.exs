@@ -13,8 +13,9 @@ defmodule BarkparkCloud.Web.RouterHeadAndFaviconTest do
 
   **favicon.** `favicon.ico` sat in the `Plug.Static` allowlist while the file
   did not exist, so every browser tab request 404'd. The file now exists: the
-  console's own `.wordmark-mark` evergreen on the `button.svg` plate, rasterized
-  at 16/32/48 — no new art.
+  console's own `.wordmark-mark`, the Barkpark dog with its tongue out, light
+  on the dark `button.svg` plate, at 16/32/48 with whole px a stitch (it was
+  the evergreen tree before the dog mark replaced it).
 
   DB-free: nothing on these paths touches the Repo, so this runs `async: true`
   off a bare `ExUnit.Case`.

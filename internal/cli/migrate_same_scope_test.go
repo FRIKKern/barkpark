@@ -11,8 +11,9 @@ import (
 
 // Stranger walk (2026-09-30): `bp migrate local local` planned "total: 33" and
 // would, with --yes, have createOrReplace'd every document back into the
-// dataset it came from. One --dataset serves both ends, so the same server +
-// workspace + project IS the same scope; it is refused before any request.
+// dataset it came from. Without --to-dataset one --dataset serves both ends,
+// so the same server + workspace + project IS the same scope; it is refused
+// before any request.
 func TestMigrateRefusesSameScopeBeforeAnyRequest(t *testing.T) {
 	withTempConfigHome(t)
 

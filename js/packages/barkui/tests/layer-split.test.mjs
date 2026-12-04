@@ -67,7 +67,7 @@ describe('the top-layer cases', () => {
 // The runner asks every case it runs how its run touched the top layer, so a NEW case that forgets the flag is
 // caught by what it does (it names a layer, or its run says a top-layer fail), not by a list of names.
 describe('a case that opens a layer or holds a layer refusal', () => {
-  const proof = (line) => ({ parts: { button: { lights: { skins: { pass: false, fails: [`brand light on base: ${line}`] } } } } })
+  const proof = (line) => ({ parts: { button: { lights: { skins: { pass: false, fails: [`evergreen light on base: ${line}`] } } } } })
   const plain = proof('drawn text 3.10:1 at span "Save"')
 
   it('is told by what its run did', () => {
