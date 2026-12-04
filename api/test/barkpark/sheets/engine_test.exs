@@ -2698,6 +2698,37 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = %{"A1" => %{"v" => "z"}, "A2" => %{"v" => 5}, "A3" => %{"v" => "a"}}
       assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3))}, cells) == "5,a,z"
     end
+
+    test "SORT(A1:B3,2,-1) spills the table's rows ordered by column B descending" do
+      cells = %{
+        "A1" => %{"v" => "a"},
+        "B1" => %{"v" => 2},
+        "A2" => %{"v" => "b"},
+        "B2" => %{"v" => 9},
+        "A3" => %{"v" => "c"},
+        "B3" => %{"v" => 5},
+        "D1" => %{"f" => "=SORT(A1:B3,2,-1)"}
+      }
+
+      out = run(cells)
+      assert [out["D1"]["v"], out["E1"]["v"]] == ["b", 9]
+      assert [out["D2"]["v"], out["E2"]["v"]] == ["c", 5]
+      assert [out["D3"]["v"], out["E3"]["v"]] == ["a", 2]
+      assert out["D1"]["spill_dims"] == [3, 2]
+    end
+
+    test "sort_order -1 descends", %{cells: cells} do
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1,-1))}, cells) == "3,2,1"
+    end
+
+    test "sort_index past the width is #VALUE!", %{cells: cells} do
+      assert eval!("SORT(A1:A3,2,1)", cells) == "#VALUE!"
+    end
+
+    test "by_col orders the columns by a row" do
+      cells = %{"A1" => %{"v" => 3}, "B1" => %{"v" => 1}, "C1" => %{"v" => 2}}
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:C1,1,1,TRUE))}, cells) == "1,2,3"
+    end
   end
 
   describe "dynamic arrays: FILTER" do
@@ -5415,7 +5446,8 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     end
 
     test "an intermediate array argument flattens too" do
-      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "4321"
+      # SORT keeps the rows: [[1, 2], [3, 4]] descending by column 1
+      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "3412"
       assert eval!("CONCAT(SEQUENCE(2, 2))", quad()) == "1234"
     end
 

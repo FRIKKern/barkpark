@@ -201,11 +201,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
     * `UNIQUE(range)` — the range's non-blank values in coordinate order,
       duplicates dropped keeping first occurrence.
-    * `SORT(range, [order])` — `order` `-1` sorts descending, anything else
-      (default) ascending; numbers sort before text before booleans. (This is
-      a 1-D simplification of Excel's `SORT(array, sort_index, sort_order)`:
-      the flattened vector has a single sort key, so the second arg is the
-      ORDER, not a column index.)
+    * `SORT(range, [sort_index], [sort_order], [by_col])` — Excel's form: the
+      range's rows, ordered by column `sort_index` (default 1); `sort_order`
+      `1` ascends (default), `-1` descends; a true `by_col` orders the columns
+      by row `sort_index` instead. Numbers sort before text before booleans.
+      The older two-argument `SORT(range, -1)` still descends by column 1.
     * `FILTER(range, include)` — keeps each `range` value whose positionally
       aligned `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and
       text are falsy). `range` and `include` must flatten to the same length,
@@ -4112,16 +4112,25 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp call("SORT", [ast], ctx), do: call("SORT", [ast, {:num, 1}], ctx)
+  # SORT(array, [sort_index], [sort_order], [by_col]) — Excel's arguments. The
+  # rows of the 2-D grid are ordered by their sort_index-th column (by_col: the
+  # columns by their sort_index-th row). The older two-argument SORT(x, -1)
+  # still means descending by the first column.
+  defp call("SORT", [ast], ctx), do: sort_grid(ast, 1, 1, false, ctx)
 
-  defp call("SORT", [ast, order_ast], ctx) do
-    with {:ok, vals} <- flat_values(ast, ctx),
-         ord when is_number(ord) <- eval_number(order_ast, ctx) do
-      dir = if ord < 0, do: :desc, else: :asc
-      {:array, vals |> Enum.sort_by(&sort_key/1, dir) |> Enum.map(&[&1])}
-    else
+  defp call("SORT", [ast, index_ast], ctx) do
+    case eval_number(index_ast, ctx) do
       {:error, _} = e -> e
-      _ -> err(:value)
+      i when i < 0 -> sort_grid(ast, 1, -1, false, ctx)
+      i -> sort_grid(ast, i, 1, false, ctx)
+    end
+  end
+
+  defp call("SORT", [ast, index_ast, order_ast | by_col], ctx) when length(by_col) <= 1 do
+    with i when is_number(i) <- eval_number(index_ast, ctx),
+         o when is_number(o) <- eval_number(order_ast, ctx),
+         {:ok, by_col?} <- sort_by_col(by_col, ctx) do
+      sort_grid(ast, i, o, by_col?, ctx)
     end
   end
 
@@ -5516,6 +5525,37 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         for r <- rmin..rmax, do: for(c <- cmin..cmax, do: cell_at({c, r}, ctx))
     end
   end
+
+  # SORT's core. It reads the source through `array_grid/2`, as TRANSPOSE does,
+  # so a table keeps its rows. A source error propagates and an all-blank line
+  # drops out, as the 1-D SORT did. The sort is stable; sort_index past the
+  # grid, or an order other than 1 or -1, is #VALUE!.
+  defp sort_grid(ast, index, order, by_col?, ctx) do
+    with {:ok, grid} <- array_grid(ast, ctx),
+         nil <- Enum.find(List.flatten(grid), &match?({:error, _}, &1)) do
+      lines =
+        if(by_col?, do: Enum.zip_with(grid, & &1), else: grid)
+        |> Enum.reject(fn line -> Enum.all?(line, &(&1 == :blank)) end)
+
+      i = trunc(index)
+
+      cond do
+        lines == [] ->
+          {:array, []}
+
+        i < 1 or i > grid_width(lines) or (order != 1 and order != -1) ->
+          err(:value)
+
+        true ->
+          dir = if order == -1, do: :desc, else: :asc
+          sorted = Enum.sort_by(lines, &sort_key(Enum.at(&1, i - 1)), dir)
+          {:array, if(by_col?, do: Enum.zip_with(sorted, & &1), else: sorted)}
+      end
+    end
+  end
+
+  defp sort_by_col([], _ctx), do: {:ok, false}
+  defp sort_by_col([ast], ctx), do: bool_arg(ast, ctx)
 
   # Total sort order for SORT: numbers, then text (case-folded), then booleans,
   # then anything else — mirroring Excel's type grouping.
