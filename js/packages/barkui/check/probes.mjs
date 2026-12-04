@@ -252,7 +252,8 @@ export function installHelpers(lists) {
         return { ground: contrast(fill, ground), primary: contrast(fill, over(rgba(resolve('--ui-primary', el.parentElement)), ground)) }
       })
 
-  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. */
+  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. Its `ratio` is the edge against
+      the ground; every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
     const s = getComputedStyle(el)
     if (s.outlineStyle !== 'none' && rgba(s.outlineColor)[3] > 0) return { fail: `a second ring is drawn as outline ${s.outlineColor}` }
@@ -282,6 +283,9 @@ export function installHelpers(lists) {
     if (edge.spread - gap.spread < 2) return { fail: `edge is ${edge.spread - gap.spread}px, needs 2px` }
     if (edge.color !== want('--ui-ring-border')) return { fail: `edge ${edge.color} is not --ui-ring-border` }
     if (halo.spread <= edge.spread || halo.color !== want('--ui-ring')) return { fail: `halo ${halo.color} ${halo.spread}px is not --ui-ring outside the edge` }
+    // A ground that reads as no colour (behind an open box, with no capture there or a sample outside it: effectiveBg)
+    // holds no comparison, so the edge cannot be measured: the stop is red by name, never read at NaN and passed over.
+    if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
     const ratio = against(edge.color, ground)
     if (ratio < 3) return { fail: `edge ${ratio.toFixed(2)}:1 against the ground, needs 3:1`, ratio }
     return { ratio }

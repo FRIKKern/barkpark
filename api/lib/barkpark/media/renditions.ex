@@ -21,14 +21,14 @@ defmodule Barkpark.Media.Renditions do
   alias Barkpark.Media.{Blobstore, ImageBackend, Transform}
   alias Barkpark.Media.Storage.MediaFile
 
-  # MIME types the rendition backend can actually decode. This mirrors the
-  # raster set `Barkpark.Media.Probe.dimensions/2` supports (png/jpeg/gif/webp).
-  # Other legit `image/*` mimes (SVG, TIFF, ICO, AVIF, HEIC) are accepted on
-  # upload but have no libvips loader on the CI/ARM build, so `Image.open`
-  # raises `Image.Error "Failed to find load"` — one warning per preset. We gate
-  # on this raster set instead of the whole `image/*` prefix so those blobs are
-  # cleanly treated as "no rendition" (original serving is unaffected).
-  @rendition_mime_types ~w(image/png image/jpeg image/gif image/webp)
+  # MIME types the rendition backend decodes. PNG, JPEG, GIF and WebP, plus
+  # AVIF and TIFF, which the precompiled libvips loads. HEIC is added only
+  # where this node's libvips decodes HEVC (`ImageBackend.heic?/0`, probed once
+  # per node). SVG, ICO and the rest are accepted on upload but have no
+  # rendition (original serving is unaffected). TIFF and HEIF sources are held
+  # to size caps before any decode (`Barkpark.Media.ImageBackend.Vix`).
+  @rendition_mime_types ~w(image/png image/jpeg image/gif image/webp image/avif image/tiff)
+  @heic_mime_types ~w(image/heic image/heif)
 
   @presets %{
     "thumb" => %{max_width: 320, max_height: 320, format: "jpg", quality: 80},
@@ -146,7 +146,9 @@ defmodule Barkpark.Media.Renditions do
   file's relative path, or:
 
     * `{:error, :not_transformable}` — the blob is not a raster image libvips
-      decodes (png, jpeg, gif, webp);
+      decodes (png, jpeg, gif, webp, avif, tiff, and heic where supported);
+    * `{:error, {:not_transformable, limit}}` — a TIFF or HEIF source past a
+      size cap, named in `limit`;
     * `{:error, :transforms_unsupported}` — the selected image backend has no
       `transform/4` (the ImageMagick backend on Windows);
     * `{:error, :variant_limit}` — this asset already holds
@@ -182,7 +184,7 @@ defmodule Barkpark.Media.Renditions do
   @doc "Whether a blob is a raster image the rendition backend can decode."
   @spec renderable?(%MediaFile{}) :: boolean()
   def renderable?(%MediaFile{mime_type: mime}) when is_binary(mime),
-    do: mime in @rendition_mime_types
+    do: mime in @rendition_mime_types or (mime in @heic_mime_types and ImageBackend.heic?())
 
   def renderable?(_), do: false
 
