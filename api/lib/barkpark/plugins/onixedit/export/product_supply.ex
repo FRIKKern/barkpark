@@ -22,7 +22,9 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
       model; omitting it renders an XSD-invalid `<MarketPublishingDetail>`.
     * `<SupplyDetail>` — emitted once per `supplyDetails[]` entry, or a
       synthesized default when `supplyDetails` is empty. Carries
-      `<Supplier>` (SupplierRole defaults to `09` "Publisher to retailers"),
+      `<Supplier>` (SupplierRole defaults to `09` "Publisher to retailers";
+      `supplierIdentifier` writes `<SupplierIdentifier>`; with neither an
+      identifier nor a `supplierName`, the publisher name below is used),
       `<ProductAvailability>` (defaults to `20` "Available"), and
       `<Price>` for each `prices[]` entry. PriceType defaults to `02` (RRP
       including tax) and CurrencyCode defaults to `NOK` when omitted.
@@ -246,33 +248,51 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
     end
   end
 
-  defp build_supplier(supplier, _ctx) when is_map(supplier) do
-    role = Map.get(supplier, "supplierRole") || @default_supplier_role
-    name = Map.get(supplier, "supplierName")
-
+  # XSD: `SupplierRole, ((SupplierIdentifier+, SupplierName?) | SupplierName)`.
+  # A role alone is refused, so an entry with neither an identifier nor a name
+  # (or no supplier at all) is named after the book's publisher.
+  defp build_supplier(supplier, ctx) do
+    supplier = if is_map(supplier), do: supplier, else: %{}
+    role = presence(Map.get(supplier, "supplierRole")) || @default_supplier_role
     {:ok, role_code} = Codelists.supplier_role(role)
 
-    children =
-      [
-        XmlBuilder.element(:SupplierRole, role_code),
-        maybe_element(:SupplierName, name)
-      ]
-      |> Enum.reject(&is_nil/1)
+    identifiers = build_supplier_identifiers(Map.get(supplier, "supplierIdentifier"))
+    name = presence(Map.get(supplier, "supplierName"))
 
-    XmlBuilder.element(:Supplier, children)
+    name =
+      if identifiers == [] and is_nil(name),
+        do: ctx.publisher_name || "Unknown publisher",
+        else: name
+
+    XmlBuilder.element(
+      :Supplier,
+      [XmlBuilder.element(:SupplierRole, role_code)] ++
+        identifiers ++ List.wrap(maybe_element(:SupplierName, name))
+    )
   end
 
-  defp build_supplier(_, %{synthesized: true, publisher_name: name}) do
-    XmlBuilder.element(:Supplier, [
-      XmlBuilder.element(:SupplierRole, @default_supplier_role),
-      XmlBuilder.element(:SupplierName, name || "Unknown publisher")
-    ])
-  end
+  defp build_supplier_identifiers(ids) do
+    ids
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      %{} = id ->
+        type = presence(Map.get(id, "supplierIDType"))
+        value = presence(Map.get(id, "idValue"))
 
-  defp build_supplier(_, _ctx) do
-    XmlBuilder.element(:Supplier, [
-      XmlBuilder.element(:SupplierRole, @default_supplier_role)
-    ])
+        if type && value do
+          [
+            XmlBuilder.element(:SupplierIdentifier, [
+              XmlBuilder.element(:SupplierIDType, type),
+              XmlBuilder.element(:IDValue, value)
+            ])
+          ]
+        else
+          []
+        end
+
+      _ ->
+        []
+    end)
   end
 
   # Emit `<UnpricedItemType>` to satisfy ONIX 3.0's
