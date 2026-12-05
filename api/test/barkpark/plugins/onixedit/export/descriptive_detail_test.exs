@@ -269,6 +269,73 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "editions" do
+    @edition_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "a second revised edition writes EditionType REV and EditionNumber 2 in XSD order and passes the XSD" do
+      doc =
+        @edition_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("editionType", "REV")
+        |> Map.put("editionNumber", "2")
+        |> Map.put("editionVersionNumber", "1")
+        |> Map.put("editionStatement", "Second edition, revised")
+        |> Map.put("languages", [%{"languageRole" => "01", "languageCode" => "nob"}])
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<EditionType>REV</EditionType><EditionNumber>2</EditionNumber>" <>
+                 "<EditionVersionNumber>1</EditionVersionNumber>" <>
+                 "<EditionStatement>Second edition, revised</EditionStatement>"
+
+      at = fn tag -> bin |> :binary.match(tag) |> elem(0) end
+      {last_contributor, _} = bin |> :binary.matches("</Contributor>") |> List.last()
+
+      assert last_contributor < at.("<EditionType>")
+      assert at.("</EditionStatement>") < at.("<Language>")
+      refute bin =~ "<NoEdition"
+    end
+
+    test "noEdition true writes NoEdition and passes the XSD" do
+      doc =
+        @edition_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("noEdition", true)
+
+      assert {:ok, bin} = Export.to_string(doc)
+
+      assert bin =~ "<NoEdition/>"
+      refute bin =~ "<EditionType>"
+      refute bin =~ "<EditionNumber>"
+    end
+
+    test "a version number without an edition number is skipped" do
+      bin = descriptive_detail_xml(Map.put(minimal_book(), "editionVersionNumber", "3"))
+
+      refute bin =~ "<EditionVersionNumber>"
+    end
+
+    test "an unknown list-21 edition type refuses with invalid_code" do
+      doc = Map.put(minimal_book(), "editionType", "XXX")
+
+      assert {:error, {:invalid_code, detail}} = Export.to_iodata(doc)
+      assert detail["codelist"] == "edition_type"
+      assert detail["code"] == "XXX"
+    end
+
+    test "no edition fields write nothing" do
+      bin = descriptive_detail_xml(minimal_book())
+
+      refute bin =~ "Edition"
+    end
+  end
+
   describe "languages and extents" do
     @full_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
 

@@ -7,7 +7,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   `Barkpark.Plugins.OnixEdit.Export.CodelistSource` from the two snapshots
   this repo already vendors:
 
-    * the 19 numeric ONIX lists come from
+    * the 20 numeric ONIX lists come from
       `priv/onix/onix-3.0/ONIX_BookProduct_CodeLists.xsd` — the same file
       `Export.Validator` hands to `xmllint`, so what we emit against and what
       we are validated against are one enumeration, not two that can drift;
@@ -39,7 +39,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
 
   The DB registry and these snapshots carry the SAME code sets — the bundled
   registry source `priv/codelists/onix-issue-73.xml` and the XSD agree code
-  for code on all 19 lists, and Thema is literally the same JSON file. So a
+  for code on all 20 lists, and Thema is literally the same JSON file. So a
   runtime query would buy no extra code, and would cost two things: the
   render path stops being pure, and `Export.to_iodata/2`'s `rescue` boundary
   — which converts a resolver raise into `{:error, {:invalid_code, …}}` —
@@ -81,7 +81,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
       28,
       29,
       30,
-      31
+      31,
+      21
     ])
 
   @contributor_role Map.fetch!(onix_lists, 17)
@@ -103,6 +104,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   @audience_code_type Map.fetch!(onix_lists, 29)
   @audience_range_qualifier Map.fetch!(onix_lists, 30)
   @audience_range_precision Map.fetch!(onix_lists, 31)
+  @edition_type Map.fetch!(onix_lists, 21)
 
   @thema CodelistSource.thema()
 
@@ -132,6 +134,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   def size(:audience_code_type), do: map_size(@audience_code_type)
   def size(:audience_range_qualifier), do: map_size(@audience_range_qualifier)
   def size(:audience_range_precision), do: map_size(@audience_range_precision)
+  def size(:edition_type), do: map_size(@edition_type)
   def size(:thema), do: map_size(@thema)
 
   @doc """
@@ -337,6 +340,13 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   @spec audience_range_precision(code()) :: {:ok, code()}
   def audience_range_precision(code) when is_binary(code),
     do: resolve(@audience_range_precision, code, "audience_range_precision")
+
+  @doc """
+  Resolve an EditionType code (List 21). Raises `unknown_edition_type_code`
+  on miss.
+  """
+  @spec edition_type(code()) :: {:ok, code()}
+  def edition_type(code) when is_binary(code), do: resolve(@edition_type, code, "edition_type")
 
   @doc """
   Resolve a Thema subject code (Thema 1.6, the full 9,187-code enumeration).

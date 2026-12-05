@@ -2,8 +2,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
   @moduledoc """
   Builder for the ONIX 3.0 `<DescriptiveDetail>` block.
 
-  WI3 covers six sub-blocks (the seventh — `<ProductIdentifier>` — sits at the
-  Product level, not under DescriptiveDetail, and is built by
+  It builds the sub-blocks below (`<ProductIdentifier>` sits at the Product
+  level, not under DescriptiveDetail, and is built by
   `Barkpark.Plugins.OnixEdit.Export.product_identifiers/1`):
 
     1. `<ProductComposition>` — fixed `"00"` (single-item retail product) for
@@ -17,18 +17,23 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
     5. `<Contributor>+` — one element per book.json `contributors[]` entry,
        carrying SequenceNumber, ContributorRole (list 17), the PersonName name
        parts (PersonName / NamesBeforeKey / KeyNames / NamesAfterKey).
-    6. `<Language>*` / `<Extent>*` — book.json `languages[]` and `extents[]`,
+    6. `<EditionType>*` (list 21) / `<EditionNumber>` / `<EditionVersionNumber>`
+       / `<EditionStatement>`, or `<NoEdition/>` when book.json `noEdition` is
+       true (the XSD makes the two a choice, so `noEdition` wins), in XSD
+       order (gp.editions) after the contributors. A version number without
+       an edition number is skipped: the XSD requires the number before it.
+    7. `<Language>*` / `<Extent>*` — book.json `languages[]` and `extents[]`,
        in XSD order (gp.languages, gp.extents) before the subjects. An entry
        missing a part the XSD requires (role + code; type + value + unit) is
        skipped.
-    7. `<Subject>+` — Boss Q3 convention: first Thema in
+    8. `<Subject>+` — Boss Q3 convention: first Thema in
        `themaSubjectCategory[]` → `<Subject>` with an empty `<MainSubject/>`
        flag as its first child, then `<SubjectSchemeIdentifier>93`. Remaining
        Thema codes → `<Subject>` without the MainSubject flag. ONIX 3.0 XSD
        models `MainSubject` as a child of `<Subject>`, not a sibling. Free-form
        `subjects[]` entries (book.json Subject composite) are passed through
        unchanged after the Thema set.
-    8. `<Audience>*` / `<AudienceRange>*` / `<AudienceDescription>` — book.json
+    9. `<Audience>*` / `<AudienceRange>*` / `<AudienceDescription>` — book.json
        `audienceCodes[]` (type list 29; the value through list 28 when the type
        is `01`), `audienceRanges[]` (qualifier list 30, precision list 31) and
        `audienceDescription`, in XSD order (gp.audiences) after the subjects.
@@ -57,6 +62,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
         product_form_detail(book_doc),
         title_detail(book_doc),
         contributors(book_doc),
+        editions(book_doc),
         languages(book_doc),
         extents(book_doc),
         subjects(book_doc),
@@ -267,6 +273,43 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
     ]
     |> Enum.reject(&is_nil/1)
   end
+
+  # ---- Editions (list 21) ----------------------------------------------------
+
+  @doc false
+  def editions(book_doc) do
+    if Map.get(book_doc, "noEdition") == true do
+      XmlBuilder.element(:NoEdition)
+    else
+      number = maybe_element(:EditionNumber, trimmed(Map.get(book_doc, "editionNumber")))
+
+      version = Map.get(book_doc, "editionVersionNumber")
+      version = if number, do: maybe_element(:EditionVersionNumber, trimmed(version))
+
+      edition_types(book_doc) ++
+        [
+          number,
+          version,
+          maybe_element(:EditionStatement, trimmed(Map.get(book_doc, "editionStatement")))
+        ]
+    end
+  end
+
+  defp edition_types(book_doc) do
+    book_doc
+    |> Map.get("editionType")
+    |> List.wrap()
+    |> Enum.filter(&(is_binary(&1) and present?(&1)))
+    |> Enum.map(fn code ->
+      {:ok, code} = Codelists.edition_type(String.trim(code))
+      code
+    end)
+    |> Enum.uniq()
+    |> Enum.map(&XmlBuilder.element(:EditionType, &1))
+  end
+
+  defp trimmed(value) when is_binary(value), do: String.trim(value)
+  defp trimmed(value), do: value
 
   # ---- Languages (list 22/74) and Extents (list 23/24) -----------------------
 
