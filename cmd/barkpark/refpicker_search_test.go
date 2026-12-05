@@ -571,3 +571,45 @@ func TestRefPickerNoMatchesAndBackspace(t *testing.T) {
 		t.Errorf("backspace should trim the filter, got %q", m.refPicker.filter)
 	}
 }
+
+// The list read is one 100-row page. A reference to a document past that page
+// must still resolve: cacheRefTitlesFor reads the id itself, and only a 404
+// marks the reference broken.
+func TestCacheRefTitlesResolvesATargetPastTheFirstPage(t *testing.T) {
+	var page []string
+	for i := 1; i <= 100; i++ {
+		page = append(page, fmt.Sprintf(`{"_id":"author-%d","_type":"author","title":"Author %d"}`, i, i))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/v1/data/query/production/author"):
+			_, _ = w.Write([]byte(`{"result":{"documents":[` + strings.Join(page, ",") + `]}}`))
+		case strings.HasSuffix(r.URL.Path, "/v1/data/doc/production/author/author-101"):
+			_, _ = w.Write([]byte(`{"result":{"_id":"author-101","_type":"author","title":"Zed"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	schema := &Schema{
+		Name:   "post",
+		Fields: []Field{{Name: "author", Type: FieldReference, RefType: "author"}},
+	}
+	for _, tc := range []struct {
+		val, want string
+	}{
+		{"author-101", "Zed"},
+		{"author-gone", ""},
+	} {
+		m := model{ds: apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t", Dataset: "production"})}
+		m.selectedDoc = &Doc{ID: "p1", Values: map[string]string{"author": tc.val}}
+		m.editorSchema = schema
+		m.refTitles = map[string]string{}
+		m.cacheRefTitlesFor(schema)
+		title, checked := m.refTitles[tc.val]
+		if !checked || title != tc.want {
+			t.Errorf("%s: refTitles = (%q, %v), want (%q, true)", tc.val, title, checked, tc.want)
+		}
+	}
+}

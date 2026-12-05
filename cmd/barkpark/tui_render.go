@@ -751,8 +751,8 @@ func (m model) renderField(field Field, width int, isFocused, isEditing bool) []
 		case title != "":
 			rv = title + " " + dimStyle.Render(val)
 		case checked:
-			// cacheRefTitlesFor fetched the whole refType list and the target
-			// was NOT in it — a broken reference (deleted target). Sanity
+			// cacheRefTitlesFor read the target id directly and the server
+			// answered 404 — a broken reference (deleted target). Sanity
 			// surfaces these; silently rendering the bare id hid them.
 			rv = val + "  " + statusDraft.Render("⚠ not found")
 		default:
