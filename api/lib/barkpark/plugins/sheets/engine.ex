@@ -460,7 +460,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
-  alias Barkpark.Plugins.Sheets.ArrayFilter
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, TextSplit}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -508,7 +508,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
                 TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
-                PMT FV PV NPV IRR RATE NPER)
+                PMT FV PV NPV IRR RATE NPER TEXTBEFORE TEXTAFTER TEXTSPLIT)
   @aggregates ~w(SUM AVG AVERAGE MIN MAX COUNT COUNTA)
   @cmp_ops [:eq, :ne, :lt, :le, :gt, :ge]
   @error_values ~w(#CYCLE! #REF! #VALUE! #DIV/0! #N/A #NUM! #SPILL! #NAME?)
@@ -1147,7 +1147,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ]
+    ] ++ TextSplit.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -3336,6 +3336,9 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
+  defp call(name, args, ctx) when name in ~w(TEXTBEFORE TEXTAFTER TEXTSPLIT),
+    do: TextSplit.call(name, args, &eval(&1, ctx), &eval_text(&1, ctx), &eval_number(&1, ctx))
+
   # EXACT is the one case-SENSITIVE text comparison (all other text ops fold case).
   defp call("EXACT", [a, b], ctx) do
     with sa when is_binary(sa) <- eval_text(a, ctx),
@@ -4194,7 +4197,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # materialises to nothing (an all-blank range) contributes no rows/columns;
   # all-empty is #VALUE!, and a result past the array cap is #NUM!.
   defp call("VSTACK", args, ctx) when args != [], do: stack(args, ctx, :vertical)
-
   defp call("HSTACK", args, ctx) when args != [], do: stack(args, ctx, :horizontal)
 
   defp call("COUNTUNIQUE", args, ctx) when args != [] do
@@ -5517,9 +5519,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # to append.
 
   defp array_grid({:range, p1, p2, _bounds}, ctx), do: array_grid({:range, p1, p2}, ctx)
-
   defp array_grid({:range, p1, p2}, ctx), do: {:ok, range_grid(p1, p2, ctx)}
-
   defp array_grid({:ref, pos}, ctx), do: {:ok, [[cell_at(pos, ctx)]]}
 
   defp array_grid(ast, ctx) do
