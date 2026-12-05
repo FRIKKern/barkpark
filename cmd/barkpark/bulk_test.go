@@ -186,3 +186,62 @@ func TestEscClearsMarksBeforeNavigating(t *testing.T) {
 		t.Errorf("first esc must not navigate, path = %v", nm.path)
 	}
 }
+
+// Bulk unpublish takes two presses, like delete: the first U with marks only
+// arms (no request, marks kept), the second U posts one unpublish per marked
+// doc, and esc between them disarms with nothing sent.
+func TestBulkUnpublishNeedsSecondU(t *testing.T) {
+	var unpublished []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"result":{"documents":[],"count":0}}`))
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		var req struct {
+			Mutations []map[string]map[string]string `json:"mutations"`
+		}
+		_ = json.Unmarshal(body, &req)
+		unpublished = append(unpublished, req.Mutations[0]["unpublish"]["id"])
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	marked := func() model {
+		m := bulkModel()
+		m.ds = listModel(t, srv.URL, "post").ds
+		for _, row := range []int{0, 2} { // drafts.p1, p3
+			m.panes[0].Cursor = row
+			m.toggleMark()
+		}
+		return m
+	}
+
+	m := press(t, marked(), "U")
+	if len(unpublished) != 0 {
+		t.Fatalf("one U must send nothing, sent %v", unpublished)
+	}
+	if len(m.marked) != 2 || !m.bulkUnpublishArmed {
+		t.Fatalf("one U must arm and keep the marks: armed=%v marked=%v", m.bulkUnpublishArmed, m.marked)
+	}
+	if !strings.Contains(m.status, "press U again") {
+		t.Errorf("status should prompt for the second U, got %q", m.status)
+	}
+
+	m = press(t, m, "U")
+	if strings.Join(unpublished, ",") != "p1,p3" {
+		t.Errorf("second U should unpublish p1 then p3, got %v", unpublished)
+	}
+	if m.bulkUnpublishArmed || m.marked != nil {
+		t.Errorf("after the action: armed=%v marked=%v, want disarmed and cleared", m.bulkUnpublishArmed, m.marked)
+	}
+
+	unpublished = nil
+	m = press(t, press(t, marked(), "U"), "esc")
+	if len(unpublished) != 0 || m.bulkUnpublishArmed {
+		t.Errorf("U then esc must send nothing and disarm: sent=%v armed=%v", unpublished, m.bulkUnpublishArmed)
+	}
+	if len(m.marked) != 2 {
+		t.Errorf("the disarming esc must not also clear the marks, got %v", m.marked)
+	}
+}

@@ -45,7 +45,7 @@ var helpSections = []helpSection{
 		{"+", "load more (a list whose count shows N+)"},
 		{"y", "duplicate (content verbatim)"},
 		{"space", "mark / unmark row for bulk"},
-		{"ctrl+p / U", "publish / unpublish every marked doc"},
+		{"ctrl+p / U", "publish / unpublish every marked doc (U twice)"},
 		{"R R", "discard draft (twice to confirm)"},
 		{"D D", "delete (twice to confirm)"},
 		{"c / x", "claim / close task (task lists)"},
