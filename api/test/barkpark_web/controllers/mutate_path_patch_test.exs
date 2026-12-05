@@ -122,6 +122,19 @@ defmodule BarkparkWeb.MutatePathPatchTest do
     assert keys(content()["body"]) == ["a", "b1", "C", "b2", "z"]
   end
 
+  test "insert replace on a slice swaps it, unset on a slice removes it", %{conn: conn} do
+    assert mutate(conn, %{"set" => %{"tags" => ~w(a b c)}}).status == 200
+
+    assert mutate(conn, %{"insert" => %{"replace" => "tags[-2:]", "items" => ["x"]}}).status ==
+             200
+
+    assert content()["tags"] == ~w(a x)
+
+    assert mutate(conn, %{"set" => %{"tags" => ~w(a b c d)}}).status == 200
+    assert mutate(conn, %{"unset" => ["tags[1:3]"]}).status == 200
+    assert content()["tags"] == ~w(a d)
+  end
+
   test "a selector that matches nothing changes nothing and warns", %{conn: conn} do
     before = content()
     resp = mutate(conn, %{"set" => %{~s(body[_key=="gone"].text) => "x"}})

@@ -52,4 +52,44 @@ defmodule Barkpark.Content.PatchPathTest do
     assert PatchPath.insert(%{"tags" => []}, last, :replace, ["a"]) == :unmatched
     assert PatchPath.insert(%{"tags" => []}, keyed, :after, ["a"]) == :unmatched
   end
+
+  test "parse reads slices with open or negative ends" do
+    assert PatchPath.parse("a[1:3]") == {:ok, [{:key, "a"}, {:range, 1, 3}]}
+    assert PatchPath.parse("a[-2:]") == {:ok, [{:key, "a"}, {:range, -2, nil}]}
+    assert PatchPath.parse("a[:2]") == {:ok, [{:key, "a"}, {:range, nil, 2}]}
+    assert {:error, _} = PatchPath.parse("a[1:x]")
+  end
+
+  test "a slice in the middle of a path is a parse error" do
+    assert {:error, msg} = PatchPath.parse("a[0:2].b")
+    assert msg =~ "must be the last segment"
+  end
+
+  test "unset on a slice removes its items" do
+    {:ok, segs} = PatchPath.parse("tags[1:3]")
+    unset = fn {:ok, _} -> :delete end
+
+    assert PatchPath.update(%{"tags" => ~w(a b c d)}, segs, false, unset) ==
+             {:ok, %{"tags" => ~w(a d)}}
+  end
+
+  test "a slice that selects no item is unmatched" do
+    {:ok, segs} = PatchPath.parse("tags[5:]")
+    assert PatchPath.update(%{"tags" => ~w(a)}, segs, false, fn _ -> :delete end) == :unmatched
+    assert PatchPath.insert(%{"tags" => ~w(a)}, segs, :replace, ["x"]) == :unmatched
+  end
+
+  test "insert replaces a slice, or goes before its first item or after its last" do
+    {:ok, last_two} = PatchPath.parse("tags[-2:]")
+    {:ok, middle} = PatchPath.parse("tags[1:3]")
+
+    assert PatchPath.insert(%{"tags" => ~w(a b c)}, last_two, :replace, ["x"]) ==
+             {:ok, %{"tags" => ~w(a x)}}
+
+    assert PatchPath.insert(%{"tags" => ~w(a b c d)}, middle, :before, ["x"]) ==
+             {:ok, %{"tags" => ~w(a x b c d)}}
+
+    assert PatchPath.insert(%{"tags" => ~w(a b c d)}, middle, :after, ["x"]) ==
+             {:ok, %{"tags" => ~w(a b c x d)}}
+  end
 end

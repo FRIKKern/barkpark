@@ -8,6 +8,8 @@ defmodule Barkpark.Content.PatchPath do
       seo.metaTitle                 a key inside the `seo` object
       body[_key=="b1"].text         a field of the array item whose `_key` is b1
       tags[0]   tags[-1]            an array item by index (negative counts from the end)
+      tags[1:3] tags[-2:] tags[:2]  a slice of items, end exclusive; either end may be
+                                    open or negative; only as the last segment
 
   Keys without `.` or `[` keep the old top-level meaning, so existing patches
   are unchanged.
@@ -18,9 +20,16 @@ defmodule Barkpark.Content.PatchPath do
   miss is visible); walking a key into a string, number or list is refused,
   as is a path that does not parse. `unset` on an array item removes the item.
   `insert` places items `before`/`after` an array item, or `replace`s it.
+  A slice as the last segment applies the op to each item in it (`unset`
+  removes them all); `insert` `replace`s the slice, goes `before` its first
+  item or `after` its last. A slice that selects no item is unmatched.
   """
 
-  @type segment :: {:key, String.t()} | {:keyed, String.t()} | {:index, integer()}
+  @type segment ::
+          {:key, String.t()}
+          | {:keyed, String.t()}
+          | {:index, integer()}
+          | {:range, integer() | nil, integer() | nil}
   @type error :: {:error, String.t()}
 
   @doc "True when `key` is a path rather than a plain top-level field name."
@@ -57,9 +66,13 @@ defmodule Barkpark.Content.PatchPath do
   defp parse_rest("[" <> rest, acc, path) do
     with [selector, rest] <- String.split(rest, "]", parts: 2),
          {:ok, seg} <- parse_selector(String.trim(selector)) do
-      parse_rest(rest, [seg | acc], path)
+      if match?({:range, _, _}, seg) and rest != "" do
+        bad(path, "a slice such as `[1:3]` must be the last segment")
+      else
+        parse_rest(rest, [seg | acc], path)
+      end
     else
-      _ -> bad(path, ~s(a `[...]` selector must be `_key=="…"` or an integer index))
+      _ -> bad(path, ~s(a `[...]` selector must be `_key=="…"`, an index or a slice `1:3`))
     end
   end
 
@@ -77,9 +90,18 @@ defmodule Barkpark.Content.PatchPath do
       m = Regex.run(~r/^_key\s*==\s*"([^"]*)"$/, sel) -> {:ok, {:keyed, Enum.at(m, 1)}}
       m = Regex.run(~r/^_key\s*==\s*'([^']*)'$/, sel) -> {:ok, {:keyed, Enum.at(m, 1)}}
       Regex.match?(~r/^-?\d+$/, sel) -> {:ok, {:index, String.to_integer(sel)}}
+      Regex.match?(~r/^(-?\d+)?\s*:\s*(-?\d+)?$/, sel) -> {:ok, parse_range(sel)}
       true -> :error
     end
   end
+
+  defp parse_range(sel) do
+    [from, to] = sel |> String.split(":", parts: 2) |> Enum.map(&range_end(String.trim(&1)))
+    {:range, from, to}
+  end
+
+  defp range_end(""), do: nil
+  defp range_end(n), do: String.to_integer(n)
 
   defp bad(path, why), do: {:error, "path #{inspect(path)} is not valid: #{why}"}
 
@@ -153,12 +175,38 @@ defmodule Barkpark.Content.PatchPath do
     end
   end
 
+  defp update_leaf(data, {:range, _, _} = seg, fun) when is_list(data) do
+    case slice_bounds(data, seg) do
+      nil ->
+        :unmatched
+
+      {start, stop} ->
+        {head, rest} = Enum.split(data, start)
+        {slice, tail} = Enum.split(rest, stop - start)
+
+        with {:ok, kept} <- update_slice(slice, fun, []),
+             do: {:ok, head ++ kept ++ tail}
+    end
+  end
+
   defp update_leaf(data, seg, _fun), do: not_a_container(data, seg)
+
+  defp update_slice([], _fun, acc), do: {:ok, Enum.reverse(acc)}
+
+  defp update_slice([item | rest], fun, acc) do
+    case fun.({:ok, item}) do
+      {:put, v} -> update_slice(rest, fun, [v | acc])
+      :delete -> update_slice(rest, fun, acc)
+      :keep -> update_slice(rest, fun, [item | acc])
+      {:error, _} = e -> e
+    end
+  end
 
   @doc """
   Insert `items` relative to the array item at `segs` (`:before`, `:after`) or
-  in its place (`:replace`). The last segment must select an array item. On an
-  empty array, `:before`/`:after` index 0 or -1 puts `items` in it.
+  in its place (`:replace`). The last segment must select an array item or a
+  slice: `:before` its first item, `:after` its last, `:replace` the whole
+  slice. On an empty array, `:before`/`:after` index 0 or -1 puts `items` in it.
   """
   @spec insert(term(), [segment], :before | :after | :replace, list()) ::
           {:ok, term()} | :unmatched | error
@@ -174,16 +222,17 @@ defmodule Barkpark.Content.PatchPath do
           {:ok, items}
 
         list when is_list(list) ->
-          case item_index(list, last) do
+          case anchor_bounds(list, last) do
             nil ->
               :unmatched
 
-            i ->
-              {before, [item | after_]} = Enum.split(list, i)
+            {start, stop} ->
+              {before, rest} = Enum.split(list, start)
+              {picked, after_} = Enum.split(rest, stop - start)
 
               case position do
-                :before -> {:ok, before ++ items ++ [item | after_]}
-                :after -> {:ok, before ++ [item | items] ++ after_}
+                :before -> {:ok, before ++ items ++ picked ++ after_}
+                :after -> {:ok, before ++ picked ++ items ++ after_}
                 :replace -> {:ok, before ++ items ++ after_}
               end
           end
@@ -242,6 +291,29 @@ defmodule Barkpark.Content.PatchPath do
   end
 
   defp item_index(_list, {:key, _}), do: nil
+
+  # The items an insert anchors on, as `{start, stop}` with `stop` exclusive.
+  defp anchor_bounds(list, {:range, _, _} = seg), do: slice_bounds(list, seg)
+
+  defp anchor_bounds(list, seg) do
+    case item_index(list, seg) do
+      nil -> nil
+      i -> {i, i + 1}
+    end
+  end
+
+  # A slice clamped to the list like JavaScript's Array.slice; nil when it
+  # selects no item.
+  defp slice_bounds(list, {:range, from, to}) do
+    n = length(list)
+    start = slice_end(from, 0, n)
+    stop = slice_end(to, n, n)
+    if start < stop, do: {start, stop}, else: nil
+  end
+
+  defp slice_end(nil, default, _n), do: default
+  defp slice_end(i, _default, n) when i < 0, do: max(n + i, 0)
+  defp slice_end(i, _default, n), do: min(i, n)
 
   defp not_a_container(data, {:key, k}),
     do: {:error, "cannot read field #{inspect(k)} inside #{kind(data)}"}
