@@ -2698,6 +2698,36 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = %{"A1" => %{"v" => "z"}, "A2" => %{"v" => 5}, "A3" => %{"v" => "a"}}
       assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3))}, cells) == "5,a,z"
     end
+
+    test "SORT(A1:B3,2,-1) spills the table's rows ordered by column B, largest first" do
+      cells = %{
+        "A1" => %{"v" => "a"},
+        "B1" => %{"v" => 2},
+        "A2" => %{"v" => "b"},
+        "B2" => %{"v" => 3},
+        "A3" => %{"v" => "c"},
+        "B3" => %{"v" => 1},
+        "D1" => %{"f" => "=SORT(A1:B3,2,-1)"}
+      }
+
+      out = run(cells)
+      rows = for r <- 1..3, do: [out["D#{r}"]["v"], out["E#{r}"]["v"]]
+      assert rows == [["b", 3], ["a", 2], ["c", 1]]
+    end
+
+    test "sort_index 1 with sort_order -1 descends", %{cells: cells} do
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1,-1))}, cells) == "3,2,1"
+    end
+
+    test "a sort_index past the width or a bad sort_order is #VALUE!", %{cells: cells} do
+      assert eval!("SORT(A1:A3,2)", cells) == "#VALUE!"
+      assert eval!("SORT(A1:A3,1,2)", cells) == "#VALUE!"
+    end
+
+    test "by_col sorts the columns by a row" do
+      cells = %{"A1" => %{"v" => 1}, "B1" => %{"v" => 3}, "C1" => %{"v" => 2}}
+      assert eval!("CONCAT(SORT(A1:C1,1,-1,TRUE))", cells) == "321"
+    end
   end
 
   describe "dynamic arrays: FILTER" do

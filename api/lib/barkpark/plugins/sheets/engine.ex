@@ -821,8 +821,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ),
       fspec(
         "SORT",
-        [farg("range"), fopt("is_ascending")],
-        "Returns the values in a range sorted in order."
+        [farg("array"), fopt("sort_index"), fopt("sort_order"), fopt("by_col")],
+        "Returns the rows of a range sorted by one of its columns."
       ),
       fspec(
         "FILTER",
@@ -4113,16 +4113,20 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp call("SORT", [ast], ctx), do: call("SORT", [ast, {:num, 1}], ctx)
-
-  defp call("SORT", [ast, order_ast], ctx) do
-    with {:ok, vals} <- flat_values(ast, ctx),
-         ord when is_number(ord) <- eval_number(order_ast, ctx) do
-      dir = if ord < 0, do: :desc, else: :asc
-      {:array, vals |> Enum.sort_by(&sort_key/1, dir) |> Enum.map(&[&1])}
-    else
-      {:error, _} = e -> e
-      _ -> err(:value)
+  # SORT(array, [sort_index], [sort_order], [by_col]) — Excel's arguments: sort
+  # the grid's rows (its columns when by_col) by the sort_index-th column (row),
+  # 1 ascending or -1 descending, moving whole rows so a table stays a table.
+  # An all-blank row drops out and a source error propagates, as before; an
+  # index past the grid or an order other than 1/-1 is #VALUE!. The older
+  # order-only form SORT(x, -1) keeps its meaning: a negative index is never
+  # valid, so it still flattens and descends.
+  defp call("SORT", [ast | opts], ctx) when length(opts) <= 3 do
+    with idx when is_number(idx) <- seq_arg(opts, 0, 1, ctx),
+         ord when is_number(ord) <- seq_arg(opts, 1, 1, ctx),
+         {:ok, by_col?} <- sort_by_col(opts, ctx) do
+      if length(opts) == 1 and idx < 0,
+        do: sort_flat(ast, ctx),
+        else: sort_grid(ast, trunc(idx), trunc(ord), by_col?, ctx)
     end
   end
 
@@ -4170,8 +4174,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE/SORT
-  # (which flatten to a vector) this is genuinely 2-D, so it reads the argument
+  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE (which
+  # flattens to a vector) this is genuinely 2-D, so it reads the argument
   # through `array_grid/2`: a rectangular, row-major grid that KEEPS blanks and
   # keeps element errors IN PLACE (Excel transposes an error cell like any other
   # value, and the spill writer types each element through `output/1`). An empty
@@ -5497,6 +5501,34 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         for r <- rmin..rmax, do: for(c <- cmin..cmax, do: cell_at({c, r}, ctx))
     end
   end
+
+  defp sort_flat(ast, ctx) do
+    with {:ok, vals} <- flat_values(ast, ctx) do
+      {:array, vals |> Enum.sort_by(&sort_key/1, :desc) |> Enum.map(&[&1])}
+    end
+  end
+
+  defp sort_grid(ast, idx, ord, by_col?, ctx) do
+    with {:ok, grid} <- array_grid(ast, ctx),
+         nil <- Enum.find(List.flatten(grid), &match?({:error, _}, &1)) do
+      lines = if by_col?, do: Enum.zip_with(grid, & &1), else: grid
+      lines = Enum.reject(lines, fn line -> Enum.all?(line, &(&1 == :blank)) end)
+      dir = if ord == -1, do: :desc, else: :asc
+
+      cond do
+        ord not in [1, -1] or idx < 1 -> err(:value)
+        lines == [] -> {:array, []}
+        idx > grid_width(lines) -> err(:value)
+        true -> sorted_out(Enum.sort_by(lines, &sort_key(Enum.at(&1, idx - 1)), dir), by_col?)
+      end
+    end
+  end
+
+  defp sort_by_col([_, _, by_col_ast], ctx), do: bool_arg(by_col_ast, ctx)
+  defp sort_by_col(_opts, _ctx), do: {:ok, false}
+
+  defp sorted_out(lines, true), do: {:array, Enum.zip_with(lines, & &1)}
+  defp sorted_out(lines, false), do: {:array, lines}
 
   # Total sort order for SORT: numbers, then text (case-folded), then booleans,
   # then anything else — mirroring Excel's type grouping.
