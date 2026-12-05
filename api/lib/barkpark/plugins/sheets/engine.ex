@@ -507,7 +507,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 XLOOKUP SUMPRODUCT ADDRESS
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
-                TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
+                TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK TEXTBEFORE TEXTAFTER TEXTSPLIT
                 PMT FV PV NPV IRR RATE NPER)
   @aggregates ~w(SUM AVG AVERAGE MIN MAX COUNT COUNTA)
   @cmp_ops [:eq, :ne, :lt, :le, :gt, :ge]
@@ -1147,7 +1147,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ]
+    ] ++ Barkpark.Plugins.Sheets.TextSplit.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -4098,13 +4098,10 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # ── dynamic arrays (array-in / scalar-out; no spill) ────────────────────────
+  # ── dynamic arrays ──────────────────────────────────────────────────────────
   #
-  # Each produces the internal {:array, rows} value — a rows-major list of
-  # single-element rows, never persisted. An OUTER aggregate/AND/OR/TEXTJOIN
-  # flattens it; a scalar context (top-level cell, arithmetic) implicitly
-  # intersects to the top-left element. Blanks are dropped and an error in the
-  # source propagates, exactly as from a range.
+  # Each yields the rows-major {:array, rows}: an outer aggregate/AND/OR/TEXTJOIN
+  # flattens it, arithmetic takes its top-left, a formula cell spills it.
 
   defp call("UNIQUE", [ast], ctx) do
     case flat_values(ast, ctx) do
@@ -4196,6 +4193,9 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp call("VSTACK", args, ctx) when args != [], do: stack(args, ctx, :vertical)
 
   defp call("HSTACK", args, ctx) when args != [], do: stack(args, ctx, :horizontal)
+
+  defp call(name, args, ctx) when name in ~w(TEXTBEFORE TEXTAFTER TEXTSPLIT),
+    do: Barkpark.Plugins.Sheets.TextSplit.call(name, Enum.map(args, &eval(&1, ctx)), &to_text/1)
 
   defp call("COUNTUNIQUE", args, ctx) when args != [] do
     Enum.reduce_while(args, [], fn ast, acc ->
