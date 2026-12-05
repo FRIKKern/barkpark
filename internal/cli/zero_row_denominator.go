@@ -70,6 +70,11 @@ func filterClausesOf(rawURL string) []string {
 // filtered" — a caller must never probe a url it did not actually change,
 // because an unchanged url re-asks the identical question and its answer would
 // be repetition dressed as a control.
+//
+// The page position (offset, cursor) goes too: the probe asks whether the
+// collection has rows, so it reads the first page. Kept, an offset past the end
+// of a 30-row type reads an empty page and the notice would claim "0 of 0".
+// The limit stays, so the probe stays one page of the same size.
 func unfilteredURL(rawURL string) (string, bool) {
 	u, err := url.Parse(rawURL)
 	if err != nil {
@@ -86,6 +91,8 @@ func unfilteredURL(rawURL string) (string, bool) {
 	if !removed {
 		return "", false
 	}
+	q.Del("offset")
+	q.Del("cursor")
 	u.RawQuery = q.Encode()
 	return u.String(), true
 }
