@@ -2707,6 +2707,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = %{"A1" => %{"v" => 4}, "A2" => %{"f" => "1/0"}, "A3" => %{"v" => 6}}
       assert eval!("SUM(UNIQUE(A1:A3))", cells) == "#DIV/0!"
     end
+
+    test "text in another case is the same value; the first occurrence stays" do
+      cells = %{"A1" => %{"v" => "Apple"}, "A2" => %{"v" => "apple"}, "A3" => %{"v" => "Pear"}}
+      assert eval!("COUNTA(UNIQUE(A1:A3))", cells) == 2
+      assert eval!("UNIQUE(A1:A3)", cells) == "Apple"
+    end
+
+    test "1 and a computed 1.0 are one value" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"f" => "0.5+0.5"}}
+      assert eval!("COUNTA(UNIQUE(A1:A2))", cells) == 1
+    end
   end
 
   describe "dynamic arrays: SORT" do
