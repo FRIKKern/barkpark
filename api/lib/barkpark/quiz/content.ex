@@ -93,7 +93,8 @@ defmodule Barkpark.Quiz.Content do
       image: Map.get(content, "image"),
       time_limit: time_limit(Map.get(content, "time_limit")),
       choices: Enum.map(raw_choices, &%{id: choice_id(&1), label: &1["label"]}),
-      answer: Enum.find_value(raw_choices, fn c -> if c["correct"], do: choice_id(c) end)
+      # Only a JSON true marks the answer: an API publish can store "false".
+      answer: Enum.find_value(raw_choices, fn c -> if c["correct"] == true, do: choice_id(c) end)
     }
   end
 
@@ -104,10 +105,12 @@ defmodule Barkpark.Quiz.Content do
   # string raises ArithmeticError and a negative raises ArgumentError — either
   # kills the room for every player. Studio refuses to publish a non-number,
   # but an API publish does not (task-a1bc0e141b645b3f), so the read coerces:
-  # a positive number passes, a numeric string parses, anything else is 20.
+  # a number in 0 < n <= 3600 passes, a numeric string parses, anything else
+  # is 20. The ceiling keeps the timer far below send_after's 2^32-1 ms limit.
   @default_time_limit 20
+  @max_time_limit 3600
 
-  defp time_limit(n) when is_number(n) and n > 0, do: n
+  defp time_limit(n) when is_number(n) and n > 0 and n <= @max_time_limit, do: n
 
   defp time_limit(s) when is_binary(s) do
     s = String.trim(s)
