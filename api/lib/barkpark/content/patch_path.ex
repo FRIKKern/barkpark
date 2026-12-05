@@ -103,19 +103,23 @@ defmodule Barkpark.Content.PatchPath do
   @doc """
   Apply `fun` to the value at `segs`. `fun` receives `{:ok, value}` or
   `:absent` and returns `{:put, value}`, `:delete` or `:keep`. Missing map keys
-  on the way down are created as empty objects when `create?` is true.
+  on the way down are created as empty objects when `create?` is true. A key
+  stored as null, with a key step after it, reads as a missing key: created
+  when `create?` is true (Sanity's `set` builds the object there), unmatched
+  when false. `:absent_only` creates missing keys but refuses a walk through
+  null, as before.
   """
-  @spec update(term(), [segment], boolean(), (term() -> term())) ::
+  @spec update(term(), [segment], boolean() | :absent_only, (term() -> term())) ::
           {:ok, term()} | :unmatched | error
   def update(data, [seg], _create?, fun), do: update_leaf(data, seg, fun)
 
   def update(data, [seg | rest], create?, fun) do
-    case locate(data, seg) do
+    case locate_for_update(data, seg, rest, create?) do
       {:ok, child} ->
         with {:ok, new_child} <- update(child, rest, create?, fun),
              do: replace_child(data, seg, new_child)
 
-      :absent_key when create? ->
+      :absent_key when create? != false ->
         with {:ok, new_child} <- update(%{}, rest, create?, fun),
              do: replace_child(data, seg, new_child)
 
@@ -126,6 +130,16 @@ defmodule Barkpark.Content.PatchPath do
         other
     end
   end
+
+  # A key stored as null reads as a missing key when a key step follows it.
+  defp locate_for_update(data, seg, [{:key, _} | _], create?) when create? != :absent_only do
+    case locate(data, seg) do
+      {:ok, nil} -> :absent_key
+      other -> other
+    end
+  end
+
+  defp locate_for_update(data, seg, _rest, _create?), do: locate(data, seg)
 
   defp update_leaf(data, {:key, k}, fun) when is_map(data) do
     current = if Map.has_key?(data, k), do: {:ok, Map.fetch!(data, k)}, else: :absent
