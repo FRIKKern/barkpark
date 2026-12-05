@@ -543,10 +543,11 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
     end
   end
 
-  # PART QR-C — deterministic export timestamps. The xlsx binary carries two
+  # PART QR-C — deterministic export timestamps. The xlsx binary carries three
   # wall-clock stamps (docProps/core.xml dates at 1s resolution; the ZIP DOS
-  # mod-time in every header at 2s resolution) that made "export twice, compare"
-  # tests flake across a clock tick. Both are now pinned, so identical content
+  # mod-time in every header at 2s resolution; the 0x5455 extended-timestamp
+  # extra field OTP 27+ `:zip` adds, at 1s) that made "export twice, compare"
+  # tests flake across a clock tick. All are now pinned, so identical content
   # exports to identical bytes. These probes assert the FIXED values directly —
   # they fail deterministically on the old wall-clock code, not just when two
   # exports happen to straddle a tick.
@@ -555,6 +556,8 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
     @fixed_core_timestamp "2020-01-01T00:00:00Z"
     # DOS time 0x0000 (00:00:00) + date 0x0021 (1980-01-01), little-endian.
     @fixed_dos_datetime <<0x00, 0x00, 0x21, 0x00>>
+    # The same instant as Unix seconds (1980-01-01T00:00:00Z), little-endian.
+    @fixed_unix_datetime <<315_532_800::little-32>>
 
     defp export!(content) do
       assert {:ok, binary} = XlsxExport.to_binary(content)
@@ -597,6 +600,16 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
       assert length(datetimes) >= 2 * 6
 
       for dt <- datetimes, do: assert(dt == @fixed_dos_datetime)
+    end
+
+    test "(d) every 0x5455 extended-timestamp time in every header is the fixed Unix time" do
+      times = zip_extended_timestamps(export!(sample_content()))
+
+      # OTP 27+ `:zip.create` writes one per LFH (mtime + atime) and one per
+      # CDH (mtime) — at 1s resolution, so (c) alone flakes across a tick.
+      assert length(times) >= 3 * 6
+
+      for t <- times, do: assert(t == @fixed_unix_datetime)
     end
 
     test "(c) exporting identical content twice is byte-identical (umbrella pin)" do
@@ -645,6 +658,37 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
       next = offset + 46 + fname_len + extra_len + comment_len
       collect_cdh(binary, next, remaining - 1, [lfh_dt, cdh_dt | acc])
     end
+
+    # Every 4-byte time inside a 0x5455 extra record, in each CDH and its LFH.
+    defp zip_extended_timestamps(binary) do
+      {cd_offset, count} = read_eocd!(binary)
+      collect_ut(binary, cd_offset, count, [])
+    end
+
+    defp collect_ut(_binary, _offset, 0, acc), do: acc
+
+    defp collect_ut(binary, offset, remaining, acc) do
+      <<_::binary-size(offset), 0x50, 0x4B, 0x01, 0x02, _::binary-size(24), fname_len::little-16,
+        extra_len::little-16, comment_len::little-16, _::binary-size(8), lfh_offset::little-32,
+        _::binary-size(fname_len), cdh_extra::binary-size(extra_len), _::binary>> = binary
+
+      <<_::binary-size(lfh_offset), 0x50, 0x4B, 0x03, 0x04, _::binary-size(22),
+        lfh_name_len::little-16, lfh_extra_len::little-16, _::binary-size(lfh_name_len),
+        lfh_extra::binary-size(lfh_extra_len), _::binary>> = binary
+
+      next = offset + 46 + fname_len + extra_len + comment_len
+      collect_ut(binary, next, remaining - 1, acc ++ ut_times(cdh_extra) ++ ut_times(lfh_extra))
+    end
+
+    defp ut_times(<<0x5455::little-16, size::little-16, data::binary-size(size), rest::binary>>) do
+      <<_flags, times::binary>> = data
+      for(<<t::binary-size(4) <- times>>, do: t) ++ ut_times(rest)
+    end
+
+    defp ut_times(<<_id::little-16, size::little-16, _::binary-size(size), rest::binary>>),
+      do: ut_times(rest)
+
+    defp ut_times(<<>>), do: []
 
     defp last_index(binary, needle) do
       binary

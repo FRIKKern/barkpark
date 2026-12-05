@@ -103,7 +103,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # The import half divides by the same factor, so heights round-trip.
   @pt_per_px 0.75
 
-  # Determinism (QR-C). An xlsx binary has TWO wall-clock stamps that make two
+  # Determinism (QR-C). An xlsx binary has THREE wall-clock stamps that make two
   # exports of identical content differ byte-for-byte across a clock tick:
   #   1. docProps/core.xml `dcterms:created`/`modified` — elixlsx stamps these
   #      from `workbook.datetime` (Writer.get_docProps_core_xml), which defaults
@@ -111,13 +111,20 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   #   2. the ZIP DOS mod time/date in every local + central directory header —
   #      stamped by `:zip.create` from the wall clock at 2s resolution, with no
   #      elixlsx knob. We patch it out of the finished binary (see below).
-  # Both fixed → identical content exports to identical bytes, by construction.
+  #   3. the 0x5455 extended-timestamp extra field OTP 27+ `:zip.create` adds to
+  #      every header: Unix seconds (mtime, and atime in the local header) from
+  #      the same wall clock at 1s resolution. Patched in the same walk.
+  # All fixed → identical content exports to identical bytes, by construction.
   @export_timestamp "2020-01-01T00:00:00Z"
 
   # The 4 bytes a DOS-time + DOS-date field carries, little-endian, time then
   # date: time 0x0000 = 00:00:00; date 0x0021 = 1980-01-01 (year 0 since 1980,
   # month 1, day 1) — the minimum legal DOS date, so every unzip accepts it.
   @dos_datetime <<0x00, 0x00, 0x21, 0x00>>
+
+  # The same instant as Unix seconds (1980-01-01T00:00:00Z), little-endian:
+  # every 4-byte time in a 0x5455 extended-timestamp extra field.
+  @unix_datetime <<315_532_800::little-32>>
 
   # Barkpark-engine function spellings that Excel does not recognize → the
   # Excel name. `AVG` is a Barkpark alias for `AVERAGE`; exported verbatim it
@@ -531,8 +538,9 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # the wall clock into every local-file and central-directory header. We walk
   # the central directory from the EOCD, and for each entry overwrite the CDH's
   # 4-byte time/date field (offset 12) and — via the CDH's stored relative
-  # offset — the member's LFH time/date field (offset 10) with `@dos_datetime`.
-  # No re-compression, no reordering: provably 4 bytes per header changed.
+  # offset — the member's LFH time/date field (offset 10) with `@dos_datetime`,
+  # and every 4-byte time in either header's 0x5455 extra field with
+  # `@unix_datetime`. No re-compression, no reordering: only those bytes change.
   #
   # FAIL-OPEN by contract: any structural surprise (bad signature, ZIP64,
   # out-of-bounds offset) returns the UNPATCHED binary — an export must never
@@ -542,8 +550,12 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
     with {:ok, cd_offset, count} <- read_eocd(binary),
          {:ok, header_offsets} <- walk_central_dir(binary, cd_offset, count) do
       header_offsets
-      |> Enum.flat_map(fn {cdh_off, lfh_off} -> [cdh_off + 12, lfh_off + 10] end)
-      |> apply_dos_patches(binary)
+      |> Enum.flat_map(fn {cdh_off, lfh_off} ->
+        [{cdh_off + 12, @dos_datetime}, {lfh_off + 10, @dos_datetime}] ++
+          extended_timestamp_patches(binary, cdh_off + 28, cdh_off + 46) ++
+          extended_timestamp_patches(binary, lfh_off + 26, lfh_off + 30)
+      end)
+      |> apply_patches(binary)
     else
       _ -> binary
     end
@@ -625,15 +637,34 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
 
   defp lfh_signature?(_binary, _offset), do: false
 
-  # Overwrite each 4-byte window at the given offsets with @dos_datetime, in one
-  # left-to-right splice (offsets are sorted; the windows never overlap — CDH
-  # and LFH headers are ≥ 30 bytes apart).
-  defp apply_dos_patches(offsets, binary) do
+  # A header's name length and extra length sit side by side at `lengths_at`;
+  # the name starts at `name_at` and the extra field follows it. Each extra
+  # record is <<id::16, size::16, data::size>>; a 0x5455 record's data is a
+  # flags byte, then 4-byte Unix times — one `{offset, @unix_datetime}` each.
+  defp extended_timestamp_patches(binary, lengths_at, name_at) do
+    <<_::binary-size(lengths_at), name_len::little-16, extra_len::little-16, _::binary>> = binary
+    extra_at = name_at + name_len
+    extra_records(binary, extra_at, extra_at + extra_len, [])
+  end
+
+  defp extra_records(binary, pos, stop, acc) when pos + 4 <= stop do
+    <<_::binary-size(pos), id::little-16, size::little-16, _::binary>> = binary
+    fits = pos + 4 + size <= stop
+    times = if fits and id == 0x5455 and size > 0, do: div(size - 1, 4), else: 0
+    patches = for i <- 0..(times - 1)//1, do: {pos + 5 + 4 * i, @unix_datetime}
+    extra_records(binary, pos + 4 + size, stop, acc ++ patches)
+  end
+
+  defp extra_records(_binary, _pos, _stop, acc), do: acc
+
+  # Overwrite each `{offset, bytes}` window, in one left-to-right splice
+  # (offsets are sorted; the windows never overlap — they are distinct fields).
+  defp apply_patches(patches, binary) do
     {chunks, last} =
-      offsets
+      patches
       |> Enum.sort()
-      |> Enum.reduce({[], 0}, fn off, {acc, pos} ->
-        {[acc, :binary.part(binary, pos, off - pos), @dos_datetime], off + 4}
+      |> Enum.reduce({[], 0}, fn {off, bytes}, {acc, pos} ->
+        {[acc, :binary.part(binary, pos, off - pos), bytes], off + byte_size(bytes)}
       end)
 
     IO.iodata_to_binary([chunks, :binary.part(binary, last, byte_size(binary) - last)])
