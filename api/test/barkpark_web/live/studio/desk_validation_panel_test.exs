@@ -71,6 +71,12 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
               "validation" => %{"min" => 0, "max" => 5}
             },
             %{
+              "name" => "summary",
+              "title" => "Summary",
+              "type" => "string",
+              "group" => ["meta", "content"]
+            },
+            %{
               "name" => "limit",
               "title" => "Limit",
               "type" => "number",
@@ -263,6 +269,16 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Meta")
     assert has_element?(view, ~s(#{@pane} [id="rating"]))
     assert_push_event(view, "desk-goto-field", %{path: "rating", item: nil})
+  end
+
+  # Summary is in Meta first and in Content too: the Content tab it opens
+  # on is one of its groups, so the tab stays (rating, only in Meta, moves).
+  test "a reload with path= for a field also in the shown group keeps the tab", c do
+    view = open(c, draft(c, "reload-multi", %{"summary" => "x"}), path_param("summary"))
+
+    assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Content")
+    assert has_element?(view, ~s(#{@pane} [id="summary"]))
+    assert_push_event(view, "desk-goto-field", %{path: "summary", item: nil})
   end
 
   test "a reload with path= into an array item names its row for the jump", c do
