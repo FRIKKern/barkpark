@@ -24,7 +24,12 @@ import {
   startLiveSubscription,
   type StartLiveOpts,
 } from '../src/client/live'
-import { BarkparkEdgeRuntimeError, type BarkparkClient, type ListenEvent } from '@barkpark/core'
+import {
+  BarkparkEdgeRuntimeError,
+  type BarkparkClient,
+  type ListenEvent,
+  type ListenFilter,
+} from '@barkpark/core'
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -619,6 +624,108 @@ describe('onError', () => {
       for (let i = 0; i < 5; i++) await Promise.resolve()
     })
     expect(onError).toHaveBeenCalledWith(err)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// type / filter / listenOptions: a page listens only for its own documents
+// ---------------------------------------------------------------------------
+
+function rerender(node: React.ReactNode): void {
+  act(() => {
+    root!.render(node)
+  })
+}
+
+describe('type, filter and listenOptions', () => {
+  it('startLiveSubscription passes type, filter and listenOptions to client.listen', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const filter: ListenFilter = [{ field: 'slug', op: 'eq', value: 'hello' }]
+    const listenOptions = { query: '_type == "post"', includeResult: false }
+    const teardown = startLiveSubscription({
+      client,
+      refresh: () => {},
+      devWarnMs: 0,
+      type: 'post',
+      filter,
+      listenOptions,
+    })
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', filter, listenOptions)
+    teardown()
+  })
+
+  it('<BarkparkLive type="post" /> opens the listen stream for post only', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', undefined, undefined)
+  })
+
+  it('<BarkparkLiveProvider> passes type, filter and listenOptions through', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const filter: ListenFilter = [{ field: 'slug', op: 'in', value: ['a', 'b'] }]
+    const listenOptions = { ids: ['post-1'] }
+    mount(
+      <BarkparkLiveProvider
+        client={client}
+        devWarnMs={0}
+        type="post"
+        filter={filter}
+        listenOptions={listenOptions}
+      />,
+    )
+    expect(client.listen).toHaveBeenCalledWith('post', filter, listenOptions)
+  })
+
+  it('a type or filter change closes the stream and opens one for the new arguments', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    expect(client.listen).toHaveBeenCalledOnce()
+
+    rerender(<BarkparkLive client={client} devWarnMs={0} type="page" />)
+    expect(handle.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenLastCalledWith('page', undefined, undefined)
+
+    rerender(
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        type="page"
+        filter={[{ field: 'slug', op: 'eq', value: 'about' }]}
+      />,
+    )
+    expect(handle.unsubscribe).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenCalledTimes(3)
+    expect(client.listen).toHaveBeenLastCalledWith(
+      'page',
+      [{ field: 'slug', op: 'eq', value: 'about' }],
+      undefined,
+    )
+  })
+
+  it('an equal inline filter and listenOptions on re-render keep the stream open', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const node = (): React.ReactNode => (
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        type="post"
+        filter={[{ field: 'slug', op: 'eq', value: 'hello' }]}
+        listenOptions={{ query: '_type == "post"' }}
+      />
+    )
+    mount(node())
+    rerender(node())
+    rerender(node())
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(handle.unsubscribe).not.toHaveBeenCalled()
   })
 })
 

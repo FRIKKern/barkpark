@@ -9,6 +9,8 @@ import {
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -64,6 +66,12 @@ export interface BarkparkLiveProps {
   refreshOnFocus?: boolean
   /** Called with the error when the listen stream dies; updates stop until remount. */
   onError?: (err: unknown) => void
+  /** Only mutations to documents of this type refresh the page. Default: every type. */
+  type?: string
+  /** Only mutations to documents matching these field filters refresh the page. */
+  filter?: ListenFilter
+  /** Passed to `client.listen()` as is, e.g. a GROQ `query` with `params`, or `ids`. */
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -99,6 +107,10 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const debounceMs = props.debounceMs ?? DEBOUNCE_MS
   const devWarnMs = props.devWarnMs ?? DEV_FIRST_EVENT_WARN_MS
   const refreshOnFocus = props.refreshOnFocus ?? true
+  const { type, filter, listenOptions } = props
+  // Compared by value: an inline filter or listenOptions is a new object on every
+  // render, and the stream should reopen only when what it asks for changes.
+  const listenKey = JSON.stringify([type ?? null, filter ?? null, listenOptions ?? null])
   // A ref, so an inline onError does not tear down and reopen the stream on every render.
   const onErrorRef = useRef(props.onError)
   useEffect(() => {
@@ -107,7 +119,12 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
 
   useEffect(() => {
     if (client === null) return undefined
+    const listen: Pick<StartLiveOpts, 'type' | 'filter' | 'listenOptions'> = {}
+    if (type !== undefined) listen.type = type
+    if (filter !== undefined) listen.filter = filter
+    if (listenOptions !== undefined) listen.listenOptions = listenOptions
     return startLiveSubscription({
+      ...listen,
       client,
       refresh: () => {
         router.refresh()
@@ -120,7 +137,8 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
         else warnTerminated(err)
       },
     })
-  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
+    // listenKey stands for type, filter and listenOptions (see above).
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus, listenKey])
 
   return null
 }
@@ -132,6 +150,9 @@ export interface BarkparkLiveProviderProps {
   devWarnMs?: number
   refreshOnFocus?: boolean
   onError?: (err: unknown) => void
+  type?: string
+  filter?: ListenFilter
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -162,6 +183,9 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
   if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
   if (props.onError !== undefined) liveProps.onError = props.onError
+  if (props.type !== undefined) liveProps.type = props.type
+  if (props.filter !== undefined) liveProps.filter = props.filter
+  if (props.listenOptions !== undefined) liveProps.listenOptions = props.listenOptions
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -179,6 +203,10 @@ export interface StartLiveOpts {
   refreshOnFocus?: boolean
   /** Receives the error that ended the listen loop. Without it, development builds warn. */
   onError?: (err: unknown) => void
+  /** The `type`, `filter` and `opts` arguments of `client.listen()`. */
+  type?: string
+  filter?: ListenFilter
+  listenOptions?: ListenOptions
 }
 
 function isProductionEnv(): boolean {
@@ -269,7 +297,7 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   // server sends a welcome frame on every connect, and refreshing on it
   // would cost a wasted server render on each page load and reconnect.
   const openStream = (): void => {
-    const current = opts.client.listen()
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
     handle = current
     const gen = generation
     void (async () => {
