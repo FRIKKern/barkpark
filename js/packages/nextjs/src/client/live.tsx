@@ -9,6 +9,8 @@ import {
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -64,6 +66,12 @@ export interface BarkparkLiveProps {
   refreshOnFocus?: boolean
   /** Called with the error when the listen stream dies; updates stop until remount. */
   onError?: (err: unknown) => void
+  /** Refresh only for mutations to documents of this type. Default: every type. */
+  type?: string
+  /** Refresh only for mutations whose document matches these field filters. */
+  filter?: ListenFilter
+  /** Passed to `client.listen()`, e.g. `{ query: '_type == "post"' }` or `{ ids: [...] }`. */
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -101,13 +109,21 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const refreshOnFocus = props.refreshOnFocus ?? true
   // A ref, so an inline onError does not tear down and reopen the stream on every render.
   const onErrorRef = useRef(props.onError)
+  const type = props.type
+  // The stream reopens when filter or listenOptions change by value, so an inline
+  // array or object does not reopen it on every render.
+  const filterKey = JSON.stringify(props.filter ?? null)
+  const listenOptionsKey = JSON.stringify(props.listenOptions ?? null)
+  const listenArgsRef = useRef({ filter: props.filter, listenOptions: props.listenOptions })
   useEffect(() => {
     onErrorRef.current = props.onError
+    listenArgsRef.current = { filter: props.filter, listenOptions: props.listenOptions }
   })
 
   useEffect(() => {
     if (client === null) return undefined
-    return startLiveSubscription({
+    const { filter, listenOptions } = listenArgsRef.current
+    const subscription: StartLiveOpts = {
       client,
       refresh: () => {
         router.refresh()
@@ -119,8 +135,12 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
         if (onErrorRef.current !== undefined) onErrorRef.current(err)
         else warnTerminated(err)
       },
-    })
-  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
+    }
+    if (type !== undefined) subscription.type = type
+    if (filter !== undefined) subscription.filter = filter
+    if (listenOptions !== undefined) subscription.listenOptions = listenOptions
+    return startLiveSubscription(subscription)
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus, type, filterKey, listenOptionsKey])
 
   return null
 }
@@ -132,6 +152,9 @@ export interface BarkparkLiveProviderProps {
   devWarnMs?: number
   refreshOnFocus?: boolean
   onError?: (err: unknown) => void
+  type?: string
+  filter?: ListenFilter
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -162,6 +185,9 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
   if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
   if (props.onError !== undefined) liveProps.onError = props.onError
+  if (props.type !== undefined) liveProps.type = props.type
+  if (props.filter !== undefined) liveProps.filter = props.filter
+  if (props.listenOptions !== undefined) liveProps.listenOptions = props.listenOptions
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -179,6 +205,10 @@ export interface StartLiveOpts {
   refreshOnFocus?: boolean
   /** Receives the error that ended the listen loop. Without it, development builds warn. */
   onError?: (err: unknown) => void
+  /** Passed to `client.listen(type, filter, listenOptions)`; all three default to every document. */
+  type?: string
+  filter?: ListenFilter
+  listenOptions?: ListenOptions
 }
 
 function isProductionEnv(): boolean {
@@ -269,7 +299,7 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   // server sends a welcome frame on every connect, and refreshing on it
   // would cost a wasted server render on each page load and reconnect.
   const openStream = (): void => {
-    const current = opts.client.listen()
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
     handle = current
     const gen = generation
     void (async () => {

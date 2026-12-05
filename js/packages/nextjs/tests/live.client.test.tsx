@@ -623,6 +623,117 @@ describe('onError', () => {
 })
 
 // ---------------------------------------------------------------------------
+// type, filter and listenOptions narrow the listen stream
+// ---------------------------------------------------------------------------
+
+function rerender(node: React.ReactNode): void {
+  act(() => {
+    root!.render(node)
+  })
+}
+
+describe('type, filter and listenOptions', () => {
+  it('startLiveSubscription passes type, filter and listenOptions to client.listen', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const filter = [{ field: 'slug', op: 'eq' as const, value: 'hello' }]
+    const listenOptions = { query: '_type == "post"' }
+    const teardown = startLiveSubscription({
+      client,
+      refresh: () => {},
+      devWarnMs: 0,
+      type: 'post',
+      filter,
+      listenOptions,
+    })
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', filter, listenOptions)
+    teardown()
+  })
+
+  it('without them, client.listen still listens to every document', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const teardown = startLiveSubscription({ client, refresh: () => {}, devWarnMs: 0 })
+    expect(client.listen).toHaveBeenCalledWith(undefined, undefined, undefined)
+    teardown()
+  })
+
+  it('<BarkparkLive type="post" /> opens the listen stream for post only', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', undefined, undefined)
+  })
+
+  it('a type or filter change reopens the stream with the new arguments', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+
+    rerender(<BarkparkLive client={client} devWarnMs={0} type="author" />)
+    expect(handle.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenLastCalledWith('author', undefined, undefined)
+
+    const filter = [{ field: 'slug', op: 'eq' as const, value: 'b' }]
+    rerender(<BarkparkLive client={client} devWarnMs={0} type="author" filter={filter} />)
+    expect(handle.unsubscribe).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenCalledTimes(3)
+    expect(client.listen).toHaveBeenLastCalledWith('author', filter, undefined)
+  })
+
+  it('an inline filter and listenOptions equal by value do not reopen the stream', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const page = (): React.ReactNode => (
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        filter={[{ field: 'slug', op: 'eq', value: 'a' }]}
+        listenOptions={{ query: '_type == "post"' }}
+      />
+    )
+    mount(page())
+    rerender(page())
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(handle.unsubscribe).not.toHaveBeenCalled()
+
+    rerender(
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        filter={[{ field: 'slug', op: 'eq', value: 'a' }]}
+        listenOptions={{ query: '_type == "author"' }}
+      />,
+    )
+    expect(handle.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenLastCalledWith(
+      undefined,
+      [{ field: 'slug', op: 'eq', value: 'a' }],
+      { query: '_type == "author"' },
+    )
+  })
+
+  it('<BarkparkLiveProvider> passes type, filter and listenOptions through', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const filter = [{ field: 'lang', op: 'in' as const, value: ['nb', 'en'] }]
+    mount(
+      <BarkparkLiveProvider
+        client={client}
+        devWarnMs={0}
+        type="post"
+        filter={filter}
+        listenOptions={{ includeResult: false }}
+      />,
+    )
+    expect(client.listen).toHaveBeenCalledWith('post', filter, { includeResult: false })
+  })
+})
+
+// ---------------------------------------------------------------------------
 // HMR dispose teardown
 // ---------------------------------------------------------------------------
 
