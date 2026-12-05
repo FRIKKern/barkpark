@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,12 +19,14 @@ import (
 )
 
 // docGroqServer answers the GROQ read with body (or bodyFor(n) for the n-th
-// read) and records every read's request URI. Under /v1/data/listen/ it sends
-// a welcome and one mutation, then holds the stream open.
+// read) and records every GET's request URI and every POST's body. Under
+// /v1/data/listen/ it sends a welcome and one mutation, then holds the stream
+// open.
 type docGroqServer struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	uris    []string
+	posts   []string
 	reads   atomic.Int32
 	bodyFor func(n int) string
 }
@@ -38,13 +42,20 @@ func newDocGroqServer(t *testing.T, bodyFor func(n int) string) *docGroqServer {
 			<-r.Context().Done()
 			return
 		}
-		if r.URL.Path != "/v1/data/groq/production" {
+		isPost := r.Method == http.MethodPost && r.URL.Path == "/w/ws/p/proj/v2025-02-19/data/query/production" &&
+			r.Header.Get("Content-Type") == "application/json"
+		if !isPost && (r.Method != http.MethodGet || r.URL.Path != "/v1/data/groq/production") {
 			http.NotFound(w, r)
 			return
 		}
+		posted, _ := io.ReadAll(r.Body)
 		n := int(s.reads.Add(1))
 		s.mu.Lock()
-		s.uris = append(s.uris, r.URL.RequestURI())
+		if isPost {
+			s.posts = append(s.posts, string(posted))
+		} else {
+			s.uris = append(s.uris, r.URL.RequestURI())
+		}
 		body := s.bodyFor(n)
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -58,6 +69,12 @@ func (s *docGroqServer) sent() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return append([]string(nil), s.uris...)
+}
+
+func (s *docGroqServer) posted() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.posts...)
 }
 
 func (s *docGroqServer) answer(bodyFor func(n int) string) {
@@ -211,5 +228,51 @@ func TestDocGroqWatchRunsAgainOnAChange(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `"run": 2`) && !strings.Contains(stdout, `"run":2`) {
 		t.Errorf("the change did not run the query again: %s", stdout)
+	}
+}
+
+// A short query stays one GET. A query whose GET target would pass the
+// server's request-line cap (about 22 KB of quotes and spaces, over 40 KB
+// encoded) goes as one POST to the dated query route with {query, params,
+// perspective} as JSON, and prints the result instead of meeting a 414.
+func TestDocGroqSendsAQueryTooLongForAGetAsAPost(t *testing.T) {
+	s := newDocGroqServer(t, docGroqBody(`[{"_id":"p1"}]`))
+	asJSON := globals{output: "json", outputSet: true}
+	if code, _, stderr := runDocVerb(runDocGroq, s.ctx(), asJSON, `*[_type == "post"]`); code != exitOK {
+		t.Fatalf("short: exit = %d, stderr=%s", code, stderr)
+	}
+	if gets, posts := s.sent(), s.posted(); len(gets) != 1 || len(posts) != 0 {
+		t.Fatalf("short query: GETs = %d, POSTs = %d; want one GET", len(gets), len(posts))
+	}
+
+	long := `*[_type == "post" && title in [` + strings.Repeat(`"a b c", `, 2500) + `"x"]]`
+	if len(long) > docGroqMaxQueryBytes {
+		t.Fatalf("the fixture is %d bytes, past the file cap", len(long))
+	}
+	file := filepath.Join(t.TempDir(), "long.groq")
+	if err := os.WriteFile(file, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := runDocVerb(runDocGroq, s.ctx(), asJSON,
+		"--query-file", file, "--params", `{"slug":"intro"}`, "--perspective", "drafts")
+	if code != exitOK {
+		t.Fatalf("long: exit = %d, stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "p1") {
+		t.Errorf("long: stdout = %q, want the result", stdout)
+	}
+	if gets := s.sent(); len(gets) != 1 {
+		t.Errorf("the long query also sent a GET: %d GETs", len(gets))
+	}
+	posts := s.posted()
+	if len(posts) != 1 {
+		t.Fatalf("POSTs = %d, want 1", len(posts))
+	}
+	var body struct{ Query, Params, Perspective string }
+	if err := json.Unmarshal([]byte(posts[0]), &body); err != nil {
+		t.Fatalf("the body is not the JSON object: %v", err)
+	}
+	if body.Query != long || body.Params != `{"slug":"intro"}` || body.Perspective != "drafts" {
+		t.Errorf("body = query of %d bytes, params %q, perspective %q", len(body.Query), body.Params, body.Perspective)
 	}
 }
