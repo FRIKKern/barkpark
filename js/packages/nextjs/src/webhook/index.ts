@@ -52,34 +52,6 @@ async function readBodyCapped(req: Request, max: number): Promise<string | typeo
   return new TextDecoder().decode(bytes)
 }
 
-// Module-scoped dedup state. Two structures, because a delivery id is only a
-// TRUE duplicate once its onMutation has fully SETTLED — committing on arrival
-// races two concurrent deliveries of the same id (the 2nd would short-circuit
-// to deduped while the 1st is still in flight and might fail + roll back,
-// silently losing a revalidation).
-//
-//   settledDeliveries — ids whose onMutation SUCCEEDED. LRU-bounded (~512 keys ≈
-//     a few KB; fine for serverless instance memory). A hit here is a genuine
-//     re-delivery → dedupe.
-//   inFlightDeliveries — id → promise that resolves `true` iff its onMutation
-//     succeeds. A concurrent same-id delivery awaits this instead of assuming a
-//     duplicate: if the first succeeds we dedupe; if it fails + rolls back we run
-//     onMutation ourselves so the revalidation is never dropped. Entries are
-//     always deleted when the delivery settles, so this map stays transient.
-//
-// P1-k duplicates are also dropped server-side by Phoenix; this is
-// belt-and-suspenders for at-least-once retry storms hitting one warm instance.
-const settledDeliveries = new Set<string>()
-const inFlightDeliveries = new Map<string, Promise<boolean>>()
-
-function recordSettled(id: string): void {
-  settledDeliveries.add(id)
-  if (settledDeliveries.size > DEDUP_LRU_SIZE) {
-    const oldest = settledDeliveries.values().next().value
-    if (oldest !== undefined) settledDeliveries.delete(oldest)
-  }
-}
-
 function parseSignatureHeader(raw: string | null): { t: number; v1: string } | null {
   if (raw === null) return null
   let t: number | null = null
@@ -141,7 +113,7 @@ function validateConfig(cfg: WebhookConfig): void {
  * Creates an App Router-compatible webhook handler.
  *
  * Verifies an HMAC-SHA256 signature over `t.body`, enforces a ±5-minute
- * freshness window, dedupes replays via an in-memory delivery-id LRU, and
+ * freshness window, dedupes replays via this handler's own delivery-id LRU, and
  * invokes `cfg.onMutation` exactly once per unique delivery.
  *
  * Contract:
@@ -188,6 +160,37 @@ export function createWebhookHandler(cfg: WebhookConfig): WebhookHandlers {
       ? Math.floor(cfg.maxBodyBytes)
       : DEFAULT_MAX_BODY_BYTES
 
+  // Dedup state belongs to THIS handler. Barkpark sends the event id as the
+  // delivery id, so two routes in one app receive the same id for the same
+  // event; shared module state would answer the second `deduped` and its
+  // onMutation would never run. Two structures, because a delivery id is only a
+  // TRUE duplicate once its onMutation has fully SETTLED — committing on arrival
+  // races two concurrent deliveries of the same id (the 2nd would short-circuit
+  // to deduped while the 1st is still in flight and might fail + roll back,
+  // silently losing a revalidation).
+  //
+  //   settledDeliveries — ids whose onMutation SUCCEEDED. LRU-bounded (~512 keys ≈
+  //     a few KB; fine for serverless instance memory). A hit here is a genuine
+  //     re-delivery → dedupe.
+  //   inFlightDeliveries — id → promise that resolves `true` iff its onMutation
+  //     succeeds. A concurrent same-id delivery awaits this instead of assuming a
+  //     duplicate: if the first succeeds we dedupe; if it fails + rolls back we run
+  //     onMutation ourselves so the revalidation is never dropped. Entries are
+  //     always deleted when the delivery settles, so this map stays transient.
+  //
+  // P1-k duplicates are also dropped server-side by Phoenix; this is
+  // belt-and-suspenders for at-least-once retry storms hitting one warm instance.
+  const settledDeliveries = new Set<string>()
+  const inFlightDeliveries = new Map<string, Promise<boolean>>()
+
+  const recordSettled = (id: string): void => {
+    settledDeliveries.add(id)
+    if (settledDeliveries.size > DEDUP_LRU_SIZE) {
+      const oldest = settledDeliveries.values().next().value
+      if (oldest !== undefined) settledDeliveries.delete(oldest)
+    }
+  }
+
   const POST = async (req: Request): Promise<Response> => {
     const parsedSig = parseSignatureHeader(req.headers.get(SIG_HEADER))
     if (parsedSig === null) return json(401, { error: 'bad_signature' })
@@ -230,11 +233,14 @@ export function createWebhookHandler(cfg: WebhookConfig): WebhookHandlers {
       return json(400, { error: 'bad_request' })
     }
 
+    // An empty header is no id: it falls back to the body, like an absent one.
+    const headerId = req.headers.get(DELIVERY_HEADER)
     const deliveryId =
-      req.headers.get(DELIVERY_HEADER) ??
-      (typeof payload.deliveryId === 'string' && payload.deliveryId.length > 0
-        ? payload.deliveryId
-        : null)
+      headerId !== null && headerId.length > 0
+        ? headerId
+        : typeof payload.deliveryId === 'string' && payload.deliveryId.length > 0
+          ? payload.deliveryId
+          : null
 
     // Dedup + concurrency guard (only meaningful with a delivery id). The checks
     // below run synchronously — no `await` between the settled/in-flight reads
@@ -296,10 +302,4 @@ export function createWebhookHandler(cfg: WebhookConfig): WebhookHandlers {
   const GET = async (_req: Request): Promise<Response> => json(405, { error: 'method_not_allowed' })
 
   return { POST, GET }
-}
-
-/** Test-only: clear the dedup state between cases. Not part of the public surface. */
-export function __resetDedupForTests(): void {
-  settledDeliveries.clear()
-  inFlightDeliveries.clear()
 }

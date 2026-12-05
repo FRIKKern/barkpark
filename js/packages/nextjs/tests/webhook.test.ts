@@ -2,13 +2,9 @@
 // Copyright 2026 Barkpark contributors
 
 import { createHmac } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  __resetDedupForTests,
-  createWebhookHandler,
-  type WebhookPayload,
-} from '../src/webhook/index'
+import { createWebhookHandler, type WebhookPayload } from '../src/webhook/index'
 
 const SECRET = 'whsec_primary_test_value'
 const PREV_SECRET = 'whsec_previous_test_value'
@@ -41,10 +37,6 @@ function makeRequest(opts: {
 }
 
 describe('createWebhookHandler', () => {
-  beforeEach(() => {
-    __resetDedupForTests()
-  })
-
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -266,6 +258,42 @@ describe('createWebhookHandler', () => {
     expect(bodies).toContainEqual({ ok: true })
   })
 
+  it('two handlers in one app given the same delivery id both run their own onMutation', async () => {
+    // Barkpark sends the event id as the delivery id, so two routes receive the
+    // same id for one event. Each handler keeps its own dedup state.
+    const onA = vi.fn()
+    const onB = vi.fn()
+    const a = createWebhookHandler({ secret: SECRET, onMutation: onA })
+    const b = createWebhookHandler({ secret: SECRET, onMutation: onB })
+
+    const body = JSON.stringify({ event: 'create' })
+    const ra = await a.POST(makeRequest({ body, deliveryHeader: 'evt-shared-1' }))
+    const rb = await b.POST(makeRequest({ body, deliveryHeader: 'evt-shared-1' }))
+
+    expect(await ra.json()).toEqual({ ok: true })
+    expect(await rb.json()).toEqual({ ok: true })
+    expect(onA).toHaveBeenCalledTimes(1)
+    expect(onB).toHaveBeenCalledTimes(1)
+
+    // A repeat on one handler is still deduped there.
+    const again = await a.POST(makeRequest({ body, deliveryHeader: 'evt-shared-1' }))
+    expect(await again.json()).toEqual({ deduped: true })
+    expect(onA).toHaveBeenCalledTimes(1)
+  })
+
+  it('an empty delivery-id header is no id: two such deliveries both run', async () => {
+    const onMutation = vi.fn()
+    const { POST } = createWebhookHandler({ secret: SECRET, onMutation })
+
+    const body = JSON.stringify({ event: 'create' })
+    const r1 = await POST(makeRequest({ body, deliveryHeader: '' }))
+    const r2 = await POST(makeRequest({ body, deliveryHeader: '' }))
+
+    expect(await r1.json()).toEqual({ ok: true })
+    expect(await r2.json()).toEqual({ ok: true })
+    expect(onMutation).toHaveBeenCalledTimes(2)
+  })
+
   it('GET returns 405 method_not_allowed', async () => {
     const onMutation = vi.fn()
     const { GET } = createWebhookHandler({ secret: SECRET, onMutation })
@@ -352,9 +380,6 @@ describe('createWebhookHandler — body size cap (r4a)', () => {
   // The HMAC covers the whole body, so the body is read before the sender is
   // authenticated (only the freshness of the unsigned `t=` is checked first).
   // Without a cap, anyone could make the handler buffer an arbitrarily large body.
-  beforeEach(() => {
-    __resetDedupForTests()
-  })
 
   function streamOf(bytes: number, chunk = 64 * 1024) {
     let sent = 0

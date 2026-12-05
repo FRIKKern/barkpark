@@ -40,7 +40,7 @@ handler adds `_all` and `doc:`/`type:` from `dataset`/`doc_id`/`type`
 
 ## Handler responses / retries
 
-Handler: `200 {ok:true}` · `200 {deduped:true}` (delivery-id LRU, 512 ids) ·
+Handler: `200 {ok:true}` · `200 {deduped:true}` (per-handler delivery-id LRU, 512 ids) ·
 `401 bad_signature|stale` · `400 bad_request` · `500 handler_failed` · GET → `405`.
 Dispatcher: jittered backoff (base `[1s,5s,30s,60s,120s×4]`, cap 180s), 9
 attempts, ≥4.8 min; retries
