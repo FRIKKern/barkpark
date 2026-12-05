@@ -19,7 +19,7 @@ A part never draws its own: the lint refuses a focus rule or an outline in `part
 
 ## What would change it
 
-A part where the ring cannot show around the box, such as a cell inside a grid; that part would get a second shape of the same ring, named in this record.
+A part where the ring cannot show around the box, such as a cell inside a grid; that part would get a second shape of the same ring, named in this record. The first is the knit corner's ([0009](0009-knit-corner.md)): a box its clip cuts takes the same edge and gap drawn inside it, with no halo.
 
 ## Considered
 

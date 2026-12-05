@@ -56,7 +56,7 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
   copyFileSync(tokensPath, join(out, 'tokens.css'))
 
   const layered = [
-    '@layer ui-sdk, bark-base, bark-parts, bark-focus;',
+    '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
     readFileSync(join(uiSdkDir, 'browser', 'web.css'), 'utf8'),
     readFileSync(join(root, 'css', 'base.css'), 'utf8'),
     ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`),
