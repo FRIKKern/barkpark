@@ -11,9 +11,9 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   ONIX nests most book-level fields inside `<DescriptiveDetail>`. The
   exporter flattens them into top-level book.json fields
   (`productForm`, `productFormDetail`, `titleDetails`, `contributors`,
-  `themaSubjectCategory`, `subjects`). This importer mirrors that flattening:
-  `<DescriptiveDetail>` children become siblings of top-level Product fields,
-  not a nested map.
+  `languages`, `extents`, `themaSubjectCategory`, `subjects`). This
+  importer mirrors that flattening: `<DescriptiveDetail>` children become
+  siblings of top-level Product fields, not a nested map.
 
   ## Limitations
 
@@ -27,6 +27,10 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   """
 
   import SweetXml
+
+  # `<Language>` / `<Extent>` children, in XSD order (see put_composites/4).
+  @language_children ~w(LanguageRole LanguageCode CountryCode RegionCode ScriptCode)
+  @extent_children ~w(ExtentType ExtentValue ExtentValueRoman ExtentUnit)
 
   # ONIX 3.0 reference messages declare `xmlns="http://ns.editeur.org/onix/3.0/reference"`
   # as the default namespace on `<ONIXMessage>`. Threading namespace bindings
@@ -393,6 +397,8 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
         |> put_product_form_detail(dd)
         |> put_title_details(dd)
         |> put_contributors(dd)
+        |> put_composites(xpath(dd, ~x"./Language"l), "languages", @language_children)
+        |> put_composites(xpath(dd, ~x"./Extent"l), "extents", @extent_children)
         |> put_subjects(dd)
     end
   end
@@ -468,6 +474,22 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "ContributorRole", "contributorRole")
     |> maybe_put("personName", if(empty_map?(person_name), do: nil, else: person_name))
     |> maybe_put("corporateName", if(empty_map?(corporate_name), do: nil, else: corporate_name))
+  end
+
+  # `<Language>` / `<Extent>`: each child element becomes its camelCase key
+  # (`LanguageRole` → `languageRole`), the shape book.json declares.
+  defp put_composites(acc, nodes, field, children) do
+    entries =
+      nodes
+      |> Enum.map(fn node ->
+        Enum.reduce(children, %{}, fn name, m ->
+          {first, rest} = String.split_at(name, 1)
+          put_scalar(m, node, name, String.downcase(first) <> rest)
+        end)
+      end)
+      |> Enum.reject(&empty_map?/1)
+
+    if entries == [], do: acc, else: Map.put(acc, field, entries)
   end
 
   # The exporter splits subjects into two top-level book fields:

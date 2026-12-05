@@ -269,6 +269,54 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "languages and extents" do
+    @full_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "Language then Extent sit between Contributor and Subject, and pass the XSD" do
+      doc =
+        @full_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("languages", [%{"languageRole" => "01", "languageCode" => "nob"}])
+        |> Map.put("extents", [
+          %{"extentType" => "00", "extentValue" => 320, "extentUnit" => "03"}
+        ])
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~ "<Language><LanguageRole>01</LanguageRole><LanguageCode>nob</LanguageCode>"
+      assert flat =~ "<LanguageCode>nob</LanguageCode></Language>"
+
+      assert flat =~ "<Extent><ExtentType>00</ExtentType><ExtentValue>320</ExtentValue>"
+      assert flat =~ "<ExtentValue>320</ExtentValue><ExtentUnit>03</ExtentUnit></Extent>"
+
+      at = fn tag -> bin |> :binary.match(tag) |> elem(0) end
+      {last_contributor, _} = bin |> :binary.matches("</Contributor>") |> List.last()
+
+      assert last_contributor < at.("<Language>")
+      assert at.("<Language>") < at.("<Extent>")
+      assert at.("<Extent>") < at.("<Subject>")
+    end
+
+    test "an entry missing a part the XSD requires is skipped" do
+      doc =
+        minimal_book()
+        |> Map.put("languages", [%{"languageRole" => "01"}, %{"languageCode" => "nob"}])
+        |> Map.put("extents", [
+          %{"extentType" => "00", "extentValue" => "320"},
+          %{"extentType" => "00", "extentUnit" => "03"}
+        ])
+
+      bin = descriptive_detail_xml(doc)
+
+      refute bin =~ "<Language>"
+      refute bin =~ "<Extent>"
+    end
+  end
+
   describe "informal xmllint sanity (formal XSD gate is WI5)" do
     @tag :xmllint
     test "minimal-book ONIXMessage is well-formed per xmllint --noout" do
