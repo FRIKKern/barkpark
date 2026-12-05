@@ -219,7 +219,12 @@ function getHotApi(): HotApi | undefined {
  * Layer 2 of the edge guard — duplicate of the render-time check so callers wiring this
  * directly (e.g. from a non-React surface) are also protected.
  *
- * Teardown triggers: caller invokes returned fn, `beforeunload` fires, HMR dispose fires.
+ * Teardown triggers: caller invokes returned fn, HMR dispose fires.
+ * `pagehide` only closes the stream: a page kept in the back-forward cache
+ * comes back with `pageshow` (`persisted: true`), which opens a new one, since
+ * React does not re-run the effect for a restored page. (It used `beforeunload`,
+ * which also fires before a page enters that cache, so Back returned a page
+ * with a closed stream.)
  * Core's client.listen() owns exponential-backoff reconnect, so this layer
  * only coordinates React/lifecycle teardown.
  */
@@ -236,8 +241,9 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   let firstEventReceived = false
   let timerId: ReturnType<typeof setTimeout> | null = null
   let warnTimerId: ReturnType<typeof setTimeout> | null = null
-
-  const handle = opts.client.listen()
+  let handle: ReturnType<BarkparkClient['listen']> | null = null
+  // Bumped on every close, so a closed stream's consumer loop stops acting.
+  let generation = 0
 
   const scheduleRefresh = (): void => {
     if (timerId !== null) clearTimeout(timerId)
@@ -256,6 +262,72 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
     scheduleRefresh()
   }
 
+  // Fire-and-forget consumer loop: errors are handled INSIDE (the catch
+  // below), so the promise is deliberately unawaited — `void` marks that
+  // intent for the linter. Any event proves the stream is alive (it silences
+  // the dev warning), but only a mutation bumps the debounce window: the
+  // server sends a welcome frame on every connect, and refreshing on it
+  // would cost a wasted server render on each page load and reconnect.
+  const openStream = (): void => {
+    const current = opts.client.listen()
+    handle = current
+    const gen = generation
+    void (async () => {
+      try {
+        for await (const evt of current) {
+          if (disposed || gen !== generation) return
+          firstEventReceived = true
+          if (evt.type !== 'mutation') continue
+          scheduleRefresh()
+        }
+      } catch (e) {
+        if (disposed || gen !== generation) return
+        // A dead stream is reported in production too, so the page can say so.
+        if (opts.onError !== undefined) opts.onError(e)
+        else warnTerminated(e)
+      }
+    })()
+  }
+
+  const closeStream = (): void => {
+    generation += 1
+    if (timerId !== null) {
+      clearTimeout(timerId)
+      timerId = null
+    }
+    if (warnTimerId !== null) {
+      clearTimeout(warnTimerId)
+      warnTimerId = null
+    }
+    if (handle !== null) {
+      handle.unsubscribe()
+      handle = null
+    }
+  }
+
+  const onPageHide = (): void => {
+    if (!disposed) closeStream()
+  }
+
+  const onPageShow = (e: PageTransitionEvent): void => {
+    if (disposed || !e.persisted || handle !== null) return
+    openStream()
+  }
+
+  const teardown = (): void => {
+    if (disposed) return
+    disposed = true
+    closeStream()
+    if (hasWindow) {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('focus', onFocus)
+    }
+    if (hasDocument) document.removeEventListener('visibilitychange', onFocus)
+  }
+
+  openStream()
+
   if (devWarnMs > 0 && !isProductionEnv()) {
     warnTimerId = setTimeout(() => {
       if (!firstEventReceived && !disposed) {
@@ -266,31 +338,9 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
     }, devWarnMs)
   }
 
-  const teardown = (): void => {
-    if (disposed) return
-    disposed = true
-    if (timerId !== null) {
-      clearTimeout(timerId)
-      timerId = null
-    }
-    if (warnTimerId !== null) {
-      clearTimeout(warnTimerId)
-      warnTimerId = null
-    }
-    if (hasWindow) {
-      window.removeEventListener('beforeunload', onBeforeUnload)
-      window.removeEventListener('focus', onFocus)
-    }
-    if (hasDocument) document.removeEventListener('visibilitychange', onFocus)
-    handle.unsubscribe()
-  }
-
-  const onBeforeUnload = (): void => {
-    teardown()
-  }
-
   if (hasWindow) {
-    window.addEventListener('beforeunload', onBeforeUnload)
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
     if (refreshOnFocus) window.addEventListener('focus', onFocus)
   }
   if (refreshOnFocus && hasDocument) document.addEventListener('visibilitychange', onFocus)
@@ -299,28 +349,6 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   if (hot?.dispose !== undefined) {
     hot.dispose(teardown)
   }
-
-  // Fire-and-forget consumer loop: errors are handled INSIDE (the catch
-  // below), so the promise is deliberately unawaited — `void` marks that
-  // intent for the linter. Any event proves the stream is alive (it silences
-  // the dev warning), but only a mutation bumps the debounce window: the
-  // server sends a welcome frame on every connect, and refreshing on it
-  // would cost a wasted server render on each page load and reconnect.
-  void (async () => {
-    try {
-      for await (const evt of handle) {
-        if (disposed) return
-        firstEventReceived = true
-        if (evt.type !== 'mutation') continue
-        scheduleRefresh()
-      }
-    } catch (e) {
-      if (disposed) return
-      // A dead stream is reported in production too, so the page can say so.
-      if (opts.onError !== undefined) opts.onError(e)
-      else warnTerminated(e)
-    }
-  })()
 
   return teardown
 }
