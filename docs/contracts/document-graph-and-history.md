@@ -9,9 +9,9 @@ Under `/w/:ws/p/:proj`, history, revision, schedules and doc-actions GETs also a
 
 Schema refs (draft + published) + plugin edges → `{result:{backlinks:[<docs>],count:N}}`, one card per source; bare ids or `{_ref:id}`. Access rules apply to both; `via_field` is a readable matching field. Public graph: published-only. Many: `/backlinks/:dataset?ids=a,b` (≤100) → `result.byId.<id>`. Counts: `/backlink-counts/:dataset?ids=` (≤100, `?type=`) → `byId.<id>:N`, `source:"schema"`: declared refs, nested, no plugin edges.
 
-Related — `GET /v1/data/related/:dataset/:id` (`?limit=`, ≤50): weighted-tag overlap + backlinks → `{result:{related:[{doc_id,type,title,score,sources,shared_tags}],count:N}}`.
+Related — `GET /v1/data/related/:dataset/:id` (`?limit=` ≤50): weighted-tag overlap + backlinks → `{result:{related:[{doc_id,type,title,score,sources,shared_tags}],count:N}}`.
 
-Tags — `GET /v1/data/tags/:dataset` (`?type=`, default `paper,task`): published counts → `{result:{tags:[{tag,counts,total}],count}}`; `/tags/:dataset/:tag` → `result.documents:[{doc_id,type,title,strength,rationale,main_tag_match}]`.
+Tags — `GET /v1/data/tags/:dataset` (`?type=` default `paper,task`): published counts → `{result:{tags:[{tag,counts,total}],count}}`; `/tags/:dataset/:tag?limit=&offset=` → `result:{documents:[{doc_id,type,title,strength,rationale,main_tag_match}],hasMore}`.
 
 Counts — `GET /v1/data/counts/:dataset` [token]: published-only aggregate → `{ok,dataset,perspective:"published",counts:{<type>:N}}` (not `result`-wrapped). Other `?perspective` → 400 ([api-v1.md](../api-v1.md) §4).
 

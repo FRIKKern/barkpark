@@ -899,35 +899,35 @@ defmodule BarkparkWeb.QueryController do
   lateral over the `tags_meta` GENERATED column (NULLS LAST is mandatory —
   legacy unweighted carriers rank last, not first), tie-broken title asc,
   doc_id asc. Each entry projects `{doc_id, type, title, strength, rationale,
-  main_tag_match}` — the title COLUMN, and the matched (strongest) entry's
-  strength/rationale (NULL for a legacy flat carrier). The generic `order=`
-  grammar cannot express a parameterized per-tag order — dedicated read only.
+  main_tag_match}`; strength/rationale are NULL for a legacy flat carrier.
+  Paged by `?limit` (default 100, 1..1000) and `?offset`, with an exact
+  `hasMore` and `nextOffset` (`Content.TagDocsPage`); a non-integer is a 400.
 
   Published-only (`published_only: true` — same by-design posture as
   `tag_browse`); tenancy threads `scope_opts/1` exactly like `backlinks/2`;
-  auth mirrors a doc read: preview or a token, otherwise 404
-  (existence-hiding).
+  auth mirrors a doc read: preview or a token, otherwise an existence-hiding 404.
   """
   def tag_docs(conn, %{"dataset" => dataset, "tag" => tag} = params) do
-    if preview?(conn) or authed?(conn) do
-      # See `read_region/3`. Same derivation as `tag_browse/2`; an empty
-      # `documents` list here says "no document carries this tag".
+    # The existence gate first (anon 404s), then a non-integer ?limit/?offset is a 400.
+    with true <- (preview?(conn) or authed?(conn)) || {:error, :not_found},
+         nil <- StrictReadParams.refuse_malformed_int(conn, params, ["limit", "offset"]) do
+      # See `read_region/3`. An empty `documents` list says "no document carries this tag".
       read_region(:tag_docs, "tag_docs/2 (dataset=#{inspect(dataset)} tag=#{inspect(tag)})", fn ->
-        docs =
-          Content.docs_with_tag(
-            tag,
-            parse_types(params["type"]),
-            dataset,
-            [order: :strength, published_only: true] ++ scope_opts(conn)
-          )
+        {limit, offset} = Content.TagDocsPage.window(params["limit"], params["offset"])
+        opts = [order: :strength, published_only: true, limit: limit + 1, offset: offset]
+        types = parse_types(params["type"])
+
+        {docs, more} =
+          Content.docs_with_tag(tag, types, dataset, opts ++ scope_opts(conn))
+          |> Content.TagDocsPage.split(limit)
+
+        page = %{tag: tag, documents: docs, count: length(docs), limit: limit, offset: offset}
 
         json(conn, %{
-          result: %{tag: tag, documents: docs, count: length(docs)},
+          result: page |> Map.put(:hasMore, more) |> maybe_put_next_offset(more, limit, offset),
           syncTags: ["bp:ds:#{dataset}:tags:#{tag}"]
         })
       end)
-    else
-      {:error, :not_found}
     end
   end
 

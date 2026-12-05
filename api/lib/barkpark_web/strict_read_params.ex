@@ -2,7 +2,8 @@ defmodule BarkparkWeb.StrictReadParams do
   @moduledoc """
   Refuses malformed `?limit`, `?offset`, `?expand`, `?fields` and `?order` on
   the document read routes — `GET /v1/data/query/…`, `GET /v1/data/doc/…`,
-  `GET /v1/data/history/…` and `GET /v1/data/related/…` (`?limit` only) —
+  `GET /v1/data/history/…`, `GET /v1/data/related/…` (`?limit` only) and
+  `GET /v1/data/tags/…/:tag` (`?limit`, `?offset`) —
   with the §9 `malformed` 400 that names the parameter (owner ruling #53, 2026-10-03; task-cf3ace9b87b9f98d and
   task-e47dff813dab414f).
 

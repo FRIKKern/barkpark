@@ -262,6 +262,63 @@ defmodule BarkparkWeb.TagsRouteTest do
       assert body["result"]["documents"] == []
       assert body["result"]["count"] == 0
     end
+
+    test "?limit pages the ranking with an exact hasMore and nextOffset", %{conn: conn} do
+      page1 =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2")
+        |> json_response(200)
+
+      assert Enum.map(page1["result"]["documents"], & &1["doc_id"]) == ["tg-strong", "tg-weak"]
+      assert page1["result"]["count"] == 2
+      assert page1["result"]["limit"] == 2
+      assert page1["result"]["offset"] == 0
+      assert page1["result"]["hasMore"] == true
+      assert page1["result"]["nextOffset"] == 2
+
+      page2 =
+        scoped_conn()
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2&offset=2")
+        |> json_response(200)
+
+      # The weakest carrier (the NULL-ranked legacy one) is the last page.
+      assert Enum.map(page2["result"]["documents"], & &1["doc_id"]) == ["tg-legacy"]
+      assert page2["result"]["hasMore"] == false
+      refute Map.has_key?(page2["result"], "nextOffset")
+    end
+
+    test "no ?limit reads the default page of 100 and says nothing more exists", %{conn: conn} do
+      result =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus")
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      assert result["limit"] == 100
+      assert result["hasMore"] == false
+      assert result["count"] == 3
+    end
+
+    test "a non-integer ?limit or ?offset is a 400 naming the parameter" do
+      for {query, param} <- [{"limit=abc", "limit"}, {"offset=2x", "offset"}] do
+        body =
+          scoped_conn()
+          |> authed()
+          |> get("/v1/data/tags/#{@dataset}/focus?#{query}")
+          |> json_response(400)
+
+        assert body["error"]["details"]["parameter"] == param
+      end
+    end
+
+    test "a malformed ?limit stays a 404 for anon (existence first)", %{conn: conn} do
+      conn
+      |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+      |> json_response(404)
+    end
   end
 
   describe "manifest" do

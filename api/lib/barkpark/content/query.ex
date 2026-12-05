@@ -3965,7 +3965,7 @@ defmodule Barkpark.Content.Query do
       compares `content->>'main_tag'` case-insensitively (the one accepted
       `content` read, mirroring `Content.Related`'s main_tag bonus). The
       generic `order=` grammar structurally cannot express this
-      parameterized per-tag order — it lives here as a dedicated option.
+      parameterized per-tag order — a dedicated option; `:limit`/`:offset` page it.
   """
   @spec docs_with_tag(String.t(), String.t() | [String.t()], String.t(), keyword()) ::
           [Document.t()] | [map()]
@@ -4013,7 +4013,7 @@ defmodule Barkpark.Content.Query do
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
-        |> Repo.all()
+        |> Barkpark.Content.TagDocsPage.all(opts)
 
       _ ->
         base
