@@ -21,7 +21,7 @@ defmodule Barkpark.Content.Query do
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId, Query.DraftShadow, Schema, Today}
+  alias Barkpark.Content.{Document, DraftId, Query.DraftShadow, Schema, TagDocsPage, Today}
 
   import Barkpark.Content.Scope,
     only: [
@@ -4013,7 +4013,7 @@ defmodule Barkpark.Content.Query do
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
-        |> Repo.all()
+        |> TagDocsPage.all(opts)
 
       _ ->
         base

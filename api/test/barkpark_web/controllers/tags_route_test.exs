@@ -105,6 +105,10 @@ defmodule BarkparkWeb.TagsRouteTest do
   defp authed(conn, token \\ @token),
     do: put_req_header(conn, "authorization", "Bearer " <> token)
 
+  defp detail(conn, query) do
+    conn |> authed() |> get("/v1/data/tags/#{@dataset}/focus?#{query}")
+  end
+
   describe "GET /v1/data/tags/:dataset (registry browse)" do
     test "returns per-tag per-type counts sorted total DESC, published paper,task only", %{
       conn: conn
@@ -261,6 +265,65 @@ defmodule BarkparkWeb.TagsRouteTest do
 
       assert body["result"]["documents"] == []
       assert body["result"]["count"] == 0
+    end
+  end
+
+  describe "GET /v1/data/tags/:dataset/:tag paging (?limit / ?offset)" do
+    # "focus" has 3 published carriers: tg-strong (90), tg-weak (10), tg-legacy (NULL, last).
+    test "limit=2 reads the 2 strongest and says more exist", %{conn: conn} do
+      result = conn |> detail("limit=2") |> json_response(200) |> Map.fetch!("result")
+
+      assert Enum.map(result["documents"], & &1["doc_id"]) == ["tg-strong", "tg-weak"]
+      assert result["count"] == 2
+      assert result["limit"] == 2
+      assert result["offset"] == 0
+      assert result["hasMore"] == true
+      assert result["nextOffset"] == 2
+    end
+
+    test "offset=2 reads the weakest carrier and says no more exist", %{conn: conn} do
+      result = conn |> detail("limit=2&offset=2") |> json_response(200) |> Map.fetch!("result")
+
+      assert Enum.map(result["documents"], & &1["doc_id"]) == ["tg-legacy"]
+      assert result["hasMore"] == false
+      refute Map.has_key?(result, "nextOffset")
+    end
+
+    test "limit equal to the carrier count is exact: hasMore false", %{conn: conn} do
+      result = conn |> detail("limit=3") |> json_response(200) |> Map.fetch!("result")
+
+      assert result["count"] == 3
+      assert result["hasMore"] == false
+    end
+
+    test "no ?limit reads the default page of 100", %{conn: conn} do
+      result = conn |> detail("") |> json_response(200) |> Map.fetch!("result")
+
+      assert result["limit"] == 100
+      assert result["hasMore"] == false
+    end
+
+    test "out-of-range integers are clamped, not refused", %{conn: conn} do
+      body = conn |> detail("limit=5000&offset=-5") |> json_response(200)
+      result = body["result"]
+
+      assert result["limit"] == 1000
+      assert result["offset"] == 0
+      assert result["count"] == 3
+    end
+
+    test "a non-integer limit or offset is a 400 naming the parameter", %{conn: conn} do
+      for {query, key} <- [{"limit=abc", "limit"}, {"offset=abc", "offset"}] do
+        err = conn |> detail(query) |> json_response(400) |> Map.fetch!("error")
+        assert err["code"] == "malformed"
+        assert err["details"]["parameter"] == key
+      end
+    end
+
+    test "anon with a bad limit is still a 404, never a 400", %{conn: conn} do
+      conn
+      |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+      |> json_response(404)
     end
   end
 
