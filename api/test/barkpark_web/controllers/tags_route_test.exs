@@ -262,6 +262,63 @@ defmodule BarkparkWeb.TagsRouteTest do
       assert body["result"]["documents"] == []
       assert body["result"]["count"] == 0
     end
+
+    test "?limit and ?offset page the ranked carriers; hasMore is exact", %{conn: conn} do
+      page = fn query ->
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?#{query}")
+        |> json_response(200)
+        |> Map.fetch!("result")
+      end
+
+      first = page.("limit=2")
+      assert Enum.map(first["documents"], & &1["doc_id"]) == ["tg-strong", "tg-weak"]
+      assert first["count"] == 2
+      assert first["limit"] == 2
+      assert first["offset"] == 0
+      assert first["hasMore"] == true
+      assert first["nextOffset"] == 2
+
+      # The last page holds the lowest-ranked carrier and says so.
+      last = page.("limit=2&offset=2")
+      assert Enum.map(last["documents"], & &1["doc_id"]) == ["tg-legacy"]
+      assert last["hasMore"] == false
+      refute Map.has_key?(last, "nextOffset")
+
+      # A page that ends exactly on the last carrier: the extra row read is
+      # what tells "no more" apart from "maybe more".
+      exact = page.("limit=3")
+      assert length(exact["documents"]) == 3
+      assert exact["hasMore"] == false
+
+      # Default page and clamps match the index route.
+      default = page.("")
+      assert default["limit"] == 100
+      assert default["hasMore"] == false
+      assert page.("limit=0")["limit"] == 1
+      assert page.("limit=5000")["limit"] == 1000
+    end
+
+    test "a non-integer ?limit or ?offset is a 400 naming the parameter", %{conn: conn} do
+      for {query, key} <- [{"limit=abc", "limit"}, {"offset=1.5", "offset"}] do
+        err =
+          conn
+          |> authed()
+          |> get("/v1/data/tags/#{@dataset}/focus?#{query}")
+          |> json_response(400)
+          |> Map.fetch!("error")
+
+        assert err["code"] == "malformed"
+        assert err["details"]["parameter"] == key
+      end
+    end
+
+    test "an anonymous ?limit=abc still 404s: the existence gate runs first", %{conn: conn} do
+      conn
+      |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+      |> json_response(404)
+    end
   end
 
   describe "manifest" do

@@ -17,6 +17,7 @@ defmodule BarkparkWeb.QueryController do
   alias BarkparkWeb.Http.IfNoneMatch
   alias BarkparkWeb.ReadPerspective
   alias BarkparkWeb.StrictReadParams
+  alias BarkparkWeb.TagDocsPage
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -905,29 +906,25 @@ defmodule BarkparkWeb.QueryController do
 
   Published-only (`published_only: true` — same by-design posture as
   `tag_browse`); tenancy threads `scope_opts/1` exactly like `backlinks/2`;
-  auth mirrors a doc read: preview or a token, otherwise 404
-  (existence-hiding).
+  auth mirrors a doc read: preview or a token, otherwise 404 (existence-hiding),
+  then a non-integer `?limit`/`?offset` is a 400. Paged: `BarkparkWeb.TagDocsPage`.
   """
   def tag_docs(conn, %{"dataset" => dataset, "tag" => tag} = params) do
-    if preview?(conn) or authed?(conn) do
+    with true <- (preview?(conn) or authed?(conn)) || {:error, :not_found},
+         nil <- StrictReadParams.refuse_malformed_int(conn, params, ["limit", "offset"]) do
       # See `read_region/3`. Same derivation as `tag_browse/2`; an empty
       # `documents` list here says "no document carries this tag".
       read_region(:tag_docs, "tag_docs/2 (dataset=#{inspect(dataset)} tag=#{inspect(tag)})", fn ->
-        docs =
-          Content.docs_with_tag(
-            tag,
-            parse_types(params["type"]),
-            dataset,
-            [order: :strength, published_only: true] ++ scope_opts(conn)
-          )
+        window = TagDocsPage.window(params)
+        opts = [order: :strength, published_only: true] ++ TagDocsPage.read_opts(window)
+        types = parse_types(params["type"])
+        docs = Content.docs_with_tag(tag, types, dataset, opts ++ scope_opts(conn))
 
         json(conn, %{
-          result: %{tag: tag, documents: docs, count: length(docs)},
+          result: TagDocsPage.result(tag, docs, window),
           syncTags: ["bp:ds:#{dataset}:tags:#{tag}"]
         })
       end)
-    else
-      {:error, :not_found}
     end
   end
 
