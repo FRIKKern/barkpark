@@ -200,7 +200,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   plain range would.
 
     * `UNIQUE(range)` — the range's non-blank values in coordinate order,
-      duplicates dropped keeping first occurrence.
+      duplicates (text in any case, 1 and 1.0) dropped keeping the first.
     * `SORT(range, [sort_index], [sort_order], [by_col])` — Excel's form:
       whole rows move together, ordered by column `sort_index` (default `1`);
       `sort_order` `-1` descends; a truthy `by_col` sorts columns by row
@@ -461,7 +461,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
-  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit}
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit, UniqueKey}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -4113,7 +4113,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp call("UNIQUE", [ast], ctx) do
     case flat_values(ast, ctx) do
       {:error, _} = e -> e
-      {:ok, vals} -> {:array, vals |> Enum.uniq() |> Enum.map(&[&1])}
+      {:ok, vals} -> {:array, vals |> Enum.uniq_by(&UniqueKey.key/1) |> Enum.map(&[&1])}
     end
   end
 
