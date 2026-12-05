@@ -43,9 +43,11 @@ defmodule Barkpark.Content.Lifecycle do
     Document,
     DraftId,
     EmptyListMembers,
+    FieldErrors,
     PrePublishFences,
     Sheets,
     StrengthenOnPublish,
+    TypeShape,
     Writer,
     WriteScope
   }
@@ -169,7 +171,7 @@ defmodule Barkpark.Content.Lifecycle do
     with {:ok, draft} <- prepare_paper_render_shapes(draft, type),
          draft = StrengthenOnPublish.strengthen(draft, dataset, opts),
          :ok <- ensure_bound_title_agrees(draft),
-         :ok <- ensure_no_empty_list_members(draft, type, dataset, opts),
+         :ok <- ensure_publishable_content(draft, type, dataset, opts),
          :ok <- PrePublishFences.run(fences, :door, [type, draft, published, opts]) do
       publish_after_gate(draft, pid, type, dataset, opts, published, fences)
     end
@@ -180,21 +182,35 @@ defmodule Barkpark.Content.Lifecycle do
   # fills a new row in; publishing it would hand that `null` to every site
   # that loops over the list. Refused for every door (Studio, mutate, CLI),
   # before any hook fires, with one field-level message per empty row.
-  defp ensure_no_empty_list_members(%{content: content}, type, dataset, opts)
+  defp ensure_publishable_content(%{content: content}, type, dataset, opts)
        when is_map(content) do
     scope = Keyword.take(opts, [:workspace_id, :project_id])
 
     # `resolve_schema/3` (tenant → workspace → global), so a globally declared
     # type is checked in every workspace, as the status-field door does.
-    with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         [_ | _] = findings <- EmptyListMembers.findings(content, schema) do
-      {:error, {:empty_list_members, EmptyListMembers.error_map(findings)}}
-    else
+    case Content.resolve_schema(type, dataset, scope) do
+      {:ok, schema} -> publishable(content, schema)
       _ -> :ok
     end
   end
 
-  defp ensure_no_empty_list_members(_draft, _type, _dataset, _opts), do: :ok
+  defp ensure_publishable_content(_draft, _type, _dataset, _opts), do: :ok
+
+  # A url field must hold an absolute http or https address to publish, the
+  # rule the Studio's Validation panel already greys Publish out on
+  # (`TypeShape`). Saves stay free, so a stored draft keeps saving.
+  defp publishable(content, schema) do
+    case {EmptyListMembers.findings(content, schema), TypeShape.findings(content, schema)} do
+      {[_ | _] = empty, _} ->
+        {:error, {:empty_list_members, EmptyListMembers.error_map(empty)}}
+
+      {[], [_ | _] = bad} ->
+        {:error, {:schema_validation_failed, FieldErrors.add_findings(%{}, bad), bad}}
+
+      _ ->
+        :ok
+    end
+  end
 
   # THE GATE'S SCOPE DESCENDS FROM THE READER, NOT FROM THE WRITER'S KEY.
   #
