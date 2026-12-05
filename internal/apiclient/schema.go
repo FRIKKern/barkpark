@@ -89,6 +89,9 @@ type Schema struct {
 	Singleton   bool
 	Fields      []Field
 	ListPreview ListPreview
+	// Orderings is the schema's desk.orderings, the sort of its desk list when
+	// the desk node declares none (nil = none declared).
+	Orderings []Ordering
 }
 
 // LoadSchemas fetches schema definitions for the Client's current scope. It
@@ -142,7 +145,11 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 			// {"field": f, "prefix": p} — kept raw here, shaped by
 			// parseListPreview below.
 			ListPreview map[string]json.RawMessage `json:"listPreview"`
-			Fields      []struct {
+			// desk.orderings, kept raw and read tolerantly by ParseOrderings.
+			Desk struct {
+				Orderings json.RawMessage `json:"orderings"`
+			} `json:"desk"`
+			Fields []struct {
 				Name  string `json:"name"`
 				Title string `json:"title"`
 				Type  string `json:"type"`
@@ -177,6 +184,7 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 			Visibility:  as.Visibility,
 			Singleton:   as.Singleton,
 			ListPreview: parseListPreview(as.ListPreview),
+			Orderings:   ParseOrderings(as.Desk.Orderings),
 		}
 		for _, af := range as.Fields {
 			s.Fields = append(s.Fields, Field{
@@ -216,8 +224,11 @@ type DeskNode struct {
 	// object ({"status":"draft"}) — the server's tree carries both shapes.
 	// FilterString() normalizes; raw keeps the decode tolerant.
 	Filter json.RawMessage `json:"filter,omitempty"`
-	Items  []DeskNode      `json:"items,omitempty"`
-	Child  *DeskNode       `json:"child,omitempty"`
+	// Orderings is the list's declared sort ([{"field","direction"}]); raw so
+	// a misdeclared entry never fails the tree decode (ParseOrderings reads it).
+	Orderings json.RawMessage `json:"orderings,omitempty"`
+	Items     []DeskNode      `json:"items,omitempty"`
+	Child     *DeskNode       `json:"child,omitempty"`
 }
 
 // FilterString renders the node's filter as the TUI's "field=value" form.
