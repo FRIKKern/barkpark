@@ -3236,7 +3236,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp call("TRIM", [s], ctx) do
     case eval_text(s, ctx) do
       {:error, _} = e -> e
-      txt -> txt |> String.trim() |> String.replace(~r/ +/, " ")
+      txt -> txt |> String.trim(" ") |> String.replace(~r/ +/, " ")
     end
   end
 

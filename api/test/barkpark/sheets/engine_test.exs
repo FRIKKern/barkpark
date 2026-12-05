@@ -1192,6 +1192,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "TRIM strips ends and collapses internal runs" do
       assert eval!(~s{TRIM("  a   b  ")}) == "a b"
+      assert eval!(~s{TRIM("  a   b ")}) == "a b"
+    end
+
+    test "TRIM removes only spaces, as Excel does" do
+      assert eval!(~s{LEN(TRIM(CHAR(160)&"x"))}) == 2
+      assert eval!(~s{LEN(TRIM(CHAR(9)&"x"))}) == 2
+      assert eval!(~s{LEN(TRIM("x"&CHAR(10)))}) == 2
     end
 
     test "UPPER / LOWER" do
