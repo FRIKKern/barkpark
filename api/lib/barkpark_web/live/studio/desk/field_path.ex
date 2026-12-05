@@ -9,8 +9,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldPath do
   first group with nothing focused. Now, when the editor opens the
   document (`EditorHost.edit/2`):
 
-    * the field's own group is chosen when a group is chosen and it is
-      another one (All fields for a field in none), as TanStack's;
+    * the field's own group is chosen when a group is chosen and the field
+      is not in it (All fields for a field in none), as TanStack's; a field
+      in several groups keeps the shown tab when that is one of them;
     * the page is told to jump to it (`desk-goto-field`, the panel's own
       jump in `bp-desk-validation.js`): every folded fieldset, object and
       array row on the way opens, an item's dialog opens, and the field
@@ -41,13 +42,15 @@ defmodule BarkparkWeb.Studio.Desk.FieldPath do
     end
   end
 
-  # The field's own group when a group is chosen and it is another (nil:
-  # All fields, for a field in none).
+  # The field's first group when a group is chosen and the field is not in
+  # it (nil: All fields, for a field in none). A field in several groups, as
+  # Sanity allows, keeps a shown tab that is one of them.
   defp group(socket, schema, field) do
     shown = FieldGroups.current(schema, socket.assigns[:nav_group], socket.assigns[:editor_form])
-    own = group_of(field)
 
-    if shown && shown != own, do: assign(socket, :nav_group, own), else: socket
+    if shown && not FieldGroups.in_group?(field, shown),
+      do: assign(socket, :nav_group, group_of(field)),
+      else: socket
   end
 
   defp group_of(%{"group" => group}) when is_binary(group) and group != "", do: group
