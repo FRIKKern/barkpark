@@ -13,8 +13,11 @@ defmodule Barkpark.Groq.Parser do
   `[$start...$end]` sees constant numbers. A parameter the caller did not send is
   a parse error, which is how Sanity's API answers it.
 
-  `parse/2` returns `{:ok, tree}` or `{:error, %{description, start, end}}` with
-  byte offsets into the query.
+  `parse/3` returns `{:ok, tree}` or `{:error, %{description, start, end}}` with
+  byte offsets into the query. The option `mode: :delta` parses a webhook or
+  listen filter as groq-js does: `before()` and `after()` read the two versions
+  of the document, and `delta::changedAny(sel)` / `delta::changedOnly(sel)` are
+  `diff::changedAny(before(), after(), sel)` and its `changedOnly` twin.
 
   ## Tree nodes
 
@@ -67,7 +70,7 @@ defmodule Barkpark.Groq.Parser do
     "string" => %{"lower" => 1, "upper" => 1, "split" => 2, "startsWith" => 2},
     "array" => %{"join" => 2, "compact" => 1, "unique" => 1, "intersects" => 2},
     "pt" => %{"text" => 1},
-    "delta" => %{"operation" => :any},
+    "delta" => %{"operation" => 0},
     "diff" => %{"changedAny" => 3, "changedOnly" => 3},
     "media" => %{"aspect" => 2},
     "sanity" => %{
@@ -112,10 +115,19 @@ defmodule Barkpark.Groq.Parser do
 
   @doc """
   Parses `query` with the JSON-decoded `params` map (keys without the `$`).
+  Options: `mode: :delta` (see the module doc).
   """
-  @spec parse(String.t(), map()) :: {:ok, tree()} | {:error, parse_error()}
-  def parse(query, params \\ %{}) when is_binary(query) and is_map(params) do
-    ctx = %{params: params, allow_boost: false, fns: nil, fn_param: nil}
+  @spec parse(String.t(), map(), keyword()) :: {:ok, tree()} | {:error, parse_error()}
+  def parse(query, params \\ %{}, opts \\ [])
+      when is_binary(query) and is_map(params) and is_list(opts) do
+    ctx = %{
+      params: params,
+      allow_boost: false,
+      fns: nil,
+      fn_param: nil,
+      delta: Keyword.get(opts, :mode) == :delta
+    }
+
     pos = skip_ws(query, 0)
 
     # Custom functions first (`fn ns::name($p) = body;`). The definitions are
@@ -385,15 +397,31 @@ defmodule Barkpark.Groq.Parser do
     p = expect_diff_comma!(s, skip_ws(s, p), start, open)
     {rhs, p, _} = parse_expr(s, p, 0, ctx)
     p = expect_diff_comma!(s, skip_ws(s, p), start, open)
+    {sel, p} = parse_last_selector(s, p, ctx, "three arguments expected", start, open)
+    {{:func, "diff", name, [lhs, rhs, sel]}, p}
+  end
 
+  # Delta mode: `delta::changedAny(sel)` is `diff::changedAny(before(), after(), sel)`.
+  defp parse_delta_call(s, name, start, open, ctx) do
+    if at(s, skip_ws(s, open + 1)) == ?),
+      do: throw({:groq_parse_error, "one argument expected", start, open})
+
+    p = skip_ws(s, open + 1)
+    {sel, p} = parse_last_selector(s, p, ctx, "one argument expected", start, open)
+    versions = [{:func, "global", "before", []}, {:func, "global", "after", []}]
+    {{:func, "diff", name, versions ++ [sel]}, p}
+  end
+
+  # The selector that ends a diff call, and its closing `)`.
+  defp parse_last_selector(s, p, ctx, count_message, start, open) do
     Process.put(:groq_selector_steps, 0)
     {sel, p} = parse_selector(s, p, ctx)
     Process.delete(:groq_selector_steps)
     p = skip_ws(s, p)
 
     case at(s, p) do
-      ?) -> {{:func, "diff", name, [lhs, rhs, {:selector, sel}]}, p + 1}
-      ?, -> throw({:groq_parse_error, "three arguments expected", start, open})
+      ?) -> {{:selector, sel}, p + 1}
+      ?, -> throw({:groq_parse_error, count_message, start, open})
       _ -> throw({:groq_parse_error, "invalid selector", p, p + 1})
     end
   end
@@ -999,6 +1027,21 @@ defmodule Barkpark.Groq.Parser do
     if user_fn?(ctx.fns, "diff", name),
       do: parse_call_args(s, "diff", name, start, open, ctx),
       else: parse_diff_call(s, name, start, open, ctx)
+  end
+
+  # Outside delta mode these stay undefined functions, as on Sanity.
+  defp parse_func_call(s, "delta", name, start, open, %{delta: true} = ctx)
+       when name in ["changedAny", "changedOnly"] do
+    if user_fn?(ctx.fns, "delta", name),
+      do: parse_call_args(s, "delta", name, start, open, ctx),
+      else: parse_delta_call(s, name, start, open, ctx)
+  end
+
+  defp parse_func_call(s, "global", name, start, open, %{delta: true} = ctx)
+       when name in ["before", "after"] do
+    {args, p} = parse_args(s, open, ctx)
+    check_arity!("global", name, 0, length(args), start)
+    {{:func, "global", name, []}, p}
   end
 
   defp parse_func_call(s, namespace, name, start, open, ctx),
