@@ -54,13 +54,18 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
   // census is set, which is given both pages (docs/PARTS.md "The top layer").
   const ref = await context.newPage()
-  await ref.setContent('<!doctype html><html><head></head><body></body></html>')
+  // An empty page beside the showroom that loads its faces (build/showroom.mjs writes it), so a label drawn alone
+  // is drawn in the face the page draws it in.
+  await limit(ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page')
+  await ref.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
   // What can enter the top layer is watched from the first frame (layers.mjs census).
   page.barkCensus = await installCensus(page, [page, ref], { script: js })
   // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
   page.barkPlacement = () => page.barkCensus.placement(ctx.part)
   await limit(page.goto(ctx.url), 15000, 'opening the showroom')
   if (js) await page.waitForSelector('html[data-ready]', { timeout: 15000 })
+  // With no script the page has no ready mark: its faces are loaded here before anything is read.
+  else await page.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
   if (js && ctx.styles) {
     page.barkStyles = await styleReader(page)
     await assertStyles(page, ctx.styles, 'once the demo ran')

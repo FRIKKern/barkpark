@@ -42,4 +42,7 @@ if (controls) {
   })
 }
 apply(read())
-requestAnimationFrame(() => html.setAttribute('data-ready', ''))
+// Ready once every face has loaded, so nothing reads or pictures a label in a face about to swap.
+Promise.all([...document.fonts].map((f) => f.load()))
+  .catch(() => {})
+  .then(() => requestAnimationFrame(() => html.setAttribute('data-ready', '')))
