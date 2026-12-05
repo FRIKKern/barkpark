@@ -93,7 +93,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       splice), `REPT` (capped at 32,767 chars), `PROPER`, and `VALUE`
       (numeric text, trailing `%` scales by 1/100). Scalars coerce through
       the `&` operator's text rule; a range argument is `#VALUE!` except in
-      `TEXTJOIN`, which flattens it.
+      `TEXTJOIN`, which flattens it. `TEXTBEFORE`/`TEXTAFTER`/`TEXTSPLIT`: `TextSplit`.
     * Dates — `DATE(y, m, d)` (an impossible date is `#VALUE!`), `YEAR`,
       `MONTH`, `DAY` (of a date/datetime cell), and the volatile `TODAY`
       (no args) and `NOW` (no args). The time side: `HOUR`/`MINUTE`/`SECOND`
@@ -460,9 +460,10 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
-  alias Barkpark.Plugins.Sheets.ArrayFilter
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, TextSplit}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
+  import Barkpark.Plugins.Sheets.FnSpec
 
   # Excel grid bounds: column XFD, row 1_048_576.
   @max_col 16_384
@@ -497,7 +498,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 COUNTIFS SUMIFS AVERAGEIFS
                 MEDIAN SMALL LARGE PERCENTILE QUARTILE
                 MODE RANK VAR STDEV VARP STDEVP SPARKLINE
-                UNIQUE SORT FILTER SEQUENCE COUNTUNIQUE
+                UNIQUE SORT FILTER SEQUENCE COUNTUNIQUE TEXTBEFORE TEXTAFTER TEXTSPLIT
                 MOD POWER SQRT PRODUCT SIGN CEILING FLOOR TRUNC LN LOG EXP
                 HOUR MINUTE SECOND WEEKDAY EDATE EOMONTH
                 XOR IFNA COUNTBLANK ISEVEN ISODD
@@ -1147,13 +1148,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ]
+    ] ++ TextSplit.specs()
   end
-
-  defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
-  defp farg(name), do: %{name: name, optional: false, variadic: false}
-  defp fopt(name), do: %{name: name, optional: true, variadic: false}
-  defp frest(name), do: %{name: name, optional: true, variadic: true}
 
   @doc """
   The engine's error vocabulary — every `"#…!"` string a computed cell can
@@ -4169,6 +4165,9 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       _ -> err(:value)
     end
   end
+
+  defp call(f, args, ctx) when f in ~w(TEXTBEFORE TEXTAFTER TEXTSPLIT),
+    do: TextSplit.call(f, args, ctx, &eval/2, &eval_text/2)
 
   # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE/SORT
   # (which flatten to a vector) this is genuinely 2-D, so it reads the argument
