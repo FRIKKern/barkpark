@@ -31,7 +31,9 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     * number formats → `"fmt"` hints via `Barkpark.Plugins.Sheets.Fmt`
     * column widths → `"col_widths"` (px ≈ width-units × 7, the xlsx
       character-width convention; the export half divides by the same
-      factor, so widths round-trip exactly)
+      factor, so widths round-trip exactly; a `<col>` run marked
+      `customWidth="0"` or `"false"` — LibreOffice's default-width runs —
+      is skipped, so only columns the user resized are stored)
     * row heights → `"row_heights"` (px = round(pt ÷ 0.75), the point↔px
       convention at 96dpi; ONLY `<row>`s carrying `customHeight="1"` (or
       `"true"`, as LibreOffice writes it) are read — an auto-fit row
@@ -788,9 +790,11 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     # 2_000_000_000) would build a ~2-billion-entry map here — a whole-BEAM
     # OOM bomb that runs before the cell_cap. Clamp both ends to the Excel
     # grid; `Kernel.max(min)` keeps a hostile `max < min` from producing a
-    # descending range.
+    # descending range. A run marked `customWidth` "0"/"false" is a
+    # default-width span (LibreOffice writes `min=1 max=1025`), not a resize.
     col_widths =
       for col <- root |> child_named("cols") |> children_named("col"),
+          attr(col, "customWidth") not in ["0", "false"],
           w = to_num(attr(col, "width")),
           w != nil and w > 0,
           min = to_int(attr(col, "min")),

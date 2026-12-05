@@ -313,6 +313,22 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
 
       assert map_size(hd(content["tabs"])["col_widths"]) == max_col
     end
+
+    test "a customWidth=\"false\" default-width <col> run is skipped" do
+      # LibreOffice writes default-width runs like this one; only the
+      # resized column is stored.
+      {:ok, binary} = XlsxExport.to_binary(%{})
+
+      content =
+        binary
+        |> patch_cols(
+          ~s(<cols><col min="1" max="1025" width="11.5" customWidth="false"/>) <>
+            ~s(<col min="2" max="2" width="20" customWidth="true"/></cols>)
+        )
+        |> import!()
+
+      assert hd(content["tabs"])["col_widths"] == %{"2" => 140}
+    end
   end
 
   # Rebuild an exported package with a <cols> block spliced in before
