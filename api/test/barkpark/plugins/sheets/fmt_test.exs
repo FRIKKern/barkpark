@@ -193,8 +193,18 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
       assert Fmt.num_format("currency", "EUR") == "€#,##0.00"
       assert Fmt.num_format("currency", "GBP") == "£#,##0.00"
       assert Fmt.num_format("currency", "NOK") == "#,##0.00\" kr\""
-      assert Fmt.num_format("currency", "SEK") == "#,##0.00\" kr\""
-      assert Fmt.num_format("currency", "DKK") == "#,##0.00\" kr\""
+      assert Fmt.num_format("currency", "SEK") == "#,##0.00 [$kr-41D]"
+      assert Fmt.num_format("currency", "DKK") == "#,##0.00 [$kr-406]"
+    end
+
+    test "currency_code/1 reads each export format back to its own code" do
+      for code <- Fmt.currency_codes() -- ["USD"] do
+        assert Fmt.currency_code(Fmt.num_format("currency", code)) == code
+      end
+
+      assert Fmt.currency_code("$#,##0.00") == nil
+      assert Fmt.currency_code("[$kr-414] #,##0.00") == "NOK"
+      assert Fmt.currency_code(nil) == nil
     end
 
     test "nil / unrecognized cur is the pre-existing canonical $ format" do

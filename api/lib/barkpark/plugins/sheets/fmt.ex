@@ -100,8 +100,8 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
     "EUR" => "€#,##0.00",
     "GBP" => "£#,##0.00",
     "NOK" => "#,##0.00\" kr\"",
-    "SEK" => "#,##0.00\" kr\"",
-    "DKK" => "#,##0.00\" kr\""
+    "SEK" => "#,##0.00 [$kr-41D]",
+    "DKK" => "#,##0.00 [$kr-406]"
   }
 
   @doc "The ISO 4217 currency codes a \"currency\" cell's \"cur\" may name."
@@ -149,6 +149,29 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   end
 
   def classify_format(_), do: nil
+
+  @doc """
+  A currency format string → the `"cur"` code it names, or `nil` for the
+  plain `$` (implicit USD) and anything unrecognized. The import twin of
+  `num_format/2`: SEK and DKK share "kr" with NOK, so they are told apart by
+  their locale tag (`[$kr-41D]` Swedish, `[$kr-406]` Danish); any other "kr"
+  reads as NOK.
+  """
+  @spec currency_code(term()) :: String.t() | nil
+  def currency_code(code) when is_binary(code) do
+    s = String.downcase(code)
+
+    cond do
+      String.contains?(s, "[$kr-41d]") -> "SEK"
+      String.contains?(s, "[$kr-406]") -> "DKK"
+      String.contains?(s, "€") -> "EUR"
+      String.contains?(s, "£") -> "GBP"
+      String.contains?(s, "kr") -> "NOK"
+      true -> nil
+    end
+  end
+
+  def currency_code(_), do: nil
 
   @doc """
   fmt class → the canonical xlsx format string (nil for general/unknown).
