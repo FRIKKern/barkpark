@@ -73,3 +73,29 @@ func TestLoadSchemasDecodesSingleton(t *testing.T) {
 			by["settings"].Title, by["post"].Title)
 	}
 }
+
+// desk.authorCreatable: false reaches the caller; true or a missing key
+// stays creatable.
+func TestLoadSchemasDecodesAuthorCreatable(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"schemas": []map[string]any{
+				{"name": "form", "desk": map[string]any{"authorCreatable": false}},
+				{"name": "post", "desk": map[string]any{"authorCreatable": true}},
+				{"name": "page"},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	got, err := New(Config{BaseURL: srv.URL, Token: "t"}).LoadSchemas()
+	if err != nil || len(got) != 3 {
+		t.Fatalf("LoadSchemas: %d schemas, err %v", len(got), err)
+	}
+	want := map[string]bool{"form": true, "post": false, "page": false}
+	for _, s := range got {
+		if s.NotAuthorCreatable != want[s.Name] {
+			t.Errorf("%s: NotAuthorCreatable = %v, want %v", s.Name, s.NotAuthorCreatable, want[s.Name])
+		}
+	}
+}

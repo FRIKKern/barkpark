@@ -486,6 +486,13 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "n":
 		if m.focus.Target == FocusPane && m.focus.PaneIndex < len(m.panes) &&
 			m.panes[m.focus.PaneIndex].IsDocList {
+			pane := m.panes[m.focus.PaneIndex]
+			if pane.Node != nil {
+				if why := deskWithholdsCopy(pane.Node.TypeName); why != "" {
+					m.setStatus("new document refused: "+why+".", true)
+					return m, nil
+				}
+			}
 			m.startCreateDoc()
 			return m, textinput.Blink
 		}
