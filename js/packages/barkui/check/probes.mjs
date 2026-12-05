@@ -286,7 +286,8 @@ export function installHelpers(lists) {
 
   /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. On a knit box, whose clip would
       cut that ring away, the ring is drawn inside it, under the box's own edge: the ring's edge, then a solid gap in
-      the ground's colour, against which the edge is measured; no halo. Its `ratio` is the edge against the ground;
+      the ground's colour; no halo. The edge is measured against that gap and against the ground the box sits on, the lower of
+      the two, so a ring on a box whose ground matches it is red. Its `ratio` is that reading;
       every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
     const s = getComputedStyle(el)
@@ -316,7 +317,7 @@ export function installHelpers(lists) {
       if (kEdge.spread < 2 || kEdge.color !== want('--ui-ring-border')) return { fail: `knit edge ${kEdge.spread}px ${kEdge.color} is not a 2px --ui-ring-border edge` }
       if (kGap.spread - kEdge.spread < 2 || rgba(kGap.color)[3] < 1 || kGap.color !== want('--ui-background')) return { fail: `knit gap ${kGap.color} ${kGap.spread - kEdge.spread}px is not a 2px --ui-background gap inside the edge` }
       if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
-      const kRatio = against(kEdge.color, over(rgba(want('--ui-background')), ground))
+      const kRatio = Math.min(against(kEdge.color, over(rgba(want('--ui-background')), ground)), against(kEdge.color, ground))
       if (kRatio < 3) return { fail: `knit edge ${kRatio.toFixed(2)}:1 against the ground, needs 3:1`, ratio: kRatio }
       return { ratio: kRatio }
     }
