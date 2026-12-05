@@ -76,3 +76,23 @@ test("a popular query outranks an incidental word at the same distance", () => {
 test("returns null when no candidate is within the distance budget", () => {
   assert.equal(suggestCorrection(args({ query: "headless", corpus: ["kubernetes"] })), null);
 });
+
+test("suggests a popular word with æ, ø or å (blabær → blåbær)", () => {
+  assert.equal(
+    suggestCorrection(args({ query: "blabær", popular: [{ query: "blåbær", count: 4, resultCount: 2 }] })),
+    "blåbær",
+  );
+});
+
+test("a word with æ, ø or å found in the results is not a typo", () => {
+  assert.equal(suggestCorrection(args({ query: "ærlig", hits: [hit("Vær ærlig")] })), null);
+});
+
+test("never suggests a fragment cut at æ, ø or å", () => {
+  // The ASCII split turned "Søttkaker" into "s" and "ttkaker".
+  assert.equal(
+    suggestCorrection(args({ query: "søtkaker", hits: [hit("Søttkaker til jul")] })),
+    "søttkaker",
+  );
+  assert.equal(suggestCorrection(args({ query: "ttkakr", hits: [hit("Søttkaker til jul")] })), null);
+});

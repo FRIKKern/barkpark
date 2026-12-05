@@ -40,9 +40,10 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Split free text into lowercased word tokens (letters/digits/hyphen). */
+/** Split free text into lowercased word tokens (Unicode letters, marks, digits,
+ * hyphen), so "blåbær" stays one word instead of "bl" and "b". */
 function words(text: string): string[] {
-  return text.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  return text.toLowerCase().split(/[^\p{L}\p{M}\p{N}-]+/u).filter(Boolean);
 }
 
 export interface SuggestArgs {
@@ -80,14 +81,18 @@ export function suggestCorrection({
     .map((h) => `${h.title} ${h.excerpt ?? ""}`)
     .join(" ")
     .toLowerCase();
-  if (new RegExp(`\\b${escapeRegExp(term)}\\b`).test(resultText)) return null;
+  // `\b` only knows ASCII word characters, so it finds no edge next to æ, ø or
+  // å; mark the word edges with Unicode letter/digit classes instead.
+  const edge = "[^\\p{L}\\p{M}\\p{N}]";
+  const found = new RegExp(`(?:^|${edge})${escapeRegExp(term)}(?=${edge}|$)`, "u");
+  if (found.test(resultText)) return null;
 
   // Candidate corrections, weighted: popular successful queries rank above
   // incidental words pulled from the result titles/excerpts.
   const candidates = new Map<string, number>();
   const consider = (w: string, weight: number) => {
     const k = w.toLowerCase();
-    if (k.length >= MIN_LEN && /^[a-z][a-z0-9-]*$/.test(k)) {
+    if (k.length >= MIN_LEN && /^\p{L}[\p{L}\p{M}\p{N}-]*$/u.test(k)) {
       candidates.set(k, Math.max(candidates.get(k) ?? 0, weight));
     }
   };
