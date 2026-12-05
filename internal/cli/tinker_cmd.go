@@ -3,7 +3,9 @@ package cli
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"sort"
@@ -11,6 +13,14 @@ import (
 
 	"github.com/FRIKKern/barkpark/internal/manifest"
 )
+
+// tinkerStdin is where the REPL reads its lines; a test swaps it for a reader.
+var tinkerStdin io.Reader = os.Stdin
+
+// tinkerMaxLine caps one REPL line. bufio.Scanner's default is 64 KB, and a
+// pasted `mutate` with a large document blew past it: Scan() returned false, the
+// loop took that as EOF and exited 0 having sent nothing.
+const tinkerMaxLine = 16 << 20
 
 // runTinker is the `bp tinker [--dataset <ds>] [--perspective <p>]` built-in: an
 // interactive, authenticated REPL against a live dataset. It resolves the same
@@ -101,11 +111,12 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 		out.errf("types: %s", strings.Join(schemaNames, ", "))
 	}
 
-	scanner := bufio.NewScanner(os.Stdin)
+	scanner := bufio.NewScanner(tinkerStdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), tinkerMaxLine)
 	for {
 		fmt.Fprint(out.stderr, "tinker> ")
 		if !scanner.Scan() {
-			break // EOF (Ctrl-D)
+			break // EOF (Ctrl-D), or a read error checked below
 		}
 		verb, rest, _ := parseTinkerLine(scanner.Text())
 		switch verb {
@@ -168,6 +179,14 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 				out.errf("unknown command %q — type `help`", verb)
 			}
 		}
+	}
+	if err := scanner.Err(); err != nil {
+		if errors.Is(err, bufio.ErrTooLong) {
+			out.userErr("tinker: input line is over %d MB; nothing from it was sent", tinkerMaxLine>>20)
+			return exitUsage
+		}
+		out.userErr("tinker: reading input: %v", err)
+		return exitGeneric
 	}
 	return exitOK
 }
