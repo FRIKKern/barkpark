@@ -446,9 +446,9 @@ func (m *model) rebuildPanes() {
 			// zero docs, and leaving selectedDoc nil sends renderEditor to the
 			// "select a document" splash — indistinguishable from a type that
 			// genuinely holds none.
-			docs, outcome := m.ds.QueryResult(child.TypeName, "")
-			if len(docs) > 0 {
-				m.selectedDoc = &docs[0]
+			doc, outcome := m.singletonDoc(child)
+			if doc != nil {
+				m.selectedDoc = doc
 			} else if outcome.Failed() {
 				m.docReadFailed = true
 			}

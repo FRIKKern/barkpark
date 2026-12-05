@@ -209,6 +209,9 @@ type DeskNode struct {
 	Icon     string `json:"icon,omitempty"`
 	Type     string `json:"type"`
 	TypeName string `json:"typeName,omitempty"`
+	// DocID is the document a singleton ("document" node) opens: the desk's
+	// declared documentId, or the type name when none was declared.
+	DocID string `json:"docId,omitempty"`
 	// Filter arrives as EITHER a "field=value" string or a filter-map
 	// object ({"status":"draft"}) — the server's tree carries both shapes.
 	// FilterString() normalizes; raw keeps the decode tolerant.
