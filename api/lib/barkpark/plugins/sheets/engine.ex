@@ -4941,7 +4941,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # before rounding — 1.005*100 is 100.49999999999999 in IEEE, but Excel
   # rounds the DECIMAL 100.5, so ROUND(1.005,2) = 1.01, never 1.0.
   defp fn_round(x, n) when n >= 0 and is_integer(x), do: x
-  defp fn_round(x, 0), do: round(x)
+  defp fn_round(x, 0), do: round(Sheets.sig15(x))
 
   defp fn_round(x, n) when n > 0 do
     # Cap the scale exponent: rounding a representable float beyond ~300 decimals
@@ -4959,7 +4959,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # +1-ulp scaling like 1.1*100 = 110.00000000000001 must not ceil an extra
   # step) but rounds away from zero at the scaled precision.
   defp fn_roundup(x, n) when n >= 0 and is_integer(x), do: x
-  defp fn_roundup(x, 0), do: ceil_away(x)
+  defp fn_roundup(x, 0), do: ceil_away(Sheets.sig15(x))
 
   defp fn_roundup(x, n) when n > 0 do
     p = Integer.pow(10, min(n, 300))
@@ -4974,7 +4974,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # ROUNDDOWN mirrors fn_round (sig15: a -1-ulp scaling like 4.35*100 =
   # 434.99999999999994 must not trunc a step short) but rounds toward zero.
   defp fn_rounddown(x, n) when n >= 0 and is_integer(x), do: x
-  defp fn_rounddown(x, 0), do: trunc_toward(x)
+  defp fn_rounddown(x, 0), do: trunc_toward(Sheets.sig15(x))
 
   defp fn_rounddown(x, n) when n > 0 do
     p = Integer.pow(10, min(n, 300))

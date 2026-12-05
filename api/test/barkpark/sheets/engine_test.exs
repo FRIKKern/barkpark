@@ -1168,6 +1168,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # 4.35*100 = 434.99999999999994.
       assert eval!("ROUNDDOWN(4.35,2)") == 4.35
     end
+
+    test "0 digits round the 15-digit decimal view, as Excel does" do
+      # (0.1+0.2)*10 = 3.0000000000000004 — a naive ceil gives 4.
+      assert eval!("ROUNDUP((0.1+0.2)*10,0)") == 3
+      # 2.675*100 = 267.49999999999997 — a naive round gives 267.
+      assert eval!("ROUND(2.675*100,0)") == 268
+      # (0.7+0.1)*10 = 7.999999999999999 — a naive trunc gives 7.
+      assert eval!("TRUNC((0.7+0.1)*10)") == 8
+      assert eval!("ROUNDDOWN((0.7+0.1)*10,0)") == 8
+      assert eval!("ROUND(2.5,0)") == 3
+    end
   end
 
   describe "INT" do
