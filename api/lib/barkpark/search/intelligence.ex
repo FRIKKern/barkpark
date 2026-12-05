@@ -204,7 +204,7 @@ defmodule Barkpark.Search.Intelligence do
 
     period_start =
       case Keyword.get(opts, :period_start) do
-        %Date{} = date -> date
+        %Date{} = date -> snap_period_start(period, date)
         _ -> default_period_start(period)
       end
 
@@ -1187,9 +1187,22 @@ defmodule Barkpark.Search.Intelligence do
   # those raises (Protocol.UndefinedError → 500). Only a binary/atom is a valid
   # period key; anything else falls back to the default window, matching the
   # fail-open param idiom used elsewhere in the search stack.
-  defp normalize_period(period) when is_binary(period), do: period
-  defp normalize_period(period) when is_atom(period) and not is_nil(period), do: to_string(period)
+  # An unknown period string (`quarter`) is keyed nowhere: it used to be echoed
+  # back with empty topQueries while the rate window fell back to a week. It
+  # now reads the week window and says so; the HTTP layer answers 400 first.
+  defp normalize_period(period) when period in ["day", "week", "month"], do: period
+
+  defp normalize_period(period) when is_atom(period) and not is_nil(period),
+    do: period |> to_string() |> normalize_period()
+
   defp normalize_period(_), do: "week"
+
+  # A caller-supplied start lands on the key the crystallizer writes for its
+  # period (Monday for a week, the 1st for a month), so a mid-week date still
+  # finds that week's crystals instead of matching none.
+  defp snap_period_start("week", %Date{} = date), do: Date.beginning_of_week(date, :monday)
+  defp snap_period_start("month", %Date{} = date), do: Date.beginning_of_month(date)
+  defp snap_period_start(_day, %Date{} = date), do: date
 
   @doc """
   Escape ILIKE metacharacters (`\\`, `%`, `_`) in a user-typed prefix so it is

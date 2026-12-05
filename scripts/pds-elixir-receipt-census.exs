@@ -1798,17 +1798,18 @@ defmodule PDS.Census do
     %{
       key: {"api/lib/barkpark_web/controllers/search_controller.ex",
             "BarkparkWeb.SearchController.delete_search_synonym/2", "57054890", "120063507"},
-      basis_spans: [{685, 710}],
+      basis_spans: [{703, 728}],
       basis_token: "no failure reaches this receipt",
       class: "CATCH-ALL-TO-SUCCESS",
       confirmation: "declared",
       basis:
-        "the in-code ruling at :685-710, added by #18899 — three stated grounds, of which " <>
-          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :702. " <>
+        "the in-code ruling at :703-728, added by #18899 — three stated grounds, of which " <>
+          "the token anchors the third: `NO FAILURE REACHES THIS RECEIPT` on :720. " <>
           "RE-ANCHORED off :440-465 on task-3623955d22974d71 by +160 lines of search " <>
           "parameter parsing (match, suggest, facet, filter) above it, and off :600-625 " <>
           "on task-5ddc3e08684f0d48 by +41 lines (order), and off :641-666 on " <>
-          "task-3bbf99d2bce8ee51 by +44 lines (collapse).",
+          "task-3bbf99d2bce8ee51 by +44 lines (collapse), and off :685-710 by +18 lines " <>
+          "(insights period and periodStart checks).",
       why:
         "the arm fires and this row withholds the finding. The `_ws_id` head is NOT a " <>
           "failure sink: it is the non-nil half of the two-way split on token_workspace_id/1 " <>
