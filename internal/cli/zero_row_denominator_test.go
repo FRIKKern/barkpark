@@ -206,3 +206,33 @@ func TestUnfilteredURLOnlyReportsARealChange(t *testing.T) {
 		t.Fatalf("filter clause survived the strip: ok=%v %q", ok, bare)
 	}
 }
+
+// The probe reads the first page. A filtered read past the end of a type that
+// has rows must not probe at the same offset, else it reads an empty page and
+// says "0 of 0 ... about the collection, not the filter", which is false.
+func TestUnfilteredURLDropsThePagePosition(t *testing.T) {
+	const pastTheEnd = "https://x/v1/data/query/production/post?filter=a%3Db&limit=5&offset=500&cursor=c1"
+	bare, ok := unfilteredURL(pastTheEnd)
+	if !ok {
+		t.Fatal("a filtered url must report that its filter was removed")
+	}
+	for _, gone := range []string{"filter", "offset", "cursor"} {
+		if strings.Contains(bare, gone) {
+			t.Fatalf("%s survived the strip: %q", gone, bare)
+		}
+	}
+	if !strings.Contains(bare, "limit=5") {
+		t.Fatalf("the probe must keep the read's limit: %q", bare)
+	}
+
+	empty := `{"count":0,"documents":[],"hasMore":false,"limit":5,"offset":500}`
+	got := runZeroRowGuard(t, pastTheEnd, empty, func(probed string) ([]byte, bool) {
+		if strings.Contains(probed, "offset") {
+			return []byte(`{"documents":[],"count":0}`), true
+		}
+		return []byte(`{"documents":[{"_id":"a"},{"_id":"b"}],"count":2}`), true
+	})
+	if !strings.Contains(got, "0 of 2 rows matched") || strings.Contains(got, "0 of 0") {
+		t.Fatalf("want 0 of 2, never 0 of 0; got %q", got)
+	}
+}
