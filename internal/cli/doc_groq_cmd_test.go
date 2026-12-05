@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,15 +19,19 @@ import (
 )
 
 // docGroqServer answers the GROQ read with body (or bodyFor(n) for the n-th
-// read) and records every read's request URI. Under /v1/data/listen/ it sends
-// a welcome and one mutation, then holds the stream open.
+// read) and records every read's request URI; a POST read also records its
+// method, content type and body. Under /v1/data/listen/ it sends a welcome and
+// one mutation, then holds the stream open.
 type docGroqServer struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	uris    []string
+	posts   []docGroqPost
 	reads   atomic.Int32
 	bodyFor func(n int) string
 }
+
+type docGroqPost struct{ uri, contentType, body string }
 
 func newDocGroqServer(t *testing.T, bodyFor func(n int) string) *docGroqServer {
 	t.Helper()
@@ -38,13 +44,19 @@ func newDocGroqServer(t *testing.T, bodyFor func(n int) string) *docGroqServer {
 			<-r.Context().Done()
 			return
 		}
-		if r.URL.Path != "/v1/data/groq/production" {
+		get := r.Method == http.MethodGet && r.URL.Path == "/v1/data/groq/production"
+		post := r.Method == http.MethodPost && r.URL.Path == "/v2025-02-19/data/query/production"
+		if !get && !post {
 			http.NotFound(w, r)
 			return
 		}
+		b, _ := io.ReadAll(r.Body)
 		n := int(s.reads.Add(1))
 		s.mu.Lock()
 		s.uris = append(s.uris, r.URL.RequestURI())
+		if post {
+			s.posts = append(s.posts, docGroqPost{r.URL.RequestURI(), r.Header.Get("Content-Type"), string(b)})
+		}
 		body := s.bodyFor(n)
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -107,6 +119,60 @@ func TestDocGroqThreeQuerySourcesSendTheSameRequest(t *testing.T) {
 		if got != want {
 			t.Errorf("source %d sent %s\nwant %s", i, got, want)
 		}
+	}
+}
+
+// A short query goes as a GET. A 20 KB query full of quotes and spaces, whose
+// encoded GET would pass the server's request-line cap and answer 414, goes as
+// a POST on the dated query path with {query, params, perspective} as JSON.
+func TestDocGroqSendsAQueryTooLongForAGetAsAPost(t *testing.T) {
+	s := newDocGroqServer(t, docGroqBody(`[{"_id":"p1"}]`))
+	long := `*[title in [` + strings.Repeat(`"a b c", `, 2200) + `"end"]]`
+	if len(long) < 20_000 || len(long) > docGroqMaxQueryBytes {
+		t.Fatalf("the long query is %d bytes", len(long))
+	}
+	file := filepath.Join(t.TempDir(), "long.groq")
+	if err := os.WriteFile(file, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags := []string{"--params", `{"slug":"intro"}`, "--perspective", "drafts"}
+
+	code, _, stderr := runDocVerb(runDocGroq, s.ctx(), globals{}, append([]string{`*[_type == "post"]`}, flags...)...)
+	if code != exitOK {
+		t.Fatalf("short query: exit = %d, stderr=%s", code, stderr)
+	}
+	code, stdout, stderr := runDocVerb(runDocGroq, s.ctx(), globals{}, append([]string{"--query-file", file}, flags...)...)
+	if code != exitOK {
+		t.Fatalf("long query: exit = %d, stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "p1") {
+		t.Errorf("the long query's result was not printed: %q", stdout)
+	}
+
+	sent := s.sent()
+	if len(sent) != 2 || !strings.HasPrefix(sent[0], "/v1/data/groq/production?") {
+		t.Fatalf("reads = %v, want the short query as a GET first", sent)
+	}
+	s.mu.Lock()
+	posts := append([]docGroqPost(nil), s.posts...)
+	s.mu.Unlock()
+	if len(posts) != 1 {
+		t.Fatalf("posts = %d, want 1 (the long query)", len(posts))
+	}
+	p := posts[0]
+	if p.uri != "/v2025-02-19/data/query/production" || p.contentType != "application/json" {
+		t.Errorf("POST %s with Content-Type %q", p.uri, p.contentType)
+	}
+	var got struct {
+		Query       string            `json:"query"`
+		Params      map[string]string `json:"params"`
+		Perspective string            `json:"perspective"`
+	}
+	if err := json.Unmarshal([]byte(p.body), &got); err != nil {
+		t.Fatalf("body is not JSON: %v", err)
+	}
+	if got.Query != long || got.Params["slug"] != "intro" || got.Perspective != "drafts" {
+		t.Errorf("body = query of %d bytes, params %v, perspective %q", len(got.Query), got.Params, got.Perspective)
 	}
 }
 

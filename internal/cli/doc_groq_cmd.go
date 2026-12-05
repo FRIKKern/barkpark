@@ -5,7 +5,9 @@ package cli
 // built-in sends the same GET the manifest verb built (?query=, plus --params
 // and --perspective when given, on the manifest's path), and adds a query
 // file or stdin, a table for a list of objects, and --watch over the listen
-// stream. -o json and -o yaml render through renderSuccess, as before.
+// stream. -o json and -o yaml render through renderSuccess, as before. A query
+// whose GET would pass the server's request-line cap goes as a POST with the
+// query in a JSON body, as @sanity/client sends it.
 
 import (
 	"context"
@@ -28,6 +30,10 @@ import (
 const (
 	docGroqMaxQueryBytes = 32_753 // the GROQ read's own cap on a query
 	docGroqMaxTableRows  = 1000
+	// docGroqMaxGetTarget is the longest GET request target (path plus encoded
+	// query string) the server's request line holds (api/config/runtime.exs);
+	// past it the server answers 414 with an empty body, so the read goes as POST.
+	docGroqMaxGetTarget = 32_753
 )
 
 var (
@@ -50,13 +56,80 @@ var docGroqCommand = manifest.Command{
 	ScopedPrefix: &docGroqScopedPrefix,
 }
 
+// docGroqPostCommand is the same read as a POST on Sanity's dated query path,
+// for a query too long for a URL.
+var docGroqPostCommand = manifest.Command{
+	ID: "doc.groq", Noun: "doc", Verb: "groq", AuthTier: "none", DefaultOutput: "json",
+	HTTP:         manifest.HTTP{Method: "POST", PathTemplate: "/v2025-02-19/data/query/:dataset"},
+	ScopedPrefix: &docGroqScopedPrefix,
+}
+
+// docGroqRequest is the read as it is sent: a GET, or a POST with a body.
+type docGroqRequest struct {
+	cmd  manifest.Command
+	url  string
+	body []byte
+}
+
+// docGroqBuildRequest returns the GET, or the POST when the GET's request
+// target would pass docGroqMaxGetTarget.
+func docGroqBuildRequest(ctx manifest.Context, a docGroqArgs, query string) (docGroqRequest, error) {
+	base, err := (&manifest.Manifest{}).BuildURL(docGroqCommand, ctx, nil)
+	if err != nil {
+		return docGroqRequest{}, err
+	}
+	q := url.Values{"query": {query}}
+	if a.params != "" {
+		q.Set("params", a.params)
+	}
+	if a.perspective != "" {
+		q.Set("perspective", a.perspective)
+	}
+	u := base + "?" + q.Encode()
+	if p, err := url.Parse(u); err != nil || len(p.RequestURI()) <= docGroqMaxGetTarget {
+		return docGroqRequest{cmd: docGroqCommand, url: u}, nil
+	}
+	postURL, err := (&manifest.Manifest{}).BuildURL(docGroqPostCommand, ctx, nil)
+	if err != nil {
+		return docGroqRequest{}, err
+	}
+	body := map[string]any{"query": query}
+	if a.params != "" {
+		// A params object goes as JSON; anything else as the string, which the
+		// server refuses as it refuses the same string on a GET.
+		if json.Valid([]byte(a.params)) {
+			body["params"] = json.RawMessage(a.params)
+		} else {
+			body["params"] = a.params
+		}
+	}
+	if a.perspective != "" {
+		body["perspective"] = a.perspective
+	}
+	b, err := json.Marshal(body)
+	if err != nil {
+		return docGroqRequest{}, err
+	}
+	return docGroqRequest{cmd: docGroqPostCommand, url: postURL, body: b}, nil
+}
+
+// headers are the auth headers, plus the JSON content type for a POST.
+func (r docGroqRequest) headers(ctx manifest.Context) map[string]string {
+	h := ctxAuthHeaders(ctx)
+	if r.body != nil {
+		h["Content-Type"] = "application/json"
+	}
+	return h
+}
+
 func printDocGroqHelp(out *writer) {
 	out.outf("usage: bp doc groq <query> | - | --query-file <path>")
 	out.outf("                   [--params <json>] [--perspective published|drafts|raw] [--watch] [-o json|table|yaml]")
 	out.outf("")
 	out.outf("Runs a GROQ query over the dataset, as Sanity's query API answers it.")
 	out.outf("The query is the argument, the file --query-file names, or stdin when the")
-	out.outf("argument is -. A file or stdin may hold up to 32,753 bytes.")
+	out.outf("argument is -. A file or stdin may hold up to 32,753 bytes. A query too")
+	out.outf("long for a URL is sent as a POST, with the query in the body.")
 	out.outf("")
 	out.outf("-o json (the default) prints the result as JSON. -o table prints a result")
 	out.outf("that is a list of objects as a table: a column per key, nested values as")
@@ -181,32 +254,24 @@ func runDocGroq(out *writer, g globals, ctx manifest.Context, tail []string) int
 	if err != nil {
 		return usageErrf(out, nil, "doc groq: %v", err)
 	}
-	base, err := (&manifest.Manifest{}).BuildURL(docGroqCommand, ctx, nil)
+	req, err := docGroqBuildRequest(ctx, a, query)
 	if err != nil {
 		return usageErrf(out, nil, "doc groq: %v", err)
 	}
-	q := url.Values{"query": {query}}
-	if a.params != "" {
-		q.Set("params", a.params)
-	}
-	if a.perspective != "" {
-		q.Set("perspective", a.perspective)
-	}
-	u := base + "?" + q.Encode()
 	if g.dryRun {
-		return dryRun(out, docGroqCommand, u, ctxAuthHeaders(ctx), nil)
+		return dryRun(out, req.cmd, req.url, req.headers(ctx), req.body)
 	}
 	if a.watch {
-		return docGroqWatch(out, ctx, a, query, u)
+		return docGroqWatch(out, ctx, a, query, req)
 	}
-	return docGroqRun(out, ctx, u)
+	return docGroqRun(out, ctx, req)
 }
 
 // docGroqRun sends the read once and prints the answer.
-func docGroqRun(out *writer, ctx manifest.Context, u string) int {
-	headers := ctxAuthHeaders(ctx)
+func docGroqRun(out *writer, ctx manifest.Context, req docGroqRequest) int {
+	headers := req.headers(ctx)
 	out.credentialSent = headers["Authorization"] != ""
-	status, body, err := doRequest("GET", u, headers, nil)
+	status, body, err := doRequest(req.cmd.HTTP.Method, req.url, headers, req.body)
 	if err != nil {
 		return useError(out, "request_failed", fmt.Sprintf("doc groq: the request failed: %v", err), exitGeneric)
 	}
@@ -314,7 +379,7 @@ func docGroqTable(out *writer, payload []byte) bool {
 
 // docGroqWatch runs the read, then keeps the listen stream open on the same
 // query and runs it again after each change, folding a burst into one run.
-func docGroqWatch(out *writer, ctx manifest.Context, a docGroqArgs, query, u string) int {
+func docGroqWatch(out *writer, ctx manifest.Context, a docGroqArgs, query string, req docGroqRequest) int {
 	opts := apiclient.ListenOptions{Query: query}
 	if a.params != "" {
 		if err := json.Unmarshal([]byte(a.params), &opts.Params); err != nil || opts.Params == nil {
@@ -331,7 +396,7 @@ func docGroqWatch(out *writer, ctx manifest.Context, a docGroqArgs, query, u str
 	watchCtx, stop := docGroqWatchContext()
 	defer stop()
 
-	if code := docGroqRun(out, ctx, u); code != exitOK {
+	if code := docGroqRun(out, ctx, req); code != exitOK {
 		return code
 	}
 	changed := make(chan struct{}, 1)
@@ -383,7 +448,7 @@ func docGroqWatch(out *writer, ctx manifest.Context, a docGroqArgs, query, u str
 				out.errf("— changed, ran again at %s", last.Format("15:04:05"))
 			}
 			// A failed run is printed and the watch goes on.
-			_ = docGroqRun(out, ctx, u)
+			_ = docGroqRun(out, ctx, req)
 		}
 	}
 }
