@@ -274,7 +274,9 @@ defmodule Barkpark.Search.Highlighter do
           |> Enum.map(&Regex.escape/1)
           |> Enum.join("|")
 
-        regex = Regex.compile!("(" <> pattern <> ")", "i")
+        # `u` as well as `i`: without it the case-insensitive match is ASCII
+        # only, so Økonomi passes the downcased filter above but never matches.
+        regex = Regex.compile!("(" <> pattern <> ")", "iu")
 
         regex
         |> Regex.split(text, include_captures: true, trim: false)
