@@ -4600,6 +4600,67 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     end
   end
 
+  describe "XLOOKUP search_mode and XMATCH" do
+    # "x" appears twice, so first-match and last-match answers differ.
+    @xs %{
+      "A1" => %{"v" => "x"},
+      "A2" => %{"v" => "y"},
+      "A3" => %{"v" => "x"},
+      "A4" => %{"v" => "z"},
+      "A5" => %{"v" => 7},
+      "B1" => %{"v" => 10},
+      "B2" => %{"v" => 20},
+      "B3" => %{"v" => 30},
+      "B4" => %{"v" => 40},
+      "B5" => %{"v" => 50}
+    }
+
+    test "search_mode -1 returns the last match; 1 (default) the first" do
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,-1)|, @xs) == 30
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,1)|, @xs) == 10
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5)|, @xs) == 10
+    end
+
+    test "search_mode 2 and -2 scan with the same answer as 1 and -1" do
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,2)|, @xs) == 10
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,-2)|, @xs) == 30
+    end
+
+    test "search_mode -1 also applies to wildcard and nearest matches" do
+      assert eval!(~s|XLOOKUP("x*",A1:A5,B1:B5,,2,-1)|, @xs) == 30
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,-1,-1)|, @xs) == 30
+    end
+
+    test "an omitted if_not_found still answers #N/A on a miss" do
+      assert eval!(~s|XLOOKUP("q",A1:A5,B1:B5,,0,-1)|, @xs) == "#N/A"
+    end
+
+    test "XMATCH gives the 1-based position, first or last" do
+      assert eval!(~s|XMATCH("x",A1:A5)|, @xs) == 1
+      assert eval!(~s|XMATCH("z",A1:A5)|, @xs) == 4
+      assert eval!("XMATCH(7,A1:A5)", @xs) == 5
+      assert eval!(~s|XMATCH("x",A1:A5,0,-1)|, @xs) == 3
+      assert eval!(~s|XMATCH("q",A1:A5)|, @xs) == "#N/A"
+    end
+
+    test "XMATCH works on a row vector" do
+      cells = %{"A1" => %{"v" => "a"}, "B1" => %{"v" => "b"}, "C1" => %{"v" => "c"}}
+      assert eval!(~s|XMATCH("c",A1:C1)|, cells) == 3
+    end
+
+    test "an unknown mode is #VALUE!" do
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,3)|, @xs) == "#VALUE!"
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,0)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x",A1:A5,0,5)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x",A1:A5,4)|, @xs) == "#VALUE!"
+    end
+
+    test "XMATCH over a 2-D range or with a wrong arity is #VALUE!" do
+      assert eval!(~s|XMATCH("x",A1:B5)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x")|, @xs) == "#VALUE!"
+    end
+  end
+
   describe "SUMPRODUCT" do
     @sp %{
       "A1" => %{"v" => 1},
