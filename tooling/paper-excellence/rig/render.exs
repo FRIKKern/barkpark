@@ -33,14 +33,14 @@ defmodule Rig.Render do
   # `assert_wrapper_matches_live_view!/0`.
   @wrapper_guards %{"@article?" => true, "@wide?" => false}
 
-  # Theme pin. `Layouts.bp_theme_attr/1` emits `data-bp-theme` only when the
-  # theme differs from the default, so pinning the default reproduces the
-  # default page BYTE-IDENTICALLY (attribute absent). We assert the pin equals
+  # Theme pin. Pinning the product default reproduces the default page: since
+  # neutral became the default, `Layouts.bp_theme_attr/1` stamps it as
+  # `data-bp-theme="neutral"` (only the evergreen base leaves it out). We assert the pin equals
   # `Tenancy.default_theme/0`: if the product default moves, the rig reds
   # rather than silently re-baselining every screenshot against new colors.
   # A workspace on a non-default theme (e.g. "fjord") drifts COLORS only —
   # geometry and type are unaffected.
-  @theme_pin "evergreen"
+  @theme_pin "neutral"
 
   @live_view_path "lib/barkpark_web/live/bulldocs_live.ex"
 
