@@ -7,7 +7,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   `Barkpark.Plugins.OnixEdit.Export.CodelistSource` from the two snapshots
   this repo already vendors:
 
-    * the 22 numeric ONIX lists come from
+    * the 23 numeric ONIX lists come from
       `priv/onix/onix-3.0/ONIX_BookProduct_CodeLists.xsd` — the same file
       `Export.Validator` hands to `xmllint`, so what we emit against and what
       we are validated against are one enumeration, not two that can drift;
@@ -39,7 +39,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
 
   The DB registry and these snapshots carry the SAME code sets — the bundled
   registry source `priv/codelists/onix-issue-73.xml` and the XSD agree code
-  for code on all 22 lists, and Thema is literally the same JSON file. So a
+  for code on all 23 lists, and Thema is literally the same JSON file. So a
   runtime query would buy no extra code, and would cost two things: the
   render path stops being pure, and `Export.to_iodata/2`'s `rescue` boundary
   — which converts a resolver raise into `{:error, {:invalid_code, …}}` —
@@ -84,7 +84,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
       31,
       46,
       71,
-      49
+      49,
+      21
     ])
 
   @contributor_role Map.fetch!(onix_lists, 17)
@@ -109,6 +110,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   @sales_rights_type Map.fetch!(onix_lists, 46)
   @sales_restriction_type Map.fetch!(onix_lists, 71)
   @region_code Map.fetch!(onix_lists, 49)
+  @edition_type Map.fetch!(onix_lists, 21)
 
   @thema CodelistSource.thema()
 
@@ -141,6 +143,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   def size(:sales_rights_type), do: map_size(@sales_rights_type)
   def size(:sales_restriction_type), do: map_size(@sales_restriction_type)
   def size(:region_code), do: map_size(@region_code)
+  def size(:edition_type), do: map_size(@edition_type)
   def size(:thema), do: map_size(@thema)
 
   @doc """
@@ -369,6 +372,13 @@ defmodule Barkpark.Plugins.OnixEdit.Export.Codelists do
   """
   @spec region_code(code()) :: {:ok, code()}
   def region_code(code) when is_binary(code), do: resolve(@region_code, code, "region_code")
+
+  @doc """
+  Resolve an EditionType code (List 21). Raises `unknown_edition_type_code`
+  on miss.
+  """
+  @spec edition_type(code()) :: {:ok, code()}
+  def edition_type(code) when is_binary(code), do: resolve(@edition_type, code, "edition_type")
 
   @doc """
   Resolve a Thema subject code (Thema 1.6, the full 9,187-code enumeration).
