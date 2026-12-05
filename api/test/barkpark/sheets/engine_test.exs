@@ -5025,10 +5025,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       # 123 after batch 3 + 17 batch-4 names + RAND/RANDBETWEEN = 142, then
       # + TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK (the everyday batch) = 147,
-      # then + PMT FV PV NPV IRR RATE NPER (the financial batch) = 154.
-      # THE authoritative count.
+      # then + PMT FV PV NPV IRR RATE NPER (the financial batch) = 154,
+      # then + TEXTBEFORE TEXTAFTER TEXTSPLIT = 157. THE authoritative count.
       assert "RAND" in names and "RANDBETWEEN" in names
-      assert length(names) == 154
+      assert length(names) == 157
       assert names == Enum.sort(names)
       assert Enum.uniq(names) == names
     end
