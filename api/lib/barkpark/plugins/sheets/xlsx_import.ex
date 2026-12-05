@@ -468,6 +468,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     style = (xf && xf.style) || %{}
 
     {v, t, fmt} = convert_value(cell.value, fmt, date_base)
+    cur = if fmt == "currency", do: xf && Map.get(xf, :cur)
 
     built =
       %{}
@@ -475,6 +476,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       |> maybe_put("t", t)
       |> maybe_put("f", strip_xlfn(formula_override || normalize_formula(cell.formula)))
       |> maybe_put("fmt", fmt)
+      |> maybe_put("cur", cur)
       |> put_unless_empty("s", style)
 
     if built == %{}, do: nil, else: built
@@ -667,7 +669,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     if String.starts_with?(t, "xl/"), do: t, else: "xl/" <> t
   end
 
-  # styles.xml → cellXfs as a list of %{fmt:, style:} (indexed by the
+  # styles.xml → cellXfs as a list of %{fmt:, cur:, style:} (indexed by the
   # worksheet cells' `s` attribute).
   defp parse_styles(nil), do: []
 
@@ -689,10 +691,15 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       for fill <- root |> child_named("fills") |> children_named("fill"), do: fill_bg(fill)
 
     for xf <- root |> child_named("cellXfs") |> children_named("xf") do
-      %{
-        fmt: Fmt.classify(attr(xf, "numFmtId"), custom_formats),
-        style: xf_style(xf, fonts, fills)
-      }
+      num_fmt_id = attr(xf, "numFmtId")
+      fmt = Fmt.classify(num_fmt_id, custom_formats)
+
+      # A currency cell keeps its kr/€/£ as "cur"; builtin ids are all "$".
+      cur =
+        if fmt == "currency" and is_binary(num_fmt_id),
+          do: Fmt.currency_code(custom_formats[num_fmt_id])
+
+      %{fmt: fmt, cur: cur, style: xf_style(xf, fonts, fills)}
     end
   end
 
