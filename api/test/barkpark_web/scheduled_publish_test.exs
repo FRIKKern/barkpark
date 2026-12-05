@@ -249,6 +249,49 @@ defmodule BarkparkWeb.ScheduledPublishTest do
     assert listed.("&order=sideways") == [soon, late, latest]
   end
 
+  test "status takes a comma list of statuses; an unknown status is 400", %{ws_id: ws_id} do
+    {raw, _} = token!(ws_id)
+
+    [pending, paused, cancelled] =
+      for _ <- 1..3 do
+        {id, _} = new_draft!()
+
+        sched =
+          schedule(raw, %{"id" => id, "type" => @type_name, "publishAt" => future()})
+          |> json_response(201)
+
+        {id, sched["schedule"]["_id"]}
+      end
+
+    base = "/v1/data/schedules/#{@dataset}"
+    raw |> authed() |> post("#{base}/#{elem(paused, 1)}/pause", "{}") |> json_response(200)
+    raw |> authed() |> delete("#{base}/#{elem(cancelled, 1)}") |> json_response(200)
+
+    ids = Enum.map([pending, paused, cancelled], &elem(&1, 0))
+    get_list = fn query -> raw |> authed() |> get("#{base}?type=#{@type_name}" <> query) end
+
+    listed = fn query ->
+      query
+      |> get_list.()
+      |> json_response(200)
+      |> get_in(["result", "schedules"])
+      |> Enum.map(& &1["documentId"])
+      |> Enum.filter(&(&1 in ids))
+      |> Enum.sort()
+    end
+
+    assert listed.("&status=scheduled,paused") == Enum.sort([elem(pending, 0), elem(paused, 0)])
+    assert listed.("") == [elem(pending, 0)]
+    assert listed.("&status=cancelled") == [elem(cancelled, 0)]
+    assert listed.("&status=all") == Enum.sort(ids)
+
+    for bad <- ["&status=pending", "&status[]=x", "&status=", "&status=scheduled,nope"] do
+      body = bad |> get_list.() |> json_response(400)
+      assert body["error"]["code"] == "malformed"
+      assert body["error"]["message"] =~ "scheduled, paused"
+    end
+  end
+
   # task-44cfe871ea0edc30: the index pages; without limit/offset it reads as before.
   test "the list pages with limit and offset; nextOffset walks every row once", %{ws_id: ws_id} do
     {raw, _} = token!(ws_id)
