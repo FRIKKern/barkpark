@@ -566,8 +566,15 @@ defmodule BarkparkWeb.SearchController do
   end
 
   def search_insights(conn, %{"dataset" => dataset} = params) do
-    period = params["period"] || "week"
+    with {:ok, period} <- insights_period(params["period"]),
+         {:ok, period_start} <- insights_period_start(params["periodStart"]) do
+      render_insights(conn, dataset, period, period_start)
+    else
+      {:error, message} -> error_json(conn, {:error, :malformed}, message)
+    end
+  end
 
+  defp render_insights(conn, dataset, period, period_start) do
     # Read the caller's resolved `current_workspace`, matching the workspace the
     # record path stamps at ingest — so insights and events roll up on the SAME
     # tenant row. On the flat `[:api, :require_admin]` route AssignDefaultScope
@@ -577,11 +584,7 @@ defmodule BarkparkWeb.SearchController do
     # crystallizer + reads are tenant-safe at the module layer regardless.
     opts = [period: period, workspace_id: workspace_id(conn)]
 
-    opts =
-      case SearchIntel.parse_period_start(params["periodStart"]) do
-        %Date{} = date -> Keyword.put(opts, :period_start, date)
-        _ -> opts
-      end
+    opts = if period_start, do: Keyword.put(opts, :period_start, period_start), else: opts
 
     result = SearchIntelligence.insights(dataset, opts)
 
@@ -589,6 +592,21 @@ defmodule BarkparkWeb.SearchController do
       result: result,
       syncTags: ["bp:ds:#{dataset}:documents:search:insights"]
     })
+  end
+
+  # Only the periods the crystallizer keys are answerable; anything else used to
+  # be echoed back with empty topQueries and a week-wide rate window.
+  defp insights_period(nil), do: {:ok, "week"}
+  defp insights_period(period) when period in ["day", "week", "month"], do: {:ok, period}
+  defp insights_period(_), do: {:error, "period must be day, week or month"}
+
+  defp insights_period_start(nil), do: {:ok, nil}
+
+  defp insights_period_start(value) do
+    case SearchIntel.parse_period_start(value) do
+      %Date{} = date -> {:ok, date}
+      _ -> {:error, "periodStart must be a date (YYYY-MM-DD)"}
+    end
   end
 
   def search_synonyms(conn, %{"dataset" => dataset}) do
