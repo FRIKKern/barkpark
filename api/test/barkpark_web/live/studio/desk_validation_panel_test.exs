@@ -364,6 +364,46 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     assert js =~ ~s(attributeFilter: ["data-desk-validation-status"])
   end
 
+  # Removing a list's last item leaves [] in the draft; Sanity unsets the
+  # field, so its Required fires. A type of its own: a required field the
+  # setup's type held would be a problem in every other test here.
+  test "a required list emptied of its last item is listed as Required", c do
+    type = "vp_tags_#{c.n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Tagged #{c.n}",
+          "visibility" => "public",
+          "fields" => [
+            %{
+              "name" => "tags",
+              "title" => "Tags",
+              "type" => "arrayOf",
+              "of" => %{"type" => "string"},
+              "validation" => %{"required" => true}
+            }
+          ]
+        },
+        @dataset
+      )
+
+    id = "vp-tags-#{c.n}"
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{"doc_id" => "drafts." <> id, "title" => "Probe tags", "content" => %{"tags" => []}},
+        @dataset
+      )
+
+    view = open(%{c | type: type}, id, ",#{@inspect_param}")
+
+    problem = ~s(#{@panel} button.problem[data-level="error"][data-desk-problem="tags"])
+    assert view |> element(problem) |> render() |> text() == "Tags Required"
+  end
+
   test "a pattern rule with no message of its own names its pattern, as TanStack's", c do
     view = open(c, draft(c, "pattern", %{"code" => "ABC"}), ",#{@inspect_param}")
 

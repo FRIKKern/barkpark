@@ -946,7 +946,7 @@ defmodule Barkpark.Content.Validation do
     rules = field_rules(f, level)
 
     cond do
-      blank?(value) and required?(rules) ->
+      (blank?(value) or value == %{}) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
@@ -973,7 +973,7 @@ defmodule Barkpark.Content.Validation do
     typed? = is_map(of_types) and map_size(of_types) > 0
 
     cond do
-      blank?(value) and required?(rules) ->
+      (blank?(value) or value == []) and required?(rules) ->
         Enum.map(apply_message([f("Required", :required)], rules), &pair(path, &1))
 
       is_nil(value) ->
