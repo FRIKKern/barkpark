@@ -10,8 +10,9 @@ import (
 // ║                                                                          ║
 // ║  Studio-E3 parity for the terminal. `space` on a doc-list row marks /    ║
 // ║  unmarks it (✓ prefix); with marks present, `ctrl+p` publishes every     ║
-// ║  marked doc and `U` unpublishes them — the same keys the editor uses     ║
-// ║  for one doc, widened to the marked set when the focus is a list pane.   ║
+// ║  marked doc and `U` twice unpublishes them — the same keys the editor    ║
+// ║  uses for one doc, widened to the marked set when the focus is a list    ║
+// ║  pane. The first U only arms, like delete; esc or any other key disarms. ║
 // ║  `esc` clears the marks first (the second esc navigates back as usual).  ║
 // ║                                                                          ║
 // ║  Marks key on the BARE published id + remember the doc type and whether  ║
