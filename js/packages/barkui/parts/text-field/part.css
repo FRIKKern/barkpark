@@ -13,7 +13,8 @@
 
   width: var(--bark-field-width);
   max-width: 100%;
-  gap: calc(var(--ui-spacing) * 1.5);
+  /* 8px: the focus ring reaches 8px past the input, so its halo never falls on the label or the description. */
+  gap: calc(var(--ui-spacing) * 2);
 }
 
 [data-slot="field-label"] {
