@@ -975,10 +975,10 @@ func (m model) renderPreview(width, height int) string {
 		// Same discrimination the doc-list preview makes: zero docs from a
 		// FAILED read must not render as the blank "" a genuinely empty type
 		// renders as.
-		docs, outcome := m.ds.QueryResult(child.TypeName, "")
+		doc, outcome := m.singletonDoc(child)
 		schema := findSchema(child.TypeName)
-		if len(docs) > 0 && schema != nil {
-			content := clipContentToHeight(m.buildDocPreview(&docs[0], schema, width), height)
+		if doc != nil && schema != nil {
+			content := clipContentToHeight(m.buildDocPreview(doc, schema, width), height)
 			return paneBorder.Width(width).Height(height).Render(content)
 		}
 		if outcome.Failed() {
