@@ -235,6 +235,9 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
       assert Fmt.classify(10, %{}) == "percent"
       assert Fmt.classify(14, %{}) == "date"
       assert Fmt.classify(22, %{}) == "datetime"
+      assert Fmt.classify(41, %{}) == "thousands"
+      assert Fmt.classify(42, %{}) == "currency"
+      assert Fmt.classify(43, %{}) == "thousands"
       assert Fmt.classify(44, %{}) == "currency"
     end
 
@@ -282,6 +285,18 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
 
     test "currency symbol inside [$…] bracket section is detected" do
       assert Fmt.classify_format("[$kr-414] #,##0.00") == "currency"
+    end
+
+    test "a bare [$-xxxx] locale tag is not a currency symbol" do
+      assert Fmt.classify_format("[$-409]mmmm d, yyyy") == "date"
+      assert Fmt.classify_format("[$-F800]dddd, mmmm dd, yyyy") == "date"
+      assert Fmt.classify_format("[$kr-414] #,##0.00") == "currency"
+      assert Fmt.classify_format("[$$-409]#,##0.00") == "currency"
+    end
+
+    test "scientific format → nil (general)" do
+      assert Fmt.classify_format("0.00E+00") == nil
+      assert Fmt.classify_format("##0.0E-0") == nil
     end
 
     test "bracket color prefix [Red] does not misclassify as date; 0.00 still → fixed" do

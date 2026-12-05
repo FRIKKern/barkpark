@@ -49,6 +49,9 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
     38 => "thousands",
     39 => "thousands",
     40 => "thousands",
+    41 => "thousands",
+    42 => "currency",
+    43 => "thousands",
     44 => "currency",
     45 => "datetime",
     46 => "datetime",
@@ -131,16 +134,20 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   markers win over date letters, date letters win over digit patterns.
   Quoted literals and `[…]` sections are stripped before letter detection
   (`[Red]`/`"kr"` must not read as date letters) but kept for the currency
-  probe (symbols often live inside `[$kr-414]`).
+  probe (symbols often live inside `[$kr-414]`). A bare locale tag
+  (`[$-409]`, `[$-F800]`) names no symbol, so the currency probe ignores it.
+  Scientific formats (`0.00E+00`) classify to nil (general).
   """
   @spec classify_format(term()) :: String.t() | nil
   def classify_format(code) when is_binary(code) do
     s = String.downcase(code)
     bare = String.replace(s, ~r/\[[^\]]*\]|"[^"]*"/, "")
+    no_locale = String.replace(s, ~r/\[\$-[^\]]*\]/, "")
 
     cond do
       String.contains?(bare, "%") -> "percent"
-      currency?(s) -> "currency"
+      String.contains?(bare, ["e+", "e-"]) -> nil
+      currency?(no_locale) -> "currency"
       date_like?(bare) -> date_kind(bare)
       String.contains?(bare, "#,##") -> "thousands"
       String.contains?(bare, "0.0") -> "fixed"
