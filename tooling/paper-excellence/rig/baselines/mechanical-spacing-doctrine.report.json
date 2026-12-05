@@ -19,7 +19,7 @@
       "cell": "mechanical-spacing-doctrine__light__1280",
       "file": "mechanical-spacing-doctrine__light__1280.jpeg",
       "scale": 2,
-      "bytes": 893860,
+      "bytes": 891677,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 12,
@@ -27,41 +27,41 @@
         {
           "kind": "heading",
           "head": "Why the old doctrine failed",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The keyboard contract",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The invariant",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What proves the repair",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "How existing Papers migrate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -100,14 +100,14 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
           "absent": "not in this fixture"
@@ -147,18 +147,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 18,
+        "total": 22,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 13,
+          "1": 17,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 922.8,
+            "y": 885.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -168,7 +168,7 @@
           },
           {
             "px": 2,
-            "y": 1467.8,
+            "y": 1382.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -178,7 +178,7 @@
           },
           {
             "px": 2,
-            "y": 1877.8,
+            "y": 1745.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -188,7 +188,7 @@
           },
           {
             "px": 2,
-            "y": 2488.3,
+            "y": 2308,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -198,7 +198,7 @@
           },
           {
             "px": 2,
-            "y": 2979,
+            "y": 2751.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -214,7 +214,7 @@
       "cell": "mechanical-spacing-doctrine__light__1920",
       "file": "mechanical-spacing-doctrine__light__1920.jpeg",
       "scale": 2,
-      "bytes": 973241,
+      "bytes": 965684,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 12,
@@ -222,41 +222,41 @@
         {
           "kind": "heading",
           "head": "Why the old doctrine failed",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The keyboard contract",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The invariant",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What proves the repair",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "How existing Papers migrate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -295,14 +295,14 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
           "absent": "not in this fixture"
@@ -342,18 +342,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 18,
+        "total": 22,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 13,
+          "1": 17,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 922.8,
+            "y": 885.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -363,7 +363,7 @@
           },
           {
             "px": 2,
-            "y": 1467.8,
+            "y": 1382.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -373,7 +373,7 @@
           },
           {
             "px": 2,
-            "y": 1877.8,
+            "y": 1745.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -383,7 +383,7 @@
           },
           {
             "px": 2,
-            "y": 2488.3,
+            "y": 2308,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -393,7 +393,7 @@
           },
           {
             "px": 2,
-            "y": 2979,
+            "y": 2751.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -409,7 +409,7 @@
       "cell": "mechanical-spacing-doctrine__dark__1280",
       "file": "mechanical-spacing-doctrine__dark__1280.jpeg",
       "scale": 2,
-      "bytes": 880977,
+      "bytes": 877668,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 12,
@@ -417,41 +417,41 @@
         {
           "kind": "heading",
           "head": "Why the old doctrine failed",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The keyboard contract",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The invariant",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What proves the repair",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "How existing Papers migrate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -490,14 +490,14 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
           "absent": "not in this fixture"
@@ -537,18 +537,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 18,
+        "total": 22,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 13,
+          "1": 17,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 922.8,
+            "y": 885.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -558,7 +558,7 @@
           },
           {
             "px": 2,
-            "y": 1467.8,
+            "y": 1382.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -568,7 +568,7 @@
           },
           {
             "px": 2,
-            "y": 1877.8,
+            "y": 1745.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -578,7 +578,7 @@
           },
           {
             "px": 2,
-            "y": 2488.3,
+            "y": 2308,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -588,7 +588,7 @@
           },
           {
             "px": 2,
-            "y": 2979,
+            "y": 2751.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -604,7 +604,7 @@
       "cell": "mechanical-spacing-doctrine__dark__1920",
       "file": "mechanical-spacing-doctrine__dark__1920.jpeg",
       "scale": 2,
-      "bytes": 960081,
+      "bytes": 951772,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 12,
@@ -612,41 +612,41 @@
         {
           "kind": "heading",
           "head": "Why the old doctrine failed",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The keyboard contract",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The invariant",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What proves the repair",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "How existing Papers migrate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -685,14 +685,14 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
           "absent": "not in this fixture"
@@ -732,18 +732,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 18,
+        "total": 22,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 13,
+          "1": 17,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 922.8,
+            "y": 885.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -753,7 +753,7 @@
           },
           {
             "px": 2,
-            "y": 1467.8,
+            "y": 1382.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -763,7 +763,7 @@
           },
           {
             "px": 2,
-            "y": 1877.8,
+            "y": 1745.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -773,7 +773,7 @@
           },
           {
             "px": 2,
-            "y": 2488.3,
+            "y": 2308,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -783,7 +783,7 @@
           },
           {
             "px": 2,
-            "y": 2979,
+            "y": 2751.1,
             "width": 1360,
             "parts": 1,
             "structural": true,

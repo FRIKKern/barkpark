@@ -19,7 +19,7 @@
       "cell": "stat-partial-row__light__1280",
       "file": "stat-partial-row__light__1280.jpeg",
       "scale": 2,
-      "bytes": 559643,
+      "bytes": 556893,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -27,25 +27,25 @@
         {
           "kind": "heading",
           "head": "The bare strip",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The strip with a kilde stamp under the parti",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What the report records",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -153,7 +153,7 @@
         "heavyRules": [
           {
             "px": 2,
-            "y": 548.8,
+            "y": 505.2,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -163,7 +163,7 @@
           },
           {
             "px": 2,
-            "y": 1184,
+            "y": 1092.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -173,7 +173,7 @@
           },
           {
             "px": 2,
-            "y": 1891.7,
+            "y": 1753,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -189,7 +189,7 @@
       "cell": "stat-partial-row__light__1920",
       "file": "stat-partial-row__light__1920.jpeg",
       "scale": 2,
-      "bytes": 610087,
+      "bytes": 602692,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -197,25 +197,25 @@
         {
           "kind": "heading",
           "head": "The bare strip",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The strip with a kilde stamp under the parti",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What the report records",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -323,7 +323,7 @@
         "heavyRules": [
           {
             "px": 2,
-            "y": 548.8,
+            "y": 505.2,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -333,7 +333,7 @@
           },
           {
             "px": 2,
-            "y": 1203.2,
+            "y": 1112,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -343,7 +343,7 @@
           },
           {
             "px": 2,
-            "y": 1930.1,
+            "y": 1791.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -359,7 +359,7 @@
       "cell": "stat-partial-row__dark__1280",
       "file": "stat-partial-row__dark__1280.jpeg",
       "scale": 2,
-      "bytes": 553691,
+      "bytes": 548030,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -367,25 +367,25 @@
         {
           "kind": "heading",
           "head": "The bare strip",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The strip with a kilde stamp under the parti",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What the report records",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -493,7 +493,7 @@
         "heavyRules": [
           {
             "px": 2,
-            "y": 548.8,
+            "y": 505.2,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -503,7 +503,7 @@
           },
           {
             "px": 2,
-            "y": 1184,
+            "y": 1092.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -513,7 +513,7 @@
           },
           {
             "px": 2,
-            "y": 1891.7,
+            "y": 1753,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -529,7 +529,7 @@
       "cell": "stat-partial-row__dark__1920",
       "file": "stat-partial-row__dark__1920.jpeg",
       "scale": 2,
-      "bytes": 604694,
+      "bytes": 594503,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -537,25 +537,25 @@
         {
           "kind": "heading",
           "head": "The bare strip",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The strip with a kilde stamp under the parti",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "What the report records",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -663,7 +663,7 @@
         "heavyRules": [
           {
             "px": 2,
-            "y": 548.8,
+            "y": 505.2,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -673,7 +673,7 @@
           },
           {
             "px": 2,
-            "y": 1203.2,
+            "y": 1112,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -683,7 +683,7 @@
           },
           {
             "px": 2,
-            "y": 1930.1,
+            "y": 1791.4,
             "width": 1360,
             "parts": 1,
             "structural": true,

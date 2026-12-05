@@ -19,7 +19,7 @@
       "cell": "eight-minute-erasure__light__1280",
       "file": "eight-minute-erasure__light__1280.jpeg",
       "scale": 2,
-      "bytes": 2351170,
+      "bytes": 2378970,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 21,
@@ -27,57 +27,57 @@
         {
           "kind": "heading",
           "head": "I · What the timestamps say",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "II · Reconstructing it from the repository",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "III · Three sentences that mattered",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "IV · Was the change even right?",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "V · How much is actually lost",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VI · Right change, wrong size, wrong way",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VII · Declaration of peace — to Sigurd Hegge",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -182,19 +182,19 @@
           "absent": "not in this fixture"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(138, 100, 32)",
-          "background": "rgb(247, 240, 223)",
-          "accent": "rgb(138, 100, 32)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(166, 58, 46)",
-          "background": "rgb(247, 233, 230)",
-          "accent": "rgb(166, 58, 46)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-card--info": {
           "absent": "not in this fixture"
@@ -228,18 +228,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 44,
+        "total": 62,
         "heavy": 7,
         "structuralHeavy": 7,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 37,
+          "1": 55,
           "2": 7
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 823.1,
+            "y": 779.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -249,7 +249,7 @@
           },
           {
             "px": 2,
-            "y": 1638.1,
+            "y": 1546.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -259,7 +259,7 @@
           },
           {
             "px": 2,
-            "y": 2459.6,
+            "y": 2355.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -269,7 +269,7 @@
           },
           {
             "px": 2,
-            "y": 4247.6,
+            "y": 4234.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -279,7 +279,7 @@
           },
           {
             "px": 2,
-            "y": 5674.7,
+            "y": 5614.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -289,7 +289,7 @@
           },
           {
             "px": 2,
-            "y": 7231.5,
+            "y": 7129.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -299,7 +299,7 @@
           },
           {
             "px": 2,
-            "y": 8143.1,
+            "y": 8028.4,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -315,7 +315,7 @@
       "cell": "eight-minute-erasure__light__1920",
       "file": "eight-minute-erasure__light__1920.jpeg",
       "scale": 2,
-      "bytes": 2545733,
+      "bytes": 2572512,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 21,
@@ -323,57 +323,57 @@
         {
           "kind": "heading",
           "head": "I · What the timestamps say",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "II · Reconstructing it from the repository",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "III · Three sentences that mattered",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "IV · Was the change even right?",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "V · How much is actually lost",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VI · Right change, wrong size, wrong way",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VII · Declaration of peace — to Sigurd Hegge",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -478,19 +478,19 @@
           "absent": "not in this fixture"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(138, 100, 32)",
-          "background": "rgb(247, 240, 223)",
-          "accent": "rgb(138, 100, 32)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(166, 58, 46)",
-          "background": "rgb(247, 233, 230)",
-          "accent": "rgb(166, 58, 46)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-card--info": {
           "absent": "not in this fixture"
@@ -524,18 +524,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 44,
+        "total": 62,
         "heavy": 7,
         "structuralHeavy": 7,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 37,
+          "1": 55,
           "2": 7
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 823.1,
+            "y": 779.5,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -545,7 +545,7 @@
           },
           {
             "px": 2,
-            "y": 1638.1,
+            "y": 1546.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -555,7 +555,7 @@
           },
           {
             "px": 2,
-            "y": 2459.6,
+            "y": 2355.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -565,7 +565,7 @@
           },
           {
             "px": 2,
-            "y": 4223.6,
+            "y": 4211,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -575,7 +575,7 @@
           },
           {
             "px": 2,
-            "y": 5650.7,
+            "y": 5590.5,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -585,7 +585,7 @@
           },
           {
             "px": 2,
-            "y": 7207.5,
+            "y": 7105.7,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -595,7 +595,7 @@
           },
           {
             "px": 2,
-            "y": 8119.1,
+            "y": 8004.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -611,7 +611,7 @@
       "cell": "eight-minute-erasure__dark__1280",
       "file": "eight-minute-erasure__dark__1280.jpeg",
       "scale": 2,
-      "bytes": 2354705,
+      "bytes": 2354149,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 21,
@@ -619,57 +619,57 @@
         {
           "kind": "heading",
           "head": "I · What the timestamps say",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "II · Reconstructing it from the repository",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "III · Three sentences that mattered",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "IV · Was the change even right?",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "V · How much is actually lost",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VI · Right change, wrong size, wrong way",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VII · Declaration of peace — to Sigurd Hegge",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -774,19 +774,19 @@
           "absent": "not in this fixture"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(227, 182, 97)",
-          "background": "rgb(42, 34, 16)",
-          "accent": "rgb(227, 182, 97)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(240, 138, 128)",
-          "background": "rgb(42, 22, 20)",
-          "accent": "rgb(240, 138, 128)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--info": {
           "absent": "not in this fixture"
@@ -820,18 +820,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 44,
+        "total": 62,
         "heavy": 7,
         "structuralHeavy": 7,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 37,
+          "1": 55,
           "2": 7
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 823.1,
+            "y": 779.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -841,7 +841,7 @@
           },
           {
             "px": 2,
-            "y": 1638.1,
+            "y": 1546.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -851,7 +851,7 @@
           },
           {
             "px": 2,
-            "y": 2459.6,
+            "y": 2355.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -861,7 +861,7 @@
           },
           {
             "px": 2,
-            "y": 4247.6,
+            "y": 4234.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -871,7 +871,7 @@
           },
           {
             "px": 2,
-            "y": 5674.7,
+            "y": 5614.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -881,7 +881,7 @@
           },
           {
             "px": 2,
-            "y": 7231.5,
+            "y": 7129.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -891,7 +891,7 @@
           },
           {
             "px": 2,
-            "y": 8143.1,
+            "y": 8028.4,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -907,7 +907,7 @@
       "cell": "eight-minute-erasure__dark__1920",
       "file": "eight-minute-erasure__dark__1920.jpeg",
       "scale": 2,
-      "bytes": 2550563,
+      "bytes": 2548694,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 21,
@@ -915,57 +915,57 @@
         {
           "kind": "heading",
           "head": "I · What the timestamps say",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "II · Reconstructing it from the repository",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "III · Three sentences that mattered",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "IV · Was the change even right?",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "V · How much is actually lost",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VI · Right change, wrong size, wrong way",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "VII · Declaration of peace — to Sigurd Hegge",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -1070,19 +1070,19 @@
           "absent": "not in this fixture"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(227, 182, 97)",
-          "background": "rgb(42, 34, 16)",
-          "accent": "rgb(227, 182, 97)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(240, 138, 128)",
-          "background": "rgb(42, 22, 20)",
-          "accent": "rgb(240, 138, 128)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--info": {
           "absent": "not in this fixture"
@@ -1116,18 +1116,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 44,
+        "total": 62,
         "heavy": 7,
         "structuralHeavy": 7,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 37,
+          "1": 55,
           "2": 7
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 823.1,
+            "y": 779.5,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1137,7 +1137,7 @@
           },
           {
             "px": 2,
-            "y": 1638.1,
+            "y": 1546.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1147,7 +1147,7 @@
           },
           {
             "px": 2,
-            "y": 2459.6,
+            "y": 2355.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1157,7 +1157,7 @@
           },
           {
             "px": 2,
-            "y": 4223.6,
+            "y": 4211,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1167,7 +1167,7 @@
           },
           {
             "px": 2,
-            "y": 5650.7,
+            "y": 5590.5,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1177,7 +1177,7 @@
           },
           {
             "px": 2,
-            "y": 7207.5,
+            "y": 7105.7,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1187,7 +1187,7 @@
           },
           {
             "px": 2,
-            "y": 8119.1,
+            "y": 8004.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
