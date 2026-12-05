@@ -322,6 +322,42 @@ defmodule Barkpark.Content.ValidationFindingsTest do
     assert Enum.find(not_map, &(&1.path == "/links/0")).code == :expected_object
   end
 
+  # ── v2: a required list or object holding nothing ─────────────────────────
+  # The desk stores [] once a list's last item is removed; Sanity unsets it,
+  # so Required fires. An empty object reads the same way.
+
+  @required_empty_schema %{
+    "name" => "post",
+    "fields" => [
+      %{
+        "name" => "banners",
+        "type" => "arrayOf",
+        "of" => %{"type" => "composite", "fields" => [%{"name" => "title", "type" => "string"}]},
+        "validation" => %{"required" => true}
+      },
+      %{
+        "name" => "seo",
+        "type" => "composite",
+        "fields" => [%{"name" => "description", "type" => "string"}],
+        "validation" => %{"required" => true}
+      }
+    ]
+  }
+
+  defp required_empty(content),
+    do: Validation.check_findings(content, "t", @required_empty_schema).errors
+
+  test "v2: a required list or object holding nothing is Required" do
+    filled = %{"banners" => [%{"title" => "x"}], "seo" => %{"description" => "y"}}
+    assert required_empty(filled) == []
+
+    assert [%{path: "/banners", code: :required, message: "Required"}] =
+             required_empty(%{filled | "banners" => []})
+
+    assert [%{path: "/seo", code: :required, message: "Required"}] =
+             required_empty(%{filled | "seo" => %{}})
+  end
+
   # ── richText custom object blocks: not_in_list, block required field ─────
 
   @callout %{
