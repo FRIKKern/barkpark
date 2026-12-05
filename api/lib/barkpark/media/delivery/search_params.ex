@@ -17,7 +17,10 @@ defmodule Barkpark.Media.Delivery.SearchParams do
   @spec parse(map()) :: keyword()
   def parse(params) when is_map(params) do
     [
-      limit: parse_int(params["limit"], @default_limit) |> min(@max_limit),
+      # Floor at 1, as the document route does (`QueryController`): a zero
+      # limit serves an empty page with no next cursor, which a paging client
+      # reads as the end of the results.
+      limit: parse_int(params["limit"], @default_limit) |> min(@max_limit) |> max(1),
       offset: clamp_offset(parse_int(params["offset"], 0)),
       cursor: blank_to_nil(params["cursor"]),
       q: blank_to_nil(params["q"]),
