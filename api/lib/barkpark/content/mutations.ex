@@ -2276,7 +2276,7 @@ defmodule Barkpark.Content.Mutations do
     do:
       {:error,
        {:validation_failed, "patch path", %{"path" => [msg]},
-        ~s(Use field.sub, list[_key=="…"] or list[N]; insert takes {"after"|"before"|"replace": path, "items": [...]}.)}}
+        ~s(Use field.sub, list[_key=="…"], list[N] or list[a:b]; insert takes {"after"|"before"|"replace": path, "items": [...]}.)}}
 
   defp path_error(other), do: other
 
