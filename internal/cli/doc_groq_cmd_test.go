@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -211,5 +213,65 @@ func TestDocGroqWatchRunsAgainOnAChange(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `"run": 2`) && !strings.Contains(stdout, `"run":2`) {
 		t.Errorf("the change did not run the query again: %s", stdout)
+	}
+}
+
+// A short query goes as the GET. A 20 KB query full of quotes and spaces,
+// whose encoded GET would pass the server's cap on a request target, goes as
+// Sanity's POST with {query, params, perspective} in a JSON body.
+func TestDocGroqLongQueryGoesAsPost(t *testing.T) {
+	type seen struct{ method, uri, contentType, body string }
+	var mu sync.Mutex
+	var got []seen
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got = append(got, seen{r.Method, r.URL.RequestURI(), r.Header.Get("Content-Type"), string(b)})
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(docGroqBody(`[{"_id":"p1"}]`)(1)))
+	}))
+	t.Cleanup(srv.Close)
+	ctx := manifest.Context{Server: srv.URL, Workspace: "ws", Project: "proj", Dataset: "production"}
+
+	long := `*[title in [` + strings.Repeat(`"x y", `, 2900) + `"z"]]`
+	file := filepath.Join(t.TempDir(), "long.groq")
+	if err := os.WriteFile(file, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags := []string{"--params", `{"slug":"intro"}`, "--perspective", "drafts"}
+	for _, tail := range [][]string{
+		append([]string{"*[0]"}, flags...),
+		append([]string{"--query-file", file}, flags...),
+	} {
+		code, stdout, stderr := runDocVerb(runDocGroq, ctx, globals{output: "json", outputSet: true}, tail...)
+		if code != exitOK || !strings.Contains(stdout, "p1") {
+			t.Fatalf("%v: exit = %d, stdout=%s stderr=%s", tail[0], code, stdout, stderr)
+		}
+	}
+
+	if len(got) != 2 {
+		t.Fatalf("requests = %d, want 2: %+v", len(got), got)
+	}
+	if got[0].method != "GET" || !strings.HasPrefix(got[0].uri, "/v1/data/groq/production?") || got[0].body != "" {
+		t.Errorf("short query sent %s %s body=%q, want a GET on /v1/data/groq/production", got[0].method, got[0].uri, got[0].body)
+	}
+	post := got[1]
+	if post.method != "POST" || post.uri != "/w/ws/p/proj/v2025-02-19/data/query/production" {
+		t.Fatalf("long query sent %s %.120s, want POST /w/ws/p/proj/v2025-02-19/data/query/production", post.method, post.uri)
+	}
+	if post.contentType != "application/json" {
+		t.Errorf("Content-Type = %q, want application/json", post.contentType)
+	}
+	var body struct {
+		Query       string            `json:"query"`
+		Params      map[string]string `json:"params"`
+		Perspective string            `json:"perspective"`
+	}
+	if err := json.Unmarshal([]byte(post.body), &body); err != nil {
+		t.Fatalf("POST body is not JSON: %v", err)
+	}
+	if body.Query != long || body.Params["slug"] != "intro" || body.Perspective != "drafts" {
+		t.Errorf("POST body = query %d bytes (want %d), params %v, perspective %q", len(body.Query), len(long), body.Params, body.Perspective)
 	}
 }
