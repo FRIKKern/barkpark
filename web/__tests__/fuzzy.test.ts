@@ -28,6 +28,11 @@ test("words splits on non-word chars, keeps apostrophes", () => {
   assert.deepEqual(words("it's fine"), ["it's", "fine"]);
 });
 
+test("words keeps æ, ø and å inside one word", () => {
+  assert.deepEqual(words("Kjøkken og bad"), ["Kjøkken", "og", "bad"]);
+  assert.deepEqual(words("blåbær-syltetøy"), ["blåbær", "syltetøy"]);
+});
+
 test("words returns [] for empty / whitespace", () => {
   assert.deepEqual(words(""), []);
   assert.deepEqual(words("   \n\t"), []);
@@ -79,6 +84,11 @@ test("termHitsWords is true for an exact hit, false for no words", () => {
   assert.equal(termHitsWords("headless", []), false);
 });
 
+test("termHitsWords counts a word with æ, ø or å as a hit", () => {
+  assert.equal(termHitsWords("blåbær", words("Blåbær og fløte")), true);
+  assert.equal(termHitsWords("blåbær", ["Blåbær"]), true);
+});
+
 /* ── highlightSegments (text-preservation invariant) ───────────────────── */
 
 test("highlightSegments reconstructs the input text exactly", () => {
@@ -95,4 +105,11 @@ test("highlightSegments highlights a matching term and leaves non-matches plain"
   // With no terms, nothing is highlighted.
   const none = highlightSegments("The headless CMS", []);
   assert.ok(none.every((s) => !s.match), "no terms → no highlights");
+});
+
+test("highlightSegments marks the whole word when it has æ, ø or å", () => {
+  const segs = highlightSegments("Nytt kjøkken", ["kjøkken"]);
+  assert.equal(segs.map((s) => s.text).join(""), "Nytt kjøkken");
+  const hits = segs.filter((s) => s.match).map((s) => s.text);
+  assert.deepEqual(hits, ["kjøkken"]);
 });
