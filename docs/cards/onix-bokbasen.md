@@ -6,7 +6,7 @@ The OnixEdit plugin exports `book` documents as ONIX 3.0 XML and ships them to B
 | Submodule | ONIX block |
 |---|---|
 | header.ex / message.ex | Header + ONIXMessage envelope (attrs MUST stay a keyword list — map ordering is non-deterministic) |
-| descriptive_detail.ex | DescriptiveDetail (contributors, languages, extents, Thema, form) |
+| descriptive_detail.ex | DescriptiveDetail (contributors, languages, extents, Thema, audience, form) |
 | collateral_detail.ex | CollateralDetail (texts, covers) |
 | publishing_detail.ex | PublishingDetail (publisher, dates) |
 | product_supply.ex | ProductSupply (price, availability) |
