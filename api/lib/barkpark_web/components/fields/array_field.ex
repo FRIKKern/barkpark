@@ -439,7 +439,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
           <% @desk_strings? -> %>
             <%= desk_string(assigns, row_value, idx) %>
           <% true -> %>
-          <li class={"bp-array-row " <> if(composite_rows?(@field), do: "bp-array-row-item", else: "")} data-row-index={idx}>
+          <li class={"bp-array-row " <> if(composite_rows?(@field), do: "bp-array-row-item", else: "")} data-row-index={idx} data-row-key={row_key(row_value)}>
             <div class="bp-array-row-body">
               <%= render_element(assigns, row_value, idx) %>
             </div>
