@@ -28,6 +28,10 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
        models `MainSubject` as a child of `<Subject>`, not a sibling. Free-form
        `subjects[]` entries (book.json Subject composite) are passed through
        unchanged after the Thema set.
+    8. `<Audience>*` / `<AudienceRange>*` / `<AudienceDescription>` — book.json
+       `audienceCodes[]` (type list 29; the value through list 28 when the type
+       is `01`), `audienceRanges[]` (qualifier list 30, precision list 31) and
+       `audienceDescription`, in XSD order (gp.audiences) after the subjects.
 
   Sub-blocks for which book.json declares no value are silently skipped — empty
   `<DescriptiveDetail/>` is preferable to a wall of empty tags. Unknown
@@ -55,7 +59,10 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
         contributors(book_doc),
         languages(book_doc),
         extents(book_doc),
-        subjects(book_doc)
+        subjects(book_doc),
+        audiences(book_doc),
+        audience_ranges(book_doc),
+        audience_description(book_doc)
       ]
       |> List.flatten()
       |> Enum.reject(&is_nil/1)
@@ -377,6 +384,93 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
     case children do
       [] -> nil
       _ -> XmlBuilder.element(:Subject, children)
+    end
+  end
+
+  # ---- Audiences (lists 28/29, 30/31) ----------------------------------------
+
+  @doc false
+  def audiences(book_doc) do
+    book_doc
+    |> list_of_maps("audienceCodes")
+    |> Enum.map(fn audience ->
+      type = Map.get(audience, "audienceCodeType")
+      value = Map.get(audience, "audienceCodeValue")
+
+      # The XSD requires a type and (without heading text) a value.
+      if present?(type) and present?(value) do
+        {:ok, type} = Codelists.audience_code_type(type)
+
+        {:ok, value} =
+          if type == "01", do: Codelists.audience_code_value(value), else: {:ok, value}
+
+        XmlBuilder.element(
+          :Audience,
+          Enum.reject(
+            [
+              XmlBuilder.element(:AudienceCodeType, type),
+              maybe_element(:AudienceCodeTypeName, Map.get(audience, "audienceCodeTypeName")),
+              maybe_element(:AudienceCodeValue, value)
+            ],
+            &is_nil/1
+          )
+        )
+      end
+    end)
+  end
+
+  # book.json holds one precision + value per entry; ONIX allows a From/To pair
+  # in one <AudienceRange>. A "from" (03) entry followed by a "to" (04) entry
+  # with the same qualifier becomes one range, so ages 6-9 is one element.
+  @doc false
+  def audience_ranges(book_doc) do
+    book_doc
+    |> list_of_maps("audienceRanges")
+    |> Enum.flat_map(fn range ->
+      qualifier = Map.get(range, "audienceRangeQualifier")
+      precision = Map.get(range, "audienceRangePrecision")
+      value = Map.get(range, "audienceRangeValue")
+
+      if present?(qualifier) and present?(precision) and present?(value) do
+        {:ok, qualifier} = Codelists.audience_range_qualifier(qualifier)
+        {:ok, precision} = Codelists.audience_range_precision(precision)
+        [{qualifier, precision, value}]
+      else
+        []
+      end
+    end)
+    |> pair_ranges()
+  end
+
+  defp pair_ranges([{q, "03", from}, {q, "04", to} | rest]),
+    do: [range_element(q, [{"03", from}, {"04", to}]) | pair_ranges(rest)]
+
+  defp pair_ranges([{q, p, v} | rest]), do: [range_element(q, [{p, v}]) | pair_ranges(rest)]
+  defp pair_ranges([]), do: []
+
+  defp range_element(qualifier, pairs) do
+    XmlBuilder.element(
+      :AudienceRange,
+      [
+        XmlBuilder.element(:AudienceRangeQualifier, qualifier)
+        | Enum.flat_map(pairs, fn {precision, value} ->
+            [
+              XmlBuilder.element(:AudienceRangePrecision, precision),
+              maybe_element(:AudienceRangeValue, value)
+            ]
+          end)
+      ]
+    )
+  end
+
+  @doc false
+  def audience_description(book_doc) do
+    case Map.get(book_doc, "audienceDescription") do
+      text when is_binary(text) ->
+        if present?(text), do: XmlBuilder.element(:AudienceDescription, text)
+
+      _ ->
+        nil
     end
   end
 

@@ -317,6 +317,83 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "audiences" do
+    @audience_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "audience code, age range and description follow Subject in XSD order and pass the XSD" do
+      doc =
+        @audience_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("audienceCodes", [%{"audienceCodeType" => "01", "audienceCodeValue" => "01"}])
+        |> Map.put("audienceRanges", [
+          %{
+            "audienceRangeQualifier" => "17",
+            "audienceRangePrecision" => "03",
+            "audienceRangeValue" => "6"
+          },
+          %{
+            "audienceRangeQualifier" => "17",
+            "audienceRangePrecision" => "04",
+            "audienceRangeValue" => "9"
+          }
+        ])
+        |> Map.put("audienceDescription", "Children learning to read")
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<Audience><AudienceCodeType>01</AudienceCodeType>" <>
+                 "<AudienceCodeValue>01</AudienceCodeValue></Audience>"
+
+      assert flat =~
+               "<AudienceRange><AudienceRangeQualifier>17</AudienceRangeQualifier>" <>
+                 "<AudienceRangePrecision>03</AudienceRangePrecision><AudienceRangeValue>6</AudienceRangeValue>" <>
+                 "<AudienceRangePrecision>04</AudienceRangePrecision><AudienceRangeValue>9</AudienceRangeValue>" <>
+                 "</AudienceRange>"
+
+      assert flat =~ "<AudienceDescription>Children learning to read</AudienceDescription>"
+
+      at = fn tag -> bin |> :binary.match(tag) |> elem(0) end
+      {last_subject, _} = bin |> :binary.matches("</Subject>") |> List.last()
+
+      assert last_subject < at.("<Audience>")
+      assert at.("<Audience>") < at.("<AudienceRange>")
+      assert at.("<AudienceRange>") < at.("<AudienceDescription>")
+      assert at.("</AudienceDescription>") < at.("</DescriptiveDetail>")
+    end
+
+    test "an unknown list-29 audience code type refuses with invalid_code" do
+      doc =
+        Map.put(minimal_book(), "audienceCodes", [
+          %{"audienceCodeType" => "99", "audienceCodeValue" => "01"}
+        ])
+
+      assert {:error, {:invalid_code, detail}} = Export.to_iodata(doc)
+      assert detail["codelist"] == "audience_code_type"
+      assert detail["code"] == "99"
+    end
+
+    test "type 01 resolves its value through list 28" do
+      doc =
+        Map.put(minimal_book(), "audienceCodes", [
+          %{"audienceCodeType" => "01", "audienceCodeValue" => "99"}
+        ])
+
+      assert {:error, {:invalid_code, detail}} = Export.to_iodata(doc)
+      assert detail["codelist"] == "audience_code_value"
+    end
+
+    test "no audience fields emit no audience elements" do
+      bin = descriptive_detail_xml(minimal_book())
+
+      refute bin =~ "<Audience"
+    end
+  end
+
   describe "informal xmllint sanity (formal XSD gate is WI5)" do
     @tag :xmllint
     test "minimal-book ONIXMessage is well-formed per xmllint --noout" do
