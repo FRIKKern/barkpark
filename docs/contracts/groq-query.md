@@ -64,7 +64,7 @@ Top-level `*[...]` conditions become SQL, `^` included: `_type`, `_id`, a field 
 
 Supported: GROQ-1 grammar (filters, projections, `...`, `->`, `^`, `@`, slices, `| order()`, `| score()`, `select()`, ranges, `match`, `in`, arithmetic) and functions `coalesce`, `count`, `dateTime`, `defined`, `identity`, `length`, `lower`, `upper`, `now`, `path`, `references`, `round`, `string`, `string::split`, `string::startsWith`, `array::join`, `array::compact`, `array::unique`, `array::intersects`, `math::min|max|sum|avg`, `dateTime::now`, `pt::text`, `text::query`, `sanity::projectId|dataset|versionOf|partOfRelease`, `releases::all`, `documents::get` (own dataset), `geo::latLng|distance|contains|intersects` (caps: 1000 positions/shape; 5M pairs a pass, 1M a listen event), `fn` (400 on a cycle or over 1000 calls expanded), `diff::changedAny|changedOnly` (≤ 100 selector steps), `user::attributes` (null). Sanity's GROQ suite: 7731/7731 (`groq/conformance_test.exs`).
 
-Not yet: other `documents::`, `delta::`; releases. Before 2025-02-19 Sanity defaults to `raw`, Barkpark to `published`.
+Not yet: other `documents::`; releases. Before 2025-02-19 Sanity defaults to `raw`, Barkpark to `published`.
 
 `score()` weighs as groq-js; multi-term ranks may vary.
 
