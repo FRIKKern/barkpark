@@ -139,7 +139,8 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   @xlws ~w(SORT FILTER)
   @xlfn ~w(CONCAT TEXTJOIN IFS SWITCH MAXIFS MINIFS XOR IFNA DAYS ISOWEEKNUM
            XLOOKUP XMATCH UNIQUE SORTBY SEQUENCE RANDARRAY LET HSTACK VSTACK
-           NUMBERVALUE ISFORMULA FORMULATEXT STDEV.S STDEV.P VAR.S VAR.P) ++ @xlws
+           NUMBERVALUE ISFORMULA FORMULATEXT STDEV.S STDEV.P VAR.S VAR.P
+           TEXTBEFORE TEXTAFTER TEXTSPLIT) ++ @xlws
   @xlfn_call ~r/(?<![\w.])(#{@xlfn |> Enum.map(&Regex.escape/1) |> Enum.join("|")})\s*\(/i
 
   # Barkpark-engine-only functions with NO Excel spelling: exported as a formula
