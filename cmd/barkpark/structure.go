@@ -44,6 +44,9 @@ type StructureNode struct {
 	DocID    string           // document ID for singletons
 	Items    []*StructureNode // children (for lists)
 	Child    *StructureNode   // what opens when this item is selected
+	// Orderings is a doc list's declared sort from the server desk (nil =
+	// none; the schema's desk.orderings then apply, see listOrder).
+	Orderings []apiclient.Ordering
 }
 
 // ── List builder ─────────────────────────────────────────────────────────────
@@ -300,12 +303,13 @@ func fromDeskNode(n apiclientDeskNode) *StructureNode {
 	}
 
 	node := &StructureNode{
-		Type:     t,
-		ID:       n.ID,
-		Title:    n.Title,
-		Icon:     terminalIcon(n.Icon),
-		TypeName: n.TypeName,
-		Filter:   n.FilterString(),
+		Type:      t,
+		ID:        n.ID,
+		Title:     n.Title,
+		Icon:      terminalIcon(n.Icon),
+		TypeName:  n.TypeName,
+		Filter:    n.FilterString(),
+		Orderings: apiclient.ParseOrderings(n.Orderings),
 	}
 	if t == NodeDocument {
 		// A declared documentId wins; without one, singletons open the doc

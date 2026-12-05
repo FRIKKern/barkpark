@@ -504,7 +504,7 @@ func (m *model) buildDocListPane(node *StructureNode) Pane {
 	if n, ok := m.listLimits[node.TypeName]; ok && n > 0 {
 		limit = n
 	}
-	docs, hasMore, outcome := m.ds.QueryPage(node.TypeName, node.Filter, limit, nil)
+	docs, hasMore, outcome := m.ds.QueryPageOrdered(node.TypeName, node.Filter, limit, nil, listOrder(node))
 	preview := schemaListPreview(node.TypeName)
 	var items []PaneItem
 	for i := range docs {
