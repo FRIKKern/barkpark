@@ -1047,6 +1047,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(2.5,0)") == 3
       assert eval!("ROUND(-2.5,0)") == -3
     end
+
+    test "0 digits round the 15-digit decimal view, not the binary noise" do
+      # 1.005*100 is 100.49999999999999 in IEEE; the decimal is 100.5.
+      assert eval!("ROUND(1.005*100,0)") == 101
+    end
   end
 
   describe "AND / OR" do
@@ -1167,6 +1172,14 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUNDDOWN(2.26,2)") == 2.26
       # 4.35*100 = 434.99999999999994.
       assert eval!("ROUNDDOWN(4.35,2)") == 4.35
+    end
+
+    test "0 digits: scaling noise never leaks a step up/down" do
+      # (0.1+0.2)*10 is 3.0000000000000004 — a naive ceil steps to 4.
+      assert eval!("ROUNDUP((0.1+0.2)*10,0)") == 3
+      # (0.7+0.1)*10 is 7.999999999999999 — a naive trunc lands on 7.
+      assert eval!("TRUNC((0.7+0.1)*10)") == 8
+      assert eval!("ROUNDDOWN((0.7+0.1)*10,0)") == 8
     end
   end
 
