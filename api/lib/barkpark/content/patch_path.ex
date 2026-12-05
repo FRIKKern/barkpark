@@ -8,6 +8,8 @@ defmodule Barkpark.Content.PatchPath do
       seo.metaTitle                 a key inside the `seo` object
       body[_key=="b1"].text         a field of the array item whose `_key` is b1
       tags[0]   tags[-1]            an array item by index (negative counts from the end)
+      tags[1:3] tags[-2:] tags[:2]  a range of items, end excluded; either end open or
+                                    negative; only as the last segment
 
   Keys without `.` or `[` keep the old top-level meaning, so existing patches
   are unchanged.
@@ -18,9 +20,16 @@ defmodule Barkpark.Content.PatchPath do
   miss is visible); walking a key into a string, number or list is refused,
   as is a path that does not parse. `unset` on an array item removes the item.
   `insert` places items `before`/`after` an array item, or `replace`s it.
+  A range as the last segment applies an op to each item in it: `unset`
+  removes the slice; `insert` `replace` swaps the slice for the items,
+  `before` anchors on its first item and `after` on its last.
   """
 
-  @type segment :: {:key, String.t()} | {:keyed, String.t()} | {:index, integer()}
+  @type segment ::
+          {:key, String.t()}
+          | {:keyed, String.t()}
+          | {:index, integer()}
+          | {:range, integer() | nil, integer() | nil}
   @type error :: {:error, String.t()}
 
   @doc "True when `key` is a path rather than a plain top-level field name."
@@ -45,7 +54,11 @@ defmodule Barkpark.Content.PatchPath do
 
   def parse(path), do: bad(inspect(path), "a path must be a string")
 
-  defp parse_rest("", acc, _path), do: {:ok, Enum.reverse(acc)}
+  defp parse_rest("", [_last | above] = acc, path) do
+    if Enum.any?(above, &match?({:range, _, _}, &1)),
+      do: bad(path, "a range selector `[from:to]` must be the last segment"),
+      else: {:ok, Enum.reverse(acc)}
+  end
 
   defp parse_rest("." <> rest, acc, path) do
     case take_key(rest) do
@@ -59,7 +72,11 @@ defmodule Barkpark.Content.PatchPath do
          {:ok, seg} <- parse_selector(String.trim(selector)) do
       parse_rest(rest, [seg | acc], path)
     else
-      _ -> bad(path, ~s(a `[...]` selector must be `_key=="…"` or an integer index))
+      _ ->
+        bad(
+          path,
+          ~s(a `[...]` selector must be `_key=="…"`, an integer index or a range `from:to`)
+        )
     end
   end
 
@@ -77,9 +94,18 @@ defmodule Barkpark.Content.PatchPath do
       m = Regex.run(~r/^_key\s*==\s*"([^"]*)"$/, sel) -> {:ok, {:keyed, Enum.at(m, 1)}}
       m = Regex.run(~r/^_key\s*==\s*'([^']*)'$/, sel) -> {:ok, {:keyed, Enum.at(m, 1)}}
       Regex.match?(~r/^-?\d+$/, sel) -> {:ok, {:index, String.to_integer(sel)}}
+      m = Regex.run(~r/^(-?\d+)?\s*:\s*(-?\d+)?$/, sel) -> {:ok, range(m)}
       true -> :error
     end
   end
+
+  defp range([_ | ends]) do
+    [from, to] = Enum.map(ends ++ List.duplicate("", 2 - length(ends)), &range_end/1)
+    {:range, from, to}
+  end
+
+  defp range_end(""), do: nil
+  defp range_end(n), do: String.to_integer(n)
 
   defp bad(path, why), do: {:error, "path #{inspect(path)} is not valid: #{why}"}
 
@@ -167,12 +193,39 @@ defmodule Barkpark.Content.PatchPath do
     end
   end
 
+  defp update_leaf(data, {:range, _, _} = seg, fun) when is_list(data) do
+    case range_bounds(data, seg) do
+      nil ->
+        :unmatched
+
+      {from, to} ->
+        {before, rest} = Enum.split(data, from)
+        {slice, after_} = Enum.split(rest, to - from)
+
+        slice
+        |> Enum.reduce_while({:ok, []}, fn item, {:ok, acc} ->
+          case fun.({:ok, item}) do
+            {:put, v} -> {:cont, {:ok, [v | acc]}}
+            :delete -> {:cont, {:ok, acc}}
+            :keep -> {:cont, {:ok, [item | acc]}}
+            {:error, _} = e -> {:halt, e}
+          end
+        end)
+        |> case do
+          {:ok, kept} -> {:ok, before ++ Enum.reverse(kept) ++ after_}
+          error -> error
+        end
+    end
+  end
+
   defp update_leaf(data, seg, _fun), do: not_a_container(data, seg)
 
   @doc """
   Insert `items` relative to the array item at `segs` (`:before`, `:after`) or
-  in its place (`:replace`). The last segment must select an array item. On an
-  empty array, `:before`/`:after` index 0 or -1 puts `items` in it.
+  in its place (`:replace`). The last segment must select an array item or a
+  range: a range swaps its slice (`:replace`) or anchors on its first
+  (`:before`) or last (`:after`) item. On an empty array, `:before`/`:after`
+  index 0 or -1 puts `items` in it.
   """
   @spec insert(term(), [segment], :before | :after | :replace, list()) ::
           {:ok, term()} | :unmatched | error
@@ -188,16 +241,17 @@ defmodule Barkpark.Content.PatchPath do
           {:ok, items}
 
         list when is_list(list) ->
-          case item_index(list, last) do
+          case span(list, last) do
             nil ->
               :unmatched
 
-            i ->
-              {before, [item | after_]} = Enum.split(list, i)
+            {from, to} ->
+              {before, rest} = Enum.split(list, from)
+              {slice, after_} = Enum.split(rest, to - from)
 
               case position do
-                :before -> {:ok, before ++ items ++ [item | after_]}
-                :after -> {:ok, before ++ [item | items] ++ after_}
+                :before -> {:ok, before ++ items ++ slice ++ after_}
+                :after -> {:ok, before ++ slice ++ items ++ after_}
                 :replace -> {:ok, before ++ items ++ after_}
               end
           end
@@ -255,7 +309,29 @@ defmodule Barkpark.Content.PatchPath do
     if idx >= 0 and idx < n, do: idx, else: nil
   end
 
-  defp item_index(_list, {:key, _}), do: nil
+  defp item_index(_list, _seg), do: nil
+
+  # The items a selector covers, as {first, past_last}; nil when it covers none.
+  defp span(list, {:range, _, _} = seg), do: range_bounds(list, seg)
+
+  defp span(list, seg) do
+    case item_index(list, seg) do
+      nil -> nil
+      i -> {i, i + 1}
+    end
+  end
+
+  # A range's end is excluded; a negative end counts from the end of the list,
+  # and an end past either side is clamped, as in Sanity's slices.
+  defp range_bounds(list, {:range, from, to}) do
+    n = length(list)
+    first = clamp(from || 0, n)
+    past = clamp(to || n, n)
+    if first < past, do: {first, past}, else: nil
+  end
+
+  defp clamp(i, n) when i < 0, do: max(n + i, 0)
+  defp clamp(i, n), do: min(i, n)
 
   defp not_a_container(data, {:key, k}),
     do: {:error, "cannot read field #{inspect(k)} inside #{kind(data)}"}

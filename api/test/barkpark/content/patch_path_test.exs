@@ -89,4 +89,65 @@ defmodule Barkpark.Content.PatchPathTest do
     assert PatchPath.insert(%{"tags" => []}, last, :replace, ["a"]) == :unmatched
     assert PatchPath.insert(%{"tags" => []}, keyed, :after, ["a"]) == :unmatched
   end
+
+  describe "range selectors" do
+    test "a[1:3], a[-2:], a[:2] and a[:] parse to ranges" do
+      assert PatchPath.parse("a[1:3]") == {:ok, [{:key, "a"}, {:range, 1, 3}]}
+      assert PatchPath.parse("a[-2:]") == {:ok, [{:key, "a"}, {:range, -2, nil}]}
+      assert PatchPath.parse("a[:2]") == {:ok, [{:key, "a"}, {:range, nil, 2}]}
+      assert PatchPath.parse("a[:]") == {:ok, [{:key, "a"}, {:range, nil, nil}]}
+
+      assert PatchPath.parse("a.b[ 0 : -1 ]") ==
+               {:ok, [{:key, "a"}, {:key, "b"}, {:range, 0, -1}]}
+    end
+
+    test "a range mid-path is a parse error" do
+      for bad <- ["a[0:2].b", "a[1:][0]", "a[1:2:3]", "a[x:1]"] do
+        assert {:error, msg} = PatchPath.parse(bad)
+        assert msg =~ "is not valid"
+      end
+
+      assert {:error, msg} = PatchPath.parse("a[0:2].b")
+      assert msg =~ "last segment"
+    end
+
+    test "unset [1:3] removes items 1 and 2" do
+      {:ok, segs} = PatchPath.parse("tags[1:3]")
+      delete = fn {:ok, _} -> :delete end
+
+      assert PatchPath.update(%{"tags" => ~w(a b c d)}, segs, false, delete) ==
+               {:ok, %{"tags" => ~w(a d)}}
+    end
+
+    test "a range past the end is clamped; an empty range is unmatched" do
+      delete = fn {:ok, _} -> :delete end
+      {:ok, wide} = PatchPath.parse("tags[-9:9]")
+      {:ok, empty} = PatchPath.parse("tags[2:1]")
+
+      assert PatchPath.update(%{"tags" => ~w(a b)}, wide, false, delete) == {:ok, %{"tags" => []}}
+      assert PatchPath.update(%{"tags" => ~w(a b)}, empty, false, delete) == :unmatched
+    end
+
+    test "set on a range sets each item in it" do
+      {:ok, segs} = PatchPath.parse("tags[:2]")
+
+      assert PatchPath.update(%{"tags" => ~w(a b c)}, segs, true, fn _ -> {:put, "x"} end) ==
+               {:ok, %{"tags" => ~w(x x c)}}
+    end
+
+    test "insert replace [-2:] on [a,b,c] with [x] gives [a,x]" do
+      {:ok, segs} = PatchPath.parse("tags[-2:]")
+
+      assert PatchPath.insert(%{"tags" => ~w(a b c)}, segs, :replace, ["x"]) ==
+               {:ok, %{"tags" => ~w(a x)}}
+    end
+
+    test "insert before anchors the range's first item, after its last" do
+      {:ok, segs} = PatchPath.parse("tags[1:3]")
+      doc = %{"tags" => ~w(a b c d)}
+
+      assert PatchPath.insert(doc, segs, :before, ["x"]) == {:ok, %{"tags" => ~w(a x b c d)}}
+      assert PatchPath.insert(doc, segs, :after, ["x"]) == {:ok, %{"tags" => ~w(a b c x d)}}
+    end
+  end
 end
