@@ -218,3 +218,20 @@ test("EXIT GATE: `j` and `ja` queries surface relevant candidates from fixture",
     "`ja` must include JavaScript",
   );
 });
+
+test("titles starting with æ, ø or å are found by their first letters", () => {
+  const seed = buildPrefixSeed([
+    { id: "n1", title: "Ørnen flyr", slug: "ornen-flyr", type: "post" },
+    { id: "n2", title: "Åpen kilde", slug: "apen-kilde", type: "post" },
+    { id: "n3", title: "Ærlig talt", slug: "erlig-talt", type: "post" },
+  ]);
+  const ids = (q: string) => lookupPrefix(seed, q).map((d) => d.id);
+  assert.deepEqual(ids("ø"), ["n1"]);
+  assert.deepEqual(ids("ør"), ["n1"]);
+  assert.deepEqual(ids("Ø"), ["n1"]);
+  assert.deepEqual(ids("Å"), ["n2"]);
+  assert.deepEqual(ids("åp"), ["n2"]);
+  assert.deepEqual(ids("æ"), ["n3"]);
+  // The old ASCII split cut "Ørnen" to "rnen"; `rn` must not match it.
+  assert.deepEqual(ids("rn"), []);
+});
