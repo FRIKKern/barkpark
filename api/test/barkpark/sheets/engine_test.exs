@@ -2506,6 +2506,26 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert cell!(~s{VLOOKUP("b",A1:B2,2,FALSE)}, cells) |> Map.take(["v", "t"]) ==
                %{"v" => 0, "t" => "n"}
     end
+
+    test "exact mode honours * ? ~ wildcards, as MATCH does; approximate stays literal" do
+      cells = %{
+        "A1" => %{"v" => "Bob"},
+        "B1" => %{"v" => 1},
+        "A2" => %{"v" => "John"},
+        "B2" => %{"v" => 2},
+        "A3" => %{"v" => "ab"},
+        "B3" => %{"v" => 3},
+        "A4" => %{"v" => "a*"},
+        "B4" => %{"v" => 4}
+      }
+
+      assert eval!(~s{VLOOKUP("Jo*",A1:B4,2,FALSE)}, cells) == 2
+      assert eval!(~s{VLOOKUP("?ob",A1:B4,2,FALSE)}, cells) == 1
+      # ~* is a literal star: skips "ab" and finds only "a*".
+      assert eval!(~s{VLOOKUP("a~*",A1:B4,2,FALSE)}, cells) == 4
+      # Approximate mode compares "Jo*" as plain text: "bob" <= "jo*" < "john".
+      assert eval!(~s{VLOOKUP("Jo*",A1:B2,2)}, cells) == 1
+    end
   end
 
   describe "MATCH" do
@@ -3984,6 +4004,22 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "exact miss is #N/A" do
       assert eval!(~s|HLOOKUP("zzz",A1:C2,2,FALSE)|, @hl) == "#N/A"
+    end
+
+    test "exact mode honours * ? ~ wildcards; approximate stays literal" do
+      cells = %{
+        "A1" => %{"v" => "Ann"},
+        "B1" => %{"v" => "Bob"},
+        "C1" => %{"v" => "b?b"},
+        "A2" => %{"v" => 1},
+        "B2" => %{"v" => 2},
+        "C2" => %{"v" => 3}
+      }
+
+      assert eval!(~s|HLOOKUP("?ob",A1:C2,2,FALSE)|, cells) == 2
+      assert eval!(~s|HLOOKUP("b~?b",A1:C2,2,FALSE)|, cells) == 3
+      # "ann" <= "b*" < "bob": approximate keeps Ann's column.
+      assert eval!(~s|HLOOKUP("b*",A1:B2,2)|, cells) == 1
     end
 
     test "approximate (default) keeps the last value <= key" do
