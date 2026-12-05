@@ -390,8 +390,9 @@ interface WordHit {
   term: string;
 }
 
-const WORD_SPLIT = /([A-Za-z0-9_'’]+)/;
-const isWord = (s: string) => /[A-Za-z0-9_'’]/.test(s);
+// Unicode letters (æ, ø, å, é …), digits and combining marks, so "kjøkken" stays one word.
+const WORD_SPLIT = /([\p{L}\p{M}\p{N}_'’]+)/u;
+const isWord = (s: string) => /[\p{L}\p{M}\p{N}_'’]/u.test(s);
 
 /** Best matching query term for a word, with the query position of that term. */
 function analyzeWord(word: string, lowerTerms: string[]): WordHit | null {
@@ -506,7 +507,7 @@ function toRuns(word: string, inferred: number[]): HlRun[] {
 
 /** Split text into words, using the same token rule as the highlighter. */
 export function words(text: string): string[] {
-  return text.match(/[A-Za-z0-9_'’]+/g) ?? [];
+  return text.match(/[\p{L}\p{M}\p{N}_'’]+/gu) ?? [];
 }
 
 /**
