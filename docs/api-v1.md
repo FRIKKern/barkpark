@@ -125,7 +125,7 @@ SSE: a `/w/…/p/…` URL streams a project, a flat URL a workspace.
 
 First frame: `event: welcome`. `?query=*[…]`: docs matching before/after, with `transition`; `includeResult=false` no result.
 
-**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (after write), `previousRev` (`null` on `create`; first draft on a published doc: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`. `includePreviousRevision=true`: `previous` (doc at `previousRev`, redacted; `null` on create, >1 MB). `: keepalive` at 30 s idle.
+**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (after write), `previousRev` (`null` on `create`; first draft on a published doc: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`. `includePreviousRevision=true`: `previous` (doc at `previousRev`, redacted; `null` on create, >1 MB). `effectFormat=mendoza`: `effects` `{apply, revert}`, whole-value Mendoza patches `[0, result]` / `[0, previous]` (`null` on create); `effects: null` when `previous` is unreadable or >1 MB; any other value is 400. `: keepalive` at 30 s idle.
 
 **Closes:** a slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
 
