@@ -193,6 +193,7 @@ defmodule BarkparkWeb.ListenController do
                 |> Map.put(:include_result, lf.include_result)
                 |> Map.put(:include_mutations, lf.include_mutations)
                 |> put_previous(lf, dataset, caller_context, scope)
+                |> put_effects(lf, dataset, caller_context, scope)
 
               case chunk(c, format_event(ev, dataset)) do
                 {:ok, c2} -> {:cont, {:ok, c2}}
@@ -379,6 +380,10 @@ defmodule BarkparkWeb.ListenController do
       |> then(fn d ->
         if Map.has_key?(ev, :previous), do: Map.put(d, :previous, ev.previous), else: d
       end)
+      # `effectFormat=mendoza` adds `effects` (see `put_effects/5`).
+      |> then(fn d ->
+        if Map.has_key?(ev, :effects), do: Map.put(d, :effects, ev.effects), else: d
+      end)
       |> Jason.encode!()
 
     "id: #{ev.id}\nevent: mutation\ndata: #{data}\n\n"
@@ -440,6 +445,37 @@ defmodule BarkparkWeb.ListenController do
   end
 
   def previous_result(_ev, _dataset, _ctx, _scope), do: nil
+
+  # ── `effectFormat=mendoza` ──────────────────────────────────────────────────
+  #
+  # Sanity's `effects`: two Mendoza patches, `apply` (previous → result) and
+  # `revert` (result → previous). Each is one whole-value op, `[0, value]`
+  # (opcode 0 is `Value`: the patch's output is `value`, whatever the input).
+  # `revert` reads the same redacted `previous` as `put_previous/5` (reused
+  # when that already ran); a create reverts to null. A previous revision that
+  # cannot be read, or is over the 1 MB cap, gives `effects: null`: a patch
+  # that reverts to null there would lose the document.
+  defp put_effects(ev, %ListenFilter{effect_format: "mendoza"}, dataset, ctx, scope) do
+    previous =
+      if Map.has_key?(ev, :previous),
+        do: ev.previous,
+        else: previous_result(ev, dataset, ctx, scope)
+
+    Map.put(ev, :effects, mendoza_effects(ev, previous))
+  end
+
+  defp put_effects(ev, _lf, _dataset, _ctx, _scope), do: ev
+
+  defp mendoza_effects(%{previous_rev: prev}, nil) when is_binary(prev) and prev != "", do: nil
+
+  defp mendoza_effects(ev, previous),
+    do: %{apply: [0, applied_result(ev)], revert: [0, previous]}
+
+  # After a delete the subscriber holds no document, as `listen_write/3` says.
+  defp applied_result(%{mutation: m}) when m in ["delete", "unpublish", "discardDraft"],
+    do: nil
+
+  defp applied_result(ev), do: ev.document
 
   defp within_previous_cap(rendered) do
     size = rendered |> Jason.encode_to_iodata!() |> IO.iodata_length()
@@ -623,6 +659,7 @@ defmodule BarkparkWeb.ListenController do
               |> Map.put(:include_result, lf.include_result)
               |> Map.put(:include_mutations, lf.include_mutations)
               |> put_previous(lf, dataset, caller_context, scope)
+              |> put_effects(lf, dataset, caller_context, scope)
 
             case chunk(conn, format_event(ev, dataset)) do
               {:ok, c} -> listen_loop(c, dataset, workspace_id, caller_context, scope, lf)

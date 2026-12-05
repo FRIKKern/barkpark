@@ -117,7 +117,7 @@ PortableDoc block ops on any document type. Body `{"op":{…},"ifRev":"<_rev>"}`
 
 ## 7. `GET /w/:ws/p/:proj/v{1|apiVersion}/data/listen/:dataset` [token]
 
-SSE: a `/w/…/p/…` URL streams a project, a flat URL a workspace.
+SSE: `/w/…/p/…` streams a project, flat a workspace.
 
 **Narrowing:** `?types=a,b`; `?ids=a,b`; `?perspective=published` drops drafts; `filter[f]=v1,v2`: any-of equality on redacted doc; else 400.
 
@@ -125,11 +125,11 @@ SSE: a `/w/…/p/…` URL streams a project, a flat URL a workspace.
 
 First frame: `event: welcome`. `?query=*[…]`: docs matching before/after, with `transition`; `includeResult=false` no result.
 
-**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (after write), `previousRev` (`null` on `create`; first draft on a published doc: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`. `includePreviousRevision=true`: `previous` (doc at `previousRev`, redacted; `null` on create, >1 MB). `: keepalive` at 30 s idle.
+**Mutation frame:** `id: <n>`, `event: mutation`, `data`: `eventId` (int, `Last-Event-ID`), `mutation` (kind), `type`, `documentId` (`drafts.` if draft), `rev`/`resultRev` (new), `previousRev` (`null` on create; a published doc's first draft: `update`, its rev), `result` (envelope), `syncTags`, `timestamp`, `visibility`. Opt-ins (`null` >1 MB): `includePreviousRevision=true`: `previous` (redacted); `effectFormat=mendoza` (else 400): `effects` `{apply,revert}`. `: keepalive` at 30 s idle.
 
-**Closes:** a slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
+**Closes:** slow reader: `event: overloaded`; past 20 streams a credential+address, 100 in all: `event: disconnect`.
 
-**Chat stream** (`GET /v1/chat/sessions/:id/events` [admin]) never sheds; adds `event: workflow`: a live workflow summary (unreplayable, no `id:`).
+**Chat stream** (`GET /v1/chat/sessions/:id/events` [admin]) never sheds; adds `event: workflow` (live summary, unreplayable, no `id:`).
 
 ## 8. Schema endpoints [admin]
 
