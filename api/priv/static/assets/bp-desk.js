@@ -1198,7 +1198,7 @@
         var to = Math.min(rows.length - 1, Math.max(0, rows.indexOf(row) + step));
         e.preventDefault();
         if (step !== 1 || !hook._owed || hook._owed.row !== row) hook._forgive();
-        if (Math.abs(step) === Infinity && window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.edge(row, step > 0)) return; // a long list's own ends
+        if (window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.key(row, step, rows[to] === row)) return; // a long list's ends, rows not drawn
         // J41: past the last row of a list that is reading more (its
         // `.dk-list-more` room is there), the steps are owed and taken once
         // the rows land, as on a loaded list.
