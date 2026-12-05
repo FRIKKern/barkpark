@@ -673,9 +673,11 @@ defmodule Barkpark.Groq.Evaluator do
 
   defp func("global", "boost", _args, _scope, _ctx), do: raise(EvalError, "unexpected boost call")
 
+  # `:greek` writes a word-final Σ as ς, as JavaScript's toLowerCase does
+  # in groq-js; the default mode would write σ everywhere.
   defp func(ns, "lower", [arg], scope, ctx) when ns in ["global", "string"] do
     case eval(arg, scope, ctx) do
-      s when is_binary(s) -> String.downcase(s)
+      s when is_binary(s) -> String.downcase(s, :greek)
       _ -> nil
     end
   end
