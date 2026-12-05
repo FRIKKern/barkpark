@@ -903,13 +903,14 @@ defmodule BarkparkWeb.QueryController do
   strength/rationale (NULL for a legacy flat carrier). The generic `order=`
   grammar cannot express a parameterized per-tag order — dedicated read only.
 
-  Published-only (`published_only: true` — same by-design posture as
-  `tag_browse`); tenancy threads `scope_opts/1` exactly like `backlinks/2`;
-  auth mirrors a doc read: preview or a token, otherwise 404
-  (existence-hiding).
+  Published-only (same by-design posture as `tag_browse`), paged by `?limit`
+  / `?offset` with `hasMore`/`nextOffset` (`BarkparkWeb.TagDocsPage`; a
+  non-integer is a 400 after the 404); tenancy threads `scope_opts/1` like
+  `backlinks/2`; auth: preview or a token, otherwise 404 (existence-hiding).
   """
   def tag_docs(conn, %{"dataset" => dataset, "tag" => tag} = params) do
-    if preview?(conn) or authed?(conn) do
+    with true <- (preview?(conn) or authed?(conn)) || {:error, :not_found},
+         nil <- StrictReadParams.refuse_malformed_int(conn, params, ["limit", "offset"]) do
       # See `read_region/3`. Same derivation as `tag_browse/2`; an empty
       # `documents` list here says "no document carries this tag".
       read_region(:tag_docs, "tag_docs/2 (dataset=#{inspect(dataset)} tag=#{inspect(tag)})", fn ->
@@ -918,16 +919,14 @@ defmodule BarkparkWeb.QueryController do
             tag,
             parse_types(params["type"]),
             dataset,
-            [order: :strength, published_only: true] ++ scope_opts(conn)
+            BarkparkWeb.TagDocsPage.read_opts(params, scope_opts(conn))
           )
 
         json(conn, %{
-          result: %{tag: tag, documents: docs, count: length(docs)},
+          result: BarkparkWeb.TagDocsPage.result(tag, docs, params),
           syncTags: ["bp:ds:#{dataset}:tags:#{tag}"]
         })
       end)
-    else
-      {:error, :not_found}
     end
   end
 

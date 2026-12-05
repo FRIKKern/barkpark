@@ -252,6 +252,71 @@ defmodule BarkparkWeb.TagsRouteTest do
                ["tg-strong", "tg-weak", "tg-legacy"]
     end
 
+    test "?limit pages the ranking and says whether more exist", %{conn: conn} do
+      # Three published carriers of "focus": strong (90), weak (10), legacy (NULL).
+      page1 =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2")
+        |> json_response(200)
+
+      assert Enum.map(page1["result"]["documents"], & &1["doc_id"]) == ["tg-strong", "tg-weak"]
+      assert page1["result"]["count"] == 2
+      assert page1["result"]["limit"] == 2
+      assert page1["result"]["offset"] == 0
+      assert page1["result"]["hasMore"] == true
+      assert page1["result"]["nextOffset"] == 2
+
+      page2 =
+        build_conn()
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2&offset=2")
+        |> json_response(200)
+
+      # The weakest carrier (the NULL-ranked legacy one) is the last page.
+      assert Enum.map(page2["result"]["documents"], & &1["doc_id"]) == ["tg-legacy"]
+      assert page2["result"]["hasMore"] == false
+      refute Map.has_key?(page2["result"], "nextOffset")
+    end
+
+    test "with no ?limit every carrier fits the default page", %{conn: conn} do
+      result =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus")
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      assert result["limit"] == 100
+      assert result["hasMore"] == false
+      refute Map.has_key?(result, "nextOffset")
+    end
+
+    test "a non-integer ?limit or ?offset is a 400 naming the parameter", %{conn: conn} do
+      body =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+        |> json_response(400)
+
+      assert body["error"]["code"] == "malformed"
+      assert body["error"]["details"]["parameter"] == "limit"
+
+      body =
+        build_conn()
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?offset=2x")
+        |> json_response(400)
+
+      assert body["error"]["details"]["parameter"] == "offset"
+    end
+
+    test "a malformed ?limit from anon is still the 404, never the 400", %{conn: conn} do
+      conn
+      |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+      |> json_response(404)
+    end
+
     test "an unknown tag is an empty list, not an error", %{conn: conn} do
       body =
         conn
