@@ -119,7 +119,9 @@ defmodule BarkparkWeb.GroqController do
       |> Enum.reject(&(&1 == ""))
       |> Enum.uniq()
 
-    params = Map.put_new(params, "perspective", "raw")
+    # A stack (`rX,drafts`) reads as the query read reads it, so a client set
+    # to a stack can call `getDocument` too.
+    params = params |> Map.put_new("perspective", "raw") |> unstack_perspective()
 
     with :ok <- known_dataset(dataset, conn),
          :ok <- perspective_ok(params) do
