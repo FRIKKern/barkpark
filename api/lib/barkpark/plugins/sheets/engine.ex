@@ -5734,12 +5734,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
           if lookup_le?(cell, val), do: r, else: best
         end)
       else
-        case Enum.find(column_cells(c1, r1, r2, ctx), fn {_r, cell} ->
-               lookup_compare(cell, val)
-             end) do
-          {r, _cell} -> r
-          nil -> nil
-        end
+        match_exact(val, column_cells(c1, r1, r2, ctx))
       end
 
     case row do
@@ -5759,12 +5754,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
           if lookup_le?(cell, val), do: c, else: best
         end)
       else
-        case Enum.find(row_cells(r1, c1, c2, ctx), fn {_c, cell} ->
-               lookup_compare(cell, val)
-             end) do
-          {c, _cell} -> c
-          nil -> nil
-        end
+        match_exact(val, row_cells(r1, c1, c2, ctx))
       end
 
     case col do
