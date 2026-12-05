@@ -30,6 +30,7 @@ const tinkerMaxLine = 16 << 20
 //	schemas              list the dataset's content types
 //	query <type>         GET the type's documents (in the active perspective)
 //	doc <type> <id>      GET one document
+//	groq <query>         run a GROQ query (the rest of the line, in the active perspective)
 //	mutate <json>        POST a mutations body (createOrReplace wrapper added if
 //	                     you pass a bare document with an _id)
 //	perspective [p]      show, or switch to, published|drafts|raw
@@ -150,6 +151,14 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 			}
 			u := ctxScopedURL(ctx, "/v1/data/doc/"+url.PathEscape(dataset)+"/"+url.PathEscape(parts[0])+"/"+url.PathEscape(parts[1])) + "?perspective=" + url.QueryEscape(perspective)
 			tinkerRequest(out, "GET", u, ctxAuthHeaders(ctx), nil)
+		case "groq":
+			if rest == "" {
+				out.errf("usage: groq <query>  (e.g. groq *[_type == \"post\"][0])")
+				continue
+			}
+			q := url.Values{"query": {rest}, "perspective": {perspective}}
+			u := ctxScopedURL(ctx, "/v1/data/groq/"+url.PathEscape(dataset)) + "?" + q.Encode()
+			tinkerRequest(out, "GET", u, ctxAuthHeaders(ctx), nil)
 		case "perspective":
 			if rest == "" {
 				out.outf("perspective: %s  (set with: perspective <published|drafts|raw>)", perspective)
@@ -198,7 +207,7 @@ func runTinker(out *writer, g globals, ctx manifest.Context, args []string) int 
 // unknown-command "did you mean?" hint (via the same nearestToken edit-distance
 // matcher the CLI's noun/verb hints use). Aliases like "?" are omitted; they are
 // not words a user would mistype toward.
-var tinkerCommands = []string{"query", "doc", "perspective", "mutate", "schemas", "types", "help", "exit", "quit"}
+var tinkerCommands = []string{"query", "doc", "groq", "perspective", "mutate", "schemas", "types", "help", "exit", "quit"}
 
 // tinkerSuggest returns the REPL command closest to a mistyped verb when it is
 // close enough to be a likely typo (e.g. "quer" → "query"), else ("", false).
@@ -311,6 +320,7 @@ func tinkerHelp(out *writer) {
 	out.outf("  schemas              list the dataset's content types")
 	out.outf("  query <type>         fetch the type's documents (in the active perspective)")
 	out.outf("  doc <type> <id>      fetch one document")
+	out.outf("  groq <query>         run a GROQ query (the rest of the line, in the active perspective)")
 	out.outf("  mutate <json>        POST a mutations body (bare docs are wrapped in createOrReplace)")
 	out.outf("  perspective [p]      show, or switch to, published|drafts|raw")
 	out.outf("  help                 show this list")
