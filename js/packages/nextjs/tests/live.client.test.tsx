@@ -623,6 +623,103 @@ describe('onError', () => {
 })
 
 // ---------------------------------------------------------------------------
+// listen scope: type, filter, listenOptions
+// ---------------------------------------------------------------------------
+
+function rerender(node: React.ReactNode): void {
+  act(() => {
+    root!.render(node)
+  })
+}
+
+describe('listen scope', () => {
+  it('startLiveSubscription passes type, filter and listenOptions to client.listen as given', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const filter = [{ field: 'status', op: 'eq' as const, value: 'live' }]
+    const listenOptions = { query: '*[_type == "post" && featured]' }
+    const teardown = startLiveSubscription({
+      client,
+      refresh: () => {},
+      devWarnMs: 0,
+      type: 'post',
+      filter,
+      listenOptions,
+    })
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', filter, listenOptions)
+    teardown()
+  })
+
+  it('without a scope it listens to the whole dataset', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const teardown = startLiveSubscription({ client, refresh: () => {}, devWarnMs: 0 })
+    expect(client.listen).toHaveBeenCalledWith(undefined, undefined, undefined)
+    teardown()
+  })
+
+  it('a stream reopened after the back-forward cache keeps the scope', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const teardown = startLiveSubscription({ client, refresh: () => {}, devWarnMs: 0, type: 'post' })
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(pageShow(true))
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenLastCalledWith('post', undefined, undefined)
+    teardown()
+  })
+
+  it('<BarkparkLive type="post" /> listens to post only, and a new type reopens the stream', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', undefined, undefined)
+
+    rerender(<BarkparkLive client={client} devWarnMs={0} type="page" />)
+    expect(handle.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenLastCalledWith('page', undefined, undefined)
+  })
+
+  it('an inline filter with the same contents keeps the stream; changed contents reopen it', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const draw = (value: string): React.ReactNode => (
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        type="post"
+        filter={[{ field: 'status', op: 'eq', value }]}
+        listenOptions={{ includeResult: false }}
+      />
+    )
+    mount(draw('live'))
+    rerender(draw('live'))
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(handle.unsubscribe).not.toHaveBeenCalled()
+
+    rerender(draw('draft'))
+    expect(handle.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenLastCalledWith(
+      'post',
+      [{ field: 'status', op: 'eq', value: 'draft' }],
+      { includeResult: false },
+    )
+  })
+
+  it('<BarkparkLiveProvider> passes its scope to the stream', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const listenOptions = { ids: ['post-1'] }
+    mount(<BarkparkLiveProvider client={client} devWarnMs={0} type="post" listenOptions={listenOptions} />)
+    expect(client.listen).toHaveBeenCalledWith('post', undefined, listenOptions)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // HMR dispose teardown
 // ---------------------------------------------------------------------------
 

@@ -9,6 +9,8 @@ import {
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -53,7 +55,20 @@ function assertNotEdge(): void {
 
 const ClientContext = createContext<BarkparkClient | null>(null)
 
-export interface BarkparkLiveProps {
+/**
+ * Which documents the listen stream carries; passed to `client.listen(type, filter, listenOptions)`.
+ * Leave all three out to refresh on any mutation in the dataset.
+ */
+export interface LiveScope {
+  /** Only documents of this `_type`, e.g. `'post'`. */
+  type?: string
+  /** Equality filters on the document, as `client.listen()` takes them. */
+  filter?: ListenFilter
+  /** Further listen options, e.g. a GROQ `query` with `params`, or `ids`. */
+  listenOptions?: ListenOptions
+}
+
+export interface BarkparkLiveProps extends LiveScope {
   /** Override the client provided via BarkparkLiveProvider. */
   client?: BarkparkClient
   /** Debounce window for router.refresh() in ms. Default 500. */
@@ -99,15 +114,24 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const debounceMs = props.debounceMs ?? DEBOUNCE_MS
   const devWarnMs = props.devWarnMs ?? DEV_FIRST_EVENT_WARN_MS
   const refreshOnFocus = props.refreshOnFocus ?? true
+  const type = props.type
   // A ref, so an inline onError does not tear down and reopen the stream on every render.
   const onErrorRef = useRef(props.onError)
+  // filter and listenOptions are read through refs and keyed by value, so an
+  // inline `filter={[...]}` reopens the stream only when its contents change.
+  const filterRef = useRef(props.filter)
+  const listenOptionsRef = useRef(props.listenOptions)
+  const filterKey = valueKey(props.filter)
+  const listenOptionsKey = valueKey(props.listenOptions)
   useEffect(() => {
     onErrorRef.current = props.onError
+    filterRef.current = props.filter
+    listenOptionsRef.current = props.listenOptions
   })
 
   useEffect(() => {
     if (client === null) return undefined
-    return startLiveSubscription({
+    const opts: StartLiveOpts = {
       client,
       refresh: () => {
         router.refresh()
@@ -119,13 +143,17 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
         if (onErrorRef.current !== undefined) onErrorRef.current(err)
         else warnTerminated(err)
       },
-    })
-  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
+    }
+    if (type !== undefined) opts.type = type
+    if (filterRef.current !== undefined) opts.filter = filterRef.current
+    if (listenOptionsRef.current !== undefined) opts.listenOptions = listenOptionsRef.current
+    return startLiveSubscription(opts)
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus, type, filterKey, listenOptionsKey])
 
   return null
 }
 
-export interface BarkparkLiveProviderProps {
+export interface BarkparkLiveProviderProps extends LiveScope {
   client: BarkparkClient
   children?: ReactNode
   debounceMs?: number
@@ -162,6 +190,9 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
   if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
   if (props.onError !== undefined) liveProps.onError = props.onError
+  if (props.type !== undefined) liveProps.type = props.type
+  if (props.filter !== undefined) liveProps.filter = props.filter
+  if (props.listenOptions !== undefined) liveProps.listenOptions = props.listenOptions
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -170,7 +201,7 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   )
 }
 
-export interface StartLiveOpts {
+export interface StartLiveOpts extends LiveScope {
   client: BarkparkClient
   refresh: () => void
   debounceMs?: number
@@ -179,6 +210,16 @@ export interface StartLiveOpts {
   refreshOnFocus?: boolean
   /** Receives the error that ended the listen loop. Without it, development builds warn. */
   onError?: (err: unknown) => void
+}
+
+// A dependency key for an array or object prop: its JSON when it has one, else the value itself.
+function valueKey(value: unknown): unknown {
+  if (value === undefined) return undefined
+  try {
+    return JSON.stringify(value)
+  } catch {
+    return value
+  }
 }
 
 function isProductionEnv(): boolean {
@@ -269,7 +310,7 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   // server sends a welcome frame on every connect, and refreshing on it
   // would cost a wasted server render on each page load and reconnect.
   const openStream = (): void => {
-    const current = opts.client.listen()
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
     handle = current
     const gen = generation
     void (async () => {

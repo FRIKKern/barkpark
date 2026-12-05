@@ -13,6 +13,7 @@ export type {
   BarkparkLiveProps,
   BarkparkLiveProviderProps,
   StartLiveOpts,
+  LiveScope,
   // The return type of `detectEdgeRuntime` (core's `EdgeSignal`), so a consumer
   // can name what it holds without reaching into `@barkpark/core` directly.
   EdgeSignal,
