@@ -460,7 +460,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
-  alias Barkpark.Plugins.Sheets.ArrayFilter
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, TextSplit}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -507,7 +507,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 XLOOKUP SUMPRODUCT ADDRESS
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
-                TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
+                TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK TEXTBEFORE TEXTAFTER TEXTSPLIT
                 PMT FV PV NPV IRR RATE NPER)
   @aggregates ~w(SUM AVG AVERAGE MIN MAX COUNT COUNTA)
   @cmp_ops [:eq, :ne, :lt, :le, :gt, :ge]
@@ -1147,7 +1147,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ]
+    ] ++ TextSplit.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -4194,8 +4194,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # materialises to nothing (an all-blank range) contributes no rows/columns;
   # all-empty is #VALUE!, and a result past the array cap is #NUM!.
   defp call("VSTACK", args, ctx) when args != [], do: stack(args, ctx, :vertical)
-
   defp call("HSTACK", args, ctx) when args != [], do: stack(args, ctx, :horizontal)
+
+  # TEXTBEFORE / TEXTAFTER / TEXTSPLIT live in TextSplit, on scalar arguments.
+  defp call(name, args, ctx) when name in ~w(TEXTBEFORE TEXTAFTER TEXTSPLIT),
+    do: TextSplit.call(name, Enum.map(args, &scalarize(eval(&1, ctx))), &to_text/1)
 
   defp call("COUNTUNIQUE", args, ctx) when args != [] do
     Enum.reduce_while(args, [], fn ast, acc ->
@@ -5517,9 +5520,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # to append.
 
   defp array_grid({:range, p1, p2, _bounds}, ctx), do: array_grid({:range, p1, p2}, ctx)
-
   defp array_grid({:range, p1, p2}, ctx), do: {:ok, range_grid(p1, p2, ctx)}
-
   defp array_grid({:ref, pos}, ctx), do: {:ok, [[cell_at(pos, ctx)]]}
 
   defp array_grid(ast, ctx) do
@@ -5920,7 +5921,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # Mode 2 rides MATCH's wildcard-aware exact scan (a wildcard-free key falls
   # back to the plain compare there).
   defp xlookup_find(key, 2, cells), do: match_exact(key, cells)
-
   defp xlookup_find(key, -1, cells), do: xlookup_nearest(cells, &lookup_le?(&1, key), :gt)
   defp xlookup_find(key, 1, cells), do: xlookup_nearest(cells, &lookup_ge?(&1, key), :lt)
 
