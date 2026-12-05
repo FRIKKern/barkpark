@@ -33,9 +33,10 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       character-width convention; the export half divides by the same
       factor, so widths round-trip exactly)
     * row heights → `"row_heights"` (px = round(pt ÷ 0.75), the point↔px
-      convention at 96dpi; ONLY `<row>`s carrying `customHeight="1"` are
-      read — an auto-fit row without it keeps our default, a documented
-      drop; the export half multiplies by 0.75, so heights round-trip)
+      convention at 96dpi; ONLY `<row>`s carrying `customHeight="1"` (or
+      `"true"`, as LibreOffice writes it) are read — an auto-fit row
+      without it keeps our default, a documented drop; the export half
+      multiplies by 0.75, so heights round-trip)
     * merged ranges → tab `"merges"` (`["A1:B2", …]`), sanitized: each
       range clips to the tab's occupied bounds, then drops when its
       clipped area exceeds `Barkpark.Plugins.Sheets.merge_area_cap/0`
@@ -805,11 +806,12 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
           do: {Integer.to_string(i), round(w * @px_per_width_unit)}
 
     # One `<row>` per element (no min/max span), so no OOM bomb like `<col>`:
-    # only rows carrying an explicit `customHeight="1"` are read (an auto-fit
+    # only rows carrying an explicit `customHeight` of "1" or "true" (the
+    # boolean's other spelling, which LibreOffice writes) are read (an auto-fit
     # height is a documented drop); the key clamps to the grid, points → px.
     row_heights =
       for row <- rows,
-          attr(row, "customHeight") == "1",
+          attr(row, "customHeight") in ["1", "true"],
           ht = to_num(attr(row, "ht")),
           ht != nil and ht > 0,
           r = to_int(attr(row, "r")),

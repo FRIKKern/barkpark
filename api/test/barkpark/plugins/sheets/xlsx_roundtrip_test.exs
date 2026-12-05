@@ -593,6 +593,20 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
 
       assert hd(content["tabs"])["row_heights"] == %{"2" => 40}
     end
+
+    test "a LibreOffice customHeight=\"true\" row height imports; \"false\" drops" do
+      # xsd:boolean also spells true as "true", which LibreOffice writes.
+      binary =
+        [%Sheet{name: "H", rows: [["a"], ["b"]], row_heights: %{2 => 30}}]
+        |> write_xlsx()
+
+      spell = fn to -> rewrite_sheet1(binary, &String.replace(&1, ~s(customHeight="1"), to)) end
+      as_true = spell.(~s(customHeight="true"))
+      as_false = spell.(~s(customHeight="false"))
+
+      assert hd(import!(as_true)["tabs"])["row_heights"] == %{"2" => 40}
+      refute Map.has_key?(hd(import!(as_false)["tabs"]), "row_heights")
+    end
   end
 
   # ── documented drops (survivor-set documentation) ───────────────────────────
