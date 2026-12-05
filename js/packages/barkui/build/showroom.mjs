@@ -1,7 +1,7 @@
 // node build/showroom.mjs: writes dist/showroom/, one static page that opens
 // from disk with no server and no network. Every part comes from discovery;
 // nothing here names a part.
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, copyFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import * as esbuild from 'esbuild'
@@ -14,6 +14,8 @@ export const outDir = join(root, 'dist', 'showroom')
 export const proofPath = join(root, 'dist', 'proof.json')
 // The one source of the skins. Copied into dist at build time, never committed twice.
 export const tokensPath = join(root, '..', '..', '..', 'api', 'priv', 'barkui', 'tokens.css')
+// The faces and their @font-face sheet, copied into dist/showroom/fonts/ beside the page.
+export const fontsDir = join(root, 'fonts')
 
 const require = createRequire(import.meta.url)
 const uiSdkDir = dirname(require.resolve('@ui-sdk/web/package.json'))
@@ -30,6 +32,7 @@ export function foundationHash() {
   return hashFiles([
     ['tokens.css', readFileSync(tokensPath)],
     ['base.css', readFileSync(join(root, 'css', 'base.css'))],
+    ...readdirSync(fontsDir).sort().map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),
     ['ui-sdk', uiSdkVersion],
     ['sheet-waits.mjs', readFileSync(join(root, 'build', 'sheet-waits.mjs'))],
     ...check.map((f) => [`check/${f}`, readFileSync(join(root, 'check', f))]),
@@ -54,6 +57,9 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
   mkdirSync(out, { recursive: true })
   const tokens = readFileSync(tokensPath, 'utf8')
   copyFileSync(tokensPath, join(out, 'tokens.css'))
+  cpSync(fontsDir, join(out, 'fonts'), { recursive: true })
+  // The check's reference tab (check/drawn.mjs) draws labels alone in the same faces, so it loads them too.
+  writeFileSync(join(out, 'reference.html'), '<!doctype html><html><head><link rel="stylesheet" href="fonts/fonts.css"></head><body></body></html>\n')
 
   const layered = [
     '@layer ui-sdk, bark-base, bark-parts, bark-focus;',
