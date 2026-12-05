@@ -185,6 +185,77 @@ defmodule BarkparkWeb.ListenPreviousRevisionTest do
     assert Map.has_key?(e, "previous") and e["previous"] == nil
   end
 
+  @mendoza %{"effectFormat" => "mendoza"}
+
+  # A whole-value Mendoza patch: opcode 0 (`Value`) outputs its operand.
+  defp mendoza_apply([0, value], _doc), do: value
+
+  test "effectFormat=mendoza: apply turns previous into result, revert gives previous back", %{
+    token: t,
+    scope: scope
+  } do
+    [update, create] =
+      stream(t, Map.merge(@mendoza, @flag), fn ->
+        put!(scope, "post", "p1", %{"title" => "One, edited"})
+        put!(scope, "post", "p9", %{"title" => "Nine"})
+      end)
+
+    assert %{"apply" => apply, "revert" => revert} = update["effects"]
+    assert update["previous"]["title"] == "One"
+    assert mendoza_apply(apply, update["previous"]) == update["result"]
+    assert mendoza_apply(revert, update["result"]) == update["previous"]
+
+    assert create["effects"] == %{"apply" => [0, create["result"]], "revert" => [0, nil]}
+  end
+
+  test "effectFormat=mendoza without includePreviousRevision reads previous for revert only",
+       %{token: t, scope: scope} do
+    [e] = stream(t, @mendoza, fn -> put!(scope, "post", "p1", %{"title" => "Alone"}) end)
+
+    refute Map.has_key?(e, "previous")
+    assert [0, %{"title" => "One"} = previous] = e["effects"]["revert"]
+    assert previous["_rev"] == e["previousRev"]
+    assert e["effects"]["apply"] == [0, e["result"]]
+  end
+
+  test "without effectFormat no event has effects; another effectFormat is 400", %{
+    token: t,
+    scope: scope
+  } do
+    [e] = stream(t, @flag, fn -> put!(scope, "post", "p1", %{"title" => "Plain"}) end)
+    refute Map.has_key?(e, "effects")
+
+    conn =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> t)
+      |> get("/w/listen-prev/p/site/v2025-02-19/data/listen/#{@dataset}", %{
+        "effectFormat" => "x"
+      })
+
+    assert conn.status == 400
+  end
+
+  test "effects are null when previous is over the size cap", %{token: t, scope: scope} do
+    old = Application.get_env(:barkpark, ListenController)
+
+    Application.put_env(
+      :barkpark,
+      ListenController,
+      Keyword.put(old || [], :previous_max_bytes, 10)
+    )
+
+    on_exit(fn ->
+      if old,
+        do: Application.put_env(:barkpark, ListenController, old),
+        else: Application.delete_env(:barkpark, ListenController)
+    end)
+
+    [e] = stream(t, @mendoza, fn -> put!(scope, "post", "p1", %{"title" => "Big"}) end)
+
+    assert is_binary(e["previousRev"])
+    assert Map.has_key?(e, "effects") and e["effects"] == nil
+  end
+
   # Counts `revisions` reads from the stream's process only: the Task's
   # `$callers` names this test, and the writes run in the test process itself.
   defp revision_reads(fun) do

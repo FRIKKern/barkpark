@@ -65,6 +65,7 @@ defmodule BarkparkWeb.ListenFilter do
             include_result: true,
             include_mutations: true,
             include_previous: false,
+            effect_format: nil,
             matched: nil
 
   @type t :: %__MODULE__{
@@ -86,6 +87,7 @@ defmodule BarkparkWeb.ListenFilter do
           include_result: boolean(),
           include_mutations: boolean(),
           include_previous: boolean(),
+          effect_format: String.t() | nil,
           matched: MapSet.t(String.t()) | :unknown | nil
         }
 
@@ -105,7 +107,8 @@ defmodule BarkparkWeb.ListenFilter do
   def parse(params, path \\ %{}) when is_map(params) and is_map(path) do
     with {:ok, perspective} <- parse_perspective(Map.get(params, "perspective")),
          {:ok, filter} <- parse_filter(Map.get(params, "filter")),
-         {:ok, query} <- parse_query(Map.get(params, "query"), params) do
+         {:ok, query} <- parse_query(Map.get(params, "query"), params),
+         {:ok, effect_format} <- parse_effect_format(Map.get(params, "effectFormat")) do
       query = query_context(query, path)
 
       {:ok,
@@ -120,10 +123,23 @@ defmodule BarkparkWeb.ListenFilter do
          include_mutations: Map.get(params, "includeMutations") not in ["false", false],
          # Sanity's `includePreviousRevision`: each mutation event adds
          # `previous`, the document at `previousRev`. Off unless asked.
-         include_previous: Map.get(params, "includePreviousRevision") in ["true", true]
+         include_previous: Map.get(params, "includePreviousRevision") in ["true", true],
+         effect_format: effect_format
        }}
     end
   end
+
+  # Sanity's `effectFormat`: `mendoza` adds `effects` to each mutation event.
+  # It is the only format there is, so any other value is refused.
+  defp parse_effect_format(nil), do: {:ok, nil}
+  defp parse_effect_format(""), do: {:ok, nil}
+  defp parse_effect_format("mendoza"), do: {:ok, "mendoza"}
+
+  defp parse_effect_format(_other),
+    do:
+      {:error,
+       {:filter, "effectFormat must be mendoza; omit it for no effects",
+        %{parameter: "effectFormat"}}}
 
   # ── `?query=` (task-72331698ada8a2f6) ──────────────────────────────────────
   #
