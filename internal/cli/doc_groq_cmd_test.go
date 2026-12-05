@@ -2,7 +2,9 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,12 +19,13 @@ import (
 )
 
 // docGroqServer answers the GROQ read with body (or bodyFor(n) for the n-th
-// read) and records every read's request URI. Under /v1/data/listen/ it sends
+// read) and records every read's request URI, and a POST's body. Under /v1/data/listen/ it sends
 // a welcome and one mutation, then holds the stream open.
 type docGroqServer struct {
 	srv     *httptest.Server
 	mu      sync.Mutex
 	uris    []string
+	posts   []string
 	reads   atomic.Int32
 	bodyFor func(n int) string
 }
@@ -38,13 +41,19 @@ func newDocGroqServer(t *testing.T, bodyFor func(n int) string) *docGroqServer {
 			<-r.Context().Done()
 			return
 		}
-		if r.URL.Path != "/v1/data/groq/production" {
+		post := r.Method == http.MethodPost && r.URL.Path == "/w/ws/p/proj/v2025-02-19/data/query/production" &&
+			r.Header.Get("Content-Type") == "application/json"
+		if !post && (r.Method != http.MethodGet || r.URL.Path != "/v1/data/groq/production") {
 			http.NotFound(w, r)
 			return
 		}
+		b, _ := io.ReadAll(r.Body)
 		n := int(s.reads.Add(1))
 		s.mu.Lock()
-		s.uris = append(s.uris, r.URL.RequestURI())
+		s.uris = append(s.uris, r.Method+" "+r.URL.RequestURI())
+		if post {
+			s.posts = append(s.posts, string(b))
+		}
 		body := s.bodyFor(n)
 		s.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
@@ -98,7 +107,7 @@ func TestDocGroqThreeQuerySourcesSendTheSameRequest(t *testing.T) {
 			t.Fatalf("%v: exit = %d, stderr=%s", tail, code, stderr)
 		}
 	}
-	want := "/v1/data/groq/production?params=%7B%22slug%22%3A%22intro%22%7D&perspective=drafts&query=%2A%5B_type+%3D%3D+%22post%22%5D%7B_id%2C+title%7D"
+	want := "GET /v1/data/groq/production?params=%7B%22slug%22%3A%22intro%22%7D&perspective=drafts&query=%2A%5B_type+%3D%3D+%22post%22%5D%7B_id%2C+title%7D"
 	sent := s.sent()
 	if len(sent) != 3 {
 		t.Fatalf("reads = %d, want 3: %v", len(sent), sent)
@@ -211,5 +220,42 @@ func TestDocGroqWatchRunsAgainOnAChange(t *testing.T) {
 	}
 	if !strings.Contains(stdout, `"run": 2`) && !strings.Contains(stdout, `"run":2`) {
 		t.Errorf("the change did not run the query again: %s", stdout)
+	}
+}
+
+// A query whose encoded URL would pass the server's GET cap (a 20 KB query of
+// quotes and spaces encodes to about 60 KB) goes as a POST with the query,
+// params and perspective in a JSON body; a short one stays a GET.
+func TestDocGroqSendsALongQueryAsAPost(t *testing.T) {
+	s := newDocGroqServer(t, docGroqBody(`[]`))
+	long := `*[_type == "post" && title in [` + strings.Repeat(`"a b", `, 20_000/7) + `"a b"]]`
+	file := filepath.Join(t.TempDir(), "long.groq")
+	if err := os.WriteFile(file, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	flags := []string{"--params", `{"slug":"intro"}`, "--perspective", "drafts"}
+	for _, tail := range [][]string{append([]string{`*[_type == "post"]`}, flags...), append([]string{"--query-file", file}, flags...)} {
+		if code, _, stderr := runDocVerb(runDocGroq, s.ctx(), globals{}, tail...); code != exitOK {
+			t.Fatalf("%v: exit = %d, stderr=%s", tail[:1], code, stderr)
+		}
+	}
+	sent := s.sent()
+	if len(sent) != 2 || !strings.HasPrefix(sent[0], "GET /v1/data/groq/production?") ||
+		sent[1] != "POST /w/ws/p/proj/v2025-02-19/data/query/production" {
+		t.Fatalf("sent = %.200q", sent)
+	}
+	s.mu.Lock()
+	posts := s.posts
+	s.mu.Unlock()
+	var body struct {
+		Query       string         `json:"query"`
+		Params      map[string]any `json:"params"`
+		Perspective string         `json:"perspective"`
+	}
+	if len(posts) != 1 || json.Unmarshal([]byte(posts[0]), &body) != nil {
+		t.Fatalf("posts = %.200q", posts)
+	}
+	if body.Query != long || body.Params["slug"] != "intro" || body.Perspective != "drafts" {
+		t.Errorf("body = %.200s", posts[0])
 	}
 }
