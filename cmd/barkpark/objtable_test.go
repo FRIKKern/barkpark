@@ -96,3 +96,26 @@ func TestStructuredFieldBodyPrefersTable(t *testing.T) {
 		t.Error("absent field should report no data")
 	}
 }
+
+func TestObjectTableKeepsOneLinePerRow(t *testing.T) {
+	rows, ok := objectTable(json.RawMessage(`[
+		{"note":"a\nb\tc \u001b[31mred\u001b[0m","n":1},
+		{"note":"plain","n":1e20}
+	]`), 80)
+	if !ok {
+		t.Fatal("flat-object array should table")
+	}
+	joined := strings.Join(rows, "\n")
+	if len(rows) != 3 {
+		t.Errorf("want header + 2 rows, got %d lines:\n%s", len(rows), joined)
+	}
+	if strings.ContainsAny(joined, "\x1b\t\r") {
+		t.Errorf("escape or control byte reached the table: %q", joined)
+	}
+	if !strings.Contains(joined, "a b c red") {
+		t.Errorf("multi-line note should read on one line: %q", joined)
+	}
+	if !strings.Contains(joined, "1e+20") {
+		t.Errorf("1e20 should print in float form, not a wrapped integer: %q", joined)
+	}
+}
