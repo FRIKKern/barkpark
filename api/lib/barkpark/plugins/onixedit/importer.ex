@@ -437,7 +437,26 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     %{}
     |> put_scalar(node, "TitleElementLevel", "titleElementLevel")
     |> put_scalar(node, "TitleText", "titleText")
+    |> put_prefixed_title(node)
     |> put_scalar(node, "Subtitle", "subtitle")
+  end
+
+  # ONIX 3.0 may split a title into <TitlePrefix> (or <NoPrefix/>) plus
+  # <TitleWithoutPrefix> instead of <TitleText>. Join them so the book
+  # still has a titleText: "The" + "Hobbit" → "The Hobbit".
+  defp put_prefixed_title(%{"titleText" => _} = acc, _node), do: acc
+
+  defp put_prefixed_title(acc, node) do
+    case text_at(node, build_text_xpath("TitleWithoutPrefix")) do
+      "" ->
+        acc
+
+      rest ->
+        case text_at(node, build_text_xpath("TitlePrefix")) do
+          "" -> Map.put(acc, "titleText", rest)
+          prefix -> Map.put(acc, "titleText", prefix <> " " <> rest)
+        end
+    end
   end
 
   defp put_contributors(acc, dd_node) do
