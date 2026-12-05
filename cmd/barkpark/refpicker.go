@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -166,7 +167,9 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.commitRefPick()
 		case "backspace":
 			if f := m.refPicker.filter; f != "" {
-				m.refPicker.filter = f[:len(f)-1]
+				// Trim one whole letter: ø, å or é is two bytes.
+				_, size := utf8.DecodeLastRuneInString(f)
+				m.refPicker.filter = f[:len(f)-size]
 				m.clampRefCursor()
 			}
 			return m, nil

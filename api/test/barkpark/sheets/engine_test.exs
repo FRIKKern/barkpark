@@ -7,6 +7,7 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
   use ExUnit.Case, async: true
 
   doctest Barkpark.Plugins.Sheets.Engine
+  doctest Barkpark.Plugins.Sheets.ArraySort
 
   alias Barkpark.Plugins.Sheets.Engine
 
@@ -2697,6 +2698,49 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "numbers sort before text" do
       cells = %{"A1" => %{"v" => "z"}, "A2" => %{"v" => 5}, "A3" => %{"v" => "a"}}
       assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3))}, cells) == "5,a,z"
+    end
+
+    test "SORT(A1:B3,2,-1) spills the table's rows ordered by column B, largest first" do
+      out =
+        run(%{
+          "A1" => %{"v" => "x"},
+          "B1" => %{"v" => 1},
+          "A2" => %{"v" => "y"},
+          "B2" => %{"v" => 3},
+          "A3" => %{"v" => "z"},
+          "B3" => %{"v" => 2},
+          "D1" => %{"f" => "=SORT(A1:B3,2,-1)"}
+        })
+
+      assert for(r <- 1..3, do: [out["D#{r}"]["v"], out["E#{r}"]["v"]]) ==
+               [["y", 3], ["z", 2], ["x", 1]]
+
+      assert out["D1"]["spill_dims"] == [3, 2]
+    end
+
+    test "sort_index and sort_order: SORT(A1:A3,1,-1) descends", %{cells: cells} do
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1,-1))}, cells) == "3,2,1"
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1))}, cells) == "1,2,3"
+    end
+
+    test "a sort_index past the width is #VALUE!", %{cells: cells} do
+      assert eval!("SORT(A1:A3,2)", cells) == "#VALUE!"
+      assert eval!("SORT(A1:A3,2,-1)", cells) == "#VALUE!"
+      assert eval!("SORT(A1:A3,0,1)", cells) == "#VALUE!"
+    end
+
+    test "by_col sorts whole columns by the chosen row" do
+      cells = %{
+        "A1" => %{"v" => "a"},
+        "B1" => %{"v" => "b"},
+        "C1" => %{"v" => "c"},
+        "A2" => %{"v" => 3},
+        "B2" => %{"v" => 1},
+        "C2" => %{"v" => 2}
+      }
+
+      assert eval!("CONCAT(SORT(A1:C2,2,1,TRUE))", cells) == "bca123"
+      assert eval!("SORT(A1:C2,3,1,TRUE)", cells) == "#VALUE!"
     end
   end
 
@@ -5479,7 +5523,8 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     end
 
     test "an intermediate array argument flattens too" do
-      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "4321"
+      # SORT keeps the table's rows: [[3, 4], [1, 2]], ordered by column A
+      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "3412"
       assert eval!("CONCAT(SEQUENCE(2, 2))", quad()) == "1234"
     end
 

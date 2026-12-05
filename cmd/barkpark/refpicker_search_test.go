@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -569,6 +570,32 @@ func TestRefPickerNoMatchesAndBackspace(t *testing.T) {
 	m = next.(model)
 	if m.refPicker.filter != "zz" {
 		t.Errorf("backspace should trim the filter, got %q", m.refPicker.filter)
+	}
+}
+
+// Backspace trims a whole letter: after "Bjø" the filter is "Bj", valid
+// text, and the list still shows the rows matching "bj".
+func TestRefPickerBackspaceTrimsAWholeLetter(t *testing.T) {
+	m := model{refPicker: refPickerState{
+		active: true, fieldName: "author", refType: "author",
+		items: []Doc{
+			{ID: "bjornson", Title: "Bjørnstjerne Bjørnson"},
+			{ID: "knut", Title: "Knut Hamsun"},
+		},
+		cursor: 1, filtering: true,
+	}}
+	for _, r := range "Bjø" {
+		next, _ := m.handleRefPickerKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(model)
+	}
+	next, _ := m.handleRefPickerKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	m = next.(model)
+
+	if f := m.refPicker.filter; f != "Bj" || !utf8.ValidString(f) {
+		t.Fatalf("filter after Bjø + backspace = %q, want Bj", f)
+	}
+	if got := m.refPicker.filteredRefItems(); len(got) != 1 || got[0].ID != "bjornson" {
+		t.Errorf("filter Bj = %+v, want just the Bjørnson row", got)
 	}
 }
 
