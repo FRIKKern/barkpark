@@ -428,18 +428,20 @@ func fakeValue(f seedField, n int) any {
 	switch f.Type {
 	case "string":
 		// A pattern → a value that matches it (the server enforces it on
-		// publish); else a readable label.
+		// publish); else a readable label. Either is then fitted to the
+		// field's min, max and length rules.
+		v := fmt.Sprintf("%s %d", titleCase(f.Name), n)
 		if raw, hasPattern := f.Validation["pattern"]; hasPattern {
-			if v, ok := patternedString(raw, f.Name, n); ok {
-				return v
+			v = fmt.Sprintf("%s-%d", slugify(f.Name), n)
+			if p, ok := patternedString(raw, f.Name, n); ok {
+				v = p
 			}
-			return fmt.Sprintf("%s-%d", slugify(f.Name), n)
 		}
-		return fmt.Sprintf("%s %d", titleCase(f.Name), n)
+		return boundedString(f.Validation, v, n)
 	case "slug":
 		return fmt.Sprintf("%s-%d", slugify(f.Name), n)
 	case "text":
-		return fmt.Sprintf("Sample %s content for seed document %d. Replace me.", f.Name, n)
+		return boundedString(f.Validation, fmt.Sprintf("Sample %s content for seed document %d. Replace me.", f.Name, n), n)
 	case "richText":
 		// richText is Portable Text — an ARRAY of block nodes, not a plain string.
 		// A plain string here would not render through @barkpark/react's
@@ -464,7 +466,7 @@ func fakeValue(f seedField, n int) any {
 			},
 		}
 	case "number":
-		return n
+		return boundedNumber(f.Validation, n)
 	case "boolean":
 		return n%2 == 0
 	case "datetime":
