@@ -95,11 +95,35 @@ defmodule Barkpark.Content.ScheduledPublishes do
   The schedules visible in this request's workspace (and project, when the URL
   names one) for `dataset`, soonest first. Filters: `"id"` (a document id,
   draft or published spelling), `"type"`, and `"status"` (default
-  `"scheduled"`; `"all"` for every status). `"order"` `"desc"` lists the latest
+  `"scheduled"`; `"all"` for every status; a comma list for several, see
+  `status_filter/1`). `"order"` `"desc"` lists the latest
   first. At most 500 rows; see `list_page/3` for the rest.
   """
   def list(dataset, filters, opts) when is_binary(dataset) and is_map(filters),
     do: list_page(dataset, filters, opts).rows
+
+  @doc """
+  Reads a list's `"status"` filter: `"all"` is every status, else a comma list
+  of `ScheduledPublish.statuses/0` (`"scheduled,paused"`). Anything else, a
+  list-shaped value or an empty string included, is `{:error, message}`
+  naming the statuses.
+  """
+  def status_filter("all"), do: {:ok, :all}
+
+  def status_filter(value) when is_binary(value) do
+    wanted = value |> String.split(",") |> Enum.map(&String.trim/1)
+
+    if Enum.all?(wanted, &(&1 in ScheduledPublish.statuses())),
+      do: {:ok, Enum.uniq(wanted)},
+      else: status_error()
+  end
+
+  def status_filter(_), do: status_error()
+
+  defp status_error,
+    do:
+      {:error,
+       "status must be all or a comma list of: " <> Enum.join(ScheduledPublish.statuses(), ", ")}
 
   @doc """
   One page of `list/3` (task-44cfe871ea0edc30): `"limit"` (1..500, default 500)
@@ -483,12 +507,13 @@ defmodule Barkpark.Content.ScheduledPublishes do
   defp order_publish(query, _),
     do: order_by(query, [s], asc: s.publish_at, asc: s.inserted_at, asc: s.id)
 
-  defp filter_status(query, "all"), do: query
-
-  defp filter_status(query, status) when is_binary(status),
-    do: where(query, [s], s.status == ^status)
-
-  defp filter_status(query, _), do: query
+  defp filter_status(query, status) do
+    case status_filter(status) do
+      {:ok, :all} -> query
+      {:ok, statuses} -> where(query, [s], s.status in ^statuses)
+      {:error, _} -> where(query, [], false)
+    end
+  end
 
   defp failure_reason({:not_found, message}) when is_binary(message), do: message
   defp failure_reason({:rev_mismatch, _}), do: "the draft changed after it was scheduled"
