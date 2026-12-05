@@ -34,13 +34,24 @@ defmodule Barkpark.Groq.Evaluator do
     defexception [:message]
   end
 
-  defstruct [:source, now: nil, identity: nil, project_id: nil, dataset: nil]
+  defstruct [
+    :source,
+    now: nil,
+    identity: nil,
+    project_id: nil,
+    dataset: nil,
+    delta: false,
+    delta_before: nil,
+    delta_after: nil
+  ]
 
   @type t :: %__MODULE__{}
 
   @doc """
   Evaluates `tree`. Options: `:source` (required), `:now` (`DateTime`, default
-  the current time), `:identity`, `:project_id`, `:dataset`.
+  the current time), `:identity`, `:project_id`, `:dataset`, and for a tree
+  parsed with `mode: :delta` the document's `:before` and `:after` versions
+  (`nil` when it did not exist then).
   """
   @spec evaluate(tuple(), keyword()) :: {:ok, term()} | {:error, String.t()}
   def evaluate(tree, opts) do
@@ -49,7 +60,10 @@ defmodule Barkpark.Groq.Evaluator do
       now: Keyword.get(opts, :now) || DateTime.utc_now(),
       identity: Keyword.get(opts, :identity),
       project_id: Keyword.get(opts, :project_id),
-      dataset: Keyword.get(opts, :dataset)
+      dataset: Keyword.get(opts, :dataset),
+      delta: Keyword.has_key?(opts, :before) or Keyword.has_key?(opts, :after),
+      delta_before: Keyword.get(opts, :before),
+      delta_after: Keyword.get(opts, :after)
     }
 
     Process.put(:groq_memo, %{})
@@ -827,6 +841,20 @@ defmodule Barkpark.Groq.Evaluator do
     if kind == "changedAny",
       do: Barkpark.Groq.Diff.changed_any?(sel, lv, rv, test),
       else: Barkpark.Groq.Diff.changed_only?(sel, lv, rv, test)
+  end
+
+  # Delta mode (Parser option `mode: :delta`): the two versions of the document.
+  # Without `:before`/`:after` (a plain query) delta::operation() stays a 422.
+  defp func("global", "before", [], _scope, ctx), do: ctx.delta_before
+  defp func("global", "after", [], _scope, ctx), do: ctx.delta_after
+
+  defp func("delta", "operation", [], _scope, %{delta: true} = ctx) do
+    case {ctx.delta_before, ctx.delta_after} do
+      {nil, nil} -> nil
+      {nil, _} -> "create"
+      {_, nil} -> "delete"
+      _ -> "update"
+    end
   end
 
   defp func("releases", "all", [], _scope, ctx) do
