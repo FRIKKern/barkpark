@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: document-graph-and-history | budget: 650tok -->
 # Document graph + history read surfaces
 
-`/v1/data` reads; envelope/auth/errors: [api-v1.md](../api-v1.md) §3/2/9. Flat routes need a token (anonymous: `404`).
+`/v1/data` reads; envelope/auth/errors: [api-v1.md](../api-v1.md) §3/2/9. Flat routes need a token (anon: `404`).
 
 Under `/w/:ws/p/:proj`, history, revision, schedules and doc-actions GETs also accept a seated personal bearer (not cookie-, grant- or share-only callers); write gates are unchanged. Personal schedule rows need a readable draft, not just a readable published twin.
 
@@ -9,11 +9,11 @@ Under `/w/:ws/p/:proj`, history, revision, schedules and doc-actions GETs also a
 
 Schema refs (draft + published) + plugin edges → `{result:{backlinks:[<docs>],count:N}}`, one card per source; bare ids or `{_ref:id}`. Access rules apply to both; `via_field` is a readable matching field. Public graph: published-only. Many: `/backlinks/:dataset?ids=a,b` (≤100) → `result.byId.<id>`. Counts: `/backlink-counts/:dataset?ids=` (≤100, `?type=`) → `byId.<id>:N`, `source:"schema"`: declared refs, nested, no plugin edges.
 
-Related — `GET /v1/data/related/:dataset/:id` (`?limit=`, ≤50): weighted-tag overlap + backlinks → `{result:{related:[{doc_id,type,title,score,sources,shared_tags}],count:N}}`.
+Related — `GET /v1/data/related/:dataset/:id` (`?limit=`≤50): weighted-tag overlap + backlinks → `{result:{related:[{doc_id,type,title,score,sources,shared_tags}],count:N}}`.
 
-Tags — `GET /v1/data/tags/:dataset` (`?type=`, default `paper,task`): published counts → `{result:{tags:[{tag,counts,total}],count}}`; `/tags/:dataset/:tag` → `result.documents:[{doc_id,type,title,strength,rationale,main_tag_match}]`.
+Tags — `GET /v1/data/tags/:dataset` (`?type=`, default `paper,task`): published counts → `{result:{tags:[{tag,counts,total}],count}}`; `/tags/:dataset/:tag` (`?limit`≤1000,`?offset`) → `result.{documents:[{doc_id,type,title,strength,rationale,main_tag_match}],hasMore,nextOffset}`.
 
-Counts — `GET /v1/data/counts/:dataset` [token]: published-only aggregate → `{ok,dataset,perspective:"published",counts:{<type>:N}}` (not `result`-wrapped). Other `?perspective` → 400 ([api-v1.md](../api-v1.md) §4).
+Counts — `GET /v1/data/counts/:dataset` [token]: published-only aggregate → `{ok,dataset,perspective:"published",counts:{<type>:N}}` (not `result`-wrapped). Other `?perspective` → 400 (api-v1 §4).
 
 ## History [token]
 
