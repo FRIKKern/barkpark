@@ -9,6 +9,8 @@ import {
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -64,6 +66,12 @@ export interface BarkparkLiveProps {
   refreshOnFocus?: boolean
   /** Called with the error when the listen stream dies; updates stop until remount. */
   onError?: (err: unknown) => void
+  /** Only mutations to documents of this type refresh the page. Default: every type. */
+  type?: string
+  /** Only mutations to documents matching these field filters refresh the page. */
+  filter?: ListenFilter
+  /** Passed to `client.listen()`, e.g. a GROQ `query` or `ids` narrowing the stream further. */
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -101,13 +109,20 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const refreshOnFocus = props.refreshOnFocus ?? true
   // A ref, so an inline onError does not tear down and reopen the stream on every render.
   const onErrorRef = useRef(props.onError)
+  // Inline filter arrays and option objects are new on every render, so the
+  // stream reopens only when their JSON changes; the effect reads the values here.
+  const listenRef = useRef({ filter: props.filter, listenOptions: props.listenOptions })
   useEffect(() => {
     onErrorRef.current = props.onError
+    listenRef.current = { filter: props.filter, listenOptions: props.listenOptions }
   })
+  const type = props.type
+  const filterKey = JSON.stringify(props.filter ?? null)
+  const listenOptionsKey = JSON.stringify(props.listenOptions ?? null)
 
   useEffect(() => {
     if (client === null) return undefined
-    return startLiveSubscription({
+    const opts: StartLiveOpts = {
       client,
       refresh: () => {
         router.refresh()
@@ -119,8 +134,13 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
         if (onErrorRef.current !== undefined) onErrorRef.current(err)
         else warnTerminated(err)
       },
-    })
-  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
+    }
+    const { filter, listenOptions } = listenRef.current
+    if (type !== undefined) opts.type = type
+    if (filter !== undefined) opts.filter = filter
+    if (listenOptions !== undefined) opts.listenOptions = listenOptions
+    return startLiveSubscription(opts)
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus, type, filterKey, listenOptionsKey])
 
   return null
 }
@@ -132,6 +152,9 @@ export interface BarkparkLiveProviderProps {
   devWarnMs?: number
   refreshOnFocus?: boolean
   onError?: (err: unknown) => void
+  type?: string
+  filter?: ListenFilter
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -162,6 +185,9 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
   if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
   if (props.onError !== undefined) liveProps.onError = props.onError
+  if (props.type !== undefined) liveProps.type = props.type
+  if (props.filter !== undefined) liveProps.filter = props.filter
+  if (props.listenOptions !== undefined) liveProps.listenOptions = props.listenOptions
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -179,6 +205,12 @@ export interface StartLiveOpts {
   refreshOnFocus?: boolean
   /** Receives the error that ended the listen loop. Without it, development builds warn. */
   onError?: (err: unknown) => void
+  /** First argument to `client.listen()`: only this document type. */
+  type?: string
+  /** Second argument to `client.listen()`: field filters. */
+  filter?: ListenFilter
+  /** Third argument to `client.listen()`, e.g. a GROQ `query`. */
+  listenOptions?: ListenOptions
 }
 
 function isProductionEnv(): boolean {
@@ -269,7 +301,7 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   // server sends a welcome frame on every connect, and refreshing on it
   // would cost a wasted server render on each page load and reconnect.
   const openStream = (): void => {
-    const current = opts.client.listen()
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
     handle = current
     const gen = generation
     void (async () => {
