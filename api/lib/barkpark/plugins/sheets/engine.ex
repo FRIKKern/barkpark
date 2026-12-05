@@ -201,11 +201,12 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
     * `UNIQUE(range)` — the range's non-blank values in coordinate order,
       duplicates dropped keeping first occurrence.
-    * `SORT(range, [order])` — `order` `-1` sorts descending, anything else
-      (default) ascending; numbers sort before text before booleans. (This is
-      a 1-D simplification of Excel's `SORT(array, sort_index, sort_order)`:
-      the flattened vector has a single sort key, so the second arg is the
-      ORDER, not a column index.)
+    * `SORT(range, [sort_index], [sort_order], [by_col])` — Excel's form:
+      whole rows move together, ordered by column `sort_index` (default `1`);
+      `sort_order` `-1` descends; a truthy `by_col` sorts columns by row
+      `sort_index`. A `sort_index` past the grid is `#VALUE!`; a lone negative
+      second argument is the order, so `SORT(range, -1)` still descends.
+      Key order and blanks: `Barkpark.Plugins.Sheets.ArraySort`.
     * `FILTER(range, include, [if_empty])` — keeps the rows of `range` whose
       `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and text are
       falsy); a one-row `include` keeps columns. Another shape is `#VALUE!`;
@@ -216,7 +217,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     * `COUNTUNIQUE(args…)` — the count of distinct non-blank values across its
       arguments (ranges, arrays and scalars).
     * `TRANSPOSE(range)` — the genuinely 2-D one: rows become columns. Where
-      `UNIQUE`/`SORT` flatten their source to a vector, `TRANSPOSE`
+      `UNIQUE` flattens its source to a vector, `TRANSPOSE`
       reads a RECTANGULAR grid, keeps blanks, and keeps an element error IN
       PLACE (Excel transposes an error cell like any other value). An empty
       source is `#VALUE!` and a result past the array cap is `#NUM!`.
@@ -461,6 +462,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   """
 
   alias Barkpark.Plugins.Sheets.ArrayFilter
+  alias Barkpark.Plugins.Sheets.ArraySort
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -4113,13 +4115,16 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp call("SORT", [ast], ctx), do: call("SORT", [ast, {:num, 1}], ctx)
-
-  defp call("SORT", [ast, order_ast], ctx) do
-    with {:ok, vals} <- flat_values(ast, ctx),
-         ord when is_number(ord) <- eval_number(order_ast, ctx) do
-      dir = if ord < 0, do: :desc, else: :asc
-      {:array, vals |> Enum.sort_by(&sort_key/1, dir) |> Enum.map(&[&1])}
+  # SORT moves whole rows (or columns) of the grid: ArraySort. A source error
+  # propagates; a lone negative second argument is the order: SORT(x, -1).
+  defp call("SORT", [ast | opts], ctx) when length(opts) <= 3 do
+    with {:ok, grid} <- array_grid(ast, ctx),
+         nil <- Enum.find(List.flatten(grid), &match?({:error, _}, &1)),
+         opts = Enum.map(opts, &scalarize(eval(&1, ctx))),
+         nil <- Enum.find(opts, &match?({:error, _}, &1)),
+         {:ok, index, dir, by_col} <- ArraySort.args(opts),
+         {:ok, rows} <- ArraySort.sort(grid, index, dir, by_col) do
+      {:array, rows}
     else
       {:error, _} = e -> e
       _ -> err(:value)
@@ -4170,8 +4175,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE/SORT
-  # (which flatten to a vector) this is genuinely 2-D, so it reads the argument
+  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE (which
+  # flattens to a vector) this is genuinely 2-D, so it reads the argument
   # through `array_grid/2`: a rectangular, row-major grid that KEEPS blanks and
   # keeps element errors IN PLACE (Excel transposes an error cell like any other
   # value, and the spill writer types each element through `output/1`). An empty
@@ -5454,7 +5459,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # ── dynamic-array helpers ───────────────────────────────────────────────────
 
   # Materialise an argument to a flat list of non-blank values for the
-  # order-insensitive producers (UNIQUE/SORT/COUNTUNIQUE), propagating any
+  # order-insensitive producers (UNIQUE/COUNTUNIQUE), propagating any
   # error the same way a range does.
   defp flat_values(ast, ctx) do
     vals = raw_flat(ast, ctx)
@@ -5497,13 +5502,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         for r <- rmin..rmax, do: for(c <- cmin..cmax, do: cell_at({c, r}, ctx))
     end
   end
-
-  # Total sort order for SORT: numbers, then text (case-folded), then booleans,
-  # then anything else — mirroring Excel's type grouping.
-  defp sort_key(n) when is_number(n), do: {0, n}
-  defp sort_key(s) when is_binary(s), do: {1, String.downcase(s)}
-  defp sort_key(b) when is_boolean(b), do: {2, bool_rank(b)}
-  defp sort_key(other), do: {3, other}
 
   # ── 2-D array helpers (TRANSPOSE / HSTACK / VSTACK / CONCAT) ────────────────
   #
