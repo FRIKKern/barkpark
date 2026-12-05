@@ -17,7 +17,11 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
     5. `<Contributor>+` — one element per book.json `contributors[]` entry,
        carrying SequenceNumber, ContributorRole (list 17), the PersonName name
        parts (PersonName / NamesBeforeKey / KeyNames / NamesAfterKey).
-    6. `<Subject>+` — Boss Q3 convention: first Thema in
+    6. `<Language>*` / `<Extent>*` — book.json `languages[]` and `extents[]`,
+       in XSD order (gp.languages, gp.extents) before the subjects. An entry
+       missing a part the XSD requires (role + code; type + value + unit) is
+       skipped.
+    7. `<Subject>+` — Boss Q3 convention: first Thema in
        `themaSubjectCategory[]` → `<Subject>` with an empty `<MainSubject/>`
        flag as its first child, then `<SubjectSchemeIdentifier>93`. Remaining
        Thema codes → `<Subject>` without the MainSubject flag. ONIX 3.0 XSD
@@ -49,6 +53,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
         product_form_detail(book_doc),
         title_detail(book_doc),
         contributors(book_doc),
+        languages(book_doc),
+        extents(book_doc),
         subjects(book_doc)
       ]
       |> List.flatten()
@@ -253,6 +259,52 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
       maybe_element(:CorporateNameInverted, Map.get(map, "corporateNameInverted"))
     ]
     |> Enum.reject(&is_nil/1)
+  end
+
+  # ---- Languages (list 22/74) and Extents (list 23/24) -----------------------
+
+  @doc false
+  def languages(book_doc) do
+    book_doc
+    |> list_of_maps("languages")
+    |> Enum.map(fn lang ->
+      children = [
+        maybe_element(:LanguageRole, Map.get(lang, "languageRole")),
+        maybe_element(:LanguageCode, Map.get(lang, "languageCode")),
+        maybe_element(:CountryCode, Map.get(lang, "countryCode")),
+        maybe_element(:RegionCode, Map.get(lang, "regionCode")),
+        maybe_element(:ScriptCode, Map.get(lang, "scriptCode"))
+      ]
+
+      case children do
+        [nil | _] -> nil
+        [_, nil | _] -> nil
+        _ -> XmlBuilder.element(:Language, Enum.reject(children, &is_nil/1))
+      end
+    end)
+  end
+
+  @doc false
+  def extents(book_doc) do
+    book_doc
+    |> list_of_maps("extents")
+    |> Enum.map(fn extent ->
+      type = maybe_element(:ExtentType, Map.get(extent, "extentType"))
+      value = maybe_element(:ExtentValue, Map.get(extent, "extentValue"))
+      roman = maybe_element(:ExtentValueRoman, Map.get(extent, "extentValueRoman"))
+      unit = maybe_element(:ExtentUnit, Map.get(extent, "extentUnit"))
+
+      if type && unit && (value || roman) do
+        XmlBuilder.element(:Extent, Enum.reject([type, value, roman, unit], &is_nil/1))
+      end
+    end)
+  end
+
+  defp list_of_maps(book_doc, key) do
+    case Map.get(book_doc, key) do
+      list when is_list(list) -> Enum.filter(list, &is_map/1)
+      _ -> []
+    end
   end
 
   # ---- Subjects (Thema list 93 + free-form Subject) -------------------------

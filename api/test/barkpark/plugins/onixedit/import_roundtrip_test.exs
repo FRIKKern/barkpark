@@ -45,6 +45,30 @@ defmodule Barkpark.Plugins.OnixEdit.ImportRoundtripTest do
     assert xml1 == xml2
   end
 
+  test "languages and extents survive export, import and re-export" do
+    languages = [%{"languageRole" => "01", "languageCode" => "nob", "countryCode" => "NO"}]
+
+    extents = [
+      %{"extentType" => "00", "extentValue" => "320", "extentUnit" => "03"},
+      %{"extentType" => "03", "extentValueRoman" => "xii", "extentUnit" => "03"}
+    ]
+
+    book =
+      @fixture_path
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.merge(%{"languages" => languages, "extents" => extents})
+
+    {:ok, xml1} = Export.to_string(book, sent_at: @pinned_sent_at)
+    {:ok, [product]} = Importer.parse(xml1)
+
+    assert product["languages"] == languages
+    assert product["extents"] == extents
+
+    {:ok, xml2} = Export.to_string(product, sent_at: @pinned_sent_at)
+    assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
+  end
+
   test "market status, market dates and supply dates survive import and re-export" do
     xml1 =
       @proof_path
