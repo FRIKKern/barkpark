@@ -3,10 +3,11 @@ import {
   type BarkparkClient,
   type BarkparkDocument,
 } from "@barkpark/core";
-import type { Paper, BarkparkTypeMap } from "./barkpark.types";
+import type { Paper, BarkparkSlug, BarkparkTypeMap } from "./barkpark.types";
 import { inlineText } from "./find.ts";
 import type { PaperTag } from "./paper-tags.ts";
 import { collectAllPages } from "./paginate.ts";
+import { slugText } from "./slug-text.ts";
 
 /**
  * Inline content node (PortableDoc). Mirrors `Barkpark.PortableDoc.Render`'s
@@ -76,7 +77,7 @@ export interface Block {
  */
 export type PaperDocument = Paper &
   BarkparkDocument & {
-    slug?: string;
+    slug?: string | BarkparkSlug;
     /** Canonical block array (also mirrored under `body.blocks`). */
     blocks?: Block[];
     body?: { blocks?: Block[] };
@@ -94,8 +95,10 @@ export function paperBlocks(paper: PaperDocument): Block[] {
   return [];
 }
 
+/** URL key: a string slug or a slug object's `current` (via {@link slugText}),
+ * else `_publishedId`, else `_id`. */
 export function paperSlug(paper: PaperDocument): string {
-  return paper.slug ?? paper._publishedId ?? paper._id;
+  return slugText(paper.slug) ?? paper._publishedId ?? paper._id;
 }
 
 /** Title: explicit field, else the first heading's text, else untitled. */
