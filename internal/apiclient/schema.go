@@ -56,6 +56,10 @@ type Field struct {
 	// section header when consecutive fields cross a group boundary
 	// (Studio renders the same groups as tab bars).
 	Group string
+	// Kind is the schema's declared type name as sent ("integer", "date", …).
+	// Type folds several kinds into one editor widget; Kind keeps the checks
+	// that differ between them (integer refuses 2.5, date wants YYYY-MM-DD).
+	Kind string
 }
 
 // PreviewSpec names one content field a document-list row surfaces, with an
@@ -197,6 +201,7 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 				Pattern:  rawString(af.Validation["pattern"]),
 				Group:    af.Group,
 				Rows:     af.Rows,
+				Kind:     af.Type,
 			})
 		}
 		schemas = append(schemas, s)
@@ -388,7 +393,7 @@ func parseFieldType(s string) FieldType {
 		return FieldReference
 	case "array":
 		return FieldArray
-	case "number":
+	case "number", "integer", "float":
 		return FieldNumber
 	case "object", "composite", "arrayOf", "codelist", "localizedText":
 		// The v2 / non-scalar types: read-only render, never an editable box.

@@ -232,6 +232,12 @@ func (m *model) commitFieldEdit() bool {
 				m.setStatus("not a number — digits only (esc cancels)", true)
 				return false
 			}
+			if field.Kind == "integer" {
+				if _, err := strconv.ParseInt(t, 10, 64); err != nil {
+					m.setStatus("not a whole number (esc cancels)", true)
+					return false
+				}
+			}
 		}
 		val = t
 	case FieldDatetime:
@@ -248,6 +254,14 @@ func (m *model) commitFieldEdit() bool {
 			return false
 		}
 		val = norm
+	}
+	if field.Kind == "date" {
+		t := strings.TrimSpace(val)
+		if _, err := time.Parse("2006-01-02", t); t != "" && err != nil {
+			m.setStatus("bad date — YYYY-MM-DD (esc cancels)", true)
+			return false
+		}
+		val = t
 	}
 
 	// Schema pattern (validation.pattern): refuse a violating non-empty value
