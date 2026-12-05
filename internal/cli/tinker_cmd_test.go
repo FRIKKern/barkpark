@@ -21,6 +21,7 @@ func TestTinkerSuggest(t *testing.T) {
 		{"muate", "mutate"},
 		{"scemas", "schemas"},
 		{"prespective", "perspective"},
+		{"grq", "groq"},
 	} {
 		got, ok := tinkerSuggest(c.typed)
 		if !ok || got != c.want {
@@ -80,5 +81,62 @@ func TestTinkerLongLines(t *testing.T) {
 	}
 	if posts.Load() != 0 || !strings.Contains(errOut, "over 16 MB") {
 		t.Fatalf("over-cap line: %d POSTs, stderr=%q; want 0 POSTs and an error", posts.Load(), errOut)
+	}
+}
+
+// `groq <query>` sends the rest of the line as the query to the dataset's GROQ
+// read, in the REPL's active perspective, and prints the answer; a bare `groq`
+// prints usage and sends nothing.
+func TestTinkerGroq(t *testing.T) {
+	var groqHits atomic.Int64
+	var gotPath, gotQuery, gotPerspective atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(r.URL.Path, "/groq/") {
+			groqHits.Add(1)
+			gotPath.Store(r.URL.Path)
+			gotQuery.Store(r.URL.Query().Get("query"))
+			gotPerspective.Store(r.URL.Query().Get("perspective"))
+			_, _ = w.Write([]byte(`{"query":"q","result":[{"title":"Hello groq"}],"ms":1}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"schemas":[]}`))
+	}))
+	defer srv.Close()
+	ctx := manifest.Context{Server: srv.URL, Workspace: "acme", Project: "site", Dataset: "production"}
+
+	run := func(input string) (string, string) {
+		old := tinkerStdin
+		t.Cleanup(func() { tinkerStdin = old })
+		tinkerStdin = strings.NewReader(input)
+		var stdout, stderr bytes.Buffer
+		if code := runTinker(newWriter(&stdout, &stderr), globals{}, ctx, []string{"--perspective", "drafts"}); code != exitOK {
+			t.Fatalf("exit %d; stderr=%q", code, stderr.String())
+		}
+		return stdout.String(), stderr.String()
+	}
+
+	query := `*[_type == "post"]{title}`
+	stdout, errOut := run("groq " + query + "\nexit\n")
+	if groqHits.Load() != 1 {
+		t.Fatalf("groq: %d GROQ requests; want 1 (stderr=%q)", groqHits.Load(), errOut)
+	}
+	if p, _ := gotPath.Load().(string); !strings.HasSuffix(p, "/v1/data/groq/production") {
+		t.Errorf("groq path = %q; want it to end in /v1/data/groq/production", p)
+	}
+	if q, _ := gotQuery.Load().(string); q != query {
+		t.Errorf("groq query = %q; want %q", q, query)
+	}
+	if p, _ := gotPerspective.Load().(string); p != "drafts" {
+		t.Errorf("groq perspective = %q; want drafts", p)
+	}
+	if !strings.Contains(stdout, "Hello groq") {
+		t.Errorf("groq result not printed; stdout=%q", stdout)
+	}
+
+	groqHits.Store(0)
+	_, errOut = run("groq\nexit\n")
+	if groqHits.Load() != 0 || !strings.Contains(errOut, "usage: groq <query>") {
+		t.Errorf("bare groq: %d GROQ requests, stderr=%q; want 0 and usage", groqHits.Load(), errOut)
 	}
 }
