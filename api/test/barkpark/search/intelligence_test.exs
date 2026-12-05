@@ -198,6 +198,32 @@ defmodule Barkpark.Search.IntelligenceTest do
     assert Enum.any?(result.topQueries, &(&1.query == "monthly-default"))
   end
 
+  test "insights snaps a mid-week period_start to the Monday the crystal is keyed to" do
+    monday = ~D[2026-11-02]
+    at = DateTime.new!(Date.add(monday, 1), ~T[10:00:00.000000], "Etc/UTC")
+    for _ <- 1..3, do: insert_event("midweek-q", "midweek-q", false, at)
+
+    Crystallizer.crystallize_period(@surface, @scope, :week, monday)
+
+    result = Intelligence.insights(@surface, @scope, period: "week", period_start: ~D[2026-11-04])
+
+    assert result.periodStart == monday
+    assert Enum.any?(result.topQueries, &(&1.query == "midweek-q"))
+  end
+
+  test "insights snaps a mid-month period_start to the 1st" do
+    result =
+      Intelligence.insights(@surface, @scope, period: "month", period_start: ~D[2026-11-17])
+
+    assert result.periodStart == ~D[2026-11-01]
+  end
+
+  test "insights reads an unknown period as the week it falls back to" do
+    result = Intelligence.insights(@surface, @scope, period: "quarter")
+
+    assert result.period == "week"
+  end
+
   test "insights month delta compares against the true previous-month crystal" do
     month_key = ~D[2026-06-01]
     prev_key = ~D[2026-05-01]
