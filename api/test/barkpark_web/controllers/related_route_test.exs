@@ -123,6 +123,23 @@ defmodule BarkparkWeb.RelatedRouteTest do
     assert [%{"doc_id" => "rel-cand"}] = body["result"]["related"]
   end
 
+  test "authed ?limit that is not an integer is a 400 naming limit", %{conn: conn} do
+    for bad <- ["abc", "5x"] do
+      resp = conn |> authed() |> get("/v1/data/related/#{@dataset}/rel-src?limit=#{bad}")
+      assert resp.status == 400, "?limit=#{bad} answered #{resp.status}"
+
+      body = Jason.decode!(resp.resp_body)
+      assert body["error"]["code"] == "malformed"
+      assert body["error"]["details"]["parameter"] == "limit"
+      assert body["error"]["details"]["received"] == bad
+    end
+  end
+
+  test "an anonymous ?limit=abc still 404s: the existence gate runs first", %{conn: conn} do
+    resp = get(conn, "/v1/data/related/#{@dataset}/rel-src?limit=abc")
+    assert resp.status == 404
+  end
+
   test "an unknown source id is an empty related list, not an error", %{conn: conn} do
     resp = conn |> authed() |> get("/v1/data/related/#{@dataset}/no-such-doc")
     assert resp.status == 200

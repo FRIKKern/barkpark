@@ -672,7 +672,9 @@ defmodule BarkparkWeb.QueryController do
   (existence-hiding, like `backlinks`).
   """
   def related(conn, %{"dataset" => dataset, "id" => id} = params) do
-    if preview?(conn) or authed?(conn) do
+    # The existence gate first (anon 404s), then a non-integer ?limit is a 400.
+    with true <- (preview?(conn) or authed?(conn)) || {:error, :not_found},
+         nil <- StrictReadParams.refuse_malformed_int(conn, params, ["limit"]) do
       # See `read_region/3`. Both legs of the fusion (the tags_meta SQL and
       # `reverse_referencers/2`) can be refused a checkout, and an empty
       # `related` list is indistinguishable from a genuinely unrelated document.
@@ -689,8 +691,6 @@ defmodule BarkparkWeb.QueryController do
           syncTags: ["bp:ds:#{dataset}:related:#{id}"]
         })
       end)
-    else
-      {:error, :not_found}
     end
   end
 
