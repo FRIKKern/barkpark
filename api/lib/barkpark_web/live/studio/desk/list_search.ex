@@ -328,11 +328,12 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   @doc """
   Hits in the TanStack Studio's order: the more search words a title word
-  starts with, the higher; then the newest edit first.
+  starts with, the higher; then the newest edit first. The query splits into
+  words as a title does, so "e-post" looks for "e" and "post".
   """
   @spec rank([map()], String.t()) :: [map()]
   def rank(entries, q) do
-    terms = q |> String.downcase() |> String.split(~r/\s+/u, trim: true)
+    terms = words(q)
 
     entries
     |> Enum.sort_by(& &1.updated, {:desc, DateTime})
@@ -341,9 +342,11 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   end
 
   defp score(title, terms) do
-    words = title |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
+    words = words(title)
     Enum.count(terms, fn t -> Enum.any?(words, &String.starts_with?(&1, t)) end)
   end
+
+  defp words(text), do: text |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
 
   defp entry(doc, schema) do
     id = Content.published_id(doc.doc_id)
