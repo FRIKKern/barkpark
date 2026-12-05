@@ -2,13 +2,9 @@
 // Copyright 2026 Barkpark contributors
 
 import { createHmac } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  __resetDedupForTests,
-  createWebhookHandler,
-  type WebhookPayload,
-} from '../src/webhook/index'
+import { createWebhookHandler, type WebhookPayload } from '../src/webhook/index'
 
 const SECRET = 'whsec_primary_test_value'
 const PREV_SECRET = 'whsec_previous_test_value'
@@ -41,10 +37,6 @@ function makeRequest(opts: {
 }
 
 describe('createWebhookHandler', () => {
-  beforeEach(() => {
-    __resetDedupForTests()
-  })
-
   afterEach(() => {
     vi.useRealTimers()
   })
@@ -134,6 +126,39 @@ describe('createWebhookHandler', () => {
     expect(r2.status).toBe(200)
     expect(await r2.json()).toEqual({ deduped: true })
     expect(onMutation).toHaveBeenCalledTimes(1)
+  })
+
+  it('two handlers given the same delivery id each run their own onMutation once', async () => {
+    const onA = vi.fn()
+    const onB = vi.fn()
+    const a = createWebhookHandler({ secret: SECRET, onMutation: onA })
+    const b = createWebhookHandler({ secret: SECRET, onMutation: onB })
+
+    const body = JSON.stringify({ event: 'update' })
+    const ra = await a.POST(makeRequest({ body, deliveryHeader: 'evt-shared' }))
+    const rb = await b.POST(makeRequest({ body, deliveryHeader: 'evt-shared' }))
+    expect(await ra.json()).toEqual({ ok: true })
+    expect(await rb.json()).toEqual({ ok: true })
+
+    // A repeat on one handler is still deduped there.
+    const ra2 = await a.POST(makeRequest({ body, deliveryHeader: 'evt-shared' }))
+    expect(await ra2.json()).toEqual({ deduped: true })
+
+    expect(onA).toHaveBeenCalledTimes(1)
+    expect(onB).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats an empty delivery-id header as no id: two such deliveries both run', async () => {
+    const onMutation = vi.fn()
+    const { POST } = createWebhookHandler({ secret: SECRET, onMutation })
+
+    const body = JSON.stringify({ event: 'create' })
+    const r1 = await POST(makeRequest({ body, deliveryHeader: '' }))
+    const r2 = await POST(makeRequest({ body, deliveryHeader: '' }))
+
+    expect(await r1.json()).toEqual({ ok: true })
+    expect(await r2.json()).toEqual({ ok: true })
+    expect(onMutation).toHaveBeenCalledTimes(2)
   })
 
   it('falls back to body.deliveryId when header is absent', async () => {
@@ -352,9 +377,6 @@ describe('createWebhookHandler — body size cap (r4a)', () => {
   // The HMAC covers the whole body, so the body is read before the sender is
   // authenticated (only the freshness of the unsigned `t=` is checked first).
   // Without a cap, anyone could make the handler buffer an arbitrarily large body.
-  beforeEach(() => {
-    __resetDedupForTests()
-  })
 
   function streamOf(bytes: number, chunk = 64 * 1024) {
     let sent = 0
