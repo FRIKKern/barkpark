@@ -402,29 +402,109 @@ describe('<BarkparkLiveProvider />', () => {
 })
 
 // ---------------------------------------------------------------------------
-// beforeunload teardown
+// pagehide / pageshow (back-forward cache)
 // ---------------------------------------------------------------------------
 
-describe('beforeunload teardown', () => {
-  it('fires teardown when window dispatches beforeunload', () => {
+// jsdom may lack a PageTransitionEvent constructor; the code reads only `persisted`.
+function pageShow(persisted: boolean): Event {
+  return Object.assign(new Event('pageshow'), { persisted })
+}
+
+describe('pagehide / pageshow', () => {
+  it('pagehide closes the stream; beforeunload no longer does', () => {
     const handle = makeFakeListenHandle()
     const client = makeFakeClient(handle)
-    startLiveSubscription({ client, refresh: () => {}, debounceMs: 0, devWarnMs: 0 })
+    const teardown = startLiveSubscription({ client, refresh: () => {}, debounceMs: 0, devWarnMs: 0 })
 
-    expect(handle.unsubscribe).not.toHaveBeenCalled()
     window.dispatchEvent(new Event('beforeunload'))
+    expect(handle.unsubscribe).not.toHaveBeenCalled()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(handle.unsubscribe).toHaveBeenCalledOnce()
+
+    teardown()
     expect(handle.unsubscribe).toHaveBeenCalledOnce()
   })
 
-  it('manual teardown removes the beforeunload listener (idempotent)', () => {
+  it('after pagehide then pageshow {persisted: true}, it listens again and a mutation refreshes', async () => {
+    const first = makeFakeListenHandle()
+    const second = makeFakeListenHandle()
+    const listen = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const client = { listen } as unknown as BarkparkClient
+    const refresh = vi.fn()
+    const teardown = startLiveSubscription({
+      client,
+      refresh,
+      debounceMs: 500,
+      devWarnMs: 0,
+      refreshOnFocus: false,
+    })
+
+    window.dispatchEvent(new Event('pagehide'))
+    expect(first.unsubscribe).toHaveBeenCalledOnce()
+    window.dispatchEvent(pageShow(true))
+    expect(listen).toHaveBeenCalledTimes(2)
+
+    second.push({ eventId: '1', type: 'mutation' })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    vi.advanceTimersByTime(500)
+    expect(refresh).toHaveBeenCalledOnce()
+
+    teardown()
+    expect(second.unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('a late event on the closed stream does not refresh', async () => {
+    const first = makeFakeListenHandle()
+    const second = makeFakeListenHandle()
+    const listen = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const refresh = vi.fn()
+    const teardown = startLiveSubscription({
+      client: { listen } as unknown as BarkparkClient,
+      refresh,
+      debounceMs: 500,
+      devWarnMs: 0,
+      refreshOnFocus: false,
+    })
+
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(pageShow(true))
+    first.push({ eventId: '1', type: 'mutation' })
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    vi.advanceTimersByTime(1000)
+    expect(refresh).not.toHaveBeenCalled()
+
+    teardown()
+  })
+
+  it('pageshow without persisted, or with a stream open, does not listen again', () => {
+    const handle = makeFakeListenHandle()
+    const client = makeFakeClient(handle)
+    const teardown = startLiveSubscription({ client, refresh: () => {}, debounceMs: 0, devWarnMs: 0 })
+
+    window.dispatchEvent(pageShow(true))
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(pageShow(false))
+    expect(client.listen).toHaveBeenCalledOnce()
+
+    teardown()
+  })
+
+  it('after teardown, pagehide and pageshow do nothing', () => {
     const handle = makeFakeListenHandle()
     const client = makeFakeClient(handle)
     const teardown = startLiveSubscription({ client, refresh: () => {}, debounceMs: 0, devWarnMs: 0 })
 
     teardown()
-    // Dispatching beforeunload after manual teardown must NOT call unsubscribe again
-    window.dispatchEvent(new Event('beforeunload'))
+    window.dispatchEvent(new Event('pagehide'))
+    window.dispatchEvent(pageShow(true))
     expect(handle.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledOnce()
   })
 })
 
