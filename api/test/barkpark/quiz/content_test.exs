@@ -33,6 +33,37 @@ defmodule Barkpark.Quiz.ContentTest do
       assert q.time_limit == 20
     end
 
+    test "a choice with no id is named by its _key, and so is the answer" do
+      content = %{
+        "choices" => [
+          %{"_key" => "k1", "label" => "Oslo", "correct" => true},
+          %{"_key" => "k2", "label" => "Bergen"},
+          %{"_key" => "k3", "id" => "c", "label" => "Tromsø"}
+        ]
+      }
+
+      q = Content.to_question(content, "q")
+
+      assert q.choices == [
+               %{id: "k1", label: "Oslo"},
+               %{id: "k2", label: "Bergen"},
+               %{id: "c", label: "Tromsø"}
+             ]
+
+      assert q.answer == "k1"
+    end
+
+    test "a choice that is not a map is skipped, and choices that is not a list gives none" do
+      content = %{"choices" => ["Oslo", %{"id" => "b", "label" => "Bergen", "correct" => true}]}
+      q = Content.to_question(content, "q")
+      assert q.choices == [%{id: "b", label: "Bergen"}]
+      assert q.answer == "b"
+
+      q = Content.to_question(%{"choices" => %{"id" => "a", "label" => "Oslo"}}, "q")
+      assert q.choices == []
+      assert q.answer == nil
+    end
+
     # task-a1bc0e141b645b3f: an API publish can store any JSON here; the room
     # multiplies it by 1000 and arms a timer with it.
     test "time_limit is always a positive number" do
