@@ -3483,7 +3483,15 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("FLOOR(2.5)") == 2
       assert eval!("CEILING(7,2)") === 8
       assert eval!("FLOOR(7,2)") === 6
-      assert eval!("CEILING(0.3,0.1)") != nil
+    end
+
+    test "a decimal significance lands on the decimal multiple" do
+      assert eval!("FLOOR(0.3,0.1)") == 0.3
+      assert eval!("FLOOR(0.7,0.1)") == 0.7
+      assert eval!("CEILING(1.1,0.1)") == 1.1
+      assert eval!("CEILING(0.3,0.1)") == 0.3
+      assert eval!("FLOOR(-0.3,-0.1)") == -0.3
+      assert eval!("CEILING(-0.3,0.1)") == -0.3
     end
 
     test "negative x follows Excel's sign rules" do

@@ -5006,17 +5006,17 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   # CEILING/FLOOR round to a multiple of `sig`. Excel's rules: a positive x
   # with a negative sig is #NUM!; sig 0 is 0 for CEILING but #DIV/0! for FLOOR
-  # (the classic asymmetry). Integer pairs stay exact via floor_div; the float
-  # path goes through safe_arith (a bignum coercion overflow is #NUM!).
+  # (the classic asymmetry). Integer pairs stay exact via floor_div; floats land
+  # on the decimal multiple (Core.to_multiple); bignum overflow is #NUM!.
   defp fn_ceiling(_n, s) when s == 0, do: 0
   defp fn_ceiling(n, s) when n > 0 and s < 0, do: err(:num)
   defp fn_ceiling(n, s) when is_integer(n) and is_integer(s), do: -Integer.floor_div(-n, s) * s
-  defp fn_ceiling(n, s), do: safe_arith(fn -> :math.ceil(n / s) * s end)
+  defp fn_ceiling(n, s), do: safe_arith(fn -> Sheets.to_multiple(n, s, &:math.ceil/1) end)
 
   defp fn_floor(_n, s) when s == 0, do: err(:div0)
   defp fn_floor(n, s) when n > 0 and s < 0, do: err(:num)
   defp fn_floor(n, s) when is_integer(n) and is_integer(s), do: Integer.floor_div(n, s) * s
-  defp fn_floor(n, s), do: safe_arith(fn -> :math.floor(n / s) * s end)
+  defp fn_floor(n, s), do: safe_arith(fn -> Sheets.to_multiple(n, s, &:math.floor/1) end)
 
   # ISEVEN/ISODD: truncate toward zero, then test the remainder's parity
   # (`want` 0 = even, 1 = odd). rem is exact on bignum integers.
