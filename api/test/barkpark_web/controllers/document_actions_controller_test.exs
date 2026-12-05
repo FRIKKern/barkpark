@@ -50,6 +50,17 @@ defmodule BarkparkWeb.DocumentActionsControllerTest do
         {:error, {:xsd_invalid, ["line 1: bad element"]}}
       end)
       |> Map.put("stub-not-a-book", fn _doc_id, _dataset, _mode -> {:error, :not_a_book} end)
+      |> Map.put("stub-count", fn _doc_id, _dataset, _mode -> {:ok, [count: 3]} end)
+      |> Map.put("stub-shapes", fn _doc_id, _dataset, _mode ->
+        {:ok,
+         %{
+           opts: [count: 3, ref: {:job, 1}],
+           ref: {:job, 1},
+           at: ~N[2026-01-02 03:04:05],
+           time: ~T[03:04:05],
+           price: Decimal.new("12.50")
+         }}
+      end)
     end
   end
 
@@ -225,6 +236,35 @@ defmodule BarkparkWeb.DocumentActionsControllerTest do
 
       assert resp["error"]["code"] == "action_not_applicable"
       assert resp["error"]["message"] == "This action works on book documents only"
+    end
+
+    test "a keyword list, tuple, NaiveDateTime, Time and Decimal in a result answer 200 " <>
+           "as JSON in both modes" do
+      %{ws: ws, proj: proj, raw: raw} = admin_setup!()
+      doc = create_post!(ws, proj, "pa-shapes")
+      base = actions_path(ws, proj, doc.doc_id)
+
+      post_mode = fn path, mode ->
+        scoped_conn()
+        |> as(raw)
+        |> put_req_header("content-type", "application/json")
+        |> post(path, Jason.encode!(%{"mode" => mode}))
+        |> json_response(200)
+      end
+
+      assert post_mode.(base <> "/stub-count", "dryrun")["preview"] == %{"count" => 3}
+      assert post_mode.(base <> "/stub-count", "real")["result"] == %{"count" => 3}
+
+      expected = %{
+        "opts" => %{"count" => 3, "ref" => ["job", 1]},
+        "ref" => ["job", 1],
+        "at" => "2026-01-02T03:04:05",
+        "time" => "03:04:05",
+        "price" => "12.50"
+      }
+
+      assert post_mode.(base <> "/stub-shapes", "dryrun")["preview"] == expected
+      assert post_mode.(base <> "/stub-shapes", "real")["result"] == expected
     end
 
     test "an unknown action name answers 404 unknown_action" do
