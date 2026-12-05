@@ -32,6 +32,14 @@ describe('the faces in fonts/', () => {
     expect(readdirSync(fontsDir).filter((f) => f.endsWith('.woff2')).sort()).toEqual([...new Set(named)].sort())
   })
 
+  it('Geist and Geist Mono keep a 1.15em text box, as tall as a system sans', () => {
+    for (const b of blocks.filter((x) => /Geist/.test(prop(x, 'font-family')))) {
+      expect(prop(b, 'ascent-override')).toBe('92%')
+      expect(prop(b, 'descent-override')).toBe('23%')
+      expect(prop(b, 'line-gap-override')).toBe('0%')
+    }
+  })
+
   it('every face swaps in and carries its licence beside it', () => {
     for (const b of blocks) expect(prop(b, 'font-display')).toBe('swap')
     const licences = readdirSync(fontsDir).filter((f) => f.endsWith('-OFL.txt'))

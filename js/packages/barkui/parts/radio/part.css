@@ -15,7 +15,8 @@
 /* Each radio as wide as its words, so the focus ring goes round them and not the whole column. */
 [data-slot="radio-group"] {
   align-items: flex-start;
-  gap: calc(var(--ui-spacing) * 1);
+  /* 8px, UI SDK's own: a focused radio's ring reaches 8px, so it ends before the next radio's words. */
+  gap: calc(var(--ui-spacing) * 2);
 }
 
 [data-slot="radio"] {
