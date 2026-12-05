@@ -56,6 +56,8 @@
     :root { --info: #2563eb; --ring: var(--info); }
     @media (prefers-color-scheme: dark) { :root { --info: #3b82f6; } }
     /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+    html[data-bp-theme="neutral"] { --info: #2563eb; --ring: var(--info); }
+    @media (prefers-color-scheme: dark) { html[data-bp-theme="neutral"] { --info: #3b82f6; } }
     html[data-bp-theme="evergreen"] { --info: #2563eb; --ring: var(--info); }
     @media (prefers-color-scheme: dark) { html[data-bp-theme="evergreen"] { --info: #3b82f6; } }
     html[data-bp-theme="charple"] { --info: #2563eb; --ring: var(--info); }

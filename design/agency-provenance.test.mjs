@@ -52,9 +52,17 @@ const readJson = (p) => JSON.parse(readFileSync(p, "utf8"));
 const agency = readJson(join(DESIGN, "handover/ui-review-9/design/tokens.json"));
 const tokens = readJson(join(DESIGN, "tokens.json"));
 
+// A theme with no accent of its own has no ramp to trace, so it is named here
+// with its reason and kept out of the roster. Only an inkless accent may stand
+// here: the exemption test below holds each one's accent to its own ink.
+export const NO_RAMP = {
+  neutral: "ink on paper: its accent is its own ink in both modes, so there is no colour ramp the agency could have delivered",
+};
+
 const themeNames = readdirSync(join(DESIGN, "themes"))
   .filter((f) => f.endsWith(".json"))
   .map((f) => f.replace(/\.json$/, ""))
+  .filter((n) => !(n in NO_RAMP))
   .sort();
 
 const MODES = ["light", "dark"];
@@ -125,6 +133,14 @@ test("every shipped accent ramp is byte-identical to the one the agency delivere
     "the shipped theme roster and the agency ramp roster must name the same five identities");
 
   assert.deepEqual(accentDrift(themes, agency.accents), []);
+});
+
+test("a theme kept out of the roster has no accent of its own: its accent is its ink", () => {
+  for (const name of Object.keys(NO_RAMP)) {
+    const theme = readJson(join(DESIGN, "themes", `${name}.json`));
+    for (const mode of MODES)
+      assert.equal(theme.modes[mode].accent, theme.modes[mode].ink, `${name}.${mode}: exempt from the agency ramps, but its accent is not its ink`);
+  }
 });
 
 test("control: the accent comparator fires on a one-nibble retint and on a dropped ramp", () => {

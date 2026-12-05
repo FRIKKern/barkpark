@@ -20,16 +20,19 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
 
   Every COLOUR-bearing token is theme-keyed: the value lives in a per-theme
   map and the accessor takes an optional `theme` defaulting `:evergreen`.
-  `evergreen` is the only theme this wave; an unknown / empty / binary theme
-  resolves to `:evergreen` (Resolve semantics). Adding theme N+1 is one more
+  `evergreen` is the base palette: an unknown / empty / binary theme resolves
+  to `:evergreen` (Resolve semantics). Barkpark's default theme, the one a
+  workspace with no pick gets, is `neutral` (`Barkpark.Tenancy.default_theme/0`),
+  passed in by the caller. Adding theme N+1 is one more
   key in each map — no accessor changes. Non-colour tokens (reading_font /
   heading weight / body size) are theme-INVARIANT and stay plain.
   """
 
-  # Known theme ids (evergreen only this wave). resolve/1 folds an unknown /
-  # empty / binary theme onto :evergreen so every accessor is total.
-  @themes [:evergreen, :charple, :ember, :fjord, :iris]
-  @doc "Known theme ids (evergreen this wave)."
+  # Known theme ids, Barkpark's default (neutral) first. resolve/1 folds an
+  # unknown / empty / binary theme onto :evergreen, the base palette, so every
+  # accessor is total.
+  @themes [:neutral, :evergreen, :charple, :ember, :fjord, :iris]
+  @doc "Known theme ids, the default theme first."
   def themes, do: @themes
   defp resolve(theme) when theme in @themes, do: theme
 
@@ -40,6 +43,7 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
 
   # Semantic status tones (design/tokens.json color.status, light theme → hex).
   @status %{
+    neutral: %{ok: "#137236", info: "#3b82f6", warn: "#ba7008", danger: "#b42222"},
     evergreen: %{ok: "#137236", info: "#3b82f6", warn: "#ba7008", danger: "#b42222"},
     charple: %{ok: "#31854a", info: "#4a6ebd", warn: "#986600", danger: "#b74840"},
     ember: %{ok: "#36844c", info: "#4c6fb9", warn: "#986600", danger: "#b54b43"},
@@ -53,6 +57,7 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
 
   # Warm reading accent — the paper terracotta, tokenized.
   @reading_accent %{
+    neutral: "#0b090a",
     evergreen: "#a23925",
     charple: "#302ba5",
     ember: "#bf321d",
@@ -69,6 +74,16 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
 
   # Paper email surface — verbatim hand hex (light-only; email has no dark mode).
   @email %{
+    neutral: %{
+      brand: "#0a0a0a",
+      brand_text: "#ffffff",
+      rule: "#e8e6e2",
+      page_bg: "#f0eee6",
+      paper: "#ffffff",
+      text: "#242015",
+      muted: "#565249",
+      code_bg: "#f0eee6"
+    },
     evergreen: %{
       brand: "#1e5347",
       brand_text: "#ffffff",
@@ -133,6 +148,13 @@ defmodule Barkpark.PortableDoc.Render.TokensGen do
 
   # Callout tone tints — verbatim {bg, fg} pairs (util.ex tone_palette/1).
   @callout %{
+    neutral: %{
+      success: %{bg: "#e8f2e9", fg: "#455c49"},
+      warning: %{bg: "#f5eee3", fg: "#63523c"},
+      danger: %{bg: "#f9ebe9", fg: "#6a4d49"},
+      info: %{bg: "#e9effa", fg: "#4a556d"},
+      neutral: %{bg: "#efefed", fg: "#565552"}
+    },
     evergreen: %{
       success: %{bg: "#e7f2ec", fg: "#1e6b52"},
       warning: %{bg: "#f7f0df", fg: "#8a6420"},

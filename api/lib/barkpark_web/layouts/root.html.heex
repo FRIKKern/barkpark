@@ -3,8 +3,9 @@
       stamped here so the theme skin paints on the FIRST byte (no flash). It is
       orthogonal to the data-theme (light/dark) pre-paint script below and is
       NOT a color literal — it lives OUTSIDE the GENERATED tokens marker, so the
-      Part-E exemption ledger is unaffected. Omitted entirely for the default
-      (evergreen) theme, so a default page is byte-identical to before. --%>
+      Part-E exemption ledger is unaffected. Omitted only for the base
+      (evergreen) theme, whose palette is the bare :root; the default (neutral)
+      is stamped like any other theme. --%>
 <html lang={BarkparkWeb.StudioLocale.html_lang()} data-bp-theme={bp_theme_attr(assigns)}>
 <head>
   <meta charset="utf-8" />
@@ -323,6 +324,76 @@
       --primary-text: hsl(240 10% 3.9%);
     }
     /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+    html[data-bp-theme="neutral"] {
+      --primary: hsl(0 0% 3.9%);
+      --primary-hover: hsl(0 0% 9.8%);
+      --primary-fg: hsl(0 0% 100%);
+      --bg: hsl(0 0% 100%);
+      --surface: hsl(0 0% 100%);
+      --muted-surface: hsl(0 0% 95.54%);
+      --text: hsl(0 0% 3.9%);
+      --muted-text: hsl(0 0% 41.09%);
+      --border: hsl(0 0% 87.75%);
+      --ring: hsl(0 0% 11.9%);
+      --accent: hsl(0 0% 3.9%);
+      --primary-pressed: hsl(0 0% 14.12%); --bg-selected: hsl(0 0% 85.49%); --bg-selected-raised: hsl(0 0% 84.71%);
+      --primary-hsl: 0 0% 3.9%;
+      --primary-soft: hsl(var(--primary-hsl) / 0.15);
+      --ok-hsl: 142 72% 26%; --warn-hsl: 35 92% 38%; --danger-hsl: 0 68% 42%; --info-hsl: 217.2 91.2% 59.8%;
+      --ok: hsl(var(--ok-hsl)); --warn: hsl(var(--warn-hsl)); --danger: hsl(var(--danger-hsl)); --info: hsl(var(--info-hsl));
+      --ok-soft: hsl(var(--ok-hsl) / 0.15); --warn-soft: hsl(var(--warn-hsl) / 0.15); --danger-soft: hsl(var(--danger-hsl) / 0.15); --info-soft: hsl(var(--info-hsl) / 0.15);
+      --warn-strong: hsl(var(--warn-hsl) / 0.28);
+      --ok-fg: hsl(0 0% 100%);
+      --warn-fg: hsl(0 0% 100%);
+      --danger-fg: hsl(0 0% 98%);
+      --info-fg: hsl(0 0% 100%);
+      --ok-text: hsl(142 72% 25.5%);
+      --warn-text: hsl(35 92% 29.5%);
+      --danger-text: hsl(0 68% 42%);
+      --info-text: hsl(217.2 91.2% 45.8%);
+      --primary-text: hsl(0 0% 3.9%);
+      --bg-accent: hsl(0 0% 91.63%);
+      --border-muted: var(--border);
+      --fg-dim: hsl(0 0% 44.47%);
+      --fg-accent: hsl(0 0% 10.4%);
+      --surface-raised: hsl(0 0% 98.95%);
+      --border-subtle: hsl(0 0% 94.75%);
+    }
+    html[data-bp-theme="neutral"][data-theme="dark"] {
+      --primary: hsl(0 0% 95%);
+      --primary-hover: hsl(0 0% 89.8%);
+      --primary-fg: hsl(0 0% 3.9%);
+      --bg: hsl(0 0% 3.9%);
+      --surface: hsl(0 0% 1.11%);
+      --muted-surface: hsl(0 0% 5.34%);
+      --text: hsl(0 0% 95%);
+      --muted-text: hsl(0 0% 60.37%);
+      --border: hsl(0 0% 7.82%);
+      --ring: hsl(0 0% 95%);
+      --accent: hsl(0 0% 95%);
+      --primary-pressed: hsl(0 0% 85.1%); --bg-selected: hsl(0 0% 14.51%); --bg-selected-raised: hsl(0 0% 18.82%);
+      --primary-hsl: 0 0% 95%;
+      --primary-soft: hsl(var(--primary-hsl) / 0.2);
+      --ok-hsl: 142 52% 52%; --warn-hsl: 38 94% 56%; --danger-hsl: 0 82% 66%; --info-hsl: 217.2 91.2% 59.8%;
+      --ok: hsl(var(--ok-hsl)); --warn: hsl(var(--warn-hsl)); --danger: hsl(var(--danger-hsl)); --info: hsl(var(--info-hsl));
+      --ok-soft: hsl(var(--ok-hsl) / 0.2); --warn-soft: hsl(var(--warn-hsl) / 0.2); --danger-soft: hsl(var(--danger-hsl) / 0.2); --info-soft: hsl(var(--info-hsl) / 0.2);
+      --warn-strong: hsl(var(--warn-hsl) / 0.34);
+      --ok-fg: hsl(0 0% 100%);
+      --warn-fg: hsl(0 0% 100%);
+      --danger-fg: hsl(0 0% 100%);
+      --info-fg: hsl(0 0% 100%);
+      --ok-text: hsl(142 52% 52%);
+      --warn-text: hsl(38 94% 56%);
+      --danger-text: hsl(0 82% 66%);
+      --info-text: hsl(217.2 91.2% 62.3%);
+      --primary-text: hsl(0 0% 95%);
+      --bg-accent: hsl(0 0% 5.68%);
+      --border-muted: hsl(0 0% 4.84%);
+      --fg-dim: hsl(0 0% 50.79%);
+      --fg-accent: var(--text);
+      --surface-raised: hsl(0 0% 9.86%);
+      --border-subtle: hsl(0 0% 7.65%);
+    }
     html[data-bp-theme="evergreen"] {
       --primary: hsl(240 10% 3.9%);
       --primary-hover: hsl(240 4% 9.8%);
@@ -6768,7 +6839,7 @@
     // /studio/settings previews instantly with no reload. Same mirror pattern
     // as EditorFocus/SgTheme: the LiveView renders a hidden element carrying
     // data-bp-theme={@bp_theme}; picking a theme flips the assign, this hook
-    // re-applies on every update. The DEFAULT theme (evergreen) clears the
+    // re-applies on every update. The BASE theme (evergreen) clears the
     // attribute — evergreen is the :root palette, so absence IS evergreen. This
     // is ORTHOGONAL to data-theme (light/dark), which it never touches. The
     // server stamps data-bp-theme in the root layout on the next full load, so

@@ -2,7 +2,7 @@
 // Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
-import { DEFAULT_THEME, loadThemes, themePalette, tokens } from "./source.mjs";
+import { BASE_THEME, baseFirst, loadThemes, themePalette, tokens } from "./source.mjs";
 import { glyphOf, goAdaptive, hslToHex, INST_ORDER, instRoleChannels, LIFE_ORDER, PROVIDERS, STATUS_ROLES } from "./vocab.mjs";
 import { alignEq, alignFields, alignMap, goHeader } from "./go-board.mjs";
 
@@ -16,7 +16,7 @@ const SEMROLE_TONES = [["OK", "ok"], ["Info", "info"], ["Warn", "warn"], ["Dange
 const SEMROLE_ANSI16 = { ok: 32, info: 34, warn: 33, danger: 31 }; // green/blue/yellow/red
 const pascal = (s) => s.split("_").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
 
-function semroleGo(themes = loadThemes()) {
+function semroleGo(themes = baseFirst(loadThemes())) {
   const st = tokens.color.status;
   const life = tokens.lifecycle;
   const tone = (name, role) =>
@@ -27,7 +27,7 @@ function semroleGo(themes = loadThemes()) {
   // (byte-identical to today); a non-evergreen theme stamps its status + lifecycle
   // maps as literals from its skin (ANSI16 is a theme-invariant SGR floor).
   const tonesEntry = ({ name, spec }) => {
-    if (name === DEFAULT_THEME)
+    if (name === BASE_THEME)
       return [`\t${JSON.stringify(name)}: {StatusTone: GenStatusTone, LifecycleHue: GenLifecycleHue, ANSI16: GenANSI16},`];
     const p = themePalette(spec);
     const pst = p.color.status;
@@ -82,7 +82,7 @@ function semroleGo(themes = loadThemes()) {
     "// DefaultTheme is the built-in evergreen skin every Resolve defaults to for an",
     "// unknown/empty theme id. Adding theme N+1 grows genTones (one keyed entry);",
     "// the RoleColorFor/LifecycleColorFor accessors already thread the id through.",
-    `const DefaultTheme = ${JSON.stringify(DEFAULT_THEME)}`,
+    `const DefaultTheme = ${JSON.stringify(BASE_THEME)}`,
     "",
     "// ThemeTones bundles one theme's status + lifecycle + ANSI-16 token maps.",
     "type ThemeTones struct {",
@@ -152,7 +152,7 @@ function cliChromeHex(role, t = tokens) {
   if (typeof v === "string") { const ch = resolveChromeRef(v, t); return { light: hslToHex(ch.light), dark: hslToHex(ch.dark) }; }
   return { light: v.light, dark: v.dark };
 }
-function cliChromeGo(themes = loadThemes()) {
+function cliChromeGo(themes = baseFirst(loadThemes())) {
   const line = (name, role) => {
     const h = cliChromeHex(role);
     return `\tGenChrome${name} = lipgloss.AdaptiveColor{Light: "${h.light}", Dark: "${h.dark}"}`;
@@ -162,7 +162,7 @@ function cliChromeGo(themes = loadThemes()) {
   // (byte-identical); a non-evergreen theme stamps the whole role map as literals
   // resolved against its own skin (REUSE roles re-tint with --primary / status).
   const chromeEntry = ({ name, spec }) => {
-    if (name === DEFAULT_THEME)
+    if (name === BASE_THEME)
       return [`\t${JSON.stringify(name)}: {Chrome: GenChrome},`];
     const p = themePalette(spec);
     return [

@@ -515,6 +515,46 @@ html[data-theme="dark"] .bp-paper-surface, html[data-theme="dark"] .bp-paper-bod
   .bp-lg--researching { color: #a78bfa; }
 }
 /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+html[data-bp-theme="neutral"] .bp-paper-surface, html[data-bp-theme="neutral"] .bp-paper-body {
+  --paper-bg: #fcfaf6;
+  --paper-bg-deep: #f0eee6;
+  --paper-ink: #242015;
+  --paper-ink-soft: #565249;
+  --paper-ink-faint: #6e6c64;
+  --paper-ink-faint-line: #7e7c74;
+  --paper-rule: rgba(0, 0, 0, 0.07);
+  --paper-edit-hover: rgba(36, 32, 21, 0.08);
+  --paper-accent: #0a0a0a;
+  --paper-accent-soft: rgba(10, 10, 10, 0.10);
+  --paper-chrome-bg: #fcfaf6;
+  --paper-chrome-border: rgba(0, 0, 0, 0.09);
+  --paper-reading-accent: #0b090a;
+  --ok-hsl: 142 72% 26%; --warn-hsl: 35 92% 38%; --danger-hsl: 0 68% 42%; --info-hsl: 217.2 91.2% 59.8%;
+  --ok: hsl(var(--ok-hsl)); --warn: hsl(var(--warn-hsl)); --danger: hsl(var(--danger-hsl)); --info: hsl(var(--info-hsl));
+  --ok-soft: hsl(var(--ok-hsl) / 0.15); --warn-soft: hsl(var(--warn-hsl) / 0.15); --danger-soft: hsl(var(--danger-hsl) / 0.15); --info-soft: hsl(var(--info-hsl) / 0.15);
+  --warn-strong: hsl(var(--warn-hsl) / 0.28);
+  --bp-verdict-loss: #825f58; --bp-verdict-loss-soft: #f9e9e5; --bp-verdict-peace: #58705e; --bp-verdict-peace-soft: #e6f0e8;
+}
+html[data-bp-theme="neutral"][data-theme="dark"] .bp-paper-surface, html[data-bp-theme="neutral"][data-theme="dark"] .bp-paper-body {
+  --paper-bg: #0b0905;
+  --paper-bg-deep: #15130c;
+  --paper-ink: #e1ded7;
+  --paper-ink-soft: #a29f97;
+  --paper-ink-faint: #7f7d77;
+  --paper-ink-faint-line: #6e6c66;
+  --paper-rule: rgba(255, 255, 255, 0.08);
+  --paper-edit-hover: rgba(225, 222, 215, 0.09);
+  --paper-accent: #f2f2f2;
+  --paper-accent-soft: rgba(242, 242, 242, 0.16);
+  --paper-chrome-bg: #15130c;
+  --paper-chrome-border: rgba(255, 255, 255, 0.10);
+  --paper-reading-accent: #f4f0f3;
+  --ok-hsl: 142 52% 52%; --warn-hsl: 38 94% 56%; --danger-hsl: 0 82% 66%; --info-hsl: 217.2 91.2% 59.8%;
+  --ok: hsl(var(--ok-hsl)); --warn: hsl(var(--warn-hsl)); --danger: hsl(var(--danger-hsl)); --info: hsl(var(--info-hsl));
+  --ok-soft: hsl(var(--ok-hsl) / 0.2); --warn-soft: hsl(var(--warn-hsl) / 0.2); --danger-soft: hsl(var(--danger-hsl) / 0.2); --info-soft: hsl(var(--info-hsl) / 0.2);
+  --warn-strong: hsl(var(--warn-hsl) / 0.34);
+  --bp-verdict-loss: #dab3ab; --bp-verdict-loss-soft: #231411; --bp-verdict-peace: #abc6b1; --bp-verdict-peace-soft: #111c14;
+}
 html[data-bp-theme="evergreen"] .bp-paper-surface, html[data-bp-theme="evergreen"] .bp-paper-body {
   --paper-bg: #f6faf9;
   --paper-bg-deep: #eaf1ee;
