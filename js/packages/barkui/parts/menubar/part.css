@@ -16,6 +16,7 @@
   --bark-menubar-text: 0.875rem;
 
   border: 1px solid transparent;
+  --bark-corner-edge: transparent;
   background-color: transparent;
   color: var(--ui-foreground);
   font-size: var(--bark-menubar-text);
@@ -29,5 +30,6 @@
 
 [data-slot="menubar"] [data-slot="menu-trigger"][data-open] {
   border-color: var(--ui-foreground);
+  --bark-corner-edge: var(--ui-foreground);
   background-color: var(--ui-muted);
 }

@@ -42,6 +42,7 @@
   height: var(--bark-password-height);
   padding-inline: calc(var(--ui-spacing) * 3);
   border: 1px solid var(--bark-password-edge);
+  --bark-corner-edge: var(--bark-password-edge);
   border-radius: var(--ui-radius);
   background: var(--bark-password-bg);
   color: var(--bark-password-fg);
@@ -67,6 +68,7 @@
 
   &:hover:not([data-disabled], [data-readonly]) {
     border-color: var(--bark-password-hover-edge);
+    --bark-corner-edge: var(--bark-password-hover-edge);
   }
 }
 
@@ -82,6 +84,7 @@
   width: calc(var(--ui-spacing) * 9);
   height: calc(var(--ui-spacing) * 9);
   border: 1px solid var(--ui-input);
+  --bark-corner-edge: var(--ui-input);
   border-radius: var(--ui-radius);
   background: var(--bark-password-toggle-bg);
   color: var(--bark-password-toggle-fg);
@@ -110,6 +113,7 @@
 
   &[data-disabled] {
     border-color: transparent;
+    --bark-corner-edge: transparent;
     --bark-password-toggle-bg: var(--ui-muted);
     --bark-password-toggle-fg: var(--ui-muted-foreground);
     opacity: 1;
