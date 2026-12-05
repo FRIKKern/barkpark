@@ -198,3 +198,63 @@ func TestDiscardDraftTwinGuardAndWire(t *testing.T) {
 		t.Errorf("refusal must point at D, got %q", m.status)
 	}
 }
+
+// y and n honour the desk: a singleton, or a type whose desk says
+// authorCreatable: false, gets no copy and no new-document prompt, as
+// Studio withholds Duplicate and "+" there and `bp doc duplicate` refuses.
+func TestDuplicateAndNewRefuseWithheldTypes(t *testing.T) {
+	cases := map[string]func(s *Schema){
+		"singleton":             func(s *Schema) { s.Singleton = true },
+		"authorCreatable false": func(s *Schema) { s.NotAuthorCreatable = true },
+	}
+	for name, mark := range cases {
+		t.Run(name, func(t *testing.T) {
+			// The doc read answers, so code without the guard would go on
+			// to send the create: the mutation count is what tells them apart.
+			var mutates [][]byte
+			list := docServer(postDocJSON, &mutates)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "/v1/data/doc/") {
+					_, _ = w.Write([]byte(postDocJSON))
+					return
+				}
+				list(w, r)
+			}))
+			defer srv.Close()
+
+			m := listModel(t, srv.URL, "post")
+			mark(&schemas[0])
+
+			m = press(t, m, "y")
+			if len(mutates) != 0 {
+				t.Errorf("y must write nothing, got %d mutation(s)", len(mutates))
+			}
+			if !m.statusErr || !strings.Contains(m.status, "duplicate refused") {
+				t.Errorf("y status = (%q, err=%v), want the refusal", m.status, m.statusErr)
+			}
+
+			m.status, m.statusErr = "", false
+			m = press(t, m, "n")
+			if m.creating {
+				t.Error("n must open no new-document prompt")
+			}
+			if !m.statusErr || !strings.Contains(m.status, "new document refused") {
+				t.Errorf("n status = (%q, err=%v), want the refusal", m.status, m.statusErr)
+			}
+		})
+	}
+}
+
+// Control for the refusal above: a plain type still opens the n prompt.
+func TestNewKeyOpensPromptOnPlainType(t *testing.T) {
+	var mutates [][]byte
+	srv := httptest.NewServer(docServer(postDocJSON, &mutates))
+	defer srv.Close()
+
+	m := listModel(t, srv.URL, "post")
+	m = press(t, m, "n")
+	if !m.creating || m.creatingType != "post" {
+		t.Errorf("n on a plain type must open the prompt, creating=%v type=%q",
+			m.creating, m.creatingType)
+	}
+}

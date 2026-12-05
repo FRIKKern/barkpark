@@ -86,9 +86,13 @@ type Schema struct {
 	// Visibility). The server has emitted it since task-567f0fb2429086df; it
 	// was absent from the decode struct below, and encoding/json drops unknown
 	// fields SILENTLY, so it never reached a caller.
-	Singleton   bool
-	Fields      []Field
-	ListPreview ListPreview
+	Singleton bool
+	// NotAuthorCreatable is desk.authorCreatable: false. Studio shows no "+"
+	// and no Duplicate for such a type; a missing key means creatable, so
+	// the zero value stays the common case.
+	NotAuthorCreatable bool
+	Fields             []Field
+	ListPreview        ListPreview
 	// Orderings is the schema's desk.orderings, the sort of its desk list when
 	// the desk node declares none (nil = none declared).
 	Orderings []Ordering
@@ -147,7 +151,8 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 			ListPreview map[string]json.RawMessage `json:"listPreview"`
 			// desk.orderings, kept raw and read tolerantly by ParseOrderings.
 			Desk struct {
-				Orderings json.RawMessage `json:"orderings"`
+				Orderings       json.RawMessage `json:"orderings"`
+				AuthorCreatable *bool           `json:"authorCreatable"`
 			} `json:"desk"`
 			Fields []struct {
 				Name  string `json:"name"`
@@ -185,6 +190,8 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 			Singleton:   as.Singleton,
 			ListPreview: parseListPreview(as.ListPreview),
 			Orderings:   ParseOrderings(as.Desk.Orderings),
+			NotAuthorCreatable: as.Desk.AuthorCreatable != nil &&
+				!*as.Desk.AuthorCreatable,
 		}
 		for _, af := range as.Fields {
 			s.Fields = append(s.Fields, Field{
