@@ -2,7 +2,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
   @moduledoc """
   Builds the ONIX 3.0 `<PublishingDetail>` block.
 
-  Children, in XSD sequence order (salesRights is still deferred):
+  Children, in XSD sequence order:
 
     * `<Imprint>` — from `book.publishingDetail.imprint`. Carries the
       imprint identifier (NameCodeType + IDValue, when present) followed by
@@ -21,6 +21,11 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
     * `<LatestReprintNumber>`.
     * `<CopyrightStatement>` — `<CopyrightYear>` then one `<CopyrightOwner>`
       per `copyrightStatement.copyrightOwners[]` entry.
+    * `<SalesRights>` — one per `book.publishingDetail.salesRights[]` entry:
+      `<SalesRightsType>` (List 46), a `<Territory>` (countries List 91,
+      regions List 49) and one `<SalesRestriction>` (List 71, note, start and
+      end dates) per `salesRestrictions[]` entry. An entry without a type or a
+      territory is skipped; the XSD makes both mandatory.
 
   Returns `nil` when none of the children produce output, so the Product
   orchestrator can drop the empty wrapper rather than emit `<PublishingDetail/>`
@@ -45,7 +50,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
         build_publishing_status(pd),
         build_publishing_dates(Map.get(pd, "publishingDates", [])),
         maybe_element(:LatestReprintNumber, trimmed(Map.get(pd, "latestReprintNumber"))),
-        build_copyright_statement(Map.get(pd, "copyrightStatement"))
+        build_copyright_statement(Map.get(pd, "copyrightStatement")),
+        build_sales_rights(Map.get(pd, "salesRights"))
       ]
       |> List.flatten()
       |> Enum.reject(&is_nil/1)
@@ -226,6 +232,144 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
     end
   end
 
+  # ---- SalesRights (lists 46, 71, 49, 91) ----------------------------------
+
+  # XSD: SalesRightsType, Territory, SalesRestriction*, ...
+  defp build_sales_rights(list) when is_list(list) do
+    list
+    |> Enum.filter(&is_map/1)
+    |> Enum.map(&build_sales_right/1)
+    |> Enum.reject(&is_nil/1)
+  end
+
+  defp build_sales_rights(_), do: []
+
+  defp build_sales_right(entry) do
+    type = trimmed(Map.get(entry, "salesRightsType"))
+    territory = build_territory(Map.get(entry, "territory"))
+
+    if type && territory do
+      {:ok, type} = Codelists.sales_rights_type(type)
+
+      restrictions =
+        case Map.get(entry, "salesRestrictions") do
+          list when is_list(list) ->
+            list |> Enum.filter(&is_map/1) |> Enum.map(&build_sales_restriction/1)
+
+          _ ->
+            []
+        end
+
+      XmlBuilder.element(
+        :SalesRights,
+        [XmlBuilder.element(:SalesRightsType, type), territory | restrictions]
+        |> Enum.reject(&is_nil/1)
+      )
+    end
+  end
+
+  # XSD Territory is a choice:
+  #   CountriesIncluded, RegionsIncluded?, RegionsExcluded?
+  #   | RegionsIncluded, CountriesExcluded?, RegionsExcluded?
+  # CountriesExcluded fits only the second branch, so it is dropped beside
+  # CountriesIncluded. The `countries` / `regions` pickers stand in for the
+  # included lists when their text fields are empty.
+  defp build_territory(territory) when is_map(territory) do
+    countries_in =
+      code_list(territory, "countriesIncluded", "countries", &Codelists.country_code/1)
+
+    regions_in = code_list(territory, "regionsIncluded", "regions", &Codelists.region_code/1)
+    countries_out = code_list(territory, "countriesExcluded", nil, &Codelists.country_code/1)
+    regions_out = code_list(territory, "regionsExcluded", nil, &Codelists.region_code/1)
+
+    children =
+      cond do
+        countries_in ->
+          [
+            XmlBuilder.element(:CountriesIncluded, countries_in),
+            maybe_element(:RegionsIncluded, regions_in),
+            maybe_element(:RegionsExcluded, regions_out)
+          ]
+
+        regions_in ->
+          [
+            XmlBuilder.element(:RegionsIncluded, regions_in),
+            maybe_element(:CountriesExcluded, countries_out),
+            maybe_element(:RegionsExcluded, regions_out)
+          ]
+
+        true ->
+          []
+      end
+
+    case Enum.reject(children, &is_nil/1) do
+      [] -> nil
+      kids -> XmlBuilder.element(:Territory, kids)
+    end
+  end
+
+  defp build_territory(_), do: nil
+
+  # A space-separated code list, each code checked against its list; `nil`
+  # when empty.
+  defp code_list(map, text_key, picker_key, resolve) do
+    text = trimmed(Map.get(map, text_key))
+    picks = if picker_key, do: Map.get(map, picker_key)
+
+    codes =
+      cond do
+        text -> String.split(text)
+        is_list(picks) -> picks |> Enum.map(&trimmed/1) |> Enum.reject(&is_nil/1)
+        true -> []
+      end
+
+    case codes do
+      [] ->
+        nil
+
+      _ ->
+        codes
+        |> Enum.map(fn code ->
+          {:ok, c} = resolve.(code)
+          c
+        end)
+        |> Enum.join(" ")
+    end
+  end
+
+  # XSD: SalesRestrictionType, SalesOutlet*, SalesRestrictionNote*,
+  #      StartDate?, EndDate?
+  defp build_sales_restriction(restriction) do
+    case trimmed(Map.get(restriction, "salesRestrictionType")) do
+      nil ->
+        nil
+
+      type ->
+        {:ok, type} = Codelists.sales_restriction_type(type)
+
+        XmlBuilder.element(
+          :SalesRestriction,
+          [
+            XmlBuilder.element(:SalesRestrictionType, type),
+            maybe_element(
+              :SalesRestrictionNote,
+              trimmed(Map.get(restriction, "salesRestrictionNote"))
+            ),
+            dated_element(:StartDate, Map.get(restriction, "startDate")),
+            dated_element(:EndDate, Map.get(restriction, "endDate"))
+          ]
+          |> Enum.reject(&is_nil/1)
+        )
+    end
+  end
+
+  defp dated_element(tag, value) do
+    case format_compact_date(value) do
+      nil -> nil
+      compact -> build_date_element(tag, compact)
+    end
+  end
+
   # ---- PublishingDate (list 163) --------------------------------------------
 
   defp build_publishing_dates(list) when is_list(list) do
@@ -274,10 +418,10 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
   # `<Date>` with NO `dateformat` attribute is mis-parsed as YYYYMMDD downstream.
   # Stamp the attribute for partial dates; a full 8-digit date needs none (it
   # matches the "00" default).
-  defp build_date_element(compact) do
+  defp build_date_element(tag \\ :Date, compact) do
     case date_format_code(compact) do
-      nil -> XmlBuilder.element(:Date, compact)
-      code -> XmlBuilder.element(:Date, %{dateformat: code}, compact)
+      nil -> XmlBuilder.element(tag, compact)
+      code -> XmlBuilder.element(tag, %{dateformat: code}, compact)
     end
   end
 
