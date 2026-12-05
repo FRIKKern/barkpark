@@ -2,14 +2,14 @@
 // Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
-import { DEFAULT_THEME, loadThemes, themePalette, tokens } from "./source.mjs";
+import { BASE_THEME, baseFirst, loadThemes, themePalette, tokens } from "./source.mjs";
 import { AIR_ROW_SPLIT, AIR_STEPS, goAdaptive, hslToHex, ruleGlyph } from "./vocab.mjs";
 import { alignEq, alignFields, alignMap, goHeader } from "./go-board.mjs";
 
 // ── surface: Go pdrender (internal/pdrender/tokens_gen.go) ────────────────────
 // Reading tokens + the four semantic status tones as hex AdaptiveColors.
 // Additive stub — pdrender's hand-tuned tone*/pd* vars are untouched.
-function pdrenderGo(themes = loadThemes()) {
+function pdrenderGo(themes = baseFirst(loadThemes())) {
   const c = tokens.color;
   const st = c.status;
   const r = tokens.type.reading;
@@ -77,7 +77,7 @@ function pdrenderGo(themes = loadThemes()) {
   };
   const pdThemeEntry = ({ name, spec }) => [
     `\t${JSON.stringify(name)}: {`,
-    ...alignMap(name === DEFAULT_THEME ? EVERGREEN_FIELDS : litFields(themePalette(spec))),
+    ...alignMap(name === BASE_THEME ? EVERGREEN_FIELDS : litFields(themePalette(spec))),
     "\t},",
   ];
   return [
@@ -197,7 +197,7 @@ function pdrenderGo(themes = loadThemes()) {
     "// unknown/empty theme id, so today (evergreen-only) every id yields these exact",
     "// bytes — the styleguide golden stays frozen. Adding theme N+1 grows genPalette",
     "// (one keyed entry); theme.go's buildTheme already reads Resolve(themeID).",
-    `const DefaultTheme = ${JSON.stringify(DEFAULT_THEME)}`,
+    `const DefaultTheme = ${JSON.stringify(BASE_THEME)}`,
     "",
     "// Palette is one theme's resolved pdrender token set. The Chrome* roles are the",
     "// zinc cliChrome family (ChromeInk/ChromeDim are NOT the warmer reading Ink/Dim —",

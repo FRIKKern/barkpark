@@ -4356,12 +4356,12 @@ test("ctxDotColor maps every fleet status kind onto a defined token", () => {
   assert.equal(hooks.ctxDotColor(undefined), "var(--muted-text)");
 });
 
-test("bpThemeOptions is a pure projection of the GENERATED enum (all 5 identities, Title labels)", () => {
+test("bpThemeOptions is a pure projection of the GENERATED enum (all 6 identities, Title labels)", () => {
   const opts = hooks.bpThemeOptions();
   // Spread the vm-realm arrays into test-realm ones so deepEqual compares by value
   // (cross-realm Array prototypes differ — the [...hooks.bpThemes] house pattern).
-  assert.deepEqual([...opts.map((o) => o.id)], ["evergreen", "charple", "ember", "fjord", "iris"]);
-  assert.deepEqual([...opts.map((o) => o.label)], ["Evergreen", "Charple", "Ember", "Fjord", "Iris"]);
+  assert.deepEqual([...opts.map((o) => o.id)], ["neutral", "evergreen", "charple", "ember", "fjord", "iris"]);
+  assert.deepEqual([...opts.map((o) => o.label)], ["Neutral", "Evergreen", "Charple", "Ember", "Fjord", "Iris"]);
   // charple + iris — the drift GR12 fixes — are REACHABLE from the picker now.
   assert.ok(opts.some((o) => o.id === "charple"));
   assert.ok(opts.some((o) => o.id === "iris"));
@@ -6612,8 +6612,8 @@ test("theme aria-label CONTAINS the visible word (label-in-name), both themes", 
 // ── theme IDENTITY picker (D36) ─────────────────────────────────────────────
 // data-bp-theme swaps the whole palette; it is a SECOND, orthogonal switch to
 // the light/dark toggle above. normalizeBpTheme is the safety net: any id the
-// build doesn't ship (stale localStorage, a retired theme) collapses to
-// evergreen so a bad value never leaves the SPA on an undefined palette.
+// build doesn't ship (stale localStorage, a retired theme) collapses to the
+// default, neutral, so a bad value never leaves the SPA on an undefined palette.
 
 test("bp-theme picker helpers are exported", () => {
   assert.equal(typeof hooks.normalizeBpTheme, "function");
@@ -6621,21 +6621,20 @@ test("bp-theme picker helpers are exported", () => {
   assert.ok(Array.isArray(hooks.bpThemes));
 });
 
-test("bpThemes pins the GENERATED identity list — all 5 skins, in loadThemes order (GR12)", () => {
-  // DELIBERATE update (gr-w3): BP_THEMES is now emitted from design/themes/*.json
-  // (evergreen default first, then dir order), so charple + iris — the ids the old
-  // hardcoded 3-list dropped, leaving charple emitted-but-unreachable — are present.
+test("bpThemes pins the GENERATED identity list — all 6 skins, in loadThemes order (GR12)", () => {
+  // BP_THEMES is emitted from design/themes/*.json: the default (neutral) first,
+  // then evergreen, then dir order, so every theme file reaches the picker.
   // Regenerate via `node design/emit.mjs --write`; a drift reds design/check.mjs.
-  assert.deepEqual([...hooks.bpThemes], ["evergreen", "charple", "ember", "fjord", "iris"]);
+  assert.deepEqual([...hooks.bpThemes], ["neutral", "evergreen", "charple", "ember", "fjord", "iris"]);
 });
 
-test("normalizeBpTheme passes known ids through and folds anything else to evergreen", () => {
-  for (const id of ["evergreen", "charple", "ember", "fjord", "iris"]) {
+test("normalizeBpTheme passes known ids through and folds anything else to neutral, the default", () => {
+  for (const id of ["neutral", "evergreen", "charple", "ember", "fjord", "iris"]) {
     assert.equal(hooks.normalizeBpTheme(id), id);
   }
   // Unknown / hostile / empty inputs all fall back — never an undefined palette.
   for (const bad of ["", "EMBER", "midnight", null, undefined, "evergreen ", "0"]) {
-    assert.equal(hooks.normalizeBpTheme(bad), "evergreen", `${JSON.stringify(bad)} → evergreen`);
+    assert.equal(hooks.normalizeBpTheme(bad), "neutral", `${JSON.stringify(bad)} → neutral`);
   }
 });
 
@@ -6645,7 +6644,7 @@ test("applyBpTheme returns the applied (normalized) id — the DOM stamp is no-o
   assert.equal(hooks.applyBpTheme("ember"), "ember");
   assert.equal(hooks.applyBpTheme("fjord"), "fjord");
   assert.equal(hooks.applyBpTheme("evergreen"), "evergreen");
-  assert.equal(hooks.applyBpTheme("bogus"), "evergreen");
+  assert.equal(hooks.applyBpTheme("bogus"), "neutral");
 });
 
 // ════════════════════════════════════════════════════════════════════════════

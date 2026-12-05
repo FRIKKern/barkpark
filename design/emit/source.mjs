@@ -98,11 +98,22 @@ export function loadThemes() {
       const spec = JSON.parse(readFileSync(join(THEMES_DIR, f), "utf8"));
       return { name: spec.name || f.replace(/\.json$/, ""), spec };
     })
-    // Default theme FIRST, rest in dir order: every generated enumeration
-    // (Go Themes(), Elixir @themes → Tenancy.known_themes → the Studio picker,
-    // CSS theme blocks, the showroom) leads with the built-in skin regardless
-    // of how theme FILENAMES alphabetize (e.g. ember.json < evergreen.json).
-    .sort((a, b) => (b.name === DEFAULT_THEME ? 1 : 0) - (a.name === DEFAULT_THEME ? 1 : 0));
+    // The default theme FIRST, then the base theme, then dir order: every
+    // generated enumeration (Elixir @themes → Tenancy.known_themes → the Studio
+    // picker, the Cloud picker, CSS theme blocks, the showroom) leads with the
+    // platform default regardless of how theme FILENAMES alphabetize. The base
+    // comes second, so the five earlier themes keep the order they always had.
+    .sort((a, b) => rank(a.name) - rank(b.name));
+}
+const rank = (name) => (name === DEFAULT_THEME ? 0 : name === BASE_THEME ? 1 : 2);
+
+// The Go packages lead with the BASE theme (their DefaultTheme, the fallback of
+// every Resolve), then every other theme by name: Go's Themes() is "DefaultTheme
+// first and the rest sorted", and a theme added later lands in name order.
+export function baseFirst(themes) {
+  const base = themes.filter((t) => t.name === BASE_THEME);
+  const rest = themes.filter((t) => t.name !== BASE_THEME).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  return [...base, ...rest];
 }
 
 // Overlay derive(spec) onto a deep clone of tokens.color → a full tokens-shaped
@@ -140,10 +151,19 @@ export function themeBlocks(themes, render) {
 const THEME_BANNER =
   "/* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */";
 
-// DEFAULT_THEME is the built-in evergreen skin every Go Resolve(theme) defaults
-// to for an unknown/empty id. Emitted as a `DefaultTheme` const in each generated
-// package. Adding theme N+1 grows the genTheme* maps — one keyed entry — and the
-// Resolve seam already threads it to every consumer (charter D28/D30).
-const DEFAULT_THEME = "evergreen";
+// Two names, two jobs.
+// BASE_THEME is evergreen: design/tokens.json is its palette byte for byte (Part
+// F), every CSS surface's bare declarations are its values (the fallback a page
+// with no data-bp-theme attribute renders), and every Go Resolve(theme) and
+// Elixir TokensGen accessor falls back to it for an unknown or empty id. Emitted
+// as the `DefaultTheme` const in each generated Go package. Adding theme N+1
+// grows the genTheme* maps by one keyed entry (charter D28/D30).
+// DEFAULT_THEME is neutral, ink on paper: the theme Barkpark picks when nobody
+// has picked one (a workspace with no theme, a page outside any workspace, the
+// Cloud console before its picker is touched). It leads every theme list. It is
+// stamped as data-bp-theme="neutral", so its own blocks paint; the five other
+// themes' blocks, and the bare evergreen fallback, are unchanged by it.
+const BASE_THEME = "evergreen";
+const DEFAULT_THEME = "neutral";
 
-export { DEFAULT_THEME, THEME_BANNER };
+export { BASE_THEME, DEFAULT_THEME, THEME_BANNER };

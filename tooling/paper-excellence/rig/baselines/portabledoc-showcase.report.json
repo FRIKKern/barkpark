@@ -19,7 +19,7 @@
       "cell": "portabledoc-showcase__light__1280",
       "file": "portabledoc-showcase__light__1280.jpeg",
       "scale": 2,
-      "bytes": 2482401,
+      "bytes": 2473826,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 32,
@@ -27,9 +27,9 @@
         {
           "kind": "heading",
           "head": "1 · Prose — the elements",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -43,33 +43,33 @@
         {
           "kind": "heading",
           "head": "2 · Rich blocks — code, tables, media",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "3 · Fields — the document is the form",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "4 · Widgets — note, stage, card and their gr",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "5 · Containers — sections, columns, terminal",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -83,25 +83,25 @@
         {
           "kind": "heading",
           "head": "6 · Task widgets — live data as blocks",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "7 · The terminal-first slate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 2
         },
         {
           "kind": "heading",
           "head": "8 · Compositions — what the deck is for",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -115,17 +115,17 @@
         {
           "kind": "heading",
           "head": "9 · Slate 2 — the fidelity pass",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "The newborn blocks — born via bp scaffy run",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         }
       ],
@@ -245,39 +245,39 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(138, 100, 32)",
-          "background": "rgb(247, 240, 223)",
-          "accent": "rgb(138, 100, 32)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(166, 58, 46)",
-          "background": "rgb(247, 233, 230)",
-          "accent": "rgb(166, 58, 46)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-card--info": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(37, 99, 235)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--ok": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(13, 148, 136)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--warn": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(217, 119, 6)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--danger": {
           "absent": "not in this fixture"
@@ -302,18 +302,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 210,
+        "total": 224,
         "heavy": 10,
         "structuralHeavy": 10,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 200,
+          "1": 214,
           "2": 10
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 835,
+            "y": 826.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -323,7 +323,7 @@
           },
           {
             "px": 2,
-            "y": 1734,
+            "y": 1720.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -333,7 +333,7 @@
           },
           {
             "px": 2,
-            "y": 3381.5,
+            "y": 3320.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -343,7 +343,7 @@
           },
           {
             "px": 2,
-            "y": 5391.1,
+            "y": 5282.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -353,7 +353,7 @@
           },
           {
             "px": 2,
-            "y": 6793.4,
+            "y": 6637.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -363,7 +363,7 @@
           },
           {
             "px": 2,
-            "y": 7808.2,
+            "y": 7588.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -373,7 +373,7 @@
           },
           {
             "px": 2,
-            "y": 8358.5,
+            "y": 8091.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -383,7 +383,7 @@
           },
           {
             "px": 2,
-            "y": 9759.6,
+            "y": 9451,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -393,7 +393,7 @@
           },
           {
             "px": 2,
-            "y": 11863.3,
+            "y": 11548.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -403,7 +403,7 @@
           },
           {
             "px": 2,
-            "y": 13765.9,
+            "y": 13403.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -419,7 +419,7 @@
       "cell": "portabledoc-showcase__light__1920",
       "file": "portabledoc-showcase__light__1920.jpeg",
       "scale": 2,
-      "bytes": 2717202,
+      "bytes": 2715544,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 32,
@@ -427,9 +427,9 @@
         {
           "kind": "heading",
           "head": "1 · Prose — the elements",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -443,33 +443,33 @@
         {
           "kind": "heading",
           "head": "2 · Rich blocks — code, tables, media",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "3 · Fields — the document is the form",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "4 · Widgets — note, stage, card and their gr",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "5 · Containers — sections, columns, terminal",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -483,25 +483,25 @@
         {
           "kind": "heading",
           "head": "6 · Task widgets — live data as blocks",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "7 · The terminal-first slate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 2
         },
         {
           "kind": "heading",
           "head": "8 · Compositions — what the deck is for",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -515,17 +515,17 @@
         {
           "kind": "heading",
           "head": "9 · Slate 2 — the fidelity pass",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "The newborn blocks — born via bp scaffy run",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         }
       ],
@@ -645,39 +645,39 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(138, 100, 32)",
-          "background": "rgb(247, 240, 223)",
-          "accent": "rgb(138, 100, 32)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(166, 58, 46)",
-          "background": "rgb(247, 233, 230)",
-          "accent": "rgb(166, 58, 46)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-card--info": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(37, 99, 235)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--ok": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(13, 148, 136)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--warn": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(217, 119, 6)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--danger": {
           "absent": "not in this fixture"
@@ -702,18 +702,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 210,
+        "total": 224,
         "heavy": 10,
         "structuralHeavy": 10,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 200,
+          "1": 214,
           "2": 10
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 835,
+            "y": 826.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -723,7 +723,7 @@
           },
           {
             "px": 2,
-            "y": 1734,
+            "y": 1720.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -733,7 +733,7 @@
           },
           {
             "px": 2,
-            "y": 3381.5,
+            "y": 3320.8,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -743,7 +743,7 @@
           },
           {
             "px": 2,
-            "y": 5391.1,
+            "y": 5282.8,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -753,7 +753,7 @@
           },
           {
             "px": 2,
-            "y": 6793.4,
+            "y": 6637.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -763,7 +763,7 @@
           },
           {
             "px": 2,
-            "y": 7808.2,
+            "y": 7588.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -773,7 +773,7 @@
           },
           {
             "px": 2,
-            "y": 8358.5,
+            "y": 8091.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -783,7 +783,7 @@
           },
           {
             "px": 2,
-            "y": 9813,
+            "y": 9504.5,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -793,7 +793,7 @@
           },
           {
             "px": 2,
-            "y": 11921.6,
+            "y": 11606.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -803,7 +803,7 @@
           },
           {
             "px": 2,
-            "y": 13877.6,
+            "y": 13515.3,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -819,7 +819,7 @@
       "cell": "portabledoc-showcase__dark__1280",
       "file": "portabledoc-showcase__dark__1280.jpeg",
       "scale": 2,
-      "bytes": 2456977,
+      "bytes": 2455274,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 32,
@@ -827,9 +827,9 @@
         {
           "kind": "heading",
           "head": "1 · Prose — the elements",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -843,33 +843,33 @@
         {
           "kind": "heading",
           "head": "2 · Rich blocks — code, tables, media",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "3 · Fields — the document is the form",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "4 · Widgets — note, stage, card and their gr",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "5 · Containers — sections, columns, terminal",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -883,25 +883,25 @@
         {
           "kind": "heading",
           "head": "6 · Task widgets — live data as blocks",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "7 · The terminal-first slate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 2
         },
         {
           "kind": "heading",
           "head": "8 · Compositions — what the deck is for",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -915,17 +915,17 @@
         {
           "kind": "heading",
           "head": "9 · Slate 2 — the fidelity pass",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "The newborn blocks — born via bp scaffy run",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         }
       ],
@@ -1045,39 +1045,39 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(227, 182, 97)",
-          "background": "rgb(42, 34, 16)",
-          "accent": "rgb(227, 182, 97)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(240, 138, 128)",
-          "background": "rgb(42, 22, 20)",
-          "accent": "rgb(240, 138, 128)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--info": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(96, 165, 250)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--ok": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(45, 212, 191)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--warn": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(251, 191, 36)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--danger": {
           "absent": "not in this fixture"
@@ -1102,18 +1102,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 210,
+        "total": 224,
         "heavy": 10,
         "structuralHeavy": 10,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 200,
+          "1": 214,
           "2": 10
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 835,
+            "y": 826.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1123,7 +1123,7 @@
           },
           {
             "px": 2,
-            "y": 1734,
+            "y": 1720.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1133,7 +1133,7 @@
           },
           {
             "px": 2,
-            "y": 3381.5,
+            "y": 3320.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1143,7 +1143,7 @@
           },
           {
             "px": 2,
-            "y": 5391.1,
+            "y": 5282.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1153,7 +1153,7 @@
           },
           {
             "px": 2,
-            "y": 6793.4,
+            "y": 6637.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1163,7 +1163,7 @@
           },
           {
             "px": 2,
-            "y": 7808.2,
+            "y": 7588.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1173,7 +1173,7 @@
           },
           {
             "px": 2,
-            "y": 8358.5,
+            "y": 8091.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1183,7 +1183,7 @@
           },
           {
             "px": 2,
-            "y": 9759.6,
+            "y": 9451,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1193,7 +1193,7 @@
           },
           {
             "px": 2,
-            "y": 11863.3,
+            "y": 11548.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1203,7 +1203,7 @@
           },
           {
             "px": 2,
-            "y": 13765.9,
+            "y": 13403.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1219,7 +1219,7 @@
       "cell": "portabledoc-showcase__dark__1920",
       "file": "portabledoc-showcase__dark__1920.jpeg",
       "scale": 2,
-      "bytes": 2693185,
+      "bytes": 2695057,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 32,
@@ -1227,9 +1227,9 @@
         {
           "kind": "heading",
           "head": "1 · Prose — the elements",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -1243,33 +1243,33 @@
         {
           "kind": "heading",
           "head": "2 · Rich blocks — code, tables, media",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "3 · Fields — the document is the form",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "4 · Widgets — note, stage, card and their gr",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "5 · Containers — sections, columns, terminal",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -1283,25 +1283,25 @@
         {
           "kind": "heading",
           "head": "6 · Task widgets — live data as blocks",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "7 · The terminal-first slate",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 2
         },
         {
           "kind": "heading",
           "head": "8 · Compositions — what the deck is for",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
@@ -1315,17 +1315,17 @@
         {
           "kind": "heading",
           "head": "9 · Slate 2 — the fidelity pass",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         },
         {
           "kind": "heading",
           "head": "The newborn blocks — born via bp scaffy run",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 1
         }
       ],
@@ -1445,39 +1445,39 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(227, 182, 97)",
-          "background": "rgb(42, 34, 16)",
-          "accent": "rgb(227, 182, 97)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--danger": {
-          "color": "rgb(240, 138, 128)",
-          "background": "rgb(42, 22, 20)",
-          "accent": "rgb(240, 138, 128)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--info": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(96, 165, 250)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--ok": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(45, 212, 191)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--warn": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(251, 191, 36)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--danger": {
           "absent": "not in this fixture"
@@ -1502,18 +1502,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 210,
+        "total": 224,
         "heavy": 10,
         "structuralHeavy": 10,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 200,
+          "1": 214,
           "2": 10
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 835,
+            "y": 826.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1523,7 +1523,7 @@
           },
           {
             "px": 2,
-            "y": 1734,
+            "y": 1720.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1533,7 +1533,7 @@
           },
           {
             "px": 2,
-            "y": 3381.5,
+            "y": 3320.8,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1543,7 +1543,7 @@
           },
           {
             "px": 2,
-            "y": 5391.1,
+            "y": 5282.8,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1553,7 +1553,7 @@
           },
           {
             "px": 2,
-            "y": 6793.4,
+            "y": 6637.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1563,7 +1563,7 @@
           },
           {
             "px": 2,
-            "y": 7808.2,
+            "y": 7588.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1573,7 +1573,7 @@
           },
           {
             "px": 2,
-            "y": 8358.5,
+            "y": 8091.6,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1583,7 +1583,7 @@
           },
           {
             "px": 2,
-            "y": 9813,
+            "y": 9504.5,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1593,7 +1593,7 @@
           },
           {
             "px": 2,
-            "y": 11921.6,
+            "y": 11606.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1603,7 +1603,7 @@
           },
           {
             "px": 2,
-            "y": 13877.6,
+            "y": 13515.3,
             "width": 1360,
             "parts": 1,
             "structural": true,

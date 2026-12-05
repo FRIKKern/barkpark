@@ -19,7 +19,7 @@
       "cell": "hobby-hardening-capstone__light__1280",
       "file": "hobby-hardening-capstone__light__1280.jpeg",
       "scale": 2,
-      "bytes": 10810790,
+      "bytes": 10869266,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 27,
@@ -27,89 +27,89 @@
         {
           "kind": "heading",
           "head": "The grand view",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The corrected defect model",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The proposed shape — three epics on the risk",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Ground truth — how the system works today",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Files likely to change — the consolidated pi",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Absorb, cite, defer — the ownership rulings",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Contradictions and resolutions",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Proof obligations — every done-claim can fai",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Risks, unknowns, and the judgment calls",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The recommendation and the first wave",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The paper stack — where to descend",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -238,32 +238,32 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(138, 100, 32)",
-          "background": "rgb(247, 240, 223)",
-          "accent": "rgb(138, 100, 32)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--danger": {
           "absent": "not in this fixture"
         },
         ".bp-card--info": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(37, 99, 235)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--ok": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(13, 148, 136)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--warn": {
           "absent": "not in this fixture"
@@ -291,18 +291,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 153,
+        "total": 165,
         "heavy": 11,
         "structuralHeavy": 11,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 142,
+          "1": 154,
           "2": 11
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 2089.9,
+            "y": 2081.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -312,7 +312,7 @@
           },
           {
             "px": 2,
-            "y": 4242,
+            "y": 4185.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -322,7 +322,7 @@
           },
           {
             "px": 2,
-            "y": 6506.9,
+            "y": 6437.7,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -332,7 +332,7 @@
           },
           {
             "px": 2,
-            "y": 15718.4,
+            "y": 15649.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -342,7 +342,7 @@
           },
           {
             "px": 2,
-            "y": 18963,
+            "y": 18846.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -352,7 +352,7 @@
           },
           {
             "px": 2,
-            "y": 21817.6,
+            "y": 21653.7,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -362,7 +362,7 @@
           },
           {
             "px": 2,
-            "y": 23626.8,
+            "y": 23421.2,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -372,7 +372,7 @@
           },
           {
             "px": 2,
-            "y": 25040,
+            "y": 24786.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -382,7 +382,7 @@
           },
           {
             "px": 2,
-            "y": 26424.3,
+            "y": 26123.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -392,7 +392,7 @@
           },
           {
             "px": 2,
-            "y": 28821.5,
+            "y": 28483.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -402,7 +402,7 @@
           },
           {
             "px": 2,
-            "y": 30390.6,
+            "y": 30040.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -418,7 +418,7 @@
       "cell": "hobby-hardening-capstone__light__1920",
       "file": "hobby-hardening-capstone__light__1920.jpeg",
       "scale": 2,
-      "bytes": 11398654,
+      "bytes": 11473707,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 27,
@@ -426,89 +426,89 @@
         {
           "kind": "heading",
           "head": "The grand view",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The corrected defect model",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The proposed shape — three epics on the risk",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Ground truth — how the system works today",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Files likely to change — the consolidated pi",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Absorb, cite, defer — the ownership rulings",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Contradictions and resolutions",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Proof obligations — every done-claim can fai",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Risks, unknowns, and the judgment calls",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The recommendation and the first wave",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The paper stack — where to descend",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -637,32 +637,32 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
-          "color": "rgb(30, 107, 82)",
-          "background": "rgb(231, 242, 236)",
-          "accent": "rgb(30, 107, 82)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(138, 100, 32)",
-          "background": "rgb(247, 240, 223)",
-          "accent": "rgb(138, 100, 32)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--danger": {
           "absent": "not in this fixture"
         },
         ".bp-card--info": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(37, 99, 235)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--ok": {
-          "color": "rgb(21, 33, 29)",
-          "background": "rgb(234, 241, 238)",
-          "accent": "rgb(13, 148, 136)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgb(240, 238, 230)",
+          "accent": "rgba(0, 0, 0, 0.09)"
         },
         ".bp-card--warn": {
           "absent": "not in this fixture"
@@ -690,18 +690,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 153,
+        "total": 165,
         "heavy": 11,
         "structuralHeavy": 11,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 142,
+          "1": 154,
           "2": 11
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 2070.8,
+            "y": 2061.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -711,7 +711,7 @@
           },
           {
             "px": 2,
-            "y": 4222.8,
+            "y": 4166.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -721,7 +721,7 @@
           },
           {
             "px": 2,
-            "y": 6331.2,
+            "y": 6261.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -731,7 +731,7 @@
           },
           {
             "px": 2,
-            "y": 15470.8,
+            "y": 15402,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -741,7 +741,7 @@
           },
           {
             "px": 2,
-            "y": 18483.7,
+            "y": 18367.3,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -751,7 +751,7 @@
           },
           {
             "px": 2,
-            "y": 20920.9,
+            "y": 20756.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -761,7 +761,7 @@
           },
           {
             "px": 2,
-            "y": 22625.7,
+            "y": 22420.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -771,7 +771,7 @@
           },
           {
             "px": 2,
-            "y": 23856.2,
+            "y": 23603.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -781,7 +781,7 @@
           },
           {
             "px": 2,
-            "y": 25110.1,
+            "y": 24809.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -791,7 +791,7 @@
           },
           {
             "px": 2,
-            "y": 27507.3,
+            "y": 27169.7,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -801,7 +801,7 @@
           },
           {
             "px": 2,
-            "y": 29076.4,
+            "y": 28725.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -817,7 +817,7 @@
       "cell": "hobby-hardening-capstone__dark__1280",
       "file": "hobby-hardening-capstone__dark__1280.jpeg",
       "scale": 2,
-      "bytes": 10743447,
+      "bytes": 10493506,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 27,
@@ -825,89 +825,89 @@
         {
           "kind": "heading",
           "head": "The grand view",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The corrected defect model",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The proposed shape — three epics on the risk",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Ground truth — how the system works today",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Files likely to change — the consolidated pi",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Absorb, cite, defer — the ownership rulings",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Contradictions and resolutions",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Proof obligations — every done-claim can fai",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Risks, unknowns, and the judgment calls",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The recommendation and the first wave",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The paper stack — where to descend",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -1036,32 +1036,32 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(227, 182, 97)",
-          "background": "rgb(42, 34, 16)",
-          "accent": "rgb(227, 182, 97)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--danger": {
           "absent": "not in this fixture"
         },
         ".bp-card--info": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(96, 165, 250)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--ok": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(45, 212, 191)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--warn": {
           "absent": "not in this fixture"
@@ -1089,18 +1089,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 153,
+        "total": 165,
         "heavy": 11,
         "structuralHeavy": 11,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 142,
+          "1": 154,
           "2": 11
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 2089.9,
+            "y": 2081.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1110,7 +1110,7 @@
           },
           {
             "px": 2,
-            "y": 4242,
+            "y": 4185.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1120,7 +1120,7 @@
           },
           {
             "px": 2,
-            "y": 6506.9,
+            "y": 6437.7,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1130,7 +1130,7 @@
           },
           {
             "px": 2,
-            "y": 15718.4,
+            "y": 15649.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1140,7 +1140,7 @@
           },
           {
             "px": 2,
-            "y": 18963,
+            "y": 18846.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1150,7 +1150,7 @@
           },
           {
             "px": 2,
-            "y": 21817.6,
+            "y": 21653.7,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1160,7 +1160,7 @@
           },
           {
             "px": 2,
-            "y": 23626.8,
+            "y": 23421.2,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1170,7 +1170,7 @@
           },
           {
             "px": 2,
-            "y": 25040,
+            "y": 24786.8,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1180,7 +1180,7 @@
           },
           {
             "px": 2,
-            "y": 26424.3,
+            "y": 26123.6,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1190,7 +1190,7 @@
           },
           {
             "px": 2,
-            "y": 28821.5,
+            "y": 28483.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1200,7 +1200,7 @@
           },
           {
             "px": 2,
-            "y": 30390.6,
+            "y": 30040.1,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -1216,7 +1216,7 @@
       "cell": "hobby-hardening-capstone__dark__1920",
       "file": "hobby-hardening-capstone__dark__1920.jpeg",
       "scale": 2,
-      "bytes": 11326399,
+      "bytes": 11193388,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 27,
@@ -1224,89 +1224,89 @@
         {
           "kind": "heading",
           "head": "The grand view",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The corrected defect model",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The proposed shape — three epics on the risk",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Ground truth — how the system works today",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Files likely to change — the consolidated pi",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Absorb, cite, defer — the ownership rulings",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Contradictions and resolutions",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Proof obligations — every done-claim can fai",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Risks, unknowns, and the judgment calls",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The recommendation and the first wave",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "The paper stack — where to descend",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -1435,32 +1435,32 @@
       "ingressNote": null,
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
-          "color": "rgb(95, 207, 156)",
-          "background": "rgb(18, 36, 28)",
-          "accent": "rgb(95, 207, 156)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--warning": {
-          "color": "rgb(227, 182, 97)",
-          "background": "rgb(42, 34, 16)",
-          "accent": "rgb(227, 182, 97)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--danger": {
           "absent": "not in this fixture"
         },
         ".bp-card--info": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(96, 165, 250)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--ok": {
-          "color": "rgb(231, 237, 233)",
-          "background": "rgb(19, 29, 25)",
-          "accent": "rgb(45, 212, 191)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgb(21, 19, 12)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-card--warn": {
           "absent": "not in this fixture"
@@ -1488,18 +1488,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 153,
+        "total": 165,
         "heavy": 11,
         "structuralHeavy": 11,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 142,
+          "1": 154,
           "2": 11
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 2070.8,
+            "y": 2061.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1509,7 +1509,7 @@
           },
           {
             "px": 2,
-            "y": 4222.8,
+            "y": 4166.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1519,7 +1519,7 @@
           },
           {
             "px": 2,
-            "y": 6331.2,
+            "y": 6261.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1529,7 +1529,7 @@
           },
           {
             "px": 2,
-            "y": 15470.8,
+            "y": 15402,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1539,7 +1539,7 @@
           },
           {
             "px": 2,
-            "y": 18483.7,
+            "y": 18367.3,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1549,7 +1549,7 @@
           },
           {
             "px": 2,
-            "y": 20920.9,
+            "y": 20756.9,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1559,7 +1559,7 @@
           },
           {
             "px": 2,
-            "y": 22625.7,
+            "y": 22420.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1569,7 +1569,7 @@
           },
           {
             "px": 2,
-            "y": 23856.2,
+            "y": 23603.1,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1579,7 +1579,7 @@
           },
           {
             "px": 2,
-            "y": 25110.1,
+            "y": 24809.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1589,7 +1589,7 @@
           },
           {
             "px": 2,
-            "y": 27507.3,
+            "y": 27169.7,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -1599,7 +1599,7 @@
           },
           {
             "px": 2,
-            "y": 29076.4,
+            "y": 28725.9,
             "width": 1360,
             "parts": 1,
             "structural": true,

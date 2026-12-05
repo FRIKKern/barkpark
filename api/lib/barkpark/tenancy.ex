@@ -700,25 +700,36 @@ defmodule Barkpark.Tenancy do
   # read of the asset files, so validation still never depends on shipped assets
   # being present; a workspace pinned to a since-removed theme degrades to the
   # default (workspace_theme/1), not a 500.
-  @default_theme "evergreen"
+  #
+  # The DEFAULT is neutral, ink on paper: what a workspace with no pick (and a
+  # page outside any workspace) draws. The BASE is evergreen: the palette every
+  # surface's bare `:root` declarations carry, so a page with no data-bp-theme
+  # attribute draws it. The two differ, so the default is always stamped and
+  # only the base is left to the bare declarations (BarkparkWeb.Layouts).
+  @default_theme "neutral"
+  @base_theme "evergreen"
 
   @doc "The theme ids the compiler knows (the picker's option list); one per generated theme."
   @spec known_themes() :: [String.t()]
   def known_themes,
     do: Enum.map(Barkpark.PortableDoc.Render.TokensGen.themes(), &Atom.to_string/1)
 
-  @doc "The baked-in default theme id — the `:root` palette every surface ships."
+  @doc "The default theme id: what a workspace with no theme of its own draws (neutral)."
   @spec default_theme() :: String.t()
   def default_theme, do: @default_theme
+
+  @doc "The base theme id: the bare `:root` palette every surface ships (evergreen)."
+  @spec base_theme() :: String.t()
+  def base_theme, do: @base_theme
 
   @doc """
   Resolve a workspace's theme id from its `settings` bag.
 
   Returns the stored `settings["theme"]` when it is a KNOWN theme id, else the
-  default (`"evergreen"`). Guards a `nil` workspace and a workspace whose
+  default (`"neutral"`). Guards a `nil` workspace and a workspace whose
   `settings` is nil/not-a-map (a legacy row read before the column backfilled)
-  → the default. A workspace with no theme set therefore renders exactly as it
-  did before this feature existed.
+  → the default. A workspace that picked a theme keeps it; only a workspace
+  with no pick moves to the default.
   """
   @spec workspace_theme(Workspace.t() | nil) :: String.t()
   def workspace_theme(%Workspace{settings: settings}) when is_map(settings) do

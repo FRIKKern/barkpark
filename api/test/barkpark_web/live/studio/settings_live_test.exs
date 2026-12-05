@@ -360,10 +360,12 @@ defmodule BarkparkWeb.Studio.SettingsLiveTest do
       # The hidden mirror the BpThemeMirror hook reads.
       assert html =~ ~s(id="bp-theme-mirror")
       assert html =~ ~s(phx-hook="BpThemeMirror")
-      # StudioChrome pins the seeded Default workspace → default theme is the
-      # option AND is the selected one (HEEx renders the boolean attr bare).
+      # StudioChrome pins the seeded Default workspace → the default theme
+      # (neutral) is an option AND the selected one (HEEx renders the boolean
+      # attr bare); the coloured themes stay on offer.
+      assert html =~ ~r/<option value="neutral"[^>]*selected/
       assert html =~ ~s(<option value="evergreen")
-      assert html =~ ~r/<option value="evergreen"[^>]*selected/
+      refute html =~ ~r/<option value="evergreen"[^>]*selected/
     end
 
     test "picking a theme persists it on the current workspace and previews it",

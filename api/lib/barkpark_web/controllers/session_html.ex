@@ -75,6 +75,24 @@ defmodule BarkparkWeb.SessionHTML do
         --btn-bg-hover: hsl(163 45% 26%);
       }
       /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+      html[data-bp-theme="neutral"] .bp-auth {
+        --primary: hsl(0 0% 3.9%);
+        --primary-fg: hsl(0 0% 100%);
+        --ring: hsl(0 0% 11.9%);
+        --ring-soft: hsl(0 0% 11.9% / 0.15);
+        --btn-bg: var(--primary);
+        --btn-fg: var(--primary-fg);
+        --btn-bg-hover: hsl(163 46% 17%);
+      }
+      html[data-bp-theme="neutral"][data-theme="dark"] .bp-auth {
+        --primary: hsl(0 0% 95%);
+        --primary-fg: hsl(0 45% 8%);
+        --ring: hsl(0 0% 95%);
+        --ring-soft: hsl(0 0% 95% / 0.2);
+        --btn-bg: hsl(163 45% 30%);
+        --btn-fg: hsl(0 0% 100%);
+        --btn-bg-hover: hsl(163 45% 26%);
+      }
       html[data-bp-theme="evergreen"] .bp-auth {
         --primary: hsl(151.96 71.81% 29.22%);
         --primary-fg: hsl(0 0% 100%);

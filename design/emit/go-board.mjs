@@ -2,7 +2,7 @@
 // Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
-import { DEFAULT_THEME, loadThemes, themePalette, tokens } from "./source.mjs";
+import { BASE_THEME, baseFirst, loadThemes, themePalette, tokens } from "./source.mjs";
 import { glyphOf, LIFE_ORDER } from "./vocab.mjs";
 
 // ── surface: Go board (internal/taskboard/tokens_gen.go) ─────────────────────
@@ -39,7 +39,7 @@ function goHeader(pkg) {
   ].join("\n");
 }
 
-function taskboardGo(themes = loadThemes()) {
+function taskboardGo(themes = baseFirst(loadThemes())) {
   const life = tokens.lifecycle;
   const rows = LIFE_ORDER.map((s) => {
     const e = life[s];
@@ -52,7 +52,7 @@ function taskboardGo(themes = loadThemes()) {
   // Lifecycle hues are theme-INVARIANT passthrough (charter D21), so an alternate
   // theme's values equal evergreen's — the literal entry still proves the loop.
   const themeEntry = ({ name, spec }) => {
-    if (name === DEFAULT_THEME)
+    if (name === BASE_THEME)
       return [`\t${JSON.stringify(name)}: {Lifecycle: GenLifecycle, BrailleFrames: GenBrailleFrames, BrailleStill: GenBrailleStill},`];
     const pl = themePalette(spec).lifecycle;
     const litRows = LIFE_ORDER.map((s) => {
@@ -100,7 +100,7 @@ function taskboardGo(themes = loadThemes()) {
     // ── theme resolution seam (ts-w4c) ──────────────────────────────────────
     "// DefaultTheme is the built-in evergreen skin. Resolve defaults to it for an",
     "// unknown/empty theme id; theme.go's buildPalette reads Resolve(theme).Lifecycle.",
-    `const DefaultTheme = ${JSON.stringify(DEFAULT_THEME)}`,
+    `const DefaultTheme = ${JSON.stringify(BASE_THEME)}`,
     "",
     "// ThemeLifecycle bundles one theme's lifecycle token map + braille frames.",
     "type ThemeLifecycle struct {",

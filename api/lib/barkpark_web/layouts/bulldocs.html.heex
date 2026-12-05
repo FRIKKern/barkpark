@@ -313,6 +313,126 @@
       }
     }
     /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+    html[data-bp-theme="neutral"] body:has(.bp-paper-article),
+    html[data-bp-theme="neutral"] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
+      --paper-bg: #fcfaf6;
+      --paper-bg-deep: #f0eee6;
+      --paper-ink: #242015;
+      --paper-ink-soft: #565249;
+      --paper-rule: #e8e6e2;
+      --paper-accent: #0a0a0a;
+      --paper-accent-soft: rgba(10, 10, 10, 0.10);
+      --paper-reading-accent: #0b090a;
+    }
+    @media (prefers-color-scheme: dark) {
+      html[data-bp-theme="neutral"] body:has(.bp-paper-article),
+      html[data-bp-theme="neutral"] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
+        --paper-bg: #0b0905;
+        --paper-bg-deep: #15130c;
+        --paper-ink: #e1ded7;
+        --paper-ink-soft: #a29f97;
+        --paper-rule: rgba(255, 255, 255, 0.10);
+        --paper-accent: #f2f2f2;
+        --paper-accent-soft: rgba(242, 242, 242, 0.16);
+        --paper-reading-accent: #f4f0f3;
+        --paper-ink-faint: #7f7d77;
+        --paper-ink-faint-line: #6e6c66;
+        --paper-chrome-bg: #15130c;
+        --paper-chrome-border: rgba(255, 255, 255, 0.10);
+        --bp-tone-info-bg: #070c18; --bp-tone-info-fg: #b3bed3;
+        --bp-tone-success-bg: #040f06; --bp-tone-success-fg: #b0c4b3;
+        --bp-tone-warning-bg: #130a02; --bp-tone-warning-fg: #cabba8;
+        --bp-tone-danger-bg: #160806; --bp-tone-danger-fg: #d2b6b3;
+        --bp-tone-neutral-bg: #0d0c0a; --bp-tone-neutral-fg: #bfbebb;
+      }
+    }
+    html[data-bp-theme="neutral"] #bp-mailapp {
+      --mail-paper: #ffffff; --mail-bar: #fcfaf6; --mail-rule: #e8e6e2;
+      --mail-ink: #242015; --mail-soft: #565249; --mail-accent: #0a0a0a;
+    }
+    @media (prefers-color-scheme: dark) {
+      html[data-bp-theme="neutral"] #bp-mailapp {
+        --mail-paper: #15130c; --mail-bar: #0b0905; --mail-rule: #282723;
+        --mail-ink: #e1ded7; --mail-soft: #a29f97; --mail-accent: #f2f2f2;
+      }
+    }
+    html[data-bp-theme="neutral"][data-theme="light"] body:has(.bp-paper-article),
+    html[data-bp-theme="neutral"][data-theme="light"] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
+      --paper-bg: #fcfaf6;
+      --paper-bg-deep: #f0eee6;
+      --paper-ink: #242015;
+      --paper-ink-soft: #565249;
+      --paper-rule: #e8e6e2;
+      --paper-accent: #0a0a0a;
+      --paper-accent-soft: rgba(10, 10, 10, 0.10);
+      --paper-reading-accent: #0b090a;
+      --paper-ink-faint: #6e6c64;
+      --paper-ink-faint-line: #7e7c74;
+      --paper-chrome-bg: #fcfaf6;
+      --paper-chrome-border: rgba(0, 0, 0, 0.09);
+      --bp-tone-info-bg: #e9effa; --bp-tone-info-fg: #4a556d;
+      --bp-tone-success-bg: #e8f2e9; --bp-tone-success-fg: #455c49;
+      --bp-tone-warning-bg: #f5eee3; --bp-tone-warning-fg: #63523c;
+      --bp-tone-danger-bg: #f9ebe9; --bp-tone-danger-fg: #6a4d49;
+      --bp-tone-neutral-bg: #efefed; --bp-tone-neutral-fg: #565552;
+    }
+    html[data-bp-theme="neutral"][data-theme="dark"] body:has(.bp-paper-article),
+    html[data-bp-theme="neutral"][data-theme="dark"] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
+      --paper-bg: #0b0905;
+      --paper-bg-deep: #15130c;
+      --paper-ink: #e1ded7;
+      --paper-ink-soft: #a29f97;
+      --paper-rule: rgba(255, 255, 255, 0.10);
+      --paper-accent: #f2f2f2;
+      --paper-accent-soft: rgba(242, 242, 242, 0.16);
+      --paper-reading-accent: #f4f0f3;
+      --paper-ink-faint: #7f7d77;
+      --paper-ink-faint-line: #6e6c66;
+      --paper-chrome-bg: #15130c;
+      --paper-chrome-border: rgba(255, 255, 255, 0.10);
+      --bp-tone-info-bg: #070c18; --bp-tone-info-fg: #b3bed3;
+      --bp-tone-success-bg: #040f06; --bp-tone-success-fg: #b0c4b3;
+      --bp-tone-warning-bg: #130a02; --bp-tone-warning-fg: #cabba8;
+      --bp-tone-danger-bg: #160806; --bp-tone-danger-fg: #d2b6b3;
+      --bp-tone-neutral-bg: #0d0c0a; --bp-tone-neutral-fg: #bfbebb;
+    }
+    html[data-bp-theme="neutral"][data-theme="light"] #bp-mailapp {
+      --mail-paper: #ffffff; --mail-bar: #fcfaf6; --mail-rule: #e8e6e2;
+      --mail-ink: #242015; --mail-soft: #565249; --mail-accent: #0a0a0a;
+    }
+    html[data-bp-theme="neutral"][data-theme="dark"] #bp-mailapp {
+      --mail-paper: #15130c; --mail-bar: #0b0905; --mail-rule: #282723;
+      --mail-ink: #e1ded7; --mail-soft: #a29f97; --mail-accent: #f2f2f2;
+    }
+    /* PRINT: the LIGHT palette, re-stamped from the same token data as the
+       light blocks above — paged output is ink on white whatever the screen
+       scheme or the stamped [data-theme] was. See printRestamp in
+       design/emit.mjs; the white ground + chrome hiding stay in the hand
+       region's @media print block further down this sheet. */
+    @media print {
+      html[data-bp-theme="neutral"] body:has(.bp-paper-article),
+      html[data-bp-theme="neutral"] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article,
+      html[data-bp-theme="neutral"][data-theme] body:has(.bp-paper-article),
+      html[data-bp-theme="neutral"][data-theme] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
+        --paper-bg: #fcfaf6;
+        --paper-bg-deep: #f0eee6;
+        --paper-ink: #242015;
+        --paper-ink-soft: #565249;
+        --paper-rule: #e8e6e2;
+        --paper-accent: #0a0a0a;
+        --paper-accent-soft: rgba(10, 10, 10, 0.10);
+        --paper-reading-accent: #0b090a;
+        --paper-ink-faint: #6e6c64;
+        --paper-ink-faint-line: #7e7c74;
+        --paper-chrome-bg: #fcfaf6;
+        --paper-chrome-border: rgba(0, 0, 0, 0.09);
+        --bp-tone-info-bg: #e9effa; --bp-tone-info-fg: #4a556d;
+        --bp-tone-success-bg: #e8f2e9; --bp-tone-success-fg: #455c49;
+        --bp-tone-warning-bg: #f5eee3; --bp-tone-warning-fg: #63523c;
+        --bp-tone-danger-bg: #f9ebe9; --bp-tone-danger-fg: #6a4d49;
+        --bp-tone-neutral-bg: #efefed; --bp-tone-neutral-fg: #565552;
+      }
+    }
     html[data-bp-theme="evergreen"] body:has(.bp-paper-article),
     html[data-bp-theme="evergreen"] body:has(.bp-paper-article) .bp-paper-shell.bp-paper-article {
       --paper-bg: #f6faf9;

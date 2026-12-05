@@ -24,7 +24,7 @@
   // red design/check.mjs Part A. Regenerate: node design/emit.mjs --write.
   var BP_THEMES = [
     /* BEGIN GENERATED: bp-theme ids (design/themes/*.json via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */
-    "evergreen", "charple", "ember", "fjord", "iris"
+    "neutral", "evergreen", "charple", "ember", "fjord", "iris"
     /* END GENERATED: bp-theme ids */
   ];
 
@@ -6659,12 +6659,14 @@
 
   // ------------------------------------------------- theme IDENTITY (data-bp-theme)
   // The identity picker mirrors toggleTheme() one axis over: it swaps the whole
-  // palette (evergreen / ember / fjord) via [data-bp-theme], which the emitted
-  // per-theme CSS blocks in app.css re-skin every var off. An unknown id (stale
-  // localStorage, a retired theme) falls back to evergreen so a bad value never
-  // white-screens — the bare declarations in app.css ARE the evergreen fallback.
+  // palette (neutral / evergreen / ember / …) via [data-bp-theme], which the
+  // emitted per-theme CSS blocks in app.css re-skin every var off. Nothing picked
+  // yet, or an unknown id (stale localStorage, a retired theme), lands on the
+  // default, neutral (ink on paper), which has its own emitted blocks; the bare
+  // declarations in app.css stay the evergreen fallback.
+  var BP_THEME_DEFAULT = "neutral";
   function normalizeBpTheme(id) {
-    return BP_THEMES.indexOf(id) === -1 ? "evergreen" : id;
+    return BP_THEMES.indexOf(id) === -1 ? BP_THEME_DEFAULT : id;
   }
   function applyBpTheme(id) {
     var t = normalizeBpTheme(id);
@@ -6674,7 +6676,7 @@
     return t;
   }
   function initBpTheme() {
-    applyBpTheme(localStorage.getItem(BP_THEME) || "evergreen");
+    applyBpTheme(localStorage.getItem(BP_THEME) || BP_THEME_DEFAULT);
   }
   function selectBpTheme(id) {
     var t = normalizeBpTheme(id);
@@ -6704,7 +6706,7 @@
     sel.innerHTML = bpThemeOptions().map(function (o) {
       return '<option value="' + esc(o.id) + '">' + esc(o.label) + "</option>";
     }).join("");
-    var active = normalizeBpTheme(localStorage.getItem(BP_THEME) || "evergreen");
+    var active = normalizeBpTheme(localStorage.getItem(BP_THEME) || BP_THEME_DEFAULT);
     sel.value = active;
   }
 
@@ -31890,7 +31892,7 @@
       billingStatusBadge: billingStatusBadge, billingPeriodLine: billingPeriodLine,
       // a11y (label-in-name): visible word and accessible name derive together.
       themeLabelText: themeLabelText, themeToggleAria: themeToggleAria,
-      // Theme IDENTITY picker (D36): normalize (unknown → evergreen) + the DOM
+      // Theme IDENTITY picker (D36): normalize (unknown → neutral) + the DOM
       // stamp (returns the applied id). The known-theme list is pinned too.
       normalizeBpTheme: normalizeBpTheme, applyBpTheme: applyBpTheme,
       bpThemes: BP_THEMES.slice(),

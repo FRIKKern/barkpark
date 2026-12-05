@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARTIFACTS, themePalette, loadThemes, TEMPLATE_TOKENS_MARKER_BEGIN } from "./emit.mjs";
 import { BARKUI_DEFAULT_SKIN, barkuiSkins } from "./emit/barkui.mjs";
-import { DEFAULT_THEME } from "./emit/source.mjs";
+import { BASE_THEME, baseFirst, DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
@@ -1000,26 +1000,28 @@ test("BarkUI sheet: one rule per skin, Barkpark's themes under both namings, and
   assert.equal(ruleFor(rules, '[data-skin="__no_such_theme__"]'), undefined);
 });
 
-// The default. BarkUI's default skin is neutral, ink on paper, and it is the
-// sheet's first skin, the one :root carries. Barkpark's own theme list and its
-// default theme stay as they were: neutral is BarkUI's alone.
-test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's themes and default theme are unchanged", () => {
+// The default. Neutral, ink on paper, is Barkpark's default theme and BarkUI's
+// default skin: the sheet's first skin, the one :root carries, and the first of
+// Barkpark's own theme list. Evergreen stays the BASE: the bare declarations of
+// every other surface, which a page with no data-bp-theme attribute draws.
+test("neutral is Barkpark's default theme and BarkUI's first skin; evergreen stays the base", () => {
   assert.equal(BARKUI_DEFAULT_SKIN, "neutral");
   const skins = barkuiSkins().map((t) => t.name);
-  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's five themes");
+  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's other five themes");
   const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());
   const named = rules.flatMap((r) => r.selectors.filter((x) => /^\[data-skin="[\w-]+"\]$/.test(x)).map((x) => ({ name: x.slice(12, -2), r })));
   assert.deepEqual(named.map((n) => n.name), skins, "the sheet's skin rules are not BarkUI's skins, in order");
   const root = named.filter((n) => n.r.selectors.includes(":root"));
   assert.deepEqual(root.map((n) => n.name), ["neutral"], ":root does not carry neutral alone");
-  // Barkpark's own: the same five themes in the same order, and the same default.
-  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris"]);
-  assert.equal(DEFAULT_THEME, "evergreen");
-  // No generated file outside the BarkUI sheet names neutral as a theme.
-  for (const a of ARTIFACTS) {
-    const text = readFileSync(join(here, "..", a.path), "utf8");
-    assert.ok(!/data-bp-theme="neutral"/.test(text), `${a.path} names neutral as a Barkpark theme`);
-  }
+  // Barkpark's own: neutral first, then the five earlier themes in the order they always had.
+  assert.deepEqual(loadThemes().map((t) => t.name), ["neutral", "evergreen", "charple", "ember", "fjord", "iris"]);
+  assert.equal(DEFAULT_THEME, "neutral");
+  assert.equal(BASE_THEME, "evergreen");
+  // The Go packages keep the base first (their DefaultTheme), then every other theme by name.
+  assert.deepEqual(baseFirst(loadThemes()).map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]);
+  // BarkUI's sheet names neutral by both attributes, now that it is a Barkpark theme.
+  const neutral = rules.find((r) => r.selectors.includes('[data-skin="neutral"]'));
+  assert.ok(neutral.selectors.includes('[data-bp-theme="neutral"]'), "the neutral skin rule does not answer to data-bp-theme");
 });
 
 // A colour the sheet writes is a true grey when it is hsl(0 0% L%), at any alpha:

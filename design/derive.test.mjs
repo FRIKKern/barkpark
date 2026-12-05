@@ -760,12 +760,12 @@ test("sup-w1: --surface-raised is visibly elevated above --bg in dark for the sh
 });
 
 // ── tint: none — a skin whose greys are true greys ──────────────────────────
-// BarkUI's neutral skin (design/barkui-skins/neutral.json) sets `tint: "none"`:
+// The neutral theme (design/themes/neutral.json) sets `tint: "none"`:
 // every rung of the grey ladder (the derive() rungs and the deriveSpine ladder)
 // takes OKLCH chroma 0, whatever the accent, so it is a true grey, "0 0% L%".
-// A skin without the flag keeps its tinted ladder: the five themes set no tint,
+// A skin without the flag keeps its tinted ladder: the other five themes set no tint,
 // and their native rungs keep the accent's tint.
-const NEUTRAL_SKIN = JSON.parse(readFileSync(new URL("./barkui-skins/neutral.json", import.meta.url), "utf8"));
+const NEUTRAL_SKIN = JSON.parse(readFileSync(new URL("./themes/neutral.json", import.meta.url), "utf8"));
 const GREY_RUNGS = [
   "surface.dark", "muted-surface.light", "muted-surface.dark", "border.light", "border.dark", "muted-text.light", "muted-text.dark",
   ...["bg-accent", "fg-dim", "surface-raised", "border-subtle"].flatMap((r) => [`studioChrome.${r}.light`, `studioChrome.${r}.dark`]),
@@ -786,9 +786,9 @@ test("tint none: every rung of the grey ladder has zero chroma, even under a col
       assert.match(spine[`${r}.${mode}`], TRUE_GREY, `deriveSpine: ${r}.${mode} is ${spine[`${r}.${mode}`]}, not a true grey`);
 });
 
-test("tint none: a skin without it keeps its tinted ladder, and the five themes set no tint", () => {
-  assert.deepEqual(ALL_THEMES.map((t) => t.name).sort(), ["charple", "ember", "evergreen", "fjord", "iris"]);
-  for (const { name, theme } of ALL_THEMES) {
+test("tint none: a skin without it keeps its tinted ladder, and the other five themes set no tint", () => {
+  assert.deepEqual(ALL_THEMES.map((t) => t.name).sort(), ["charple", "ember", "evergreen", "fjord", "iris", "neutral"]);
+  for (const { name, theme } of ALL_THEMES.filter((t) => t.name !== "neutral")) {
     assert.equal(theme.tint, undefined, `${name} sets a tint`);
     const { values, pinned } = derive(theme);
     for (const slot of GREY_RUNGS.filter((s) => !pinned.includes(s) && !String(values[s]).startsWith("var(")))

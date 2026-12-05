@@ -117,6 +117,22 @@ var genChrome = map[string]ThemeChrome{
 		"chrome-primary-cta":    lipgloss.AdaptiveColor{Light: "#5b46d6", Dark: "#9d8cff"},
 		"chrome-on-primary":     lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#0e0b1e"},
 	}},
+	"neutral": {Chrome: map[string]lipgloss.AdaptiveColor{
+		"chrome-accent":         lipgloss.AdaptiveColor{Light: "#0a0a0a", Dark: "#f2f2f2"},
+		"chrome-dim":            lipgloss.AdaptiveColor{Light: "#a2a2a2", Dark: "#626262"},
+		"chrome-ink":            lipgloss.AdaptiveColor{Light: "#1e1e1e", Dark: "#dbdbdb"},
+		"chrome-text-secondary": lipgloss.AdaptiveColor{Light: "#474747", Dark: "#9c9c9c"},
+		"chrome-selection-bg":   lipgloss.AdaptiveColor{Light: "#e6e6e6", Dark: "#212121"},
+		"chrome-selection-fg":   lipgloss.AdaptiveColor{Light: "#0a0a0a", Dark: "#ffffff"},
+		"chrome-field-border":   lipgloss.AdaptiveColor{Light: "#d3d3d3", Dark: "#a1a1a1"},
+		"chrome-toolbar-bg":     lipgloss.AdaptiveColor{Light: "#fafafa", Dark: "#131313"},
+		"chrome-cursor-bg":      lipgloss.AdaptiveColor{Light: "#f3f3f3", Dark: "#212121"},
+		"chrome-border":         lipgloss.AdaptiveColor{Light: "#e0e0e0", Dark: "#141414"},
+		"chrome-border-active":  lipgloss.AdaptiveColor{Light: "#3b82f6", Dark: "#3b82f6"},
+		"chrome-label":          lipgloss.AdaptiveColor{Light: "#696969", Dark: "#9a9a9a"},
+		"chrome-primary-cta":    lipgloss.AdaptiveColor{Light: "#0a0a0a", Dark: "#f2f2f2"},
+		"chrome-on-primary":     lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#1e0b0b"},
+	}},
 }
 
 // ResolveChrome returns a theme's chrome role map, defaulting to evergreen.

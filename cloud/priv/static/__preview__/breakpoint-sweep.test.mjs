@@ -842,16 +842,16 @@ test("the theme census is exactly 2, read from BOTH artifacts", () => {
 });
 
 test("THE DAY-ONE TRAP: data-bp-theme identity is NOT the theme axis", () => {
-  // The console carries a second, orthogonal switch with FIVE values. A
+  // The console carries a second, orthogonal switch with SIX values. A
   // derivation written as "any data-*theme* selector" derives SEVEN members and
   // reds on an untouched tree. This assertion is what stops that rewrite.
   const accents = accentIdentities(APP_CSS);
-  assert.deepEqual(accents, ["charple", "ember", "evergreen", "fjord", "iris"]);
+  assert.deepEqual(accents, ["charple", "ember", "evergreen", "fjord", "iris", "neutral"]);
   for (const a of accents) {
     assert.ok(!parseThemeMembers(APP_CSS, INDEX_HTML).includes(a), `accent identity ${a} must not leak into the theme axis`);
   }
   // index.html's root carries BOTH attributes; only data-theme is a theme
-  assert.deepEqual(parseThemeMembers("", '<html data-theme="light" data-bp-theme="evergreen">'), ["light"]);
+  assert.deepEqual(parseThemeMembers("", '<html data-theme="light" data-bp-theme="neutral">'), ["light"]);
 });
 
 test("the theme axis refuses in BOTH directions", () => {

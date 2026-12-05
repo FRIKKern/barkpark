@@ -19,7 +19,7 @@
       "cell": "agent-flight-recorder-charter__light__1280",
       "file": "agent-flight-recorder-charter__light__1280.jpeg",
       "scale": 2,
-      "bytes": 1081331,
+      "bytes": 1078527,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -27,41 +27,41 @@
         {
           "kind": "heading",
           "head": "Pillar 1 — priming visibility (start + done)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 2 — crash recovery",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 3 — signatures: who did what, not 'ag",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Decisions to make (the epic's Decide phase)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Measured costs (from the flight-recorder cos",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -109,9 +109,9 @@
       "ingressNote": "no .bp-role-ingress in this fixture",
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
           "absent": "not in this fixture"
@@ -145,18 +145,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 25,
+        "total": 27,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 20,
+          "1": 22,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 728,
+            "y": 719.2,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -166,7 +166,7 @@
           },
           {
             "px": 2,
-            "y": 1511.9,
+            "y": 1455.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -176,7 +176,7 @@
           },
           {
             "px": 2,
-            "y": 2169.5,
+            "y": 2065.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -186,7 +186,7 @@
           },
           {
             "px": 2,
-            "y": 2707.4,
+            "y": 2555.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -196,7 +196,7 @@
           },
           {
             "px": 2,
-            "y": 3358.8,
+            "y": 3170.3,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -212,7 +212,7 @@
       "cell": "agent-flight-recorder-charter__light__1920",
       "file": "agent-flight-recorder-charter__light__1920.jpeg",
       "scale": 2,
-      "bytes": 1162719,
+      "bytes": 1154498,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -220,41 +220,41 @@
         {
           "kind": "heading",
           "head": "Pillar 1 — priming visibility (start + done)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 2 — crash recovery",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 3 — signatures: who did what, not 'ag",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Decisions to make (the epic's Decide phase)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Measured costs (from the flight-recorder cos",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -302,9 +302,9 @@
       "ingressNote": "no .bp-role-ingress in this fixture",
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(45, 94, 143)",
-          "background": "rgb(233, 239, 247)",
-          "accent": "rgb(45, 94, 143)"
+          "color": "rgb(36, 32, 21)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgb(232, 230, 226)"
         },
         ".bp-callout--success": {
           "absent": "not in this fixture"
@@ -338,18 +338,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 25,
+        "total": 27,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 20,
+          "1": 22,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 728,
+            "y": 719.2,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -359,7 +359,7 @@
           },
           {
             "px": 2,
-            "y": 1459.8,
+            "y": 1403.3,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -369,7 +369,7 @@
           },
           {
             "px": 2,
-            "y": 2117.3,
+            "y": 2013.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -379,7 +379,7 @@
           },
           {
             "px": 2,
-            "y": 2655.3,
+            "y": 2503.7,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -389,7 +389,7 @@
           },
           {
             "px": 2,
-            "y": 3306.6,
+            "y": 3118.2,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -405,7 +405,7 @@
       "cell": "agent-flight-recorder-charter__dark__1280",
       "file": "agent-flight-recorder-charter__dark__1280.jpeg",
       "scale": 2,
-      "bytes": 1076316,
+      "bytes": 1067578,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -413,41 +413,41 @@
         {
           "kind": "heading",
           "head": "Pillar 1 — priming visibility (start + done)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 2 — crash recovery",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 3 — signatures: who did what, not 'ag",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Decisions to make (the epic's Decide phase)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Measured costs (from the flight-recorder cos",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -495,9 +495,9 @@
       "ingressNote": "no .bp-role-ingress in this fixture",
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
           "absent": "not in this fixture"
@@ -531,18 +531,18 @@
       "docOverflow": 0,
       "clientWidth": 1280,
       "rules": {
-        "total": 25,
+        "total": 27,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 20,
+          "1": 22,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 728,
+            "y": 719.2,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -552,7 +552,7 @@
           },
           {
             "px": 2,
-            "y": 1511.9,
+            "y": 1455.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -562,7 +562,7 @@
           },
           {
             "px": 2,
-            "y": 2169.5,
+            "y": 2065.5,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -572,7 +572,7 @@
           },
           {
             "px": 2,
-            "y": 2707.4,
+            "y": 2555.9,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -582,7 +582,7 @@
           },
           {
             "px": 2,
-            "y": 3358.8,
+            "y": 3170.3,
             "width": 1180,
             "parts": 1,
             "structural": true,
@@ -598,7 +598,7 @@
       "cell": "agent-flight-recorder-charter__dark__1920",
       "file": "agent-flight-recorder-charter__dark__1920.jpeg",
       "scale": 2,
-      "bytes": 1157346,
+      "bytes": 1143149,
       "wrapper": true,
       "classes": "bp-paper-shell bp-paper-surface bp-paper-article",
       "paragraphs": 6,
@@ -606,41 +606,41 @@
         {
           "kind": "heading",
           "head": "Pillar 1 — priming visibility (start + done)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 2 — crash recovery",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Pillar 3 — signatures: who did what, not 'ag",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Decisions to make (the epic's Decide phase)",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         },
         {
           "kind": "heading",
           "head": "Measured costs (from the flight-recorder cos",
-          "gap": 92,
+          "gap": 48.4,
           "rule": 2,
-          "ruleGap": 16,
+          "ruleGap": 12,
           "skippedEmpty": 0
         }
       ],
@@ -688,9 +688,9 @@
       "ingressNote": "no .bp-role-ingress in this fixture",
       "toneSamples": {
         ".bp-callout--info": {
-          "color": "rgb(157, 184, 255)",
-          "background": "rgb(23, 32, 50)",
-          "accent": "rgb(157, 184, 255)"
+          "color": "rgb(225, 222, 215)",
+          "background": "rgba(0, 0, 0, 0)",
+          "accent": "rgba(255, 255, 255, 0.1)"
         },
         ".bp-callout--success": {
           "absent": "not in this fixture"
@@ -724,18 +724,18 @@
       "docOverflow": 0,
       "clientWidth": 1920,
       "rules": {
-        "total": 25,
+        "total": 27,
         "heavy": 5,
         "structuralHeavy": 5,
         "strayHeavy": 0,
         "byWeight": {
-          "1": 20,
+          "1": 22,
           "2": 5
         },
         "heavyRules": [
           {
             "px": 2,
-            "y": 728,
+            "y": 719.2,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -745,7 +745,7 @@
           },
           {
             "px": 2,
-            "y": 1459.8,
+            "y": 1403.3,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -755,7 +755,7 @@
           },
           {
             "px": 2,
-            "y": 2117.3,
+            "y": 2013.4,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -765,7 +765,7 @@
           },
           {
             "px": 2,
-            "y": 2655.3,
+            "y": 2503.7,
             "width": 1360,
             "parts": 1,
             "structural": true,
@@ -775,7 +775,7 @@
           },
           {
             "px": 2,
-            "y": 3306.6,
+            "y": 3118.2,
             "width": 1360,
             "parts": 1,
             "structural": true,
