@@ -515,6 +515,25 @@ check("rebaseFormula: whole-col / whole-row ranges shift only their own axis", (
   assert.equal(F.rebaseFormula("=SUM($B:$B)", 5, 0), "=SUM($B:$B)"); // $ pins the column
 });
 
+check("rebaseFormula: a quoted tab name is a qualifier, never a ref (matches the server)", () => {
+  // 'Q1' is ref-shaped; before, it rebased to 'R1' — a tab that does not exist.
+  assert.equal(F.rebaseFormula("='Q1'!B2", 1, 0), "='Q1'!C2");
+  assert.equal(F.rebaseFormula("='It''s A1'!A1", 1, 1), "='It''s A1'!B2"); // '' escape
+  const qt = F.tokenize("='Q1'!B2").filter((t) => t.text === "'Q1'");
+  assert.equal(qt.length, 1, "the quoted name is one token");
+  assert.notEqual(qt[0].type, "ref");
+  // an unclosed quote stays a lone char; the ref after it still moves
+  assert.equal(F.rebaseFormula("='A1", 1, 0), "='B1");
+});
+
+check("quoted tab name: normalizeFormula keeps it as typed; it takes no hue slot", () => {
+  assert.equal(F.normalizeFormula("='q1'!b2"), "='q1'!B2");
+  const m = F.refColorIndex("='Q1'!B2+'A1'!A1");
+  assert.deepEqual(Object.keys(m).sort(), ["A1", "B2"]); // only the cells, never Q1
+  assert.equal(m.B2, 0);
+  assert.equal(m.A1, 1);
+});
+
 check("rebaseFormula: a zero delta (paste in place) returns the formula unchanged", () => {
   assert.equal(F.rebaseFormula("=A1+B2*C3", 0, 0), "=A1+B2*C3");
 });

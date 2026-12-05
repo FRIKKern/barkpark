@@ -86,6 +86,28 @@
         continue;
       }
 
+      // Quoted tab name ('Q1'!B2, 'It''s'!A1) with '' escape: one non-ref
+      // token, so rebase / normalize / coloring never touch the name. Mirrors
+      // structure.ex's quoted qualifier; an unclosed quote stays a lone char.
+      if (c === "'") {
+        var q = i + 1;
+        var closed = false;
+        while (q < n) {
+          if (s[q] === "'") {
+            if (s[q + 1] === "'") { q += 2; continue; } // escaped quote
+            q++;
+            closed = true;
+            break;
+          }
+          q++;
+        }
+        if (closed) {
+          out.push({ type: "other", text: s.slice(i, q), start: i, end: q, depth: depth });
+          i = q;
+          continue;
+        }
+      }
+
       if (c === "(") {
         out.push({ type: "paren", text: "(", start: i, end: i + 1, depth: depth });
         depth++;
