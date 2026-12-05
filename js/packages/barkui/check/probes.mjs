@@ -316,7 +316,7 @@ export function installHelpers(lists) {
       if (kEdge.spread < 2 || kEdge.color !== want('--ui-ring-border')) return { fail: `knit edge ${kEdge.spread}px ${kEdge.color} is not a 2px --ui-ring-border edge` }
       if (kGap.spread - kEdge.spread < 2 || rgba(kGap.color)[3] < 1 || kGap.color !== want('--ui-background')) return { fail: `knit gap ${kGap.color} ${kGap.spread - kEdge.spread}px is not a 2px --ui-background gap inside the edge` }
       if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
-      const kRatio = against(kEdge.color, ground)
+      const kRatio = against(kEdge.color, over(rgba(want('--ui-background')), ground))
       if (kRatio < 3) return { fail: `knit edge ${kRatio.toFixed(2)}:1 against the ground, needs 3:1`, ratio: kRatio }
       return { ratio: kRatio }
     }
