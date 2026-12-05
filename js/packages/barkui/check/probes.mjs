@@ -253,13 +253,17 @@ export function installHelpers(lists) {
       })
 
   /** The knit corner (css/base.css, bark-corner): a clip-path polygon whose every point lies in one of the box's four
-      corner squares, --bark-corner (at most 8px) on a side, met in turn around the box. Such a clip takes at most that
-      deep off each side and keeps the box's middle whole, so the words inside stay seen; any other clip is a cut. */
+      corner squares, --bark-corner (at most 8px, and at most a quarter of the box's shorter side) on a side, met in
+      turn around the box. Such a clip takes at most that deep off each side and keeps the box's middle whole, so the
+      words inside stay seen; any other clip is a cut. */
   const knitCut = (el) => {
     const s = getComputedStyle(el)
     const m = /^polygon\((.*)\)$/.exec(s.clipPath)
     const reach = parseFloat(s.getPropertyValue('--bark-corner'))
     if (!m || !(reach >= 0 && reach <= 8)) return false
+    // A box under four times the reach on a side could be cut to nothing by corner points alone: not a knit shape.
+    const box = el.getBoundingClientRect()
+    if (reach * 4 > Math.min(box.width, box.height)) return false
     // A side of the box a coordinate stands near: 0 (the start), 1 (the end), or null (anywhere else).
     const side = (t) => {
       let v
@@ -281,8 +285,9 @@ export function installHelpers(lists) {
   }
 
   /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. On a knit box, whose clip would
-      cut that ring away, the ring is drawn inside it: edge on the box's own edge, then the gap; no halo. Its `ratio` is
-      the edge against the ground; every other answer carries a `fail` by name, a ground that cannot be read too. */
+      cut that ring away, the ring is drawn inside it, under the box's own edge: the ring's edge, then a solid gap in
+      the ground's colour, against which the edge is measured; no halo. Its `ratio` is the edge against the ground;
+      every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
     const s = getComputedStyle(el)
     if (s.outlineStyle !== 'none' && rgba(s.outlineColor)[3] > 0) return { fail: `a second ring is drawn as outline ${s.outlineColor}` }
@@ -309,7 +314,7 @@ export function installHelpers(lists) {
         return { fail: `a knit box's ring is not its edge and gap drawn inside it, which its clip keeps (box-shadow: ${s.boxShadow.slice(0, 80)})` }
       const [kEdge, kGap] = parsed
       if (kEdge.spread < 2 || kEdge.color !== want('--ui-ring-border')) return { fail: `knit edge ${kEdge.spread}px ${kEdge.color} is not a 2px --ui-ring-border edge` }
-      if (kGap.spread - kEdge.spread < 2 || kGap.color !== want('--ui-background')) return { fail: `knit gap ${kGap.color} ${kGap.spread - kEdge.spread}px is not a 2px --ui-background gap inside the edge` }
+      if (kGap.spread - kEdge.spread < 2 || rgba(kGap.color)[3] < 1 || kGap.color !== want('--ui-background')) return { fail: `knit gap ${kGap.color} ${kGap.spread - kEdge.spread}px is not a 2px --ui-background gap inside the edge` }
       if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
       const kRatio = against(kEdge.color, ground)
       if (kRatio < 3) return { fail: `knit edge ${kRatio.toFixed(2)}:1 against the ground, needs 3:1`, ratio: kRatio }
