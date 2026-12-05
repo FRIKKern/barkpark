@@ -453,8 +453,10 @@ func (m model) getFieldValue(fieldName string) string {
 		return ""
 	}
 	switch fieldName {
-	case "title", "name":
+	case "title":
 		return m.selectedDoc.Title
+	case "name":
+		return nameFieldValue(m.selectedDoc, m.editorField("name") != nil)
 	case "status":
 		return m.selectedDoc.Status
 	default:
@@ -500,6 +502,20 @@ func (m model) getFieldValue(fieldName string) string {
 	return ""
 }
 
+// nameFieldValue reads a document's own `name` field. The title column is
+// derived from the name only while it is blank, so after a rename in Studio
+// the title still holds the old name: the stored name wins. Title stands in
+// only when the schema has no name field to read.
+func nameFieldValue(d *Doc, schemaHasName bool) string {
+	if v, ok := d.Values["name"]; ok {
+		return v
+	}
+	if schemaHasName {
+		return ""
+	}
+	return d.Title
+}
+
 // slugObjectCurrent returns the `current` of a slug stored as an object, and
 // ok=false for any other shape (a string, null, absent, or an object without a
 // string `current`).
@@ -536,7 +552,7 @@ func (m *model) applyDirtyToDoc() {
 	}
 	for k, v := range m.dirtyValues {
 		switch k {
-		case "title", "name":
+		case "title":
 			m.selectedDoc.Title = v
 		case "status":
 			m.selectedDoc.Status = v

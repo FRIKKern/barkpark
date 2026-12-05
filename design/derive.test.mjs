@@ -758,3 +758,47 @@ test("sup-w1: --surface-raised is visibly elevated above --bg in dark for the sh
     `--surface-raised (L ${raisedL.toFixed(3)}) must sit >= 0.04 above --bg (L ${bgL.toFixed(3)}) in dark — got Δ${(raisedL - bgL).toFixed(3)}`,
   );
 });
+
+// ── tint: none — a skin whose greys are true greys ──────────────────────────
+// BarkUI's neutral skin (design/barkui-skins/neutral.json) sets `tint: "none"`:
+// every rung of the grey ladder (the derive() rungs and the deriveSpine ladder)
+// takes OKLCH chroma 0, whatever the accent, so it is a true grey, "0 0% L%".
+// A skin without the flag keeps its tinted ladder: the five themes set no tint,
+// and their native rungs keep the accent's tint.
+const NEUTRAL_SKIN = JSON.parse(readFileSync(new URL("./barkui-skins/neutral.json", import.meta.url), "utf8"));
+const GREY_RUNGS = [
+  "surface.dark", "muted-surface.light", "muted-surface.dark", "border.light", "border.dark", "muted-text.light", "muted-text.dark",
+  ...["bg-accent", "fg-dim", "surface-raised", "border-subtle"].flatMap((r) => [`studioChrome.${r}.light`, `studioChrome.${r}.dark`]),
+  "studioChrome.border-muted.dark", "studioChrome.fg-accent.light",
+];
+const TRUE_GREY = /^0 0% [\d.]+%$/;
+
+test("tint none: every rung of the grey ladder has zero chroma, even under a coloured accent", () => {
+  assert.equal(NEUTRAL_SKIN.tint, "none");
+  const iris = ALL_THEMES.find((t) => t.name === "iris").theme;
+  for (const [name, skin] of [["neutral", NEUTRAL_SKIN], ["iris with tint none", { ...iris, tint: "none" }]]) {
+    const { values } = derive(skin);
+    for (const slot of GREY_RUNGS) assert.match(values[slot], TRUE_GREY, `${name}: ${slot} is ${values[slot]}, not a true grey`);
+  }
+  const spine = deriveSpine({ ...NEUTRAL_SKIN.modes, tint: "none" }, { onMiss: () => {} });
+  for (const mode of ["light", "dark"])
+    for (const r of ["surface", "muted-surface", "border", "muted-text"])
+      assert.match(spine[`${r}.${mode}`], TRUE_GREY, `deriveSpine: ${r}.${mode} is ${spine[`${r}.${mode}`]}, not a true grey`);
+});
+
+test("tint none: a skin without it keeps its tinted ladder, and the five themes set no tint", () => {
+  assert.deepEqual(ALL_THEMES.map((t) => t.name).sort(), ["charple", "ember", "evergreen", "fjord", "iris"]);
+  for (const { name, theme } of ALL_THEMES) {
+    assert.equal(theme.tint, undefined, `${name} sets a tint`);
+    const { values, pinned } = derive(theme);
+    for (const slot of GREY_RUNGS.filter((s) => !pinned.includes(s) && !String(values[s]).startsWith("var(")))
+      assert.doesNotMatch(values[slot], TRUE_GREY, `${name}: ${slot} lost its tint`);
+  }
+  const spine = deriveSpine({ ...NEUTRAL_SKIN.modes, light: { ...NEUTRAL_SKIN.modes.light, accent: "248.75 63.72% 55.69%" } }, { onMiss: () => {} });
+  assert.doesNotMatch(spine["border.light"], TRUE_GREY, "deriveSpine: a skin with no tint flag lost its tint");
+});
+
+test("tint: a value other than none is refused by name", () => {
+  assert.throws(() => derive({ ...NEUTRAL_SKIN, tint: "grey" }), /tint "grey"/);
+  assert.throws(() => deriveSpine({ ...NEUTRAL_SKIN.modes, tint: "grey" }, { onMiss: () => {} }), /tint "grey"/);
+});

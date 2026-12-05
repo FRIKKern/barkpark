@@ -202,11 +202,15 @@ jobs:
   # the name never goes absent and the deadlock the header warns about cannot
   # occur. That distinction is the whole reason this shape is legal.
   #
-  # `workflow-job-shape` is deliberately NOT conditioned. It costs 0.17 min, it
-  # is the reason this unfiltered home exists at all, and its subject is the
-  # WHOLE workflow tree — a job poisoned by an unrelated PR is invisible to any
-  # diff-derived condition. Conditioning it on its own inputs would be a
-  # category error: its input IS every PR.
+  # `workflow-job-shape` WAS unconditioned until 2026-12-04; it is now gated on
+  # the `shape` step below (owner rule 2026-12-02: a PR starts only the jobs its
+  # diff can reach). Its subject is the whole workflow tree, and a PR can only
+  # change that tree by editing a file under .github/workflows (or the ledger
+  # and lint scripts the step also lists), so every PR that can break a shape
+  # still runs it on its own head. A tree already broken on main is caught by
+  # main's own push run, which always sets shape=true. The one thing given up:
+  # a red `changes` dispatcher now skips this job too, and that red is itself
+  # visible on the PR.
   changes:
     # No `if:`, no paths filter, no matrix — it runs on every event so the jobs
     # behind it always have a defined answer. Never a silent false: on an
@@ -217,6 +221,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       touched: ${{ steps.sets.outputs.touched }}
+      shape: ${{ steps.shape.outputs.shape }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -309,6 +314,28 @@ jobs:
             echo "no required-checks input touched — the gate is skipped on this PR"
           fi
           head -50 <<<"$files"
+
+      # The workflow-tree inputs of `workflow-job-shape` (2026-12-04, owner
+      # rule 2026-12-02: a PR starts only the jobs its diff can reach). That
+      # job's subject is the .github/workflows tree, and only a PR that edits
+      # the tree, the ledger it reads or one of its four scripts can change
+      # its verdict. Same polarity as `sets`: anything unreadable is TRUE.
+      - id: shape
+        name: Does this PR touch the workflow tree or its shape lints?
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "not a pull_request event — the shape lints run"; exit 0
+          fi
+          base="${{ github.event.pull_request.base.sha }}"
+          if ! files="$(git diff --name-only "$base"...HEAD)" || [ -z "$files" ]; then
+            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "diff unreadable or empty — the shape lints run"; exit 0
+          fi
+          if grep -qE '^(\.github/workflows/.*|\.github/required-checks\.json|scripts/(workflow-job-shape-check|workflow-errexit-capture-check|unaccounted-workflow-ratchet|workflow-run-block-length-check)\.sh)$' <<<"$files"; then
+            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "this PR edits the workflow tree or a shape lint — the shape lints run"
+          else
+            echo "shape=false" >> "$GITHUB_OUTPUT"; echo "no workflow file and no shape lint touched — the shape lints are skipped on this PR"
+          fi
 
   # ── the hermetic half (see the header: not a required context today) ────────
   # Unmatrixed (one job, one rendered name — no `(27.0, 1.18.1)` tuple to pin),
@@ -495,6 +522,12 @@ jobs:
   # name; registering it is a branch-protection change and a lead call.
   workflow-job-shape:
     name: Every workflow job has runs-on+steps or uses
+    # Runs on every main push and on every PR that edits the workflow tree,
+    # the ledger or a shape lint (the `shape` step of `changes`); a PR that
+    # edits none of them cannot change this job's verdict. Skipped, it still
+    # renders (job-level `if:`), so the name never goes absent.
+    needs: changes
+    if: needs.changes.outputs.shape == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

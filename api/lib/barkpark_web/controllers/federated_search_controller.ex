@@ -6,11 +6,13 @@ defmodule BarkparkWeb.FederatedSearchController do
 
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
+  alias Barkpark.Content.SearchIntelligence
   alias Barkpark.Media
   alias Barkpark.Media.Storage.Access, as: MediaAccess
   alias Barkpark.Search.HitEnvelope
   alias Barkpark.Search.Intelligence
   alias BarkparkWeb.AnonPerspective
+  alias BarkparkWeb.ReadPerspective
   alias BarkparkWeb.SearchIntel
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
@@ -18,11 +20,26 @@ defmodule BarkparkWeb.FederatedSearchController do
 
   @default_surfaces ["documents", "media"]
   @max_limit 100
+  @search_perspectives ["published", "drafts", "raw"]
 
-  def search(conn, %{"dataset" => dataset} = params) do
+  # An unsupported `?perspective` is REFUSED before any retrieval, exactly as
+  # `/v1/data/search` refuses it. `AnonPerspective.parse/1` maps an unknown
+  # value to published, so `?perspective=draft` used to answer published hits
+  # labelled published, telling the caller nothing about the typo.
+  def search(conn, params) do
+    case ReadPerspective.unsupported(params, @search_perspectives) do
+      nil -> do_search(conn, params)
+      bad -> ReadPerspective.refuse(conn, bad, @search_perspectives)
+    end
+  end
+
+  defp do_search(conn, %{"dataset" => dataset} = params) do
     t0 = System.monotonic_time(:microsecond)
     q = bin(params["q"]) || ""
     limit = bound_limit(params["limit"])
+    # Same parse and clamp as `/v1/data/search`, and the same value is recorded
+    # below, so the offset recorded is the offset served.
+    offset = SearchIntelligence.parse_offset(params)
     surfaces = parse_surfaces(params["surfaces"])
     scope = scope_opts(conn)
     # Pin anonymous callers to :published (returns an ATOM). Previously this
@@ -41,12 +58,13 @@ defmodule BarkparkWeb.FederatedSearchController do
     # second wall using the same answer.
     media_authed? = MediaAccess.authenticated?(conn)
     media_clamp = if media_authed?, do: [], else: [visibility_clamp: :public]
+    page = {limit, offset}
 
     results =
       surfaces
       |> Enum.map(fn surface ->
         Task.async(fn ->
-          search_surface(surface, dataset, q, limit, params, scope, perspective, media_clamp)
+          search_surface(surface, dataset, q, page, params, scope, perspective, media_clamp)
         end)
       end)
       |> Enum.map(&Task.await(&1, 30_000))
@@ -66,7 +84,7 @@ defmodule BarkparkWeb.FederatedSearchController do
 
     context = %{
       query: q,
-      offset: 0,
+      offset: offset,
       filters: %{"surfaces" => Enum.join(surfaces, ",")}
     }
 
@@ -119,6 +137,7 @@ defmodule BarkparkWeb.FederatedSearchController do
            hits: hits,
            total: total,
            meta: meta,
+           offset: offset,
            dataset: dataset,
            scope: scope
          },
@@ -135,7 +154,8 @@ defmodule BarkparkWeb.FederatedSearchController do
     |> HitEnvelope.build(total, nil, meta,
       caller_context: caller_context,
       schema_resolver: schema_resolver(dataset, scope),
-      view: view
+      view: view,
+      offset: offset
     )
     |> HitEnvelope.rekey_federated()
   end
@@ -146,6 +166,7 @@ defmodule BarkparkWeb.FederatedSearchController do
            hits: files,
            total: total,
            meta: meta,
+           offset: offset,
            dataset: dataset,
            scope: scope
          },
@@ -182,6 +203,15 @@ defmodule BarkparkWeb.FederatedSearchController do
         Barkpark.Media.Delivery.AssetResponse.render(file, Map.get(docs, file.id), render_opts)
       end)
 
+    visible_total = max(total - dropped, 0)
+
+    # Paging, spelled as `HitEnvelope.build/5` spells it: the next page starts
+    # after every row this page FETCHED (dropped ones included, since `offset`
+    # indexes the query's own result set), and `hasMore` reads the total after
+    # the visibility clamp, so a clamped-away row never promises a page.
+    next_offset = offset + length(files)
+    has_more = visible_total > next_offset
+
     %{
       hits: hits,
       # `total` is the retriever's PRE-FILTER corpus count (`Media.search_files/2`
@@ -191,10 +221,13 @@ defmodule BarkparkWeb.FederatedSearchController do
       # request never fetched (beyond `limit`/`offset`) are not reflected here,
       # so `total` can still overstate an anonymous caller's true visible corpus
       # across the full result set, not just this page.
-      total: max(total - dropped, 0),
+      total: visible_total,
       parsedQuery: meta[:parsed],
       highlights: meta[:highlights] || %{},
-      recovery: meta[:recovery]
+      recovery: meta[:recovery],
+      hasMore: has_more,
+      offset: offset,
+      nextOffset: if(has_more, do: next_offset, else: nil)
     }
   end
 
@@ -213,13 +246,22 @@ defmodule BarkparkWeb.FederatedSearchController do
     }
   end
 
-  defp search_surface("documents", dataset, q, limit, params, scope, perspective, _media_clamp) do
+  defp search_surface(
+         "documents",
+         dataset,
+         q,
+         {limit, offset},
+         params,
+         scope,
+         perspective,
+         _media_clamp
+       ) do
     type = bin(params["type"])
 
     opts =
       [
         limit: limit,
-        offset: 0,
+        offset: offset,
         perspective: perspective,
         type: type
       ] ++ scope
@@ -231,17 +273,27 @@ defmodule BarkparkWeb.FederatedSearchController do
       hits: docs,
       total: total,
       meta: meta,
+      offset: offset,
       dataset: dataset,
       scope: scope
     }
   end
 
-  defp search_surface("media", dataset, q, limit, params, scope, _perspective, media_clamp) do
+  defp search_surface(
+         "media",
+         dataset,
+         q,
+         {limit, offset},
+         params,
+         scope,
+         _perspective,
+         media_clamp
+       ) do
     opts =
       [
         q: q,
         limit: limit,
-        offset: 0,
+        offset: offset,
         sort: params["sort"] || "relevance"
       ] ++ scope ++ media_clamp
 
@@ -252,12 +304,13 @@ defmodule BarkparkWeb.FederatedSearchController do
       hits: files,
       total: total,
       meta: meta,
+      offset: offset,
       dataset: dataset,
       scope: scope
     }
   end
 
-  defp search_surface(surface, _dataset, _q, _limit, _params, _scope, _perspective, _media_clamp) do
+  defp search_surface(surface, _dataset, _q, _page, _params, _scope, _perspective, _media_clamp) do
     %{surface: surface, hits: [], total: 0, meta: %{}}
   end
 

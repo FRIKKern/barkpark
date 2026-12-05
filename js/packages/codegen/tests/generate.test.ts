@@ -88,6 +88,66 @@ describe('generateTypes — field-type mappings', () => {
     expect(out).toContain('tags: Array<string>')
   })
 
+  it('arrayOf of a composite → each row carries `_key`, sorted with the members', async () => {
+    const out = await genField({
+      name: 'sections',
+      type: 'arrayOf',
+      required: true,
+      of: { name: '_', type: 'composite', fields: [{ name: 'title', type: 'string' }] },
+    })
+    expect(out).toContain('sections: Array<{ _key?: string; title?: string }>')
+  })
+
+  it('array of a reference / image / object → the row type with `_key`', async () => {
+    const ref = await genField({
+      name: 'related',
+      type: 'array',
+      required: true,
+      of: [{ name: '_', type: 'reference' }],
+    })
+    expect(ref).toContain('related: Array<BarkparkReference & { _key?: string }>')
+    const img = await genField({
+      name: 'gallery',
+      type: 'arrayOf',
+      required: true,
+      of: { name: '_', type: 'image' },
+    })
+    expect(img).toContain('gallery: Array<BarkparkImage & { _key?: string }>')
+    const obj = await genField({
+      name: 'rows',
+      type: 'arrayOf',
+      required: true,
+      of: { name: '_', type: 'object' },
+    })
+    expect(obj).toContain('rows: Array<{ _key?: string; [k: string]: unknown }>')
+  })
+
+  it('a composite row whose schema names its own `_key` declares it once', async () => {
+    const out = await genField({
+      name: 'rows',
+      type: 'arrayOf',
+      required: true,
+      of: {
+        name: '_',
+        type: 'composite',
+        fields: [{ name: '_key', type: 'string', required: true }],
+      },
+    })
+    expect(out).toContain('rows: Array<{ _key: string }>')
+  })
+
+  it('a lone composite field has no `_key`', async () => {
+    const out = await genField({
+      name: 'price',
+      type: 'composite',
+      required: true,
+      fields: [{ name: 'amount', type: 'number', required: true }],
+    })
+    // The prelude's rich-text block declares `_key?`; only the field line counts.
+    expect(out).toContain('price: { amount: number }')
+    expect(out).not.toMatch(/price: \{[^}]*_key/)
+  })
+
   it('composite → inline object recursing on subfields', async () => {
     const out = await genField({
       name: 'price',

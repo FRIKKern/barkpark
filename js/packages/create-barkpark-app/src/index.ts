@@ -11,7 +11,7 @@ import {
 } from './constants.js'
 import { runPrompts } from './prompts.js'
 import { scaffold } from './scaffold.js'
-import { detectPackageManager } from './pm.js'
+import { detectPackageManager, PM_NAMES, type PmName } from './pm.js'
 import { applyHostedDemoSafely } from './hosted.js'
 import { runInstall } from './install.js'
 import { printNextSteps, runGitInit } from './post-install.js'
@@ -23,6 +23,17 @@ interface CliFlags {
   yes?: boolean
   skipInstall?: boolean
   skipGit?: boolean
+  useNpm?: boolean
+  usePnpm?: boolean
+  useYarn?: boolean
+  useBun?: boolean
+}
+
+const PM_FLAG_KEY: Record<PmName, keyof CliFlags> = {
+  npm: 'useNpm',
+  pnpm: 'usePnpm',
+  yarn: 'useYarn',
+  bun: 'useBun',
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -39,6 +50,10 @@ async function main(argv: string[]): Promise<number> {
     .option('-y, --yes', 'Accept all defaults, no interactive prompts', false)
     .option('--skip-install', 'Skip running the package manager install step', false)
     .option('--skip-git', 'Skip git init + initial commit', false)
+    .option('--use-npm', 'Install and print next steps with npm')
+    .option('--use-pnpm', 'Install and print next steps with pnpm')
+    .option('--use-yarn', 'Install and print next steps with yarn')
+    .option('--use-bun', 'Install and print next steps with bun')
     .version(BARKPARK_VERSION, '-v, --version', 'Print CLI version')
     .helpOption('-h, --help', 'Show help')
 
@@ -51,6 +66,13 @@ async function main(argv: string[]): Promise<number> {
   // not answer fails every API call (task-9b5a6d8efdfab59e).
   if (flags.hostedDemo && !HOSTED_DEMO_AVAILABLE) {
     console.error(pc.red(HOSTED_DEMO_UNAVAILABLE_MESSAGE))
+    return 1
+  }
+
+  const chosenPms = PM_NAMES.filter((name) => flags[PM_FLAG_KEY[name]])
+  if (chosenPms.length > 1) {
+    const given = chosenPms.map((name) => `--use-${name}`).join(', ')
+    console.error(pc.red(`Pick one package manager, not ${given}.`))
     return 1
   }
 
@@ -74,7 +96,7 @@ async function main(argv: string[]): Promise<number> {
   const targetDir = path.resolve(process.cwd(), answers.projectName)
   const targetState = await ensureTargetEmpty(targetDir)
 
-  const pm = detectPackageManager()
+  const pm = detectPackageManager(chosenPms[0])
 
   const s = p.spinner()
   s.start(
@@ -88,6 +110,7 @@ async function main(argv: string[]): Promise<number> {
       targetDir,
       projectName: answers.projectName,
       pmCommand: pm.runCommand,
+      keep: targetState.keep,
     })
   } catch (err) {
     s.stop('Scaffold failed.')

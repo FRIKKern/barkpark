@@ -19,8 +19,9 @@ defmodule BarkparkWeb.ExportController do
        `Ecto.Query.CastError` INSIDE the already-chunked response, where
        `phoenix_ecto`'s CastError→400 mapping cannot reach it. The caller got a
        200 with an empty body and no terminating chunk; nothing was logged.
-       `validate_type/1` now refuses the request with a real 400 while the conn
-       is still unchunked.
+       `parse_types/2` now refuses the request with a real 400 while the conn
+       is still unchunked. `?type=post,author` is a comma list like the Sanity
+       route's `?types`, and a blank `?type=` exports every type.
 
     2. **Say so when the stream fails anyway.** Everything after
        `send_chunked/2` — row decoding, per-type schema resolution, envelope
@@ -37,6 +38,7 @@ defmodule BarkparkWeb.ExportController do
 
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
+  alias Barkpark.Groq.DocumentSource
   alias Barkpark.Repo
   alias BarkparkWeb.{AnonPerspective, ErrorResponse, ReadPerspective}
 
@@ -55,9 +57,9 @@ defmodule BarkparkWeb.ExportController do
   @stream_timeout :timer.minutes(10)
 
   def export(conn, %{"dataset" => dataset} = params) do
-    with {:ok, type} <- validate_type(params["type"]),
+    with {:ok, types} <- parse_types(params["type"], "type"),
          {:ok, perspective} <- resolve_perspective(conn, params) do
-      stream_export(conn, dataset, type, perspective)
+      stream_export(conn, dataset, if(types, do: [types: types], else: []), perspective)
     else
       {:refuse_perspective, value} ->
         # Refused before `send_chunked/2`, the same door and envelope every
@@ -68,25 +70,68 @@ defmodule BarkparkWeb.ExportController do
               "published, drafts and raw"
         )
 
-      :error ->
+      {:error, message} ->
         # Refused BEFORE `send_chunked/2` — the status line is still ours to
         # choose, which is the whole point of validating here rather than
         # letting the cast blow up inside the chunked body.
-        ErrorResponse.emit_custom(
-          conn,
-          400,
-          "invalid_filter",
-          "the `type` filter must be a single string — a repeated or nested " <>
-            "`type` parameter (`?type[]=post`, `?type[k]=post`) is not supported"
-        )
+        ErrorResponse.emit_custom(conn, 400, "invalid_filter", message)
     end
   end
 
-  # `type` is query-string input with nothing to override it, so its SHAPE is
-  # attacker-chosen. Only a bare string (or nothing) may reach the query.
-  defp validate_type(nil), do: {:ok, nil}
-  defp validate_type(type) when is_binary(type), do: {:ok, type}
-  defp validate_type(_other), do: :error
+  # ── Sanity's export, `GET …/v{apiVersion}/data/export/:dataset` ──────────
+  #
+  # What `@sanity/export` and `sanity dataset export` read: every document the
+  # caller may read, one JSON object per line, drafts included, each shaped as
+  # the GROQ API renders a raw document (no `_draft` / `_publishedId`).
+  # `?types=a,b` narrows to those types. Rows, scope, grant and owner narrowing
+  # and field redaction are the /v1 export's; a caller pinned to published
+  # reads stays pinned.
+  @max_types 50
+
+  def sanity_export(conn, %{"dataset" => dataset} = params) do
+    case parse_types(params["types"], "types") do
+      {:ok, types} ->
+        perspective = if AnonPerspective.anon_pinned?(conn), do: :published, else: :raw
+        filter = if(types, do: [types: types], else: []) ++ [shape: &sanity_shape/2]
+        stream_export(conn, dataset, filter, perspective)
+
+      {:error, message} ->
+        ErrorResponse.emit_custom(conn, 400, "invalid_filter", message)
+    end
+  end
+
+  defp sanity_shape(doc, schema) do
+    doc |> DocumentSource.to_sanity() |> DocumentSource.put_item_types(schema)
+  end
+
+  # `?types` here and `?type` on /v1 export: a comma list of at most
+  # @max_types valid type names; blank means every type. The value is
+  # query-string input, so its SHAPE is attacker-chosen: only a bare string
+  # (or nothing) may reach the query.
+  defp parse_types(nil, _param), do: {:ok, nil}
+
+  defp parse_types(raw, param) when is_binary(raw) do
+    names = raw |> String.split(",") |> Enum.map(&String.trim/1) |> Enum.reject(&(&1 == ""))
+
+    cond do
+      names == [] ->
+        {:ok, nil}
+
+      length(names) > @max_types ->
+        {:error, "`#{param}` takes at most #{@max_types} type names, got #{length(names)}"}
+
+      bad = Enum.find(names, &(not type_name?(&1))) ->
+        {:error, "`#{param}` names an invalid type: #{inspect(bad)}"}
+
+      true ->
+        {:ok, Enum.uniq(names)}
+    end
+  end
+
+  defp parse_types(_other, param),
+    do: {:error, "`#{param}` must be one comma-separated string, as in ?#{param}=post,author"}
+
+  defp type_name?(name), do: Regex.match?(~r/\A[A-Za-z0-9_][A-Za-z0-9_.:-]{0,254}\z/, name)
 
   # WHICH LENS, AND WHO GETS WHICH DEFAULT.
   #
@@ -129,8 +174,9 @@ defmodule BarkparkWeb.ExportController do
     end
   end
 
-  defp stream_export(conn, dataset, type, perspective) do
-    opts = if(type, do: [type: type], else: []) ++ [perspective: perspective] ++ scope_opts(conn)
+  defp stream_export(conn, dataset, filter, perspective) do
+    opts = filter ++ [perspective: perspective] ++ scope_opts(conn)
+    type = filter_label(filter)
 
     conn =
       conn
@@ -180,7 +226,7 @@ defmodule BarkparkWeb.ExportController do
         {:error, reason} ->
           Logger.warning(
             "export truncated: client socket closed mid-stream " <>
-              "(dataset=#{dataset} type=#{type || "*"} " <>
+              "(dataset=#{dataset} type=#{type} " <>
               "delivered=#{count(delivered)} reason=#{inspect(reason)}). " <>
               "The 200 was already on the wire — this backup is INCOMPLETE."
           )
@@ -197,7 +243,7 @@ defmodule BarkparkWeb.ExportController do
 
         Logger.warning(
           "export failed mid-stream: " <>
-            "(dataset=#{dataset} type=#{type || "*"} delivered=#{n}). " <>
+            "(dataset=#{dataset} type=#{type} delivered=#{n}). " <>
             "The 200 was already on the wire — this backup is INCOMPLETE. " <>
             Exception.format(:error, error, __STACKTRACE__)
         )
@@ -223,6 +269,13 @@ defmodule BarkparkWeb.ExportController do
   def incomplete_cause(_other), do: "the server raised an error"
 
   defp count(counter), do: :counters.get(counter, 1)
+
+  defp filter_label(filter) do
+    case filter[:types] do
+      nil -> "*"
+      types -> Enum.join(types, ",")
+    end
+  end
 
   # The terminating NDJSON line that distinguishes a truncated dump from a
   # complete one. No `_id`/`_type`, so a restore keyed on document identity

@@ -337,6 +337,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_descriptive_detail(product_node)
     |> put_collateral_detail(product_node)
     |> put_publishing_detail(product_node)
+    |> put_related_material(product_node)
     |> put_product_supplies(product_node)
     |> prune_empties()
   end
@@ -541,6 +542,12 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           |> Enum.map(&parse_supporting_resource/1)
           |> Enum.reject(&empty_map?/1)
 
+        prizes =
+          cd
+          |> xpath(~x"./Prize"l)
+          |> Enum.map(&parse_prize/1)
+          |> Enum.reject(&empty_map?/1)
+
         block =
           %{}
           |> maybe_put("textContents", if(text_contents == [], do: nil, else: text_contents))
@@ -548,6 +555,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
             "supportingResources",
             if(supporting_resources == [], do: nil, else: supporting_resources)
           )
+          |> maybe_put("prizes", if(prizes == [], do: nil, else: prizes))
 
         if empty_map?(block), do: acc, else: Map.put(acc, "collateralDetail", block)
     end
@@ -587,6 +595,16 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> maybe_put("resourceVersions", if(versions == [], do: nil, else: versions))
   end
 
+  defp parse_prize(node) do
+    %{}
+    |> put_scalar(node, "PrizeName", "prizeName")
+    |> put_scalar(node, "PrizeYear", "prizeYear")
+    |> put_scalar(node, "PrizeCountry", "prizeCountry")
+    |> put_scalar(node, "PrizeCode", "prizeCode")
+    |> put_scalar(node, "PrizeStatement", "prizeStatement")
+    |> put_scalar(node, "PrizeJury", "prizeJury")
+  end
+
   defp parse_resource_version(node) do
     %{}
     |> put_scalar(node, "ResourceForm", "resourceForm")
@@ -619,9 +637,18 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           %{}
           |> maybe_put("imprint", if(empty_map?(imprint), do: nil, else: imprint))
           |> maybe_put("publishers", if(publishers == [], do: nil, else: publishers))
+          |> put_scalar(pd, "CityOfPublication", "cityOfPublication")
+          |> put_scalar(pd, "CountryOfPublication", "countryOfPublication")
+          |> put_scalar(pd, "PublishingStatus", "publishingStatus")
+          |> put_scalar(pd, "PublishingStatusNote", "publishingStatusNote")
           |> maybe_put(
             "publishingDates",
             if(publishing_dates == [], do: nil, else: publishing_dates)
+          )
+          |> put_scalar(pd, "LatestReprintNumber", "latestReprintNumber")
+          |> maybe_put(
+            "copyrightStatement",
+            parse_copyright_statement(xpath(pd, ~x"./CopyrightStatement"o))
           )
 
         if empty_map?(block), do: acc, else: Map.put(acc, "publishingDetail", block)
@@ -671,6 +698,45 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "PublisherName", "publisherName")
   end
 
+  # The book schema holds one statement; the first one is read.
+  defp parse_copyright_statement(nil), do: nil
+
+  defp parse_copyright_statement(node) do
+    owners =
+      node
+      |> xpath(~x"./CopyrightOwner"l)
+      |> Enum.map(&parse_copyright_owner/1)
+      |> Enum.reject(&empty_map?/1)
+
+    statement =
+      %{}
+      |> put_scalar(node, "CopyrightYear", "copyrightYear")
+      |> maybe_put("copyrightOwners", if(owners == [], do: nil, else: owners))
+
+    if empty_map?(statement), do: nil, else: statement
+  end
+
+  defp parse_copyright_owner(node) do
+    identifier =
+      case xpath(node, ~x"./CopyrightOwnerIdentifier"o) do
+        nil ->
+          nil
+
+        id_node ->
+          id =
+            %{}
+            |> put_scalar(id_node, "CopyrightOwnerIDType", "copyrightOwnerIDType")
+            |> put_scalar(id_node, "IDValue", "idValue")
+
+          if empty_map?(id), do: nil, else: id
+      end
+
+    %{}
+    |> maybe_put("copyrightOwnerIdentifier", identifier)
+    |> put_scalar(node, "PersonName", "personName")
+    |> put_scalar(node, "CorporateName", "corporateName")
+  end
+
   # ONIX `<Date>` is compact `YYYYMMDD`. The exporter accepts ISO-8601
   # (`YYYY-MM-DD`) and strips dashes on the way out. To round-trip
   # byte-stably, the importer rehydrates compact → ISO so the exporter
@@ -694,6 +760,70 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp compact_to_iso(other), do: other
+
+  # ── RelatedMaterial (RelatedWork*, RelatedProduct*) ─────────────────────
+
+  defp put_related_material(acc, product_node) do
+    case xpath(product_node, ~x"./RelatedMaterial"o) do
+      nil ->
+        acc
+
+      rm ->
+        works =
+          rm
+          |> xpath(~x"./RelatedWork"l)
+          |> Enum.map(&parse_related_work/1)
+          |> Enum.reject(&empty_map?/1)
+
+        products =
+          rm
+          |> xpath(~x"./RelatedProduct"l)
+          |> Enum.map(&parse_related_product/1)
+          |> Enum.reject(&empty_map?/1)
+
+        block =
+          %{}
+          |> maybe_put("relatedWorks", if(works == [], do: nil, else: works))
+          |> maybe_put("relatedProducts", if(products == [], do: nil, else: products))
+
+        if empty_map?(block), do: acc, else: Map.put(acc, "relatedMaterial", block)
+    end
+  end
+
+  defp parse_related_work(node) do
+    id =
+      case xpath(node, ~x"./WorkIdentifier"o) do
+        nil ->
+          %{}
+
+        id_node ->
+          %{}
+          |> put_scalar(id_node, "WorkIDType", "workIDType")
+          |> put_scalar(id_node, "IDValue", "idValue")
+      end
+
+    %{}
+    |> put_scalar(node, "WorkRelationCode", "workRelationCode")
+    |> maybe_put("workIdentifier", if(empty_map?(id), do: nil, else: id))
+  end
+
+  defp parse_related_product(node) do
+    id =
+      case xpath(node, ~x"./ProductIdentifier"o) do
+        nil ->
+          %{}
+
+        id_node ->
+          %{}
+          |> put_scalar(id_node, "ProductIDType", "productIDType")
+          |> put_scalar(id_node, "IDValue", "idValue")
+      end
+
+    %{}
+    |> put_scalar(node, "ProductRelationCode", "productRelationCode")
+    |> maybe_put("productIdentifier", if(empty_map?(id), do: nil, else: id))
+    |> put_scalar(node, "ProductForm", "productForm")
+  end
 
   # ── ProductSupply ───────────────────────────────────────────────────────
 
@@ -757,11 +887,25 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       |> Enum.map(&parse_publisher_representative/1)
       |> Enum.reject(&empty_map?/1)
 
-    maybe_put(
-      %{},
-      "publisherRepresentatives",
-      if(reps == [], do: nil, else: reps)
-    )
+    dates = parse_dates(node, ~x"./MarketDate"l, "MarketDateRole", "marketDateRole")
+
+    %{}
+    |> maybe_put("publisherRepresentatives", if(reps == [], do: nil, else: reps))
+    |> put_scalar(node, "MarketPublishingStatus", "marketPublishingStatus")
+    |> maybe_put("marketDates", if(dates == [], do: nil, else: dates))
+  end
+
+  # `<MarketDate>` / `<SupplyDate>`: the role plus a compact `<Date>`,
+  # rehydrated to ISO like `<PublishingDate>` so export writes it back as is.
+  defp parse_dates(node, path, role_name, role_field) do
+    node
+    |> xpath(path)
+    |> Enum.map(fn date_node ->
+      %{}
+      |> put_scalar(date_node, role_name, role_field)
+      |> maybe_put("date", presence(compact_to_iso(text_at(date_node, ~x"./Date/text()"s))))
+    end)
+    |> Enum.reject(&empty_map?/1)
   end
 
   defp parse_publisher_representative(node) do
@@ -783,16 +927,32 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       |> Enum.map(&parse_price/1)
       |> Enum.reject(&empty_map?/1)
 
+    dates = parse_dates(node, ~x"./SupplyDate"l, "SupplyDateRole", "supplyDateRole")
+
     %{}
     |> maybe_put("supplier", if(empty_map?(supplier), do: nil, else: supplier))
     |> put_scalar(node, "ProductAvailability", "productAvailability")
+    |> maybe_put("supplyDates", if(dates == [], do: nil, else: dates))
     |> maybe_put("prices", if(prices == [], do: nil, else: prices))
     |> put_scalar(node, "UnpricedItemType", "unpricedItemType")
   end
 
+  # The book schema holds one `supplierIdentifier`; the first one is kept.
   defp parse_supplier(node) do
+    identifier =
+      case xpath(node, ~x"./SupplierIdentifier"o) do
+        nil ->
+          nil
+
+        id ->
+          %{}
+          |> put_scalar(id, "SupplierIDType", "supplierIDType")
+          |> put_scalar(id, "IDValue", "idValue")
+      end
+
     %{}
     |> put_scalar(node, "SupplierRole", "supplierRole")
+    |> maybe_put("supplierIdentifier", if(empty_map?(identifier), do: nil, else: identifier))
     |> put_scalar(node, "SupplierName", "supplierName")
   end
 

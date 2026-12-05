@@ -22,8 +22,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
       (`CodelistShape.code?/1`). A list of codelist values reads each row
       the same way, and a row of nothing is not a code either
       (task-98885f8aa1aa21f1);
-    * a reference must name a document of the field's type that exists
-      (`ref?`, the caller's scoped read);
+    * a reference must name a document that exists of one of the field's
+      types, `refType` or Sanity's `to` (`ref?`, the caller's scoped read);
     * an object keeps only the subfields its schema declares, each read the
       same way; a key the schema does not have refuses the paste. A subfield
       the copy does not hold keeps its stored value: that is the save's own
@@ -52,6 +52,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
   alias Barkpark.Content.Forms.CodelistShape
   alias Barkpark.Content.SelectOptions
   alias Barkpark.Content.SlugValue
+  alias BarkparkWeb.Components.FieldInputs
   alias BarkparkWeb.Studio.Desk.FieldClip
 
   @max_bytes 262_144
@@ -263,21 +264,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
     end
   end
 
-  defp fit(%{"type" => "reference", "refType" => type}, value, ref?, _depth)
-       when is_binary(type) do
-    with id when is_binary(id) <- ref_id(value),
-         true <- Regex.match?(~r/\A[A-Za-z0-9._-]{1,200}\z/, id),
-         id = DraftId.published_id(id),
-         true <- ref?.(type, id) do
-      {:ok, id}
-    else
-      _ ->
-        {:error,
-         gettext(
-           "References of type \"%{source}\" is not allowed in reference field that accepts types \"%{target}\"",
-           source: "?",
-           target: type
-         )}
+  # Its types as the form's picker reads them (`refType`, `to`, `refTypes`):
+  # the id must name a document of one of them.
+  defp fit(%{"type" => "reference"} = field, value, ref?, _depth) do
+    case FieldInputs.reference_types(field) do
+      [] -> incompatible()
+      types -> ref_fit(types, value, ref?)
     end
   end
 
@@ -329,6 +321,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste do
        do: unsupported(field)
 
   defp fit(_field, _value, _ref?, _depth), do: incompatible()
+
+  defp ref_fit(types, value, ref?) do
+    with id when is_binary(id) <- ref_id(value),
+         true <- Regex.match?(~r/\A[A-Za-z0-9._-]{1,200}\z/, id),
+         id = DraftId.published_id(id),
+         true <- Enum.any?(types, &ref?.(&1, id)) do
+      {:ok, id}
+    else
+      _ ->
+        {:error,
+         gettext(
+           "References of type \"%{source}\" is not allowed in reference field that accepts types \"%{target}\"",
+           source: "?",
+           target: Enum.join(types, ",")
+         )}
+    end
+  end
 
   defp ref_id(%{"_ref" => id}) when is_binary(id), do: id
   defp ref_id(id) when is_binary(id), do: id

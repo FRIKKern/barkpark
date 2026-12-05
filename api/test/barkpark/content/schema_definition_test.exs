@@ -877,4 +877,104 @@ defmodule Barkpark.Content.SchemaDefinitionTest do
       assert cs.valid?
     end
   end
+
+  # ── field names are unique in their list ──────────────────────────────────
+  #
+  # Two `title` fields were stored and the desk drew two inputs with one id.
+  defp fields_changeset(fields) do
+    SchemaDefinition.changeset(%SchemaDefinition{}, %{
+      "name" => "post",
+      "title" => "Post",
+      "dataset" => "sd_unique",
+      "fields" => fields
+    })
+  end
+
+  defp field_errors(cs), do: for({:fields, {msg, _}} <- cs.errors, do: msg)
+
+  describe "changeset/2 — unique field names" do
+    test "REJECTS two top-level fields with the same name, naming the path" do
+      cs =
+        fields_changeset([
+          %{"name" => "title", "type" => "string"},
+          %{"name" => "body", "type" => "text"},
+          %{"name" => "title", "type" => "string"}
+        ])
+
+      refute cs.valid?
+      assert [msg] = field_errors(cs)
+      assert msg =~ ~s("title": the field name "title" is used 2 times)
+    end
+
+    test "REJECTS a repeated name inside one object" do
+      cs =
+        fields_changeset([
+          %{
+            "name" => "seo",
+            "type" => "composite",
+            "fields" => [
+              %{"name" => "title", "type" => "string"},
+              %{"name" => "title", "type" => "text"}
+            ]
+          }
+        ])
+
+      refute cs.valid?
+      assert [msg] = field_errors(cs)
+      assert msg =~ ~s("seo.title")
+    end
+
+    test "REJECTS a repeated name inside one array member" do
+      cs =
+        fields_changeset([
+          %{
+            "name" => "rows",
+            "type" => "arrayOf",
+            "of" => %{
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "label", "type" => "string"},
+                %{"name" => "label", "type" => "string"}
+              ]
+            }
+          }
+        ])
+
+      refute cs.valid?
+      assert Enum.any?(field_errors(cs), &(&1 =~ ~s("rows[].label")))
+    end
+
+    test "the same name in two different objects is valid" do
+      cs =
+        fields_changeset([
+          %{"name" => "title", "type" => "string"},
+          %{
+            "name" => "seo",
+            "type" => "composite",
+            "fields" => [%{"name" => "title", "type" => "string"}]
+          },
+          %{
+            "name" => "og",
+            "type" => "composite",
+            "fields" => [%{"name" => "title", "type" => "string"}]
+          }
+        ])
+
+      assert cs.valid?
+    end
+
+    test "an unrelated update to a stored row is not blocked" do
+      stored = %SchemaDefinition{
+        name: "post",
+        title: "Post",
+        dataset: "sd_unique",
+        fields: [
+          %{"name" => "title", "type" => "string"},
+          %{"name" => "title", "type" => "string"}
+        ]
+      }
+
+      assert SchemaDefinition.changeset(stored, %{"title" => "Posts"}).valid?
+    end
+  end
 end

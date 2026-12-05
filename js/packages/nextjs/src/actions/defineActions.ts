@@ -3,7 +3,7 @@
 
 import type { BarkparkClient, MutateEnvelope, MutateResult } from '@barkpark/core'
 import { BarkparkAPIError, BarkparkValidationError } from '@barkpark/core'
-import { revalidateTag } from 'next/cache'
+import * as nextCache from 'next/cache'
 import { formatTagPrefix } from '../tag-prefix'
 
 /**
@@ -90,8 +90,35 @@ export interface BarkparkActions {
 // are configured (matches the s15 revalidate ingest grammar), else LEGACY flat
 // `bp:ds:<dataset>` (back-compat).
 function fanOutTags(prefix: string, id: string, type: string): void {
-  revalidateTag(`${prefix}:doc:${id}`)
-  revalidateTag(`${prefix}:type:${type}`)
+  expireTag(`${prefix}:doc:${id}`)
+  expireTag(`${prefix}:type:${type}`)
+}
+
+/** `next/cache` across the peer range: Next 16 adds `updateTag` and a profile argument. */
+interface NextCache {
+  revalidateTag(tag: string, profile: { expire: number }): void
+  updateTag?(tag: string): void
+}
+
+/**
+ * Expire one tag. Next 16's `updateTag` gives read-your-own-writes inside a
+ * Server Action; it throws anywhere else (a Route Handler calling these
+ * actions), so a throw falls back to `revalidateTag`. Next 15 has no
+ * `updateTag`. `revalidateTag` always gets `{ expire: 0 }`: Next 16 deprecates
+ * the one-argument form, Next 15 ignores the second argument. The `in` check
+ * comes before the read so a module without the export is never read for it.
+ */
+function expireTag(tag: string): void {
+  const cache = nextCache as unknown as NextCache
+  if ('updateTag' in cache && typeof cache.updateTag === 'function') {
+    try {
+      cache.updateTag(tag)
+      return
+    } catch {
+      // Not inside a Server Action: expire the tag the other way.
+    }
+  }
+  cache.revalidateTag(tag, { expire: 0 })
 }
 
 /**

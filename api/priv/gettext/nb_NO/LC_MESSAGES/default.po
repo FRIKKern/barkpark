@@ -16181,3 +16181,83 @@ msgstr "Fjern den doble taggen, og behold den ene oppføringen med styrken du me
 #, elixir-autogen, elixir-format
 msgid "Publish blocked — %{detail}"
 msgstr "Publisering blokkert — %{detail}"
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "e.g. %{example}"
+msgstr "f.eks. %{example}"
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Not a valid date. Use the format %{format}."
+msgstr "Ikke en gyldig dato. Bruk formatet %{format}."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish…"
+msgstr "Planlegg publisering…"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish"
+msgstr "Planlegg publisering"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publish the draft of “%{title}” at this time."
+msgstr "Publiser utkastet av «%{title}» på dette tidspunktet."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time (%{zone})"
+msgstr "Dato og klokkeslett (%{zone})"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule"
+msgstr "Planlegg"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publishes %{date} %{time}"
+msgstr "Publiseres %{date} %{time}"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Cancel schedule"
+msgstr "Avbryt planlagt publisering"
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a date and a time."
+msgstr "Velg en dato og et klokkeslett."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a time in the future."
+msgstr "Velg et tidspunkt fram i tid."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "This document already has a scheduled publish."
+msgstr "Dette dokumentet har allerede en planlagt publisering."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "There is no draft to publish."
+msgstr "Det finnes ikke noe utkast å publisere."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "You cannot schedule a publish."
+msgstr "Du kan ikke planlegge en publisering."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The publish could not be scheduled."
+msgstr "Publiseringen kunne ikke planlegges."
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The schedule could not be cancelled."
+msgstr "Den planlagte publiseringen kunne ikke avbrytes."

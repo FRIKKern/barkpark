@@ -92,9 +92,9 @@ describe('generateTypes — per-type mapping spot-checks', () => {
     expect(output).toMatch(/usesTimeState\?:\s*BarkparkReference(?!<)/)
   })
 
-  it('arrayOf composite → Array<{ ... }> (Arena.rimRings)', () => {
-    // rimRings: arrayOf of a composite { y: string }
-    expect(output).toMatch(/rimRings\?:\s*Array<\{\s*y\?:\s*string\s*\}>/)
+  it('arrayOf composite → Array<{ _key?, ... }> (Arena.rimRings)', () => {
+    // rimRings: arrayOf of a composite { y: string }; an array row carries `_key`
+    expect(output).toMatch(/rimRings\?:\s*Array<\{\s*_key\?:\s*string;\s*y\?:\s*string\s*\}>/)
   })
 
   it('array (v1) of string → Array<string> (Goal.papers)', () => {

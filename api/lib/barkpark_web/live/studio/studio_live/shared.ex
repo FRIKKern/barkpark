@@ -1501,12 +1501,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   def parse_idx(idx) when is_binary(idx) do
     case Integer.parse(idx) do
-      {n, _} -> n
-      :error -> 0
+      {n, ""} -> n
+      _ -> nil
     end
   end
 
-  def parse_idx(_), do: 0
+  def parse_idx(_), do: nil
 
   @doc false
   def find_field_by_path(socket, path) do

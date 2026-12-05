@@ -5,7 +5,8 @@
 //
 // Expected:
 //   Server-side fetch hit with next.tags = ['bp:ds:production:_all', 'bp:ds:production:type:post'],
-//   cache: 'force-cache', Accept: application/vnd.barkpark+json.
+//   next.revalidate = 3600 (no cache key: Next takes one of cache and
+//   revalidate), Accept: application/vnd.barkpark+json.
 
 import 'server-only'
 

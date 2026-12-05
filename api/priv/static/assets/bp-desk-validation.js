@@ -20,8 +20,10 @@
 // the focus. A field in an item's dialog opens the dialog first, as the
 // item's preview does.
 //
-// UNDER 600 PX the panel covers the form, so the jump closes the panel first
-// (its own close button) and then focuses the field.
+// UNDER 600 PX the open panel covers the form, as the TanStack Studio's
+// does: a pick keeps it open (the group and path= still follow), and the
+// focus stays on the problem picked, as TanStack's jump finds the field
+// hidden. Closing the panel brings the form back.
 //
 // THE CLOSE. The close button, and the header's Validation button while the
 // panel is open, dispatch `desk:validation-close`. Once the
@@ -42,7 +44,7 @@
   var STEP_MS = 50;
   var jump = 0;
   var lastField = null;
-  var quiet = false;
+  var picking = null;
 
   // The pane that edits: the form's fields are in it.
   function pane() {
@@ -93,8 +95,12 @@
     if (!dialog.open && dialog.showModal) dialog.showModal();
   }
 
+  var ROW = "details.bp-array-item, li[data-row-index]";
+
   // What the jump aims at, in order of preference, or null while nothing of
-  // the field is drawn yet. `item`: the row's index in its array.
+  // the field is drawn yet. `item`: the index of the field's outermost row.
+  // The field itself, by its id; when it is not drawn (a kind that hides
+  // it), the row it sits in, then its array's Add.
   function targets(path, item) {
     var exact = byId(path);
     if (exact) return [exact];
@@ -102,27 +108,42 @@
     if (cut < 0) return null;
     var list = byId(path.slice(0, cut));
     if (!list) return null;
-    var name = path.slice(path.lastIndexOf(".") + 1);
-    var rows = list.querySelectorAll("details.bp-array-item, li[data-row-index]");
-    var row = null;
-    for (var i = 0; i < rows.length; i++) {
-      if (rows[i].getAttribute("data-row-index") === String(item)) {
-        row = rows[i];
-        break;
-      }
-    }
-    var field = null;
-    if (row && path.indexOf("].") > 0) {
-      var inputs = row.querySelectorAll("input:not([type=hidden]), textarea, select");
-      for (var j = 0; j < inputs.length; j++) {
-        if (inputs[j].id.slice(-name.length - 1) === "-" + name) {
-          field = inputs[j];
-          break;
-        }
-      }
-    }
+    var row = rowOf(path) || outerRow(list, item);
     var add = (list.closest(".field") || list.parentElement || list).querySelector(".bp-array-btn-add, [data-add-member-menu] > summary, button[phx-value-op='add']");
-    return [field, row && row.querySelector(":scope > summary, :scope > [data-desk-item-open]"), add, list].filter(Boolean);
+    return [row && row.querySelector(":scope > summary, :scope > [data-desk-item-open]"), add, list].filter(Boolean);
+  }
+
+  // The deepest row on the path that is drawn. A row's inputs are named by
+  // its own path and more (`rows[_key=="a"].items[1].url`), and its rows
+  // sit in each other, so the row at the path's depth around such an input
+  // is it: never a row of an array inside it, never one of the same index
+  // in another array.
+  function rowOf(path) {
+    for (var end = path.lastIndexOf("]"); end > 0; end = path.lastIndexOf("]", end - 1)) {
+      var stem = path.slice(0, end + 1);
+      var inside = startingWith(stem + ".") || startingWith(stem + "[");
+      if (!inside) continue;
+      var around = [];
+      for (var node = inside; node; node = node.parentElement) if (node.matches && node.matches(ROW)) around.unshift(node);
+      var depth = stem.split("[").length - 1;
+      if (around[depth - 1]) return around[depth - 1];
+    }
+    return null;
+  }
+
+  function startingWith(prefix) {
+    var found = pane().querySelectorAll("[id]");
+    for (var i = 0; i < found.length; i++) if (found[i].id.indexOf(prefix) === 0) return found[i];
+    return null;
+  }
+
+  // The array's own row at `item`, not a row of an array inside one.
+  function outerRow(list, item) {
+    var rows = list.querySelectorAll(ROW);
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].getAttribute("data-row-index") === String(item) && rows[i].parentElement.closest(ROW) === list.closest(ROW)) return rows[i];
+    }
+    return null;
   }
 
   function focusOn(list) {
@@ -166,37 +187,35 @@
   }
 
   function goTo(path, item) {
+    picking = path;
     wait(
       function () {
         return targets(path, item);
       },
       function (found) {
-        var close = narrow() && panel() && panel().querySelector("[data-desk-validation-close]");
-        if (!close) return focusOn(found);
-        // The panel covers the form: it closes, then the field is focused.
-        // The click runs the close's own dispatch before it returns, so
-        // `quiet` is held for that call alone.
-        quiet = true;
-        try {
-          close.click();
-        } finally {
-          quiet = false;
-        }
-        wait(
-          function () {
-            return !panel();
-          },
-          function () {
-            focusOn(targets(path, item) || found);
-          }
-        );
+        // Under 600 px the open panel covers the form, as TanStack's
+        // (`.panes[data-narrow] .doc-split:has(> .inspector) > .doc-column`):
+        // a pick keeps it open, and its jump finds the field hidden, so the
+        // focus stays on the problem picked. Never a hidden field, never the body.
+        if (narrow() && panel()) return keepOnPick();
+        return focusOn(found);
       }
     );
   }
 
+  // The picked problem keeps the focus. A patch that drew its button again
+  // left the focus on the body: the button with the same path takes it.
+  function keepOnPick() {
+    var active = document.activeElement;
+    if (active && active !== document.body && shown(active)) return;
+    var picked = picking && panel() && panel().querySelectorAll("button.problem");
+    for (var i = 0; picked && i < picked.length; i++) {
+      if (picked[i].getAttribute("data-desk-problem") === picking && shown(picked[i])) return picked[i].focus();
+    }
+  }
+
   // The panel is closing: once it is gone, the focus is somewhere drawn.
   function closed(buttonId) {
-    if (quiet) return;
     wait(
       function () {
         return !panel();
@@ -223,10 +242,14 @@
     );
   }
 
-  window.addEventListener("desk:goto-field", function (e) {
+  // A pick dispatches it; a document opened with path= in its pane has the
+  // server ask for it (`Desk.FieldPath`).
+  var gotoField = function (e) {
     var detail = e.detail || {};
     if (typeof detail.path === "string" && detail.path) goTo(detail.path, detail.item);
-  });
+  };
+  window.addEventListener("desk:goto-field", gotoField);
+  window.addEventListener("phx:desk-goto-field", gotoField);
 
   window.addEventListener("desk:validation-close", function (e) {
     closed((e.detail && e.detail.button) || "");

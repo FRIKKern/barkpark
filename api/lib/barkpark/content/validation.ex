@@ -145,8 +145,11 @@ defmodule Barkpark.Content.Validation do
     rich_text_shape text_not_string image_shape file_shape
     rect_shape rect_out_of_range missing_type unknown_type
     block_fields_invalid not_in_list list_too_short list_too_long
-    list_not_unique number_too_small number_too_large
+    list_not_unique number_too_small number_too_large not_a_number
+    number_not_positive number_not_negative number_not_greater_than
+    number_not_less_than number_too_precise
     string_too_short string_too_long portable_text_not_portabledoc custom
+    string_wrong_length list_wrong_length string_not_uppercase string_not_lowercase
     cross_validation unknown_desk_icon unknown_desk_preset
     pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
     pt_mark_undeclared pt_style_undeclared pt_list_undeclared pt_level_shape
@@ -1319,8 +1322,26 @@ defmodule Barkpark.Content.Validation do
         do: list_option_findings(f, value, path),
         else: []
 
-    Enum.map(findings, &pair(path, &1)) ++ in_list
+    number_type_findings(f, value, path, level) ++ Enum.map(findings, &pair(path, &1)) ++ in_list
   end
+
+  # Text in a number field (`"abc"`) used to pass with no finding and be
+  # stored as a string: every numeric check is `is_number`-guarded. A wrong
+  # kind of value is a shape finding, so it rides the error pass only: refused
+  # where error findings refuse, a warning on an advise-only write. An unset
+  # value (nil, or the "" Studio writes when an editor clears a number box)
+  # is not judged here, the same as `blank?/1`; `required` owns that.
+  defp number_type_findings(_f, value, _path, _level) when value in [nil, ""], do: []
+
+  defp number_type_findings(%Field{type: type}, value, path, level)
+       when type in ["number", "float"] and not is_number(value),
+       do: shape(level, [{path, "Must be a number", :not_a_number, %{expected: "number"}}])
+
+  defp number_type_findings(%Field{type: "integer"}, value, path, level)
+       when not is_integer(value),
+       do: shape(level, [{path, "Must be a whole number", :not_a_number, %{expected: "integer"}}])
+
+  defp number_type_findings(_f, _value, _path, _level), do: []
 
   @doc """
   The custom object blocks a richText field's vocabulary declares, as
@@ -1515,6 +1536,16 @@ defmodule Barkpark.Content.Validation do
       end
     end)
     |> then(fn acc ->
+      # Sanity's `Rule.length(n)` on an array: exactly n items.
+      case rules do
+        %{"length" => len} when is_integer(len) and n != len ->
+          [f("Must have exactly #{len} items", :list_wrong_length, %{length: len}) | acc]
+
+        _ ->
+          acc
+      end
+    end)
+    |> then(fn acc ->
       # Sanity's `Rule.unique()` on an array (task-bd4b556125fe702e): opt-in, so
       # no schema without `"unique": true` sees a new finding.
       if match?(%{"unique" => true}, rules) and duplicate_items?(list),
@@ -1614,6 +1645,10 @@ defmodule Barkpark.Content.Validation do
     []
     |> number_min(value, rules)
     |> number_max(value, rules)
+    |> number_greater_than(value, rules)
+    |> number_less_than(value, rules)
+    |> number_sign(value, rules)
+    |> number_precision(value, rules)
     |> Enum.reverse()
   end
 
@@ -1634,6 +1669,64 @@ defmodule Barkpark.Content.Validation do
   end
 
   defp number_max(errors, _value, _rules), do: errors
+
+  # Sanity's strict bounds: `greaterThan(n)` and `lessThan(n)` refuse n itself.
+  defp number_greater_than(errors, value, %{"greaterThan" => n}) when is_number(n) do
+    if value <= n,
+      do: [f("Must be greater than #{n}", :number_not_greater_than, %{threshold: n}) | errors],
+      else: errors
+  end
+
+  defp number_greater_than(errors, _value, _rules), do: errors
+
+  defp number_less_than(errors, value, %{"lessThan" => n}) when is_number(n) do
+    if value >= n,
+      do: [f("Must be less than #{n}", :number_not_less_than, %{threshold: n}) | errors],
+      else: errors
+  end
+
+  defp number_less_than(errors, _value, _rules), do: errors
+
+  # As Sanity's Rule: `positive()` is `min(0)`, so 0 passes; `negative()` is
+  # `lessThan(0)`, so 0 fails.
+  defp number_sign(errors, value, rules) do
+    errors =
+      if rules["positive"] == true and value < 0,
+        do: [f("Must be a positive number", :number_not_positive) | errors],
+        else: errors
+
+    if rules["negative"] == true and value >= 0,
+      do: [f("Must be a negative number", :number_not_negative) | errors],
+      else: errors
+  end
+
+  # `precision(n)`: at most n digits after the decimal point.
+  defp number_precision(errors, value, %{"precision" => n})
+       when is_integer(n) and n >= 0 do
+    if decimals(value) > n,
+      do: [f("Max precision is #{n}", :number_too_precise, %{limit: n}) | errors],
+      else: errors
+  end
+
+  defp number_precision(errors, _value, _rules), do: errors
+
+  defp decimals(value) when is_integer(value), do: 0
+
+  defp decimals(value) when is_float(value) do
+    {mantissa, exp} =
+      case String.split(Float.to_string(value), "e") do
+        [m, e] -> {m, String.to_integer(e)}
+        [m] -> {m, 0}
+      end
+
+    frac =
+      case String.split(mantissa, ".") do
+        [_, frac] -> String.trim_trailing(frac, "0")
+        _ -> ""
+      end
+
+    max(String.length(frac) - exp, 0)
+  end
 
   defp field_rules(%Field{raw: raw}, level) when is_map(raw) do
     rules_at(Map.get(raw, "validation") || Map.get(raw, :validation), level)
@@ -1681,6 +1774,8 @@ defmodule Barkpark.Content.Validation do
     |> check_required(value, rules)
     |> check_min(value, rules, field)
     |> check_max(value, rules, field)
+    |> check_length(value, rules)
+    |> check_case(value, rules)
     |> check_pattern(value, rules)
     |> Enum.reverse()
     |> apply_message(rules)
@@ -1752,6 +1847,40 @@ defmodule Barkpark.Content.Validation do
   end
 
   defp check_max(errors, _value, _rules, _field), do: errors
+
+  # Sanity's `Rule.length(n)` on a string: exactly n characters. Like `min`,
+  # an empty string is left to `required`; a non-integer length is a no-op.
+  defp check_length(errors, value, %{"length" => len})
+       when is_binary(value) and byte_size(value) > 0 and is_integer(len) do
+    if String.length(value) != len do
+      [f("Must be exactly #{len} characters", :string_wrong_length, %{length: len}) | errors]
+    else
+      errors
+    end
+  end
+
+  defp check_length(errors, _value, _rules), do: errors
+
+  # Sanity's `uppercase()` / `lowercase()`: the string equals its own upper or
+  # lower case, so digits and punctuation pass.
+  defp check_case(errors, value, rules) when is_binary(value) and byte_size(value) > 0 do
+    errors
+    |> case_finding(
+      rules["uppercase"] == true and value != String.upcase(value),
+      "Must be all uppercase letters",
+      :string_not_uppercase
+    )
+    |> case_finding(
+      rules["lowercase"] == true and value != String.downcase(value),
+      "Must be all lowercase letters",
+      :string_not_lowercase
+    )
+  end
+
+  defp check_case(errors, _value, _rules), do: errors
+
+  defp case_finding(errors, true, message, code), do: [f(message, code) | errors]
+  defp case_finding(errors, false, _message, _code), do: errors
 
   # Sanity's `regex(re, {invert: true})`: a match is the finding and a
   # non-match passes. `invert` is read beside `pattern` or under `options`.

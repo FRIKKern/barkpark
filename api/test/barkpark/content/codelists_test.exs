@@ -359,6 +359,43 @@ defmodule Barkpark.Content.CodelistsTest do
     end
   end
 
+  describe "latest issue" do
+    setup do
+      for {issue, code} <- [{9, "A"}, {10, "B"}] do
+        {:ok, _} =
+          Codelists.register("plugin-a", "plugin-a:issues", %{
+            issue: issue,
+            values: [%{code: code, translations: [%{language: "eng", label: code}]}]
+          })
+      end
+
+      :ok
+    end
+
+    test "issue 10 wins over issue 9 in get, lookup, tree, memberships and list" do
+      assert %Codelist{issue: "10"} = Codelists.get("plugin-a", "plugin-a:issues")
+
+      assert %{value: "B"} = Codelists.lookup("plugin-a", "plugin-a:issues", "B")
+      assert is_nil(Codelists.lookup("plugin-a", "plugin-a:issues", "A"))
+
+      assert [%{value: "B"}] = Codelists.tree("plugin-a", "plugin-a:issues")
+
+      a = {"plugin-a", "plugin-a:issues", "A"}
+      b = {"plugin-a", "plugin-a:issues", "B"}
+      assert Codelists.memberships([a, b]) == %{a => false, b => true}
+
+      assert [%Codelist{issue: "10"} | _] = Codelists.list("plugin-a")
+    end
+
+    test "issues that are not all digits keep string order" do
+      for issue <- ["2024-q2", "2024-q1"] do
+        {:ok, _} = Codelists.register("plugin-a", "plugin-a:dated", %{issue: issue, values: []})
+      end
+
+      assert %Codelist{issue: "2024-q2"} = Codelists.get("plugin-a", "plugin-a:dated")
+    end
+  end
+
   describe "list/1" do
     test "returns codelists registered under a plugin" do
       {:ok, _} = Codelists.register("plugin-a", "plugin-a:one", %{issue: "1", values: []})

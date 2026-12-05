@@ -280,18 +280,31 @@ function validateConfig(config: BarkparkClientConfig): void {
 }
 
 // Convert the structured ListenFilter array into the flat Record<string,unknown>
-// that listen.ts URL encoder expects. Phase 1A listen supports eq-only matching —
-// the `op` is type-pinned to 'eq', and a non-eq
-// op (from an untyped JS caller) is still rejected eagerly here as defense-in-depth.
+// that listen.ts URL encoder expects. The stream matches eq and in (any of); the
+// `op` is type-pinned to those, and any other op (from an untyped JS caller) is
+// still rejected eagerly here as defense-in-depth. An `in` list is sent
+// comma-joined, which is how the server reads "any of", so a value holding a
+// comma would split into two and is refused instead.
 function filtersToRecord(filter: ListenFilter | undefined): Record<string, unknown> | undefined {
   if (!filter || filter.length === 0) return undefined
   const out: Record<string, unknown> = {}
   for (const f of filter) {
-    if (f.op !== 'eq') {
-      throw new BarkparkValidationError(
-        `listen filter op '${f.op}' is not supported in Phase 1A (eq only)`,
-        { field: 'op' },
-      )
+    if (f.op === 'in') {
+      if (
+        !Array.isArray(f.value) ||
+        !f.value.length ||
+        f.value.some((v) => String(v).includes(','))
+      ) {
+        throw new BarkparkValidationError(
+          "listen filter op 'in' takes a non-empty list of values without commas",
+          { field: 'value' },
+        )
+      }
+    } else if (f.op !== 'eq') {
+      const op = (f as { op: unknown }).op // `never` to the compiler; untyped JS still arrives
+      throw new BarkparkValidationError(`listen filter op '${op}' is not supported (eq or in)`, {
+        field: 'op',
+      })
     }
     out[f.field] = f.value
   }

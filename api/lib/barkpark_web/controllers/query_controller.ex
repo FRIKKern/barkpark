@@ -69,13 +69,12 @@ defmodule BarkparkWeb.QueryController do
           bad = unsupported_read_perspective(params) ->
             refuse_read_perspective(conn, bad)
 
-          # Owner ruling #53 (2026-10-03): `?limit=abc` used to answer 200 with
-          # the default page and `?offset=abc` read as page one. A non-integer is
-          # now a 400 naming the parameter; an out-of-range integer is still
-          # clamped below. Same position as the perspective refusal: after the
-          # existence-hiding 404, so it cannot become an existence probe.
+          # Owner ruling #53: a malformed ?limit/?offset/?fields/?order is a 400, after the 404.
           bad = StrictReadParams.malformed_int(params, ["limit", "offset"]) ->
             StrictReadParams.refuse_int(conn, bad)
+
+          bad = StrictReadParams.malformed_shape(params, ["fields", "order"]) ->
+            StrictReadParams.refuse_shape(conn, bad)
 
           true ->
             query_index(conn, dataset, type, params)
@@ -1001,11 +1000,12 @@ defmodule BarkparkWeb.QueryController do
 
       true ->
         cond do
-          # AFTER the two existence-hiding 404s above, never before — otherwise the
-          # refusal answers "this document exists but your perspective is wrong" to
-          # a caller the endpoint is meant to tell nothing. Same ordering as counts/2.
+          # AFTER the two existence-hiding 404s above, so no refusal says the document exists.
           bad = unsupported_read_perspective(params) ->
             refuse_read_perspective(conn, bad)
+
+          bad = StrictReadParams.malformed_shape(params, ["fields"]) ->
+            StrictReadParams.refuse_shape(conn, bad)
 
           true ->
             show_doc(conn, dataset, type, doc_id, params)

@@ -116,7 +116,7 @@ defmodule BarkparkWeb.Studio.DeskPaneTop2Test do
     refute has_element?(view, "#{@pane} > nav")
 
     to = "#{c.base}/#{c.post};#{c.one};#{c.ada},type=#{c.author},parentRefPath=authors"
-    menu = ~s(#{@pane} > .pane-header [role="menu"][id$="-actions"])
+    menu = ~s(#{@pane} [role="menu"][id$="-editor-actions"])
 
     assert has_element?(
              view,
