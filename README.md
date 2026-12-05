@@ -60,7 +60,9 @@ More from the same rig, measured on 11 October 2026 at normal CPU, 4× slower CP
 | Open a reference in the next pane | 13–15 / 35 / 43 ms | 226–252 / 738 / 1,589 ms |
 | Search as you type, last key to first hit | 93 / 113 / 106 ms | 576 / 713 / 2,882 ms |
 
-<sub>How these were measured: Barkpark Studio's Playwright rig (<code>e2e/rig</code>), with headless Chrome at 1440×900 on one Mac. Both sides were production builds: <code>vite preview</code> for Barkpark Studio, and <code>sanity build</code> with <code>sanity preview</code> for Sanity Studio. Both used the same seeded fixtures, with Sanity Studio on Sanity's cloud API and ours on a hosted Barkpark server. The cache was disabled. The chart shows medians of 3. The table shows the range over 3 cold or warm runs, or one value where only one was recorded. Sources: barkpark-studio <a href="https://github.com/FRIKKern/barkpark-studio/pull/607">#607</a> (15 October) and <a href="https://github.com/FRIKKern/barkpark-studio/pull/513">#513</a> (11 October). The raw run files were not kept, and the numbers have not been re-run since. Not measured: Barkpark's API against Sanity's API.</sub>
+<sub>How these were measured: Barkpark Studio's Playwright rig (<code>e2e/rig</code>), with headless Chrome at 1440×900 on one Mac. Both sides were production builds: <code>vite preview</code> for Barkpark Studio, and <code>sanity build</code> with <code>sanity preview</code> for Sanity Studio. Both used the same seeded fixtures, with Sanity Studio on Sanity's cloud API and ours on a hosted Barkpark server. The cache was disabled. The chart shows medians of 3. The table shows the range over 3 cold or warm runs, or one value where only one was recorded. Sources: barkpark-studio <a href="https://github.com/FRIKKern/barkpark-studio/pull/607">#607</a> (15 October) and <a href="https://github.com/FRIKKern/barkpark-studio/pull/513">#513</a> (11 October). The raw run files were not kept, and the numbers have not been re-run since.</sub>
+
+**The API, measured too.** The same 10 GROQ queries went to Barkpark and to Sanity's API over the same 203 documents, from GitHub runners on 1 December 2026. Median server time over all ten was 5 ms for Barkpark and 6 ms for Sanity. Sanity's engine wins the `references()` subquery by about ten times, 33 ms against 334 ms, so its p95 is far lower: 35 ms against 334 ms. With about 200 documents, a larger dataset could rank them differently. [The benchmark, its method and caveats](tooling/groq-bench/README.md).
 
 ### 3. Agents included
 
@@ -78,7 +80,7 @@ More from the same rig, measured on 11 October 2026 at normal CPU, 4× slower CP
 | Editing | The built-in Studio, and Barkpark Studio (51 of 66 journeys) | Sanity Studio |
 | Offline | A local server works without a network | Needs Sanity's API |
 
-**Trade-offs.** Sanity is mature: versioned releases, a large plugin ecosystem, a global CDN, and many teams in production. Barkpark is pre-alpha. It changes daily, its npm packages are previews, and Barkpark Studio still has 15 journeys to sign off. You also run the server yourself, which means updates and backups are yours. The speed numbers above are from October, and both Studios have changed since.
+**Trade-offs.** Sanity is mature: versioned releases, a large plugin ecosystem, a global CDN, and many teams in production. Barkpark is pre-alpha. It changes daily, its npm packages are previews, and Barkpark Studio still has 15 journeys to sign off. You also run the server yourself, which means updates and backups are yours. The Studio numbers above are from October, and both Studios have changed since.
 
 ---
 
@@ -205,34 +207,34 @@ A complete site is the blog starter in [`js/packages/create-barkpark-app/templat
 
 **Where each part stands**
 
-| Part | Status, 1 December 2026 | What it is |
+| Part | Status, 5 December 2026 | What it is |
 |---|---|---|
 | Server and `/v1` API | Works | Elixir and Postgres: content, GROQ, live updates, media, plugins |
 | `bp` | Works. `cli-v1.26.29` | The CLI and terminal Studio: setup, deploy, tasks, MCP |
 | Built-in Studio | Works | Editing in the browser at `/studio`, with Papers, Sheets and Tasks |
 | [Barkpark Studio][st] | 51 of 66 journeys signed off | A Studio held to Sanity Studio's feel, side by side |
 | JS SDK | Preview: core and nextjs `1.0.0-preview.3`, react `1.0.0-preview.1` | `@barkpark/core`, `@barkpark/react`, `@barkpark/nextjs` |
-| [BarkUI](js/packages/barkui) | 19 parts in the showroom | One UI kit for every Barkpark app |
+| [BarkUI](js/packages/barkui) | 22 parts in the showroom | One UI kit for every Barkpark app |
 | [Fluid editor][fe] | 3 of 7 milestones | A page editor where you place blocks freely on a grid |
 | [Barkever][be] | 3 of 8 milestones | Notes and projects for visual thinkers |
 | [BarkBot][bb] | 1 of 8 slices | An AI agent with its own computer |
 | [Barkdown][bd] | Profiles accepted; Paper migration in progress ([roadmap](https://github.com/FRIKKern/barkdown/blob/main/docs/ROADMAP.md)) | A desktop app for notes, agents and browsing |
-| [PortableDoc][pd] | In use; its 8 renderers still differ ([conformance](https://github.com/FRIKKern/portable-doc/blob/main/conformance/CONFORMANCE.md)) | One document format for every app |
+| [PortableDoc][pd] | In use; 6 renderers are checked against its goldens, and they still differ ([conformance](https://github.com/FRIKKern/portable-doc/blob/main/conformance/CONFORMANCE.md)) | One document format for every app |
 
 ---
 
 ## News
 
 <!-- news:start -->
-**Monday 30 November.** Besides BarkUI's own, 61 pull requests merged, 24 of them on keeping every editor's words in rows. While A's save has not landed, B's move, add or removal of a row now stands, inside sections too, and A's caret and rich text editor stay in A's row when B moves rows. The open editor keeps the save that committed last, and Discard no longer deletes a newer draft A never saw. A desk re-open within 30 s reads nothing, and a taken paper URL is named, in Norwegian too. [The full day](docs/news/2026-11-30.md)
-- **Rows another editor changed:** on an unsaved list B's move, add or removal stands, in sections too; A's caret and rich text editor stay in A's row ([#31254](https://github.com/FRIKKern/barkpark/pull/31254), [#31264](https://github.com/FRIKKern/barkpark/pull/31264), [#29943](https://github.com/FRIKKern/barkpark/pull/29943), [#30690](https://github.com/FRIKKern/barkpark/pull/30690))
-- **The newest save:** the open editor keeps the save that committed last; Discard keeps a draft A never saw ([#30694](https://github.com/FRIKKern/barkpark/pull/30694), [#31229](https://github.com/FRIKKern/barkpark/pull/31229), [#29825](https://github.com/FRIKKern/barkpark/pull/29825), [#30020](https://github.com/FRIKKern/barkpark/pull/30020))
-- **Desk and Papers:** a re-open within 30 s reads nothing; a schema change shows at the next click; a taken paper URL is named, in Norwegian too ([#29509](https://github.com/FRIKKern/barkpark/pull/29509), [#30010](https://github.com/FRIKKern/barkpark/pull/30010), [#30026](https://github.com/FRIKKern/barkpark/pull/30026), [#31236](https://github.com/FRIKKern/barkpark/pull/31236))
+**Thursday 3 December.** Besides BarkUI's own, 8 pull requests merged. The bp command line can copy a dataset into another on the same server, carry its media files across, download media, read a GROQ query from a file and draw it as a table, and check every stored document against its schema. Image transforms take AVIF, TIFF and HEIC originals, and Sanity's transactions API lists a document's changes. The dog with its tongue out is on the README banners and on the login, Studio and Cloud pages. [The full day](docs/news/2026-12-03.md)
+- **The command line:** bp migrate --to-dataset copies production into staging, --media too; bp media download saves files; bp doc groq takes a file, -o table and --watch; bp doc validate lists failing documents ([#34168](https://github.com/FRIKKern/barkpark/pull/34168), [#34199](https://github.com/FRIKKern/barkpark/pull/34199), [#34180](https://github.com/FRIKKern/barkpark/pull/34180), [#34238](https://github.com/FRIKKern/barkpark/pull/34238))
+- **Media and Sanity's ways:** transforms and presets render AVIF, TIFF and HEIC, and a source past a cap is 400 naming the limit; the transactions API streams a document's changes as NDJSON ([#34193](https://github.com/FRIKKern/barkpark/pull/34193), [#34243](https://github.com/FRIKKern/barkpark/pull/34243))
+- **The dog mark:** the banners and the login, Studio and Cloud pages draw the ink dog with its rose tongue ([#34142](https://github.com/FRIKKern/barkpark/pull/34142), [#34143](https://github.com/FRIKKern/barkpark/pull/34143))
 
-**Sunday 29 November.** 35 pull requests merged, 24 of them on keeping every editor's words when a document changes under them. A post sent before A's page heard B move, add or remove rows keeps B's rows, and Remove and the moves act on the row A clicked. After a rejoin, as on a deploy, a row's rich text typed while away is saved with no false banner, and a hold shows B's words. A desk document now loads in its type's form, and a warm re-open's median fell from 49 to 67 ms to 38 ms. [The full day](docs/news/2026-11-29.md)
-- **Rows another editor changed:** a post from before B's move, add or removal keeps B's rows; Remove and the moves go by key; stale words go to the banner ([#29385](https://github.com/FRIKKern/barkpark/pull/29385), [#29395](https://github.com/FRIKKern/barkpark/pull/29395), [#29442](https://github.com/FRIKKern/barkpark/pull/29442), [#29425](https://github.com/FRIKKern/barkpark/pull/29425))
-- **After a rejoin:** rich text typed while away is saved, no false banner; a hold shows B's words; B's row note is not written over ([#29411](https://github.com/FRIKKern/barkpark/pull/29411), [#29472](https://github.com/FRIKKern/barkpark/pull/29472), [#29476](https://github.com/FRIKKern/barkpark/pull/29476), [#29392](https://github.com/FRIKKern/barkpark/pull/29392))
-- **Desk and Papers:** a document loads in its type's form, labels where the editor's land; warm re-open 38 ms; one project owns a paper URL ([#29465](https://github.com/FRIKKern/barkpark/pull/29465), [#29485](https://github.com/FRIKKern/barkpark/pull/29485), [#29492](https://github.com/FRIKKern/barkpark/pull/29492), [#29417](https://github.com/FRIKKern/barkpark/pull/29417))
+**Wednesday 2 December.** Besides BarkUI's own, 24 pull requests merged. A desk list past 150 rows now draws only the rows near the view: grown to 2,000 rows, the page holds 2,384 nodes, down from 24,462. A Validation pick lands on the right field, after a reload too, and A's Remove of a tree code no longer wipes B's newer pick. Listen sends the previous document, webhooks hear media events, and a bad image or GROQ parameter answers 400, not 500. [The full day](docs/news/2026-12-02.md)
+- **Desk:** a long list draws only rows near the view; a Validation pick, or a reload with path=, focuses its field; a date-time is a text box ([#33103](https://github.com/FRIKKern/barkpark/pull/33103), [#32727](https://github.com/FRIKKern/barkpark/pull/32727), [#32805](https://github.com/FRIKKern/barkpark/pull/32805), [#32831](https://github.com/FRIKKern/barkpark/pull/32831))
+- **Live, media and GROQ:** listen sends previous and resultRev; webhooks take media events; a reverse-reference count reads its set once ([#34099](https://github.com/FRIKKern/barkpark/pull/34099), [#33962](https://github.com/FRIKKern/barkpark/pull/33962), [#33803](https://github.com/FRIKKern/barkpark/pull/33803), [#33598](https://github.com/FRIKKern/barkpark/pull/33598))
+- **Refused right, and bp:** w[x]=1 or a $param map answers 400, not 500; bp media upload takes a folder; bp listen takes the API's filters ([#33845](https://github.com/FRIKKern/barkpark/pull/33845), [#33865](https://github.com/FRIKKern/barkpark/pull/33865), [#33931](https://github.com/FRIKKern/barkpark/pull/33931), [#33956](https://github.com/FRIKKern/barkpark/pull/33956))
 <!-- news:end -->
 
 Earlier: [weekly editions](CHANGELOG.md)
@@ -243,7 +245,7 @@ Earlier: [weekly editions](CHANGELOG.md)
 
 - **Start with** [`AGENTS.md`](AGENTS.md) and [`CLAUDE.md`](CLAUDE.md). Coding agents read them first, and people should too.
 - **Every pull request names an active task** on a `Task:` line, and a required check holds the merge until it does ([task system](docs/setup/TASK-SYSTEM.md)).
-- **Docs:** [index](docs/INDEX.md) · [concepts](docs/learn/README.md) · [plugins](docs/cards/plugins.md) · [principles](docs/PHILOSOPHY.md) · [JavaScript docs site](js/docs/README.md)
+- **Docs:** [index](docs/INDEX.md) · [concepts](docs/learn/README.md) · [plugins](docs/cards/plugins.md) · [principles](docs/PHILOSOPHY.md) · [JavaScript docs site](js/docs/README.md) · [GROQ vs Sanity, measured](tooling/groq-bench/README.md)
 - **The family:** [Studio][st], the editing room · [Barkdown][bd], notes, agents and browsing on the desktop · [Barkever][be], notes and projects for visual thinkers · [PortableDoc][pd], one document format for every app · [Fluid editor][fe], a grid where blocks go anywhere · [BarkBot][bb], an AI agent with its own computer.
 
 [Apache-2.0 licensed](LICENSE).

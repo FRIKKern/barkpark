@@ -2,9 +2,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
   @moduledoc """
   Builds the ONIX 3.0 `<PublishingDetail>` block.
 
-  Children for WI4 (subset of the ONIX 3.0 PublishingDetail content model;
-  remaining fields — countryOfPublication, copyrightStatement, salesRights —
-  are deferred to later WIs / Phase 8):
+  Children, in XSD sequence order (salesRights is still deferred):
 
     * `<Imprint>` — from `book.publishingDetail.imprint`. Carries the
       imprint identifier (NameCodeType + IDValue, when present) followed by
@@ -12,11 +10,17 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
     * `<Publisher>` — one element per `book.publishingDetail.publishers[]`
       entry. Includes `<PublishingRole>` (List 45, defaults to `01`
       "Publisher" when book.json omits it) and `<PublisherName>`.
+    * `<CityOfPublication>`, `<CountryOfPublication>` (List 91).
+    * `<PublishingStatus>` (List 64) and `<PublishingStatusNote>`; the note
+      is written only after a status, as the XSD requires.
     * `<PublishingDate>` — one element per `book.publishingDetail.publishingDates[]`
       entry. `<PublishingDateRole>` defaults to `01` (Publication date) when
       book.json omits it. The `<Date>` element is emitted in compact ONIX
       `YYYYMMDD` format — ISO-8601 inputs (`YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SSZ`)
       are stripped of dashes / time component before emission.
+    * `<LatestReprintNumber>`.
+    * `<CopyrightStatement>` — `<CopyrightYear>` then one `<CopyrightOwner>`
+      per `copyrightStatement.copyrightOwners[]` entry.
 
   Returns `nil` when none of the children produce output, so the Product
   orchestrator can drop the empty wrapper rather than emit `<PublishingDetail/>`
@@ -36,7 +40,12 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
       [
         build_imprint(Map.get(pd, "imprint")),
         build_publishers(Map.get(pd, "publishers", [])),
-        build_publishing_dates(Map.get(pd, "publishingDates", []))
+        maybe_element(:CityOfPublication, trimmed(Map.get(pd, "cityOfPublication"))),
+        maybe_element(:CountryOfPublication, trimmed(Map.get(pd, "countryOfPublication"))),
+        build_publishing_status(pd),
+        build_publishing_dates(Map.get(pd, "publishingDates", [])),
+        maybe_element(:LatestReprintNumber, trimmed(Map.get(pd, "latestReprintNumber"))),
+        build_copyright_statement(Map.get(pd, "copyrightStatement"))
       ]
       |> List.flatten()
       |> Enum.reject(&is_nil/1)
@@ -147,6 +156,76 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
 
   defp build_publisher_identifier(_), do: nil
 
+  # ---- PublishingStatus (list 64) ------------------------------------------
+
+  # XSD: (PublishingStatus, PublishingStatusNote*)? — a note without a status
+  # is invalid, so it is dropped.
+  defp build_publishing_status(pd) do
+    case trimmed(Map.get(pd, "publishingStatus")) do
+      nil ->
+        nil
+
+      status ->
+        [
+          XmlBuilder.element(:PublishingStatus, status),
+          maybe_element(:PublishingStatusNote, trimmed(Map.get(pd, "publishingStatusNote")))
+        ]
+    end
+  end
+
+  # ---- CopyrightStatement ---------------------------------------------------
+
+  # XSD: (CopyrightYear+, CopyrightOwner*) | CopyrightOwner+
+  defp build_copyright_statement(statement) when is_map(statement) do
+    owners =
+      case Map.get(statement, "copyrightOwners") do
+        list when is_list(list) ->
+          list |> Enum.filter(&is_map/1) |> Enum.map(&build_copyright_owner/1)
+
+        _ ->
+          []
+      end
+
+    children =
+      [maybe_element(:CopyrightYear, trimmed(Map.get(statement, "copyrightYear"))) | owners]
+      |> Enum.reject(&is_nil/1)
+
+    case children do
+      [] -> nil
+      _ -> XmlBuilder.element(:CopyrightStatement, children)
+    end
+  end
+
+  defp build_copyright_statement(_), do: nil
+
+  # XSD: (CopyrightOwnerIdentifier+, (PersonName | CorporateName)?)
+  #      | PersonName | CorporateName
+  defp build_copyright_owner(owner) do
+    id = Map.get(owner, "copyrightOwnerIdentifier")
+    id = if is_map(id), do: id, else: %{}
+    type = trimmed(Map.get(id, "copyrightOwnerIDType"))
+    value = trimmed(Map.get(id, "idValue"))
+
+    id_block =
+      if type && value do
+        XmlBuilder.element(:CopyrightOwnerIdentifier, [
+          XmlBuilder.element(:CopyrightOwnerIDType, type),
+          XmlBuilder.element(:IDValue, value)
+        ])
+      end
+
+    name =
+      case trimmed(Map.get(owner, "personName")) do
+        nil -> maybe_element(:CorporateName, trimmed(Map.get(owner, "corporateName")))
+        person -> XmlBuilder.element(:PersonName, person)
+      end
+
+    case Enum.reject([id_block, name], &is_nil/1) do
+      [] -> nil
+      children -> XmlBuilder.element(:CopyrightOwner, children)
+    end
+  end
+
   # ---- PublishingDate (list 163) --------------------------------------------
 
   defp build_publishing_dates(list) when is_list(list) do
@@ -173,6 +252,18 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
           XmlBuilder.element(:PublishingDateRole, role_code),
           build_date_element(compact)
         ])
+    end
+  end
+
+  @doc """
+  Build a `<Date>` element from an ISO or compact date, or `nil` when blank.
+  Shared with `ProductSupply` for `<MarketDate>` and `<SupplyDate>`.
+  """
+  @spec date_element(term()) :: any() | nil
+  def date_element(value) do
+    case format_compact_date(value) do
+      nil -> nil
+      compact -> build_date_element(compact)
     end
   end
 
@@ -221,6 +312,16 @@ defmodule Barkpark.Plugins.OnixEdit.Export.PublishingDetail do
   defp maybe_element(_tag, blank) when blank in [nil, ""], do: nil
   defp maybe_element(tag, value) when is_binary(value), do: XmlBuilder.element(tag, value)
   defp maybe_element(tag, value), do: XmlBuilder.element(tag, to_string(value))
+
+  defp trimmed(value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> nil
+      v -> v
+    end
+  end
+
+  defp trimmed(value) when is_integer(value), do: Integer.to_string(value)
+  defp trimmed(_), do: nil
 
   defp blank?(nil), do: true
   defp blank?(""), do: true

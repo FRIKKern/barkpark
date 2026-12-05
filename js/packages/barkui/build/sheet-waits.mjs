@@ -11,21 +11,14 @@
 // while it measures under `needs`, saying in `until` what ends it; `task` is the
 // sheet's work that ends it. The id stays in the data and on the line's element,
 // never in its text: a page or a picture that prints it goes false when the task closes.
-const MUTED_ON_PRIMARY = { surface: 'primary', text: '--ui-muted-foreground', ground: '--ui-background', needs: 4.5, until: 'the sheet makes muted text on the primary surface readable in every skin', task: 'task-6617f9ae509c43d9' }
+//
+// Today none wait: the sheet delivers every pair. A wait has these keys, as
+// tests/page.test.mjs plants one: { skin, scheme, surface, text, ground,
+// measured, needs, until, task }.
+export const SHEET_WAITS = []
 
-export const SHEET_WAITS = [
-  { skin: 'evergreen', scheme: 'light', measured: 3.78 },
-  { skin: 'charple', scheme: 'light', measured: 3.76 },
-  { skin: 'charple', scheme: 'dark', measured: 3.77 },
-  { skin: 'ember', scheme: 'light', measured: 3.75 },
-  { skin: 'ember', scheme: 'dark', measured: 3.77 },
-  { skin: 'fjord', scheme: 'light', measured: 3.75 },
-  { skin: 'iris', scheme: 'light', measured: 3.75 },
-  { skin: 'iris', scheme: 'dark', measured: 3.75 },
-].map((w) => ({ ...MUTED_ON_PRIMARY, ...w }))
-
-/** The waits of one view. */
-export const waitsFor = (skin, scheme, surface) => SHEET_WAITS.filter((w) => w.skin === skin && w.scheme === scheme && w.surface === surface)
+/** The waits of one view, from `waits` (the sheet's own by default). */
+export const waitsFor = (skin, scheme, surface, waits = SHEET_WAITS) => waits.filter((w) => w.skin === skin && w.scheme === scheme && w.surface === surface)
 
 /** The line the showroom prints for a wait, with what the last run measured there. */
 export const waitLine = (w, now) =>

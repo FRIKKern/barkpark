@@ -81,6 +81,17 @@ export interface ListenOptions {
    * its published and its `drafts.` spelling.
    */
   ids?: readonly string[]
+  /**
+   * A GROQ `*[<filter>]`, sent as `?query=`. Only mutations whose document
+   * matches before or after the change arrive, each carrying `transition`
+   * (`appear`, `update` or `disappear`). Only the filter narrows: a projection
+   * or slice after it is ignored by the stream.
+   */
+  query?: string
+  /** Parameters for `query`, each sent as `$name=<JSON>`. Unused without `query`. */
+  params?: Record<string, unknown>
+  /** `false` sends `includeResult=false`: events then carry no `result`. */
+  includeResult?: boolean
   onUnsubscribe?: () => void
   /**
    * Max reconnect attempts after an *error* (clean stream close doesn't count).
@@ -273,6 +284,12 @@ export function createListenHandle<T = BarkparkDocument>(
                 )
               }
             }
+            if (opts?.query) {
+              url.searchParams.set('query', opts.query)
+              for (const [k, v] of Object.entries(opts.params ?? {}))
+                url.searchParams.set('$' + k, JSON.stringify(v))
+            }
+            if (opts?.includeResult === false) url.searchParams.set('includeResult', 'false')
 
             const headers: Record<string, string> = {
               Accept: 'text/event-stream',
@@ -614,6 +631,8 @@ function buildListenEvent<T>(
   if ('result' in payload && payload['result'] !== undefined) {
     evt.result = payload['result'] as T
   }
+  const t = payload['transition']
+  if (t === 'appear' || t === 'update' || t === 'disappear') evt.transition = t
   if (Array.isArray(payload['syncTags'])) {
     evt.syncTags = (payload['syncTags'] as unknown[]).filter(
       (x): x is string => typeof x === 'string',

@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="604" viewBox="0 0 760 604" role="img" aria-labelledby="t d">
+<title id="t">GROQ round trip from a GitHub runner</title><desc id="d">Warm requests. Barkpark on the same runner (no network); Sanity over the internet (2026-12-01). Filter by type: Barkpark (local) 9 ms, Sanity API 152 ms, Sanity API CDN 19.4 ms; Slug lookup: Barkpark (local) 8.8 ms, Sanity API 109.8 ms, Sanity API CDN 13 ms; Order + slice: Barkpark (local) 8.3 ms, Sanity API 119.8 ms, Sanity API CDN 12.3 ms; Projection + count(): Barkpark (local) 8.8 ms, Sanity API 155.7 ms, Sanity API CDN 10.1 ms; Reference join (-&gt;): Barkpark (local) 9.4 ms, Sanity API 160.9 ms, Sanity API CDN 17 ms; Nested array + join: Barkpark (local) 9 ms, Sanity API 150.3 ms, Sanity API CDN 11.1 ms; count(): Barkpark (local) 6.7 ms, Sanity API 145.3 ms, Sanity API CDN 13.7 ms; Text match: Barkpark (local) 12.1 ms, Sanity API 154.6 ms, Sanity API CDN 14.5 ms; references() subquery: Barkpark (local) 337.9 ms, Sanity API 156.4 ms, Sanity API CDN 14.5 ms; Whole document by _id: Barkpark (local) 6.3 ms, Sanity API 141.5 ms, Sanity API CDN 9.7 ms</desc>
+<style>
+  svg{--bg:#ffffff;--ink:#1a1a1a;--ink2:#5c5c5c;--muted:#8a8a8a;--grid:#e6e6e6;--s0:#1a1a1a;--s1:#8c8c8c;--s2:#c4c4c4;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+  @media (prefers-color-scheme: dark){svg{--bg:#0d1117;--ink:#f0f0f0;--ink2:#b0b0b0;--muted:#8a8a8a;--grid:#2a2f36;--s0:#f0f0f0;--s1:#8f8f8f;--s2:#525252}}
+  .bg{fill:var(--bg)}.t{fill:var(--ink);font-size:15px;font-weight:600}.st{fill:var(--ink2);font-size:12px}
+  .lab{fill:var(--ink);font-size:12px}.tick{fill:var(--muted);font-size:11px}.val{fill:var(--ink2);font-size:10.5px}
+  .grid{stroke:var(--grid);stroke-width:1}.brk{stroke:var(--bg);stroke-width:2.5}
+  .s0{fill:var(--s0)}.s1{fill:var(--s1)}.s2{fill:var(--s2)}
+</style>
+<rect class="bg" width="760" height="604" rx="6"/>
+<text class="t" x="16" y="26">GROQ round trip from a GitHub runner</text>
+<text class="st" x="16" y="45">Warm requests. Barkpark on the same runner (no network); Sanity over the internet (2026-12-01)</text>
+<rect class="s0" x="190" y="56" width="10" height="10" rx="2"/><text class="lab" x="205" y="65">Barkpark (local)</text>
+<rect class="s1" x="324" y="56" width="10" height="10" rx="2"/><text class="lab" x="339" y="65">Sanity API</text>
+<rect class="s2" x="416" y="56" width="10" height="10" rx="2"/><text class="lab" x="431" y="65">Sanity API CDN</text>
+<text class="tick" x="736" y="65" text-anchor="end">median (p50); p95 in the table</text>
+<line class="grid" x1="190" x2="190" y1="74" y2="564"/>
+<text class="tick" x="190" y="580" text-anchor="middle">0</text>
+<line class="grid" x1="306.5" x2="306.5" y1="74" y2="564"/>
+<text class="tick" x="306.5" y="580" text-anchor="middle">100</text>
+<line class="grid" x1="423" x2="423" y1="74" y2="564"/>
+<text class="tick" x="423" y="580" text-anchor="middle">200</text>
+<line class="grid" x1="539.5" x2="539.5" y1="74" y2="564"/>
+<text class="tick" x="539.5" y="580" text-anchor="middle">300</text>
+<line class="grid" x1="656" x2="656" y1="74" y2="564"/>
+<text class="tick" x="656" y="580" text-anchor="middle">400</text>
+<text class="tick" x="736" y="596" text-anchor="end">ms</text>
+<text class="lab" x="180" y="99" text-anchor="end">Filter by type</text>
+<path class="s0" d="M190,78h7.485000000000014a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-7.485000000000014z"><title>Filter by type, Barkpark (local): p50 9 ms, p95 16.2 ms</title></path>
+<text class="val" x="205.485" y="87">9</text>
+<path class="s1" d="M190,90h174.08000000000004a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-174.08000000000004z"><title>Filter by type, Sanity API: p50 152 ms, p95 161.8 ms</title></path>
+<text class="val" x="372.08000000000004" y="99">152</text>
+<path class="s2" d="M190,102h19.601a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-19.601z"><title>Filter by type, Sanity API CDN: p50 19.4 ms, p95 22.9 ms</title></path>
+<text class="val" x="217.601" y="111">19.4</text>
+<text class="lab" x="180" y="147" text-anchor="end">Slug lookup</text>
+<path class="s0" d="M190,126h7.2520000000000095a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-7.2520000000000095z"><title>Slug lookup, Barkpark (local): p50 8.8 ms, p95 10.7 ms</title></path>
+<text class="val" x="205.252" y="135">8.8</text>
+<path class="s1" d="M190,138h124.91699999999997a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-124.91699999999997z"><title>Slug lookup, Sanity API: p50 109.8 ms, p95 164.2 ms</title></path>
+<text class="val" x="322.917" y="147">109.8</text>
+<path class="s2" d="M190,150h12.14500000000001a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-12.14500000000001z"><title>Slug lookup, Sanity API CDN: p50 13 ms, p95 22.6 ms</title></path>
+<text class="val" x="210.145" y="159">13</text>
+<text class="lab" x="180" y="195" text-anchor="end">Order + slice</text>
+<path class="s0" d="M190,174h6.669499999999999a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-6.669499999999999z"><title>Order + slice, Barkpark (local): p50 8.3 ms, p95 10 ms</title></path>
+<text class="val" x="204.6695" y="183">8.3</text>
+<path class="s1" d="M190,186h136.567a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-136.567z"><title>Order + slice, Sanity API: p50 119.8 ms, p95 164 ms</title></path>
+<text class="val" x="334.567" y="195">119.8</text>
+<path class="s2" d="M190,198h11.329499999999996a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-11.329499999999996z"><title>Order + slice, Sanity API CDN: p50 12.3 ms, p95 22.1 ms</title></path>
+<text class="val" x="209.3295" y="207">12.3</text>
+<text class="lab" x="180" y="243" text-anchor="end">Projection + count()</text>
+<path class="s0" d="M190,222h7.2520000000000095a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-7.2520000000000095z"><title>Projection + count(), Barkpark (local): p50 8.8 ms, p95 10 ms</title></path>
+<text class="val" x="205.252" y="231">8.8</text>
+<path class="s1" d="M190,234h178.39049999999997a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-178.39049999999997z"><title>Projection + count(), Sanity API: p50 155.7 ms, p95 166.2 ms</title></path>
+<text class="val" x="376.3905" y="243">155.7</text>
+<path class="s2" d="M190,246h8.766500000000008a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-8.766500000000008z"><title>Projection + count(), Sanity API CDN: p50 10.1 ms, p95 20.1 ms</title></path>
+<text class="val" x="206.7665" y="255">10.1</text>
+<text class="lab" x="180" y="291" text-anchor="end">Reference join (-&gt;)</text>
+<path class="s0" d="M190,270h7.950999999999993a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-7.950999999999993z"><title>Reference join (-&gt;), Barkpark (local): p50 9.4 ms, p95 11 ms</title></path>
+<text class="val" x="205.951" y="279">9.4</text>
+<path class="s1" d="M190,282h184.44850000000002a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-184.44850000000002z"><title>Reference join (-&gt;), Sanity API: p50 160.9 ms, p95 169.3 ms</title></path>
+<text class="val" x="382.4485" y="291">160.9</text>
+<path class="s2" d="M190,294h16.805000000000007a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-16.805000000000007z"><title>Reference join (-&gt;), Sanity API CDN: p50 17 ms, p95 22.9 ms</title></path>
+<text class="val" x="214.805" y="303">17</text>
+<text class="lab" x="180" y="339" text-anchor="end">Nested array + join</text>
+<path class="s0" d="M190,318h7.485000000000014a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-7.485000000000014z"><title>Nested array + join, Barkpark (local): p50 9 ms, p95 10.2 ms</title></path>
+<text class="val" x="205.485" y="327">9</text>
+<path class="s1" d="M190,330h172.09950000000003a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-172.09950000000003z"><title>Nested array + join, Sanity API: p50 150.3 ms, p95 190.3 ms</title></path>
+<text class="val" x="370.09950000000003" y="339">150.3</text>
+<path class="s2" d="M190,342h9.9315a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-9.9315z"><title>Nested array + join, Sanity API CDN: p50 11.1 ms, p95 19.5 ms</title></path>
+<text class="val" x="207.9315" y="351">11.1</text>
+<text class="lab" x="180" y="387" text-anchor="end">count()</text>
+<path class="s0" d="M190,366h4.805499999999995a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-4.805499999999995z"><title>count(), Barkpark (local): p50 6.7 ms, p95 7.9 ms</title></path>
+<text class="val" x="202.8055" y="375">6.7</text>
+<path class="s1" d="M190,378h166.2745a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-166.2745z"><title>count(), Sanity API: p50 145.3 ms, p95 198.9 ms</title></path>
+<text class="val" x="364.2745" y="387">145.3</text>
+<path class="s2" d="M190,390h12.960499999999996a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-12.960499999999996z"><title>count(), Sanity API CDN: p50 13.7 ms, p95 23.7 ms</title></path>
+<text class="val" x="210.9605" y="399">13.7</text>
+<text class="lab" x="180" y="435" text-anchor="end">Text match</text>
+<path class="s0" d="M190,414h11.096499999999992a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-11.096499999999992z"><title>Text match, Barkpark (local): p50 12.1 ms, p95 13.8 ms</title></path>
+<text class="val" x="209.0965" y="423">12.1</text>
+<path class="s1" d="M190,426h177.10899999999998a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-177.10899999999998z"><title>Text match, Sanity API: p50 154.6 ms, p95 172.9 ms</title></path>
+<text class="val" x="375.109" y="435">154.6</text>
+<path class="s2" d="M190,438h13.892499999999984a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-13.892499999999984z"><title>Text match, Sanity API CDN: p50 14.5 ms, p95 19.2 ms</title></path>
+<text class="val" x="211.89249999999998" y="447">14.5</text>
+<text class="lab" x="180" y="483" text-anchor="end">references() subquery</text>
+<path class="s0" d="M190,462h390.6535a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-390.6535z"><title>references() subquery, Barkpark (local): p50 337.9 ms, p95 390.2 ms</title></path>
+<text class="val" x="588.6535" y="471">337.9</text>
+<path class="s1" d="M190,474h179.20600000000002a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-179.20600000000002z"><title>references() subquery, Sanity API: p50 156.4 ms, p95 221.5 ms</title></path>
+<text class="val" x="377.206" y="483">156.4</text>
+<path class="s2" d="M190,486h13.892499999999984a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-13.892499999999984z"><title>references() subquery, Sanity API CDN: p50 14.5 ms, p95 22.4 ms</title></path>
+<text class="val" x="211.89249999999998" y="495">14.5</text>
+<text class="lab" x="180" y="531" text-anchor="end">Whole document by _id</text>
+<path class="s0" d="M190,510h4.339499999999987a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-4.339499999999987z"><title>Whole document by _id, Barkpark (local): p50 6.3 ms, p95 7 ms</title></path>
+<text class="val" x="202.3395" y="519">6.3</text>
+<path class="s1" d="M190,522h161.84749999999997a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-161.84749999999997z"><title>Whole document by _id, Sanity API: p50 141.5 ms, p95 173.5 ms</title></path>
+<text class="val" x="359.84749999999997" y="531">141.5</text>
+<path class="s2" d="M190,534h8.3005a3,3 0 0 1 3,3v4a3,3 0 0 1 -3,3h-8.3005z"><title>Whole document by _id, Sanity API CDN: p50 9.7 ms, p95 19.6 ms</title></path>
+<text class="val" x="206.3005" y="543">9.7</text>
+</svg>

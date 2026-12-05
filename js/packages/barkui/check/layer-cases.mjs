@@ -2,15 +2,15 @@
 // page really draws behind it; what can open in the top layer and no layer names is a fail by name, open or not;
 // and a named box that opens late fails by name.
 import { clickOn, launch, press } from './acts.mjs'
-import { appendFileSync, cpSync, mkdtempSync, rmSync } from 'node:fs'
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
-import { buildShowroom } from '../build/showroom.mjs'
-import { open } from './proofs.mjs'
-import { readView, verdict } from './reading.mjs'
-import { all, both, each, edit, esc, inDemo, reasons, skinsSay } from './plants.mjs'
+import { buildShowroom, skinNames, tokensPath } from '../build/showroom.mjs'
+import { open, readStop, stopFails } from './proofs.mjs'
+import { readView, skipped, UNSEEN_UNDER, verdict } from './reading.mjs'
+import { all, both, DRAWN, each, edit, esc, inDemo, reasons, skinsSay } from './plants.mjs'
 import { FRAME, installCensus, LATE, looks, NOT_OWN, REFUSED, UNNAMED_CAN } from './layers.mjs'
 import { LISTS } from './motion.mjs'
 import { installHelpers, source } from './probes.mjs'
@@ -228,9 +228,166 @@ async function overTwoGrounds() {
   }
 }
 
+/** The words every UNSEEN_UNDER fail starts with, whatever element it names. */
+const UNSEEN_ANY = UNSEEN_UNDER('\u0000').split('\u0000')[0]
+
+/** A capture skipped where the reading reads it is red by name, never green. The popover with no fill of its own,
+    over the page: read as the check reads it, it takes the capture behind it and passes the reading's own rows; told
+    that nothing in it stands on the page behind (seeThrough) it reads its ground all the same, and that is red by
+    name. Told that the stage holds no graphic, the reading of its icons stops, red by name. */
+async function wrongSkips() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    withPopover(join(dir, 'button'))
+    named(join(dir, 'button'))
+    const css = '#button-pop { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px 12px; border: 0; background-color: transparent; color: rgb(0, 0, 0); font: 16px/1.4 sans-serif; }'
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    await clickOn(page, '#button-pop-open')
+    const at = 'div#button-pop "Saved two minutes ago"'
+    const rows = {}
+    const before = { ...skipped }
+    const sound = verdict(await readView(page, part)).fails
+    rows['a box with no fill, read as the check reads it: the capture behind it taken, and no ground read unseen'] = skipped.under === before.under && !sound.some((f) => f.includes(UNSEEN_ANY))
+    await page.barkCheck(() => {
+      window.__barkCheck.seeThrough = () => false
+    })
+    const told = verdict(await readView(page, part)).fails
+    rows['the same box, the capture behind it skipped by a wrong answer: its ground read unseen, red by name'] = told.includes(UNSEEN_UNDER(at))
+    await page.barkCheck(() => {
+      const things = window.__barkCheck.things
+      window.__barkCheck.things = (root) => ({ ...things(root), graphics: 0 })
+    })
+    const icons = await readView(page, part).then(() => 'read', (e) => String(e.message))
+    rows['the stage with its icons, the capture with every graphic unpainted skipped by a wrong count: red by name'] = icons.includes('the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ')
+    if (!Object.values(rows).every(Boolean)) console.log(`    with the capture: ${JSON.stringify(sound)}; told none stands on it: ${JSON.stringify(told)}; told no graphic: ${icons}`)
+    return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+// A named box with no fill of its own, holding one highlighted row and one plain button, each on a fill of its own:
+// the ground of each is what the page draws behind the box, read from the capture behind it.
+const ROW_POPOVER = `
+<div data-demo-row>
+  <span data-demo-label>A row in a popover</span>
+  <ui-button><button id="button-rows-open" data-slot="button" type="button" popovertarget="button-rows">Rows</button></ui-button>
+  <div id="button-rows" popover><div id="button-row" role="menuitem" tabindex="-1" data-highlighted="">Rename</div><button id="button-in-rows" type="button">Plain</button></div>
+</div>
+`
+const ROW_LAYER = { box: '#button-rows', open: { click: '#button-rows-open' }, close: { keys: ['Escape'] } }
+const UNREAD_ROW = (at) => `the ground under the highlighted row at ${at} could not be read`
+const UNREAD_CONTROL = (at) => `the ground under the control at ${at} could not be read`
+
+/** A highlighted row or a control whose ground cannot be read is red by name, never green. Read as the check reads
+    it, the ground of each comes from the capture behind its box, and no such fail is said. Then that capture is
+    taken as before, but reads no colour where the box stands, as a sample outside the capture does: the row and
+    the button are each red by name, where a comparison with no colour would hold no fail. */
+async function unreadGround() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    appendFileSync(join(dir, 'button', 'example.html'), ROW_POPOVER)
+    named(join(dir, 'button'), [ROW_LAYER])
+    const css = [
+      '#button-rows { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px; border: 0; background-color: transparent; color: rgb(0, 0, 0); font: 16px/1.4 sans-serif; }',
+      '#button-row { display: block; padding: 4px 8px; background-color: rgb(225, 225, 225); }',
+      '#button-in-rows { display: block; margin-top: 4px; padding: 4px 8px; border: 1px solid rgb(0, 0, 0); background-color: rgb(255, 255, 255); color: rgb(0, 0, 0); font: inherit; }',
+    ].join('\n')
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    await clickOn(page, '#button-rows-open')
+    const at = 'div#button-row "Rename"'
+    const plain = 'button#button-in-rows "Plain"'
+    const rows = {}
+    const before = { ...skipped }
+    const sound = verdict(await readView(page, part)).fails
+    rows['a highlighted row and a button in a box with no fill, read as the check reads it: the capture behind the box taken, and their ground read'] = skipped.under === before.under && !sound.some((f) => f.includes(UNREAD_ROW(at)) || f.includes(UNREAD_CONTROL(plain)))
+    await page.barkCheck(() => {
+      const h = window.__barkCheck
+      const under = h.under
+      h.under = async (...args) => {
+        await under(...args)
+        const read = h.state.under
+        if (read) h.state.under = (el) => (el.id === 'button-rows' ? null : read(el))
+      }
+    })
+    const told = verdict(await readView(page, part)).fails
+    rows['the same row, its ground reading no colour from the capture: red by name'] = told.some((f) => f.startsWith(UNREAD_ROW(at)))
+    rows['the same button, its ground reading no colour from the capture: red by name, its 3:1 boundary not passed in silence'] = told.some((f) => f.startsWith(UNREAD_CONTROL(plain)))
+    if (!Object.values(rows).every(Boolean)) console.log(`    read as the check reads it: ${JSON.stringify(sound)}; its ground no colour: ${JSON.stringify(told)}`)
+    return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
+// A named box with no fill of its own, opened by its button, holding one button that draws the sheet's focus ring: a
+// Tab from the opener lands on it, inside the open box, where the focus walk reads its ring.
+const TAB_POPOVER = `
+<div data-demo-row>
+  <span data-demo-label>A Tab stop in a popover</span>
+  <ui-button><button id="button-stops-open" data-slot="button" type="button" popovertarget="button-stops">Stops</button></ui-button>
+  <div id="button-stops" popover><ui-button><button id="button-in-stops" data-slot="button" type="button">Inside</button></ui-button></div>
+</div>
+`
+const STOPS_LAYER = { box: '#button-stops', open: { click: '#button-stops-open' }, close: { keys: ['Escape'] } }
+const UNREAD_STOP = (at) => `focus on ${at}: the ground under it could not be read`
+
+/** A Tab stop whose ground cannot be read is red on the focus light by name, never left unmeasured. The focus walk
+    reads each stop as readStop does and fails it as stopFails says, with no capture behind the open boxes kept: a
+    button in an open box with no fill, reached by Tab, has no ground to read its ring against there. Given a ground
+    that reads (white, as a capture would give it), the same stop's ring is measured and passes; with none, it is red
+    by name, where a comparison with no colour held no fail and the stop was neither measured nor failed. */
+async function unreadStop() {
+  const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
+  const browser = await launch({ args: ['--disable-lcd-text'] })
+  try {
+    const dir = join(scratch, 'parts')
+    cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    appendFileSync(join(dir, 'button', 'example.html'), TAB_POPOVER)
+    named(join(dir, 'button'), [STOPS_LAYER])
+    const css = '#button-stops { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px; border: 0; background-color: transparent; }'
+    const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const part = built.parts.find((x) => x.name === 'button')
+    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    await clickOn(page, '#button-stops-open')
+    await press(page, 'Tab')
+    const at = 'button#button-in-stops "Inside"'
+    const rows = {}
+    await page.barkCheck(() => {
+      window.__barkCheck.state.under = () => [255, 255, 255, 1]
+    })
+    const sound = await readStop(page, part.name)
+    rows['Tab from the opener lands on the button in the open box with no fill'] = sound.at === at
+    rows['that stop on a ground that reads (white, as a capture there gives it): its ring measured, and no fail'] = Number.isFinite(sound.ratio) && !stopFails(sound).length
+    // As on the focus walk: no capture behind the open boxes is kept (layers.mjs under).
+    await page.barkCheck(() => window.__barkCheck.under(null))
+    const told = await readStop(page, part.name)
+    rows['that stop, its ground no colour as on the focus walk: red on the focus light by name, never left unmeasured'] = stopFails(told).some((f) => f.startsWith(UNREAD_STOP(at)))
+    if (!Object.values(rows).every(Boolean)) console.log(`    on white: ${JSON.stringify(sound)}; its ground no colour: ${JSON.stringify(told)}, fails ${JSON.stringify(stopFails(told))}`)
+    return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
+  } finally {
+    await browser.close()
+    rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 // Four runs hold the top-layer readings and the census (each plant asserts its own fail), each under the selftest's
 // time for one case: the first reads the named popover open, the second unnamed boxes open and a named box late,
 // the third the named hint open, the fourth the boxes the census must name.
+// Every view the skins light reads: each skin of the sheet in light and dark.
+const VIEWS = 2 * skinNames(readFileSync(tokensPath, 'utf8')).length
 const BOXES_CSS = [faint('button-pop', 8), faint('button-open', 72), faint('button-tip', 136), faint('button-hint', 200)].join('\n')
 /** What one open state and the looks after real input cost on this runner, for the record (the hosted job prints it). */
 const measured = (p) => {
@@ -241,7 +398,7 @@ const measured = (p) => {
 /** The first run's rows: the named popover read open. `m` is the part's measure of its layers. */
 const popoverRows = (m) => ({
   'a named popover, opened by a click, read open': both(/with #button-pop open: drawn text [\d.]+:1 at div#button-pop "Saved two minutes ago"/),
-  'every layer that opens at once read in every view': () => m?.readings === 10,
+  'every layer that opens at once read in every view': () => m?.readings === VIEWS,
 })
 /** The second run's rows: boxes no layer names read open, and a named box that opens late. */
 const unnamedRows = () => ({
@@ -253,7 +410,7 @@ const unnamedRows = () => ({
 /** The third run's rows: the named hint read open. `m` is the part's measure of its layers. */
 const hintRows = (m) => ({
   'a named hint, opened by hover, read open': both(/with #button-hint open: drawn text [\d.]+:1 at div#button-hint "Shown on hover"/),
-  'the named hint read in every view': () => m?.readings === 10,
+  'the named hint read in every view': () => m?.readings === VIEWS,
 })
 /** The fourth run's rows: every box the census must name. `n` is the looks made. */
 const censusRows = (n) => ({
@@ -274,6 +431,55 @@ const censusRows = (n) => ({
 export const TOP_LAYER_ROWS = { popover: Object.keys(popoverRows()), unnamed: Object.keys(unnamedRows()), hint: Object.keys(hintRows()), census: Object.keys(censusRows()) }
 // Each top-layer case is `layers`: it opens its boxes by real input (a click, a hover, a Tab) or holds a refusal,
 // and runs in the selftest's rest job by its one rule (check/jobs.mjs).
+// Breaks planted where a reading needs less than every capture: in the menu's stage, which draws no graphic, read
+// with its list open. A graphic the reading does not count (a CSS background image, one loaded from a URL) and a
+// list that is see-through (no fill, a fill half see-through, an opacity under 1, or no fill in one skin alone) are
+// each red, by name, at the item they break.
+const MENU_BOX = '#menu-page-content'
+const OPEN = `on base with ${MENU_BOX} open: `
+const menuLight = (p, l) => p?.parts?.menu?.lights?.[l]
+const menuReasons = (p, l) => menuLight(p, l)?.fails ?? [menuLight(p, l)?.detail ?? '']
+const menuSays = (l, re) => (p) => !menuLight(p, l)?.pass && menuReasons(p, l).some((f) => re.test(f))
+const menuBoth = (re) => (p) => menuSays('skins', re)(p) && menuSays('schemes', re)(p)
+/** A text-only item that draws a fill under 3:1 against the ground of the open list: what is behind the list when
+    the list is see-through. */
+const FAINT = (id) => `#${id} { background-color: color-mix(in srgb, var(--ui-background) 85%, var(--ui-foreground)); }`
+const faintAt = (id, label) => new RegExp(`${esc(OPEN)}text-only ui-menu-item#${id} "${label}" draws its fill at [\\d.]+:1; drop it or meet 3:1$`)
+/** A solid black picture loaded from a URL: no element of the reading counts it as a graphic. */
+const BLACK = `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%23000'/%3E%3C/svg%3E")`
+// The skin whose list alone is see-through in the third run: not the first, so the run reads skins on both sides.
+const CLEAR_SKIN = skinNames(readFileSync(tokensPath, 'utf8'))[1]
+/** What the readings of one run left out (reading.mjs `skipped`), counted from the run's plant on. */
+const since0 = { ...skipped }
+const skipsFrom = () => Object.assign(since0, skipped)
+const skipsNow = () => Object.fromEntries(Object.keys(skipped).map((k) => [k, skipped[k] - since0[k]]))
+const said = (s) => (console.log(`    readings: ${s.readings}, ${s.layer} with the list open; no capture with every graphic unpainted in ${s.graphics}; no capture behind the list in ${s.under}`), s)
+const skipRows = {
+  missed: {
+    'every reading took no capture with every graphic unpainted, and every reading with the list open none behind it': () => {
+      const s = said(skipsNow())
+      return s.layer === VIEWS && s.graphics === s.readings && s.under === s.layer
+    },
+    'a CSS background image in the text colour under an item, which no reading counts as a graphic: its label does not draw': menuBoth(new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-rename "Rename"`)),
+    'a black picture loaded from a URL under an item, which no reading counts as a graphic: its label does not draw in light': menuSays('skins', new RegExp(`${esc(OPEN)}(text |graphic |label )?${DRAWN} at ui-menu-item#menu-page-archive "Archive"`)),
+    'a list at opacity 0.9 over a faint item fill: the fill is under 3:1 against the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
+  },
+  clear: {
+    'every reading with the list open took the capture behind it': () => {
+      const s = said(skipsNow())
+      return s.layer === VIEWS && s.under === 0
+    },
+    'a list with no fill in light and a fill half see-through in dark, over a faint item fill: the fill is under 3:1 against what the page draws behind the list': menuBoth(faintAt('menu-page-duplicate', 'Duplicate')),
+  },
+  oneSkin: {
+    [`the readings with the list open took the capture behind it in ${CLEAR_SKIN}'s two views alone`]: () => {
+      const s = said(skipsNow())
+      return s.layer === VIEWS && s.under === VIEWS - 2
+    },
+    [`a list with no fill in ${CLEAR_SKIN} alone, over a faint item fill there: the fill is under 3:1 in both of its views`]: menuBoth(new RegExp(`^${CLEAR_SKIN} (light|dark) ${esc(OPEN)}text-only ui-menu-item#menu-page-duplicate`)),
+    'and in no view of another skin': (p) => ['skins', 'schemes'].every((l) => menuReasons(p, l).filter((f) => faintAt('menu-page-duplicate', 'Duplicate').test(f)).every((f) => f.startsWith(`${CLEAR_SKIN} `))),
+  },
+}
 export const LAYER_CASES = [
   {
     name: 'top layer: a named popover is read open, in every view',
@@ -343,11 +549,59 @@ export const LAYER_CASES = [
     }),
   },
   {
+    name: 'skipped captures: in the menu with its list open, a graphic no reading counts, a CSS background image or a picture loaded from a URL, and a list at opacity under 1, are each red by name',
+    part: 'menu',
+    only: ['skins'],
+    layers: true,
+    plant: skipsFrom,
+    css: [
+      '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); }',
+      `#menu-page-archive { background-image: ${BLACK}; background-size: 100% 100%; }`,
+      `${MENU_BOX} { opacity: 0.9; }`,
+      FAINT('menu-page-duplicate'),
+    ].join('\n'),
+    expect: (p, ...rest) => each(skipRows.missed)(p, ...rest),
+  },
+  {
+    name: 'skipped captures: in the menu, a list with no fill or a fill half see-through, over a faint item fill, is red by name against what the page draws behind it',
+    part: 'menu',
+    only: ['skins'],
+    layers: true,
+    plant: skipsFrom,
+    css: [
+      `html[data-color-scheme="light"] ${MENU_BOX} { background-color: transparent; }`,
+      `html[data-color-scheme="dark"] ${MENU_BOX} { background-color: color-mix(in srgb, var(--ui-background) 50%, transparent); }`,
+      FAINT('menu-page-duplicate'),
+    ].join('\n'),
+    expect: (p, ...rest) => each(skipRows.clear)(p, ...rest),
+  },
+  {
+    name: 'skipped captures: in the menu, a list with no fill in one skin alone, over a faint item fill there, is red by name in that skin and no other',
+    part: 'menu',
+    only: ['skins'],
+    layers: true,
+    plant: skipsFrom,
+    css: [`html[data-skin="${CLEAR_SKIN}"] ${MENU_BOX} { background-color: transparent; }`, `html[data-skin="${CLEAR_SKIN}"] ${FAINT('menu-page-duplicate')}`].join('\n'),
+    expect: (p, ...rest) => each(skipRows.oneSkin)(p, ...rest),
+  },
+  {
     name: "top layer: the part's context holds the check's own two pages and no other, known by identity",
     direct: ownTwoPages,
   },
   {
     name: 'the same box over two grounds of the page reads two ways: the ground is what is behind it, not its parent',
     direct: overTwoGrounds,
+  },
+  {
+    name: 'skipped captures: a capture the reading needs, skipped by a wrong answer, is red by name and never green: the one behind a box with no fill, and the one with every graphic unpainted',
+    direct: wrongSkips,
+  },
+  {
+    name: 'a ground that cannot be read: a highlighted row and a plain button on it are each red by name and never green',
+    direct: unreadGround,
+  },
+  {
+    name: 'a Tab stop whose ground cannot be read: its ring is red on the focus light by name, never left unmeasured',
+    direct: unreadStop,
   },
 ]

@@ -69,6 +69,14 @@ defmodule Barkpark.Groq.Pushdown do
       over the indexes each branch uses. A branch is exact when each of its
       conjuncts is one `exact/2` takes; the check is exact when every branch
       is
+    * `a.b match "jo* smith"` or `a.b match $q` with a string pattern, on a
+      content path not ending in `current`, `_ref`, `_type` or `_weak` -> `checks` as
+      `{:match, path, words}`: each term of the
+      pattern made only of ASCII letters and digits, less a trailing `*`, in
+      lower case. The text holds each word, as Match's case-insensitive
+      tokens hold them, so the check only narrows and `exact/2` refuses it.
+      A term with any other character adds no word; a pattern with no word,
+      or a list of patterns, adds no check
 
   A probe in `any` is a JSON containment map, `{:refs, ids}` or `{:ids, ids}`.
 
@@ -86,7 +94,7 @@ defmodule Barkpark.Groq.Pushdown do
   afterwards.
   """
 
-  alias Barkpark.Groq.Parser
+  alias Barkpark.Groq.{Match, Parser}
 
   @system_paths ~w(_rev _createdAt _updatedAt _originalId title)
 
@@ -95,9 +103,10 @@ defmodule Barkpark.Groq.Pushdown do
   @views_fields %{"_views7d" => :views_7d, "_views30d" => :views_30d, "_popularity" => :score}
 
   # Functions with no hidden input: a call over `^` values and literals has
-  # one value per parent document. `references()` reads the filtered
-  # document and is not one of them.
-  @pure_functions ~w(defined count length lower upper coalesce string)
+  # one value per parent document. `now()` qualifies because `Barkpark.Groq`
+  # fixes it once per query. `references()` reads the filtered document and
+  # is not one of them.
+  @pure_functions ~w(defined count length lower upper coalesce string now)
 
   @type probe :: map() | {:refs, [String.t()]} | {:ids, [String.t()]}
   @type check ::
@@ -114,6 +123,7 @@ defmodule Barkpark.Groq.Pushdown do
           | {:views, :views_7d | :views_30d | :score, String.t(), number()}
           | {:timestamp, :inserted_at | :updated_at, String.t(), String.t()}
           | {:id_path, String.t()}
+          | {:match, [String.t()], [String.t()]}
   @type scalar :: String.t() | number() | boolean()
   @type order_key ::
           {:path, [String.t()]}
@@ -665,12 +675,33 @@ defmodule Barkpark.Groq.Pushdown do
 
   defp apply_conjunct(node, acc, resolve) do
     with :error <- check(node, resolve),
-         :error <- narrowing_check(node) do
+         :error <- narrowing_check(node),
+         :error <- match_check(node, resolve) do
       apply_match(node, acc, resolve)
     else
       {:ok, check} -> %{acc | checks: [check | acc.checks]}
     end
   end
+
+  # `a.b match "jo* smith"`: the text holds each of `Match.words/1`. The
+  # check only narrows; the evaluator applies `match` itself. A path ending in
+  # `current`, `_ref`, `_type` or `_weak` adds none: a declared slug or reference may be stored
+  # as a bare string, which the SQL test on that path would miss, and inside
+  # an `||` branch nothing widens the check back (`DocumentSource`).
+  defp match_check({:group, inner}, resolve), do: match_check(inner, resolve)
+
+  defp match_check({:op, "match", l, r}, resolve) do
+    with {:ok, path} <- content_path(l),
+         false <- List.last(path) in ["current", "_ref", "_type", "_weak"],
+         {:ok, pattern} when is_binary(pattern) <- value(r, resolve),
+         [_ | _] = words <- Match.words(pattern) do
+      {:ok, {:match, path, words}}
+    else
+      _ -> :error
+    end
+  end
+
+  defp match_check(_node, _resolve), do: :error
 
   # An element condition with some conjuncts SQL cannot test: the others
   # still narrow the read, and the evaluator applies the whole condition.

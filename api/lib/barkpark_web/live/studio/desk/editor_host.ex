@@ -49,6 +49,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.Desk.ShareMenu
   alias BarkparkWeb.Studio.Desk.SlugInUse
   alias BarkparkWeb.Studio.Desk.Tree
@@ -159,6 +160,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     )
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
+    |> SchedulePublish.follow()
   end
 
   @doc """
@@ -190,7 +192,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
          pending: nil,
          edit_failed: false
        )
-       |> load_inspectors()}
+       |> load_inspectors()
+       |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
     rescue
       error in [DBConnection.ConnectionError, Postgrex.Error] ->
         Logger.warning(
@@ -470,6 +473,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> ItemRefs.follow()
       |> form_only()
       |> DocDialog.follow()
+      |> SchedulePublish.follow()
       |> HistoryPanel.follow()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
@@ -898,6 +902,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           lost_text={Discarded.lost_text(assigns)}
           cleared={Discarded.cleared?(assigns)}
         />
+        <%!-- A pending scheduled publish, and its Cancel schedule. --%>
+        <SchedulePublish.pending_line
+          :if={!@edit_failed and !gone?(assigns) and SchedulePublish.pending(assigns) != nil}
+          row={SchedulePublish.pending(assigns)}
+          zone={assigns[:time_zone]}
+        />
       </div>
       <%!-- The TanStack Studio's title bar (`.doc-title-bar`): the title, and
             under it the views, Editor and JSON (Sanity's). JSON is the
@@ -1062,6 +1072,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             rows={DocDialog.rows(assigns[:desk_used_in])}
             base={@base}
             return_to={"#{@view.id}-actions-button"}
+          />
+          <SchedulePublish.dialog
+            :if={SchedulePublish.open?(assigns) and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-schedule-dialog"}
+            title={@page_title}
+            error={@desk_schedule.error}
+            zone={assigns[:time_zone]}
           />
         </div>
       </div>

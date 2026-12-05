@@ -80,7 +80,17 @@ on:
   # a finding pays one short `changes` job and gets a SKIPPED scan — never an
   # ABSENT context, which is why the filter stays on the job and never becomes a
   # workflow-level `paths:`.
+  #
+  # AMENDED 2026-12-04: the PR arm now carries `paths:` equal to the `changes`
+  # job's `^(scripts/|\.github/|deploy/)` test. A PR that can add a site still
+  # runs the scan on its own head, which is the property argued for above; a
+  # PR that cannot no longer starts the `changes` job. The ABSENT-vs-SKIPPED
+  # concern applies to a required context, and nothing here is required.
   pull_request:
+    paths:
+      - "scripts/**"
+      - ".github/**"
+      - "deploy/**"
   schedule:
     # Weekly. A latent class does not need a fast loop; it needs a loop that
     # never stops. Offset off the hour because GitHub queues cron under load —
@@ -92,7 +102,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: pipefail-sigpipe-scan-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # main-collapse: harness-ok - publishes no context in
+  # .github/required-checks.json's required set, deploys nothing, watches
+  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
+  # reached 116 queued runs and starved every other repo). Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. Only
+  # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
+  # (run_id), so a merge never evicts a nightly or a hand-started run. The long
+  # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
+  group: pipefail-sigpipe-scan-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
   # NEVER a literal `true`: on push-to-main that self-cancels the scan dark
   # exactly when main is moving fastest.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}

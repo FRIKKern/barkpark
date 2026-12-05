@@ -21,26 +21,36 @@ export function installHelpers(lists) {
   /** A box the browser draws in the top layer (an open popover, a modal dialog): it is drawn over the page,
       not inside its DOM parent, so nothing of its ancestors is behind it, fades it or paints its ground. */
   const TOP = ':popover-open, :modal'
-  const effectiveBg = (el) => {
+  /** The colours from an element up to its ground, and whether that ground is what the page draws behind a
+      top-layer box: the walk reaches the box with no opaque layer, and the box's ::backdrop is not opaque either. */
+  const groundOf = (el) => {
     const layers = []
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
       const c = rgba(getComputedStyle(n).backgroundColor)
       if (c[3] > 0) layers.push(c)
       if (c[3] >= 1) break
       if (n.matches(TOP)) {
-        // Behind a top-layer box: its ::backdrop, then what the page really draws there, read from a capture
-        // taken with the open boxes hidden (check/layers.mjs). With no such capture the ground is not known,
-        // so it reads as no colour at all, and nothing drawn on it can pass as itself.
         const b = rgba(getComputedStyle(n, '::backdrop').backgroundColor)
         if (b[3] > 0) layers.push(b)
         if (b[3] >= 1) break
-        const under = state.under?.(el)
-        if (!under) return [NaN, NaN, NaN, 1]
-        return layers.reduceRight((below, top) => over(top, below), under)
+        return { layers, behind: true }
       }
     }
-    return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1])
+    return { layers, behind: false }
   }
+  const effectiveBg = (el) => {
+    const { layers, behind } = groundOf(el)
+    if (!behind) return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1])
+    // Behind a top-layer box: its ::backdrop, then what the page really draws there, read from a capture
+    // taken with the open boxes hidden (check/layers.mjs). With no such capture the ground is not known,
+    // so it reads as no colour at all, and nothing drawn on it can pass as itself.
+    const under = state.under?.(el)
+    if (!under) return [NaN, NaN, NaN, 1]
+    return layers.reduceRight((below, top) => over(top, below), under)
+  }
+  /** Whether any element in a box open in the top layer, the box too, stands on what the page draws behind it, by
+      the walk effectiveBg makes: only then does a reading need the capture taken with the open boxes hidden. */
+  const seeThrough = () => [...document.querySelectorAll(TOP)].some((b) => [b, ...b.querySelectorAll('*')].some((el) => groundOf(el).behind))
   const lum = ([r, g, b]) => {
     const f = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
@@ -242,7 +252,8 @@ export function installHelpers(lists) {
         return { ground: contrast(fill, ground), primary: contrast(fill, over(rgba(resolve('--ui-primary', el.parentElement)), ground)) }
       })
 
-  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. */
+  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. Its `ratio` is the edge against
+      the ground; every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
     const s = getComputedStyle(el)
     if (s.outlineStyle !== 'none' && rgba(s.outlineColor)[3] > 0) return { fail: `a second ring is drawn as outline ${s.outlineColor}` }
@@ -272,6 +283,9 @@ export function installHelpers(lists) {
     if (edge.spread - gap.spread < 2) return { fail: `edge is ${edge.spread - gap.spread}px, needs 2px` }
     if (edge.color !== want('--ui-ring-border')) return { fail: `edge ${edge.color} is not --ui-ring-border` }
     if (halo.spread <= edge.spread || halo.color !== want('--ui-ring')) return { fail: `halo ${halo.color} ${halo.spread}px is not --ui-ring outside the edge` }
+    // A ground that reads as no colour (behind an open box, with no capture there or a sample outside it: effectiveBg)
+    // holds no comparison, so the edge cannot be measured: the stop is red by name, never read at NaN and passed over.
+    if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
     const ratio = against(edge.color, ground)
     if (ratio < 3) return { fail: `edge ${ratio.toFixed(2)}:1 against the ground, needs 3:1`, ratio }
     return { ratio }
@@ -543,7 +557,7 @@ export function installHelpers(lists) {
       ;(state.restyled ??= {})[place] = (state.restyled[place] ?? 0) + 1
     }
   }
-  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, ring, seen, shownAs, state }
+  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, seeThrough, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, ring, seen, shownAs, state }
 }
 
 /** Turns a function written in press.mjs into source the page can run. */

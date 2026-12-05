@@ -811,12 +811,22 @@ defmodule BarkparkWeb.Components.Fields.CompositeField do
 
   defp select_options(_), do: []
 
-  # `text` fields may declare a `rows:` option (see Sanity-style schema).
-  # Falls back to 3 when absent.
-  defp text_rows(%{options: %{"rows" => r}}) when is_integer(r) and r > 0, do: r
-  defp text_rows(%{options: %{rows: r}}) when is_integer(r) and r > 0, do: r
-  defp text_rows(%{rows: r}) when is_integer(r) and r > 0, do: r
-  defp text_rows(_), do: 3
+  # Textarea height for a `text` field, top-level map or subfield struct.
+  # Sanity declares `rows` on the field; a parsed subfield keeps it only in
+  # `raw`. `options.rows` is read too. A positive integer, else 3.
+  @doc false
+  def text_rows(field) when is_map(field) do
+    raw = map_or_empty(Map.get(field, :raw))
+    opts = map_or_empty(Map.get(field, :options) || Map.get(field, "options"))
+
+    [Map.get(field, :rows), Map.get(field, "rows"), raw["rows"], opts["rows"], opts[:rows]]
+    |> Enum.find(3, &(is_integer(&1) and &1 > 0))
+  end
+
+  def text_rows(_), do: 3
+
+  defp map_or_empty(m) when is_map(m), do: m
+  defp map_or_empty(_), do: %{}
 
   defp title_for(%{title: t}) when is_binary(t) and t != "", do: t
   defp title_for(%{name: n}) when is_binary(n), do: humanize(n)

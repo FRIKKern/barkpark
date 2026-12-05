@@ -2753,6 +2753,62 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       assert eval!("SUM(FILTER(A1:A3,B1:B2))", cells) == "#VALUE!"
     end
+
+    test "a multi-column range spills both columns of each kept row" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 2},
+        "A3" => %{"v" => 3},
+        "B1" => %{"v" => "a"},
+        "B2" => %{"v" => "b"},
+        "B3" => %{"v" => "c"},
+        "C1" => %{"v" => true},
+        "C2" => %{"v" => false},
+        "C3" => %{"v" => true},
+        "E1" => %{"f" => "=FILTER(A1:B3,C1:C3)"}
+      }
+
+      out = run(cells)
+      assert [out["E1"]["v"], out["F1"]["v"]] == [1, "a"]
+      assert [out["E2"]["v"], out["F2"]["v"]] == [3, "c"]
+      assert out["E1"]["spill_dims"] == [2, 2]
+    end
+
+    test "a one-row include keeps columns" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "B1" => %{"v" => 2},
+        "C1" => %{"v" => 3},
+        "A2" => %{"v" => true},
+        "B2" => %{"v" => false},
+        "C2" => %{"v" => true}
+      }
+
+      assert eval!("SUM(FILTER(A1:C1,A2:C2))", cells) == 4
+    end
+
+    test "if_empty answers when nothing is kept" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 2},
+        "A3" => %{"v" => 3},
+        "B1" => %{"v" => false},
+        "B2" => %{"v" => 0},
+        "B3" => %{"v" => false}
+      }
+
+      assert eval!(~s{FILTER(A1:A3,B1:B3,"none")}, cells) == "none"
+      assert eval!("COUNTA(FILTER(A1:A3,B1:B3))", cells) == 0
+    end
+
+    test "an include that is neither one column nor one row is #VALUE!" do
+      cells =
+        for c <- ~w(A B C D), r <- 1..3, into: %{} do
+          {"#{c}#{r}", %{"v" => if(c in ~w(C D), do: true, else: r)}}
+        end
+
+      assert eval!("SUM(FILTER(A1:B3,C1:D3))", cells) == "#VALUE!"
+    end
   end
 
   describe "dynamic arrays: SEQUENCE" do

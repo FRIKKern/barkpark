@@ -197,11 +197,16 @@ export interface QueryOptions {
 }
 
 /**
- * Filter for `client.listen()` — like a query filter but `op` is pinned to `'eq'`.
- * Real-time matching is eq-only in Phase 1A, so a non-eq op throws at runtime;
- * this type surfaces that as a compile error instead.
+ * Filter for `client.listen()`. The stream matches by equality only: `op: 'eq'`
+ * matches one value, `op: 'in'` any value in a non-empty list, sent comma-joined
+ * as `filter[field]=a,b` (so a listed value holding a comma is refused). Any
+ * other op throws at runtime, and this type makes it a compile error. For a
+ * richer match, pass a GROQ `query` in `ListenOptions`.
  */
-export type ListenFilter = Array<{ field: string; op: 'eq'; value: FilterValue }>
+export type ListenFilter = Array<
+  | { field: string; op: 'eq'; value: FilterValue }
+  | { field: string; op: 'in'; value: ReadonlyArray<string | number | boolean | Date> }
+>
 
 /** A raw document envelope as returned by Phoenix. */
 export interface BarkparkDocument {
@@ -1106,6 +1111,9 @@ export interface ListenEvent<T = BarkparkDocument> {
   previousRev?: string | null
   result?: T
   syncTags?: string[]
+  /** Under a `query` option: `appear` (matches now, did not before), `update`
+   *  (matched before and after) or `disappear` (matched, no longer does). */
+  transition?: 'appear' | 'update' | 'disappear'
 }
 
 /** listen() return value — AsyncIterable with manual unsubscribe. */
@@ -1246,7 +1254,15 @@ export interface PatchBuilder {
    * @throws BarkparkValidationError on a non-array, non-string key, or system field.
    */
   unset(keys: string[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement array mutations. */
+  /**
+   * Sanity's positional insert: put `items` before, after or in place of the
+   * array item `selector` names (`'tags[-1]'`, `'body[_key=="a"]'`, nested paths
+   * too). The path is sent as written. One insert per patch; it composes with
+   * the other ops in one commit. A selector that matches no item changes nothing
+   * and the server answers with a `patch.path_unmatched` warning.
+   * @throws BarkparkValidationError on an `at` other than before/after/replace,
+   *   a non-array `items`, an empty selector, a system field, or a second insert.
+   */
   insert(at: 'before' | 'after' | 'replace', selector: string, items: unknown[]): PatchBuilder
   /**
    * Append items to the END of a top-level array field. The `selector` is the
@@ -1262,7 +1278,13 @@ export interface PatchBuilder {
    *   selector, or a system field.
    */
   prepend(selector: string, items: unknown[]): PatchBuilder
-  /** @throws BarkparkValidationError — Phoenix Phase 1A does not implement patch.diffMatchPatch. */
+  /**
+   * Sanity's diffMatchPatch: `{path: patchText}`, where `patchText` is a
+   * diff-match-patch `patch_toText` applied to the string at that path. A hunk
+   * that no longer matches is skipped; patch text that does not parse is a 422.
+   * @throws BarkparkValidationError on a non-object, a non-string patch, an
+   *   empty path, or a system field.
+   */
   diffMatchPatch(fields: Record<string, string>): PatchBuilder
   /** Send the patch as a single-op mutation. Supply `ifMatch` for optimistic concurrency. */
   commit(opts?: CommitOptions): Promise<MutateResult>

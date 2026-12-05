@@ -128,14 +128,21 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     end
   end
 
-  # An array's item: named by its `_key` when it has one, as the form's ids.
+  # An array's item: named by its `_key` when it has one no other item in
+  # its array has, else by its place, as the form's ids (`ArrayField`'s
+  # `item_stem/4`). A shared key named the first of them, or no input at all.
   defp item({i, ""}, rest, field, list, here, name, parents) do
     row = Enum.at(list, i)
 
     at =
       case row do
-        %{"_key" => key} when is_binary(key) and key != "" -> ~s(#{here}[_key=="#{key}"])
-        _ -> "#{here}[#{i}]"
+        %{"_key" => key} when is_binary(key) and key != "" ->
+          if Enum.count(list, &match?(%{"_key" => ^key}, &1)) == 1,
+            do: ~s(#{here}[_key=="#{key}"]),
+            else: "#{here}[#{i}]"
+
+        _ ->
+          "#{here}[#{i}]"
       end
 
     {member_fields, kind} = member(field && field["of"], row)

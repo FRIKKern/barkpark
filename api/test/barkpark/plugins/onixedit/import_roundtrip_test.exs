@@ -45,6 +45,57 @@ defmodule Barkpark.Plugins.OnixEdit.ImportRoundtripTest do
     assert xml1 == xml2
   end
 
+  test "market status, market dates and supply dates survive import and re-export" do
+    xml1 =
+      @proof_path
+      |> File.read!()
+      |> String.replace(
+        "      </Market>\n",
+        """
+              </Market>
+              <MarketPublishingDetail>
+                <MarketPublishingStatus>08</MarketPublishingStatus>
+                <MarketDate>
+                  <MarketDateRole>01</MarketDateRole>
+                  <Date>20260601</Date>
+                </MarketDate>
+              </MarketPublishingDetail>
+        """,
+        global: false
+      )
+      |> String.replace(
+        "        <ProductAvailability>20</ProductAvailability>\n",
+        """
+                <ProductAvailability>20</ProductAvailability>
+                <SupplyDate>
+                  <SupplyDateRole>08</SupplyDateRole>
+                  <Date dateformat="01">202607</Date>
+                </SupplyDate>
+        """,
+        global: false
+      )
+
+    assert xml1 =~ "<MarketPublishingStatus>08</MarketPublishingStatus>"
+    assert xml1 =~ "<SupplyDateRole>08</SupplyDateRole>"
+
+    {:ok, [product]} = Importer.parse(xml1)
+    [supply | _] = product["productSupplies"]
+
+    assert %{
+             "marketPublishingStatus" => "08",
+             "marketDates" => [%{"marketDateRole" => "01", "date" => "2026-06-01"}]
+           } = supply["marketPublishingDetail"]
+
+    assert [%{"supplyDates" => [%{"supplyDateRole" => "08", "date" => "202607"}]}] =
+             supply["supplyDetails"]
+
+    # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+    {:ok, xml2} = Export.to_string(product, sent_at: @pinned_sent_at)
+
+    assert xml2 =~ ~s|<Date dateformat="01">202607</Date>|
+    assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
+  end
+
   test "parsing the proof artifact yields one product map with expected core fields" do
     xml = File.read!(@proof_path)
     {:ok, [product]} = Importer.parse(xml)

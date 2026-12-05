@@ -1,0 +1,114 @@
+defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
+  @moduledoc """
+  `<CollateralDetail>` writes a book's prizes as `<Prize>`, after every
+  `<SupportingResource>`, and the importer reads them back.
+
+  Pure unit tests; the XSD gate needs `xmllint` (CI installs libxml2-utils).
+  """
+
+  use ExUnit.Case, async: true
+
+  alias Barkpark.Plugins.OnixEdit.Export
+  alias Barkpark.Plugins.OnixEdit.Export.CollateralDetail
+  alias Barkpark.Plugins.OnixEdit.Importer
+
+  @prize %{
+    "prizeName" => "Brageprisen",
+    "prizeYear" => "2025",
+    "prizeCountry" => "NO",
+    "prizeCode" => "01",
+    "prizeStatement" => "Vinner av Brageprisen for skjønnlitteratur.",
+    "prizeJury" => "Juryen for Brageprisen"
+  }
+
+  defp book(collateral) do
+    %{
+      "_publishedId" => "pz",
+      "productIdentifiers" => [%{"productIdType" => "15", "idValue" => "9788234567890"}],
+      "productForm" => "BB",
+      "titleDetails" => [
+        %{
+          "titleType" => "01",
+          "titleElements" => [%{"titleElementLevel" => "01", "titleText" => "Min nye bok"}]
+        }
+      ],
+      "contributors" => [
+        %{"contributorRole" => "A01", "personName" => %{"keyNames" => "Hamsun"}}
+      ],
+      "collateralDetail" => collateral,
+      "publishingDetail" => %{
+        "publishers" => [%{"publishingRole" => "01", "publisherName" => "Acme Pub"}],
+        "publishingDates" => [%{"publishingDateRole" => "01", "date" => "2026-04-29"}]
+      }
+    }
+  end
+
+  defp with_resource_and_prize do
+    %{
+      "textContents" => [
+        %{"textType" => "03", "contentAudience" => "00", "text" => %{"nob" => "Beskrivelse."}}
+      ],
+      "supportingResources" => [
+        %{
+          "resourceContentType" => "01",
+          "contentAudience" => "00",
+          "resourceMode" => "03",
+          "resourceVersions" => [
+            %{"resourceForm" => "02", "resourceLink" => "https://api.barkpark.cloud/c.jpg"}
+          ]
+        }
+      ],
+      "prizes" => [@prize]
+    }
+  end
+
+  defp xml(book_doc), do: book_doc |> Export.to_xml() |> IO.iodata_to_binary()
+
+  describe "Prize" do
+    test "a prize-winning book writes Prize after SupportingResource, children in XSD order" do
+      out = xml(book(with_resource_and_prize()))
+
+      assert out =~
+               ~r|</SupportingResource>\s*<Prize>\s*<PrizeName>Brageprisen</PrizeName>\s*<PrizeYear>2025</PrizeYear>\s*<PrizeCountry>NO</PrizeCountry>\s*<PrizeCode>01</PrizeCode>\s*<PrizeStatement>Vinner av Brageprisen for skjønnlitteratur.</PrizeStatement>\s*<PrizeJury>Juryen for Brageprisen</PrizeJury>\s*</Prize>\s*</CollateralDetail>|u
+    end
+
+    test "a book whose only collateral is a prize still gets CollateralDetail" do
+      assert CollateralDetail.build(book(%{"prizes" => [%{"prizeName" => "Brageprisen"}]})) != nil
+
+      out = xml(book(%{"prizes" => [%{"prizeName" => "Brageprisen"}]}))
+
+      assert out =~
+               ~r|<CollateralDetail>\s*<Prize>\s*<PrizeName>Brageprisen</PrizeName>\s*</Prize>|
+    end
+
+    test "a prize with no name is dropped, and with nothing else so is CollateralDetail" do
+      assert CollateralDetail.build(book(%{"prizes" => [%{"prizeYear" => "2025"}]})) == nil
+      refute xml(book(%{"prizes" => [%{"prizeName" => "  "}]})) =~ "<Prize>"
+    end
+
+    test "the importer reads the prize back" do
+      {:ok, [imported | _]} = Importer.parse(xml(book(with_resource_and_prize())))
+      assert get_in(imported, ["collateralDetail", "prizes"]) == [@prize]
+    end
+  end
+
+  describe "Prize — real XSD gate" do
+    setup do
+      if System.find_executable("xmllint") do
+        :ok
+      else
+        {:skip, "xmllint not on PATH — install libxml2-utils to run the XSD gate"}
+      end
+    end
+
+    @tag :validator
+    test "a book with one prize after its SupportingResource passes the XSD" do
+      assert {:ok, _iodata} = Export.to_iodata(book(with_resource_and_prize()))
+    end
+
+    @tag :validator
+    test "a book whose only collateral is a prize passes the XSD" do
+      assert {:ok, _iodata} = Export.to_iodata(book(%{"prizes" => [@prize]}))
+    end
+  end
+end

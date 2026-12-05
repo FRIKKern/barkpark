@@ -63,6 +63,8 @@ defmodule BarkparkWeb.ListenFilter do
             only_doc_ids: nil,
             query: nil,
             include_result: true,
+            include_mutations: true,
+            include_previous: false,
             matched: nil
 
   @type t :: %__MODULE__{
@@ -72,8 +74,18 @@ defmodule BarkparkWeb.ListenFilter do
           filter: %{optional(String.t()) => [String.t()]},
           project_id: String.t() | nil,
           only_doc_ids: MapSet.t(String.t()) | nil,
-          query: %{text: String.t(), params: map(), expr: tuple()} | nil,
+          query:
+            %{
+              :text => String.t(),
+              :params => map(),
+              :expr => tuple(),
+              optional(:dataset) => String.t() | nil,
+              optional(:project_id) => String.t() | nil
+            }
+            | nil,
           include_result: boolean(),
+          include_mutations: boolean(),
+          include_previous: boolean(),
           matched: MapSet.t(String.t()) | :unknown | nil
         }
 
@@ -84,12 +96,18 @@ defmodule BarkparkWeb.ListenFilter do
   Parse the listen query params. Returns `{:ok, filter}`, or
   `{:error, {:perspective, value}}` / `{:error, {:filter, message, details}}`
   for a request the stream must refuse before it opens.
+
+  `path` is the stream's URL path params: its `"dataset"` and, on a
+  `/w/:ws/p/:proj/...` URL, its `"project_slug"`. A `?query=` reads them as
+  `sanity::dataset()` and `sanity::projectId()`, as the query API does.
   """
-  @spec parse(map()) :: {:ok, t()} | {:error, term()}
-  def parse(params) when is_map(params) do
+  @spec parse(map(), map()) :: {:ok, t()} | {:error, term()}
+  def parse(params, path \\ %{}) when is_map(params) and is_map(path) do
     with {:ok, perspective} <- parse_perspective(Map.get(params, "perspective")),
          {:ok, filter} <- parse_filter(Map.get(params, "filter")),
          {:ok, query} <- parse_query(Map.get(params, "query"), params) do
+      query = query_context(query, path)
+
       {:ok,
        %__MODULE__{
          types: parse_types(Map.get(params, "types")),
@@ -97,7 +115,12 @@ defmodule BarkparkWeb.ListenFilter do
          perspective: perspective,
          filter: filter,
          query: query,
-         include_result: Map.get(params, "includeResult") not in ["false", false]
+         include_result: Map.get(params, "includeResult") not in ["false", false],
+         # Sanity's `includeMutations`: each event carries `mutations` unless false.
+         include_mutations: Map.get(params, "includeMutations") not in ["false", false],
+         # Sanity's `includePreviousRevision`: each mutation event adds
+         # `previous`, the document at `previousRev`. Off unless asked.
+         include_previous: Map.get(params, "includePreviousRevision") in ["true", true]
        }}
     end
   end
@@ -131,11 +154,16 @@ defmodule BarkparkWeb.ListenFilter do
   defp parse_query(_other, _params),
     do: {:error, {:filter, "query must be a GROQ string", %{parameter: "query"}}}
 
+  defp query_context(nil, _path), do: nil
+
+  defp query_context(query, path),
+    do: Map.merge(query, %{dataset: path["dataset"], project_id: path["project_slug"]})
+
   defp groq_params(params) do
     params
     |> Enum.filter(fn {key, _} -> is_binary(key) and String.starts_with?(key, "$") end)
     |> Enum.reduce_while({:ok, %{}}, fn {"$" <> name, raw}, {:ok, acc} ->
-      case Jason.decode(to_string(raw)) do
+      case BarkparkWeb.GroqParamShape.decode(raw) do
         {:ok, value} ->
           {:cont, {:ok, Map.put(acc, name, value)}}
 
@@ -258,10 +286,12 @@ defmodule BarkparkWeb.ListenFilter do
   def query_match?(nil, _result), do: true
   def query_match?(_q, nil), do: false
 
-  def query_match?(%{expr: expr}, result) when is_map(result) do
+  def query_match?(%{expr: expr} = q, result) when is_map(result) do
     ctx = %Barkpark.Groq.Evaluator{
       source: Barkpark.Groq.MemorySource.new([result]),
-      now: DateTime.utc_now()
+      now: DateTime.utc_now(),
+      dataset: Map.get(q, :dataset),
+      project_id: Map.get(q, :project_id)
     }
 
     GeoShape.reset_budget(@geo_budget)
