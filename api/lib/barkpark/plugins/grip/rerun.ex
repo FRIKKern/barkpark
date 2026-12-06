@@ -493,7 +493,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     {~r/</, "an input redirection, here-document or here-string"},
     {~r/[(){}]/, "a subshell, group or brace expansion"},
     {~r/(^|[\s|&])#/, "a `#` comment (it can swallow a quote and expose the next line)"},
-    {~r/(^|\s)-[^\s]*[*?\[]/, "a glob inside a flag (it can expand to a different flag)"}
+    {~r/[*?\[]/, "an unquoted glob (the local shell expands it to file names first)"},
+    {~r/(^|\s)~/, "an unquoted ~ (the local shell expands it to a home directory first)"}
   ]
 
   defp hidden_command_reason(command, mask) do
@@ -1686,7 +1687,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # Forwarding letters (-L -R -D -W -S) are absent on purpose: each can name a
   # socket path the command creates, and a read needs none of them.
   @ssh_value_letters ~c"Bbceilmp"
-  @ssh_bool_letters ~c"46AaCfgKkMnqTtvXxY"
+  # Not X/Y (the client runs xauth locally and writes a file), A (agent
+  # forwarding), t (a remote pager), f/M/g (background, master, gateway).
+  @ssh_bool_letters ~c"46CKknqTvx"
   @ssh_inert_options ~w(
     batchmode connecttimeout stricthostkeychecking serveraliveinterval
     serveralivecountmax loglevel identitiesonly identityfile port user
@@ -1860,9 +1863,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp registry_read?("go", ["list" | args]) do
     names = Enum.map(args, &go_flag_name/1)
 
-    "m" in names and
-      ("versions" in names or "u" in names or "retracted" in names or
-         Enum.any?(args, &String.contains?(&1, "@")))
+    # Any `go list -m` may fetch module files from the proxy.
+    "m" in names
   end
 
   defp registry_read?(_, _), do: false
@@ -2084,6 +2086,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     |> Enum.chunk_every(2, 1, [nil])
     |> Enum.flat_map(fn [word, next] -> server_value(word, next, flags) end)
   end
+
+  defp server_value("-s" <> attached, _next, flags) when attached != "" and "-s" in flags,
+    do: [attached]
 
   defp server_value(word, next, flags) do
     case String.split(word, "=", parts: 2) do
