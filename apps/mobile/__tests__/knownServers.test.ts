@@ -124,4 +124,20 @@ describe('name derivation', () => {
     const others = [entry({ server: 'https://api.barkpark.cloud' })]
     expect(deriveUniqueName('https://www.barkpark.cloud', others)).toBe('barkpark-2')
   })
+
+  it('names a second local server by its port, as bp does', () => {
+    const local = [entry({ server: 'http://localhost:4001', name: 'local' })]
+    expect(deriveUniqueName('http://localhost:4002', local)).toBe('local-4002')
+    expect(deriveUniqueName('http://[::1]:5000', local)).toBe('local-5000')
+    expect(deriveUniqueName('http://localhost', local)).toBe('local-2')
+    const both = [...local, entry({ server: 'http://localhost:4003', name: 'local-4002' })]
+    expect(deriveUniqueName('http://localhost:4002', both)).toBe('local-2')
+  })
+
+  it('lists localhost:4001 then localhost:4002 as local and local-4002', () => {
+    let config: StoredConfig = {}
+    config = rememberServer(config, entry({ server: 'http://localhost:4001' }))
+    config = rememberServer(config, entry({ server: 'http://localhost:4002' }))
+    expect(config.knownServers?.map((e) => e.name)).toEqual(['local-4002', 'local'])
+  })
 })
