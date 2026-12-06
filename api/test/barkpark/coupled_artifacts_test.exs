@@ -229,7 +229,9 @@ defmodule Barkpark.CoupledArtifactsTest do
              """
 
       assert c.workflow == ".github/workflows/security.yml"
-      assert c.job == "sobelow-inline-overlap"
+      # The overlap check is a step of the one security-gate job since the CI
+      # fold (task-71872f03e2739f61); it was the sobelow-inline-overlap job.
+      assert c.job == "security-gate"
     end
 
     test "predicate 1 alone cannot see it — the blindness this row was filed about" do
