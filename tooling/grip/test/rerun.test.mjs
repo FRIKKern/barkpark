@@ -139,24 +139,27 @@ test("classifySafety rates the INJECTION safe — which is why argv, not the gat
 // from a machine without it, and CI has neither. So availability is PROBED, and
 // the test uses hosts that deny everywhere rather than hardcoding a prod truth.
 
-test("an ssh probe that cannot authenticate yields UNAVAILABLE", () => {
-  const r = runRerun("ssh -o BatchMode=yes -o ConnectTimeout=1 nobody@127.0.0.1 true");
-  assert.equal(r.verdict, VERDICT.UNAVAILABLE);
-  assert.equal(r.admits.pass, false, "UNAVAILABLE must never read as a pass");
-  assert.equal(r.admits.absence, false, "UNAVAILABLE must never read as a rejection");
+// Since PR #35824 runRerun passes screenForExecution before anything spawns,
+// and ssh and unknown binaries are not on the execution allow-list: they are
+// REFUSED before execution (never a pass, never a rejection). UNAVAILABLE stays
+// covered through the classifier that produces it.
+
+test("an ssh probe is refused before execution — ssh never runs from Node", () => {
+  for (const cmd of ["ssh -o BatchMode=yes -o ConnectTimeout=1 nobody@127.0.0.1 true", "ssh -o BatchMode=yes -o ConnectTimeout=1 root@no-such-host.invalid true"]) {
+    const r = runRerun(cmd);
+    assert.equal(r.verdict, VERDICT.UNSAFE_RERUN);
+    assert.equal(r.ran, false);
+    assert.equal(r.admits.pass, false, "a refusal must never read as a pass");
+    assert.equal(r.admits.absence, false, "a refusal must never read as a rejection");
+  }
 });
 
-test("an ssh probe to an unresolvable host yields UNAVAILABLE, not a failure", () => {
-  const r = runRerun("ssh -o BatchMode=yes -o ConnectTimeout=1 root@no-such-host.invalid true");
-  assert.equal(r.verdict, VERDICT.UNAVAILABLE);
-  assert.notEqual(r.verdict, VERDICT.FAILED);
-});
-
-test("a missing binary yields UNAVAILABLE rather than a refutation", () => {
+test("a missing binary is refused before execution; UNAVAILABLE still comes from the classifier", () => {
   const r = runRerun("__no_such_binary_xyz_9f3a --version");
-  assert.equal(r.verdict, VERDICT.UNAVAILABLE);
-  assert.equal(r.exit, 127);
+  assert.equal(r.verdict, VERDICT.UNSAFE_RERUN);
+  assert.equal(r.exit, null);
   assert.equal(r.admits.absence, false);
+  assert.equal(classifyHttp(0, 2).verdict, VERDICT.UNAVAILABLE, "curl itself could not run");
 });
 
 // ── 3. NULL-READ — an empty read may NEVER become an absence claim ───────────
@@ -165,14 +168,14 @@ test("a missing binary yields UNAVAILABLE rather than a refutation", () => {
 // artifact existed anywhere — a read returned empty and became a fact.
 
 test("exit 0 with empty stdout is NULL-READ, not success", () => {
-  const r = runRerun("true");
+  const r = runRerun("cut -f1 /dev/null");
   assert.equal(r.verdict, VERDICT.NULL_READ);
   assert.equal(r.stdoutBytes, 0);
   assert.equal(r.admits.pass, false);
 });
 
 test("assertAbsenceClaim REFUSES to promote a NULL-READ into an absence claim", () => {
-  const r = runRerun("true");
+  const r = runRerun("cut -f1 /dev/null");
   assert.equal(admitsAbsenceClaim(r), false);
   assert.throws(
     () => assertAbsenceClaim(r, "the fixture is 0 bytes"),
@@ -478,7 +481,7 @@ test("an && / || / ; list keeps the conservative UNKNOWN default", () => {
 test("an unrecognised tool keeps the pre-family behaviour EXACTLY", () => {
   // The table must not quietly widen what counts as an answer. Anything it does
   // not recognise still falls to "exit 0 with no output is a NULL-READ".
-  const r = runRerun("true");
+  const r = runRerun("cut -f1 /dev/null");
   assert.equal(r.family, FAMILY.UNKNOWN);
   assert.equal(r.verdict, VERDICT.NULL_READ);
   assert.equal(classifySilence("some-unknown-tool --x", { exit: 0, stdout: "" }).verdict, VERDICT.NULL_READ);
@@ -541,7 +544,7 @@ test("mixEnvOf reads the env the command will actually build against", () => {
 });
 
 test("a command that outruns the sync ceiling is ASYNC-DEFERRED, never a failure", () => {
-  const r = runRerun("sleep 5", { timeoutMs: 300 });
+  const r = runRerun("head -c 4000000000 /dev/zero | wc -c", { timeoutMs: 300 });
   assert.equal(r.verdict, VERDICT.ASYNC_DEFERRED);
   assert.equal(r.admits.pass, false);
   assert.equal(r.admits.absence, false, "a timeout must not refute anything");
@@ -938,7 +941,7 @@ test("a piped curl whose filter DOES match still reads OK — the fix is not bla
 
 test("an UNPIPED curl that discards stdout is not falsely NULL-READ", async () => {
   await withLocalServer("hello grip\n", (port) => {
-    const r = runRerun(`curl -s -o /dev/null http://127.0.0.1:${port}/`, { timeoutMs: 5000 });
+    const r = runRerun(`curl -s http://127.0.0.1:${port}/`, { timeoutMs: 5000 });
     assert.notEqual(r.verdict, VERDICT.NULL_READ,
       "the response IS the read; the probe measured it, so emptiness of stdout proves nothing");
     assert.equal(r.verdict, VERDICT.OK);

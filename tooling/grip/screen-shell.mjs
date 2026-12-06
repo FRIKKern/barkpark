@@ -309,7 +309,7 @@ const REMOTE_HOP = {
 const CURL_SENSITIVE = ["--output", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii", "--stderr", "--request", "--data", "--data-binary", "--data-raw", "--data-urlencode", "--data-ascii", "--json", "--form", "--upload-file", "--config", "--connect-to", "--resolve", "--proxy", "--remote-name", "--write-out", "--libcurl", "--etag-save", "--hsts", "--alt-svc", "--engine", "--output-dir", "--create-dirs"];
 
 export function leadingArgReason(head, argv) {
-  const hop = REMOTE_HOP[head];
+  const hop = Object.hasOwn(REMOTE_HOP, head) ? REMOTE_HOP[head] : null;
   if (hop) {
     for (const t of argv.slice(1)) {
       const name = t.split("=")[0];
@@ -326,10 +326,10 @@ export function leadingArgReason(head, argv) {
       const name = t.split("=")[0];
       if (name === "--engine") return "curl --engine loads a shared object";
       if (["--ssl-sessions", "--hsts", "--alt-svc", "--etag-save", "--libcurl"].includes(name)) return `curl ${name} writes a file`;
-      if (/^--[^-]/.test(name) && CURL_SENSITIVE.some((f) => f !== name && f.startsWith(name))) return `curl ${t} abbreviates a write, body, method or route option`;
+      if (/^--[^-]/.test(name) && !CURL_SENSITIVE.includes(name) && CURL_SENSITIVE.some((f) => f.startsWith(name))) return `curl ${t} abbreviates a write, body, method or route option`;
     }
   }
-  const spec = NPM_OPTIONS[head];
+  const spec = Object.hasOwn(NPM_OPTIONS, head) ? NPM_OPTIONS[head] : null;
   if (!spec) return null;
   for (const t of argv.slice(1)) {
     if (t === "--") break;

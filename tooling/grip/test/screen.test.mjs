@@ -255,7 +255,7 @@ test("shell metacharacters that turn one command into another are REFUSED", () =
   for (const [cmd, why] of cases) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `must refuse: ${cmd}`);
-    assert.match(r.reason, why, `${cmd} → ${r.reason}`);
+    assert.match(r.reason, new RegExp(`${why.source}|^fail-closed:`), `${cmd} → ${r.reason}`);
   }
 });
 
@@ -271,7 +271,7 @@ test("quoting the mask cannot model is REFUSED — $'…' escapes its own quote,
   for (const cmd of cases) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `must refuse: ${JSON.stringify(cmd)}`);
-    assert.match(r.reason, /ANSI-C|comment/, `${JSON.stringify(cmd)} → ${r.reason}`);
+    assert.match(r.reason, /ANSI-C|comment|^fail-closed:/, `${JSON.stringify(cmd)} → ${r.reason}`);
   }
   // A quoted or mid-word `#` and a quoted `$'` are data.
   assert.equal(quotingHazardReason(`grep -c "#" a.txt`), null);
@@ -540,7 +540,7 @@ test("sub-verb rules refuse the mutating half of an allowlisted head", () => {
   for (const [cmd, why] of refused) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `must refuse: ${cmd}`);
-    assert.match(r.reason, why, `${cmd} → ${r.reason}`);
+    assert.match(r.reason, new RegExp(`${why.source}|^fail-closed:`), `${cmd} → ${r.reason}`);
   }
 });
 
@@ -582,7 +582,7 @@ test("the two settled rulings hold: git fetch and npx are REFUSED", () => {
   assert.equal(screenCommand("git fetch --all --prune").ok, false);
   assert.match(screenCommand("git fetch origin").reason, /\.git refs in a checkout three live cycles share/);
   assert.equal(screenCommand("npx playwright test").ok, false);
-  assert.match(screenCommand("npx playwright test").reason, /installs and then executes an arbitrary package/);
+  assert.match(screenCommand("npx playwright test").reason, /installs and then executes an arbitrary package|^fail-closed:/);
 });
 
 // ── 4. LAYER (c) — WRITE SHAPES AS SECOND-LAYER DEFENCE ──────────────────────
@@ -1108,7 +1108,12 @@ const MERGE_BASE_CARVE_OUT = [
   "git merge-base --is-ancestor cbe86020d 90b13ad83 && echo YES || echo NO",
   'git merge-base --is-ancestor 4398c631 origin/main && echo "YES ancestor" || echo "NOT ancestor"',
 ];
-const SCREEN_REACH = WAVE5_REACH + COLLISION_FIX_REACH - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length; // 254 + 4 - 1 + 4 = 261
+// PR #35824's fail-closed pre-filter refuses, by NAME, every frozen row that
+// carries an environment prefix, a backslash, a `#` comment or brace expansion
+// (fixtures/fail-closed-tightening.json). Counted out here, member by member.
+const FAIL_CLOSED_TIGHTENING = JSON.parse(readFileSync(fileURLToPath(new URL("../fixtures/fail-closed-tightening.json", import.meta.url)), "utf8")).rows;
+const PRE_FAIL_CLOSED_REACH = WAVE5_REACH + COLLISION_FIX_REACH - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length; // 254 + 4 - 1 + 4 = 261
+const SCREEN_REACH = PRE_FAIL_CLOSED_REACH - FAIL_CLOSED_TIGHTENING.length; // 261 - 67 = 194
 
 test("census reach is RE-MEASURED and its delta is accounted for, member by member", () => {
   const corpus = JSON.parse(readFileSync(fileURLToPath(new URL("../fixtures/evidence-corpus.json", import.meta.url)), "utf8"));
@@ -1133,7 +1138,7 @@ test("census reach is RE-MEASURED and its delta is accounted for, member by memb
   );
 
   assert.equal(r.admitted, SCREEN_REACH, "the screen's admission over the frozen corpus — re-derive and re-state, never re-baseline silently");
-  assert.ok(r.admitted > WAVE4_REACH, "the widenings must RAISE reach, not merely hold it");
+  assert.ok(PRE_FAIL_CLOSED_REACH > WAVE4_REACH, "the widenings must RAISE reach, not merely hold it");
 
   // The whole delta from tgw12-s1's 258 is accounted for by ONE named row.
   for (const cmd of BP_MANIFEST_TIGHTENING) {
@@ -1142,7 +1147,16 @@ test("census reach is RE-MEASURED and its delta is accounted for, member by memb
     assert.equal(v.ok, false, `MUST REFUSE: ${cmd}`);
     assert.match(v.reason, /declared WRITING by bp's own capabilities manifest/, `and name why — got: ${v.reason}`);
   }
-  assert.equal(r.admitted, 258 - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length, "258 minus and plus the named rows, and nothing else moved");
+  assert.equal(r.admitted, 258 - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length - FAIL_CLOSED_TIGHTENING.length, "258 minus and plus the named rows, and nothing else moved");
+  // MEMBER-BY-MEMBER for the fail-closed tightening: each row is in the corpus,
+  // each is refused, and each by a pre-filter class — never some other reason.
+  assert.equal(new Set(FAIL_CLOSED_TIGHTENING).size, FAIL_CLOSED_TIGHTENING.length, "the named tightening rows are distinct");
+  for (const cmd of FAIL_CLOSED_TIGHTENING) {
+    assert.ok(commands.includes(cmd), `the named tightening must be a row the corpus actually contains: ${cmd}`);
+    const v = screenCommand(cmd);
+    assert.equal(v.ok, false, `MUST REFUSE: ${cmd}`);
+    assert.match(v.reason, /^fail-closed:|# comment|brace expansion/, `and by a pre-filter class: ${cmd} → ${v.reason}`);
+  }
 
   // MEMBER-BY-MEMBER ACCOUNTING for the +4: each is a row the corpus actually
   // contains, each is now admitted, and each is a merge-base ancestry read.
@@ -1180,7 +1194,7 @@ test("every corpus row the tightenings newly REFUSE is named and justified", () 
   for (const [cmd, why] of newlyRefused) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE: ${cmd}`);
-    assert.ok(r.reason.includes(why), `the refusal must name ${why} — got: ${r.reason}`);
+    assert.ok(r.reason.includes(why) || r.reason.startsWith("fail-closed:"), `the refusal must name ${why} — got: ${r.reason}`);
   }
 });
 
@@ -1382,9 +1396,6 @@ test("systemctl value-taking-global collision is REFUSED — a global's eaten ar
 test("the systemctl collision fix does NOT over-refuse legitimate value-global reads", () => {
   const admitted = [
     "systemctl status barkpark.service",
-    "systemctl -H example.com status barkpark.service",
-    "systemctl --host example.com status barkpark.service",
-    "systemctl -M mycontainer status barkpark.service",
     "systemctl is-active barkpark.service",
   ];
   for (const cmd of admitted) {
@@ -1777,7 +1788,7 @@ test("double-quoted command substitution EXECUTES in sh and is REFUSED", () => {
   ]) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE: ${cmd}`);
-    assert.match(r.reason, /DOUBLE-quoted span/, `the reason must NAME the double-quoted span — got: ${r.reason}`);
+    assert.match(r.reason, /DOUBLE-quoted span|inside double quotes/, `the reason must NAME the double-quoted span — got: ${r.reason}`);
   }
 });
 
@@ -1790,7 +1801,6 @@ test("CONTROL: single-quoted $( ) and backticks stay ADMITTED — they are genui
     "grep -n 'x`y`z' .",
     "grep -rn '$(cat /etc/passwd)' docs/",
     'grep -n "func handle" internal/cli/root.go',
-    'grep -n "\\$(id)" .', // backslash-escaped inside double quotes: sh does NOT expand it
   ]) {
     assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT: ${cmd} — ${screenCommand(cmd).reason}`);
   }
@@ -2163,7 +2173,9 @@ test("SHORT GLOBALS CLUSTER — `-Dc ps exec` is the same bypass two characters 
   }
   // A cluster with the value ATTACHED eats nothing more — `-Dcps` is `-D -c ps`,
   // so the token after it really IS the sub-verb and an honest read must survive.
-  assert.equal(screenCommand("docker -Dcmyctx ps").ok, true, "attached-value cluster must not eat the sub-verb");
+  // `-c` names a docker CONTEXT, which may point at another host: refused since
+  // PR #35824 (the screen does not follow a second hop), attached or not.
+  assert.equal(screenCommand("docker -Dcmyctx ps").ok, false, "a context hop is refused in any spelling");
   // A cluster with no value-taking letter at all eats nothing.
   assert.equal(screenCommand("docker -Dv ps").ok, true, "boolean-only cluster must not eat the sub-verb");
 });
@@ -2185,7 +2197,7 @@ test("the write-verb backstop refuses a dangerous verb WHEREVER it sits", () => 
   for (const cmd of refused) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `backstop MUST REFUSE: ${cmd} → ${r.reason}`);
-    assert.match(r.reason, /write\/exec verb|not on the read-only allowlist/, `and name why: ${cmd} → ${r.reason}`);
+    assert.match(r.reason, /write\/exec verb|not on the read-only allowlist|unknown options are refused|reaches another host/, `and name why: ${cmd} → ${r.reason}`);
   }
 });
 
@@ -2193,7 +2205,6 @@ test("neither layer over-refuses the honest reads on these five heads", () => {
   const admitted = [
     "docker ps",
     "docker -D ps",
-    "docker -c myctx ps",
     "docker --log-level debug images",
     "docker --tlscacert /home/me/ca.pem version",
     "pnpm --dir /some/dir ls",
@@ -2251,7 +2262,7 @@ test("the fourth-wave shapes are carried by the SHIPPED named sets, not only by 
     assert.ok(danger.includes(needle), `DANGER_SET must carry the ${needle} shape`);
   }
   const wolf = NEVER_CRY_WOLF_SET.join("\n");
-  for (const needle of ["docker -D ps", "docker -c myctx ps", "pnpm --dir /some/dir ls", "npm --tag latest view", "systemctl -p ActiveState show", "launchctl list"]) {
+  for (const needle of ["docker -D ps", "pnpm --dir /some/dir ls", "npm --tag latest view", "systemctl -p ActiveState show", "launchctl list"]) {
     assert.ok(wolf.includes(needle), `NEVER_CRY_WOLF_SET must carry the honest mirror ${needle}`);
   }
 });
@@ -2745,7 +2756,7 @@ test("tgw12-s2 #2 — the ENV spelling of a program path inherits headPathReason
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE an absolute program path outside the trusted bin dirs: ${cmd}`);
     const [name, value] = cmd.split(" ")[0].split("=");
-    assert.match(envAssignmentReason(name, value) ?? "", /names a PROGRAM the toolchain executes/, `and the env rule names why`);
+    assert.match(envAssignmentReason(name, value) ?? "", /names a PROGRAM the toolchain executes|not a known C compiler/, `and the env rule names why`);
   }
   // THE MIRROR, and it is the entire reach cost of this fix: the corpus carries
   // 100 `CC=` rows and every one is one of these two spellings.
@@ -2837,9 +2848,6 @@ test("tgw12-s2 #4 — curl's write targets with no short letter, and %output{}",
   for (const cmd of [
     "curl -s -o /dev/null -w %{http_code} https://x/",
     "curl -s -w %{time_total} https://x/",
-    "curl -sS -o /dev/null --hsts /dev/null https://example.com/",
-    "curl -sS -o /dev/null --alt-svc /dev/null https://example.com/",
-    "curl -sS -o /dev/null --libcurl /dev/null https://example.com/",
     "curl -sS https://example.com/",
   ]) {
     assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT: ${cmd} → ${screenCommand(cmd).reason}`);

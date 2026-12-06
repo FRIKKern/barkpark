@@ -24,7 +24,10 @@ function modules(dir) {
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     if (statSync(path).isDirectory()) {
-      if (name === "test" || name === "node_modules" || name === "fixtures") continue;
+      // test/ spawns by design; fixtures/ is data; ledger/ holds frozen
+      // one-off probe scripts kept as EVIDENCE — never imported, never run by
+      // grip or pds.
+      if (name === "test" || name === "node_modules" || name === "fixtures" || name === "ledger") continue;
       out.push(...modules(path));
     } else if (/\.(mjs|js|cjs)$/.test(name) && !/\.test\.(mjs|js|cjs)$/.test(name)) {
       out.push(path);
@@ -34,6 +37,8 @@ function modules(dir) {
 }
 
 const files = TREES.flatMap((t) => modules(join(ROOT, t))).map((p) => relative(ROOT, p));
+// Code only: comments often QUOTE a shell call to explain it.
+const code = (f) => readFileSync(join(ROOT, f), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join("\n");
 
 test("the scan reads both trees (a scan over nothing proves nothing)", () => {
   assert.ok(files.some((f) => f.startsWith("tooling/grip/")), "no grip module found");
@@ -42,12 +47,12 @@ test("the scan reads both trees (a scan over nothing proves nothing)", () => {
 });
 
 test("only exec.mjs and exec-fixed.mjs import node:child_process", () => {
-  const importers = files.filter((f) => CHILD_PROCESS.test(readFileSync(join(ROOT, f), "utf8")));
+  const importers = files.filter((f) => CHILD_PROCESS.test(code(f)));
   assert.deepEqual(importers.filter((f) => !ALLOWED.has(f)), [], `unscreened execution: ${importers.join(", ")}`);
 });
 
 test("the only shell is exec.mjs's shellScreened, and it screens before it spawns", () => {
-  const shellers = files.filter((f) => /["']\/bin\/(ba|z|da)?sh["']/.test(readFileSync(join(ROOT, f), "utf8")));
+  const shellers = files.filter((f) => /["']\/bin\/(ba|z|da)?sh["']/.test(code(f)));
   assert.deepEqual(shellers, ["tooling/grip/exec.mjs"], `a shell outside exec.mjs: ${shellers.join(", ")}`);
   const src = readFileSync(join(ROOT, "tooling/grip/exec.mjs"), "utf8");
   const body = src.slice(src.indexOf("export function shellScreened"));

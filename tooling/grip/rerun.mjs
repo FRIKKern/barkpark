@@ -1053,16 +1053,18 @@ export function runRerun(command, opts = {}) {
     return decorate({ ...base, verdict: VERDICT.UNSAFE_RERUN, scope: null, reason: safety.reason });
   }
 
-  // 1b. THE EXECUTION GATE — the same one every grip/pds spawn passes.
-  const screened = screenForExecution(cmd);
-  if (!screened.ok) {
-    return decorate({ ...base, verdict: VERDICT.UNSAFE_RERUN, scope: null, reason: `screen: ${screened.reason}` });
-  }
-
   // 2. SCOPE + WARMTH — never start a run we already know is too expensive.
   const scoped = classifyScope(cmd, root);
   if (scoped.scope === SCOPE.ASYNC) {
     return decorate({ ...base, verdict: VERDICT.ASYNC_DEFERRED, scope: SCOPE.ASYNC, reason: scoped.reason });
+  }
+
+  // 2b. THE EXECUTION GATE — the same one every grip/pds spawn passes. Nothing
+  //     below (the HTTP probe included) runs unless screenForExecution admits
+  //     the command; a refusal never spawns.
+  const screened = screenForExecution(cmd);
+  if (!screened.ok) {
+    return decorate({ ...base, verdict: VERDICT.UNSAFE_RERUN, scope: null, reason: `screen: ${screened.reason}` });
   }
 
   // 3. HTTP PROBE FIRST — rule on the (code, exit) PAIR before running the

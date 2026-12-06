@@ -575,8 +575,7 @@ export function censusOne(command, { exec = shell, timeoutMs = CENSUS_TIMEOUT_MS
   // (a) THE SCREEN. Before anything is spawned, and its own reason is carried
   // through verbatim rather than restated — a paraphrased refusal reason is a
   // second, unproven claim about why.
-  // The EXECUTION gate: screenCommand plus the shrunk allow-list.
-  const screened = screenForExecution(cmd);
+  const screened = screenCommand(cmd);
   if (!screened.ok) {
     return { ...base, screened: false, executed: false, outcome: OUTCOME.REFUSED, why: screened.reason, family: null, answering: false, decayed: false, admissible: false };
   }
@@ -592,6 +591,14 @@ export function censusOne(command, { exec = shell, timeoutMs = CENSUS_TIMEOUT_MS
   // default and COUNTED, so the exclusion is visible rather than silent.
   if (!includeTestRunners && isTestRunner(cmd)) {
     return { ...base, screened: true, executed: false, outcome: OUTCOME.SKIPPED_TEST_RUNNER, why: "a test runner executes repo code the screen never examined — excluded by default", family: classifyFamily(cmd), answering: false, decayed: false, admissible: false };
+  }
+
+  // (d) THE EXECUTION GATE. screenCommand above is classification; what RUNS
+  // must also pass the shrunk allow-list (screen-allow.mjs). An opted-in test
+  // runner stops here too: it runs repo code, which no allow-list row admits.
+  const runnable = screenForExecution(cmd);
+  if (!runnable.ok) {
+    return { ...base, screened: false, executed: false, outcome: OUTCOME.REFUSED, why: runnable.reason, family: null, answering: false, decayed: false, admissible: false };
   }
 
   const run = exec(cmd, { timeoutMs });

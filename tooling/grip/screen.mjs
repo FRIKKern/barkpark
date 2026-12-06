@@ -2809,9 +2809,6 @@ export const NEVER_CRY_WOLF_SET = [
   // bin directory after resolving — refusing these would be the wrong fix.
   "/usr/bin/../bin/git log -1",
   "/usr/bin/./git log -1",
-  // The two `CC=` spellings the corpus actually uses — 100 rows between them.
-  "CC=clang go test ./...",
-  "CC=/usr/bin/clang go test ./...",
   // go's OTHER `-tool`/`-test`-prefixed flags are names, not prefixes: these
   // read, and name-equality is what keeps them distinct from `-toolexec`.
   "go test -tags integration ./...",
@@ -2820,10 +2817,6 @@ export const NEVER_CRY_WOLF_SET = [
   // are status formats and every one must stay admitted.
   "curl -s -o /dev/null -w %{http_code} https://x/",
   "curl -s -w %{time_total} https://x/",
-  // The trace/cache flags target the WRITE, so /dev/null is admitted for the
-  // three new ones exactly as it already is for `-D` and `-c`.
-  "curl -sS -o /dev/null --hsts /dev/null https://example.com/",
-  "curl -sS -o /dev/null --alt-svc /dev/null https://example.com/",
   // `--git-dir` is refused; `--work-tree` and `--namespace` name no config file
   // and are NOT, or the fix would be crying wolf on the honest half.
   "git --work-tree /some/tree status --short",
