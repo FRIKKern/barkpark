@@ -6,19 +6,19 @@ name: elixir
 #   0. changes          — the DISPATCHER. Always runs. Computes the changed-path
 #                         set against the PR base and emits the two booleans the
 #                         expensive jobs are gated on. (Honest Gates D18/D31.)
-#   1. format           — `mix format --check-formatted`. ADVISORY (see the
-#                         continue-on-error note on the job). Runs first so
-#                         drift is visible in <60s without spinning up
-#                         Postgres or compiling. (Task #29 — see PR #58/#59
-#                         mix-format hotfixes.)
-#   2. mix-test         — dev-mode compile + test suite. Blocking gate.
-#   3. mix-prod-compile — repeats compile with MIX_ENV=prod and a clean
-#                         _build/prod, --warnings-as-errors enforced.
-#   4. validation-perf  — the cross-field validation perf bench. Blocking.
-#   5. path-escape      — the path ratchet + its harness. Unfiltered, blocking.
-#                         The JOB is unfiltered; the harness STEP alone is
-#                         conditioned on the diff reaching it (see there).
-#   6. elixir-gate      — the AGGREGATOR. The one name that should be REQUIRED.
+#   1. path-escape      — ONE always-running checks job (the CI fold,
+#                         task-71872f03e2739f61), each check a group of steps
+#                         with its own result at the gate:
+#                           * the path ratchet + its harness and censuses —
+#                             unfiltered, every event;
+#                           * the prod compile gate — MIX_ENV=prod, a clean
+#                             _build/prod, --warnings-as-errors (compile set);
+#                           * the cross-field validation perf bench (compile set);
+#                           * the diff-scoped `mix format --check-formatted`
+#                             (compile set).
+#   2. mix-test         — dev-mode compile + test suite. Blocking gate. Needs
+#                         only the dispatcher, so it starts as early as before.
+#   3. elixir-gate      — the AGGREGATOR. The one name that should be REQUIRED.
 #
 # ── THE SKIP SHIM (Honest Gates wave 2, charter D18/D19/D31) ────────────────
 #
@@ -49,14 +49,12 @@ name: elixir
 # suite's real cross-tree reads from the working tree and fails when one is not
 # dispatched on. One declaration, so the filter and its proof cannot drift.
 #
-# Why a dedicated `format` job? The format check used to live inside
-# `mix-test`, which was `continue-on-error: true` while the test suite was
-# being remediated (mix-test is a blocking gate today). That meant
-# unformatted code merged twice (PR #58, PR #59) and required follow-up
-# "mix format pass" PRs. Splitting format out into its own fast job — the
-# standard Elixir/Phoenix CI pattern — closed that hole.
+# Why is format NOT inside `mix-test`? It used to live there, while
+# `mix-test` was `continue-on-error: true` during the suite's remediation, and
+# unformatted code merged twice (PR #58, PR #59). It is its own CHECK, with its
+# own result at the gate — today a group of steps in the `path-escape` job.
 #
-# Why a separate prod-compile job?
+# Why a separate prod compile?
 # PR #42 (Phase 1) introduced a `runtime.exs` `when`-guard that referenced a
 # macro. The construct is legal in :dev but rejected only by the prod compiler,
 # so static review and `mix test` both passed; production compile failed and
@@ -491,16 +489,57 @@ jobs:
           emit_scope '[1]' 1 direct "$direct"
 
   path-escape:
-    # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
-    # job proves the dispatcher's path sets still cover everything the suite
-    # reads, so gating it on those same sets would let it go dark exactly when
-    # it is needed (charter D26: scripts/pr-task-gate.test.sh was 30 green
-    # fixtures executed by nothing). It costs a few seconds of bash.
-    name: Elixir path-escape ratchet
+    # ── THE ONE ALWAYS-RUNNING CHECKS JOB (the CI fold, task-71872f03e2739f61) ─
+    #
+    # Four former jobs, one runner. Every check keeps its own steps, its own
+    # names in the log and its own result at the gate:
+    #   1. the path-escape ratchet + every census that rides it — UNFILTERED,
+    #      runs on every event;
+    #   2. the prod compile gate      (MIX_ENV=prod, _build/prod)   — compile set;
+    #   3. the validation perf bench  (MIX_ENV=test, _build/test)   — compile set;
+    #   4. the diff-scoped format gate (tools/format.tool-versions) — compile set.
+    # The compile-set groups carry a STEP-level `if:` on the dispatcher's
+    # answer; the job itself carries none, so it cannot be skipped into a
+    # green. Each group's steps all run under `!cancelled()`, so a red in one
+    # check never hides the next.
+    #
+    # The job keeps the id `path-escape`: the ratchet is the part that must run
+    # on every head, and every reader that pins "the ratchet lives in an
+    # unfiltered job of elixir.yml" keys on that id
+    # (merge-authority-claim-check.test.sh §B, elixir-path-escape-check.test.sh).
+    #
+    # `needs: changes` is the one shape change the fold costs the ratchet, and
+    # it is priced here: the compile-set groups must read the dispatcher's
+    # answer. The ratchet starts ~20 s later, and it can now be `skipped` — but
+    # ONLY when the dispatcher itself failed or was cancelled, and the aggregator
+    # reds that run twice over (the dispatcher's own result, and this job's
+    # skip against its gate value NEVER). There is no way for it to go dark
+    # under a green `Elixir gate`.
+    #
+    # ONE RESULT PER CHECK reaches the aggregator. The ratchet's is the job's
+    # status right after its last step (`ratchet-outcome`); the three compile-
+    # set checks fold their own step conclusions (the `outcomes` step, LAST);
+    # and a red in a step that belongs to no check is attributed to the
+    # ratchet's result, so it still reds `Elixir gate`.
+    name: Elixir checks (path-escape ratchet, format, prod compile, perf bench)
+    needs: changes
     outputs:
       # REFUSED when any instrument in this job exited 2 — see the refusal
-      # channel note on the last step. Read by `elixir-gate` as V_ESCAPE.
+      # channel note on the publish step. Read by `elixir-gate` as V_ESCAPE.
       verdict: ${{ steps.verdict.outputs.verdict }}
+      # One result per folded check, in the vocabulary of `needs.<job>.result`.
+      # Read by `elixir-gate` as R_ESCAPE, R_PROD, R_PERF and R_FORMAT.
+      ratchet: ${{ steps.outcomes.outputs.ratchet }}
+      prod: ${{ steps.outcomes.outputs.prod }}
+      perf: ${{ steps.outcomes.outputs.perf }}
+      format: ${{ steps.outcomes.outputs.format }}
+      # Read by `elixir-gate`'s Decide step so the ::error:: the check-run API
+      # publishes NAMES THE FILES rather than saying only "format failed" — the
+      # D770/D771 lesson ("`bad` says THAT something is wrong, never WHICH")
+      # applied to this arm. Job outputs survive a failing job, which is the
+      # only case that matters here.
+      unformatted_in_diff: ${{ steps.scope.outputs.unformatted_in_diff }}
+      unformatted_total: ${{ steps.scope.outputs.unformatted_total }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -523,7 +562,13 @@ jobs:
           # base fetch that cost real time would eat the saving; it is bought
           # at the checkout rather than paid for again in a step of its own.
           fetch-depth: 2
-
+      # ══ 1. THE PATH-ESCAPE RATCHET — unfiltered ═══════════════════════════
+      # DELIBERATELY UNFILTERED — no path condition. These steps prove the
+      # dispatcher's path sets still cover everything the suite reads, so
+      # gating them on those same sets would let them go dark exactly when they
+      # are needed (charter D26: scripts/pr-task-gate.test.sh was 30 green
+      # fixtures executed by nothing). They cost a few seconds of bash.
+      #
       # ── the harness runs when the diff can reach it, and otherwise not ────
       # MEASURED on four successful main runs (2026-09-01): this job averages
       # 2m35s, of which the `--selftest` harness below is 114s and the actual
@@ -1139,21 +1184,6 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh file-size-ratchet -- python3 scripts/file-size-ratchet.py --base HEAD^1
 
-      # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when an instrument above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. `BP_STEP_VERDICT` is what every scripts/run-instrument.sh
-      # call in this job combined worst-first through $GITHUB_ENV; a `||` chain
-      # over the individual step outputs would take the FIRST non-empty one and
-      # so drop a refusal that happened after a clean measurement.
-      # EMPTY is not MEASURED-CLEAN: it means the job never reached a
-      # channelled step, and `elixir-gate` reads it that way.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
       # ── the vendored-SDK freshness comparison, riding this job ────────────
       # (task-632a54405ba79314)
       #
@@ -1281,125 +1311,558 @@ jobs:
         working-directory: api/assets/paper-editor
         run: node --test hosts/*.test.mjs
 
-  format:
-    # ADVISORY format signal — NOT a merge gate. This job runs THE FORMATTER
-    # DEVELOPERS RUN, not the Elixir production compiles with: its toolchain
-    # is tools/format.tool-versions, which says why. Production's toolchain is
-    # .tool-versions, read by mix-test and mix-prod-compile further down.
-    #
-    # IT RUNS THE SAME INSTRUMENT A DEVELOPER RUNS (scripts/format-check.sh,
-    # format-gate-is-elixir-version-contaminated). `mix format --check-formatted`
-    # reds for THREE reasons — formatting, Elixir version, and unfetched deps —
-    # and until that script existed all three exited non-zero identically. That
-    # is how this repo published an unformatted count of "1", corrected it to
-    # "91", corrected it to "92", and was wrong all three times: every figure
-    # came from a local 1.19.x formatter describing a population this job never
-    # evaluates (measured 2026-07-20: 1.18.1 saw ONE unformatted file, 1.19.5
-    # saw 97, and the two sets overlapped in ZERO).
-    #
-    # Using one script on both sides is what makes local and CI answer the SAME
-    # question. Here the version check is a tautology — the matrix below IS what
-    # the script reads — and that is the point: it PRINTS the version it judged
-    # under, so no future reader has to re-derive which formatter produced the
-    # verdict, and a matrix bump can never silently change the answer.
-    #
-    # ── SINCE task-e31b816b4b416db6 IT IS DIFF-SCOPED, NOT ADVISORY ──────────
-    # It used to carry `continue-on-error: true` and nothing read it. So
-    # unformatted Elixir merged (measured on main run 33843359350, 2026-09-04
-    # 06:12Z: three files), and from then on this job was RED ON EVERY PULL
-    # REQUEST for drift the author never touched. A permanently-red advisory
-    # gate teaches the fleet to skip the one red that is real.
-    #
-    # Simply making it blocking is the same disease with a merge button: it
-    # would refuse every PR in the fleet over someone else's merge. So the
-    # verdict is SCOPED TO THE DIFF, in scripts/format-diff-scope.sh:
-    #   * a file THIS DIFF TOUCHES that the formatter objects to -> the job
-    #     FAILS, and `Elixir gate` reds naming the file;
-    #   * the same unformatted state in a file the diff never touched ->
-    #     PRINTED, and neutral. Not this pull request's red.
-    #   * a REFUSAL from the guard (wrong Elixir, unfetched deps, unreadable
-    #     pin, formatter never ran) -> neutral. No claim was made, so none is
-    #     enforced.
-    #   * on push:main there is NO PR diff, so nothing can be diff-scoped: the
-    #     standing debt is printed and this job is green. Main is where the
-    #     debt is VISIBLE, never where it is enforced — enforcement happens on
-    #     the PR that touches the file.
-    #
-    # NO NEW REQUIRED CONTEXT, and this job's own rendered name is still not
-    # one: `Elixir gate` is the only name branch protection reads, and it reds
-    # through `needs` + a `decide` line like every other upstream. The
-    # continue-on-error had to go for that: a coe job may never enter the
-    # aggregator's `needs` (`needs.<job>.result` reads `success` for a FAILED
-    # coe job), which scripts/elixir-path-escape-check.test.sh asserts as
-    # `coe_in_needs = ""` — and without `needs` the aggregator can read neither
-    # this job's result nor its outputs. That harness named this slice in
-    # advance ("S4's format ceiling is the next one").
-    name: Format (mix format --check-formatted, diff-scoped)
-    needs: changes
-    if: needs.changes.outputs.compile == 'true'
-    runs-on: ubuntu-latest
-    # Read by `elixir-gate`'s Decide step so the ::error:: the check-run API
-    # publishes NAMES THE FILES rather than saying only "format failed" — the
-    # D770/D771 lesson ("`bad` says THAT something is wrong, never WHICH")
-    # applied to this arm. Job outputs survive a failing job, which is the only
-    # case that matters here.
-    outputs:
-      unformatted_in_diff: ${{ steps.scope.outputs.unformatted_in_diff }}
-      unformatted_total: ${{ steps.scope.outputs.unformatted_total }}
-      # REFUSED when any instrument in this job exited 2 — see the refusal
-      # channel note on the last step. Read by `elixir-gate` as V_FORMAT.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # LOAD-BEARING, NOT INCIDENTAL. The diff step below derives the PR's
-          # changed files from `HEAD^1`, and on actions/checkout's DEFAULT depth
-          # of 1 the parent commit was never fetched — `git rev-parse --verify
-          # --quiet 'HEAD^1'` fails, the changed list stays EMPTY, empty scores
-          # NEUTRAL by design, and this job passed having measured NOTHING.
-          # Every green formatting check on a pull request in this repository's
-          # history was that refusal wearing a tick.
-          #
-          # The path-escape job at :344 uses the SAME derivation and has always
-          # set `fetch-depth: 2`, under a comment explaining that depth 2 is
-          # exactly what makes `HEAD^1` the base sha. This job copied the
-          # derivation and not the depth that makes it work.
-          #
-          # Do not remove this to "save a fetch": the diff step's own comment
-          # used to claim "no extra fetch", and that sentence is what hid the
-          # bug for the life of the gate.
-          fetch-depth: 2
 
-      - name: Setup BEAM
+      # The ratchet's result: the job's status after its LAST step and before
+      # the first compile-set step. Nothing but the checkout precedes the
+      # ratchet, so this is the ratchet's own verdict. `always()`, so a red
+      # above still records it.
+      - name: Record the ratchet's result
+        id: ratchet-outcome
+        if: always()
+        run: echo "ratchet=${{ job.status }}" >> "$GITHUB_OUTPUT"
+
+      # ══ 2. THE PROD COMPILE GATE — compile set ════════════════════════════
+      # The merge gate. See docs/ops/merge-gates.md.
+      #
+      # The COMPILE path set — api/** plus design/** (design/status-manifest.json
+      # is an @external_resource of portable_doc/render/status_vocab.ex:20, so
+      # editing it recompiles). Strictly narrower than the test set.
+      #
+      # NO `needs: mix-test`. There was never a correctness edge — own build
+      # tree in a disjoint cache namespace, no artifact hand-off — it only
+      # serialised 177s onto the critical path (16m36s → 13m39s) and
+      # MANUFACTURED hazard (3) of charter D19: a skip meaning "upstream died"
+      # rather than "not needed". The aggregator's rule for this check — accept
+      # a skip ONLY when the dispatcher's compile output was literally 'false' —
+      # stays: the aggregator must not depend on the shape of the graph to stay
+      # fail-closed.
+      #
+      # Why a prod compile at all? PR #42 (Phase 1) introduced a `runtime.exs`
+      # `when`-guard that referenced a macro. The construct is legal in :dev but
+      # rejected only by the prod compiler, so static review and `mix test` both
+      # passed; production compile failed and required the PR #43 hotfix. Every
+      # PR must clear a clean MIX_ENV=prod compile before merge.
+      #
+      # ONE BEAM setup (.tool-versions) serves this group and the perf bench
+      # below: they differ only in MIX_ENV, and each builds into its own tree
+      # (_build/prod, _build/test) behind its own exact-key dependency-build
+      # cache and its own audit. The format group sets up ITS formatter's
+      # Elixir separately, last.
+      - name: Setup BEAM (.tool-versions — prod compile and perf bench)
+        id: prod-beam
+        if: ${{ !cancelled() && needs.changes.outputs.compile == 'true' && steps.setup.outcome == 'success' }}
         uses: erlef/setup-beam@v1
         with:
-          version-file: tools/format.tool-versions
+          version-file: .tool-versions
           version-type: strict
 
-      - name: Cache deps (formatter only needs deps for import_deps)
+      # ONE dependency-SOURCES cache for all three compile-set checks: api/deps
+      # is the same tree under every MIX_ENV and both Elixirs (it is fetched
+      # from api/mix.lock), so the perf and format groups reuse it rather than
+      # restoring a second and third copy over it.
+      - name: Cache deps (dependency SOURCES)
+        id: prod-deps-cache
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
         uses: actions/cache@v6
         with:
           path: api/deps
-          key: ${{ runner.os }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          key: ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-format-deps-${{ hashFiles('tools/format.tool-versions') }}-
+            ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-
+
+      # ── THE DEPENDENCY BUILD CACHE, AND WHY IT IS NOT PAST MISTAKE #1 ──
+      #
+      # Read the CLAUDE.md rules this looks like it breaks before touching it.
+      # Golden Rule #1 says never compile without cleaning `_build/prod` first;
+      # Past Mistake #1 records a partial clean that left stale HEEx in the
+      # Layouts module and served old HTML for hours; Past Mistake #2 records a
+      # missing `mix deps.compile --force` that left `Plug.Exception` undefined
+      # at runtime. Every one of those describes the production SERVER, where a
+      # stale module was SERVED to users. This is a CI runner whose only output
+      # is an exit code, and — the part that actually matters — the thing that
+      # went stale in Past Mistake #1 was OUR OWN module, which this cache never
+      # restores. The application still compiles from nothing on every run
+      # (`mix compile --warnings-as-errors` below sees an empty tree for
+      # `barkpark`); only `_build/prod/lib/<dep>` comes back, and a dependency's
+      # compiled output is a pure function of runner OS, OTP, Elixir and
+      # mix.lock — which is exactly this key. The rules stay; this is not the
+      # case they are about, and the two claims in that sentence are ENFORCED by
+      # scripts/prod-build-cache-guard.sh a few steps down rather than promised
+      # here. Do not "fix" this back to an unconditional full rebuild. MEASURED
+      # 2026-09-02 from step timestamps, medians: 176.5s over the 10 most recent
+      # completed main runs before this change, 112.0s over 10 replica jobs on
+      # the cached path, with `mix deps.compile` falling 83.5s -> 11.0s. The
+      # fallback path was measured on the same instrument and costs nothing:
+      # 177.0s over 10 cache-MISS replicas, i.e. within noise of the 176.5s it
+      # replaces, so a cold cache is never a regression.
+      #
+      # NO `restore-keys:`, unlike the sources cache above. A prefix match would
+      # hand this job dependency BEAM compiled from a DIFFERENT mix.lock; the
+      # completeness arm of the guard would still pass (all the names are there)
+      # and `mix deps.compile` would trust the manifests. Exact key or nothing.
+      - name: Restore compiled dependency artifacts (prod)
+        id: prod_dep_build
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: api/_build/prod/lib
+          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+
+      - name: Fetch deps (prod)
+        id: prod-deps-get
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
+        working-directory: api
+        run: mix deps.get
+        env:
+          MIX_ENV: prod
+
+      # DISTRUST VACUOUS GREEN — run the tripwire's own mutation harness
+      # BEFORE trusting the verdict it hands this job. 11 cases, ~0.2s: it
+      # plants an `Elixir.Barkpark.Stale.beam` inside an allowlisted
+      # dependency's ebin and asserts the guard REDS, deletes one dependency's
+      # directory and asserts it FALLS BACK rather than passing, and shrinks
+      # each input list to nothing and asserts neither shrink can produce a
+      # pass. A tripwire nobody has watched fail is not a tripwire, and one
+      # proven only once at authoring time is not one either — so it is proven
+      # on every run of the gate it protects.
+      - name: Prove the tripwire can fail (guard --selftest)
+        id: prod-guard-selftest
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" prod-build-cache-guard-selftest -- bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" --selftest
+
+      # THE TRIPWIRE. Two arms, and the job is not allowed to proceed on a
+      # tree that fails either:
+      #   * contamination — a directory not named in mix.lock, or ANY
+      #     `Elixir.Barkpark*.beam` anywhere under the restored tree. HARD FAIL,
+      #     never a silent clean-up: a tree that can hold one of our modules can
+      #     hold a STALE one, and that is Past Mistake #1 exactly.
+      #   * completeness — every dependency `MIX_ENV=prod mix deps` names must
+      #     have a non-empty ebin. Anything short and we throw the whole tree
+      #     away and take the original `rm -rf _build/prod` + `--force` path,
+      #     saying so in the log. That fallback is what keeps Past Mistake #2
+      #     closed; without it a partial cache silently yields a half-built
+      #     prod tree.
+      # Both input lists are re-derived here on every run and both carry a floor
+      # inside the guard, because a `mix deps` that errored into an empty pipe
+      # would make the completeness check pass over nothing.
+      - name: Audit the restored dependency build tree
+        id: depbuild_audit
+        if: ${{ !cancelled() && steps.prod-deps-get.outcome == 'success' && steps.prod_dep_build.outcome == 'success' }}
+        working-directory: api
+        run: |
+          set -uo pipefail
+          sed -n 's/^  "\([a-z0-9_][a-z0-9_]*\)".*/\1/p' mix.lock | sort -u > "$RUNNER_TEMP/dep-allowlist.txt"
+          # `|| true`: a `mix deps` that fails leaves the required list EMPTY,
+          # which the guard's floor turns into a fallback — never into a
+          # completeness check that passes over nothing.
+          (MIX_ENV=prod mix deps 2>/dev/null || true) \
+            | sed -n 's/^\* \([a-z0-9_][a-z0-9_]*\) .*/\1/p' | sort -u > "$RUNNER_TEMP/dep-required.txt"
+          echo "mix.lock names: $(wc -l < "$RUNNER_TEMP/dep-allowlist.txt")   prod deps: $(wc -l < "$RUNNER_TEMP/dep-required.txt")"
+          # `set +e` is load-bearing: GitHub runs `run:` blocks under
+          # `bash -e`, so without it the guard's non-zero verdicts (3 = fall
+          # back, 1 = contaminated) would kill the step before this script can
+          # tell them apart, and BOTH would surface as the same opaque red.
+          set +e
+          bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" \
+            _build/prod/lib "$RUNNER_TEMP/dep-allowlist.txt" "$RUNNER_TEMP/dep-required.txt"
+          verdict=$?
+          set -e
+          case "$verdict" in
+            0)
+              echo "mode=cached" >> "$GITHUB_OUTPUT"
+              ;;
+            3)
+              echo "FALLBACK: no usable dependency build cache — taking the full 'rm -rf _build/prod' + 'mix deps.compile --force' path (Past Mistake #2)."
+              rm -rf _build/prod
+              echo "mode=rebuild" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::prod dependency build cache is CONTAMINATED (guard exit $verdict) — see the CONTAMINANT lines above"
+              exit 1
+              ;;
+          esac
+
+      # NO apt libvips-dev HERE ANY MORE — THE HEDGE BECAME A CHECK. This step
+      # ran `apt-get update && apt-get install -y libvips-dev` and was justified
+      # as insurance: keep a system libvips where the prod artifact is compiled,
+      # so a future switch to VIX_COMPILATION_MODE=PLATFORM_PROVIDED_LIBVIPS (or
+      # a vix bump falling back to a source build) is exercised here rather than
+      # discovered in prod. The premise was true; the price was not. The repo
+      # sets no VIX_COMPILATION_MODE, so vix (0.38) runs in its default
+      # PRECOMPILED_NIF_AND_LIBVIPS mode — the NIF arrives prebuilt with libvips
+      # bundled — and this job never linked or ran the system libvips it
+      # installed. MEASURED 2026-09-02, 39 s median over 10 completed replica
+      # jobs, i.e. a third of a 112 s REQUIRED gate, spent on a hypothetical.
+      # Insurance against a hypothetical does not get a third of a required
+      # gate's runtime; it gets a tripwire — `scripts/vips-hedge-tripwire.sh`,
+      # wired as a step of the `path-escape` job above, reds the moment
+      # PLATFORM_PROVIDED_LIBVIPS is selected anywhere in api/config, api/mix.exs
+      # or a workflow while no CI lane installs a system libvips. The insurance
+      # survives; the 39 s does not.
+      #
+      # THE PRICE HISTORY, KEPT so nobody re-derives it. Four candidate cheaper
+      # installs were measured on branch gates/prod-compile-bench before the
+      # step was deleted outright:
+      #
+      #   apt-get update + install ............ 9s + 23s = 32s   passed
+      #   install only, no update ............. 25s              passed
+      #   install --no-install-recommends ..... 7s               FAILED
+      #   download debs to a cache + dpkg -i .. 18s + 21s        FAILED
+      #
+      # Skipping `apt-get update` works only while the runner image's package
+      # index is no older than the archive. The --no-install-recommends job
+      # 404'd on `libblkid-dev_2.39.3-9ubuntu6.5_amd64.deb` — apt's own advice
+      # being "maybe run apt-get update" — because it landed on image
+      # ubuntu24/20260823.283 while the job that passed landed on 20260831.293:
+      # same run, same minute, two images. A "try without the refresh, fall back
+      # to it" shape was then run across 20 jobs: 20 of 20 took the fallback,
+      # 0 of 20 found a fresh index. There was no cheap install to find, which
+      # is why the answer was to stop installing.
+      #
+      # If system libvips is ever genuinely needed here, the tripwire will say
+      # so by name; restore a step then, and prefer apt caching over a cold
+      # `apt-get update && install` on the critical path.
+
+      - name: Compile deps (prod)
+        id: prod-deps-compile
+        if: ${{ !cancelled() && steps.depbuild_audit.outcome == 'success' }}
+        working-directory: api
+        # Two paths, one step, so the before/after step timings stay comparable.
+        # `--force` is NOT gone: it is what the fallback runs, and the fallback
+        # is what the audit step selects whenever the restored tree is anything
+        # less than complete.
+        run: |
+          if [ "${{ steps.depbuild_audit.outputs.mode }}" = "cached" ]; then
+            echo "Dependency build tree restored and audited dependency-only + complete."
+            mix deps.compile
+          else
+            echo "No usable dependency build cache — full forced rebuild."
+            mix deps.compile --force
+          fi
+        env:
+          MIX_ENV: prod
+
+      # SAVED HERE, BEFORE `mix compile`, ON PURPOSE. This is the one moment in
+      # the job at which the tree provably holds dependency artifacts and
+      # nothing else — our application has not been compiled yet. Saving in a
+      # post-job hook instead would archive `_build/prod/lib/barkpark` along
+      # with everything else and poison the next run's cache; the tripwire above
+      # would catch it, but catching it every run is not a design.
+      - name: Drop our own application's build dir before saving
+        id: prod-drop-app
+        if: ${{ !cancelled() && steps.prod-deps-compile.outcome == 'success' && steps.depbuild_audit.outputs.mode == 'rebuild' }}
+        working-directory: api
+        # `mix deps.compile` creates the app's own (empty) build dir as a side
+        # effect. It is not a dependency, so it must not enter the cache.
+        run: rm -rf _build/prod/lib/barkpark
+
+      - name: Save compiled dependency artifacts (prod)
+        id: prod-save
+        if: ${{ !cancelled() && steps.prod-drop-app.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: api/_build/prod/lib
+          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+
+      - name: Prod compile (--warnings-as-errors)
+        id: prod-compile
+        if: ${{ !cancelled() && steps.prod-deps-compile.outcome == 'success' }}
+        working-directory: api
+        # The gate. If this fails, the PR must be fixed before merge.
+        run: mix compile --warnings-as-errors
+        env:
+          MIX_ENV: prod
+
+      # ══ 3. THE VALIDATION PERF BENCH — compile set ════════════════════════
+      # Phase 3 WI4 — cross-field validation perf gate. Independent of mix-test
+      # (which is advisory) so a perf regression blocks merge even while the
+      # test suite is being remediated, and a flaky test does not mask perf
+      # drift. Runs the synthetic 200-field / 100-rule bench.
+      #
+      # ── THIS JOB REDS ON THE BENCH, AND ONLY ON THE BENCH ──────────────────
+      # Measured 2026-09-06 over 1,366 executed instances of this job
+      # (task-8adc3266e46e4ec4): it produced 7 reds in 4.6 days and NOT ONE was
+      # the bench. Six were `Compile --warnings-as-errors` on ordinary Elixir
+      # diffs — a verdict `mix-prod-compile` above already owns and reports
+      # under a name that says `compile` — and one was `Fetch deps` losing a
+      # hex.pm registry record. A required context that reds for a reason other
+      # than the one its name states is how a red gets MISREAD: #16340's
+      # registry blip was read as a load-sensitive bench and sent a whole lane
+      # hunting a perf problem that did not exist. So the compile step here
+      # DROPS `--warnings-as-errors` (see there) and `mix deps.get` is retried
+      # (see there).
+      #
+      # Pure api/** compute (bench/validation_perf.exs against the rule
+      # evaluator), so it rides the COMPILE set. It needs only the BEAM setup
+      # above, not a green prod compile: the two build into disjoint trees.
+      #
+      # SAME HAZARD, SAME CONTRACT AS `mix-test` — and this check is the one
+      # where a near-miss restore is worst. It was `api/deps` PLUS `api/_build`
+      # under a `restore-keys:` PREFIX, so a `mix.lock` bump missed the exact
+      # key, hit the prefix, and benchmarked a rule evaluator compiled from a
+      # DIFFERENT lock — a first-party `Elixir.Barkpark*.beam` this run never
+      # produced, timed and published as this run's perf verdict.
+      #
+      # Compiled artifacts restore from an EXACT key over `_build/test/lib`
+      # behind the tripwire. The depbuild key is spelt identically to
+      # `mix-test`'s on purpose — both run `MIX_ENV=test` on the toolchain in
+      # .tool-versions, so they produce the same dependency tree from the same
+      # lock and share it. NO `restore-keys:`, and `cache/restore`, not
+      # `cache`, so no post-job auto-save can archive `_build/test/lib/barkpark`.
+      - name: Restore compiled dependency artifacts (test)
+        id: perf_dep_build
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
+        uses: actions/cache/restore@v6
+        with:
+          path: api/_build/test/lib
+          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+
+      - name: Fetch deps (perf bench, MIX_ENV=test)
+        id: perf-deps-get
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
+        working-directory: api
+        env:
+          MIX_ENV: test
+        # RETRIED, because a hex.pm blip is not a merge decision. Measured
+        # 2026-09-06 (task-8adc3266e46e4ec4): run 34019004680 attempt 1 died
+        # here on `Failed to fetch record for fine from registry` and attempt 2
+        # — a plain re-run, no code change — was green, so PR #16340 was
+        # blocked on a REQUIRED context by a network flake. Same shape and same
+        # remedy as the libxml2-utils install in `mix-test` above: retry with
+        # backoff, then FAIL LOUDLY. Never `|| true` — a deps tree that is
+        # genuinely unfetchable must still red, or the bench below would run
+        # against nothing and the job would mean nothing.
+        #
+        # 3 attempts, sleeping 5s then 15s between them (~20s of added wall
+        # time in the worst case, against a job whose median is minutes).
+        # Backoff rather than a flat retry: a registry serving one bad record
+        # is usually mid-deploy, and the second gap is the one that matters.
+        run: |
+          set -u
+          fetched=0
+          delays="5 15"
+          attempt=0
+          for delay in $delays ""; do
+            attempt=$((attempt + 1))
+            if mix deps.get; then
+              fetched=1
+              echo "mix deps.get succeeded on attempt ${attempt}."
+              break
+            fi
+            if [ -n "$delay" ]; then
+              echo "mix deps.get attempt ${attempt}/3 failed (a hex.pm registry blip is the usual cause) — retrying in ${delay}s"
+              sleep "$delay"
+            fi
+          done
+          if [ "$fetched" != 1 ]; then
+            echo "::error::mix deps.get failed on all 3 attempts. This is NOT being tolerated: the bench below would then measure an untrusted dependency tree, so the job reds here instead."
+            exit 1
+          fi
+
+      # DISTRUST VACUOUS GREEN — the tripwire's own 11-case mutation harness
+      # runs before this group acts on its verdict. Channelled through
+      # scripts/run-instrument.sh like the prod group's: this job publishes
+      # `outputs.verdict`, so a refusal of the harness reaches `elixir-gate`.
+      - name: Prove the tripwire can fail (guard --selftest, perf bench)
+        id: perf-guard-selftest
+        if: ${{ !cancelled() && steps.prod-beam.outcome == 'success' }}
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" prod-build-cache-guard-selftest-perf -- bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" --selftest
+
+      # THE TRIPWIRE. Three verdicts: 0 dep-only and complete, 3 unusable
+      # (rebuild from nothing), 1 CONTAMINATED — hard fail, naming what it
+      # found. Both input lists re-derived here every run, both floored inside
+      # the guard so an empty `mix deps` falls back rather than passing over
+      # nothing.
+      - name: Audit the restored dependency build tree (test)
+        id: perf_depbuild_audit
+        if: ${{ !cancelled() && steps.perf-deps-get.outcome == 'success' && steps.perf_dep_build.outcome == 'success' }}
+        working-directory: api
+        env:
+          MIX_ENV: test
+        run: |
+          set -uo pipefail
+          sed -n 's/^  "\([a-z0-9_][a-z0-9_]*\)".*/\1/p' mix.lock | sort -u > "$RUNNER_TEMP/dep-allowlist.txt"
+          (MIX_ENV=test mix deps 2>/dev/null || true) \
+            | sed -n 's/^\* \([a-z0-9_][a-z0-9_]*\) .*/\1/p' | sort -u > "$RUNNER_TEMP/dep-required.txt"
+          echo "mix.lock names: $(wc -l < "$RUNNER_TEMP/dep-allowlist.txt")   test deps: $(wc -l < "$RUNNER_TEMP/dep-required.txt")"
+          # `set +e`: GitHub runs `run:` under `bash -e`, and 1 and 3 are two
+          # different readings this step must tell apart.
+          set +e
+          bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" \
+            _build/test/lib "$RUNNER_TEMP/dep-allowlist.txt" "$RUNNER_TEMP/dep-required.txt"
+          verdict=$?
+          set -e
+          case "$verdict" in
+            0)
+              echo "mode=cached" >> "$GITHUB_OUTPUT"
+              ;;
+            3)
+              echo "FALLBACK: no usable dependency build cache — taking the full 'rm -rf _build/test' + 'mix deps.compile --force' path (Past Mistake #2)."
+              rm -rf _build/test
+              echo "mode=rebuild" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::test dependency build cache is CONTAMINATED (guard exit $verdict) — see the CONTAMINANT lines above"
+              exit 1
+              ;;
+          esac
+
+      - name: Compile deps (test)
+        id: perf-deps-compile
+        if: ${{ !cancelled() && steps.perf_depbuild_audit.outcome == 'success' }}
+        working-directory: api
+        env:
+          MIX_ENV: test
+        run: |
+          if [ "${{ steps.perf_depbuild_audit.outputs.mode }}" = "cached" ]; then
+            echo "Dependency build tree restored and audited dependency-only + complete."
+            mix deps.compile
+          else
+            echo "No usable dependency build cache — full forced rebuild."
+            mix deps.compile --force
+          fi
+
+      - name: Drop our own application's build dir before saving (test)
+        id: perf-drop-app
+        if: ${{ !cancelled() && steps.perf-deps-compile.outcome == 'success' && steps.perf_depbuild_audit.outputs.mode == 'rebuild' }}
+        working-directory: api
+        run: rm -rf _build/test/lib/barkpark
+
+      - name: Save compiled dependency artifacts (test)
+        id: perf-save
+        if: ${{ !cancelled() && steps.perf-drop-app.outcome == 'success' }}
+        uses: actions/cache/save@v6
+        with:
+          path: api/_build/test/lib
+          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+
+      - name: Compile (perf bench)
+        id: perf-compile
+        if: ${{ !cancelled() && steps.perf-deps-compile.outcome == 'success' }}
+        working-directory: api
+        env:
+          MIX_ENV: test
+        # NO `--warnings-as-errors` HERE, ON PURPOSE. `mix-prod-compile` above
+        # is the job whose name says compile and whose green is the compile
+        # contract; `mix-test` compiles with the flag too, in dev. This job
+        # compiles only so it has something to benchmark, so a warning here is
+        # a THIRD report of a verdict two other jobs already publish, under a
+        # name that promises a perf measurement. Six of the seven reds this job
+        # produced in the 4.6 days measured 2026-09-06 were exactly that.
+        # A compile ERROR still reds, and rightly: there is no bench to run.
+        # Warning TEXT still appears in this job's log; what is dropped is the
+        # merge verdict, which belongs to the compile job.
+        run: mix compile
+
+      - name: Run validation perf bench (relative alarm vs a measured runner baseline)
+        id: perf-bench
+        if: ${{ !cancelled() && steps.perf-compile.outcome == 'success' }}
+        working-directory: api
+        env:
+          MIX_ENV: test
+        # --no-start skips OTP app boot. The bench is pure-compute; we don't
+        # need Postgres just to time the rule evaluator.
+        #
+        # THE ONLY STEP IN THIS JOB WHOSE RED IS A PERF VERDICT. It measures a
+        # fixed-work runner baseline in the same process, prints it beside the
+        # validation sample, and reds when the ratio exceeds a recorded
+        # nominal by more than the alarm multiple — so a slow runner moves
+        # both numbers and the verdict does not move. Full derivation:
+        # api/bench/validation_perf.exs.
+        run: mix run --no-start bench/validation_perf.exs
+      # ══ 4. THE DIFF-SCOPED FORMAT GATE — compile set ══════════════════════
+      # ADVISORY format signal — NOT a merge gate. This job runs THE FORMATTER
+      # DEVELOPERS RUN, not the Elixir production compiles with: its toolchain
+      # is tools/format.tool-versions, which says why. Production's toolchain is
+      # .tool-versions, read by mix-test and mix-prod-compile further down.
+      #
+      # IT RUNS THE SAME INSTRUMENT A DEVELOPER RUNS (scripts/format-check.sh,
+      # format-gate-is-elixir-version-contaminated). `mix format --check-formatted`
+      # reds for THREE reasons — formatting, Elixir version, and unfetched deps —
+      # and until that script existed all three exited non-zero identically. That
+      # is how this repo published an unformatted count of "1", corrected it to
+      # "91", corrected it to "92", and was wrong all three times: every figure
+      # came from a local 1.19.x formatter describing a population this job never
+      # evaluates (measured 2026-07-20: 1.18.1 saw ONE unformatted file, 1.19.5
+      # saw 97, and the two sets overlapped in ZERO).
+      #
+      # Using one script on both sides is what makes local and CI answer the SAME
+      # question. Here the version check is a tautology — the matrix below IS what
+      # the script reads — and that is the point: it PRINTS the version it judged
+      # under, so no future reader has to re-derive which formatter produced the
+      # verdict, and a matrix bump can never silently change the answer.
+      #
+      # ── SINCE task-e31b816b4b416db6 IT IS DIFF-SCOPED, NOT ADVISORY ──────────
+      # It used to carry `continue-on-error: true` and nothing read it. So
+      # unformatted Elixir merged (measured on main run 33843359350, 2026-09-04
+      # 06:12Z: three files), and from then on this job was RED ON EVERY PULL
+      # REQUEST for drift the author never touched. A permanently-red advisory
+      # gate teaches the fleet to skip the one red that is real.
+      #
+      # Simply making it blocking is the same disease with a merge button: it
+      # would refuse every PR in the fleet over someone else's merge. So the
+      # verdict is SCOPED TO THE DIFF, in scripts/format-diff-scope.sh:
+      #   * a file THIS DIFF TOUCHES that the formatter objects to -> the job
+      #     FAILS, and `Elixir gate` reds naming the file;
+      #   * the same unformatted state in a file the diff never touched ->
+      #     PRINTED, and neutral. Not this pull request's red.
+      #   * a REFUSAL from the guard (wrong Elixir, unfetched deps, unreadable
+      #     pin, formatter never ran) -> neutral. No claim was made, so none is
+      #     enforced.
+      #   * on push:main there is NO PR diff, so nothing can be diff-scoped: the
+      #     standing debt is printed and this job is green. Main is where the
+      #     debt is VISIBLE, never where it is enforced — enforcement happens on
+      #     the PR that touches the file.
+      #
+      # NO NEW REQUIRED CONTEXT, and this job's own rendered name is still not
+      # one: `Elixir gate` is the only name branch protection reads, and it reds
+      # through `needs` + a `decide` line like every other upstream. The
+      # continue-on-error had to go for that: a coe job may never enter the
+      # aggregator's `needs` (`needs.<job>.result` reads `success` for a FAILED
+      # coe job), which scripts/elixir-path-escape-check.test.sh asserts as
+      # `coe_in_needs = ""` — and without `needs` the aggregator can read neither
+      # this job's result nor its outputs. That harness named this slice in
+      # advance ("S4's format ceiling is the next one").
+      #
+      # ITS OWN ELIXIR, SET UP LAST. The formatter is tools/format.tool-versions
+      # (Elixir 1.19), not production's .tool-versions (1.18) — the two break
+      # lines differently, which is the whole point of that file. It is set up
+      # by a local composite action because scripts/toolchain-owners.tsv binds
+      # ONE version file per workflow job, and this job's prod and perf groups
+      # already read .tool-versions. It runs AFTER both of them, so no step
+      # that compiles ever sees this Elixir on PATH. It needs no compile: the
+      # formatter only reads the deps' .formatter.exs for `import_deps`, and
+      # api/deps is already fetched above.
+      #
+      # LOAD-BEARING, NOT INCIDENTAL: the diff step below derives the PR's
+      # changed files from `HEAD^1`, which is why this job's checkout keeps
+      # `fetch-depth: 2`. On the default depth of 1 the parent commit was never
+      # fetched, the changed list stays EMPTY, empty scores NEUTRAL by design,
+      # and this check passed having measured NOTHING — which is what every
+      # formatting green before that fix was.
+      - name: Setup BEAM (tools/format.tool-versions — the formatter)
+        id: format-beam
+        if: ${{ !cancelled() && needs.changes.outputs.compile == 'true' && steps.setup.outcome == 'success' }}
+        uses: ./.github/actions/format-beam
 
       - name: Fetch deps (required by .formatter.exs import_deps)
+        id: format-deps-get
+        if: ${{ !cancelled() && steps.format-beam.outcome == 'success' }}
+        working-directory: api
         run: mix deps.get
 
       # Proves the guard's own refusals can still fire. It drives temp trees, so
       # it needs no toolchain swap and makes no claim about this tree.
       - name: The format guard must be able to refuse
-        working-directory: .
+        id: format-guard-selftest
+        if: ${{ !cancelled() && needs.changes.outputs.compile == 'true' && steps.setup.outcome == 'success' }}
         run: bash scripts/format-check.sh --selftest
 
       # The scope reader carries its own refusals, so it proves them here — same
       # contract as the guard's --selftest above, and it needs no toolchain.
       - name: The diff scope must be able to refuse, to red, and to stay neutral
-        working-directory: .
+        id: format-scope-selftest
+        if: ${{ !cancelled() && needs.changes.outputs.compile == 'true' && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh format-diff-scope-selftest -- bash scripts/format-diff-scope.sh --selftest
 
       # CAPTURED, NOT DECIDED ON. This step is deliberately the last one in this
@@ -1409,12 +1872,12 @@ jobs:
       # exit code as DATA; `scope` below turns that data into the verdict.
       #
       # continue-on-error here and NOT at the job level: at job level it would
-      # also swallow a scope red, and `needs.format.result` would read `success`
+      # also swallow a scope red, and `needs.path-escape.result` would read `success`
       # for a failed job — the exact laundering the aggregator refuses.
       - name: mix format --check-formatted (via the version-aware guard)
         id: guard
+        if: ${{ !cancelled() && steps.format-deps-get.outcome == 'success' }}
         continue-on-error: true
-        working-directory: .
         run: |
           set -uo pipefail
           log="${RUNNER_TEMP:-/tmp}/format-verdict.log"
@@ -1450,11 +1913,13 @@ jobs:
 
       - name: Which unformatted files does THIS diff touch?
         id: scope
-        # always(): the guard step above is expected to "fail" whenever main
-        # carries inherited drift, and that must not skip the step that decides
-        # whether the drift is this PR's problem.
-        if: always()
-        working-directory: .
+        # NOT gated on the guard's outcome: the guard above is expected to
+        # "fail" whenever main carries inherited drift (it is
+        # continue-on-error), and that must not skip the step that decides
+        # whether the drift is this PR's problem. A guard that never ran
+        # leaves GUARD_RC empty, which the scope reader reads as a REFUSAL —
+        # neutral, never a manufactured red.
+        if: ${{ !cancelled() && needs.changes.outputs.compile == 'true' && steps.setup.outcome == 'success' }}
         env:
           GUARD_RC: ${{ steps.guard.outputs.rc }}
         run: |
@@ -1487,19 +1952,115 @@ jobs:
             --changed "$changed"
 
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when an instrument above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. `BP_STEP_VERDICT` is what every scripts/run-instrument.sh
-      # call in this job combined worst-first through $GITHUB_ENV; a `||` chain
-      # over the individual step outputs would take the FIRST non-empty one and
-      # so drop a refusal that happened after a clean measurement.
-      # EMPTY is not MEASURED-CLEAN: it means the job never reached a
-      # channelled step, and `elixir-gate` reads it that way.
+      # `if: always()` and near the end, so it runs even when an instrument
+      # above it reddened the job — the refusal case is precisely the one whose
+      # verdict must survive. `BP_STEP_VERDICT` is what every
+      # scripts/run-instrument.sh call in this job combined worst-first through
+      # $GITHUB_ENV; a `||` chain over the individual step outputs would take
+      # the FIRST non-empty one and so drop a refusal that happened after a
+      # clean measurement. EMPTY is not MEASURED-CLEAN: it means the job never
+      # reached a channelled step, and `elixir-gate` reads it that way.
       - name: Publish this job's refusal verdict
         id: verdict
         if: always()
-        working-directory: ${{ github.workspace }}
         run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
+
+      # ── ONE RESULT PER CHECK, for the aggregator — the LAST step ─────────
+      # Each compile-set check is a group of step ids; its result is the fold
+      # of their conclusions: any failure -> failure; else any cancelled ->
+      # cancelled; all skipped -> skipped; otherwise, with every step
+      # accounted for, success. A step with NO conclusion (an id typo, a job
+      # that died first) folds to `partial`, which `decide` does not recognise
+      # and so reds. Never a default of success.
+      #
+      # THE RATCHET'S RESULT IS ALSO THE CATCH-ALL. If this job is red at this
+      # point and no check's result says so — a red in a step that belongs to
+      # no group — the ratchet's result is overwritten with the job's status, so
+      # `Elixir gate` reds instead of greening over an unattributed failure.
+      - name: Record one result per check
+        id: outcomes
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          R_RATCHET: ${{ steps.ratchet-outcome.outputs.ratchet }}
+          # One `@<conclusion>` token per step, so a step that never got a
+          # conclusion still counts — as an EMPTY token — and folds to
+          # `partial`, never to success.
+          G_PROD: >-
+            @${{ steps.prod-beam.conclusion }}
+            @${{ steps.prod-deps-cache.conclusion }}
+            @${{ steps.prod_dep_build.conclusion }}
+            @${{ steps.prod-deps-get.conclusion }}
+            @${{ steps.prod-guard-selftest.conclusion }}
+            @${{ steps.depbuild_audit.conclusion }}
+            @${{ steps.prod-deps-compile.conclusion }}
+            @${{ steps.prod-drop-app.conclusion }}
+            @${{ steps.prod-save.conclusion }}
+            @${{ steps.prod-compile.conclusion }}
+          G_PERF: >-
+            @${{ steps.perf_dep_build.conclusion }}
+            @${{ steps.perf-deps-get.conclusion }}
+            @${{ steps.perf-guard-selftest.conclusion }}
+            @${{ steps.perf_depbuild_audit.conclusion }}
+            @${{ steps.perf-deps-compile.conclusion }}
+            @${{ steps.perf-drop-app.conclusion }}
+            @${{ steps.perf-save.conclusion }}
+            @${{ steps.perf-compile.conclusion }}
+            @${{ steps.perf-bench.conclusion }}
+          G_FORMAT: >-
+            @${{ steps.format-beam.conclusion }}
+            @${{ steps.format-deps-get.conclusion }}
+            @${{ steps.format-guard-selftest.conclusion }}
+            @${{ steps.format-scope-selftest.conclusion }}
+            @${{ steps.guard.conclusion }}
+            @${{ steps.scope.conclusion }}
+        run: |
+          set -uo pipefail
+          fold_group() {
+            local x v n=0 skip=0 failed=0 cancelled=0 odd=0
+            for x in $1; do
+              v="${x#@}"
+              n=$((n + 1))
+              case "$v" in
+                success) : ;;
+                skipped) skip=$((skip + 1)) ;;
+                failure) failed=1 ;;
+                cancelled) cancelled=1 ;;
+                *) odd=1 ;;
+              esac
+            done
+            if [ "$failed" = 1 ]; then echo failure
+            elif [ "$cancelled" = 1 ]; then echo cancelled
+            elif [ "$odd" = 1 ] || [ "$n" -eq 0 ]; then echo partial
+            elif [ "$skip" = "$n" ]; then echo skipped
+            else echo success
+            fi
+          }
+          prod="$(fold_group "$G_PROD")"
+          perf="$(fold_group "$G_PERF")"
+          format="$(fold_group "$G_FORMAT")"
+          ratchet="${R_RATCHET:-}"
+          [ -n "$ratchet" ] || ratchet=partial
+          case "$JOB_STATUS" in
+            success) : ;;
+            *)
+              case "${ratchet}:${prod}:${perf}:${format}" in
+                *failure* | *cancelled* | *partial*) : ;;
+                *)
+                  echo "::warning::this job is '${JOB_STATUS}' and no check's result says so — attributing it to the ratchet's result so Elixir gate reds. Read this job's log for the red step."
+                  ratchet="$JOB_STATUS"
+                  ;;
+              esac
+              ;;
+          esac
+          echo "ratchet=${ratchet}   prod=${prod}   perf=${perf}   format=${format}"
+          {
+            echo "ratchet=${ratchet}"
+            echo "prod=${prod}"
+            echo "perf=${perf}"
+            echo "format=${format}"
+          } >> "$GITHUB_OUTPUT"
+
 
   mix-test:
     name: Test (Elixir and OTP from .tool-versions)
@@ -2484,466 +3045,6 @@ jobs:
           name: mix-test-cell-p${{ matrix.partition }}
           path: mix-test-cell/cell.txt
 
-  mix-prod-compile:
-    # The merge gate. See docs/ops/merge-gates.md.
-    name: Prod compile gate (Elixir and OTP from .tool-versions)
-    needs: [changes]
-    # The COMPILE path set — api/** plus design/** (design/status-manifest.json
-    # is an @external_resource of portable_doc/render/status_vocab.ex:20, so
-    # editing it recompiles). Strictly narrower than the test set.
-    #
-    # NO `needs: mix-test`. There was never a correctness edge — own checkout,
-    # own build tree in a disjoint cache namespace, no artifact hand-off
-    # (`validation-perf` is the live precedent) — it only serialised 177s onto
-    # the critical path (16m36s → 13m39s) and MANUFACTURED hazard (3) of charter
-    # D19: a skip meaning "upstream died" rather than "not needed". With the
-    # edge gone this job can no longer be skipped-by-upstream-death, so the
-    # aggregator's rule for it — accept a skip ONLY when the dispatcher's
-    # compile output was literally 'false' — degrades from load-bearing to
-    # belt-and-braces. It stays: the aggregator must not depend on the shape of
-    # the `needs` graph to stay fail-closed.
-    if: needs.changes.outputs.compile == 'true'
-    outputs:
-      # REFUSED when any instrument in this job exited 2 — see the refusal
-      # channel note on the last step. Read by `elixir-gate` as V_PROD.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - name: Cache deps (dependency SOURCES)
-        uses: actions/cache@v6
-        with:
-          path: api/deps
-          key: ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-mix-prod-deps-${{ hashFiles('.tool-versions') }}-
-
-      # ── THE DEPENDENCY BUILD CACHE, AND WHY IT IS NOT PAST MISTAKE #1 ──
-      #
-      # Read the CLAUDE.md rules this looks like it breaks before touching it.
-      # Golden Rule #1 says never compile without cleaning `_build/prod` first;
-      # Past Mistake #1 records a partial clean that left stale HEEx in the
-      # Layouts module and served old HTML for hours; Past Mistake #2 records a
-      # missing `mix deps.compile --force` that left `Plug.Exception` undefined
-      # at runtime. Every one of those describes the production SERVER, where a
-      # stale module was SERVED to users. This is a CI runner whose only output
-      # is an exit code, and — the part that actually matters — the thing that
-      # went stale in Past Mistake #1 was OUR OWN module, which this cache never
-      # restores. The application still compiles from nothing on every run
-      # (`mix compile --warnings-as-errors` below sees an empty tree for
-      # `barkpark`); only `_build/prod/lib/<dep>` comes back, and a dependency's
-      # compiled output is a pure function of runner OS, OTP, Elixir and
-      # mix.lock — which is exactly this key. The rules stay; this is not the
-      # case they are about, and the two claims in that sentence are ENFORCED by
-      # scripts/prod-build-cache-guard.sh a few steps down rather than promised
-      # here. Do not "fix" this back to an unconditional full rebuild. MEASURED
-      # 2026-09-02 from step timestamps, medians: 176.5s over the 10 most recent
-      # completed main runs before this change, 112.0s over 10 replica jobs on
-      # the cached path, with `mix deps.compile` falling 83.5s -> 11.0s. The
-      # fallback path was measured on the same instrument and costs nothing:
-      # 177.0s over 10 cache-MISS replicas, i.e. within noise of the 176.5s it
-      # replaces, so a cold cache is never a regression.
-      #
-      # NO `restore-keys:`, unlike the sources cache above. A prefix match would
-      # hand this job dependency BEAM compiled from a DIFFERENT mix.lock; the
-      # completeness arm of the guard would still pass (all the names are there)
-      # and `mix deps.compile` would trust the manifests. Exact key or nothing.
-      - name: Restore compiled dependency artifacts (prod)
-        id: prod_dep_build
-        uses: actions/cache/restore@v6
-        with:
-          path: api/_build/prod/lib
-          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-
-      - name: Fetch deps (prod)
-        run: mix deps.get
-        env:
-          MIX_ENV: prod
-
-      # DISTRUST VACUOUS GREEN — run the tripwire's own mutation harness
-      # BEFORE trusting the verdict it hands this job. 11 cases, ~0.2s: it
-      # plants an `Elixir.Barkpark.Stale.beam` inside an allowlisted
-      # dependency's ebin and asserts the guard REDS, deletes one dependency's
-      # directory and asserts it FALLS BACK rather than passing, and shrinks
-      # each input list to nothing and asserts neither shrink can produce a
-      # pass. A tripwire nobody has watched fail is not a tripwire, and one
-      # proven only once at authoring time is not one either — so it is proven
-      # on every run of the gate it protects.
-      - name: Prove the tripwire can fail (guard --selftest)
-        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" prod-build-cache-guard-selftest -- bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" --selftest
-        working-directory: .
-
-      # THE TRIPWIRE. Two arms, and the job is not allowed to proceed on a
-      # tree that fails either:
-      #   * contamination — a directory not named in mix.lock, or ANY
-      #     `Elixir.Barkpark*.beam` anywhere under the restored tree. HARD FAIL,
-      #     never a silent clean-up: a tree that can hold one of our modules can
-      #     hold a STALE one, and that is Past Mistake #1 exactly.
-      #   * completeness — every dependency `MIX_ENV=prod mix deps` names must
-      #     have a non-empty ebin. Anything short and we throw the whole tree
-      #     away and take the original `rm -rf _build/prod` + `--force` path,
-      #     saying so in the log. That fallback is what keeps Past Mistake #2
-      #     closed; without it a partial cache silently yields a half-built
-      #     prod tree.
-      # Both input lists are re-derived here on every run and both carry a floor
-      # inside the guard, because a `mix deps` that errored into an empty pipe
-      # would make the completeness check pass over nothing.
-      - name: Audit the restored dependency build tree
-        id: depbuild_audit
-        run: |
-          set -uo pipefail
-          sed -n 's/^  "\([a-z0-9_][a-z0-9_]*\)".*/\1/p' mix.lock | sort -u > "$RUNNER_TEMP/dep-allowlist.txt"
-          # `|| true`: a `mix deps` that fails leaves the required list EMPTY,
-          # which the guard's floor turns into a fallback — never into a
-          # completeness check that passes over nothing.
-          (MIX_ENV=prod mix deps 2>/dev/null || true) \
-            | sed -n 's/^\* \([a-z0-9_][a-z0-9_]*\) .*/\1/p' | sort -u > "$RUNNER_TEMP/dep-required.txt"
-          echo "mix.lock names: $(wc -l < "$RUNNER_TEMP/dep-allowlist.txt")   prod deps: $(wc -l < "$RUNNER_TEMP/dep-required.txt")"
-          # `set +e` is load-bearing: GitHub runs `run:` blocks under
-          # `bash -e`, so without it the guard's non-zero verdicts (3 = fall
-          # back, 1 = contaminated) would kill the step before this script can
-          # tell them apart, and BOTH would surface as the same opaque red.
-          set +e
-          bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" \
-            _build/prod/lib "$RUNNER_TEMP/dep-allowlist.txt" "$RUNNER_TEMP/dep-required.txt"
-          verdict=$?
-          set -e
-          case "$verdict" in
-            0)
-              echo "mode=cached" >> "$GITHUB_OUTPUT"
-              ;;
-            3)
-              echo "FALLBACK: no usable dependency build cache — taking the full 'rm -rf _build/prod' + 'mix deps.compile --force' path (Past Mistake #2)."
-              rm -rf _build/prod
-              echo "mode=rebuild" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::prod dependency build cache is CONTAMINATED (guard exit $verdict) — see the CONTAMINANT lines above"
-              exit 1
-              ;;
-          esac
-
-      # NO apt libvips-dev HERE ANY MORE — THE HEDGE BECAME A CHECK. This step
-      # ran `apt-get update && apt-get install -y libvips-dev` and was justified
-      # as insurance: keep a system libvips where the prod artifact is compiled,
-      # so a future switch to VIX_COMPILATION_MODE=PLATFORM_PROVIDED_LIBVIPS (or
-      # a vix bump falling back to a source build) is exercised here rather than
-      # discovered in prod. The premise was true; the price was not. The repo
-      # sets no VIX_COMPILATION_MODE, so vix (0.38) runs in its default
-      # PRECOMPILED_NIF_AND_LIBVIPS mode — the NIF arrives prebuilt with libvips
-      # bundled — and this job never linked or ran the system libvips it
-      # installed. MEASURED 2026-09-02, 39 s median over 10 completed replica
-      # jobs, i.e. a third of a 112 s REQUIRED gate, spent on a hypothetical.
-      # Insurance against a hypothetical does not get a third of a required
-      # gate's runtime; it gets a tripwire — `scripts/vips-hedge-tripwire.sh`,
-      # wired as a step of the `path-escape` job above, reds the moment
-      # PLATFORM_PROVIDED_LIBVIPS is selected anywhere in api/config, api/mix.exs
-      # or a workflow while no CI lane installs a system libvips. The insurance
-      # survives; the 39 s does not.
-      #
-      # THE PRICE HISTORY, KEPT so nobody re-derives it. Four candidate cheaper
-      # installs were measured on branch gates/prod-compile-bench before the
-      # step was deleted outright:
-      #
-      #   apt-get update + install ............ 9s + 23s = 32s   passed
-      #   install only, no update ............. 25s              passed
-      #   install --no-install-recommends ..... 7s               FAILED
-      #   download debs to a cache + dpkg -i .. 18s + 21s        FAILED
-      #
-      # Skipping `apt-get update` works only while the runner image's package
-      # index is no older than the archive. The --no-install-recommends job
-      # 404'd on `libblkid-dev_2.39.3-9ubuntu6.5_amd64.deb` — apt's own advice
-      # being "maybe run apt-get update" — because it landed on image
-      # ubuntu24/20260823.283 while the job that passed landed on 20260831.293:
-      # same run, same minute, two images. A "try without the refresh, fall back
-      # to it" shape was then run across 20 jobs: 20 of 20 took the fallback,
-      # 0 of 20 found a fresh index. There was no cheap install to find, which
-      # is why the answer was to stop installing.
-      #
-      # If system libvips is ever genuinely needed here, the tripwire will say
-      # so by name; restore a step then, and prefer apt caching over a cold
-      # `apt-get update && install` on the critical path.
-
-      - name: Compile deps (prod)
-        # Two paths, one step, so the before/after step timings stay comparable.
-        # `--force` is NOT gone: it is what the fallback runs, and the fallback
-        # is what the audit step selects whenever the restored tree is anything
-        # less than complete.
-        run: |
-          if [ "${{ steps.depbuild_audit.outputs.mode }}" = "cached" ]; then
-            echo "Dependency build tree restored and audited dependency-only + complete."
-            mix deps.compile
-          else
-            echo "No usable dependency build cache — full forced rebuild."
-            mix deps.compile --force
-          fi
-        env:
-          MIX_ENV: prod
-
-      # SAVED HERE, BEFORE `mix compile`, ON PURPOSE. This is the one moment in
-      # the job at which the tree provably holds dependency artifacts and
-      # nothing else — our application has not been compiled yet. Saving in a
-      # post-job hook instead would archive `_build/prod/lib/barkpark` along
-      # with everything else and poison the next run's cache; the tripwire above
-      # would catch it, but catching it every run is not a design.
-      - name: Drop our own application's build dir before saving
-        if: steps.depbuild_audit.outputs.mode == 'rebuild'
-        # `mix deps.compile` creates the app's own (empty) build dir as a side
-        # effect. It is not a dependency, so it must not enter the cache.
-        run: rm -rf _build/prod/lib/barkpark
-
-      - name: Save compiled dependency artifacts (prod)
-        if: steps.depbuild_audit.outputs.mode == 'rebuild'
-        uses: actions/cache/save@v6
-        with:
-          path: api/_build/prod/lib
-          key: ${{ runner.os }}-mix-prod-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-
-      - name: Prod compile (--warnings-as-errors)
-        # The gate. If this fails, the PR must be fixed before merge.
-        run: mix compile --warnings-as-errors
-        env:
-          MIX_ENV: prod
-
-      # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when an instrument above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. `BP_STEP_VERDICT` is what every scripts/run-instrument.sh
-      # call in this job combined worst-first through $GITHUB_ENV; a `||` chain
-      # over the individual step outputs would take the FIRST non-empty one and
-      # so drop a refusal that happened after a clean measurement.
-      # EMPTY is not MEASURED-CLEAN: it means the job never reached a
-      # channelled step, and `elixir-gate` reads it that way.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
-  validation-perf:
-    # Phase 3 WI4 — cross-field validation perf gate. Independent of mix-test
-    # (which is advisory) so a perf regression blocks merge even while the
-    # test suite is being remediated, and a flaky test does not mask perf
-    # drift. Runs the synthetic 200-field / 100-rule bench.
-    #
-    # ── THIS JOB REDS ON THE BENCH, AND ONLY ON THE BENCH ──────────────────
-    # Measured 2026-09-06 over 1,366 executed instances of this job
-    # (task-8adc3266e46e4ec4): it produced 7 reds in 4.6 days and NOT ONE was
-    # the bench. Six were `Compile --warnings-as-errors` on ordinary Elixir
-    # diffs — a verdict `mix-prod-compile` above already owns and reports
-    # under a name that says `compile` — and one was `Fetch deps` losing a
-    # hex.pm registry record. A required context that reds for a reason other
-    # than the one its name states is how a red gets MISREAD: #16340's
-    # registry blip was read as a load-sensitive bench and sent a whole lane
-    # hunting a perf problem that did not exist. So the compile step here
-    # DROPS `--warnings-as-errors` (see there) and `mix deps.get` is retried
-    # (see there).
-    #
-    # THE NAME BELOW IS STALE AND IS DELIBERATELY LEFT ALONE. The bench no
-    # longer takes a median of 5 and its alarm is no longer a fixed 100 ms
-    # (api/bench/validation_perf.exs). This string is a KEY: it is carried
-    # twice in .github/required-checks.json (run-shape and skipped-shape rows)
-    # and acknowledged twice in scripts/required-checks.test.sh, and branch
-    # protection plus every census in this repo key on the STRING. Renaming it
-    # is a registry change that belongs in its own PR with the census
-    # regenerated, not a rider on a bench change.
-    name: Validation perf bench (median-of-5, alarm >100ms)
-    needs: changes
-    # Pure api/** compute (bench/validation_perf.exs against the rule
-    # evaluator), so it rides the COMPILE set. NOTE for the aggregator: this job
-    # does NOT carry continue-on-error, so it is a genuine blocking gate.
-    if: needs.changes.outputs.compile == 'true'
-    # ubuntu-latest-4-core is a PAID larger-runner label — on this personal
-    # account it never gets a runner, so every run containing this job sat
-    # queued forever (no completed elixir run since 2026-04-26, masked by
-    # cancel-in-progress until that was fixed). Standard runner + the bench's
-    # median-of-5 absorbs the slower hardware; threshold unchanged.
-    runs-on: ubuntu-latest
-    env:
-      MIX_ENV: test
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      # SAME HAZARD, SAME CONTRACT AS `mix-test` ABOVE — and this job is the
-      # one where a near-miss restore is worst. It was `api/deps` PLUS
-      # `api/_build` under a `restore-keys:` PREFIX, so a `mix.lock` bump
-      # missed the exact key, hit the prefix, and benchmarked a rule evaluator
-      # compiled from a DIFFERENT lock — a first-party
-      # `Elixir.Barkpark*.beam` this run never produced, timed and published as
-      # this run's perf verdict. Nothing checked it, and unlike a compile error
-      # a stale bench does not announce itself: it just reports a number about
-      # code that is not on the branch.
-      #
-      # Sources keep the prefix; compiled artifacts move to an EXACT key over
-      # `_build/test/lib` behind the tripwire. The depbuild key is spelt
-      # identically to `mix-test`'s on purpose — both jobs run `MIX_ENV=test`
-      # on the toolchain in .tool-versions, so they produce the same dependency
-      # tree from the same lock and share it.
-      - name: Cache deps (dependency SOURCES)
-        uses: actions/cache@v6
-        with:
-          path: api/deps
-          key: ${{ runner.os }}-mix-perf-deps-v2-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-mix-perf-deps-v2-${{ hashFiles('.tool-versions') }}-
-
-      # NO `restore-keys:`. See the twin step in `mix-test`: a prefix match
-      # would hand this job dependency BEAM from another lock and the
-      # completeness arm would still pass. `cache/restore`, not `cache`, so no
-      # post-job auto-save can archive `_build/test/lib/barkpark`.
-      - name: Restore compiled dependency artifacts (test)
-        id: perf_dep_build
-        uses: actions/cache/restore@v6
-        with:
-          path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-
-      - name: Fetch deps
-        # RETRIED, because a hex.pm blip is not a merge decision. Measured
-        # 2026-09-06 (task-8adc3266e46e4ec4): run 34019004680 attempt 1 died
-        # here on `Failed to fetch record for fine from registry` and attempt 2
-        # — a plain re-run, no code change — was green, so PR #16340 was
-        # blocked on a REQUIRED context by a network flake. Same shape and same
-        # remedy as the libxml2-utils install in `mix-test` above: retry with
-        # backoff, then FAIL LOUDLY. Never `|| true` — a deps tree that is
-        # genuinely unfetchable must still red, or the bench below would run
-        # against nothing and the job would mean nothing.
-        #
-        # 3 attempts, sleeping 5s then 15s between them (~20s of added wall
-        # time in the worst case, against a job whose median is minutes).
-        # Backoff rather than a flat retry: a registry serving one bad record
-        # is usually mid-deploy, and the second gap is the one that matters.
-        run: |
-          set -u
-          fetched=0
-          delays="5 15"
-          attempt=0
-          for delay in $delays ""; do
-            attempt=$((attempt + 1))
-            if mix deps.get; then
-              fetched=1
-              echo "mix deps.get succeeded on attempt ${attempt}."
-              break
-            fi
-            if [ -n "$delay" ]; then
-              echo "mix deps.get attempt ${attempt}/3 failed (a hex.pm registry blip is the usual cause) — retrying in ${delay}s"
-              sleep "$delay"
-            fi
-          done
-          if [ "$fetched" != 1 ]; then
-            echo "::error::mix deps.get failed on all 3 attempts. This is NOT being tolerated: the bench below would then measure an untrusted dependency tree, so the job reds here instead."
-            exit 1
-          fi
-
-      # DISTRUST VACUOUS GREEN — the tripwire's own 11-case mutation harness
-      # runs before this job acts on its verdict. Called bare, not through
-      # scripts/run-instrument.sh: this job publishes no `outputs.verdict` for
-      # a channelled refusal to travel along, and `elixir-gate` reads only
-      # `needs.validation-perf.result` — which a non-zero exit already carries.
-      - name: Prove the tripwire can fail (guard --selftest)
-        run: bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" --selftest
-        working-directory: .
-
-      # THE TRIPWIRE. Three verdicts: 0 dep-only and complete, 3 unusable
-      # (rebuild from nothing), 1 CONTAMINATED — hard fail, naming what it
-      # found. Both input lists re-derived here every run, both floored inside
-      # the guard so an empty `mix deps` falls back rather than passing over
-      # nothing.
-      - name: Audit the restored dependency build tree
-        id: perf_depbuild_audit
-        run: |
-          set -uo pipefail
-          sed -n 's/^  "\([a-z0-9_][a-z0-9_]*\)".*/\1/p' mix.lock | sort -u > "$RUNNER_TEMP/dep-allowlist.txt"
-          (MIX_ENV=test mix deps 2>/dev/null || true) \
-            | sed -n 's/^\* \([a-z0-9_][a-z0-9_]*\) .*/\1/p' | sort -u > "$RUNNER_TEMP/dep-required.txt"
-          echo "mix.lock names: $(wc -l < "$RUNNER_TEMP/dep-allowlist.txt")   test deps: $(wc -l < "$RUNNER_TEMP/dep-required.txt")"
-          # `set +e`: GitHub runs `run:` under `bash -e`, and 1 and 3 are two
-          # different readings this step must tell apart.
-          set +e
-          bash "$GITHUB_WORKSPACE/scripts/prod-build-cache-guard.sh" \
-            _build/test/lib "$RUNNER_TEMP/dep-allowlist.txt" "$RUNNER_TEMP/dep-required.txt"
-          verdict=$?
-          set -e
-          case "$verdict" in
-            0)
-              echo "mode=cached" >> "$GITHUB_OUTPUT"
-              ;;
-            3)
-              echo "FALLBACK: no usable dependency build cache — taking the full 'rm -rf _build/test' + 'mix deps.compile --force' path (Past Mistake #2)."
-              rm -rf _build/test
-              echo "mode=rebuild" >> "$GITHUB_OUTPUT"
-              ;;
-            *)
-              echo "::error::test dependency build cache is CONTAMINATED (guard exit $verdict) — see the CONTAMINANT lines above"
-              exit 1
-              ;;
-          esac
-
-      - name: Compile deps (test)
-        run: |
-          if [ "${{ steps.perf_depbuild_audit.outputs.mode }}" = "cached" ]; then
-            echo "Dependency build tree restored and audited dependency-only + complete."
-            mix deps.compile
-          else
-            echo "No usable dependency build cache — full forced rebuild."
-            mix deps.compile --force
-          fi
-
-      - name: Drop our own application's build dir before saving
-        if: steps.perf_depbuild_audit.outputs.mode == 'rebuild'
-        run: rm -rf _build/test/lib/barkpark
-
-      - name: Save compiled dependency artifacts (test)
-        if: steps.perf_depbuild_audit.outputs.mode == 'rebuild'
-        uses: actions/cache/save@v6
-        with:
-          path: api/_build/test/lib
-          key: ${{ runner.os }}-mix-test-depbuild-v1-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-
-      - name: Compile
-        # NO `--warnings-as-errors` HERE, ON PURPOSE. `mix-prod-compile` above
-        # is the job whose name says compile and whose green is the compile
-        # contract; `mix-test` compiles with the flag too, in dev. This job
-        # compiles only so it has something to benchmark, so a warning here is
-        # a THIRD report of a verdict two other jobs already publish, under a
-        # name that promises a perf measurement. Six of the seven reds this job
-        # produced in the 4.6 days measured 2026-09-06 were exactly that.
-        # A compile ERROR still reds, and rightly: there is no bench to run.
-        # Warning TEXT still appears in this job's log; what is dropped is the
-        # merge verdict, which belongs to the compile job.
-        run: mix compile
-
-      - name: Run validation perf bench (relative alarm vs a measured runner baseline)
-        # --no-start skips OTP app boot. The bench is pure-compute; we don't
-        # need Postgres just to time the rule evaluator.
-        #
-        # THE ONLY STEP IN THIS JOB WHOSE RED IS A PERF VERDICT. It measures a
-        # fixed-work runner baseline in the same process, prints it beside the
-        # validation sample, and reds when the ratio exceeds a recorded
-        # nominal by more than the alarm multiple — so a slow runner moves
-        # both numbers and the verdict does not move. Full derivation:
-        # api/bench/validation_perf.exs.
-        run: mix run --no-start bench/validation_perf.exs
-
   elixir-gate:
     # ── THE AGGREGATOR — the one name that should carry branch protection ──
     #
@@ -2964,20 +3065,30 @@ jobs:
     #     aggregator that merely printed `needs.will-fail.result` reported
     #     `success`, and a PR merged through it (charter D19).
     #
-    #   * `format` IS in `needs` since task-e31b816b4b416db6 — and it is in
-    #     `needs` BECAUSE it stopped being `continue-on-error`. That order is
-    #     the whole rule, and it is not negotiable: for a coe job
-    #     `needs.<job>.result` reads `success` EVEN WHEN IT FAILED, so adding
-    #     one here launders a run-level lie straight into the required context.
-    #     scripts/elixir-path-escape-check.test.sh asserts `coe_in_needs = ""`.
-    #     The separate slice that comment used to point at is this one.
+    #   * `format` IS in `needs` — through the `path-escape` job since the CI
+    #     fold — and it is there BECAUSE it stopped being `continue-on-error`
+    #     (task-e31b816b4b416db6). That order is the whole rule, and it is not
+    #     negotiable: for a coe job `needs.<job>.result` reads `success` EVEN
+    #     WHEN IT FAILED, so adding one here launders a run-level lie straight
+    #     into the required context. scripts/elixir-path-escape-check.test.sh
+    #     asserts `coe_in_needs = ""`.
     #
     #     What it now judges is NOT "is the tree formatted" — nobody on a pull
-    #     request can be held to that. The `format` job only fails when a file
+    #     request can be held to that. The format check only fails when a file
     #     THE DIFF TOUCHES is unformatted (scripts/format-diff-scope.sh);
-    #     inherited drift is printed and the job stays green. So the arm below
+    #     inherited drift is printed and the check stays green. So the arm below
     #     is diff-scoped by construction, and on push:main — where there is no
     #     PR diff — it is neutral by construction.
+    #
+    #   * THE CI FOLD (task-71872f03e2739f61). The ratchet, the prod compile,
+    #     the perf bench and format are ONE job, `path-escape`, and each still
+    #     gets its own line below: that job folds each check's steps into one
+    #     result in the vocabulary of `needs.<job>.result` and publishes it as
+    #     a job output (`ratchet`, `prod`, `perf`, `format`). R_ESCAPE falls
+    #     back to the job's own result when its output is empty (the job was
+    #     skipped, cancelled, or died before publishing), and the job attributes
+    #     any red no check claims to the ratchet's result — so every red step in
+    #     it still reds this context.
     #
     # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
     # dispatcher output that gated that job was literally 'false'. Everything
@@ -2985,7 +3096,7 @@ jobs:
     # is a FAILURE, including a failure of the dispatcher itself.
     name: Elixir gate
     if: always()
-    needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape, format]
+    needs: [changes, mix-test, path-escape]
     runs-on: ubuntu-latest
     steps:
       # ── THE TEST PARTITIONS' RECORDS (task-8345bf4c2ca2b989) ─────────────
@@ -3007,10 +3118,13 @@ jobs:
         env:
           R_CHANGES: ${{ needs.changes.result }}
           R_TEST: ${{ needs.mix-test.result }}
-          R_PROD: ${{ needs.mix-prod-compile.result }}
-          R_PERF: ${{ needs.validation-perf.result }}
-          R_ESCAPE: ${{ needs.path-escape.result }}
-          R_FORMAT: ${{ needs.format.result }}
+          # The four checks of the `path-escape` job, one result each (see the
+          # CI-fold note above). R_ESCAPE carries the job's own result when
+          # the output is empty, so a skipped or dead job still reads red.
+          R_PROD: ${{ needs.path-escape.outputs.prod }}
+          R_PERF: ${{ needs.path-escape.outputs.perf }}
+          R_ESCAPE: ${{ needs.path-escape.outputs.ratchet || needs.path-escape.result }}
+          R_FORMAT: ${{ needs.path-escape.outputs.format }}
           O_COMPILE: ${{ needs.changes.outputs.compile }}
           O_TEST: ${{ needs.changes.outputs.test }}
           # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ───────────
@@ -3022,19 +3136,19 @@ jobs:
           # the job never reached one of those steps (skipped, or it died
           # earlier) — which is NOT a claim that nothing refused, so this step
           # never reads an empty V_* as MEASURED.
+          # ONE verdict for the four checks of the `path-escape` job: every
+          # channelled instrument in it combines worst-first into one output.
           V_ESCAPE: ${{ needs.path-escape.outputs.verdict }}
-          V_FORMAT: ${{ needs.format.outputs.verdict }}
           # mix-test is a matrix, and its outputs are last-writer-wins, so
           # V_TEST alone could lose a refusal. It is folded worst-first with the
           # per-partition records at the top of the run body
           # (task-8345bf4c2ca2b989), and the records are the authority.
           V_TEST: ${{ needs.mix-test.outputs.verdict }}
           MIX_TEST_CELLS: ${{ runner.temp }}/mix-test-cells
-          V_PROD: ${{ needs.mix-prod-compile.outputs.verdict }}
           # NOT a second verdict — R_FORMAT above is the verdict. This is the
           # NAMES, so the ::error:: (the only line the check-run API carries)
           # says WHICH file, per D770/D771. Empty on every green path.
-          F_IN_DIFF: ${{ needs.format.outputs.unformatted_in_diff }}
+          F_IN_DIFF: ${{ needs.path-escape.outputs.unformatted_in_diff }}
         run: |
           set -euo pipefail
 
@@ -3233,10 +3347,8 @@ jobs:
               *) echo "  note    ${job}: unrecognised verdict '${v}' on the refusal channel." ;;
             esac
           }
-          note_verdict "path-escape ratchet" "${V_ESCAPE:-}"
-          note_verdict "format (diff-scoped)" "${V_FORMAT:-}"
+          note_verdict "path-escape (ratchet, prod compile, perf, format)" "${V_ESCAPE:-}"
           note_verdict "mix-test"             "${V_TEST:-}"
-          note_verdict "mix-prod-compile"     "${V_PROD:-}"
 
           decide "changes (dispatcher)"    "${R_CHANGES}" "NEVER"
           decide "path-escape ratchet"     "${R_ESCAPE}"  "NEVER"
@@ -3253,10 +3365,10 @@ jobs:
           fi
           decide "mix-prod-compile"        "${R_PROD}"    "${O_COMPILE}"
           decide "validation-perf"         "${R_PERF}"    "${O_COMPILE}"
-          # DIFF-SCOPED. This job fails only when a file the PR TOUCHES is
+          # DIFF-SCOPED. This check fails only when a file the PR TOUCHES is
           # unformatted; inherited main drift leaves it green. See the format
-          # job's header for why the arm lives there and not in this step: the
-          # diff is only computable where the checkout is.
+          # group's header for why the arm lives there and not in this step:
+          # the diff is only computable where the checkout is.
           decide "format (diff-scoped)"    "${R_FORMAT}" "${O_COMPILE}"
 
           echo
@@ -3411,10 +3523,11 @@ jobs:
             and every PR branched from this tip inherits it.
 
             Read the aggregator's "Decide (fail-closed over every upstream
-            result)" step first — its `::error::` names which upstream job is
-            not in the allow-set: `mix-test`, `mix-prod-compile`,
-            `validation-perf`, `path-escape`, `format (diff-scoped)`, or the
-            `changes` dispatcher itself. A `cancelled` or empty upstream result
+            result)" step first — its `::error::` names which upstream check
+            is not in the allow-set: `mix-test`, `mix-prod-compile`,
+            `validation-perf`, `path-escape ratchet`, `format (diff-scoped)`
+            (the last four are step groups of the one `Elixir checks` job),
+            or the `changes` dispatcher itself. A `cancelled` or empty upstream result
             is a FAILURE here by design, not a flake to re-run blind.
 
             NOTE the neighbouring arm: elixir-main-red-attribution.yml also

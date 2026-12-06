@@ -52,33 +52,53 @@ echo
 echo "=== B. the format job's wiring — the verdict must be able to reach the job's exit status ==="
 FACTS="$TMP/facts.txt"
 python3 - "$WF" "$FACTS" <<'PY'
-import sys, yaml
+import re, sys, yaml
 wf = yaml.safe_load(open(sys.argv[1])); out = open(sys.argv[2], "w")
 def emit(k, v): out.write(f"{k}={v}\n")
-jobs = wf["jobs"]; fmt = jobs.get("format", {})
-emit("format_present", bool(fmt))
-emit("format_coe", fmt.get("continue-on-error") is True)
-emit("format_if", str(fmt.get("if", "")))
-emit("format_outputs", ",".join(sorted(fmt.get("outputs", {}))))
-steps = fmt.get("steps", [])
+# THE CI FOLD (task-71872f03e2739f61). The format check is no longer a job of
+# its own: it is a GROUP OF STEPS in elixir.yml's always-running `path-escape`
+# job, and its verdict reaches `elixir-gate` as that job's `format` OUTPUT —
+# the fold of the group's step conclusions, in the vocabulary of
+# `needs.<job>.result`. Every fact below is the old one re-aimed at that shape.
+jobs = wf["jobs"]; host = jobs.get("path-escape", {})
+steps = host.get("steps", [])
 guard = next((s for s in steps if s.get("id") == "guard"), {})
 scope = next((s for s in steps if s.get("id") == "scope"), {})
+fbeam = next((s for s in steps if s.get("id") == "format-beam"), {})
+emit("format_present", bool(guard) and bool(scope))
+# coe on the HOST JOB would launder every check in it, format included.
+emit("format_coe", host.get("continue-on-error") is True)
+# the group's gate: its first step reads the dispatcher's compile answer.
+emit("format_if_compile", "needs.changes.outputs.compile == 'true'" in str(fbeam.get("if", "")))
+emit("format_outputs", ",".join(sorted(host.get("outputs", {}))))
+emit("names_output_from_scope",
+     "steps.scope.outputs.unformatted_in_diff" in str(host.get("outputs", {}).get("unformatted_in_diff", "")))
 emit("guard_present", bool(guard)); emit("guard_coe", guard.get("continue-on-error") is True)
 emit("scope_present", bool(scope)); emit("scope_coe", scope.get("continue-on-error") is True)
-emit("scope_if", str(scope.get("if", "")))
+sif = str(scope.get("if", ""))
+# a failing guard must not skip the step that scopes it: the scope step is
+# NOT gated on the guard, and it survives a red sibling (!cancelled()).
+emit("scope_if_survives_guard", "!cancelled()" in sif and "steps.guard" not in sif)
 emit("scope_calls_reader", "format-diff-scope.sh" in str(scope.get("run", "")))
 emit("scope_index_after_guard", steps.index(scope) > steps.index(guard) if guard and scope else False)
-# the selftest of the reader must ride the same job
 emit("job_runs_reader_selftest",
      any("format-diff-scope.sh --selftest" in str(s.get("run", "")) for s in steps))
+# the group's result: the outcomes step folds the guard and scope steps and
+# publishes the fold as the `format` output.
+oc = next((s for s in steps if s.get("id") == "outcomes"), {})
+gfmt = str((oc.get("env") or {}).get("G_FORMAT", ""))
+emit("group_folds_scope", "steps.scope.conclusion" in gfmt and "steps.guard.conclusion" in gfmt)
+emit("format_output_from_outcomes",
+     "steps.outcomes.outputs.format" in str(host.get("outputs", {}).get("format", "")))
 agg = jobs.get("elixir-gate", {})
-emit("agg_needs_format", "format" in agg.get("needs", []))
+emit("agg_needs_format", "path-escape" in agg.get("needs", []))
 step = next((s for s in agg.get("steps", []) if "run" in s), {})
 env = step.get("env") or {}
-emit("agg_binds_result", any(str(v) == "${{ needs.format.result }}" for v in env.values()))
+emit("agg_binds_result", str(env.get("R_FORMAT", "")) == "${{ needs.path-escape.outputs.format }}")
 emit("agg_binds_names",
-     any("needs.format.outputs.unformatted_in_diff" in str(v) for v in env.values()))
-emit("agg_decides_format", 'decide "format (diff-scoped)"' in str(step.get("run", "")))
+     any("needs.path-escape.outputs.unformatted_in_diff" in str(v) for v in env.values()))
+emit("agg_decides_format",
+     bool(re.search(r'decide "format \(diff-scoped\)"\s+"\$\{R_FORMAT\}"', str(step.get("run", "")))))
 out.close()
 PY
 fact() { sed -n "s|^$1=||p" "$FACTS"; }
@@ -86,26 +106,27 @@ want() { if [ "$(fact "$1")" = "$2" ]; then ok "$1 = $2"; else no "$1 = '$(fact 
 want format_present True
 # THE ORDER IS THE RULE: coe had to go BEFORE `format` could enter the
 # aggregator's needs, because needs.<job>.result reads `success` for a FAILED
-# coe job. Both halves are asserted, so neither can be reintroduced alone.
+# coe job. Since the CI fold the needs entry is the host job `path-escape`, so
+# it is THAT job that may never carry continue-on-error.
 want format_coe False
-want format_if "needs.changes.outputs.compile == 'true'"
+want format_if_compile True
 # SET EQUALITY, KEPT DELIBERATELY — not relaxed to "contains". Equality is what
 # catches the OTHER direction: an output deleted or renamed out from under the
-# aggregator, which `agg_binds_names` alone would not see until the binding
-# silently resolved to empty. `verdict` is the refusal channel (rc 2 = COULD
-# NOT MEASURE, distinct from a measured defect); it is here because the format
-# job publishes it and `elixir-gate` binds AND reads it as V_FORMAT — the
-# refusal-vocabulary guard reds if either half goes missing. Adding a key to
-# an equality set does not widen it: a FOURTH, undeclared output still reds.
-want format_outputs "unformatted_in_diff,unformatted_total,verdict"
+# aggregator. The host job publishes one result per folded check (format, perf,
+# prod, ratchet), the format names, and ONE refusal verdict for the whole job,
+# which `elixir-gate` binds and reads as V_ESCAPE. A key added or dropped reds.
+want format_outputs "format,perf,prod,ratchet,unformatted_in_diff,unformatted_total,verdict"
+want names_output_from_scope True
 want guard_present True
 want guard_coe True      # the WHOLE-TREE read is data, never the verdict
 want scope_present True
 want scope_coe False     # …and the DIFF-SCOPED read is the verdict
-want scope_if "always()" # a failing guard must not skip the step that scopes it
+want scope_if_survives_guard True # a failing guard must not skip the step that scopes it
 want scope_calls_reader True
 want scope_index_after_guard True
 want job_runs_reader_selftest True
+want group_folds_scope True
+want format_output_from_outcomes True
 want agg_needs_format True
 want agg_binds_result True
 want agg_binds_names True

@@ -1,0 +1,17 @@
+name: Setup the formatter's BEAM
+description: >-
+  Installs the Erlang and Elixir that elixir.yml's diff-scoped format check
+  measures with — tools/format.tool-versions, NOT production's .tool-versions.
+  A composite action, and not a setup-beam step written into the workflow,
+  because scripts/toolchain-owners.tsv binds ONE version file per workflow job,
+  and the job that runs the format check (elixir.yml `path-escape`) also runs
+  the prod compile and the perf bench on .tool-versions. This file's row in
+  scripts/toolchain-owners.tsv is what binds it to tools/format.tool-versions,
+  and scripts/toolchain-drift-check.sh enforces that row.
+runs:
+  using: composite
+  steps:
+    - uses: erlef/setup-beam@v1
+      with:
+        version-file: tools/format.tool-versions
+        version-type: strict

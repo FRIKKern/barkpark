@@ -12,14 +12,15 @@ name: console-harness
 # Jobs:
 #   0. changes       — the DISPATCHER. Always runs. Computes the changed-path
 #                      set against the PR base and emits the one boolean the
-#                      expensive jobs are gated on.
+#                      expensive jobs are gated on. Also carries the path
+#                      ratchet + its harness as steps (the CI fold): unfiltered,
+#                      blocking through its own `escape` output.
 #   1. console-unit  — the node:vm harness, the preview smoke run, the seal
 #                      predicate's own tests, the CSS/token drift gate.
 #   2. cssom-parity  — the only check here that PARSES the artifact (see below).
 #   3. tier-floor-render — the only check here that RENDERS one, in a browser:
 #                      the geometric half of the billing tier-floor guard.
-#   4. path-escape   — the path ratchet + its harness. Unfiltered, blocking.
-#   5. console-gate  — the AGGREGATOR. The one name that should be REQUIRED.
+#   4. console-gate  — the AGGREGATOR. The one name that should be REQUIRED.
 #
 # ── THE SKIP SHIM (transplanted from elixir.yml — honest-gates D18/D19/D31) ──
 #
@@ -190,6 +191,14 @@ jobs:
     # whole point: a dispatcher that "couldn't tell" and emitted all-false would
     # skip the entire console harness and publish a green required context.
     # Never a silent false: fail, or run everything.
+    #
+    # THE PATH-ESCAPE RATCHET RIDES THIS JOB (the CI fold, task-71872f03e2739f61).
+    # It used to be its own always-running job, a queue slot and a runner setup
+    # on every PR for under a minute of bash. Its steps now follow the
+    # dispatcher's, under `!cancelled()` and on their own merge-ref checkout,
+    # and its result reaches `console-gate` as the `escape` output (with its
+    # own verdict channel, `escape_verdict`) — decided exactly as the job's
+    # result used to be.
     name: Dispatch (console paths)
     runs-on: ubuntu-latest
     # ── THE VERDICT CHANNEL, EXTENDED TO THE DISPATCHER (D776, wave 64) ─────
@@ -215,8 +224,21 @@ jobs:
     outputs:
       console: ${{ steps.sets.outputs.console }}
       verdict: ${{ steps.sets.outputs.verdict }}
+      # The path-escape ratchet's result (the fold of its steps' conclusions)
+      # and its verdict channel — see the ratchet steps below. Read by
+      # `console-gate` as R_ESCAPE and V_ESCAPE.
+      escape: ${{ steps.escape-outcome.outputs.escape }}
+      escape_verdict: >-
+        ${{ steps.selftest.outputs.verdict
+        || steps.ratchet.outputs.verdict }}
     steps:
-      - uses: actions/checkout@v7
+      # The dispatcher's own checkout, in a SUBDIRECTORY that the step after
+      # `sets` removes: the dispatcher needs the PR HEAD with full history, the
+      # ratchet needs the merge ref. Head FIRST, so the merge-ref checkout that
+      # follows replaces it (scripts/workflow-job-shape-check.sh reads "pinned
+      # to the head" as a property of the most recent checkout).
+      - name: Check out the PR head for the dispatcher
+        uses: actions/checkout@v7
         with:
           # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
           # `refs/pull/N/merge` — a commit that already contains main's advance
@@ -224,7 +246,7 @@ jobs:
           # three-dot diff below then sweeps in every commit main gained since
           # that stale base, and the skip never fires (charter D34).
           #
-          # This job ONLY. The other jobs here deliberately keep the merge ref:
+          # This checkout ONLY. Every other step and job here keeps the merge ref:
           # they must test the merged result, not the head in isolation.
           # `github.sha` is the fallback for `push` events, which have no PR.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -261,9 +283,12 @@ jobs:
           # blobless 34 s / .git 189 MB, 5 sampled PRs IDENTICAL on both sides.
           fetch-depth: 0
           filter: blob:none
+          # A subdirectory of the workspace, removed again after `sets`.
+          path: .dispatch-head
 
       - id: sets
         name: Compute the changed-path set
+        working-directory: .dispatch-head
         run: |
           set -euo pipefail
 
@@ -444,45 +469,61 @@ jobs:
           echo "path answer: console=${console}"
           echo "console=${console}" >> "$GITHUB_OUTPUT"
 
-  path-escape:
-    # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
-    # job proves the dispatcher's path set still covers everything the harness
-    # reads, so gating it on that same set would let it go dark exactly when it
-    # is needed (charter D26). It costs a few seconds of bash.
-    name: Console path-escape ratchet
-    runs-on: ubuntu-latest
-    # ── THE VERDICT CHANNEL, EXTENDED TO THE LAST EXIT-2-CAPABLE JOB (D776) ──
-    # Same contract as console-unit's and cssom-parity's channels below: read
-    # ONLY to choose the sentence a human reads, never consulted by anything
-    # that computes pass/fail. Wave 63 gave console-unit this channel and left
-    # this job one over, so a path-escape REFUSAL still reached the merge
-    # button as a bare `FAIL path-escape ratchet: failure`.
-    #
-    # THE REFUSAL IS REACHABLE, not theoretical: scripts/console-path-escape-
-    # check.sh exits 2 from three sites — an unknown path-set name, an
-    # unrecognised argument, and a path set that resolves to an EMPTY pattern
-    # (an empty ERE matches every line, so the script refuses rather than
-    # answer). The last one is reached by the BARE `--check` invocation this
-    # job runs, with no argument at all: emptying CONSOLE_PATHS and running
-    # `bash scripts/console-path-escape-check.sh` exits 2 at that site. A
-    # refusal there means the ratchet made NO claim about path coverage — it is
-    # not "the repo is clean" and not "a read escaped", and the two must not
-    # read alike at the merge button.
-    #
-    # A step that PASSES publishes nothing, so this chain reduces to the one
-    # failing step's verdict, and to the empty string when the job dies
-    # somewhere with no exit-2 vocabulary (e.g. checkout). Empty is read by the
-    # aggregator as "no verdict published", exactly as before this channel
-    # existed.
-    outputs:
-      verdict: >-
-        ${{ steps.selftest.outputs.verdict
-        || steps.ratchet.outputs.verdict }}
-    steps:
+      - name: Drop the dispatcher's head checkout
+        if: always()
+        run: rm -rf .dispatch-head
+
+      # ── THE PATH-ESCAPE RATCHET — DELIBERATELY UNFILTERED ─────────────────
+      # No path condition, no dependency on the dispatcher's answer. These
+      # steps prove the dispatcher's path set still covers everything the
+      # harness reads, so gating them on that same set would let them go dark
+      # exactly when they are needed (charter D26). They cost a few seconds of
+      # bash. `!cancelled()` on each, so a red dispatcher or a red sibling
+      # never hides the next step.
+      #
+      # STEP-LEVEL `continue-on-error`, AND WHY IT LAUNDERS NOTHING. Every
+      # console leaf `needs: changes`; if a ratchet red failed THIS job, GitHub
+      # would skip all six leaves and a ratchet red would hide the harness —
+      # which never happened while the ratchet was its own job. So each ratchet
+      # step keeps its red as an OUTCOME (`steps.<id>.outcome == 'failure'`)
+      # without failing the job, the `escape-outcome` step folds those
+      # OUTCOMES (never the laundered conclusions) into the `escape` output,
+      # and `console-gate` decides it as R_ESCAPE, gate value NEVER: a red
+      # ratchet step is a red `Console gate`, exactly as before. The job's own
+      # result, R_CHANGES, stays the dispatcher's.
+      #
+      # ── THE RATCHET'S VERDICT CHANNEL (D776) — `escape_verdict` above ──────
+      # Same contract as console-unit's and cssom-parity's channels below: read
+      # ONLY to choose the sentence a human reads, never consulted by anything
+      # that computes pass/fail. Wave 63 gave console-unit this channel and left
+      # this job one over, so a path-escape REFUSAL still reached the merge
+      # button as a bare `FAIL path-escape ratchet: failure`.
+      #
+      # THE REFUSAL IS REACHABLE, not theoretical: scripts/console-path-escape-
+      # check.sh exits 2 from three sites — an unknown path-set name, an
+      # unrecognised argument, and a path set that resolves to an EMPTY pattern
+      # (an empty ERE matches every line, so the script refuses rather than
+      # answer). The last one is reached by the BARE `--check` invocation this
+      # job runs, with no argument at all: emptying CONSOLE_PATHS and running
+      # `bash scripts/console-path-escape-check.sh` exits 2 at that site. A
+      # refusal there means the ratchet made NO claim about path coverage — it is
+      # not "the repo is clean" and not "a read escaped", and the two must not
+      # read alike at the merge button.
+      #
+      # A step that PASSES publishes nothing, so the `escape_verdict` chain
+      # reduces to the one failing step's verdict, and to the empty string when
+      # the ratchet dies somewhere with no exit-2 vocabulary (e.g. checkout). Empty is read by the
+      # aggregator as "no verdict published", exactly as before this channel
+      # existed.
       - uses: actions/checkout@v7
+        id: setup
+        continue-on-error: true
+        if: ${{ !cancelled() }}
 
       - name: Harness (the ratchet must be able to fail)
         id: selftest
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           # THE VERDICT WRAPPER (see this job's `outputs:` note). `set -uo
           # pipefail` WITHOUT `-e`, for the reason cssom-parity gives: `-e`
@@ -505,6 +546,8 @@ jobs:
 
       - name: Every repo-root read is dispatched on
         id: ratchet
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           # Same wrapper, same vocabulary. THIS is the invocation that can
           # reach the empty-pattern refusal: no argument, so the script takes
@@ -541,11 +584,17 @@ jobs:
       # crossings. A guard that fails silently toward green must be made to red
       # on a known fixture before its green means anything.
       - name: TDZ order — the guard must lose on its fixture, then the harness must be clean
+        id: tdz
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           node scripts/console-tdz-order-check.mjs --selftest
           node scripts/console-tdz-order-check.mjs cloud/priv/static/__app.test.mjs
 
       - name: Console runtime pin — the declaration and this workflow agree
+        id: runtime-pin
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           # UNREACHABLE REPORTER (task-1c8165ef0ada4fcd). The runner runs a `run:`
           # body as `/usr/bin/bash -e {0}`, so a bare `--selftest` that exits
@@ -572,8 +621,9 @@ jobs:
       # with the step's own red sentence). It measures nothing and runs no
       # suite, so it costs milliseconds.
       #
-      # IN THIS JOB, DELIBERATELY. `path-escape` is the UNFILTERED, blocking
-      # job (see the job list at the top of this file): it runs on every PR,
+      # IN THIS GROUP, DELIBERATELY. The ratchet steps are the UNFILTERED,
+      # blocking part of the `changes` job (see the job list at the top of
+      # this file): they run on every PR,
       # not only console ones. A PR that reworded a pin's red sentence in any
       # lane would otherwise blind the re-deriver silently and nothing would
       # say so until the next re-earn produced a vacuous clean run.
@@ -598,10 +648,58 @@ jobs:
       # and they are the authority; this one only keeps the tool that re-earns
       # them honest.
       - name: console-pins.sh syntax check
+        id: pins-syntax
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash -n scripts/console-pins.sh
 
       - name: Pin re-deriver predicate self-test (console-pins.sh --selftest)
+        id: pins-selftest
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/console-pins.sh --selftest
+
+      # ONE RESULT for the ratchet, for `console-gate`: the fold of its steps'
+      # OUTCOMES (before continue-on-error) in the vocabulary of `needs.<job>.result` — any failure ->
+      # failure; else any cancelled -> cancelled; all skipped -> skipped;
+      # otherwise, with every step accounted for, success. A step with NO
+      # conclusion (an id typo, a job that died first) folds to `partial`,
+      # which `decide` does not recognise and so reds. The dispatcher's own
+      # red reaches the gate as this job's result, R_CHANGES.
+      - name: Record the ratchet's result
+        id: escape-outcome
+        if: always()
+        env:
+          G_ESCAPE: >-
+            @${{ steps.setup.outcome }}
+            @${{ steps.selftest.outcome }}
+            @${{ steps.ratchet.outcome }}
+            @${{ steps.tdz.outcome }}
+            @${{ steps.runtime-pin.outcome }}
+            @${{ steps.pins-syntax.outcome }}
+            @${{ steps.pins-selftest.outcome }}
+        run: |
+          set -uo pipefail
+          n=0; skip=0; failed=0; cancelled=0; odd=0
+          for x in $G_ESCAPE; do
+            v="${x#@}"
+            n=$((n + 1))
+            case "$v" in
+              success) : ;;
+              skipped) skip=$((skip + 1)) ;;
+              failure) failed=1 ;;
+              cancelled) cancelled=1 ;;
+              *) odd=1 ;;
+            esac
+          done
+          if [ "$failed" = 1 ]; then r=failure
+          elif [ "$cancelled" = 1 ]; then r=cancelled
+          elif [ "$odd" = 1 ] || [ "$n" -eq 0 ]; then r=partial
+          elif [ "$skip" = "$n" ]; then r=skipped
+          else r=success
+          fi
+          echo "escape=${r}   (steps: ${G_ESCAPE})"
+          echo "escape=${r}" >> "$GITHUB_OUTPUT"
 
   console-unit:
     name: Console client unit harness
@@ -3468,7 +3566,7 @@ jobs:
     # is a FAILURE, including a failure of the dispatcher itself.
     name: Console gate
     if: always()
-    needs: [changes, console-unit, cssom-parity, tier-floor-render, overflow-guard, modal-oracle, adjacency-guard, path-escape]
+    needs: [changes, console-unit, cssom-parity, tier-floor-render, overflow-guard, modal-oracle, adjacency-guard]
     runs-on: ubuntu-latest
     steps:
       - name: Decide (fail-closed over every upstream result)
@@ -3480,7 +3578,9 @@ jobs:
           R_OVERFLOW: ${{ needs.overflow-guard.result }}
           R_MODAL: ${{ needs.modal-oracle.result }}
           R_ADJACENCY: ${{ needs.adjacency-guard.result }}
-          R_ESCAPE: ${{ needs.path-escape.result }}
+          # The path-escape ratchet rides the dispatcher job since the CI fold:
+          # its result is the fold of its steps' outcomes, published as `escape`.
+          R_ESCAPE: ${{ needs.changes.outputs.escape }}
           O_CONSOLE: ${{ needs.changes.outputs.console }}
           # ── THE VERDICT CHANNEL (deploy-reliability wave 8) ──────────────
           # Second, INDEPENDENT axis: `result` answers "did it fail", these
@@ -3495,7 +3595,7 @@ jobs:
           V_OVERFLOW: ${{ needs.overflow-guard.outputs.verdict }}
           V_MODAL: ${{ needs.modal-oracle.outputs.verdict }}
           V_ADJACENCY: ${{ needs.adjacency-guard.outputs.verdict }}
-          V_ESCAPE: ${{ needs.path-escape.outputs.verdict }}
+          V_ESCAPE: ${{ needs.changes.outputs.escape_verdict }}
           # D776, wave 64: the DISPATCHER, the last exit-2-capable job to get a
           # channel and the one that used to be the emitter's single named
           # exemption. It reaches an exit 2 through the ratchet's `--match`
@@ -3661,7 +3761,10 @@ jobs:
           # `set -u` (LOUD); OMITTING THE `decide` LINE IS SILENTLY IGNORED —
           # this gate then greens over a job it never read. So the review
           # instruction is a COUNT, independently re-derived, not a reading:
-          # `decide` calls must equal the length of `needs:`. Today: 8 and 8.
+          # `decide` calls must equal the length of `needs:` plus one per check
+          # folded into a job as steps. Today: 8 = 7 + 1 (the path-escape
+          # ratchet, folded into `changes` and decided from its `escape`
+          # output).
           # (The D36 emitter in scripts/console-path-escape-check.test.sh walks
           # that whole chain per job and is mutation-proven in four directions.)
           #

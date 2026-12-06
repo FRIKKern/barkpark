@@ -4,7 +4,8 @@
 # AND for console-harness.yml's skip shim.
 #
 # Charter D26: a harness nobody runs is not a ratchet. This one is executed by
-# console-harness.yml's `path-escape` job (unfiltered, so it can never go dark)
+# the path-escape ratchet steps of console-harness.yml's `changes` job
+# (unfiltered, so they can never go dark; their own job until the CI fold)
 # and by the slice gate, via `console-path-escape-check.sh --selftest`.
 #
 # The cases that matter are the ones that prove the instruments can FAIL:
@@ -904,9 +905,59 @@ disp = jobs.get("changes", {})
 emit("dispatcher_if", str(disp.get("if", "")))
 emit("dispatcher_matrix", "strategy" in disp)
 emit("dispatcher_outputs", ",".join(sorted(disp.get("outputs", {}))))
-esc = jobs.get("path-escape", {})
+# ── THE FOLDED RATCHET (the CI fold, task-71872f03e2739f61) ───────────────
+# The path-escape ratchet used to be its own unfiltered job, and this emitter
+# asserted that job carried no `if:` and no `needs`. It is now a group of steps
+# inside the always-running `changes` job, so the same property is asserted on
+# the STEPS: the job that hosts them may not be filtered, and no ratchet step
+# may read a dispatcher path answer (`steps.sets.outputs.*`) or any `needs.*`
+# — a ratchet gated on the set it proves goes dark exactly when it is needed.
+# The ratchet steps are found by their bodies (they invoke the ratchet script
+# or the guards that ride with it), never by a typed id list.
+esc_job = next((n for n, j in jobs.items()
+                if any("console-path-escape-check.sh --selftest" in str(s.get("run", ""))
+                       for s in j.get("steps", []))), "")
+emit("escape_job", esc_job)
+esc = jobs.get(esc_job, {})
 emit("escape_if", str(esc.get("if", "")))
-emit("escape_needs", ",".join(esc.get("needs", [])))
+emit("escape_needs", ",".join(esc.get("needs", []) if isinstance(esc.get("needs"), list)
+                              else [esc["needs"]] if esc.get("needs") else []))
+RATCHET_MARKS = ("console-path-escape-check.sh", "console-tdz-order-check.mjs",
+                 "console-runtime-pin-check.sh", "console-pins.sh")
+esc_steps = [s for s in esc.get("steps", [])
+             if any(m in str(s.get("run", "")) for m in RATCHET_MARKS)
+             and "--match" not in str(s.get("run", ""))]
+emit("escape_steps_count", len(esc_steps))
+emit("escape_steps_path_gated", ",".join(
+    str(s.get("id") or s.get("name")) for s in esc_steps
+    if re.search(r"steps\.sets\.outputs|needs\.", str(s.get("if", "")))))
+# Every ratchet step must be folded into the ONE result the gate reads. The
+# `escape` output names the step that folds them; that step's env must name
+# every ratchet step id, or a red in the missing one never reaches the gate.
+outs = disp_outs = jobs.get("changes", {}).get("outputs", {}) or {}
+m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outputs\.escape\b", str(outs.get("escape", "")))
+fold = next((s for s in esc.get("steps", []) if m and s.get("id") == m.group(1)), {})
+fold_env = " ".join(str(v) for v in (fold.get("env") or {}).values())
+emit("escape_fold_if", str(fold.get("if", "")))
+emit("escape_steps_unfolded", ",".join(
+    str(s.get("id") or s.get("name")) for s in esc_steps
+    if not s.get("id") or ("steps.%s.outcome" % s["id"]) not in fold_env))
+# …and the result and its verdict channel reach the aggregator: R_ESCAPE bound
+# to the `escape` output and decided with gate NEVER, V_ESCAPE bound to
+# `escape_verdict` and passed as decide's 4th argument.
+agg_env = {k: str(v) for k, v in (step.get("env") or {}).items()}
+gaps = []
+if "escape" not in outs: gaps.append("output:escape")
+if "escape_verdict" not in outs: gaps.append("output:escape_verdict")
+if agg_env.get("R_ESCAPE", "").replace(" ", "") != "${{needs.changes.outputs.escape}}": gaps.append("env:R_ESCAPE")
+if agg_env.get("V_ESCAPE", "").replace(" ", "") != "${{needs.changes.outputs.escape_verdict}}": gaps.append("env:V_ESCAPE")
+if not re.search(r'^\s*decide\s+"[^"]*"\s+"\$\{?R_ESCAPE\}?"\s+"NEVER"\s+"\$\{V_ESCAPE[:}]',
+                 step.get("run", ""), re.M):
+    gaps.append("decide:R_ESCAPE")
+emit("escape_channel_gaps", ",".join(gaps))
+# THE COUNT RULE, restated for the fold: decide calls == needs + one per check
+# folded into a job as steps. Today the one folded check is the ratchet.
+emit("decide_minus_needs", len(consumed) - len(agg_needs))
 for n in ("console-unit", "cssom-parity"):
     emit(f"if::{n}", str(jobs.get(n, {}).get("if", "")))
 # The cssom wrapper's own vocabulary, read off the real step body.
@@ -1047,7 +1098,9 @@ PY
   assert_fact exit2_exempt ""
   # …and the population it was computed from is real. "" over an empty set is
   # the shape a neutered parser returns.
-  assert_fact_min exit2_jobs_count 5
+  # 4, not 5, since the CI fold: the ratchet stopped being its own job and its
+  # exit-2 capability now rides `changes`, which was already counted.
+  assert_fact_min exit2_jobs_count 4
   # THE POST-VERDICT ROSTER IS AN EXACT PIN, AND THAT DELIBERATELY DIVERGES
   # FROM `assert_fact_min`'s "a lower bound, never an equality" convention
   # above. Do NOT "fix" this into a _min bound: a lower bound is a blanket hole
@@ -1094,9 +1147,21 @@ PY
   # `console` AND `verdict`, sorted. The dispatcher got its verdict channel in
   # wave 64 (cch-w64-bl-dispatcher-has-no-verdict-channel); `console` alone here
   # means the channel was taken back out.
-  assert_fact dispatcher_outputs "console,verdict"
+  # …plus, since the CI fold, the folded ratchet's `escape` result and its
+  # `escape_verdict` channel.
+  assert_fact dispatcher_outputs "console,escape,escape_verdict,verdict"
+  # THE FOLDED RATCHET: hosted by the unfiltered dispatcher job, no step of it
+  # gated on a path answer, every step folded into the gate's R_ESCAPE, and the
+  # fold itself runs `always()`.
+  assert_fact escape_job "changes"
   assert_fact escape_if ""
   assert_fact escape_needs ""
+  assert_fact_min escape_steps_count 4
+  assert_fact escape_steps_path_gated ""
+  assert_fact escape_steps_unfolded ""
+  assert_fact escape_fold_if "always()"
+  assert_fact escape_channel_gaps ""
+  assert_fact decide_minus_needs 1
   assert_fact "if::console-unit" "needs.changes.outputs.console == 'true'"
   assert_fact "if::cssom-parity" "needs.changes.outputs.console == 'true'"
   assert_fact cssom_refused True
@@ -1307,11 +1372,21 @@ src, dst, mode = sys.argv[1], sys.argv[2], sys.argv[3]
 wf = yaml.safe_load(open(src))
 jobs = wf["jobs"]
 assert mode in ("clean", "drop-outputs", "drop-decide-arg",
-                "drop-dispatcher-channel", "fake-exit2"), mode
+                "drop-dispatcher-channel", "fake-exit2", "gate-escape-step",
+                "unfold-escape-step"), mode
 if mode == "drop-outputs":
-    # The `outputs:` block this slice added, taken back out — the state
-    # path-escape shipped in until D776.
-    jobs["path-escape"].pop("outputs", None)
+    # The folded ratchet's verdict channel, taken back out — the state the
+    # ratchet shipped in until D776, now on the `changes` job (CI fold).
+    jobs["changes"]["outputs"].pop("escape_verdict", None)
+elif mode == "gate-escape-step":
+    # A ratchet step gated on the dispatcher's own answer: it would go dark on
+    # every PR that does not touch the console set.
+    s = next(s for s in jobs["changes"]["steps"] if s.get("id") == "ratchet")
+    s["if"] = "${{ !cancelled() && steps.sets.outputs.console == 'true' }}"
+elif mode == "unfold-escape-step":
+    # A ratchet step whose outcome the fold no longer reads.
+    f = next(s for s in jobs["changes"]["steps"] if s.get("id") == "escape-outcome")
+    f["env"]["G_ESCAPE"] = str(f["env"]["G_ESCAPE"]).replace("@${{ steps.ratchet.outcome }}", "")
 elif mode == "drop-decide-arg":
     # The channel is declared but the aggregate stops reading it: a verdict
     # published into a line nobody consults.
@@ -1366,8 +1441,24 @@ PY
     done
   }
   vc clean           ""             ""
-  vc drop-outputs    "path-escape"  ""
-  vc drop-decide-arg ""             "path-escape"
+  # The folded ratchet's channel: no longer a job of its own, so it is read by
+  # `escape_channel_gaps` rather than by the per-job exit-2 facts (which stay
+  # silent on both mutants — `changes` still publishes the dispatcher's).
+  vc drop-outputs    ""             ""
+  vc drop-decide-arg ""             ""
+  esc_gap() { # <mode> <fact> <want>
+    local got
+    got="$(sed -n "s|^$2=||p" "$TMPROOT/vc-$1.facts")"
+    if [ "$got" = "$3" ]; then ok "  folded-ratchet[$1]: $2 = '$got'"; else
+      no "  folded-ratchet[$1]: $2 = '$got', wanted '$3'"; fi
+  }
+  esc_gap clean           escape_channel_gaps ""
+  esc_gap drop-outputs    escape_channel_gaps "output:escape_verdict"
+  esc_gap drop-decide-arg escape_channel_gaps "decide:R_ESCAPE"
+  vc gate-escape-step    ""             ""
+  esc_gap gate-escape-step   escape_steps_path_gated "ratchet"
+  vc unfold-escape-step  ""             ""
+  esc_gap unfold-escape-step escape_steps_unfolded   "ratchet"
   vc fake-exit2      "a11y-ceiling" "a11y-ceiling"
   # The exemption's replacement. `exit2_exempt = ""` above is an ABSENCE, and an
   # absence is never caught by inspection: this is the control that proves the

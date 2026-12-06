@@ -223,7 +223,23 @@ emit("decide_consumes_count",
 # an upstream sitting in `needs` that nothing judges — the `blocking_not_in_needs`
 # defect from scripts/security-gate-shape.test.sh, read from the other side.
 needs = agg.get("needs") or []
-emit("needs_count", len(needs) if isinstance(needs, list) else 1)
+if not isinstance(needs, list):
+    needs = [needs]
+emit("needs_count", len(needs))
+# THE CI FOLD (task-71872f03e2739f61) made the plain equality too strict in one
+# direction only: a job that carries SEVERAL checks as step groups publishes one
+# result per check as job outputs, and the aggregator decides each of them — so
+# a workflow can honestly hold MORE decide calls than jobs in `needs`. What must
+# still hold is the coverage half, read per job: every job in `needs` is judged
+# by at least one decide call whose argument variable is bound, in the step's
+# env, to that job (`needs.<job>.result` or `needs.<job>.outputs.<x>`).
+env = {k: str(v) for k, v in (step.get("env") or {}).items()}
+decided_vars = set(re.findall(
+    r'^\s*decide(?:_verdict)?\s+"[^"]*"\s+"\$\{?([A-Za-z_][A-Za-z0-9_]*)', run, re.M))
+judged = set()
+for v in decided_vars:
+    judged.update(re.findall(r"needs\.([A-Za-z0-9_-]+)\.(?:result|outputs)", env.get(v, "")))
+emit("needs_unjudged", ",".join(sorted(set(needs) - judged)))
 out.close()
 PY
 
@@ -296,10 +312,12 @@ for spec in $GATES; do
     '' | *[!0-9]*) no "$file: decide_consumes_count = '$(fact decide_consumes_count)' — the emitter is broken" ;;
     *) if [ "$(fact decide_consumes_count)" -lt 3 ]; then
          no "$file: decide calls read = $(fact decide_consumes_count), under the parser floor of 3 — the reader is neutered, not the workflow clean"
-       elif [ "$(fact decide_consumes_count)" = "$(fact needs_count)" ]; then
-         ok "$file: decide calls read = $(fact decide_consumes_count), one per job in needs ($(fact needs_count))"
-       else
+       elif [ "$(fact decide_consumes_count)" -lt "$(fact needs_count)" ]; then
          no "$file: decide calls read = $(fact decide_consumes_count) but needs holds $(fact needs_count) job(s) — every upstream in needs must be judged, or the aggregator greens while one of them reds"
+       elif [ -n "$(fact needs_unjudged)" ]; then
+         no "$file: job(s) in needs that no decide call reads: $(fact needs_unjudged) — the aggregator greens while they red"
+       else
+         ok "$file: decide calls read = $(fact decide_consumes_count), at least one per job in needs ($(fact needs_count)), every needs job judged"
        fi ;;
   esac
 done
@@ -318,7 +336,7 @@ step = next(s for s in agg["steps"] if "run" in s)
 run = step["run"]
 assert mode in ("clean", "drop-notice", "double-notice", "ungate",
                 "count-never", "before-exit", "gut-sentence", "rename",
-                "comma-title", "drop-title"), mode
+                "comma-title", "drop-title", "unjudged-need"), mode
 
 
 def notice_props(body):
@@ -393,6 +411,13 @@ elif mode == "rename":
     # The gate is renamed; the sentinel must follow it, not stay pinned to the
     # old word.
     agg["name"] = "Renamed gate"
+elif mode == "unjudged-need":
+    # A job joins `needs` and nothing judges it: no env binding, no decide call.
+    # The coverage fact must name it, or the >= relaxation (the CI fold) has
+    # turned the old equality into a check that can only pass.
+    needs = agg.get("needs") or []
+    agg["needs"] = (needs if isinstance(needs, list) else [needs]) + ["seed-unjudged"]
+    wf["jobs"]["seed-unjudged"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "exit 1"}]}
 
 step["run"] = run
 yaml.safe_dump(wf, open(dst, "w"))
@@ -426,6 +451,10 @@ for spec in $GATES; do
   # mutants below have exactly one variable: the mutation.
   mutant "$file" "$job" clean       notice_title_comma_free True
   mutant "$file" "$job" clean       notice_title_discloses  True
+  # The coverage fact (every job in needs is judged) must be silent on the
+  # real tree and must NAME a job that joins needs unjudged.
+  mutant "$file" "$job" clean         needs_unjudged ""
+  mutant "$file" "$job" unjudged-need needs_unjudged "seed-unjudged"
 done
 echo
 
