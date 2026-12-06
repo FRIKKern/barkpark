@@ -252,6 +252,52 @@ defmodule BarkparkWeb.TagsRouteTest do
                ["tg-strong", "tg-weak", "tg-legacy"]
     end
 
+    test "?limit and ?offset page the ranking, saying hasMore and nextOffset", %{conn: conn} do
+      # Three published "focus" carriers: tg-strong (90), tg-weak (10), and the
+      # NULL-ranked legacy carrier last.
+      %{"result" => first} =
+        conn |> authed() |> get("/v1/data/tags/#{@dataset}/focus?limit=2") |> json_response(200)
+
+      assert Enum.map(first["documents"], & &1["doc_id"]) == ["tg-strong", "tg-weak"]
+      assert first["count"] == 2
+      assert {first["limit"], first["offset"]} == {2, 0}
+      assert first["hasMore"] == true
+      assert first["nextOffset"] == 2
+
+      %{"result" => last} =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2&offset=#{first["nextOffset"]}")
+        |> json_response(200)
+
+      assert Enum.map(last["documents"], & &1["doc_id"]) == ["tg-legacy"]
+      assert last["hasMore"] == false
+      refute Map.has_key?(last, "nextOffset")
+
+      # No ?limit: the default page of 100 holds all three, and says so.
+      %{"result" => whole} =
+        conn |> authed() |> get("/v1/data/tags/#{@dataset}/focus") |> json_response(200)
+
+      assert whole["count"] == 3
+      assert {whole["limit"], whole["offset"], whole["hasMore"]} == {100, 0, false}
+    end
+
+    test "a non-integer ?limit or ?offset is a 400 naming it; anon still 404s", %{conn: conn} do
+      for {query, param} <- [{"limit=abc", "limit"}, {"offset=1.5", "offset"}] do
+        err =
+          conn
+          |> authed()
+          |> get("/v1/data/tags/#{@dataset}/focus?#{query}")
+          |> json_response(400)
+          |> Map.fetch!("error")
+
+        assert err["code"] == "malformed"
+        assert err["details"]["parameter"] == param
+      end
+
+      conn |> get("/v1/data/tags/#{@dataset}/focus?limit=abc") |> json_response(404)
+    end
+
     test "an unknown tag is an empty list, not an error", %{conn: conn} do
       body =
         conn
