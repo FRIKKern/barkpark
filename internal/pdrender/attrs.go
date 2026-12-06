@@ -3,6 +3,7 @@ package pdrender
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 )
 
@@ -123,7 +124,16 @@ func toStr(v any) string {
 	case fmt.Stringer:
 		return x.String()
 	default:
-		return fmt.Sprintf("%v", x)
+		// Other scalar kinds still print. A map, list or any other composite is
+		// "" — the web's stringish/1 gives "" there too — never Go's map[a:1] or
+		// [x y] spelling leaking into text.
+		switch reflect.ValueOf(x).Kind() {
+		case reflect.Bool, reflect.String, reflect.Float32, reflect.Float64,
+			reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+			reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64:
+			return fmt.Sprintf("%v", x)
+		}
+		return ""
 	}
 }
 

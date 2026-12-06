@@ -34,10 +34,10 @@ import (
 // through, nil is "", a number/boolean (Elixir: `is_number(v) or is_atom(v)`)
 // prints, and EVERYTHING ELSE — a map, a list, any non-scalar the wire should
 // never have put in a string field — degrades to "" rather than to its Go `%v`
-// spelling. That last clause is the one place this differs from the package's
-// general attrStr: `attrStr(m, "value")` on a map answers "map[]", which would
-// read as CONTENT here, while compose.ex's `stringish(_), do: ""` calls it blank
-// (pinned by render_test.exs's "a non-stringish (map) value" case).
+// spelling. The package's general attrStr now degrades a map or list to "" as
+// well; this reader stays the explicit mirror of compose.ex's
+// `stringish(_), do: ""` (pinned by render_test.exs's "a non-stringish (map)
+// value" case).
 func stringishAttr(m map[string]any, key string) string {
 	if m == nil {
 		return ""
