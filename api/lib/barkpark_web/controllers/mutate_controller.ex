@@ -30,6 +30,7 @@ defmodule BarkparkWeb.MutateController do
 
       case reader_checked(conn, mutations, dataset, opts) do
         {:ok, {tx_id, results}} ->
+          results = drop_documents(results, conn.params["returnDocuments"])
           body = %{transactionId: tx_id, results: results}
           body = if dry_run, do: Map.put(body, :dryRun, true), else: body
 
@@ -92,6 +93,14 @@ defmodule BarkparkWeb.MutateController do
   defp dry_run_flag(flag) when flag in [true, "true"], do: {:ok, true}
   defp dry_run_flag(flag) when flag in [false, "false"], do: {:ok, false}
   defp dry_run_flag(other), do: {:error, {:invalid_dry_run, other}}
+
+  # `returnDocuments` (@sanity/client's flag), body field or query param. When
+  # false each result is only its id and operation, so a large batch does not
+  # answer with every rendered document. Anything else keeps the default.
+  defp drop_documents(results, flag) when flag in [false, "false"],
+    do: Enum.map(results, &Map.drop(&1, [:document, "document"]))
+
+  defp drop_documents(results, _flag), do: results
 
   # `restore` (task-419052f535f92f4b), body field or query param, off by
   # default. `bp import` sends it so a created document is written as it was
@@ -157,7 +166,9 @@ defmodule BarkparkWeb.MutateController do
   # (task-778e3617070bce11). Named in a non-fatal warning, never refused: a
   # 400 here could break clients that send harmless extras.
   # `transactionId`: @sanity/client sends its own; Barkpark mints the id.
-  @known_body_keys ~w(mutations dryRun visibility restore transactionId autoGenerateArrayKeys)
+  # `returnIds`: @sanity/client sends it; every result carries its id anyway.
+  @known_body_keys ~w(mutations dryRun visibility restore transactionId autoGenerateArrayKeys
+                       returnDocuments returnIds)
 
   defp warn_unknown_keys(%{} = body) do
     case body |> Map.keys() |> Enum.reject(&(&1 in @known_body_keys)) |> Enum.sort() do
