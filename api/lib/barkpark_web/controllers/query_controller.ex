@@ -902,6 +902,8 @@ defmodule BarkparkWeb.QueryController do
   main_tag_match}` — the title COLUMN, and the matched (strongest) entry's
   strength/rationale (NULL for a legacy flat carrier). The generic `order=`
   grammar cannot express a parameterized per-tag order — dedicated read only.
+  Paged by `?limit` (default 100, 1..1000) and `?offset`, with `hasMore` and
+  `nextOffset` (`Content.TagDocsPage`); a non-integer one is a 400 after the 404.
 
   Published-only (`published_only: true` — same by-design posture as
   `tag_browse`); tenancy threads `scope_opts/1` exactly like `backlinks/2`;
@@ -911,20 +913,18 @@ defmodule BarkparkWeb.QueryController do
   def tag_docs(conn, %{"dataset" => dataset, "tag" => tag} = params) do
     if preview?(conn) or authed?(conn) do
       # See `read_region/3`. Same derivation as `tag_browse/2`; an empty
-      # `documents` list here says "no document carries this tag".
+      # `documents` list here says "no document carries this tag". A
+      # malformed ?limit/?offset is a 400 after the 404, as on `index/2`.
       read_region(:tag_docs, "tag_docs/2 (dataset=#{inspect(dataset)} tag=#{inspect(tag)})", fn ->
-        docs =
-          Content.docs_with_tag(
-            tag,
-            parse_types(params["type"]),
-            dataset,
-            [order: :strength, published_only: true] ++ scope_opts(conn)
-          )
+        case StrictReadParams.malformed_int(params, ["limit", "offset"]) do
+          nil ->
+            types = parse_types(params["type"])
+            result = Content.TagDocsPage.read(tag, types, dataset, params, scope_opts(conn))
+            json(conn, %{result: result, syncTags: ["bp:ds:#{dataset}:tags:#{tag}"]})
 
-        json(conn, %{
-          result: %{tag: tag, documents: docs, count: length(docs)},
-          syncTags: ["bp:ds:#{dataset}:tags:#{tag}"]
-        })
+          bad ->
+            StrictReadParams.refuse_int(conn, bad)
+        end
       end)
     else
       {:error, :not_found}

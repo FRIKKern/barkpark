@@ -21,7 +21,7 @@ defmodule Barkpark.Content.Query do
 
   import Ecto.Query
   alias Barkpark.Repo
-  alias Barkpark.Content.{Document, DraftId, Query.DraftShadow, Schema, Today}
+  alias Barkpark.Content.{Document, DraftId, Query.DraftShadow, Schema, TagDocsPage, Today}
 
   import Barkpark.Content.Scope,
     only: [
@@ -3947,8 +3947,7 @@ defmodule Barkpark.Content.Query do
   types applies owner-scoping to the WHOLE query when ANY member type is
   owner-scoped (conservative fail-closed — never a leak, at worst a narrower
   mixed-type read). `published_only: true` narrows to the published
-  perspective (the `maybe_published_only` gate; default off, so existing
-  callers are untouched).
+  perspective (`maybe_published_only`; default off, callers untouched).
 
   Ordering (ae-w10 tag-browse reads):
 
@@ -3964,8 +3963,8 @@ defmodule Barkpark.Content.Query do
       (strongest) entry's, NULL for a legacy flat carrier; `main_tag_match`
       compares `content->>'main_tag'` case-insensitively (the one accepted
       `content` read, mirroring `Content.Related`'s main_tag bonus). The
-      generic `order=` grammar structurally cannot express this
-      parameterized per-tag order — it lives here as a dedicated option.
+      generic `order=` grammar cannot express this per-tag order, so it is a
+      dedicated option; `:limit`/`:offset` page it (`Content.TagDocsPage`).
   """
   @spec docs_with_tag(String.t(), String.t() | [String.t()], String.t(), keyword()) ::
           [Document.t()] | [map()]
@@ -4013,6 +4012,7 @@ defmodule Barkpark.Content.Query do
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
+        |> TagDocsPage.window(opts)
         |> Repo.all()
 
       _ ->
