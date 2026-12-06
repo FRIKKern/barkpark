@@ -301,6 +301,46 @@ defmodule Barkpark.Search.HighlighterTest do
     end
   end
 
+  # The retriever finds Knausgård for "knausgaard" and Nesbø for "nesbo"
+  # through the Norwegian fold; the highlight and snippet must mark them too.
+  describe "hits found through the Norwegian fold" do
+    test "terms [knausgaard] mark Knausgård in the title" do
+      doc = %FakeDoc{doc_id: "d1", title: "Min kamp av Knausgård", content: %{}}
+      parsed = %{terms: ["knausgaard"], phrases: [], prefixes: []}
+
+      result = Highlighter.highlight_documents([doc], parsed, %{})
+
+      assert result["d1"]["title"] == "Min kamp av <mark>knausgård</mark>"
+    end
+
+    test "terms [nesbo] mark Nesbø and give the brief card a snippet" do
+      doc = %FakeDoc{doc_id: "d1", title: "Snømannen av Jo Nesbø", content: %{}}
+      parsed = %{terms: ["nesbo"], phrases: [], prefixes: []}
+
+      assert Highlighter.highlight_documents([doc], parsed, %{})["d1"]["title"] ==
+               "Snømannen av Jo <mark>nesbø</mark>"
+
+      assert Highlighter.snippet_documents([doc], parsed, %{})["d1"] == "Snømannen av Jo Nesbø"
+    end
+
+    test "snippet_documents with terms [okonomi] over a body holding Økonomi is not nil" do
+      doc = %FakeDoc{
+        doc_id: "d1",
+        type: "post",
+        title: "Årsrapport",
+        content: %{"body" => "Kapittel tre handler om Økonomi og drift."}
+      }
+
+      parsed = %{terms: ["okonomi"], phrases: [], prefixes: []}
+      admin = %CallerContext{principal_type: :api_token, is_admin: true}
+
+      snippet = Highlighter.snippet_documents([doc], parsed, %{}, admin)["d1"]
+
+      refute snippet == nil
+      assert snippet =~ "Økonomi"
+    end
+  end
+
   # AXI b3: brief hit cards reuse the sealed highlights map, but highlight_text
   # marks up the ENTIRE field — a schema-configured `content.body` highlight
   # would echo a full field per hit. clamp_brief_highlights/1 windows each

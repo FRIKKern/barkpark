@@ -21,7 +21,15 @@ defmodule Barkpark.Content.SlugInUseTest do
           "name" => type,
           "title" => "Slug rule",
           "visibility" => "public",
-          "fields" => [%{"name" => "slug", "title" => "Slug", "type" => "slug"}]
+          "fields" => [
+            %{"name" => "slug", "title" => "Slug", "type" => "slug"},
+            %{
+              "name" => "seo",
+              "title" => "SEO",
+              "type" => "object",
+              "fields" => [%{"name" => "slug", "title" => "Slug", "type" => "slug"}]
+            }
+          ]
         },
         @dataset
       )
@@ -50,6 +58,32 @@ defmodule Barkpark.Content.SlugInUseTest do
     assert SlugInUse.taken?(c.type, "slug", "sanity", "x-#{c.n}", @dataset, [])
     refute SlugInUse.taken?(c.type, "slug", "free", "x-#{c.n}", @dataset, [])
     refute SlugInUse.taken?(c.type, "slug", "", "x-#{c.n}", @dataset, [])
+  end
+
+  test "a slug inside an object is asked at its own path, in either shape", c do
+    {:ok, _} =
+      Content.create_document(
+        c.type,
+        %{"doc_id" => "n1-#{c.n}", "seo" => %{"slug" => "deep"}},
+        @dataset
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        c.type,
+        %{
+          "doc_id" => "n2-#{c.n}",
+          "seo" => %{"slug" => %{"_type" => "slug", "current" => "deeper"}}
+        },
+        @dataset
+      )
+
+    assert SlugInUse.taken?(c.type, ["seo", "slug"], "deep", "x-#{c.n}", @dataset, [])
+    assert SlugInUse.taken?(c.type, ["seo", "slug"], "deeper", "x-#{c.n}", @dataset, [])
+    refute SlugInUse.taken?(c.type, ["seo", "slug"], "deep", "n1-#{c.n}", @dataset, [])
+    # The same value at another path is not the same slug.
+    refute SlugInUse.taken?(c.type, "slug", "deep", "x-#{c.n}", @dataset, [])
+    refute SlugInUse.taken?(c.type, ["other", "slug"], "deep", "x-#{c.n}", @dataset, [])
   end
 
   test "one ask is one query", c do

@@ -1,0 +1,38 @@
+▣ Studio  [Structure]  Content                                                    ⌗ default/default/production  s switch
+ Content                    │ Posts 4                                                                                  │
+────────────────────────────│────────────────────────────────────────────────────────────────────────────────────────  │
+   Posts                  › │ ● Welcome to the park                                                                    │
+   Authors                › │     just now                                                                             │
+  ────────────────────────  │ ○ Trail notes                                                                            │
+                            │     just now                                                                             │
+                            │ ● Leash rules                                                                            │
+                            │     just now                                                                             │
+                            │ ○ Winter hours                                                                           │
+                            │     just now                                                                             │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+                            │                                                                                          │
+ j/k navigate  / search  h/l switch pane  enter select  s scope  ? keys  esc back  q quit

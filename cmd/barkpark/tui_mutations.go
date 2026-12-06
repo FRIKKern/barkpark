@@ -212,12 +212,33 @@ func (m *model) selectAndOpenDoc(id, typeName string) {
 	m.resetViewport()
 }
 
+// deskWithholdsCopy says why the desk offers no new document of typeName
+// (n, y), or "" when it does. It mirrors Studio's DocActions and
+// `bp doc duplicate`: a singleton has one document, and a type whose desk
+// says authorCreatable: false is not the author's to create or copy.
+func deskWithholdsCopy(typeName string) string {
+	s := findSchema(typeName)
+	switch {
+	case s == nil:
+		return ""
+	case s.Singleton:
+		return "it is a singleton: there is one document of this type"
+	case s.NotAuthorCreatable:
+		return "its schema says authorCreatable: false"
+	}
+	return ""
+}
+
 // performDuplicate clones the doc via Client.Duplicate — the same shape
 // Studio's duplicate-doc lands server-side (fresh draft, " (copy)" title,
 // content copied verbatim) — then re-queries and drills into the new draft,
 // mirroring Studio's push_patch onto the duplicate. Papers refuse inside
 // Duplicate with a pointer to Studio.
 func (m model) performDuplicate(src *Doc, typeName string) (tea.Model, tea.Cmd) {
+	if why := deskWithholdsCopy(typeName); why != "" {
+		m.setStatus("duplicate refused: "+why+". Nothing was written.", true)
+		return m, nil
+	}
 	id, err := m.ds.Duplicate(typeName, src.ID)
 	if err != nil {
 		m.setStatus(fmt.Sprintf("duplicate failed: %v", err), true)

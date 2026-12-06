@@ -319,6 +319,38 @@ defmodule BarkparkWeb.Studio.DeskReviewChangesTest do
       assert has_element?(view, @panel, "There are no changes")
     end
 
+    # On the old code a whole float showed as to_string/1 has it: 1.5e3.
+    test "a number field's whole float shows as the input shows it, not in e-notation", c do
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Fixture post",
+          "content" => published(c) |> Map.delete("title") |> Map.put("count", 1000.0)
+        },
+        @dataset
+      )
+
+      {:ok, _} = Content.publish_document(c.id, c.type, @dataset)
+
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Fixture post",
+          "content" => published(c) |> Map.delete("title") |> Map.put("count", 1500.0)
+        },
+        @dataset
+      )
+
+      view = open(c, @review)
+      shown = ~s(#{@panel} li[data-field="count"] .review-fromto)
+
+      assert has_element?(view, "#{shown} del", ~r/^\s*1000\s*$/)
+      assert has_element?(view, "#{shown} ins", ~r/^\s*1500\s*$/)
+      refute has_element?(view, shown, "e3")
+    end
+
     test "right after a publish, it shows what that publish changed", c do
       {:ok, _} = Content.publish_document(c.id, c.type, @dataset)
       view = open(c, @review)

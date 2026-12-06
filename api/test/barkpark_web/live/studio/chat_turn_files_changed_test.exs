@@ -117,6 +117,17 @@ defmodule BarkparkWeb.Studio.ChatTurnFilesChangedTest do
       [w] = ChatToolRenderer.files_changed([write_row("lib/new.ex", "one\ntwo\nthree\n")])
       assert w == %{path: "lib/new.ex", added: 3, removed: 0}
     end
+
+    test "a MultiEdit side that is not a string counts as no lines instead of raising" do
+      row = %{
+        input: %{
+          "file_path" => "lib/m.ex",
+          "edits" => [%{"old_string" => 5, "new_string" => "a\n"}, %{"old_string" => [1]}]
+        }
+      }
+
+      assert [%{path: "lib/m.ex", added: 1, removed: 0}] = ChatToolRenderer.files_changed([row])
+    end
   end
 
   describe "files_changed/1 — the same path twice is ONE entry with SUMMED counts" do

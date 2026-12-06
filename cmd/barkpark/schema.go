@@ -57,6 +57,19 @@ func schemaListPreview(typeName string) apiclient.ListPreview {
 	return apiclient.ListPreview{}
 }
 
+// listOrder is the ?order= a desk doc list asks for, picked as Studio's
+// desk_order picks it: the node's own orderings, else the schema's
+// desk.orderings, else "" (the server's newest-edited default).
+func listOrder(node *StructureNode) string {
+	if node.Orderings != nil {
+		return apiclient.OrderParam(node.Orderings)
+	}
+	if s := findSchema(node.TypeName); s != nil {
+		return apiclient.OrderParam(s.Orderings)
+	}
+	return ""
+}
+
 // previewValue resolves one list_preview spec against a document: the named
 // content field's scalar value with the spec's prefix, or "" when the spec is
 // absent or the value is missing/non-scalar. Mirrors the Studio PaneBuilder's

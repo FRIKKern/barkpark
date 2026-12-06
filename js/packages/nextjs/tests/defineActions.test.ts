@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { BarkparkConflictError, BarkparkValidationError, isBarkparkError } from '@barkpark/core'
 
 // Minimal duck-typed "Zod schema" — exercises the .parse() contract without
@@ -28,10 +28,17 @@ function makeSchema(predicate: (input: unknown) => true | string): FakeSchema {
 }
 
 // Use vi.hoisted so the spy exists when vi.mock runs (it is hoisted above imports).
-const { revalidateTag } = vi.hoisted(() => ({
-  revalidateTag: vi.fn<(tag: string) => void>(),
-}))
-vi.mock('next/cache', () => ({ revalidateTag }))
+// `nextCache` is the mocked module object itself, so a test can add Next 16's
+// `updateTag` to it and take it away again.
+const { revalidateTag, updateTag, nextCache } = vi.hoisted(() => {
+  const revalidateTag = vi.fn<(tag: string, profile?: { expire: number }) => void>()
+  const updateTag = vi.fn<(tag: string) => void>()
+  const nextCache: { revalidateTag: typeof revalidateTag; updateTag?: typeof updateTag } = {
+    revalidateTag,
+  }
+  return { revalidateTag, updateTag, nextCache }
+})
+vi.mock('next/cache', () => nextCache)
 
 import { defineActions } from '../src/actions/defineActions'
 import type {
@@ -257,8 +264,8 @@ describe('defineActions', () => {
 
       expect(result.id).toBe('p1')
       expect(calls.txCreate).toEqual([{ _type: 'post', title: 'hello' }])
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
       expect(revalidateTag).toHaveBeenCalledTimes(2)
     })
 
@@ -295,7 +302,7 @@ describe('defineActions', () => {
       // The create body carries the TRANSFORMED values plus the original _type.
       expect(calls.txCreate).toEqual([{ _type: 'post', title: 'hello', status: 'draft' }])
       // Tags still key off _type.
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
     })
 
     it('propagates validation errors without calling core or revalidating', async () => {
@@ -319,8 +326,8 @@ describe('defineActions', () => {
       const actions = defineActions({ client, dataset: 'staging' })
       await actions.createDoc({ _type: 'post' })
 
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:staging:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:staging:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:staging:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:staging:type:post', { expire: 0 })
     })
 
     it('throws a BarkparkError (not a bare Error) on an empty mutate envelope', async () => {
@@ -390,8 +397,8 @@ describe('defineActions', () => {
       expect(result.id).toBe('p1')
       expect(calls.patchSet).toEqual([{ title: 'new' }])
       expect(calls.commit).toEqual([{ ifMatch: 'rev-abc' }])
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
     })
 
     it('threads the full Phase-1B op set through to the builder', async () => {
@@ -449,8 +456,8 @@ describe('defineActions', () => {
       const actions = defineActions({ client })
       await actions.createDoc({ _type: 'post' })
 
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
       const calls = revalidateTag.mock.calls.map((c) => String(c[0]))
       for (const t of calls) expect(t).not.toContain('bp:ws:')
     })
@@ -460,8 +467,8 @@ describe('defineActions', () => {
       const actions = defineActions({ client })
       await actions.createDoc({ _type: 'post' })
 
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:post', { expire: 0 })
       // Generated grammar MUST match what the s15 revalidate ingest parses.
       const calls = revalidateTag.mock.calls.map((c) => String(c[0]))
       for (const t of calls)
@@ -473,8 +480,8 @@ describe('defineActions', () => {
       const actions = defineActions({ client, workspace: 'ws2', project: 'pr2' })
       await actions.publish('p1', 'post')
 
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:ws2:p:pr2:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:ws2:p:pr2:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:ws2:p:pr2:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ws:ws2:p:pr2:ds:production:type:post', { expire: 0 })
     })
 
     it('flat tags when only workspace resolves (both required, mirrors scopePrefix)', async () => {
@@ -482,8 +489,8 @@ describe('defineActions', () => {
       const actions = defineActions({ client })
       await actions.unpublish('p1', 'post')
 
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
       const calls = revalidateTag.mock.calls.map((c) => String(c[0]))
       for (const t of calls) expect(t).not.toContain('bp:ws:')
     })
@@ -497,8 +504,8 @@ describe('defineActions', () => {
       await actions.publish('p1', 'post')
 
       expect(calls.publish).toEqual([['p1', 'post']])
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
     })
 
     it('unpublish fans out tags for the given id + type', async () => {
@@ -508,8 +515,8 @@ describe('defineActions', () => {
       await actions.unpublish('p1', 'post')
 
       expect(calls.unpublish).toEqual([['p1', 'post']])
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
     })
   })
 
@@ -522,8 +529,8 @@ describe('defineActions', () => {
 
       expect(result.id).toBe('p1')
       expect(calls.txDelete).toEqual([['p1', 'post']])
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
       expect(revalidateTag).toHaveBeenCalledTimes(2)
     })
 
@@ -545,8 +552,8 @@ describe('defineActions', () => {
 
       expect(result.operation).toBe('discardDraft')
       expect(calls.discardDraft).toEqual([['p1', 'post']])
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
       expect(revalidateTag).toHaveBeenCalledTimes(2)
     })
   })
@@ -556,6 +563,56 @@ describe('defineActions', () => {
   // wall's non-blocking `warnings`. The other four actions call a core
   // single-mutation helper, so core's `onlyResult` now carries advisories for
   // them; these two narrow the envelope here and had to carry them here.
+  describe('Next 16 updateTag (read-your-own-writes in a Server Action)', () => {
+    beforeEach(() => {
+      updateTag.mockReset()
+      nextCache.updateTag = updateTag
+    })
+    afterEach(() => {
+      delete nextCache.updateTag
+    })
+
+    it('createDoc expires the doc and type tags through updateTag, not revalidateTag', async () => {
+      const { client } = makeClient()
+      await defineActions({ client }).createDoc({ _type: 'post', title: 'hello' })
+      expect(updateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
+      expect(updateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(updateTag).toHaveBeenCalledTimes(2)
+      expect(revalidateTag).not.toHaveBeenCalled()
+    })
+
+    it('publish expires the doc and type tags through updateTag, not revalidateTag', async () => {
+      const { client } = makeClient()
+      await defineActions({ client }).publish('p1', 'post')
+      expect(updateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
+      expect(updateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+      expect(updateTag).toHaveBeenCalledTimes(2)
+      expect(revalidateTag).not.toHaveBeenCalled()
+    })
+
+    it('outside a Server Action updateTag throws, and the tag still expires through revalidateTag', async () => {
+      updateTag.mockImplementation(() => {
+        throw new Error('updateTag can only be called from within a Server Action')
+      })
+      const { client } = makeClient()
+      await defineActions({ client }).publish('p1', 'post')
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
+      expect(revalidateTag).toHaveBeenCalledTimes(2)
+    })
+
+    it('without updateTag (Next 15) createDoc and publish call revalidateTag with { expire: 0 }', async () => {
+      delete nextCache.updateTag
+      const { client } = makeClient()
+      const actions = defineActions({ client })
+      await actions.createDoc({ _type: 'post', title: 'hello' })
+      await actions.publish('p1', 'post')
+      expect(revalidateTag).toHaveBeenCalledTimes(4)
+      for (const call of revalidateTag.mock.calls) expect(call[1]).toEqual({ expire: 0 })
+      expect(updateTag).not.toHaveBeenCalled()
+    })
+  })
+
   describe('publish-wall advisories survive the envelope narrowing', () => {
     const advice: MutateWarning[] = [
       { code: 'tag_count_norm', severity: 'advisory', message: 'papers carry 2–4 tags' },

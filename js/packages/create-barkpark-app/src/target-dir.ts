@@ -11,10 +11,32 @@ export interface TargetDirState {
   targetDir: string
   /** True when the path did not exist at guard time — this run creates it. */
   createdByRun: boolean
+  /**
+   * Harmless entries the guard found already there (a `.git`, a `.DS_Store`).
+   * They belong to the user: scaffold never writes over them and cleanup
+   * never deletes them.
+   */
+  keep: string[]
 }
 
 /**
- * Refuse to scaffold into a directory that already holds anything.
+ * Entries that may already sit in the target without making it "not empty",
+ * the same idea as create-next-app's list: `git init my-site` first, or a
+ * folder made in Finder or Explorer.
+ */
+export const ALLOWED_EXISTING_ENTRIES: readonly string[] = [
+  '.git',
+  '.DS_Store',
+  'Thumbs.db',
+  '.idea',
+  '.vscode',
+  '.gitattributes',
+  'LICENSE',
+]
+
+/**
+ * Refuse to scaffold into a directory that already holds anything beyond
+ * `ALLOWED_EXISTING_ENTRIES`.
  *
  * Runs BEFORE any mkdir/copy, so a pre-existing user project aborts the run
  * untouched. Returns the state the cleanup path needs.
@@ -22,13 +44,13 @@ export interface TargetDirState {
 export async function ensureTargetEmpty(targetDir: string): Promise<TargetDirState> {
   try {
     const entries = await fs.readdir(targetDir)
-    if (entries.length > 0) {
+    if (entries.some((entry) => !ALLOWED_EXISTING_ENTRIES.includes(entry))) {
       throw new Error(`Target directory "${targetDir}" is not empty.`)
     }
-    return { targetDir, createdByRun: false }
+    return { targetDir, createdByRun: false, keep: entries }
   } catch (err) {
     const code = (err as NodeJS.ErrnoException).code
-    if (code === 'ENOENT') return { targetDir, createdByRun: true }
+    if (code === 'ENOENT') return { targetDir, createdByRun: true, keep: [] }
     if (code === 'ENOTDIR')
       throw new Error(`Target path "${targetDir}" exists and is not a directory.`)
     throw err
@@ -41,13 +63,14 @@ export async function ensureTargetEmpty(targetDir: string): Promise<TargetDirSta
  *
  * Deletes the path itself ONLY when this run created it and it is a real
  * directory. A path the user made (or a symlink to one) keeps existing — only
- * its entries go — because the guard above already proved it was empty, so
- * everything inside it was written by this run and nothing else can be reached.
+ * its entries go — because the guard above proved it held nothing but the
+ * `keep` entries, so everything else inside it was written by this run. The
+ * `keep` entries stay exactly as the user left them.
  * And if a symlink now stands where the guard saw NOTHING, this touches
  * nothing at all: that link is not something this run created.
  */
 export async function cleanupPartialScaffold(state: TargetDirState): Promise<void> {
-  const { targetDir, createdByRun } = state
+  const { targetDir, createdByRun, keep } = state
 
   let isSymlink = false
   try {
@@ -76,6 +99,7 @@ export async function cleanupPartialScaffold(state: TargetDirState): Promise<voi
     throw err
   }
   for (const entry of entries) {
+    if (keep.includes(entry)) continue
     await fs.rm(path.join(targetDir, entry), { recursive: true, force: true })
   }
 }

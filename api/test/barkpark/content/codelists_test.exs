@@ -78,6 +78,28 @@ defmodule Barkpark.Content.CodelistsTest do
       # fra is the only translation; default chain (nob, eng) misses
       assert %{label: "Français"} = Codelists.lookup("onixedit", "onixedit:language", "fra")
     end
+
+    test "with no preferred match, the lowest language code wins in lookup/4 and tree/3" do
+      {:ok, _} =
+        Codelists.register("onixedit", "onixedit:fallback-order", %{
+          issue: "1",
+          values: [
+            %{
+              code: "X",
+              translations: [
+                %{language: "swe", label: "Svenska"},
+                %{language: "dan", label: "Dansk"}
+              ]
+            }
+          ]
+        })
+
+      assert %{label: "Dansk"} =
+               Codelists.lookup("onixedit", "onixedit:fallback-order", "X", languages: ["nob"])
+
+      assert [%{value: "X", label: "Dansk"}] =
+               Codelists.tree("onixedit", "onixedit:fallback-order", languages: ["nob"])
+    end
   end
 
   describe "tree/2 — hierarchical lookup" do
@@ -356,6 +378,43 @@ defmodule Barkpark.Content.CodelistsTest do
       assert Codelists.memberships([good, nul]) == %{good => true}
       assert Codelists.memberships([nul]) == %{}
       assert {:ok, _} = Barkpark.Repo.query("SELECT 1")
+    end
+  end
+
+  describe "latest issue" do
+    setup do
+      for {issue, code} <- [{9, "A"}, {10, "B"}] do
+        {:ok, _} =
+          Codelists.register("plugin-a", "plugin-a:issues", %{
+            issue: issue,
+            values: [%{code: code, translations: [%{language: "eng", label: code}]}]
+          })
+      end
+
+      :ok
+    end
+
+    test "issue 10 wins over issue 9 in get, lookup, tree, memberships and list" do
+      assert %Codelist{issue: "10"} = Codelists.get("plugin-a", "plugin-a:issues")
+
+      assert %{value: "B"} = Codelists.lookup("plugin-a", "plugin-a:issues", "B")
+      assert is_nil(Codelists.lookup("plugin-a", "plugin-a:issues", "A"))
+
+      assert [%{value: "B"}] = Codelists.tree("plugin-a", "plugin-a:issues")
+
+      a = {"plugin-a", "plugin-a:issues", "A"}
+      b = {"plugin-a", "plugin-a:issues", "B"}
+      assert Codelists.memberships([a, b]) == %{a => false, b => true}
+
+      assert [%Codelist{issue: "10"} | _] = Codelists.list("plugin-a")
+    end
+
+    test "issues that are not all digits keep string order" do
+      for issue <- ["2024-q2", "2024-q1"] do
+        {:ok, _} = Codelists.register("plugin-a", "plugin-a:dated", %{issue: issue, values: []})
+      end
+
+      assert %Codelist{issue: "2024-q2"} = Codelists.get("plugin-a", "plugin-a:dated")
     end
   end
 

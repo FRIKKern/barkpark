@@ -3297,6 +3297,15 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       assert MapSet.member?(lv_assigns(view).plan_expanded, plan.id)
     end
 
+    test "a plan toggle with an id that is not a number is ignored", %{view: view} do
+      drive_plan(view, "plan-odd")
+
+      render_hook(view, "plan-toggle", %{"id" => "abc"})
+
+      assert Process.alive?(view.pid)
+      assert lv_assigns(view).plan_expanded == MapSet.new()
+    end
+
     # ── the mode flip is OBSERVED, never assumed (charter D34/D52) ───────────
     #
     # Approving a plan makes the CLI flip its own permission mode; the flip is

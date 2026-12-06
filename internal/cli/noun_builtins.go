@@ -187,10 +187,64 @@ var nounBuiltins = []nounBuiltin{
 	},
 	{
 		Noun:    "doc",
+		Verb:    "validate",
+		Summary: "Run every document's schema rules and list the errors and warnings by document (exits 1 on an error).",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocValidate(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "doc",
 		Verb:    "duplicate",
 		Summary: "Copy a document's content into a new draft and print the new id.",
 		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
 			return runDocDuplicate(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:     "doc",
+		Verb:     "delete",
+		Summary:  "With several ids: run the delete once per id, one line each, non-zero exit if any failed (one id is the manifest verb).",
+		GateHint: "<id> <id>...",
+		When:     docDeleteManyGated,
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocDeleteMany(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:     "doc",
+		Verb:     "patch",
+		Summary:  "With --unset, --inc, --dec or --set-if-missing: send those patch operations, with any --set (a plain --set is the manifest verb).",
+		GateHint: "--unset|--inc|--dec|--set-if-missing",
+		When:     docPatchOpsGated,
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocPatchOps(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "doc",
+		Verb:    "groq",
+		Summary: "Run a GROQ query from an argument, a file or stdin; -o table draws a list, --watch runs it again on each change.",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runDocGroq(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:     "media",
+		Verb:     "upload",
+		Summary:  "With several files, a folder or a batch flag: upload them a few at a time, one line per file (one file is the manifest verb).",
+		GateHint: "<file|dir>...",
+		When:     func(g globals, tail []string) bool { return mediaUploadBatchGated(tail) },
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runMediaUploadBatch(out, g, ctx, tail)
+		},
+	},
+	{
+		Noun:    "media",
+		Verb:    "download",
+		Summary: "Save assets' files (or a collection's, or an image rendition with --transform) to a folder under their file names.",
+		Run: func(out *writer, g globals, ctx manifest.Context, tail []string) int {
+			return runMediaDownload(out, g, ctx, tail)
 		},
 	},
 	{

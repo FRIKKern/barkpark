@@ -19,6 +19,7 @@ import { VIEW_PAGES, viewList } from './view-pages.mjs'
 import { readOnPages, STOP } from './view-run.mjs'
 import { installCover } from './coverage.mjs'
 import { LEFT_OUT_INITIAL } from '../build/vocabulary.mjs'
+import { holdsRows, keyVerdict, ROWS } from './highlight.mjs'
 
 export const STEP_MS = 5000
 const light = (pass, detail, extra = {}) => ({ pass: !!pass, detail, ...extra })
@@ -68,7 +69,7 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
   page.barkCheck = await isolate(page, 'barkui-check')
   await page.barkCheck(installHelpers, LISTS)
-  await page.barkCheck(installBoundary)
+  await page.barkCheck(installBoundary, ROWS)
   await page.barkCheck(installMatch)
   await page.barkCheck(installDrawn)
   await page.barkCheck(installLayers)
@@ -228,11 +229,83 @@ function frozen(traces) {
   return out
 }
 
+/** The keys' drive for highlighted rows (docs/PARTS.md "Highlighted rows"), once per part whose stage holds a
+    row: each layer opened by its own input, and each live text box of a stage with no layer focused, then
+    ArrowDown. Each row the highlight moves to is read where focus is: on the row (the ring marks it), or in a text
+    box that names its list and points at it (a screen reader reads the row), or neither (red by name). Its own
+    page, at 1440px. */
+export async function keyFails(ctx, part) {
+  if (!holdsRows(part.example)) return []
+  const page = await open(ctx)
+  const fails = []
+  const seen = []
+  try {
+    await pointTo(page, 0, 0)
+    const root = (fn, arg) => page.barkCheck(([n, src, a]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), a), [part.name, source(fn), arg])
+    const down = async () => {
+      await root((r) => window.__barkCheck.keyMark(r))
+      await press(page, 'ArrowDown')
+      await settle(page)
+      seen.push(...(await root((r) => window.__barkCheck.keyLook(r))))
+    }
+    if (part.json.layers?.length) fails.push(...(await eachLayer(page, part, async () => (await down(), []))))
+    else
+      for (const i of await root((r) => window.__barkCheck.liveBoxes(r))) {
+        await root((r, k) => window.__barkCheck.focusBox([r, k]), i)
+        await down()
+      }
+    fails.push(...keyVerdict(seen))
+    const placed = await rowMoves(ctx, part, page, 1440)
+    await stillStyled(ctx, page, 'keys')
+    fails.push(...placed)
+  } finally {
+    await page.context().close()
+  }
+  const phonePage = await open(ctx, { width: 390, height: 844, mobile: true })
+  try {
+    fails.push(...(await rowMoves(ctx, part, phonePage, 390)))
+    await stillStyled(ctx, phonePage, 'keys')
+  } finally {
+    await phonePage.context().close()
+  }
+  return fails.map((f) => `the keys on the highlight: ${f}`)
+}
+
+/** Nothing moves when the highlight lands (boundary.mjs moves), read on `page` (`width` px wide) on every surface.
+    The rows the keys left live (focused, pointed at, in an open box) are not let go. */
+async function rowMoves(ctx, part, page, width) {
+  const fails = []
+  await pointTo(page, 0, 0)
+  for (const surface of surfacesOf(ctx)) {
+    await page.barkCheck(([n, v]) => window.__barkCheck.restyle('a surface set', () => document.querySelector(`[data-part="${n}"]`).setAttribute('data-surface', v)), [part.name, surface])
+    await settle(page)
+    for (const f of await page.barkCheck((n) => window.__barkCheck.moves(document.querySelector(`[data-part="${n}"]`)), part.name)) fails.push(`at ${width}px on ${surface}: ${f}`)
+  }
+  return fails
+}
+
 /** The skins the state drive runs in: the first. */
 export const driveSkins = (skins) => skins.slice(0, 1)
 /** The skins whose wide views a run reads: every skin, or, when the state drive is given a list of selectors (a
     narrowed drive, states.mjs), the drive's own skins alone. No other setting reads fewer. */
 export const viewSkins = (ctx, skins) => (Array.isArray(ctx.states) ? driveSkins(skins) : skins)
+/** One stop of the focus walk, as it stands after a Tab: `done` once focus has left the stage, or the ring on the
+    control a person sees (probes.mjs ring), a slider thumb for the input UI SDK hides in it (shownAs). */
+export const readStop = (page, name) =>
+  page.barkCheck((n) => {
+    const h = window.__barkCheck
+    const el = document.activeElement
+    if (!el || !document.querySelector(`[data-part="${n}"]`).contains(el)) return { done: true }
+    return el.matches(':focus-visible') ? { at: h.describe(h.shownAs(el)), ...h.ring(h.shownAs(el)) } : { at: h.describe(el), fail: 'focused but not :focus-visible' }
+  }, name)
+/** What one stop of the focus walk turns the focus light off with, by name: the ring's own fail (probes.mjs ring: a
+    ground that cannot be read is one), or a stop whose edge holds no number all the same. A stop is measured or red,
+    never neither. */
+export const stopFails = (r2) => {
+  if (r2.done) return []
+  if (r2.fail) return [`focus on ${r2.at}: ${r2.fail}`]
+  return Number.isFinite(r2.ratio) ? [] : [`focus on ${r2.at}: its ring edge reads ${r2.ratio}, not a number, so it cannot be measured at 3:1`]
+}
 export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const traces = {}
   const sig = {}
@@ -241,6 +314,7 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const fullest = { light: NONE, dark: NONE }
   const focus = { min: Infinity, max: 0 }
   const bounds = {}
+  const quiet = {}
   const bare = new Map()
   const waited = new Map()
   const keepBounds = (surface, b, at) => {
@@ -248,6 +322,11 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     for (const c of b.read) {
       if (c.ratio < into.min) Object.assign(into, { min: c.ratio, at: `${c.at} by its ${c.by} (${at})` })
       into.max = Math.max(into.max, c.ratio)
+    }
+    const q = (quiet[surface] ??= { min: Infinity, max: 0, at: '' })
+    for (const c of b.highlight?.quiet ?? []) {
+      if (c.ratio < q.min) Object.assign(q, { min: c.ratio, at: `${c.at} (${at})` })
+      q.max = Math.max(q.max, c.ratio)
     }
   }
   let controls = 0
@@ -262,6 +341,8 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   // The views, on pages of the one browser at once (view-pages.mjs). What a view adds to the light is kept apart, in
   // `keep`, and made in the list's order once every page is done.
   const views = viewList(viewSkins(ctx, skins))
+  // The keys on the highlight, once for the part, before the views (keyFails).
+  bad.light.push(...(await keyFails(ctx, part)))
   /** One view read on `page`; `keep` takes what it adds to the light. */
   const readAView = async (page, names, { skin, scheme }, keep) => {
     const surfaceTo = async (x) => {
@@ -330,20 +411,14 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     for (let i = 0; i < 60; i++) {
       await press(page, 'Tab')
       await limit(page.barkCheck(() => window.__barkCheck.frame()), STEP_MS, 'a frame')
-      const r2 = await page.barkCheck((n) => {
-        const h = window.__barkCheck
-        const el = document.activeElement
-        if (!el || !document.querySelector(`[data-part="${n}"]`).contains(el)) return { done: true }
-        // The ring is read on the control a person sees: a slider thumb for the input UI SDK hides in it (shownAs).
-        return el.matches(':focus-visible') ? { at: h.describe(h.shownAs(el)), ...h.ring(h.shownAs(el)) } : { at: h.describe(el), fail: 'focused but not :focus-visible' }
-      }, part.name)
+      const r2 = await readStop(page, part.name)
       // Real keys can open a box in the top layer (a tooltip on focus) and close it before any reading.
       const unnamed = await unnamedNow(page, part)
       keep(() => {
         for (const f of unnamed) bad[scheme].push(`${at}: Tab to ${r2.at ?? 'past the stage'}: ${f}`)
         if (r2.done) return
-        if (r2.ratio) Object.assign(focus, { min: Math.min(focus.min, r2.ratio), max: Math.max(focus.max, r2.ratio) })
-        if (r2.fail) bad[scheme].push(`${at}: focus on ${r2.at}: ${r2.fail}`)
+        if (Number.isFinite(r2.ratio)) Object.assign(focus, { min: Math.min(focus.min, r2.ratio), max: Math.max(focus.max, r2.ratio) })
+        for (const f of stopFails(r2)) bad[scheme].push(`${at}: ${f}`)
       })
       if (r2.done) break
     }
@@ -374,6 +449,8 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const still = frozen(traces)
   const measures = { focusEdge: focus.max ? { min: +fmt(focus.min), max: +fmt(focus.max) } : null }
   for (const [surface, b] of Object.entries(bounds)) if (b.max) measures[surface === 'base' ? 'boundary' : `boundary:${surface}`] = { min: +fmt(b.min), max: +fmt(b.max), at: b.at }
+  // Quiet highlighted rows, one step off their list: a line of their own, kept out of the 3:1 boundary.
+  for (const [surface, q] of Object.entries(quiet)) if (q.max) measures[surface === 'base' ? 'highlight' : `highlight:${surface}`] = { min: +fmt(q.min), max: +fmt(q.max), at: q.at }
   // Each wait on the sheet that was read, with the least it measured; the page prints it while it is short.
   if (part.json.layers?.length) measures.layers = { readings: layered.readings, seconds: +(layered.ms / 1000).toFixed(1) }
   measures.waits = SHEET_WAITS.filter((w) => waited.has(w)).map((w) => ({ ...w, now: +fmt(waited.get(w)) }))
@@ -387,6 +464,8 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
   const sameAcross = skins.filter((k) => sig[`${k} light`] === sig[`${k} dark`])
   const low = Math.min(...Object.values(bounds).map((b) => b.min))
   const boundNote = measures.boundary ? `; control boundary ${fmt(low)}:1 or more` : ''
+  const quietLow = Math.min(...Object.values(quiet).map((q) => q.min))
+  const highNote = Number.isFinite(quietLow) ? `; highlighted rows ${fmt(quietLow)}:1 or more off the list, one step` : ''
   const focusNote = measures.focusEdge ? `; focus edge ${measures.focusEdge.min} to ${measures.focusEdge.max}:1` : ''
   const on = surfacesOf(ctx)
   const where = on.length > 1 ? ` on all ${on.length} surfaces` : ` on ${on[0]}`
@@ -397,12 +476,12 @@ export async function skinsAndSchemes(ctx, part, skins, pages = VIEW_PAGES) {
     ? off('light')
     : distinct < skins.length
       ? off('light', `only ${distinct} of ${skins.length} skins paint differently`)
-      : light(true, `every element takes each of ${skins.length} skins' values${where}; weakest drawn text ${fmt(drawnWeakest.light)}:1; ${drawsAll(fullest.light)}${boundNote}${focusNote}`)
+      : light(true, `every element takes each of ${skins.length} skins' values${where}; weakest drawn text ${fmt(drawnWeakest.light)}:1; ${drawsAll(fullest.light)}${boundNote}${highNote}${focusNote}`)
   const schemesLight = fails.dark.length
     ? off('dark')
     : sameAcross.length
       ? off('dark', `light and dark paint the same in ${sameAcross.join(', ')}`)
-      : light(true, `dark paints its own values in every skin${where}; weakest drawn text ${fmt(drawnWeakest.dark)}:1; ${drawsAll(fullest.dark)}${boundNote}${focusNote}`)
+      : light(true, `dark paints its own values in every skin${where}; weakest drawn text ${fmt(drawnWeakest.dark)}:1; ${drawsAll(fullest.dark)}${boundNote}${highNote}${focusNote}`)
   return { skins: skinsLight, schemes: schemesLight, views: count.line, measures, paintFree: [...free].map(([selector, why]) => ({ selector, why })), textOnly: [...bare].map(([selector, list]) => ({ selector, controls: list })) }
 }
 

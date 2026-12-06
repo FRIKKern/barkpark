@@ -6,8 +6,9 @@ import {
 } from "@barkpark/core";
 import { client, createClient } from "./barkpark-client";
 import { bpAll, bpType } from "./bp-tags";
-import type { Post, BarkparkTypeMap } from "./barkpark.types";
+import type { Post, BarkparkSlug, BarkparkTypeMap } from "./barkpark.types";
 import { collectAllPages } from "./paginate.ts";
+import { slugText } from "./slug-text.ts";
 
 /**
  * The shape of a `post` document as this demo reader consumes it.
@@ -32,7 +33,7 @@ import { collectAllPages } from "./paginate.ts";
  */
 export type PostDocument = Omit<Post, "slug" | "body"> &
   BarkparkDocument & {
-    slug?: string;
+    slug?: string | BarkparkSlug;
     /** Body copy. Plain string in the demo dataset; richer types use `content.body`. */
     body?: unknown;
     excerpt?: string;
@@ -41,12 +42,19 @@ export type PostDocument = Omit<Post, "slug" | "body"> &
     publishedAt?: string;
     category?: string;
     featured?: string | boolean;
-    content?: { slug?: string; body?: unknown };
+    content?: { slug?: string | BarkparkSlug; body?: unknown };
   };
 
-/** Stable slug resolution shared by listing + detail. */
+/** Stable slug resolution shared by listing + detail. Each slug candidate goes
+ * through {@link slugText}, so the `{ _type: "slug", current }` object form
+ * links by its `current` instead of rendering as "[object Object]". */
 export function postSlug(post: PostDocument): string {
-  return post.slug ?? post.content?.slug ?? post._publishedId ?? post._id;
+  return (
+    slugText(post.slug) ??
+    slugText(post.content?.slug) ??
+    post._publishedId ??
+    post._id
+  );
 }
 
 // Pagination bounds (task-269eefbe4864d8a5): shares the fetchPapers defect

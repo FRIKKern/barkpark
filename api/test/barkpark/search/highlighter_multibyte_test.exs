@@ -127,6 +127,26 @@ defmodule Barkpark.Search.HighlighterMultibyteTest do
     end
   end
 
+  describe "Norwegian capitals" do
+    test "a lowercase needle marks Æ, Ø and Å words whatever their case" do
+      doc = %FakeDoc{doc_id: "d1", title: "Økonomi og Årsrapport", content: %{}, type: "post"}
+      parsed = %{terms: ["økonomi", "årsrapport"], phrases: [], prefixes: []}
+
+      highlights =
+        Highlighter.highlight_documents([doc], parsed, %{"highlight_fields" => ["title"]}, @admin)
+
+      marked = highlights["d1"]["title"]
+      assert_safe(marked)
+      assert length(Regex.scan(~r/<mark>[^<]+<\/mark>/u, marked)) == 2
+      assert marked =~ "<mark>økonomi</mark>"
+      assert marked =~ "<mark>årsrapport</mark>"
+
+      clamped = Highlighter.clamp_brief_highlights(highlights["d1"])["title"]
+      assert_safe(clamped)
+      assert clamped =~ "<mark>økonomi</mark>"
+    end
+  end
+
   # Every safety invariant in one place: valid UTF-8, no replacement char, and a
   # <mark> depth that never goes negative and ends at zero.
   defp assert_safe(output) do

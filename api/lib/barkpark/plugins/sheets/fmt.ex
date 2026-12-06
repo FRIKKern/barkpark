@@ -49,6 +49,9 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
     38 => "thousands",
     39 => "thousands",
     40 => "thousands",
+    41 => "thousands",
+    42 => "currency",
+    43 => "thousands",
     44 => "currency",
     45 => "datetime",
     46 => "datetime",
@@ -100,8 +103,8 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
     "EUR" => "€#,##0.00",
     "GBP" => "£#,##0.00",
     "NOK" => "#,##0.00\" kr\"",
-    "SEK" => "#,##0.00\" kr\"",
-    "DKK" => "#,##0.00\" kr\""
+    "SEK" => "#,##0.00 [$kr-41D]",
+    "DKK" => "#,##0.00 [$kr-406]"
   }
 
   @doc "The ISO 4217 currency codes a \"currency\" cell's \"cur\" may name."
@@ -131,17 +134,24 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   markers win over date letters, date letters win over digit patterns.
   Quoted literals and `[…]` sections are stripped before letter detection
   (`[Red]`/`"kr"` must not read as date letters) but kept for the currency
-  probe (symbols often live inside `[$kr-414]`).
+  probe (symbols often live inside `[$kr-414]`). A bare locale tag
+  (`[$-409]`, `[$-F800]`) names no symbol, so the currency probe ignores it.
+  Scientific formats (`0.00E+00`) classify to nil (general). Elapsed-time
+  sections (`[h]`, `[mm]`, `[ss]`) and a minutes-seconds pattern (`mm:ss`)
+  read as time, like the builtin ids 45-47.
   """
   @spec classify_format(term()) :: String.t() | nil
   def classify_format(code) when is_binary(code) do
     s = String.downcase(code)
     bare = String.replace(s, ~r/\[[^\]]*\]|"[^"]*"/, "")
+    no_locale = String.replace(s, ~r/\[\$-[^\]]*\]/, "")
+    time? = time_marks?(s, bare)
 
     cond do
       String.contains?(bare, "%") -> "percent"
-      currency?(s) -> "currency"
-      date_like?(bare) -> date_kind(bare)
+      String.contains?(bare, ["e+", "e-"]) -> nil
+      currency?(no_locale) -> "currency"
+      date_like?(bare) or time? -> date_kind(bare, time?)
       String.contains?(bare, "#,##") -> "thousands"
       String.contains?(bare, "0.0") -> "fixed"
       true -> nil
@@ -149,6 +159,29 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   end
 
   def classify_format(_), do: nil
+
+  @doc """
+  A currency format string → the `"cur"` code it names, or `nil` for the
+  plain `$` (implicit USD) and anything unrecognized. The import twin of
+  `num_format/2`: SEK and DKK share "kr" with NOK, so they are told apart by
+  their locale tag (`[$kr-41D]` Swedish, `[$kr-406]` Danish); any other "kr"
+  reads as NOK.
+  """
+  @spec currency_code(term()) :: String.t() | nil
+  def currency_code(code) when is_binary(code) do
+    s = String.downcase(code)
+
+    cond do
+      String.contains?(s, "[$kr-41d]") -> "SEK"
+      String.contains?(s, "[$kr-406]") -> "DKK"
+      String.contains?(s, "€") -> "EUR"
+      String.contains?(s, "£") -> "GBP"
+      String.contains?(s, "kr") -> "NOK"
+      true -> nil
+    end
+  end
+
+  def currency_code(_), do: nil
 
   @doc """
   fmt class → the canonical xlsx format string (nil for general/unknown).
@@ -309,9 +342,15 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   defp date_like?(bare),
     do: String.contains?(bare, "y") or String.contains?(bare, "d") or String.contains?(bare, "h")
 
-  defp date_kind(bare) do
+  # `[h]`/`[mm]`/`[ss]` elapsed sections (outside quotes) or an `m:s` run.
+  defp time_marks?(s, bare) do
+    unquoted = String.replace(s, ~r/"[^"]*"/, "")
+    Regex.match?(~r/\[(h+|m+|s+)\]/, unquoted) or Regex.match?(~r/m+:s/, bare)
+  end
+
+  defp date_kind(bare, time_marks?) do
     date? = String.contains?(bare, "y") or String.contains?(bare, "d")
-    time? = String.contains?(bare, "h")
+    time? = time_marks? or String.contains?(bare, "h")
 
     cond do
       date? and time? -> "datetime"

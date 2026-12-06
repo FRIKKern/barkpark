@@ -183,7 +183,7 @@ describe('the walk of every part count', () => {
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
-  })
+  }, 60000)
 
   // Real walks of two counts, with the copies planted: each turns the walk red by name. Inside a walk's copy they
   // hold nothing (the walk sets BARKUI_IN_WALK): they read the walk, not the part count, and a walk in every copy

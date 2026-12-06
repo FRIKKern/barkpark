@@ -38,6 +38,9 @@ defmodule Barkpark.Groq.ParserTest do
 
     assert {:error, %{description: ~s(Undefined function "changedAny" in namespace "delta")}} =
              Parser.parse("delta::changedAny(title)")
+
+    # In delta mode (webhook and listen filters) it is defined.
+    assert {:ok, _} = Parser.parse("delta::changedAny(title)", %{}, mode: :delta)
   end
 
   # task-13790b478beeee4d: the reference shape Sanity's documents::get reads.

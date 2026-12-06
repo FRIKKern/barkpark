@@ -56,6 +56,13 @@ type Field struct {
 	// section header when consecutive fields cross a group boundary
 	// (Studio renders the same groups as tab bars).
 	Group string
+	// Kind is the schema's declared type name as sent ("integer", "date", …).
+	// Type folds several kinds into one editor widget; Kind keeps the checks
+	// that differ between them (integer refuses 2.5, date wants YYYY-MM-DD).
+	Kind string
+	// SlugSource is the content field a slug is generated from: options.source
+	// (or a flat source), "title" when neither names one, as the desk reads it.
+	SlugSource string
 }
 
 // PreviewSpec names one content field a document-list row surfaces, with an
@@ -86,9 +93,16 @@ type Schema struct {
 	// Visibility). The server has emitted it since task-567f0fb2429086df; it
 	// was absent from the decode struct below, and encoding/json drops unknown
 	// fields SILENTLY, so it never reached a caller.
-	Singleton   bool
-	Fields      []Field
-	ListPreview ListPreview
+	Singleton bool
+	// NotAuthorCreatable is desk.authorCreatable: false. Studio shows no "+"
+	// and no Duplicate for such a type; a missing key means creatable, so
+	// the zero value stays the common case.
+	NotAuthorCreatable bool
+	Fields             []Field
+	ListPreview        ListPreview
+	// Orderings is the schema's desk.orderings, the sort of its desk list when
+	// the desk node declares none (nil = none declared).
+	Orderings []Ordering
 }
 
 // LoadSchemas fetches schema definitions for the Client's current scope. It
@@ -142,7 +156,12 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 			// {"field": f, "prefix": p} — kept raw here, shaped by
 			// parseListPreview below.
 			ListPreview map[string]json.RawMessage `json:"listPreview"`
-			Fields      []struct {
+			// desk.orderings, kept raw and read tolerantly by ParseOrderings.
+			Desk struct {
+				Orderings       json.RawMessage `json:"orderings"`
+				AuthorCreatable *bool           `json:"authorCreatable"`
+			} `json:"desk"`
+			Fields []struct {
 				Name  string `json:"name"`
 				Title string `json:"title"`
 				Type  string `json:"type"`
@@ -152,6 +171,7 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 				// single misdeclared field can never fail the whole fetch
 				// (same philosophy as Validation below).
 				Options json.RawMessage `json:"options,omitempty"`
+				Source  json.RawMessage `json:"source,omitempty"`
 				RefType string          `json:"refType,omitempty"`
 				Rows    int             `json:"rows,omitempty"`
 				Group   string          `json:"group,omitempty"`
@@ -177,18 +197,23 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 			Visibility:  as.Visibility,
 			Singleton:   as.Singleton,
 			ListPreview: parseListPreview(as.ListPreview),
+			Orderings:   ParseOrderings(as.Desk.Orderings),
+			NotAuthorCreatable: as.Desk.AuthorCreatable != nil &&
+				!*as.Desk.AuthorCreatable,
 		}
 		for _, af := range as.Fields {
 			s.Fields = append(s.Fields, Field{
-				Name:     af.Name,
-				Title:    af.Title,
-				Type:     parseFieldType(af.Type),
-				Options:  parseOptions(af.Options),
-				RefType:  af.RefType,
-				Required: rawBool(af.Validation["required"]),
-				Pattern:  rawString(af.Validation["pattern"]),
-				Group:    af.Group,
-				Rows:     af.Rows,
+				Name:       af.Name,
+				Title:      af.Title,
+				Type:       parseFieldType(af.Type),
+				Options:    parseOptions(af.Options),
+				RefType:    af.RefType,
+				Required:   rawBool(af.Validation["required"]),
+				Pattern:    rawString(af.Validation["pattern"]),
+				Group:      af.Group,
+				Rows:       af.Rows,
+				Kind:       af.Type,
+				SlugSource: parseSlugSource(af.Options, af.Source),
 			})
 		}
 		schemas = append(schemas, s)
@@ -209,12 +234,18 @@ type DeskNode struct {
 	Icon     string `json:"icon,omitempty"`
 	Type     string `json:"type"`
 	TypeName string `json:"typeName,omitempty"`
+	// DocID is the document a singleton ("document" node) opens: the desk's
+	// declared documentId, or the type name when none was declared.
+	DocID string `json:"docId,omitempty"`
 	// Filter arrives as EITHER a "field=value" string or a filter-map
 	// object ({"status":"draft"}) — the server's tree carries both shapes.
 	// FilterString() normalizes; raw keeps the decode tolerant.
 	Filter json.RawMessage `json:"filter,omitempty"`
-	Items  []DeskNode      `json:"items,omitempty"`
-	Child  *DeskNode       `json:"child,omitempty"`
+	// Orderings is the list's declared sort ([{"field","direction"}]); raw so
+	// a misdeclared entry never fails the tree decode (ParseOrderings reads it).
+	Orderings json.RawMessage `json:"orderings,omitempty"`
+	Items     []DeskNode      `json:"items,omitempty"`
+	Child     *DeskNode       `json:"child,omitempty"`
 }
 
 // FilterString renders the node's filter as the TUI's "field=value" form.
@@ -336,6 +367,24 @@ func parseOptions(raw json.RawMessage) []string {
 	return nil
 }
 
+// parseSlugSource names the field a slug is generated from, as the desk's
+// slug_source_of does: options.source when set, else a flat source; only a
+// non-empty string counts, anything else is "title".
+func parseSlugSource(options, flat json.RawMessage) string {
+	var obj struct {
+		Source json.RawMessage `json:"source"`
+	}
+	src := flat
+	if len(options) > 0 && json.Unmarshal(options, &obj) == nil &&
+		len(obj.Source) > 0 && string(obj.Source) != "null" {
+		src = obj.Source
+	}
+	if s := rawString(src); s != "" {
+		return s
+	}
+	return "title"
+}
+
 // rawBool / rawString decode a tolerant scalar from a raw validation value —
 // absent, null, or mistyped values yield the zero value, never an error.
 func rawBool(raw json.RawMessage) bool {
@@ -374,7 +423,7 @@ func parseFieldType(s string) FieldType {
 		return FieldReference
 	case "array":
 		return FieldArray
-	case "number":
+	case "number", "integer", "float":
 		return FieldNumber
 	case "object", "composite", "arrayOf", "codelist", "localizedText":
 		// The v2 / non-scalar types: read-only render, never an editable box.

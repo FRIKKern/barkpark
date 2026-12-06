@@ -26,6 +26,7 @@
   padding-inline: var(--bark-button-pad);
   gap: calc(var(--ui-spacing) * 2);
   border: 1px solid var(--bark-button-edge);
+  --bark-corner-edge: var(--bark-button-edge);
   border-radius: var(--ui-radius);
   background: var(--bark-button-bg);
   color: var(--bark-button-fg);
@@ -74,6 +75,7 @@
 
   &:hover:not([data-disabled]) {
     border-color: var(--bark-button-hover-edge);
+    --bark-corner-edge: var(--bark-button-hover-edge);
     background: var(--bark-button-hover-bg);
     color: var(--bark-button-hover-fg);
   }
@@ -84,6 +86,7 @@
 
   &[data-disabled] {
     border-color: transparent;
+    --bark-corner-edge: transparent;
     background: var(--ui-muted);
     color: var(--ui-muted-foreground);
     opacity: 1;

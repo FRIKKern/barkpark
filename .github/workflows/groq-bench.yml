@@ -1,0 +1,165 @@
+name: groq-bench
+# GROQ server-call benchmark: Barkpark vs Sanity, from one GitHub runner.
+# Method, caveats and results: tooling/groq-bench/README.md.
+#
+# Barkpark is built from THIS commit and started on the runner with the
+# self-host compose file (fresh database, generated secrets, nothing shared).
+# The public Sanity dataset is read anonymously: this job holds no Sanity token
+# and no Barkpark secret. Its only write is into the throwaway Barkpark it
+# started; the stack is removed at the end.
+#
+# Dispatch only: it runs when someone asks, and that person reads the result.
+
+on:
+  workflow_dispatch:
+    inputs:
+      warm:
+        description: Warm samples per query and target
+        default: "30"
+      cold:
+        description: Cold samples per query and target
+        default: "3"
+      mode:
+        description: "measure: a new run. summarize: rebuild the table and charts from the committed raw runs"
+        type: choice
+        options: [measure, summarize]
+        default: measure
+
+permissions:
+  contents: read
+
+concurrency:
+  group: groq-bench
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    name: GROQ bench (Barkpark vs Sanity)
+    if: inputs.mode != 'summarize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      SANITY_PROJECT: zp7mbokg
+      SANITY_DATASET: production
+      BP_BASE: http://localhost:4000/w/default/p/default
+      COMPOSE_PROJECT_NAME: groq-bench
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Export the public Sanity dataset (one anonymous query)
+        run: |
+          echo "WORK=$RUNNER_TEMP/groq-bench" >> "$GITHUB_ENV"
+          node tooling/groq-bench/export-sanity.mjs "$RUNNER_TEMP/groq-bench"
+
+      - name: Start Barkpark from this commit (compose, fresh database)
+        run: |
+          set -euo pipefail
+          # Fresh secrets per run, the commands .env.example teaches. The admin
+          # token is masked and lives only in this job.
+          token="bp_admin_$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          {
+            echo "SECRET_KEY_BASE=$(openssl rand -base64 64 | tr -d '\n')"
+            echo "BARKPARK_CLOAK_KEY=$(openssl rand -base64 32)"
+            echo "BARKPARK_KEK=$(openssl rand -base64 32)"
+            echo "PREVIEW_JWT_SECRET=$(openssl rand -base64 32)"
+            echo "BARKPARK_RELEASE_CAPTURE_HMAC_SECRET=$(openssl rand -base64 32)"
+            echo "BARKPARK_SEED_ADMIN_TOKEN=$token"
+          } > "$RUNNER_TEMP/bench.env"
+          echo "BP_TOKEN=$token" >> "$GITHUB_ENV"
+          set -a; . "$RUNNER_TEMP/bench.env"; set +a
+          export PHX_HOST=localhost PORT=4000
+          export BARKPARK_BUILD_COMMIT="$GITHUB_SHA"
+          # Lift the per-token read limit (default 300/min) so the benchmark
+          # measures queries, not the limiter. Writes: one import.
+          export BARKPARK_RATE_LIMIT_READ=100000 BARKPARK_RATE_LIMIT_WRITE=1000
+          docker compose build api
+          docker compose up -d
+          for i in $(seq 1 120); do
+            if curl -fsS http://localhost:4000/status.json > "$WORK/status.json" 2>/dev/null; then
+              echo "ready after ~$((i * 5)) s"
+              break
+            fi
+            if [ "$i" = 120 ]; then
+              docker compose logs api | tail -n 200
+              echo "::error::Barkpark did not answer /status.json within 10 minutes"
+              exit 1
+            fi
+            sleep 5
+          done
+          python3 - "$WORK/status.json" <<'PY' >> "$GITHUB_ENV"
+          import json, sys
+          s = json.load(open(sys.argv[1]))
+          b = s.get("build") or s
+          print("BP_VERSION=" + str(b.get("version") or s.get("version") or "unknown"))
+          PY
+          echo "BP_COMMIT=$GITHUB_SHA" >> "$GITHUB_ENV"
+          # The server code measured, as a tree id: equal ids mean equal code.
+          echo "BP_API_TREE=$(git rev-parse HEAD:api)" >> "$GITHUB_ENV"
+          echo "BP_WHERE=same runner, compose stack on localhost (no network hop)" >> "$GITHUB_ENV"
+          echo "BP_DATASET=bench-groq-$(date -u +%Y%m%d)" >> "$GITHUB_ENV"
+
+      - name: Import the documents into a fresh Barkpark dataset
+        run: node tooling/groq-bench/import-barkpark.mjs "$WORK"
+
+      - name: Measure
+        env:
+          WARM: ${{ inputs.warm || '30' }}
+          COLD: ${{ inputs.cold || '3' }}
+          GAP_MS: "250"
+        run: |
+          set -euo pipefail
+          stamp="$(date -u +%Y-%m-%dT%H%M%SZ)"
+          echo "STAMP=$stamp" >> "$GITHUB_ENV"
+          SOURCE_JSON="$WORK/source.json" node tooling/groq-bench/run.mjs "$WORK/raw-$stamp.json"
+          node tooling/groq-bench/summarize.mjs --out "$WORK/summary" "$WORK/raw-$stamp.json"
+          cat "$WORK/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: groq-bench-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/groq-bench/raw-*.json
+            ${{ runner.temp }}/groq-bench/source.json
+            ${{ runner.temp }}/groq-bench/status.json
+            ${{ runner.temp }}/groq-bench/summary/
+          if-no-files-found: warn
+
+      - name: Stop Barkpark
+        if: always()
+        run: docker compose down -v --remove-orphans || true
+
+  summarize:
+    name: GROQ bench summary (committed runs)
+    if: inputs.mode == 'summarize'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Summarize tooling/groq-bench/results/raw-*.json
+        run: |
+          set -euo pipefail
+          node tooling/groq-bench/summarize.mjs --out "$RUNNER_TEMP/summary" tooling/groq-bench/results/raw-*.json
+          cat "$RUNNER_TEMP/summary/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          # The committed files must be what the raw runs produce.
+          for f in summary.md server-time.svg round-trip.svg; do
+            if [ -f "tooling/groq-bench/results/$f" ] && ! cmp -s "$RUNNER_TEMP/summary/$f" "tooling/groq-bench/results/$f"; then
+              echo "::warning::tooling/groq-bench/results/$f differs from what summarize.mjs produces"
+            fi
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: groq-bench-summary-${{ github.run_id }}
+          path: ${{ runner.temp }}/summary/

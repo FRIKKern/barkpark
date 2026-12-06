@@ -58,12 +58,16 @@ func (r Row) Format() string {
 	return string(r.Sign) + " " + r.Text
 }
 
+// valueText prints a value as JSON, keeping <, > and & as typed rather than
+// as \u003c escapes: values in code and HTML fields are full of them.
 func valueText(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
 		return fmt.Sprint(v)
 	}
-	return string(b)
+	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func keyList(v any) string {

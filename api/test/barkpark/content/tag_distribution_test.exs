@@ -128,6 +128,15 @@ defmodule Barkpark.Content.TagDistributionTest do
       assert count_for(rows, "paper", "search") == 0
     end
 
+    test "a document listing one tag twice counts once for that tag" do
+      :ok = seed_doc("p-dup", "paper", ["dup", weighted("dup", 50)])
+
+      rows = TagDistribution.per_type("paper", @dataset)
+
+      assert count_for(rows, "paper", "dup") == 1
+      assert count_for(rows, "paper", "search") == 3
+    end
+
     test "orders by count descending" do
       rows = TagDistribution.per_type("paper", @dataset)
       counts = Enum.map(rows, & &1.count)

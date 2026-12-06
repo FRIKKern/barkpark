@@ -480,6 +480,8 @@ defmodule BarkparkWeb.ListenControllerTest do
            } = replay
 
     assert prev == published.rev
+    assert replay["mutations"] == [%{"createOrReplace" => replay["result"]}]
+    assert replay["result"]["_id"] == "drafts.l1"
 
     assert_receive {:doc_updated, %{doc_id: "drafts.l1"} = msg}
 
@@ -491,6 +493,8 @@ defmodule BarkparkWeb.ListenControllerTest do
 
     assert Map.take(live, ~w(mutation rev previousRev)) ==
              Map.take(replay, ~w(mutation rev previousRev))
+
+    assert [%{"createOrReplace" => %{"_id" => "drafts.l1"}}] = live["mutations"]
 
     assert_receive {:webhook_selected, %{dataset: @dataset, doc_id: "drafts.l1", event: "create"}}
   end
@@ -582,6 +586,41 @@ defmodule BarkparkWeb.ListenControllerTest do
              Barkpark.Webhooks.Dispatcher.build_payload("create", "post", "t2", %{}, @dataset).sync_tags
   end
 
+  # Sanity's `mutations`: the write behind each event, `[{createOrReplace: result}]`
+  # or `[{delete: {id}}]`; `includeMutations=false` drops it, `includeResult=false`
+  # keeps it.
+  describe "mutations on the mutation frame" do
+    test "a create carries [{createOrReplace: result}]" do
+      frame = mutation_frame("create")
+      assert frame["mutations"] == [%{"createOrReplace" => frame["result"]}]
+      assert frame["result"]["body"] == "hi"
+    end
+
+    test "a delete, unpublish or discardDraft carries [{delete: {id}}]" do
+      for kind <- ~w(delete unpublish discardDraft) do
+        assert mutation_frame(kind)["mutations"] == [%{"delete" => %{"id" => "m1"}}], kind
+      end
+    end
+
+    test "includeMutations=false drops the key" do
+      assert {:ok, %{include_mutations: false} = lf} =
+               BarkparkWeb.ListenFilter.parse(%{"includeMutations" => "false"})
+
+      assert {:ok, %{include_mutations: true}} = BarkparkWeb.ListenFilter.parse(%{})
+
+      refute Map.has_key?(
+               mutation_frame("create", %{include_mutations: lf.include_mutations}),
+               "mutations"
+             )
+    end
+
+    test "includeResult=false keeps mutations" do
+      frame = mutation_frame("update", %{include_result: false})
+      refute Map.has_key?(frame, "result")
+      assert [%{"createOrReplace" => %{"_id" => "m1", "body" => "hi"}}] = frame["mutations"]
+    end
+  end
+
   # ---------------------------------------------------------------------------
   # Listener egress guard (PDF-D18): a `type:"listener"` presence broadcast NEVER
   # rides the SSE fan-out — not even to an unscoped (nil-workspace) subscriber,
@@ -609,6 +648,21 @@ defmodule BarkparkWeb.ListenControllerTest do
                "ws-1"
              )
     end
+  end
+
+  # A stored event of this kind, through `format_event/2`, decoded.
+  defp mutation_frame(mutation, extra \\ %{}) do
+    %MutationEvent{
+      id: 9,
+      mutation: mutation,
+      type: "post",
+      doc_id: "m1",
+      rev: "r1",
+      document: %{"_id" => "m1", "_type" => "post", "body" => "hi"}
+    }
+    |> Map.merge(extra)
+    |> ListenController.format_event(@dataset)
+    |> frame_data()
   end
 
   # Parse the JSON payload out of an SSE frame ("id: ..\nevent: ..\ndata: {json}\n\n").

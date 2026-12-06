@@ -117,9 +117,8 @@ defmodule BarkparkWeb.Components.Fields.VisibilityTest do
         ]
       }
 
-      # `in` against a list value won't match — list isn't in ["REL"].
-      # But `non_empty` proves the walk found values.
-      assert Visibility.visible?(f, doc) == false
+      # `in` holds when any row's code is in the list (Sanity's some()).
+      assert Visibility.visible?(f, doc) == true
 
       f2 = %{
         "visibleWhen" => %{"field" => "subjects.subject.subjectCode", "operator" => "non_empty"}
@@ -135,6 +134,43 @@ defmodule BarkparkWeb.Components.Fields.VisibilityTest do
       }
 
       assert Visibility.visible?(f3, %{"subjects" => []}) == false
+    end
+
+    test "eq, neq, in and starts_with through an array match any row" do
+      path = "subjects.subject.subjectCode"
+
+      vw = fn op, value ->
+        %{"visibleWhen" => %{"field" => path, "operator" => op, "value" => value}}
+      end
+
+      rows = fn codes ->
+        %{"subjects" => Enum.map(codes, &%{"subject" => %{"subjectCode" => &1}})}
+      end
+
+      both = rows.(["FIC", "REL"])
+      fic = rows.(["FIC"])
+
+      assert Visibility.visible?(vw.("in", ["REL"]), both) == true
+      assert Visibility.visible?(vw.("eq", "REL"), both) == true
+      assert Visibility.visible?(vw.("neq", "REL"), both) == false
+      assert Visibility.visible?(vw.("starts_with", "RE"), both) == true
+
+      assert Visibility.visible?(vw.("in", ["REL"]), fic) == false
+      assert Visibility.visible?(vw.("eq", "REL"), fic) == false
+      assert Visibility.visible?(vw.("neq", "REL"), fic) == true
+      assert Visibility.visible?(vw.("starts_with", "RE"), fic) == false
+    end
+
+    test "scalar paths keep their meaning" do
+      vw = fn op, value ->
+        %{"visibleWhen" => %{"field" => "code", "operator" => op, "value" => value}}
+      end
+
+      assert Visibility.visible?(vw.("in", ["REL"]), %{"code" => "REL"}) == true
+      assert Visibility.visible?(vw.("in", ["REL"]), %{"code" => "FIC"}) == false
+      assert Visibility.visible?(vw.("eq", "REL"), %{"code" => "REL"}) == true
+      assert Visibility.visible?(vw.("neq", "REL"), %{"code" => "REL"}) == false
+      assert Visibility.visible?(vw.("starts_with", "RE"), %{"code" => "FIC"}) == false
     end
   end
 

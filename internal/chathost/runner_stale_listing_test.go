@@ -104,10 +104,30 @@ func (s *staleListingServer) handler() http.Handler {
 	})
 }
 
+// heldFailingHandler is failingHandler whose run fails only once the second
+// poll reached the server, so that poll was certainly sent before the run
+// ended: the order this test is about. With a bare failingHandler, a host
+// loop starved past TerminalTimeout on a loaded runner sent the second poll
+// after the run ended, and the second close that poll then started was the
+// documented behaviour, not the bug (main go-tests, 2026-12-04).
+type heldFailingHandler struct {
+	failingHandler
+	until <-chan struct{}
+}
+
+func (h *heldFailingHandler) Handle(ctx context.Context, command RemoteCommand, emit func(map[string]any) error) error {
+	select {
+	case <-h.until:
+	case <-ctx.Done():
+	}
+	return h.failingHandler.Handle(ctx, command, emit)
+}
+
 func TestRunnerDoesNotCloseALeaseAgainFromAPollSentBeforeItsRunEnded(t *testing.T) {
-	handler := &failingHandler{}
+	pollHeld := make(chan struct{})
+	handler := &heldFailingHandler{until: pollHeld}
 	runner := &Runner{Handler: handler, PollInterval: time.Millisecond, Log: &syncBuffer{}, TerminalTimeout: 100 * time.Millisecond}
-	server := &staleListingServer{runner: runner, pollHeld: make(chan struct{}), gaveUp: make(chan struct{})}
+	server := &staleListingServer{runner: runner, pollHeld: pollHeld, gaveUp: make(chan struct{})}
 	ts := httptest.NewServer(server.handler())
 	defer ts.Close()
 	runner.Client = &Client{BaseURL: ts.URL, Credential: "host-secret", HTTPClient: ts.Client(), AllowInsecureLoopback: true}

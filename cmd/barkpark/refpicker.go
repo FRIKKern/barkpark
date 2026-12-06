@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -166,7 +167,9 @@ func (m model) handleRefPickerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m.commitRefPick()
 		case "backspace":
 			if f := m.refPicker.filter; f != "" {
-				m.refPicker.filter = f[:len(f)-1]
+				// Trim one whole letter: ø, å or é is two bytes.
+				_, size := utf8.DecodeLastRuneInString(f)
+				m.refPicker.filter = f[:len(f)-size]
 				m.clampRefCursor()
 			}
 			return m, nil
@@ -259,7 +262,8 @@ func (m model) commitRefPick() (tea.Model, tea.Cmd) {
 
 // cacheRefTitlesFor resolves the titles of reference values already set on the
 // opened document — one Query per reference field whose value is not yet in
-// the cache — so the field renders "Title  id" instead of a bare id. Called on
+// the cache, then a direct read of any value that page did not hold — so the
+// field renders "Title  id" instead of a bare id. Called on
 // editor open (drill-in / search drill); fields with no value are skipped.
 func (m *model) cacheRefTitlesFor(schema *Schema) {
 	if schema == nil {
@@ -276,22 +280,26 @@ func (m *model) cacheRefTitlesFor(schema *Schema) {
 		if _, ok := m.refTitles[val]; ok {
 			continue
 		}
-		docs, outcome := m.ds.QueryResult(f.RefType, "")
+		docs, _ := m.ds.QueryResult(f.RefType, "")
 		if m.refTitles == nil {
 			m.refTitles = make(map[string]string)
 		}
 		for i := range docs {
 			m.refTitles[publishedID(docs[i].ID)] = docs[i].Title
 		}
-		// The whole refType list was just fetched; a value still missing
-		// from it points at a deleted doc. The "" sentinel means "checked,
-		// not found" — renderField shows the broken-reference warning. A
-		// FAILED fetch returns zero docs and would mark every ref broken,
-		// so only mark when the READ SUCCEEDED. This replaces a len(docs)>0
-		// proxy that was wrong in BOTH directions: it stayed silent about a
-		// genuinely broken ref whenever the type happened to be empty, and it
-		// could not see a successful read that returned nothing.
-		if _, ok := m.refTitles[val]; !ok && outcome == apiclient.DocReadOK {
+		if _, ok := m.refTitles[val]; ok {
+			continue
+		}
+		// The list read is one page (the server's default 100 rows), so a
+		// value missing from it says nothing about the target. Read the id
+		// itself. The "" sentinel means "checked, not found" — renderField
+		// shows the broken-reference warning — so only a 404 sets it; a
+		// failed read (401/403/5xx/unreachable) leaves the bare id.
+		doc, docOutcome := m.ds.GetPerspectiveResult(f.RefType, val, m.ds.Perspective)
+		switch docOutcome {
+		case apiclient.DocReadOK:
+			m.refTitles[val] = doc.Title
+		case apiclient.DocReadNotFound:
 			m.refTitles[val] = ""
 		}
 	}
@@ -329,7 +337,7 @@ func (m model) renderRefPicker(width, height int) string {
 	}
 	for i, d := range shown {
 		if logical := i + 1; logical >= start && logical < end {
-			lines = append(lines, renderRefRow(statusIcon(d.Status), d.Title, timeAgo(d.UpdatedAt), logical == m.refPicker.cursor))
+			lines = append(lines, renderRefRow(statusIcon(publishState(&d)), d.Title, timeAgo(d.UpdatedAt), logical == m.refPicker.cursor))
 		}
 	}
 	if end < total {

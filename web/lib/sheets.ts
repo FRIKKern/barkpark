@@ -438,15 +438,16 @@ export function formatDisplay(v: unknown, fmt?: string, cur?: string): string {
 
 // A number as `Fmt.display` / `Core.number_to_display` emits it: optional
 // parens/sign, optional currency symbol, grouped or plain integer, optional
-// decimals, optional percent. The second form also accepts bare exponent
+// decimals, then an optional percent or a " kr" suffix (NOK/SEK/DKK put the
+// symbol after: "1,234.50 kr"). The second form also accepts bare exponent
 // notation ("1e-7"). Grouping must be exact 3-digit runs — "1,23" fails.
-const NUMERIC_DISPLAY_GROUPED = /^\(?-?[$€£¥]?\d{1,3}(,\d{3})*(\.\d+)?%?\)?$/;
+const NUMERIC_DISPLAY_GROUPED = /^\(?-?[$€£¥]?\d{1,3}(,\d{3})*(\.\d+)?(%| kr)?\)?$/;
 const NUMERIC_DISPLAY_PLAIN = /^-?\d+(\.\d+)?(e[+-]?\d+)?%?$/i;
 
 /**
  * Does a display string read as a formatted number? Used to right-align snapshot
- * cells whose values are pre-formatted strings ("25.00%", "$1,234.50", "-3.5",
- * "1e-7") rather than raw numbers. Empty / non-numeric text ("", "abc",
+ * cells whose values are pre-formatted strings ("25.00%", "$1,234.50",
+ * "1,234.50 kr", "-3.5", "1e-7") rather than raw numbers. Empty / non-numeric text ("", "abc",
  * "12 apples", "A1", "1,23") reads false.
  */
 export function looksNumericDisplay(s: string): boolean {
@@ -666,10 +667,12 @@ export function densifyTab(tab: SheetTab): DensifiedTab {
  * rendered through `formatDisplay` with its row-0 fmt — and only then is the
  * fmt key dropped (so `{v: 0.25, fmt: "percent"}` heads read "25.00%" like on
  * every other surface; plain strings pass verbatim through `displayValue`).
- * Merges are clipped to start at the body.
+ * Merges are clipped to start at the body. A tab with no rows gets no head.
  */
 export function toRenderModel(dense: DensifiedTab): RenderModel {
-  const dataStart = dense.frozenRows >= 1 ? 1 : 0;
+  // A tab with no rows (no cells, or none that parse) has no row 0 to promote,
+  // so it stays an empty grid with no head even when rows are frozen.
+  const dataStart = dense.frozenRows >= 1 && dense.nRows > 0 ? 1 : 0;
   const head = dataStart
     ? dense.rows[0].map((v, c) =>
         formatDisplay(v, dense.fmts[`0,${c}`], dense.curs[`0,${c}`]),

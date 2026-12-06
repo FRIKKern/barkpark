@@ -199,9 +199,16 @@ type model struct {
 	historyOpen   bool
 	historyRevs   []apiclient.Revision
 	historyCursor int
-	// Bulk marks (space on doc-list rows — bulk.go): bare published id → type.
-	// ctrl+p / U over the set when focus is a pane; esc clears first.
-	marked map[string]string
+	// historyRestoreArmed: the first R on a history row arms the restore of
+	// that row; the second R restores it. Any other key disarms.
+	historyRestoreArmed bool
+	// Bulk marks (space on doc-list rows — bulk.go), in the order marked.
+	// ctrl+p / U U over the set when focus is a pane; esc clears first.
+	marked []bulkMark
+	// bulkUnpublishArmed: the first U with marks arms; the second U
+	// unpublishes every marked doc. esc disarms silently; any other key
+	// disarms and then handles normally (the delete confirm's contract).
+	bulkUnpublishArmed bool
 	// Help overlay (`?` — help.go): the full grouped key reference.
 	helpOpen   bool
 	helpScroll int
@@ -443,9 +450,9 @@ func (m *model) rebuildPanes() {
 			// zero docs, and leaving selectedDoc nil sends renderEditor to the
 			// "select a document" splash — indistinguishable from a type that
 			// genuinely holds none.
-			docs, outcome := m.ds.QueryResult(child.TypeName, "")
-			if len(docs) > 0 {
-				m.selectedDoc = &docs[0]
+			doc, outcome := m.singletonDoc(child)
+			if doc != nil {
+				m.selectedDoc = doc
 			} else if outcome.Failed() {
 				m.docReadFailed = true
 			}
@@ -501,7 +508,7 @@ func (m *model) buildDocListPane(node *StructureNode) Pane {
 	if n, ok := m.listLimits[node.TypeName]; ok && n > 0 {
 		limit = n
 	}
-	docs, hasMore, outcome := m.ds.QueryPage(node.TypeName, node.Filter, limit, nil)
+	docs, hasMore, outcome := m.ds.QueryPageOrdered(node.TypeName, node.Filter, limit, nil, listOrder(node))
 	preview := schemaListPreview(node.TypeName)
 	var items []PaneItem
 	for i := range docs {

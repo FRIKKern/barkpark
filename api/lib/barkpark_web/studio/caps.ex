@@ -182,7 +182,7 @@ defmodule BarkparkWeb.Studio.Caps do
     task-preview-refresh paper-valueref-inspect valueref-writeback-close
     paper-toggle-edit bulk-clear shares-close item-share-close
     airdrop-close airdrop-suggest
-    access-open access-close
+    access-open access-close desk-schedule-close
   )
 
   # Held-capability share flows — the handler + Access.mint/2 re-check
@@ -212,7 +212,10 @@ defmodule BarkparkWeb.Studio.Caps do
   # so on top of `:write` the seat must not be draft-only (`contributor`).
   # Same gate, one more question; see `gate/3`.
   # `paper-save-master` publishes the new master on save (task-a6307f0d04cf513d).
-  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master)
+  # The desk's Schedule publish (`Desk.SchedulePublish`): its dialog and the
+  # schedule are publish-side, as Publish; cancelling one is a write.
+  @publish_events ~w(publish unpublish confirm-unpublish paper-publish paper-save-master
+                     desk-schedule-open desk-schedule-publish)
 
   @admin_events ~w(
     shares-open shares-add shares-remove
@@ -235,7 +238,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-materialize-slot paper-slash-insert paper-add-property
     paper-unbind-property paper-delete-block paper-move-block
     paper-move-block-to paper-callout-fold valueref-writeback-confirm
-    access-revoke
+    access-revoke desk-schedule-cancel
     pt-block-open pt-block-insert object-dialog-change object-dialog-array-op object-dialog-save
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add

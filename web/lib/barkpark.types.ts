@@ -83,7 +83,7 @@ export interface Arena extends BarkparkSystemFields {
   /** Walkable / collision radius of the near-black platform disc in metres. The disc and its collision cylinder share this edge, so spawns land on the platform. Source nagrand_arena.gd ARENA_RADIUS / PLATFORM_RADIUS (175.0). */
   radius?: string;
   /** The three raised obsidian rim rings ringing the platform — climbable TorusMeshes whose tops form a height ladder for a sightline over the swarm. Ordered inner-to-outer / low-to-high. Each carries the ring node's world-y. Source nagrand_arena.gd RimRings (Ring0/1/2 node transforms in nagrand_arena.tscn). */
-  rimRings?: Array<{ y?: string }>;
+  rimRings?: Array<{ _key?: string; y?: string }>;
   /** Annular band of radii (from origin) the swarm spawns into each wave — far enough from the player's y=2 centre spawn to give reaction time, inside the rim so enemies stay on the disc. Source nagrand_arena.gd docstring 'swarm rings at ~60-100 around origin'. */
   spawnRing?: { max?: string; min?: string };
   /** Human name for the arena singleton — the one walkable world the run plays out on. Source world/nagrand_arena.gd (NagrandArena). */
@@ -112,12 +112,14 @@ export interface Book extends BarkparkSystemFields {
   _type: "book";
   /** Ancillary content */
   ancillaryContents?: Array<{
+    _key?: string;
     ancillaryContentDescription?: string;
     ancillaryContentType?: string;
     number?: string;
   }>;
   /** Audience codes */
   audienceCodes?: Array<{
+    _key?: string;
     audienceCodeType?: string;
     audienceCodeTypeName?: string;
     audienceCodeValue?: string;
@@ -126,6 +128,7 @@ export interface Book extends BarkparkSystemFields {
   audienceDescription?: string;
   /** Audience range (school grade, age, BISAC reading level…) */
   audienceRanges?: Array<{
+    _key?: string;
     audienceRangePrecision?: string;
     audienceRangeQualifier?: string;
     audienceRangeValue?: string;
@@ -167,6 +170,7 @@ export interface Book extends BarkparkSystemFields {
   /** Collateral detail */
   collateralDetail?: {
     citedContents?: Array<{
+      _key?: string;
       citedContentType?: string;
       citedDate?: { contentDateRole?: string; date?: string };
       contentAudience?: string;
@@ -175,6 +179,7 @@ export interface Book extends BarkparkSystemFields {
       sourceType?: string;
     }>;
     prizes?: Array<{
+      _key?: string;
       prizeCode?: string;
       prizeCountry?: string;
       prizeJury?: string;
@@ -183,22 +188,26 @@ export interface Book extends BarkparkSystemFields {
       prizeYear?: string;
     }>;
     supportingResources?: Array<{
+      _key?: string;
       contentAudience?: string;
       resourceContentType?: string;
       resourceFeatureDescription?: string;
       resourceMode?: string;
       resourceVersions?: Array<{
+        _key?: string;
         contentDate?: { contentDateRole?: string; date?: string };
         resourceForm?: string;
         resourceLink?: string;
         resourceVersionFeatureDescription?: string;
         resourceVersionFeatures?: Array<{
+          _key?: string;
           featureValue?: string;
           resourceVersionFeatureType?: string;
         }>;
       }>;
     }>;
     textContents?: Array<{
+      _key?: string;
       contentAudience?: string;
       sourceCorporate?: string;
       text?: Partial<Record<"eng" | "nob", string>>;
@@ -219,9 +228,14 @@ export interface Book extends BarkparkSystemFields {
     conferenceNumber?: string;
     conferencePlace?: string;
     conferenceRole?: string;
-    conferenceSponsors?: Array<{ corporateName?: string; personName?: string }>;
+    conferenceSponsors?: Array<{
+      _key?: string;
+      corporateName?: string;
+      personName?: string;
+    }>;
     conferenceTheme?: string;
     conferenceWebsites?: Array<{
+      _key?: string;
       websiteDescription?: string;
       websiteLink?: string;
       websiteRole?: string;
@@ -230,6 +244,7 @@ export interface Book extends BarkparkSystemFields {
   /** Content detail (chapters, articles, etc.) */
   contentDetail?: {
     contentItems?: Array<{
+      _key?: string;
       componentNumber?: string;
       componentTypeName?: string;
       levelSequenceNumber?: string;
@@ -244,11 +259,13 @@ export interface Book extends BarkparkSystemFields {
   };
   /** Contributors (WI2 fills in inner shape — author / editor / illustrator etc.) */
   contributors?: Array<{
+    _key?: string;
     biographicalNote?: Partial<Record<"eng" | "nob", string>>;
     contributorRole?: string;
     corporateName?: { corporateName?: string; corporateNameInverted?: string };
     languageCode?: string;
     nameIdentifiers?: Array<{
+      _key?: string;
       idTypeName?: string;
       idValue?: string;
       nameIdType?: string;
@@ -267,6 +284,7 @@ export interface Book extends BarkparkSystemFields {
       titlesBeforeNames?: string;
     };
     professionalAffiliation?: Array<{
+      _key?: string;
       affiliation?: string;
       professionalPosition?: string;
     }>;
@@ -289,12 +307,14 @@ export interface Book extends BarkparkSystemFields {
   epubTechnicalProtection?: string;
   /** E-publication usage constraints */
   epubUsageConstraints?: Array<{
+    _key?: string;
     epubUsageLimit?: { epubUsageUnit?: string; quantity?: string };
     epubUsageStatus?: string;
     epubUsageType?: string;
   }>;
   /** Extents (page count, duration, file size…) */
   extents?: Array<{
+    _key?: string;
     extentType?: string;
     extentUnit?: string;
     extentValue?: string;
@@ -304,6 +324,7 @@ export interface Book extends BarkparkSystemFields {
   illustrationsNote?: string;
   /** Languages */
   languages?: Array<{
+    _key?: string;
     countryCode?: string;
     languageCode?: string;
     languageRole?: string;
@@ -318,6 +339,7 @@ export interface Book extends BarkparkSystemFields {
   notificationType?: string;
   /** Product classifications (HS / Schedule B…) */
   productClassifications?: Array<{
+    _key?: string;
     percent?: string;
     productClassificationCode?: string;
     productClassificationType?: string;
@@ -330,12 +352,14 @@ export interface Book extends BarkparkSystemFields {
   productFormDetail?: string;
   /** Product form features */
   productFormFeatures?: Array<{
+    _key?: string;
     productFormFeatureDescription?: string;
     productFormFeatureType?: string;
     productFormFeatureValue?: string;
   }>;
   /** Product identifiers (ISBN, GTIN, DOI…) */
   productIdentifiers?: Array<{
+    _key?: string;
     idTypeName?: string;
     idValue?: string;
     productIdType?: string;
@@ -346,6 +370,7 @@ export interface Book extends BarkparkSystemFields {
   productPartCount?: string;
   /** Product parts */
   productParts?: Array<{
+    _key?: string;
     numberOfCopies?: string;
     productForm?: string;
     productIdentifier?: { idValue?: string; productIdType?: string };
@@ -353,8 +378,10 @@ export interface Book extends BarkparkSystemFields {
   }>;
   /** Product supply */
   productSupplies?: Array<{
+    _key?: string;
     market?: {
       salesOutlets?: Array<{
+        _key?: string;
         salesOutletIdentifier?: {
           idValue?: string;
           salesOutletIDType?: string;
@@ -364,14 +391,20 @@ export interface Book extends BarkparkSystemFields {
       territory?: { countries?: Array<string>; regions?: Array<string> };
     };
     marketPublishingDetail?: {
-      marketDates?: Array<{ date?: string; marketDateRole?: string }>;
+      marketDates?: Array<{
+        _key?: string;
+        date?: string;
+        marketDateRole?: string;
+      }>;
       marketPublishingStatus?: string;
       publisherRepresentatives?: Array<{
+        _key?: string;
         agentName?: string;
         agentRole?: string;
       }>;
     };
     supplyDetails?: Array<{
+      _key?: string;
       orderTime?: {
         days?: string;
         orderTimeDescription?: string;
@@ -379,6 +412,7 @@ export interface Book extends BarkparkSystemFields {
       };
       packQuantity?: string;
       prices?: Array<{
+        _key?: string;
         countryOfManufacture?: string;
         currencyCode?: string;
         priceAmount?: string;
@@ -401,7 +435,11 @@ export interface Book extends BarkparkSystemFields {
         supplierRole?: string;
         telephoneNumber?: string;
       };
-      supplyDates?: Array<{ date?: string; supplyDateRole?: string }>;
+      supplyDates?: Array<{
+        _key?: string;
+        date?: string;
+        supplyDateRole?: string;
+      }>;
     }>;
   }>;
   /** Publishing detail */
@@ -409,6 +447,7 @@ export interface Book extends BarkparkSystemFields {
     cityOfPublication?: string;
     copyrightStatement?: {
       copyrightOwners?: Array<{
+        _key?: string;
         copyrightOwnerIdentifier?: {
           copyrightOwnerIDType?: string;
           idValue?: string;
@@ -429,12 +468,14 @@ export interface Book extends BarkparkSystemFields {
     };
     latestReprintNumber?: string;
     publishers?: Array<{
+      _key?: string;
       fundingSource?: string;
       publisherIdentifier?: { idValue?: string; publisherIDType?: string };
       publisherName?: string;
       publishingRole?: string;
     }>;
     publishingDates?: Array<{
+      _key?: string;
       date?: string;
       dateFormat?: string;
       publishingDateRole?: string;
@@ -442,7 +483,9 @@ export interface Book extends BarkparkSystemFields {
     publishingStatus?: string;
     publishingStatusNote?: string;
     salesRights?: Array<{
+      _key?: string;
       salesRestrictions?: Array<{
+        _key?: string;
         endDate?: string;
         salesRestrictionNote?: string;
         salesRestrictionType?: string;
@@ -472,11 +515,13 @@ export interface Book extends BarkparkSystemFields {
   /** Related material */
   relatedMaterial?: {
     relatedProducts?: Array<{
+      _key?: string;
       productForm?: string;
       productIdentifier?: { idValue?: string; productIDType?: string };
       productRelationCode?: string;
     }>;
     relatedWorks?: Array<{
+      _key?: string;
       workIdentifier?: { idValue?: string; workIDType?: string };
       workRelationCode?: string;
     }>;
@@ -490,6 +535,7 @@ export interface Book extends BarkparkSystemFields {
   };
   /** Subjects */
   subjects?: Array<{
+    _key?: string;
     mainSubject?: boolean;
     subjectCode?: string;
     subjectHeadingText?: string;
@@ -508,7 +554,9 @@ export interface Book extends BarkparkSystemFields {
   };
   /** Title detail */
   titleDetails?: Array<{
+    _key?: string;
     titleElements?: Array<{
+      _key?: string;
       partNumber?: string;
       sequenceNumber?: string;
       subtitle?: string;
@@ -546,7 +594,7 @@ export interface BossAbility extends BarkparkSystemFields {
 export interface BossType extends BarkparkSystemFields {
   _type: "bossType";
   /** The abilities this royal's arbiter can fire. References into the bossAbility collection. Order is the arbiter priority hint (missiles > lasers in the source). */
-  abilities?: Array<BarkparkReference>;
+  abilities?: Array<BarkparkReference & { _key?: string }>;
   /** Score / threat weight emitted on kill for the progression cluster. BossTypes.PRESTIGE[type]. */
   prestigeValue?: string;
   /** Boss progression rank. 1 = Prince (floor 4), 2 = Queen (floor 7), 3 = King (floor 10, unlocks the next floor). */
@@ -580,6 +628,7 @@ export interface CameraPreset extends BarkparkSystemFields {
   slug?: BarkparkSlug;
   /** Framing stances this preset cycles through (the E-key over-shoulder framing cycle). Each carries an additive FOV delta and an override chase distance. */
   stances?: Array<{
+    _key?: string;
     distance?: string;
     fovDelta?: string;
     stance?: "left" | "right" | "wide";
@@ -617,6 +666,7 @@ export interface CoordinatorLoop extends BarkparkSystemFields {
   _type: "coordinatorLoop";
   /** The load-bearing per-frame update sequence from godot/core/coordinator.gd step(). Order matters: each system reads the just-settled state of the systems above it. The clock ticks first; every gameplay system then pulls the dt channel matching its semantics. */
   steps?: Array<{
+    _key?: string;
     note?: string;
     order?: string;
     system?: string;
@@ -634,7 +684,11 @@ export interface EnemyType extends BarkparkSystemFields {
   /** Horizontal (XZ) distance band within which contact / attack proximity is judged. Web pursuit zeroes the Y component, so a hovering enemy still reaches a ground player. */
   contactBand?: { max?: string; min?: string };
   /** Weighted pickups this enemy can drop on death. Empty for most swarm types in the source port; modeled here for future loot tuning. */
-  dropTable?: Array<{ pickup?: BarkparkReference; weight?: string }>;
+  dropTable?: Array<{
+    _key?: string;
+    pickup?: BarkparkReference;
+    weight?: string;
+  }>;
   /** Archetype the enemy reads as. grunt/elite map to source ENEMY_STATS; bomber is the suicidal TNT lineage; flyer is the port-local DIVEBOMBER; technobot is the reserved robot lineage. */
   family?: "bomber" | "elite" | "flyer" | "grunt" | "technobot";
   /** Per-floor HP/damage scaling curve applied to this enemy. The Godot port composes wave/floor scaling on top of the base stat block. */
@@ -669,6 +723,7 @@ export interface Fagprat_fag extends BarkparkSystemFields {
   delvis?: number;
   /** Per trinn */
   grade_breakdown?: Array<{
+    _key?: string;
     count?: number;
     grade_label?: string;
     grade_slug?: string;
@@ -768,6 +823,7 @@ export interface GameClock extends BarkparkSystemFields {
   _type: "gameClock";
   /** The four dt channels GameClock exposes. Each consumer pulls the channel matching its semantics. Channels derive from one clamped real delta fed in once per frame at the top of Coordinator.step(). */
   channels?: Array<{
+    _key?: string;
     name?: "enemy_dt" | "physics_dt" | "player_dt" | "real_dt";
     note?: string;
     scaledBy?: string;
@@ -838,7 +894,7 @@ export interface MediaAsset extends BarkparkSystemFields {
   /** Primary collection */
   collection?: BarkparkReference;
   /** Collections */
-  collections?: Array<BarkparkReference>;
+  collections?: Array<BarkparkReference & { _key?: string }>;
   /** Description */
   description?: string;
   /** File info */
@@ -856,7 +912,11 @@ export interface MediaAsset extends BarkparkSystemFields {
   /** Media file ID */
   mediaFileId?: string;
   /** Related assets */
-  relatedAssets?: Array<{ relation?: string; target?: BarkparkReference }>;
+  relatedAssets?: Array<{
+    _key?: string;
+    relation?: string;
+    target?: BarkparkReference;
+  }>;
   /** Rights */
   rights?: {
     copyrightHolder?: string;
@@ -940,7 +1000,7 @@ export interface Paper extends BarkparkSystemFields {
   /** Goal */
   goal_id?: string;
   /** Related */
-  related?: Array<BarkparkReference>;
+  related?: Array<BarkparkReference & { _key?: string }>;
   /** Source Doc */
   source_doc?: string;
   /** Title */
@@ -1095,7 +1155,7 @@ export interface RunRuleset extends BarkparkSystemFields {
   /** Seconds between auto-spawned waves; paused during boss waves. Source WaveManager.AUTO_WAVE_INTERVAL. */
   autoWaveInterval?: string;
   /** The royals spawned at each boss wave, in order (Prince -> Queen -> King). References the bossType schema. */
-  bossSequence?: Array<BarkparkReference>;
+  bossSequence?: Array<BarkparkReference & { _key?: string }>;
   /** The wave-in-floor positions (1..wavesPerFloor) that are boss waves. Source WaveManager BOSS_WAVE_PRINCE/QUEEN/KING (4/7/10). */
   bossWaves?: Array<string>;
   /** Per-floor enemy count scaling curve. Source getFloorScaling count 1.2^(floor-1). */
@@ -1136,6 +1196,7 @@ export interface Sheet extends BarkparkSystemFields {
   locale?: string;
   /** Ordered list of worksheet tabs. Each tab carries its own grid layout metadata and a sparse cell map. */
   tabs?: Array<{
+    _key?: string;
     cells?: unknown;
     col_widths?: unknown;
     frozen_cols?: string;
@@ -1198,6 +1259,7 @@ export interface Task extends BarkparkSystemFields {
   _type: "task";
   /** Definition of done. The closing agent must set met=true with evidence (commit SHA, test name, URL) per criterion. */
   acceptance_criteria?: Array<{
+    _key?: string;
     criterion?: string;
     evidence?: string;
     met?: boolean;
@@ -1205,7 +1267,7 @@ export interface Task extends BarkparkSystemFields {
   /** Worker id holding the claim. Engine-written on claim, cleared on lease reap. Close does NOT clear it (last worker stays attributed). */
   assignee?: string;
   /** mediaAsset doc-ids: screenshots, logs, exports produced while working. Arrays of references do not server-expand; fetch each by id. */
-  attachments?: Array<BarkparkReference>;
+  attachments?: Array<BarkparkReference & { _key?: string }>;
   /** What this task is waiting for. Set when closing with lifecycle_status=blocked, or when filing a blocks edge. */
   blocked_reason?: string;
   /** Lease + fencing token. Read claim.epoch and pass it as observed_epoch on close. API is the single writer. */
@@ -1254,6 +1316,7 @@ export interface Task extends BarkparkSystemFields {
   title?: string;
   /** Append-only progress journal. Each claiming agent reads this for handoff context and appends terse entries (decisions, obstacles). Keep entries short — this is not compacted. */
   worklog?: Array<{
+    _key?: string;
     kind?: "decision" | "handoff" | "obstacle" | "progress";
     note?: string;
     ts?: string;
@@ -1269,7 +1332,7 @@ export interface Theme extends BarkparkSystemFields {
   /** Type system — sans for headings, the same sans for body (the port's HUD/menus stay sans-only; serif body is the doc-system convention, not the in-game UI). */
   fonts?: { body?: string; heading?: string };
   /** Named supporting colours pulled from the live arena — the neon/cyber set the world is actually lit and tinted with. Source nagrand_arena.gd (sky presets, beacon palette, floor accent, mote tints, mountain silhouette). */
-  palette?: Array<{ color?: string; name?: string }>;
+  palette?: Array<{ _key?: string; color?: string; name?: string }>;
   /** Human name for the theme singleton — the one palette + type system the whole game wears. AAA-minimal: hierarchy and restraint over a flat all-cyan data dump. */
   title?: string;
 }
@@ -1304,6 +1367,7 @@ export interface UpgradeCard extends BarkparkSystemFields {
   description?: string;
   /** What picking this card awards — one or more stat-point allocations and/or rune-stack grants. A plain stat card has one stat grant; El Granados grants a Damage AND a Magnetic stat point. */
   grants?: Array<{
+    _key?: string;
     kind?: "rune" | "stat";
     rune?: BarkparkReference;
     stat?: BarkparkReference;
@@ -1339,7 +1403,11 @@ export interface Vfx extends BarkparkSystemFields {
 export interface WaveTemplate extends BarkparkSystemFields {
   _type: "waveTemplate";
   /** The enemy types this wave spawns and how many of each. Source WaveManager._spawn_wave_enemies weighted rolls + per-wave count. */
-  enemyMix?: Array<{ count?: string; enemyType?: BarkparkReference }>;
+  enemyMix?: Array<{
+    _key?: string;
+    count?: string;
+    enemyType?: BarkparkReference;
+  }>;
   /** Whether this is a normal swarm wave or a boss wave. Source WaveManager boss-wave detection. */
   role?: "boss" | "normal";
   /** URL-safe identifier for this wave template. */

@@ -69,13 +69,12 @@ defmodule BarkparkWeb.QueryController do
           bad = unsupported_read_perspective(params) ->
             refuse_read_perspective(conn, bad)
 
-          # Owner ruling #53 (2026-10-03): `?limit=abc` used to answer 200 with
-          # the default page and `?offset=abc` read as page one. A non-integer is
-          # now a 400 naming the parameter; an out-of-range integer is still
-          # clamped below. Same position as the perspective refusal: after the
-          # existence-hiding 404, so it cannot become an existence probe.
+          # Owner ruling #53: a malformed ?limit/?offset/?fields/?order is a 400, after the 404.
           bad = StrictReadParams.malformed_int(params, ["limit", "offset"]) ->
             StrictReadParams.refuse_int(conn, bad)
+
+          bad = StrictReadParams.malformed_shape(params, ["fields", "order"]) ->
+            StrictReadParams.refuse_shape(conn, bad)
 
           true ->
             query_index(conn, dataset, type, params)
@@ -673,7 +672,9 @@ defmodule BarkparkWeb.QueryController do
   (existence-hiding, like `backlinks`).
   """
   def related(conn, %{"dataset" => dataset, "id" => id} = params) do
-    if preview?(conn) or authed?(conn) do
+    # The existence gate first (anon 404s), then a non-integer ?limit is a 400.
+    with true <- (preview?(conn) or authed?(conn)) || {:error, :not_found},
+         nil <- StrictReadParams.refuse_malformed_int(conn, params, ["limit"]) do
       # See `read_region/3`. Both legs of the fusion (the tags_meta SQL and
       # `reverse_referencers/2`) can be refused a checkout, and an empty
       # `related` list is indistinguishable from a genuinely unrelated document.
@@ -690,8 +691,6 @@ defmodule BarkparkWeb.QueryController do
           syncTags: ["bp:ds:#{dataset}:related:#{id}"]
         })
       end)
-    else
-      {:error, :not_found}
     end
   end
 
@@ -903,6 +902,7 @@ defmodule BarkparkWeb.QueryController do
   main_tag_match}` — the title COLUMN, and the matched (strongest) entry's
   strength/rationale (NULL for a legacy flat carrier). The generic `order=`
   grammar cannot express a parameterized per-tag order — dedicated read only.
+  Paged: `?limit` (default 100, max 1000), `?offset`, `hasMore`, `nextOffset`.
 
   Published-only (`published_only: true` — same by-design posture as
   `tag_browse`); tenancy threads `scope_opts/1` exactly like `backlinks/2`;
@@ -910,7 +910,8 @@ defmodule BarkparkWeb.QueryController do
   (existence-hiding).
   """
   def tag_docs(conn, %{"dataset" => dataset, "tag" => tag} = params) do
-    if preview?(conn) or authed?(conn) do
+    with true <- (preview?(conn) or authed?(conn)) || {:error, :not_found},
+         nil <- StrictReadParams.refuse_malformed_int(conn, params, ["limit", "offset"]) do
       # See `read_region/3`. Same derivation as `tag_browse/2`; an empty
       # `documents` list here says "no document carries this tag".
       read_region(:tag_docs, "tag_docs/2 (dataset=#{inspect(dataset)} tag=#{inspect(tag)})", fn ->
@@ -919,16 +920,14 @@ defmodule BarkparkWeb.QueryController do
             tag,
             parse_types(params["type"]),
             dataset,
-            [order: :strength, published_only: true] ++ scope_opts(conn)
+            Content.TagDocsPage.read_opts(params) ++ scope_opts(conn)
           )
 
         json(conn, %{
-          result: %{tag: tag, documents: docs, count: length(docs)},
+          result: Content.TagDocsPage.result(tag, docs, params),
           syncTags: ["bp:ds:#{dataset}:tags:#{tag}"]
         })
       end)
-    else
-      {:error, :not_found}
     end
   end
 
@@ -1001,11 +1000,12 @@ defmodule BarkparkWeb.QueryController do
 
       true ->
         cond do
-          # AFTER the two existence-hiding 404s above, never before — otherwise the
-          # refusal answers "this document exists but your perspective is wrong" to
-          # a caller the endpoint is meant to tell nothing. Same ordering as counts/2.
+          # AFTER the two existence-hiding 404s above, so no refusal says the document exists.
           bad = unsupported_read_perspective(params) ->
             refuse_read_perspective(conn, bad)
+
+          bad = StrictReadParams.malformed_shape(params, ["fields"]) ->
+            StrictReadParams.refuse_shape(conn, bad)
 
           true ->
             show_doc(conn, dataset, type, doc_id, params)

@@ -446,6 +446,52 @@ func TestRunImportRefusesExistingIDsUnlessOverwrite(t *testing.T) {
 	}
 }
 
+// MISSING. --missing creates only the ids the target lacks: a held id is
+// skipped, not refused and not replaced, and the dry run predicts the same.
+func TestRunImportMissingCreatesOnlyAbsentIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "backup.ndjson")
+	lines := `{"_id":"a","_type":"post","title":"backup a"}` + "\n" + `{"_id":"b","_type":"post","title":"backup b"}` + "\n"
+	if err := os.WriteFile(path, []byte(lines), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dst := newImportFakeServer(t)
+	dst.seed("a", "post", map[string]any{"title": "already here"})
+
+	code, stdout, stderr := runImportForTest(t, dst.ctx(), globals{dryRun: true}, path, "--missing")
+	if code != exitOK {
+		t.Fatalf("--missing --dry-run exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "1 to create, 0 to overwrite, 1 to skip") {
+		t.Errorf("dry-run stdout = %q, want 1 to create and 1 to skip", stdout)
+	}
+	if len(dst.requests) != 0 {
+		t.Fatalf("dry run sent %d mutate requests, want 0", len(dst.requests))
+	}
+
+	code, stdout, stderr = runImportForTest(t, dst.ctx(), globals{}, path, "--missing")
+	if code != exitOK {
+		t.Fatalf("--missing exit = %d; stdout=%s stderr=%s", code, stdout, stderr)
+	}
+	if !strings.Contains(stdout, "(1 created, 0 overwritten, 1 skipped)") {
+		t.Errorf("stdout = %q, want 1 created and 1 skipped", stdout)
+	}
+	if len(dst.requests) != 1 {
+		t.Fatalf("mutate requests = %d, want 1", len(dst.requests))
+	}
+	body := string(dst.requests[0].body)
+	if !strings.Contains(body, `"b"`) || strings.Contains(body, `"a"`) {
+		t.Errorf("mutate body = %s, want only b", body)
+	}
+	if got := string(dst.docs["a"]["title"]); got != `"already here"` {
+		t.Errorf("a title = %s after --missing, want the target's own", got)
+	}
+
+	code, _, stderr = runImportForTest(t, dst.ctx(), globals{}, path, "--missing", "--overwrite")
+	if code != exitUsage {
+		t.Errorf("--missing --overwrite exit = %d, want %d; stderr=%s", code, exitUsage, stderr)
+	}
+}
+
 // BATCHING (criterion 3). No request carries more than 1000 mutations or more
 // bytes than the cap, and a published row's two mutations never split.
 func TestRunImportBatchesStayUnderMutateLimits(t *testing.T) {

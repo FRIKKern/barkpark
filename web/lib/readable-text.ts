@@ -2,18 +2,32 @@
  * Pick a readable text colour for a cell whose background is an arbitrary
  * API-supplied CSS colour. Sheet cells carry a fixed zinc text class, so a dark
  * fill in light mode (or a light fill in dark mode) renders near-invisible; this
- * derives a high-contrast override from the background's WCAG relative
- * luminance. Parses `#rgb` / `#rrggbb` and `rgb()/rgba()`; anything else (named
+ * returns whichever of dark (#111) or light (#f5f5f5) text has the higher WCAG
+ * contrast ratio against the background. Parses `#rgb` / `#rrggbb` and `rgb()/rgba()`; anything else (named
  * colours, hsl, gradients) returns undefined so the caller leaves the cell's
  * default text class untouched.
  */
 export function readableText(bg: string): string | undefined {
   const rgb = parseColor(bg);
   if (!rgb) return undefined;
-  const [r, g, b] = rgb;
-  const L = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
-  return L > 0.4 ? "#111" : "#f5f5f5";
+  const L = luminance(rgb);
+  const dark = contrast(L, DARK_L);
+  const light = contrast(L, LIGHT_L);
+  return dark >= light ? "#111" : "#f5f5f5";
 }
+
+/** WCAG relative luminance of an sRGB colour. */
+function luminance([r, g, b]: [number, number, number]): number {
+  return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+}
+
+/** WCAG contrast ratio between two relative luminances. */
+function contrast(a: number, b: number): number {
+  return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+}
+
+const DARK_L = luminance([0x11, 0x11, 0x11]);
+const LIGHT_L = luminance([0xf5, 0xf5, 0xf5]);
 
 /** Linearise an sRGB channel (0–255) for the WCAG luminance formula. */
 function linear(channel: number): number {

@@ -313,6 +313,22 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
 
       assert map_size(hd(content["tabs"])["col_widths"]) == max_col
     end
+
+    test "a customWidth=\"false\" default-width <col> run is skipped" do
+      # LibreOffice writes default-width runs like this one; only the
+      # resized column is stored.
+      {:ok, binary} = XlsxExport.to_binary(%{})
+
+      content =
+        binary
+        |> patch_cols(
+          ~s(<cols><col min="1" max="1025" width="11.5" customWidth="false"/>) <>
+            ~s(<col min="2" max="2" width="20" customWidth="true"/></cols>)
+        )
+        |> import!()
+
+      assert hd(content["tabs"])["col_widths"] == %{"2" => 140}
+    end
   end
 
   # Rebuild an exported package with a <cols> block spliced in before
@@ -592,6 +608,20 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
         |> import!()
 
       assert hd(content["tabs"])["row_heights"] == %{"2" => 40}
+    end
+
+    test "a LibreOffice customHeight=\"true\" row height imports; \"false\" drops" do
+      # xsd:boolean also spells true as "true", which LibreOffice writes.
+      binary =
+        [%Sheet{name: "H", rows: [["a"], ["b"]], row_heights: %{2 => 30}}]
+        |> write_xlsx()
+
+      spell = fn to -> rewrite_sheet1(binary, &String.replace(&1, ~s(customHeight="1"), to)) end
+      as_true = spell.(~s(customHeight="true"))
+      as_false = spell.(~s(customHeight="false"))
+
+      assert hd(import!(as_true)["tabs"])["row_heights"] == %{"2" => 40}
+      refute Map.has_key?(hd(import!(as_false)["tabs"]), "row_heights")
     end
   end
 
@@ -1132,6 +1162,67 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
       imported = import!(binary)
 
       assert cell(imported, 0, "A1")["f"] == ~S/AVERAGE(A2:A3)&" AVG("/
+    end
+  end
+
+  # ── _xlfn. future-function prefix (export + import) ─────────────────────────
+
+  describe "_xlfn. prefix" do
+    test "export prefixes newer functions in sheet1.xml; a string literal stays as written" do
+      content = %{
+        "tabs" => [
+          %{
+            "name" => "Xl",
+            "cells" => %{
+              "A1" => %{"v" => 3},
+              "A2" => %{"v" => 1},
+              "A3" => %{"v" => 2},
+              "B1" => %{"f" => "XLOOKUP(1,A1:A3,A1:A3)", "v" => 1, "t" => "n"},
+              "B2" => %{"f" => ~s|TEXTJOIN(",",1,SORT(A1:A3))&"_xlfn. XLOOKUP("|}
+            }
+          }
+        ]
+      }
+
+      {:ok, binary} = XlsxExport.to_binary(content)
+      xml = sheet1_xml(binary)
+
+      assert xml =~ "<f>_xlfn.XLOOKUP(1,A1:A3,A1:A3)</f>"
+      assert xml =~ ~s|<f>_xlfn.TEXTJOIN(",",1,_xlfn._xlws.SORT(A1:A3))&amp;"_xlfn. XLOOKUP("</f>|
+
+      imported = import!(binary)
+      assert cell(imported, 0, "B1")["f"] == "XLOOKUP(1,A1:A3,A1:A3)"
+      assert cell(imported, 0, "B2")["f"] == ~s|TEXTJOIN(",",1,SORT(A1:A3))&"_xlfn. XLOOKUP("|
+    end
+
+    test "an Excel file's _xlfn._xlws.SORT imports bare and computes, not stale" do
+      content =
+        [
+          %Sheet{
+            name: "Xl",
+            rows: [
+              [3, {:formula, "_xlfn._xlws.SORT(A1:A3)", value: 1}],
+              [1, {:formula, ~s|_xlfn.TEXTJOIN(",",1,_xlfn._xlws.SORT(A1:A3))|}],
+              [2, {:formula, ~s|_xlfn.CONCAT("_xlfn.","ab")|}]
+            ]
+          }
+        ]
+        |> write_xlsx()
+        |> import!()
+
+      assert cell(content, 0, "B1")["f"] == "SORT(A1:A3)"
+      assert cell(content, 0, "B2")["f"] == ~s|TEXTJOIN(",",1,SORT(A1:A3))|
+      assert cell(content, 0, "B3")["f"] == ~s|CONCAT("_xlfn.","ab")|
+
+      recomputed = Engine.recompute(content)
+      cells = get_in(recomputed, ["tabs", Access.at(0), "cells"])
+
+      # B1 kept Excel's cached value: a name the engine does not know would
+      # leave it stale with stale_fn; the bare SORT is known, so it computes.
+      refute Map.has_key?(cells["B1"], "stale")
+      refute Map.has_key?(cells["B1"], "stale_fn")
+      assert cells["B2"]["v"] == "1,2,3"
+      assert cells["B3"]["v"] == "_xlfn.ab"
     end
   end
 end

@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-import { createContext, useContext, useEffect, type JSX, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, type JSX, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   BarkparkEdgeRuntimeError,
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -53,18 +55,43 @@ function assertNotEdge(): void {
 
 const ClientContext = createContext<BarkparkClient | null>(null)
 
-export interface BarkparkLiveProps {
+/** What the stream listens to: passed to `client.listen(type, filter, listenOptions)`. */
+export interface LiveListenArgs {
+  /** Refresh only for mutations to documents of this type. Default: every type. */
+  type?: string
+  /** Refresh only for documents matching this equality filter. */
+  filter?: ListenFilter
+  /** Passed to `client.listen()` as is, e.g. a GROQ `query`. */
+  listenOptions?: ListenOptions
+}
+
+function pickListenArgs(src: LiveListenArgs): LiveListenArgs {
+  const out: LiveListenArgs = {}
+  if (src.type !== undefined) out.type = src.type
+  if (src.filter !== undefined) out.filter = src.filter
+  if (src.listenOptions !== undefined) out.listenOptions = src.listenOptions
+  return out
+}
+
+export interface BarkparkLiveProps extends LiveListenArgs {
   /** Override the client provided via BarkparkLiveProvider. */
   client?: BarkparkClient
   /** Debounce window for router.refresh() in ms. Default 500. */
   debounceMs?: number
   /** Dev-only "no SSE event in N ms" warning. 0 disables. Default 5000. */
   devWarnMs?: number
+  /** Refresh (debounced) when the tab regains focus or becomes visible. Default true. */
+  refreshOnFocus?: boolean
+  /** Called with the error when the listen stream dies; updates stop until remount. */
+  onError?: (err: unknown) => void
 }
 
 /**
  * Mounts a server-sent-events subscription to the configured Barkpark client and
- * triggers a debounced `router.refresh()` on each event. Renders nothing.
+ * triggers a debounced `router.refresh()` on each mutation event (the welcome
+ * frame sent on connect does not refresh). Renders nothing. Pass `type`,
+ * `filter` or `listenOptions` to refresh only for the page's own content; an
+ * equal inline value on a re-render keeps the open stream.
  *
  * Edge guard: throws synchronously in render AND inside the subscription when
  * `@barkpark/core`'s {@link detectEdgeRuntime} returns a signal. A plain browser
@@ -93,27 +120,55 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const client = props.client ?? ctxClient
   const debounceMs = props.debounceMs ?? DEBOUNCE_MS
   const devWarnMs = props.devWarnMs ?? DEV_FIRST_EVENT_WARN_MS
+  const refreshOnFocus = props.refreshOnFocus ?? true
+  // Refs, so an inline onError, a new router object or an inline filter does
+  // not tear down and reopen the stream on every render. This effect runs
+  // before the subscribe effect below, so a reopen reads the newest values.
+  const onErrorRef = useRef(props.onError)
+  const routerRef = useRef(router)
+  const listenArgsRef = useRef<LiveListenArgs>(pickListenArgs(props))
+  useEffect(() => {
+    onErrorRef.current = props.onError
+    routerRef.current = router
+    listenArgsRef.current = pickListenArgs(props)
+  })
+  // An inline filter array or options object is a new reference on every
+  // render, so the stream is keyed on their JSON: an equal value keeps the
+  // stream, a changed one reopens it once.
+  const listenKey = JSON.stringify([
+    props.type ?? null,
+    props.filter ?? null,
+    props.listenOptions ?? null,
+  ])
 
   useEffect(() => {
     if (client === null) return undefined
     return startLiveSubscription({
       client,
+      ...listenArgsRef.current,
       refresh: () => {
-        router.refresh()
+        routerRef.current.refresh()
       },
       debounceMs,
       devWarnMs,
+      refreshOnFocus,
+      onError: (err) => {
+        if (onErrorRef.current !== undefined) onErrorRef.current(err)
+        else warnTerminated(err)
+      },
     })
-  }, [client, router, debounceMs, devWarnMs])
+  }, [client, debounceMs, devWarnMs, refreshOnFocus, listenKey])
 
   return null
 }
 
-export interface BarkparkLiveProviderProps {
+export interface BarkparkLiveProviderProps extends LiveListenArgs {
   client: BarkparkClient
   children?: ReactNode
   debounceMs?: number
   devWarnMs?: number
+  refreshOnFocus?: boolean
+  onError?: (err: unknown) => void
 }
 
 /**
@@ -139,9 +194,11 @@ export interface BarkparkLiveProviderProps {
  * }
  */
 export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Element {
-  const liveProps: BarkparkLiveProps = { client: props.client }
+  const liveProps: BarkparkLiveProps = { client: props.client, ...pickListenArgs(props) }
   if (props.debounceMs !== undefined) liveProps.debounceMs = props.debounceMs
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
+  if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
+  if (props.onError !== undefined) liveProps.onError = props.onError
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -150,11 +207,15 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   )
 }
 
-export interface StartLiveOpts {
+export interface StartLiveOpts extends LiveListenArgs {
   client: BarkparkClient
   refresh: () => void
   debounceMs?: number
   devWarnMs?: number
+  /** Default true: window `focus`, or `visibilitychange` to visible, schedules a refresh. */
+  refreshOnFocus?: boolean
+  /** Receives the error that ended the listen loop. Without it, development builds warn. */
+  onError?: (err: unknown) => void
 }
 
 function isProductionEnv(): boolean {
@@ -162,6 +223,12 @@ function isProductionEnv(): boolean {
     typeof process !== 'undefined' &&
     (process as { env?: Record<string, string | undefined> }).env?.NODE_ENV === 'production'
   )
+}
+
+function warnTerminated(err: unknown): void {
+  if (!isProductionEnv()) {
+    console.warn('@barkpark/nextjs <BarkparkLive /> SSE subscription terminated:', err)
+  }
 }
 
 type HotApi = { dispose?: (cb: () => void) => void }
@@ -189,7 +256,12 @@ function getHotApi(): HotApi | undefined {
  * Layer 2 of the edge guard — duplicate of the render-time check so callers wiring this
  * directly (e.g. from a non-React surface) are also protected.
  *
- * Teardown triggers: caller invokes returned fn, `beforeunload` fires, HMR dispose fires.
+ * Teardown triggers: caller invokes returned fn, HMR dispose fires.
+ * `pagehide` only closes the stream: a page kept in the back-forward cache
+ * comes back with `pageshow` (`persisted: true`), which opens a new one, since
+ * React does not re-run the effect for a restored page. (It used `beforeunload`,
+ * which also fires before a page enters that cache, so Back returned a page
+ * with a closed stream.)
  * Core's client.listen() owns exponential-backoff reconnect, so this layer
  * only coordinates React/lifecycle teardown.
  */
@@ -197,13 +269,101 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   assertNotEdge()
   const debounceMs = opts.debounceMs ?? DEBOUNCE_MS
   const devWarnMs = opts.devWarnMs ?? DEV_FIRST_EVENT_WARN_MS
+  const refreshOnFocus = opts.refreshOnFocus ?? true
+  const hasWindow = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+  const hasDocument =
+    typeof document !== 'undefined' && typeof document.addEventListener === 'function'
 
   let disposed = false
   let firstEventReceived = false
   let timerId: ReturnType<typeof setTimeout> | null = null
   let warnTimerId: ReturnType<typeof setTimeout> | null = null
+  let handle: ReturnType<BarkparkClient['listen']> | null = null
+  // Bumped on every close, so a closed stream's consumer loop stops acting.
+  let generation = 0
 
-  const handle = opts.client.listen()
+  const scheduleRefresh = (): void => {
+    if (timerId !== null) clearTimeout(timerId)
+    timerId = setTimeout(() => {
+      timerId = null
+      if (!disposed) opts.refresh()
+    }, debounceMs)
+  }
+
+  // Returning to the tab may have missed events (a sleeping laptop, a throttled
+  // background tab), so it refreshes. focus and visibilitychange often fire
+  // together; the debounce turns them into one refresh.
+  const onFocus = (): void => {
+    if (disposed) return
+    if (hasDocument && document.visibilityState === 'hidden') return
+    scheduleRefresh()
+  }
+
+  // Fire-and-forget consumer loop: errors are handled INSIDE (the catch
+  // below), so the promise is deliberately unawaited — `void` marks that
+  // intent for the linter. Any event proves the stream is alive (it silences
+  // the dev warning), but only a mutation bumps the debounce window: the
+  // server sends a welcome frame on every connect, and refreshing on it
+  // would cost a wasted server render on each page load and reconnect.
+  const openStream = (): void => {
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
+    handle = current
+    const gen = generation
+    void (async () => {
+      try {
+        for await (const evt of current) {
+          if (disposed || gen !== generation) return
+          firstEventReceived = true
+          if (evt.type !== 'mutation') continue
+          scheduleRefresh()
+        }
+      } catch (e) {
+        if (disposed || gen !== generation) return
+        // A dead stream is reported in production too, so the page can say so.
+        if (opts.onError !== undefined) opts.onError(e)
+        else warnTerminated(e)
+      }
+    })()
+  }
+
+  const closeStream = (): void => {
+    generation += 1
+    if (timerId !== null) {
+      clearTimeout(timerId)
+      timerId = null
+    }
+    if (warnTimerId !== null) {
+      clearTimeout(warnTimerId)
+      warnTimerId = null
+    }
+    if (handle !== null) {
+      handle.unsubscribe()
+      handle = null
+    }
+  }
+
+  const onPageHide = (): void => {
+    if (!disposed) closeStream()
+  }
+
+  const onPageShow = (e: PageTransitionEvent): void => {
+    if (disposed || !e.persisted || handle !== null) return
+    openStream()
+  }
+
+  const teardown = (): void => {
+    if (disposed) return
+    disposed = true
+    closeStream()
+    if (hasWindow) {
+      window.removeEventListener('pagehide', onPageHide)
+      window.removeEventListener('pageshow', onPageShow)
+      window.removeEventListener('focus', onFocus)
+    }
+    if (hasDocument) document.removeEventListener('visibilitychange', onFocus)
+  }
+
+  openStream()
 
   if (devWarnMs > 0 && !isProductionEnv()) {
     warnTimerId = setTimeout(() => {
@@ -215,58 +375,17 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
     }, devWarnMs)
   }
 
-  const teardown = (): void => {
-    if (disposed) return
-    disposed = true
-    if (timerId !== null) {
-      clearTimeout(timerId)
-      timerId = null
-    }
-    if (warnTimerId !== null) {
-      clearTimeout(warnTimerId)
-      warnTimerId = null
-    }
-    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
-      window.removeEventListener('beforeunload', onBeforeUnload)
-    }
-    handle.unsubscribe()
+  if (hasWindow) {
+    window.addEventListener('pagehide', onPageHide)
+    window.addEventListener('pageshow', onPageShow)
+    if (refreshOnFocus) window.addEventListener('focus', onFocus)
   }
-
-  const onBeforeUnload = (): void => {
-    teardown()
-  }
-
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('beforeunload', onBeforeUnload)
-  }
+  if (refreshOnFocus && hasDocument) document.addEventListener('visibilitychange', onFocus)
 
   const hot = getHotApi()
   if (hot?.dispose !== undefined) {
     hot.dispose(teardown)
   }
-
-  // Fire-and-forget consumer loop: errors are handled INSIDE (the catch
-  // below), so the promise is deliberately unawaited — `void` marks that
-  // intent for the linter. The loop body ignores the event payload (any
-  // event just bumps the debounce window), hence the unnamed iteration.
-  void (async () => {
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
-      for await (const _evt of handle) {
-        if (disposed) return
-        firstEventReceived = true
-        if (timerId !== null) clearTimeout(timerId)
-        timerId = setTimeout(() => {
-          timerId = null
-          if (!disposed) opts.refresh()
-        }, debounceMs)
-      }
-    } catch (e) {
-      if (!disposed && !isProductionEnv()) {
-        console.warn('@barkpark/nextjs <BarkparkLive /> SSE subscription terminated:', e)
-      }
-    }
-  })()
 
   return teardown
 }

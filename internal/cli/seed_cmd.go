@@ -245,15 +245,15 @@ func (f *seedField) UnmarshalJSON(data []byte) error {
 	// `of` by reflection — including nested `fields`, which recurse back through
 	// this method — while `of` arrives raw for shape-aware handling below.
 	type rawSeedField struct {
-		Name       string                     `json:"name"`
-		Type       string                     `json:"type"`
-		Options    []string                   `json:"options"`
-		RefType    string                     `json:"refType"`
-		Fields     []seedField                `json:"fields"`
-		Of         json.RawMessage            `json:"of"`
-		To         json.RawMessage            `json:"to"`
-		Format     string                     `json:"format"`
-		Validation map[string]json.RawMessage `json:"validation"`
+		Name       string          `json:"name"`
+		Type       string          `json:"type"`
+		Options    []string        `json:"options"`
+		RefType    string          `json:"refType"`
+		Fields     []seedField     `json:"fields"`
+		Of         json.RawMessage `json:"of"`
+		To         json.RawMessage `json:"to"`
+		Format     string          `json:"format"`
+		Validation json.RawMessage `json:"validation"`
 	}
 	var r rawSeedField
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -272,9 +272,47 @@ func (f *seedField) UnmarshalJSON(data []byte) error {
 	}
 	f.Fields = r.Fields
 	f.Format = r.Format
-	f.Validation = r.Validation
+	f.Validation = decodeValidation(r.Validation)
 	f.Of = decodeOfShape(r.Of)
 	return nil
+}
+
+// decodeValidation reads a field's `validation`, which the server takes as one
+// rule map or a list of rule maps (Content.Validation). A list merges its maps
+// in order, a later key winning, so the `pattern` lookup in fakeValue sees a
+// pattern whichever map carries it. Any other shape yields no rules rather than
+// failing the parse of every schema in the dataset.
+func decodeValidation(raw json.RawMessage) map[string]json.RawMessage {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return nil
+	}
+	switch trimmed[0] {
+	case '{':
+		var one map[string]json.RawMessage
+		if json.Unmarshal(trimmed, &one) != nil {
+			return nil
+		}
+		return one
+	case '[':
+		var many []json.RawMessage
+		if json.Unmarshal(trimmed, &many) != nil {
+			return nil
+		}
+		merged := map[string]json.RawMessage{}
+		for _, item := range many {
+			var rules map[string]json.RawMessage
+			if json.Unmarshal(item, &rules) != nil {
+				continue
+			}
+			for k, v := range rules {
+				merged[k] = v
+			}
+		}
+		return merged
+	default:
+		return nil
+	}
 }
 
 // decodeRefTarget returns the first target type of a reference's `to`, which a
@@ -390,18 +428,20 @@ func fakeValue(f seedField, n int) any {
 	switch f.Type {
 	case "string":
 		// A pattern → a value that matches it (the server enforces it on
-		// publish); else a readable label.
+		// publish); else a readable label. Either is then fitted to the
+		// field's min, max and length rules.
+		v := fmt.Sprintf("%s %d", titleCase(f.Name), n)
 		if raw, hasPattern := f.Validation["pattern"]; hasPattern {
-			if v, ok := patternedString(raw, f.Name, n); ok {
-				return v
+			v = fmt.Sprintf("%s-%d", slugify(f.Name), n)
+			if p, ok := patternedString(raw, f.Name, n); ok {
+				v = p
 			}
-			return fmt.Sprintf("%s-%d", slugify(f.Name), n)
 		}
-		return fmt.Sprintf("%s %d", titleCase(f.Name), n)
+		return boundedString(f.Validation, v, n)
 	case "slug":
 		return fmt.Sprintf("%s-%d", slugify(f.Name), n)
 	case "text":
-		return fmt.Sprintf("Sample %s content for seed document %d. Replace me.", f.Name, n)
+		return boundedString(f.Validation, fmt.Sprintf("Sample %s content for seed document %d. Replace me.", f.Name, n), n)
 	case "richText":
 		// richText is Portable Text — an ARRAY of block nodes, not a plain string.
 		// A plain string here would not render through @barkpark/react's
@@ -426,7 +466,7 @@ func fakeValue(f seedField, n int) any {
 			},
 		}
 	case "number":
-		return n
+		return boundedNumber(f.Validation, n)
 	case "boolean":
 		return n%2 == 0
 	case "datetime":

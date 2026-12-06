@@ -15,7 +15,8 @@ defmodule Barkpark.Content.SelectOptions do
 
   Every shape normalises to `[%{value: String.t(), label: String.t()}]`.
   Sanity's own shape, `"options": {"list": […], "layout": "radio"}`, carries
-  the same list; `list/1` reads it from either shape. A `"layout": "radio"`
+  the same list; `list/1` reads it from either shape, and `normalize/1` and
+  `values/1` read it through `list/1`, so either shape gives the same options. A `"layout": "radio"`
   on the field, or Sanity's `options.layout: "radio"`, asks for a radio group
   instead of a `<select>`; `radio?/1` reads both from a raw field map or a
   `%Field{}` struct.
@@ -42,6 +43,7 @@ defmodule Barkpark.Content.SelectOptions do
     |> Enum.reject(&is_nil/1)
   end
 
+  def normalize(%{} = opts), do: opts |> list() |> normalize()
   def normalize(_), do: []
 
   @doc "The stored values, in declaration order — what `val in values(opts)` tests."

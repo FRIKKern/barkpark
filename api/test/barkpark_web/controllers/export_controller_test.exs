@@ -152,4 +152,66 @@ defmodule BarkparkWeb.ExportControllerTest do
     refute Map.has_key?(d, "ssn")
     assert d["body"] == "ok"
   end
+
+  defp typed_export(query) do
+    scoped_conn()
+    |> put_req_header("authorization", "Bearer exp-admin-token")
+    |> get("/v1/data/export/#{@dataset}?perspective=raw&" <> query)
+  end
+
+  defp ids(conn) do
+    conn.resp_body
+    |> String.split("\n", trim: true)
+    |> Enum.map(&Jason.decode!(&1)["_id"])
+    |> Enum.sort()
+  end
+
+  describe "?type filter" do
+    setup do
+      Content.upsert_schema(
+        %{"name" => "author", "title" => "Author", "visibility" => "public", "fields" => []},
+        @dataset
+      )
+
+      {:ok, _} =
+        Content.create_document(
+          "author",
+          %{"doc_id" => "drafts.a1", "title" => "A1", "content" => %{}},
+          @dataset
+        )
+
+      :ok
+    end
+
+    test "a blank ?type= streams every document" do
+      conn = typed_export("type=")
+
+      assert conn.status == 200
+      assert ids(conn) == ["drafts.a1", "drafts.p1", "drafts.s1"]
+    end
+
+    test "?type=post,author streams both types and nothing else" do
+      conn = typed_export("type=post,author")
+
+      assert conn.status == 200
+      assert ids(conn) == ["drafts.a1", "drafts.p1"]
+    end
+
+    test "51 type names is a 400 before the stream starts" do
+      names = Enum.map_join(1..51, ",", &"t#{&1}")
+      conn = typed_export(URI.encode_query(%{"type" => names}))
+
+      assert conn.status == 400
+      refute conn.state == :chunked
+      assert Jason.decode!(conn.resp_body)["error"]["code"] == "invalid_filter"
+    end
+
+    test "an invalid type name is a 400 before the stream starts" do
+      conn = typed_export(URI.encode_query(%{"type" => "post,no such type"}))
+
+      assert conn.status == 400
+      refute conn.state == :chunked
+      assert Jason.decode!(conn.resp_body)["error"]["code"] == "invalid_filter"
+    end
+  end
 end

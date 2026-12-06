@@ -379,6 +379,8 @@ PYEOF
   # 2026-09-16 by gates-r20b (task-690e90b601f5b276), because the sentence above
   # sits under a main-collapse heading and a reader will otherwise apply the
   # main-collapse remedy to a workflow that does not have that disease:
+  #   (AMENDED 2026-12-04, task-829e9fb33d04b516: web-fork-drift.yml now
+  #   carries the main-collapse marker; the reading below is of 2026-09-16.)
   #   * web-fork-drift.yml is NOT one of the main-collapse workflows
   #     (`grep -l 'main-collapse: harness-ok' .github/workflows/*.yml` does not
   #     list it), and its main concurrency group has been PER-SHA since #15730

@@ -107,6 +107,46 @@ function assertPathSegment(value: unknown, field: string): void {
   )
 }
 
+/**
+ * Path + query string for a GROQ read: `/v1/data/groq/{ds}?query=…&$name=<JSON>`,
+ * the GET form GroqController reads. `returnQuery=false` keeps the echoed query
+ * out of a response the caller already holds. A GROQ read names no document,
+ * so `id` or a filter `query` alongside it is a caller bug, refused here.
+ */
+function groqPath(dataset: string, opts: BarkparkFetchOptions, perspective?: string): string {
+  if (opts.id !== undefined || opts.query !== undefined) {
+    throw new BarkparkValidationError('barkparkFetch: groq cannot be combined with id or query', {
+      field: 'groq',
+    })
+  }
+  if (typeof opts.groq !== 'string' || opts.groq.trim().length === 0) {
+    throw new BarkparkValidationError('barkparkFetch: groq must be a non-empty string', {
+      field: 'groq',
+    })
+  }
+  const parts = [`query=${encodeURIComponent(opts.groq)}`]
+  const params: unknown = opts.params ?? {}
+  if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+    throw new BarkparkValidationError('barkparkFetch: params must be an object', {
+      field: 'params',
+    })
+  }
+  for (const [name, value] of Object.entries(params)) {
+    // JSON.stringify(undefined) is undefined: the server would read the text
+    // "undefined" and refuse it, so name the bad param here instead.
+    const json = value === undefined ? undefined : JSON.stringify(value)
+    if (json === undefined) {
+      throw new BarkparkValidationError(`barkparkFetch: params.${name} is not JSON`, {
+        field: 'params',
+      })
+    }
+    parts.push(`$${encodeURIComponent(name)}=${encodeURIComponent(json)}`)
+  }
+  if (perspective !== undefined) parts.push(`perspective=${encodeURIComponent(perspective)}`)
+  parts.push('returnQuery=false')
+  return `/v1/data/groq/${encodeURIComponent(dataset)}?${parts.join('&')}`
+}
+
 function buildUrl(
   cfg: BarkparkServerConfig,
   opts: BarkparkFetchOptions,
@@ -116,6 +156,7 @@ function buildUrl(
   const baseUrl = client.config.projectUrl.replace(/\/+$/, '')
   const scope = resolveScopePrefix(cfg)
   const dataset = client.config.dataset
+  if (opts.groq !== undefined) return `${baseUrl}${scope}${groqPath(dataset, opts, perspective)}`
   if (opts.id !== undefined) {
     if (opts.type === undefined || opts.type.length === 0) {
       throw new BarkparkValidationError('barkparkFetch: id requires type', { field: 'type' })
@@ -615,7 +656,8 @@ function throwDecodedBody(response: Response, raw: string, url: string): never {
 
 /**
  * Phase 5 v0.1 fetch helper. Branches on `draftMode()`:
- *   - !isEnabled → cache: 'force-cache' + next.tags = [bp:ds:<ds>:_all, ...userTags, ...syncTags]
+ *   - !isEnabled → cache: 'force-cache' + next.tags = [bp:ds:<ds>:_all, ...userTags, ...syncTags];
+ *                  with opts.revalidate set, next.revalidate instead of cache (Next takes one)
  *   - isEnabled  → cache: 'no-store'   (NEVER set next.tags — Next 15.5.15 silently ignores tags
  *                  on no-store and breaks the SWR / revalidate contract; docs/decisions/0003-sync-tags.md)
  *                + perspective=drafts query param + Authorization: Bearer ${serverToken}
@@ -648,8 +690,11 @@ export async function barkparkFetchInner<T = unknown>(
   // Order: [dsTag, typeTag?, docTag?, ...userTags, ...knownSyncTags]
   // — userTags trail the canonical set so caller-provided tags still win
   // ordering for user-visible assertions.
+  // A GROQ read gets no auto-tags: its result is not keyed by one type or doc,
+  // so it rides the dataset-wide tag plus the caller's own.
+  const isGroq = opts.groq !== undefined
   const autoTags: string[] = []
-  if (typeof opts.type === 'string' && opts.type.length > 0) {
+  if (!isGroq && typeof opts.type === 'string' && opts.type.length > 0) {
     autoTags.push(`${prefix}:type:${opts.type}`)
     if (typeof opts.id === 'string' && opts.id.length > 0) {
       autoTags.push(`${prefix}:doc:${opts.id}`)
@@ -659,7 +704,7 @@ export async function barkparkFetchInner<T = unknown>(
   const resolvedPerspective = isDraft ? 'drafts' : opts.perspective
   const url = buildUrl(cfg, opts, resolvedPerspective)
 
-  return await runFetch<T>(cfg, {
+  const body = await runFetch<unknown>(cfg, {
     url,
     isDraft,
     userTags,
@@ -670,6 +715,11 @@ export async function barkparkFetchInner<T = unknown>(
     signal: opts.signal ?? cfg.fetchOptions?.signal,
     timeoutMs: resolveTimeoutMs(cfg.fetchOptions?.timeout),
   })
+  // GROQ answers `{result, ms, syncTags}`; the caller asked for the result.
+  if (isGroq && body !== null && typeof body === 'object') {
+    return (body as { result?: T }).result as T
+  }
+  return body as T
 }
 
 interface RunFetchInput {
@@ -740,7 +790,10 @@ async function runRequest<T>(
       // ignores tags on no-store, breaking revalidateTag(). See docs/decisions/0003-sync-tags.md.
       init.cache = 'no-store'
     } else {
-      init.cache = 'force-cache'
+      // Next takes ONE of `cache` and `next.revalidate` and warns on every call
+      // that sends both, so force-cache rides only when the caller set no
+      // revalidate (the same rule sanityFetch follows).
+      if (input.revalidate === undefined) init.cache = 'force-cache'
       const seen = new Set<string>()
       const tags: string[] = []
       // The `typeof t === 'string'` below is an ELEMENT filter, not a container

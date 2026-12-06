@@ -77,9 +77,14 @@ export function installLayers() {
       hide.textContent = `@layer barkui-check { :is(${h.TOP}) { opacity: 0 !important; } :is(${h.TOP})::backdrop { background: transparent !important; } }`
       document.head.prepend(hide)
     })
+  /** Whether the open boxes are hidden now (a capture taken in pieces asks, capture.mjs). */
+  const layersHidden = () => hide !== null
+  // The elements whose ground was read from a capture behind the open boxes that was not taken (skipUnder).
+  let unseen = []
   /** Keeps the page as drawn behind the open boxes; state.under(el) is then its colour where el stands (the middle
       of the samples across its box), and null outside the capture. `null` forgets it. */
   const under = async (png, clip, scale) => {
+    unseen = []
     if (!png) return void (h.state.under = null)
     const bytes = Uint8Array.from(atob(png), (c) => c.charCodeAt(0))
     const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }))
@@ -102,7 +107,14 @@ export function installLayers() {
       return [mid(0), mid(1), mid(2), 1]
     }
   }
-  Object.assign(h, { layers, unnamed, behind, hideLayers, under })
+  /** No capture behind the open boxes, as nothing in them stands on it (seeThrough, probes.mjs): a ground read from
+      it all the same reads as no colour, as with no capture, and is noted by its element; unseenUnder() names each. */
+  const skipUnder = () => {
+    unseen = []
+    h.state.under = (el) => (unseen.push(h.describe(el)), null)
+  }
+  const unseenUnder = () => [...new Set(unseen)]
+  Object.assign(h, { layers, unnamed, behind, hideLayers, layersHidden, under, skipUnder, unseenUnder })
 }
 
 /** Real input on the page: focus, the pointer moved away (`leave`), a click or the pointer at a control's centre

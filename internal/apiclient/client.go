@@ -704,47 +704,7 @@ func (c *Client) QueryResult(typeName, filter string) ([]Doc, DocReadOutcome) {
 // fields (e.g. {"title"}) trims each row for callers that only need ids and
 // titles.
 func (c *Client) QueryPage(typeName, filter string, limit int, fields []string) ([]Doc, bool, DocReadOutcome) {
-	endpoint := c.scopedURL("/v1/data/query/" + c.Dataset + "/" + url.PathEscape(typeName))
-	params := url.Values{}
-	if filter != "" {
-		params.Set("filter", filter)
-	}
-	if c.Perspective != "" {
-		params.Set("perspective", c.Perspective)
-	}
-	if limit > 0 {
-		params.Set("limit", strconv.Itoa(limit))
-	}
-	if len(fields) > 0 {
-		params.Set("fields", strings.Join(fields, ","))
-	}
-	endpoint += "?" + params.Encode()
-
-	resp, err := c.authGet(endpoint)
-	if err != nil {
-		return nil, false, DocReadUnreachable
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		_, _ = io.ReadAll(io.LimitReader(resp.Body, 64*1024))
-		return nil, false, classifyReadStatus(resp.StatusCode)
-	}
-
-	var result struct {
-		Result struct {
-			Documents []Doc `json:"documents"`
-			HasMore   bool  `json:"hasMore"`
-		} `json:"result"`
-		Documents []Doc `json:"documents"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, false, DocReadUnreachable
-	}
-	if len(result.Result.Documents) > 0 {
-		return result.Result.Documents, result.Result.HasMore, DocReadOK
-	}
-	return result.Documents, result.Result.HasMore, DocReadOK
+	return c.QueryPageOrdered(typeName, filter, limit, fields, "")
 }
 
 // Search runs the scoped full-text search endpoint

@@ -2,7 +2,7 @@ defmodule BarkparkWeb.HistoryController do
   use BarkparkWeb, :controller
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Envelope, Errors}
+  alias Barkpark.Content.{CallerContext, Envelope, Errors, Revisions}
 
   import BarkparkWeb.ScopeHelpers, only: [scope_opts: 1]
 
@@ -86,6 +86,113 @@ defmodule BarkparkWeb.HistoryController do
       {:error, :invalid_uuid} -> not_found(conn, "revision not found")
       {:error, :not_found} -> not_found(conn, "revision not found")
     end
+  end
+
+  @max_history_ids 100
+
+  # Sanity's history API, `GET /v{apiVersion}/data/history/:dataset/documents/:ids`
+  # with `?revision=<rev>` or `?time=<ISO 8601>`: `{documents: [...]}`, each the
+  # document as it was, shaped as the GROQ API shapes a raw document and
+  # redacted as `show/2` redacts a revision. An id with no revision there is
+  # left out. The lookups are `Content.Revisions.document_at_rev/4` and
+  # `document_at_time/4`.
+  def documents(conn, %{"dataset" => dataset, "ids" => ids} = params) do
+    with {:ok, ids} <- history_ids(ids),
+         {:ok, point} <- history_point(params) do
+      opts = scope_opts(conn)
+      caller_context = CallerContext.from_conn(conn)
+
+      documents =
+        for id <- ids,
+            {:ok, rev, created_at} <- [document_at(id, point, dataset, opts)],
+            do: render_history_document(id, rev, created_at, dataset, opts, caller_context)
+
+      json(conn, %{documents: documents})
+    else
+      {:error, field, message} ->
+        BarkparkWeb.ErrorResponse.emit_fields(conn, :bad_request, %{
+          code: "malformed",
+          message: message,
+          details: %{fields: [field]}
+        })
+    end
+  end
+
+  defp history_ids(raw) do
+    ids =
+      raw
+      |> String.split(",")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.uniq()
+
+    cond do
+      ids == [] ->
+        {:error, "ids", "name at least one document id"}
+
+      length(ids) > @max_history_ids ->
+        {:error, "ids", "name at most #{@max_history_ids} document ids"}
+
+      true ->
+        {:ok, ids}
+    end
+  end
+
+  defp history_point(params) do
+    case {params["revision"], params["time"]} do
+      {rev, nil} when is_binary(rev) and rev != "" ->
+        {:ok, {:revision, rev}}
+
+      {nil, time} when is_binary(time) ->
+        case DateTime.from_iso8601(time) do
+          {:ok, at, _offset} -> {:ok, {:time, at}}
+          _ -> {:error, "time", "time must be an ISO 8601 date-time, got: #{inspect(time)}"}
+        end
+
+      {nil, nil} ->
+        {:error, "revision", "send revision or time"}
+
+      {rev, nil} ->
+        {:error, "revision", "revision must be a non-empty string, got: #{inspect(rev)}"}
+
+      {nil, time} ->
+        {:error, "time", "time must be an ISO 8601 date-time, got: #{inspect(time)}"}
+
+      _ ->
+        {:error, "revision", "send revision or time, not both"}
+    end
+  end
+
+  defp document_at(id, {:revision, rev}, dataset, opts),
+    do: Revisions.document_at_rev(id, rev, dataset, opts)
+
+  defp document_at(id, {:time, at}, dataset, opts),
+    do: Revisions.document_at_time(id, at, dataset, opts)
+
+  # As `Groq.DocumentSource` shapes a row: the envelope, without Barkpark's
+  # `_draft` / `_publishedId`, and without a `title` the document never had. A
+  # revision carries no owner, so an `owner_only` field drops for a non-admin.
+  defp render_history_document(id, rev, created_at, dataset, opts, caller_context) do
+    schema =
+      case Content.Schema.get_schema_for_redaction(rev.type, dataset, opts) do
+        {:ok, s} -> s
+        _ -> nil
+      end
+
+    doc = %{
+      doc_id: id,
+      type: rev.type,
+      rev: rev.rev,
+      title: rev.title,
+      content: rev.content || %{},
+      inserted_at: created_at,
+      updated_at: rev.inserted_at
+    }
+
+    rendered =
+      doc |> Envelope.render(schema, caller_context) |> Map.drop(["_draft", "_publishedId"])
+
+    if is_nil(rendered["title"]), do: Map.delete(rendered, "title"), else: rendered
   end
 
   # The state the caller asked against, optional (task-e89ff0279fb83fc6):

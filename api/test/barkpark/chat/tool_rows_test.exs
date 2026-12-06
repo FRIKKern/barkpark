@@ -77,6 +77,11 @@ defmodule Barkpark.Chat.ToolRowsTest do
       assert ToolRows.parse_todos(%{"todos" => "nope"}) == []
       assert ToolRows.parse_todos(nil) == []
     end
+
+    test "content that is not a string yields an empty item instead of raising" do
+      assert [%{content: "", status: :pending}] =
+               ToolRows.parse_todos(%{"todos" => [%{"content" => %{"a" => 1}}]})
+    end
   end
 
   describe "todo_glyph/1" do

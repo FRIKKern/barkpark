@@ -21,26 +21,36 @@ export function installHelpers(lists) {
   /** A box the browser draws in the top layer (an open popover, a modal dialog): it is drawn over the page,
       not inside its DOM parent, so nothing of its ancestors is behind it, fades it or paints its ground. */
   const TOP = ':popover-open, :modal'
-  const effectiveBg = (el) => {
+  /** The colours from an element up to its ground, and whether that ground is what the page draws behind a
+      top-layer box: the walk reaches the box with no opaque layer, and the box's ::backdrop is not opaque either. */
+  const groundOf = (el) => {
     const layers = []
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
       const c = rgba(getComputedStyle(n).backgroundColor)
       if (c[3] > 0) layers.push(c)
       if (c[3] >= 1) break
       if (n.matches(TOP)) {
-        // Behind a top-layer box: its ::backdrop, then what the page really draws there, read from a capture
-        // taken with the open boxes hidden (check/layers.mjs). With no such capture the ground is not known,
-        // so it reads as no colour at all, and nothing drawn on it can pass as itself.
         const b = rgba(getComputedStyle(n, '::backdrop').backgroundColor)
         if (b[3] > 0) layers.push(b)
         if (b[3] >= 1) break
-        const under = state.under?.(el)
-        if (!under) return [NaN, NaN, NaN, 1]
-        return layers.reduceRight((below, top) => over(top, below), under)
+        return { layers, behind: true }
       }
     }
-    return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1])
+    return { layers, behind: false }
   }
+  const effectiveBg = (el) => {
+    const { layers, behind } = groundOf(el)
+    if (!behind) return layers.reduceRight((under, top) => over(top, under), [255, 255, 255, 1])
+    // Behind a top-layer box: its ::backdrop, then what the page really draws there, read from a capture
+    // taken with the open boxes hidden (check/layers.mjs). With no such capture the ground is not known,
+    // so it reads as no colour at all, and nothing drawn on it can pass as itself.
+    const under = state.under?.(el)
+    if (!under) return [NaN, NaN, NaN, 1]
+    return layers.reduceRight((below, top) => over(top, below), under)
+  }
+  /** Whether any element in a box open in the top layer, the box too, stands on what the page draws behind it, by
+      the walk effectiveBg makes: only then does a reading need the capture taken with the open boxes hidden. */
+  const seeThrough = () => [...document.querySelectorAll(TOP)].some((b) => [b, ...b.querySelectorAll('*')].some((el) => groundOf(el).behind))
   const lum = ([r, g, b]) => {
     const f = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
     return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
@@ -242,7 +252,43 @@ export function installHelpers(lists) {
         return { ground: contrast(fill, ground), primary: contrast(fill, over(rgba(resolve('--ui-primary', el.parentElement)), ground)) }
       })
 
-  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. */
+  /** The knit corner (css/base.css, bark-corner): a clip-path polygon whose every point lies in one of the box's four
+      corner squares, --bark-corner (at most 8px, and at most a quarter of the box's shorter side) on a side, met in
+      turn around the box. Such a clip takes at most that deep off each side and keeps the box's middle whole, so the
+      words inside stay seen; any other clip is a cut. */
+  const knitCut = (el) => {
+    const s = getComputedStyle(el)
+    const m = /^polygon\((.*)\)$/.exec(s.clipPath)
+    const reach = parseFloat(s.getPropertyValue('--bark-corner'))
+    if (!m || !(reach >= 0 && reach <= 8)) return false
+    // A box under four times the reach on a side could be cut to nothing by corner points alone: not a knit shape.
+    const box = el.getBoundingClientRect()
+    if (reach * 4 > Math.min(box.width, box.height)) return false
+    // A side of the box a coordinate stands near: 0 (the start), 1 (the end), or null (anywhere else).
+    const side = (t) => {
+      let v
+      if ((v = /^(-?[\d.]+)px$/.exec(t))) return +v[1] >= 0 && +v[1] <= reach ? 0 : null
+      if (t === '100%') return 1
+      if (t === '0%') return 0
+      if ((v = /^calc\(100% - ([\d.]+)px\)$/.exec(t) || /^calc\(-([\d.]+)px \+ 100%\)$/.exec(t))) return +v[1] <= reach ? 1 : null
+      return null
+    }
+    const corners = []
+    for (const point of m[1].split(/,(?![^(]*\))/)) {
+      const xy = point.trim().split(/\s+(?![^(]*\))/).map(side)
+      if (xy.length !== 2 || xy.includes(null)) return false
+      const c = [0, 1, 3, 2][xy[0] + 2 * xy[1]]
+      if (corners.at(-1) !== c) corners.push(c)
+    }
+    if (corners.length > 1 && corners[0] === corners.at(-1)) corners.pop()
+    return corners.length === 4 && corners.every((c, i) => c === (corners[0] + i) % 4)
+  }
+
+  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. On a knit box, whose clip would
+      cut that ring away, the ring is drawn inside it, under the box's own edge: the ring's edge, then a solid gap in
+      the ground's colour; no halo. The edge is measured against that gap and against the ground the box sits on, the lower of
+      the two, so a ring on a box whose ground matches it is red. Its `ratio` is that reading;
+      every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
     const s = getComputedStyle(el)
     if (s.outlineStyle !== 'none' && rgba(s.outlineColor)[3] > 0) return { fail: `a second ring is drawn as outline ${s.outlineColor}` }
@@ -259,19 +305,34 @@ export function installHelpers(lists) {
     }
     layers.push(cur.trim())
     const parsed = layers.map((l) => {
-      const m = l.match(/^(.*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px$/)
-      return m && { color: m[1], x: +m[2], y: +m[3], blur: +m[4], spread: +m[5] }
+      const m = l.match(/^(.*\))\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px\s+(-?[\d.]+)px(\s+inset)?$/)
+      return m && { color: m[1], x: +m[2], y: +m[3], blur: +m[4], spread: +m[5], inset: !!m[6] }
     })
-    if (s.boxShadow === 'none' || parsed.length < 3 || parsed.some((p) => !p || p.x || p.y || p.blur))
-      return { fail: `no gap-edge-halo ring (box-shadow: ${s.boxShadow.slice(0, 80)})` }
-    const [gap, edge, halo] = parsed
     const ground = effectiveBg(el.parentElement)
     const want = (n) => resolve(n, el.parentElement)
+    if (knitCut(el)) {
+      if (s.boxShadow === 'none' || parsed.length !== 2 || parsed.some((p) => !p || p.x || p.y || p.blur || !p.inset))
+        return { fail: `a knit box's ring is not its edge and gap drawn inside it, which its clip keeps (box-shadow: ${s.boxShadow.slice(0, 80)})` }
+      const [kEdge, kGap] = parsed
+      if (kEdge.spread < 2 || kEdge.color !== want('--ui-ring-border')) return { fail: `knit edge ${kEdge.spread}px ${kEdge.color} is not a 2px --ui-ring-border edge` }
+      if (kGap.spread - kEdge.spread < 2 || rgba(kGap.color)[3] < 1 || kGap.color !== want('--ui-background')) return { fail: `knit gap ${kGap.color} ${kGap.spread - kEdge.spread}px is not a 2px --ui-background gap inside the edge` }
+      if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
+      const kRatio = Math.min(against(kEdge.color, over(rgba(want('--ui-background')), ground)), against(kEdge.color, ground))
+      if (kRatio < 3) return { fail: `knit edge ${kRatio.toFixed(2)}:1 against the ground, needs 3:1`, ratio: kRatio }
+      return { ratio: kRatio }
+    }
+    if (s.boxShadow === 'none' || parsed.length < 3 || parsed.some((p) => !p || p.x || p.y || p.blur || p.inset))
+      return { fail: `no gap-edge-halo ring (box-shadow: ${s.boxShadow.slice(0, 80)})` }
+    if (s.clipPath !== 'none') return { fail: `the ring is drawn outside a box its clip-path cuts (${s.clipPath.slice(0, 60)})` }
+    const [gap, edge, halo] = parsed
     if (gap.spread < 2 || rgba(gap.color)[3] < 1) return { fail: `gap ${gap.spread}px ${gap.color} is not a solid 2px gap` }
     if (gap.color !== want('--ui-background')) return { fail: `gap ${gap.color} is not --ui-background` }
     if (edge.spread - gap.spread < 2) return { fail: `edge is ${edge.spread - gap.spread}px, needs 2px` }
     if (edge.color !== want('--ui-ring-border')) return { fail: `edge ${edge.color} is not --ui-ring-border` }
     if (halo.spread <= edge.spread || halo.color !== want('--ui-ring')) return { fail: `halo ${halo.color} ${halo.spread}px is not --ui-ring outside the edge` }
+    // A ground that reads as no colour (behind an open box, with no capture there or a sample outside it: effectiveBg)
+    // holds no comparison, so the edge cannot be measured: the stop is red by name, never read at NaN and passed over.
+    if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
     const ratio = against(edge.color, ground)
     if (ratio < 3) return { fail: `edge ${ratio.toFixed(2)}:1 against the ground, needs 3:1`, ratio }
     return { ratio }
@@ -292,7 +353,7 @@ export function installHelpers(lists) {
     for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
       const s = getComputedStyle(n)
       opacity *= parseFloat(s.opacity)
-      if (s.clipPath !== 'none' || (s.clip !== 'auto' && s.position === 'absolute')) return `is clipped by ${describe(n)}`
+      if ((s.clipPath !== 'none' && !knitCut(n)) || (s.clip !== 'auto' && s.position === 'absolute')) return `is clipped by ${describe(n)}`
       if (n !== el && /hidden|clip|scroll|auto/.test(s.overflowX + s.overflowY)) {
         const b = n.getBoundingClientRect()
         if (r.left < b.left - 1 || r.right > b.right + 1 || r.top < b.top - 1 || r.bottom > b.bottom + 1) return `is cut off by ${describe(n)}`
@@ -543,7 +604,7 @@ export function installHelpers(lists) {
       ;(state.restyled ??= {})[place] = (state.restyled[place] ?? 0) + 1
     }
   }
-  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, ring, seen, shownAs, state }
+  window.__barkCheck = { TOP, settle, restyle, moving, atRest, toRest, still, afterAct, motionOffList, looks, AT_REST, UNSEEN, paintFree, selectorOf, shown, pseudos, hasText, rgba, contrast, against, effectiveBg, seeThrough, resolve, describe, frame, carries, painted, colourVars, trace, paint, disabledFill, knitCut, ring, seen, shownAs, state }
 }
 
 /** Turns a function written in press.mjs into source the page can run. */

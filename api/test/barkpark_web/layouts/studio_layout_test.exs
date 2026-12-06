@@ -41,10 +41,12 @@ defmodule BarkparkWeb.Layouts.StudioLayoutTest do
       assert html =~ ~s|phx-hook="PressAnswer"|
 
       # Brand (Sanity-style): the WORKSPACE is the identity — its avatar
-      # (initial) lives in the scope chip; the standalone "B" square +
+      # (initial) lives in the scope chip; the standalone brand mark (the
+      # Barkpark dog with its tongue out, which replaced the "B" square) +
       # "Barkpark" wordmark render only when no workspace resolves
       # (StudioChrome gives every studio-layout surface one, so never here).
       assert html =~ ~s|class="scope-avatar"|
+      refute html =~ ~s|data-mark="barkpark-dog"|
       refute html =~ ~s|<div class="sidebar-brand-icon">B</div>|
       assert html =~ ~s|class="scope-switcher"|
 
@@ -120,24 +122,30 @@ defmodule BarkparkWeb.Layouts.StudioLayoutTest do
       assert html =~ ~s|:root {|
       assert html =~ ~s|html[data-theme="dark"] {|
 
-      # AC5: emitted evergreen --primary-hover, both themes (darker in light,
-      # lighter in dark). The hand-authored blue --primary-hover is gone.
-      assert html =~ "--primary-hover: hsl(151.96 71.81% 23.22%);"
-      assert html =~ "--primary-hover: hsl(152.92 60% 60.94%);"
+      # AC5: the main action is ink, and its hover and pressed are BarkUI's
+      # (api/priv/barkui/tokens.css --bark-base-primary-hover/-pressed): a step
+      # lighter in light, a step darker in dark. Neither the old blue nor the
+      # evergreen green --primary-hover is left.
+      assert html =~ "--primary-hover: hsl(240 4% 9.8%);"
+      assert html =~ "--primary-hover: hsl(0 0% 89.8%);"
+      assert html =~ "--primary-pressed: hsl(240 2.78% 14.12%);"
+      assert html =~ "--primary-pressed: hsl(0 0% 85.1%);"
       refute html =~ "--primary-hover: hsl(217.2 91.2% 50%);"
-      refute html =~ "--primary-hover: hsl(240 5.9% 22%);"
+      refute html =~ "--primary-hover: hsl(151.96 71.81% 23.22%);"
+      refute html =~ "--primary-hover: hsl(152.92 60% 60.94%);"
 
-      # -hsl/-soft machinery so blue accent tints bind to an evergreen soft token.
-      assert html =~ "--primary-hsl: 151.96 71.81% 29.22%;"
+      # -hsl/-soft machinery: the soft tint is ink at the soft alpha, a quiet grey.
+      assert html =~ "--primary-hsl: 240 10% 3.9%;"
       assert html =~ "--primary-soft: hsl(var(--primary-hsl) / 0.15);"
-      assert html =~ "--primary-hsl: 152.92 60% 52.94%;"
+      assert html =~ "--primary-hsl: 0 0% 95%;"
       assert html =~ "--primary-soft: hsl(var(--primary-hsl) / 0.2);"
+      refute html =~ "--primary-hsl: 151.96 71.81% 29.22%;"
     end
 
     test "swept chrome consumes role/status tokens, not primary-blue literals", %{conn: conn} do
       html = studio_dead_html(conn)
 
-      # A few representative migrations (evergreen primary + semantic status).
+      # A few representative migrations (ink primary + semantic status).
       assert html =~ ".flash-info { background: var(--info-soft);"
       assert html =~ ".badge-active { background: var(--primary-soft);"
       assert html =~ ".history-action-publish { background: var(--ok-soft);"

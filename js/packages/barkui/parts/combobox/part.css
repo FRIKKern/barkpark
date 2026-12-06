@@ -1,0 +1,179 @@
+/* Combobox: UI SDK's <ui-combobox>, a text box (a native <input> in <ui-combobox-input>) and a button beside it (a
+   native <button> in <ui-combobox-trigger>) that open the list of options over the page in the top layer, each a
+   <ui-combobox-item>. Typing in the box narrows the list to the options that hold what is typed, and an empty line
+   says when nothing matches; the arrows move the highlight while focus stays in the box, and the chosen option's
+   label is what the box shows.
+   The box takes the text field's look: its height and type, its --ui-input edge, --ui-muted-foreground under the
+   pointer, a --ui-muted ground when read-only (with no look under the pointer), a --bark-danger-text edge when
+   invalid (kept under the pointer and with focus), --ui-muted when disabled, and its placeholder in
+   --ui-muted-foreground. UI SDK sits the button inside the box's end with no edge or fill of its own; here box and
+   button stand side by side in a plain [data-combobox-row] flex row, as the password input's field and button do,
+   so the button marks itself at 3:1 with the same --ui-input edge, and base.css's ring around the box is drawn whole
+   beside it; the look needs that row in the markup, as example.html prints it. The button takes no look under the
+   pointer: a click on it opens the list, which leaves the pointer resting there. It holds the chevron as an inline
+   SVG in --ui-muted-foreground, turned while the list is open, as the select's trigger does. The list takes the select's look: the text field's --ui-input edge, so it
+   stands at 3:1 against the page, the highlighted option on a quiet --bark-highlight fill and nothing
+   else (see the rule), every other option text only, and the chosen option marked by a dot in currentColor. The empty line is
+   --ui-foreground. A list printed in place casts no shadow; the live one keeps UI SDK's. At phone width an option
+   keeps UI SDK's touch height whatever the pointer, and the typed text is 1rem, the size UI SDK gives a coarse
+   pointer. With no script, the list is printed under its box, so every option is read.
+   The look keys only on what UI SDK writes: data-open, data-highlighted, data-selected, data-readonly, data-invalid
+   and data-disabled, and on :hover. The box's own edge, set here, stands over every edge colour UI SDK's sheet
+   gives it (its invalid and :focus-visible edges too), so focus is shown by base.css's ring alone, drawn once for
+   every part. */
+
+/* The root holds no look of its own; it lays out as its box, button and list, with script and without. */
+ui-combobox {
+  display: contents;
+}
+
+/* With no script UI SDK's elements are not defined yet and lay out inline; the list stands as a block under the box,
+   and so do its empty line and list, so nothing in it is cut off. */
+ui-combobox-content:not(:defined),
+ui-combobox-empty:not(:defined),
+ui-combobox-list:not(:defined) {
+  display: block;
+}
+
+[data-combobox-row] {
+  --bark-combobox-width: calc(var(--ui-spacing) * 64);
+
+  display: flex;
+  align-items: center;
+  gap: calc(var(--ui-spacing) * 2);
+  width: var(--bark-combobox-width);
+  max-width: 100%;
+}
+
+[data-slot="combobox-input"] {
+  --bark-combobox-text: 0.875rem;
+  --bark-combobox-phone-text: 1rem;
+  --bark-combobox-bg: var(--ui-background);
+  --bark-combobox-fg: var(--ui-foreground);
+  --bark-combobox-edge: var(--ui-input);
+  --bark-combobox-hover-edge: var(--ui-muted-foreground);
+
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: calc(var(--ui-spacing) * 9);
+  padding-inline: calc(var(--ui-spacing) * 3);
+  border: 1px solid var(--bark-combobox-edge);
+  --bark-corner-edge: var(--bark-combobox-edge);
+  border-radius: var(--ui-radius);
+  background: var(--bark-combobox-bg);
+  color: var(--bark-combobox-fg);
+  caret-color: var(--ui-foreground);
+  font-size: var(--bark-combobox-text);
+  line-height: 1.25;
+  transition: border-color 120ms ease-out;
+
+  &::placeholder {
+    color: var(--ui-muted-foreground);
+  }
+
+  &[data-readonly] {
+    --bark-combobox-bg: var(--ui-muted);
+  }
+
+  &[data-invalid] {
+    --bark-combobox-edge: var(--bark-danger-text);
+    --bark-combobox-hover-edge: var(--bark-danger-text);
+  }
+
+  &[data-disabled] {
+    --bark-combobox-bg: var(--ui-muted);
+    --bark-combobox-fg: var(--ui-muted-foreground);
+    opacity: 1;
+  }
+
+  &:hover:not([data-disabled], [data-readonly]) {
+    border-color: var(--bark-combobox-hover-edge);
+    --bark-corner-edge: var(--bark-combobox-hover-edge);
+  }
+}
+
+[data-slot="combobox-trigger"] {
+  box-sizing: border-box;
+  flex: none;
+  width: calc(var(--ui-spacing) * 9);
+  height: calc(var(--ui-spacing) * 9);
+  margin-inline-start: 0;
+  padding: 0;
+  border: 1px solid var(--ui-input);
+  border-radius: var(--ui-radius);
+  background: var(--ui-background);
+  color: var(--ui-foreground);
+
+  &[data-disabled] {
+    background: var(--ui-muted);
+    opacity: 1;
+  }
+}
+
+/* No mask anywhere: UI SDK draws the chevron and the check as masked boxes, and a mask on the page changes how the
+   hosted browser draws text elsewhere on it. The chevron is printed as an inline SVG in currentColor, which UI SDK
+   then leaves alone; the chosen option is marked by a dot drawn here. */
+[data-slot="combobox-trigger"] > svg {
+  color: var(--ui-muted-foreground);
+}
+
+[data-slot="combobox-trigger"][data-open] > svg {
+  rotate: 180deg;
+}
+
+[data-slot="combobox-content"] {
+  border-color: var(--ui-input);
+}
+
+/* A list printed in place (the pinned rows, and the list with no script) casts no shadow: UI SDK's --ui-shadow is one
+   black in every skin, which no skin variable carries. The live list, over the page in the top layer, keeps UI
+   SDK's. */
+[data-slot="combobox-content"]:not([popover]) {
+  box-shadow: none;
+}
+
+[data-slot="combobox-content"],
+[data-slot="combobox-item"],
+[data-slot="combobox-empty"] {
+  --bark-combobox-list-text: 0.875rem;
+
+  font-size: var(--bark-combobox-list-text);
+  line-height: 1.25;
+}
+
+[data-slot="combobox-empty"] {
+  color: var(--ui-foreground);
+}
+
+/* The highlighted row: a quiet --bark-highlight fill with --ui-foreground words, one step off the list (the
+   check's quiet highlight), and nothing else: no bar, no ring, so nothing moves when it lands. Focus stays in the
+   text box here, and the box points at the row with aria-activedescendant, so a screen reader reads it. */
+[data-slot="combobox-item"][data-highlighted]:not([data-disabled]) {
+  background: var(--bark-highlight);
+  color: var(--ui-foreground);
+}
+
+/* UI SDK masks the box with --ui-icon; none leaves no mask. */
+[data-slot="combobox-item-indicator"] {
+  --ui-icon: none;
+}
+
+[data-slot="combobox-item-indicator"]::before {
+  width: calc(var(--ui-spacing) * 1.5);
+  height: calc(var(--ui-spacing) * 1.5);
+  margin: calc(var(--ui-spacing) * 1.25);
+  border-radius: 50%;
+  background: currentColor;
+}
+
+@media (max-width: 600px) {
+  [data-slot="combobox-input"] {
+    font-size: var(--bark-combobox-phone-text);
+  }
+
+  [data-slot="combobox-item"] {
+    min-height: 2.75rem;
+  }
+}

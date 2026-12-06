@@ -71,6 +71,12 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
               "validation" => %{"min" => 0, "max" => 5}
             },
             %{
+              "name" => "summary",
+              "title" => "Summary",
+              "type" => "string",
+              "group" => ["meta", "content"]
+            },
+            %{
               "name" => "limit",
               "title" => "Limit",
               "type" => "number",
@@ -252,6 +258,61 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     assert press =~ ~s(&quot;item&quot;:null)
   end
 
+  # task-4fbc951559dde489: a reload of a pick's URL lands on the field, as
+  # TanStack's `pane.path` effect does (`Desk.FieldPath`).
+  defp path_param(path),
+    do: ",path=" <> URI.encode(path, &(URI.char_unreserved?(&1) or &1 in ~c"!*'()"))
+
+  test "a reload with path= for a field in another group selects it and asks for the jump", c do
+    view = open(c, draft(c, "reload", %{"rating" => 9}), path_param("rating"))
+
+    assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Meta")
+    assert has_element?(view, ~s(#{@pane} [id="rating"]))
+    assert_push_event(view, "desk-goto-field", %{path: "rating", item: nil})
+  end
+
+  # Summary is in Meta first and in Content too: the Content tab it opens
+  # on is one of its groups, so the tab stays (rating, only in Meta, moves).
+  test "a reload with path= for a field also in the shown group keeps the tab", c do
+    view = open(c, draft(c, "reload-multi", %{"summary" => "x"}), path_param("summary"))
+
+    assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Content")
+    assert has_element?(view, ~s(#{@pane} [id="summary"]))
+    assert_push_event(view, "desk-goto-field", %{path: "summary", item: nil})
+  end
+
+  test "a reload with path= into an array item names its row for the jump", c do
+    links = [%{"_key" => "l0", "kind" => "externalLink"}, %{"_key" => "l1"}]
+
+    view =
+      open(c, draft(c, "reload-row", %{"links" => links}), path_param(~s|links[_key=="l1"].url|))
+
+    assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Meta")
+    assert_push_event(view, "desk-goto-field", %{path: ~s|links[_key=="l1"].url|, item: "1"})
+  end
+
+  test "a reload with path= in a folded fieldset shows All fields", c do
+    view = open(c, draft(c, "reload-fold", %{"limit" => 50}), path_param("limit"))
+
+    assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "All fields")
+    assert_push_event(view, "desk-goto-field", %{path: "limit"})
+  end
+
+  # Controls: no path=, or one naming no field, asks for nothing.
+  test "a document opened with no path=, or a path= naming no field, asks for no jump", c do
+    plain = open(c, draft(c, "nopath", %{"rating" => 9}))
+    assert has_element?(plain, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Content")
+    refute_push_event(plain, "desk-goto-field", %{}, 200)
+
+    ghost = open(c, draft(c, "ghost", %{"rating" => 9}), path_param("nope"))
+    refute_push_event(ghost, "desk-goto-field", %{}, 200)
+  end
+
+  test "the jump's script hears the server's ask as it hears a pick" do
+    js = File.read!(Application.app_dir(:barkpark, "priv/static/assets/bp-desk-validation.js"))
+    assert js =~ ~s{window.addEventListener("phx:desk-goto-field", gotoField)}
+  end
+
   test "the close hands the focus to the browser, which never leaves it on the body", c do
     view = open(c, draft(c, "close", %{"rating" => 9}), ",#{@inspect_param}")
 
@@ -272,8 +333,57 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     # A closed array row is opened, and nothing hidden is asked to focus.
     assert js =~ "details.bp-array-item"
     assert js =~ "getClientRects"
-    # Under 600 px the jump closes the panel first.
+    # Under 600 px the panel hides the form (see the next test).
     assert js =~ "(max-width: 599px)"
+  end
+
+  # TanStack's narrow pane hides the form under the open inspector
+  # (barkpark-studio styles.css `.panes[data-narrow] .doc-split:has(> .inspector)
+  # > .doc-column { display: none; }`), and its pick (`DocumentPane.tsx` goTo)
+  # keeps the panel open: its focus() lands on a hidden field and does nothing,
+  # so the problem picked keeps the focus. The desk closed the panel and
+  # focused the field (task-1b774b6ace1d4e59). A source pin; the real-Chrome
+  # run at 390 px is in the PR.
+  test "under 600 px a pick keeps the panel open and the focus on the problem picked", c do
+    view = open(c, draft(c, "narrow", %{"rating" => 9}), ",#{@inspect_param}")
+    assert has_element?(view, ~s(#{@panel} button.problem[data-desk-problem="rating"]))
+
+    js = File.read!(Application.app_dir(:barkpark, "priv/static/assets/bp-desk-validation.js"))
+    assert js =~ "if (narrow() && panel()) return keepOnPick();"
+    # The picked problem's button, found by its path, takes the focus back
+    # when a patch drew it again; never the body, never a hidden one.
+    assert js =~ ~s|getAttribute("data-desk-problem") === picking && shown(picked[i])|
+    assert js =~ "active !== document.body && shown(active)"
+    # The pick no longer clicks the panel's close.
+    refute js =~ ~s|panel().querySelector("[data-desk-validation-close]")|
+  end
+
+  # Under 600 px the open panel hides the form, as TanStack's column rule
+  # does (task-e100a1a76df6b399): the desk's panel was an opaque layer over
+  # a form still drawn, so Tab and Shift+Tab reached fields the user could
+  # not see. The document's dialogs and the Inspect layer stay. The rule is
+  # a stylesheet the page draws with the panel; the real-Chrome run at
+  # 390 px is in the PR.
+  test "under 600 px the open panel hides the form, never the document's dialogs", c do
+    view = open(c, draft(c, "narrow-form", %{"rating" => 9}), ",#{@inspect_param}")
+    html = render(view)
+
+    # Inside the panel's own narrow block, right after its full-width rule.
+    hide =
+      ".dk .dk-edit-body:has(> .dk-inspector.validation) > " <>
+        ":not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }"
+
+    assert html =~
+             ~r/@media \(max-width: 599px\) \{\s+[^}]+\}\s+\.dk \.dk-edit-body > \.dk-inspector\.validation \{ left: 0;[^}]+\}\s+#{Regex.escape(hide)}/
+
+    # The holder that rule keeps: the delete, unpublish and discard dialogs.
+    assert has_element?(view, ~s(#{@pane} .dk-edit-body > div[id$="-dialogs"][data-desk-dialogs]))
+    # The form it hides is the edit body's own child.
+    assert has_element?(view, ~s(#{@pane} .dk-edit-body > fieldset #editor-form))
+
+    # Closed, the panel's rules are gone with it, and the form shows.
+    shut = open(c, draft(c, "narrow-shut", %{"rating" => 9}))
+    refute render(shut) =~ "dk-inspector.validation) > :not("
   end
 
   test "a screen reader hears the errors: how many, the first, that Publish is blocked", c do
@@ -296,6 +406,46 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
 
     js = File.read!(Application.app_dir(:barkpark, "priv/static/assets/bp-desk-validation.js"))
     assert js =~ ~s(attributeFilter: ["data-desk-validation-status"])
+  end
+
+  # Removing a list's last item leaves [] in the draft; Sanity unsets the
+  # field, so its Required fires. A type of its own: a required field the
+  # setup's type held would be a problem in every other test here.
+  test "a required list emptied of its last item is listed as Required", c do
+    type = "vp_tags_#{c.n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Tagged #{c.n}",
+          "visibility" => "public",
+          "fields" => [
+            %{
+              "name" => "tags",
+              "title" => "Tags",
+              "type" => "arrayOf",
+              "of" => %{"type" => "string"},
+              "validation" => %{"required" => true}
+            }
+          ]
+        },
+        @dataset
+      )
+
+    id = "vp-tags-#{c.n}"
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{"doc_id" => "drafts." <> id, "title" => "Probe tags", "content" => %{"tags" => []}},
+        @dataset
+      )
+
+    view = open(%{c | type: type}, id, ",#{@inspect_param}")
+
+    problem = ~s(#{@panel} button.problem[data-level="error"][data-desk-problem="tags"])
+    assert view |> element(problem) |> render() |> text() == "Tags Required"
   end
 
   test "a pattern rule with no message of its own names its pattern, as TanStack's", c do

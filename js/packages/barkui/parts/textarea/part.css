@@ -27,6 +27,7 @@
   padding-block: calc(var(--ui-spacing) * 2);
   padding-inline: calc(var(--ui-spacing) * 3);
   border: 1px solid var(--bark-textarea-edge);
+  --bark-corner-edge: var(--bark-textarea-edge);
   border-radius: var(--ui-radius);
   background: var(--bark-textarea-bg);
   color: var(--bark-textarea-fg);
@@ -57,6 +58,7 @@
 
   &:hover:not([data-disabled], [data-readonly]) {
     border-color: var(--bark-textarea-hover-edge);
+    --bark-corner-edge: var(--bark-textarea-hover-edge);
   }
 }
 

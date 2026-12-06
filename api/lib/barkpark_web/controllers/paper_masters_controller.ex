@@ -57,7 +57,8 @@ defmodule BarkparkWeb.PaperMastersController do
   """
   def create(conn, %{"slug" => slug, "blockId" => block_id} = params) when is_binary(block_id) do
     dataset = requested_dataset(params)
-    opts = save_opts(params, scope_opts(conn))
+    authorize = &grant_admits_new_master?(conn, dataset, &1, &2)
+    opts = save_opts(params, [authorize: authorize] ++ scope_opts(conn))
 
     case Masters.save_master(slug, block_id, dataset, opts) do
       {:ok, %Document{} = master} -> conn |> put_status(:created) |> json(master_json(master))
@@ -168,6 +169,32 @@ defmodule BarkparkWeb.PaperMastersController do
     do: ErrorResponse.emit_custom(conn, 422, "malformed_request", "\"blockId\" is required")
 
   # ── helpers ─────────────────────────────────────────────────────────────────
+
+  # A caller admitted through a GRANT passed a workspace-level write check, but
+  # a save CREATES and PUBLISHES a new master document, so a grant must admit
+  # that document itself, not only the paper it is saved from (the Studio
+  # socket asks the same question). A member is unaffected.
+  defp grant_admits_new_master?(conn, dataset, type, doc_id) do
+    if conn.assigns[:grant_scoped_read] == true do
+      with %{grants: grants} when is_list(grants) <- conn.assigns[:caller_context],
+           %{id: ws_id} when is_binary(ws_id) <- conn.assigns[:current_workspace],
+           %{id: project_id} when is_binary(project_id) <- conn.assigns[:current_project] do
+        target = %{
+          workspace_id: ws_id,
+          project_id: project_id,
+          dataset: dataset,
+          type: type,
+          doc_id: doc_id
+        }
+
+        Enum.any?(grants, &(Barkpark.Access.validate(&1, :write, target) == :ok))
+      else
+        _ -> false
+      end
+    else
+      true
+    end
+  end
 
   defp requested_dataset(params) do
     case Map.get(params, "dataset") do
@@ -285,6 +312,12 @@ defmodule BarkparkWeb.PaperMastersController do
         "unauthorized",
         "no authenticated token on this request"
       )
+
+  defp emit_error(conn, :outside_grant),
+    do: ErrorResponse.emit_custom(conn, 403, "forbidden", "no grant covers a new master here")
+
+  defp emit_error(conn, :doc_id_taken),
+    do: ErrorResponse.emit_custom(conn, 409, "conflict", "that master id is already taken")
 
   defp emit_error(conn, {:unknown_mode, other}),
     do:

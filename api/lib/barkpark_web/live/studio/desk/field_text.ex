@@ -42,7 +42,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
   defp text(value, _field) when is_binary(value) and value == "", do: ""
   defp text(true, _field), do: pgettext("boolean", "Yes")
   defp text(false, _field), do: pgettext("boolean", "No")
-  defp text(value, _field) when is_number(value), do: to_string(value)
+  defp text(value, _field) when is_number(value), do: number_text(value)
 
   defp text(value, %{"type" => type}) when is_binary(value) and type in ["date", "datetime"],
     do: day(value)
@@ -62,13 +62,14 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
 
   # A list of plain values: a comma list. A list of objects: a line each.
   defp plain(list, field) when is_list(list) do
-    of = item_field(field)
-
     if Enum.all?(list, &(not is_map(&1) and not is_list(&1))) do
+      of = item_field(field, nil)
       list |> Enum.map(&text(&1, of)) |> Enum.reject(&(&1 == "")) |> Enum.join(", ")
     else
       list
-      |> Enum.map(fn item -> item |> text(of) |> String.replace("\n", ", ") end)
+      |> Enum.map(fn item ->
+        item |> text(item_field(field, item)) |> String.replace("\n", ", ")
+      end)
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n")
     end
@@ -94,9 +95,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
 
   defp plain(value, _field), do: Jason.encode!(value, pretty: true)
 
-  defp item_field(%{"of" => [%{} = of | _]}), do: of
-  defp item_field(%{"of" => %{} = of}), do: of
-  defp item_field(_field), do: %{}
+  # An item's own member type: the one whose name or type is the item's
+  # `_type`, else the first.
+  defp item_field(%{"of" => [%{} = first | _] = of}, item) do
+    Enum.find(of, first, &member?(&1, item))
+  end
+
+  defp item_field(%{"of" => %{} = of}, _item), do: of
+  defp item_field(_field, _item), do: %{}
+
+  defp member?(%{} = member, %{"_type" => type}) when is_binary(type),
+    do: member["name"] == type or member["type"] == type
+
+  defp member?(_member, _item), do: false
 
   # "metaTitle" or "meta_title" as "Meta title".
   defp label(name) do
@@ -120,6 +131,16 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
           _ -> value
         end
     end
+  end
+
+  # A whole float under 1e15 as an integer (1500.0 as 1500, not 1.5e3),
+  # else the short form, as the form shows it.
+  defp number_text(n) when is_integer(n), do: Integer.to_string(n)
+
+  defp number_text(n) when is_float(n) do
+    if n == Float.floor(n) and abs(n) < 1.0e15,
+      do: n |> trunc() |> Integer.to_string(),
+      else: :erlang.float_to_binary(n, [:short])
   end
 
   defp cut(text) do

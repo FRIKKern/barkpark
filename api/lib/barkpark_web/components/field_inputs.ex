@@ -243,7 +243,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
   def input(%{field: %{"type" => t, "name" => name} = f} = assigns)
       when t == "text" do
     val = scalar_text(Map.get(assigns.editor_form, name, ""))
-    rows = Map.get(f, "rows") || 3
+    rows = BarkparkWeb.Components.Fields.CompositeField.text_rows(f)
     assigns = assign(assigns, n: name, v: val, rows: rows)
 
     ~H"""
@@ -278,6 +278,10 @@ defmodule BarkparkWeb.Components.FieldInputs do
     </label>
     """
   end
+
+  # In the desk a datetime is the TanStack Studio's text box (`Fields.DeskDatetime`).
+  def input(%{field: %{"type" => "datetime"}, id_prefix: ""} = assigns),
+    do: BarkparkWeb.Components.Fields.DeskDatetime.datetime(assigns)
 
   # A datetime shows local wall time and saves a UTC instant (owner ruling
   # #46). The HIDDEN input carries the name and the stored value and is the

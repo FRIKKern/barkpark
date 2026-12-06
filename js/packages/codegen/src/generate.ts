@@ -150,13 +150,13 @@ function mapField(field: FieldDef, depth: number): string {
     case 'array': {
       // schema v1 — `of` is an ARRAY; element descriptor is of[0].
       const of = field.of
-      if (Array.isArray(of) && of[0]) return `Array<${mapField(of[0], depth)}>`
+      if (Array.isArray(of) && of[0]) return `Array<${mapArrayMember(of[0], depth)}>`
       return 'Array<unknown>'
     }
     case 'arrayOf': {
       // schema v2 — `of` is a SINGLE descriptor object.
       const of = field.of
-      if (of && !Array.isArray(of)) return `Array<${mapField(of, depth)}>`
+      if (of && !Array.isArray(of)) return `Array<${mapArrayMember(of, depth)}>`
       return 'Array<unknown>'
     }
     case 'composite':
@@ -188,11 +188,38 @@ function mapField(field: FieldDef, depth: number): string {
   }
 }
 
-/** Render a `composite` field as an inline anonymous object, recursing on its sub-fields. */
-function mapComposite(field: FieldDef, depth: number): string {
+/** An object row of an array with its `_key`, for an element with no fixed shape. */
+const KEYED_RECORD = '{ _key?: string; [k: string]: unknown }'
+
+/**
+ * Map one element of an `array`/`arrayOf`. A row that is an object carries the
+ * server's `_key` (content/forms.ex matches stored rows by it), so a site can
+ * render `key={item._key}`. Optional: a list stored without keys keeps the
+ * by-position rule there, so a row may have none. Scalar elements are unchanged.
+ */
+function mapArrayMember(of: FieldDef, depth: number): string {
+  switch (of.type) {
+    case 'composite':
+      return mapComposite(of, depth, true)
+    case 'object':
+      return KEYED_RECORD
+    case 'image':
+      return 'BarkparkImage & { _key?: string }'
+    case 'reference':
+      return 'BarkparkReference & { _key?: string }'
+    default:
+      return mapField(of, depth)
+  }
+}
+
+/**
+ * Render a `composite` field as an inline anonymous object, recursing on its
+ * sub-fields. `keyed` (an array row) adds `_key?: string`, sorted with the rest.
+ */
+function mapComposite(field: FieldDef, depth: number, keyed = false): string {
   if (depth >= MAX_DEPTH) return 'unknown'
   const subs = field.fields ?? []
-  if (subs.length === 0) return 'Record<string, unknown>'
+  if (subs.length === 0) return keyed ? KEYED_RECORD : 'Record<string, unknown>'
   // A composite sub-field becomes a named object member, so it MUST carry a
   // `name`. zod's envelope check only asserts name/type on the top-level field
   // of each schema (its lazy body doesn't recurse into `fields`/`of`), so a
@@ -216,11 +243,17 @@ function mapComposite(field: FieldDef, depth: number): string {
       )
     }
   }
-  const sorted = [...subs].sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))
-  const members = sorted.map((sub) => {
+  const entries = subs.map((sub) => {
     const opt = isRequired(sub) ? '' : '?'
-    return `${propName(sub.name)}${opt}: ${mapField(sub, depth + 1)}`
+    return { name: sub.name, member: `${propName(sub.name)}${opt}: ${mapField(sub, depth + 1)}` }
   })
+  // A sub-field the schema itself names `_key` wins; never declare it twice.
+  if (keyed && !subs.some((sub) => sub.name === '_key')) {
+    entries.push({ name: '_key', member: '_key?: string' })
+  }
+  const members = entries
+    .sort((a, b) => NAME_COLLATOR.compare(a.name, b.name))
+    .map((e) => e.member)
   return `{ ${members.join('; ')} }`
 }
 
