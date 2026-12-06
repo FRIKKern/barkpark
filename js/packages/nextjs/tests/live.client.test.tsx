@@ -24,7 +24,12 @@ import {
   startLiveSubscription,
   type StartLiveOpts,
 } from '../src/client/live'
-import { BarkparkEdgeRuntimeError, type BarkparkClient, type ListenEvent } from '@barkpark/core'
+import {
+  BarkparkEdgeRuntimeError,
+  type BarkparkClient,
+  type ListenEvent,
+  type ListenFilter,
+} from '@barkpark/core'
 
 // ---------------------------------------------------------------------------
 // Fakes
@@ -619,6 +624,98 @@ describe('onError', () => {
       for (let i = 0; i < 5; i++) await Promise.resolve()
     })
     expect(onError).toHaveBeenCalledWith(err)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// type / filter / listenOptions narrow the stream
+// ---------------------------------------------------------------------------
+
+function rerender(node: React.ReactNode): void {
+  act(() => {
+    root!.render(node)
+  })
+}
+
+describe('type, filter and listenOptions', () => {
+  const filter: ListenFilter = [{ field: 'category', op: 'eq', value: 'news' }]
+
+  it('startLiveSubscription passes type, filter and listenOptions to client.listen', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    const teardown = startLiveSubscription({
+      client,
+      refresh: () => {},
+      devWarnMs: 0,
+      type: 'post',
+      filter,
+      listenOptions: { includeResult: false },
+    })
+    expect(client.listen).toHaveBeenCalledWith('post', filter, { includeResult: false })
+    teardown()
+  })
+
+  it('without them it listens to every document', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    const teardown = startLiveSubscription({ client, refresh: () => {}, devWarnMs: 0 })
+    expect(client.listen).toHaveBeenCalledWith(undefined, undefined, undefined)
+    teardown()
+  })
+
+  it('<BarkparkLive type="post" /> opens the listen stream for post only', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', undefined, undefined)
+  })
+
+  it('a type change closes the stream and opens one for the new type', () => {
+    const first = makeFakeListenHandle()
+    const second = makeFakeListenHandle()
+    const listen = vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second)
+    const client = { listen } as unknown as BarkparkClient
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    rerender(<BarkparkLive client={client} devWarnMs={0} type="author" />)
+    expect(first.unsubscribe).toHaveBeenCalledOnce()
+    expect(listen).toHaveBeenCalledTimes(2)
+    expect(listen).toHaveBeenLastCalledWith('author', undefined, undefined)
+  })
+
+  it('a filter or query change reopens; an equal inline value does not', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    const live = (value: string, query: string) => (
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        filter={[{ field: 'category', op: 'eq', value }]}
+        listenOptions={{ query }}
+      />
+    )
+    mount(live('news', '_type == "post"'))
+    rerender(live('news', '_type == "post"'))
+    expect(client.listen).toHaveBeenCalledOnce()
+    rerender(live('sport', '_type == "post"'))
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    rerender(live('sport', '_type == "author"'))
+    expect(client.listen).toHaveBeenCalledTimes(3)
+    expect(client.listen).toHaveBeenLastCalledWith(
+      undefined,
+      [{ field: 'category', op: 'eq', value: 'sport' }],
+      { query: '_type == "author"' },
+    )
+  })
+
+  it('<BarkparkLiveProvider> passes them on', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    mount(
+      <BarkparkLiveProvider
+        client={client}
+        devWarnMs={0}
+        type="post"
+        filter={filter}
+        listenOptions={{ ids: ['a'] }}
+      />,
+    )
+    expect(client.listen).toHaveBeenCalledWith('post', filter, { ids: ['a'] })
   })
 })
 

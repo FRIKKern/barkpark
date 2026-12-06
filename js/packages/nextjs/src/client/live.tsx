@@ -9,6 +9,8 @@ import {
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -64,6 +66,16 @@ export interface BarkparkLiveProps {
   refreshOnFocus?: boolean
   /** Called with the error when the listen stream dies; updates stop until remount. */
   onError?: (err: unknown) => void
+  /** Listen to this document type only, so other types' mutations do not refresh the page. */
+  type?: string
+  /** Listen to documents matching these field filters only (`eq` or `in`). */
+  filter?: ListenFilter
+  /**
+   * Passed to `client.listen()`, e.g. `{ query, params }` or `{ ids }`. The stream
+   * reopens when `type`, `filter` or the JSON of this object changes; a new
+   * callback or `signal` alone does not reopen it.
+   */
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -104,6 +116,11 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   useEffect(() => {
     onErrorRef.current = props.onError
   })
+  const { type, filter, listenOptions } = props
+  // An inline array or object is new on every render; keying on its JSON
+  // reopens the stream only when what it asks for changes.
+  const filterKey = JSON.stringify(filter ?? null)
+  const listenKey = JSON.stringify(listenOptions ?? null)
 
   useEffect(() => {
     if (client === null) return undefined
@@ -115,12 +132,15 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
       debounceMs,
       devWarnMs,
       refreshOnFocus,
+      type,
+      filter,
+      listenOptions,
       onError: (err) => {
         if (onErrorRef.current !== undefined) onErrorRef.current(err)
         else warnTerminated(err)
       },
     })
-  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus, type, filterKey, listenKey])
 
   return null
 }
@@ -132,6 +152,9 @@ export interface BarkparkLiveProviderProps {
   devWarnMs?: number
   refreshOnFocus?: boolean
   onError?: (err: unknown) => void
+  type?: string
+  filter?: ListenFilter
+  listenOptions?: ListenOptions
 }
 
 /**
@@ -162,6 +185,9 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
   if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
   if (props.onError !== undefined) liveProps.onError = props.onError
+  if (props.type !== undefined) liveProps.type = props.type
+  if (props.filter !== undefined) liveProps.filter = props.filter
+  if (props.listenOptions !== undefined) liveProps.listenOptions = props.listenOptions
   return (
     <ClientContext.Provider value={props.client}>
       <BarkparkLive {...liveProps} />
@@ -179,6 +205,10 @@ export interface StartLiveOpts {
   refreshOnFocus?: boolean
   /** Receives the error that ended the listen loop. Without it, development builds warn. */
   onError?: (err: unknown) => void
+  /** The three arguments of `client.listen(type, filter, opts)`. Unset listens to every document. */
+  type?: string | undefined
+  filter?: ListenFilter | undefined
+  listenOptions?: ListenOptions | undefined
 }
 
 function isProductionEnv(): boolean {
@@ -269,7 +299,7 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   // server sends a welcome frame on every connect, and refreshing on it
   // would cost a wasted server render on each page load and reconnect.
   const openStream = (): void => {
-    const current = opts.client.listen()
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
     handle = current
     const gen = generation
     void (async () => {
