@@ -76,7 +76,6 @@ function findNth(app: App, label: string, nth: number) {
 }
 
 const doc = () => state.docs.find((d) => d.id === state.open)
-const screenHas = (app: App, s: string) => app.screen().some((l) => l.includes(s))
 
 export const WALKS: Walk[] = [
   // 1. Open post 10 (start with nothing open, the cursor on the first post).
