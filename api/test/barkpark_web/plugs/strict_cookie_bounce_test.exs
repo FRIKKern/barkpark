@@ -10,6 +10,7 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
 
   defp landing(conn, site) do
     conn
+    |> Plug.Test.init_test_session(%{})
     |> put_req_header("sec-fetch-site", site)
     |> put_req_header("sec-fetch-mode", "navigate")
     |> put_req_header("sec-fetch-dest", "document")
@@ -89,8 +90,8 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
     for path <- [
           "/login/ticket/abc",
           "/auth/magic/abc",
-          "/auth/reset/abc",
-          "/auth/confirm/abc",
+          "/grant/abc",
+          "/s/abc",
           "/papers/some-paper",
           "/dev/dashboard",
           "/w/acme/p/web/media/production/share/tok",
@@ -101,14 +102,17 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
     end
   end
 
-  test "the read-only allowlist" do
+  test "the read-only allowlist: allowlisted path AND a LiveView or reviewed action" do
     for path <- [
           "/",
           "/login",
+          "/login/magic",
+          "/invitations",
+          "/auth/reset/abc",
+          "/auth/confirm/abc",
           "/studio",
           "/studio/production/post",
-          "/w/acme/p/web/studio",
-          "/w/acme/p/web/d/production/studio/post",
+          "/w/acme/p/web/studio/production",
           "/a/abc"
         ] do
       conn = build_conn(:get, path) |> landing("cross-site") |> StrictCookieBounce.call([])
@@ -116,14 +120,73 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
     end
   end
 
+  test "an allowlisted path whose route is not a reviewed read-only action is not bounced" do
+    # The ecosystem panel's frame is a controller GET under /studio that is not
+    # on the reviewed list, so the route gate refuses it although its path is
+    # allowlisted. A new controller GET under /studio starts the same way.
+    refute StrictCookieBounce.bounceable?(build_conn(:get, "/studio/ecosystem-panel/frame"))
+
+    assert MapSet.member?(
+             StrictCookieBounce.read_only_actions(),
+             {BarkparkWeb.SessionController, :new}
+           )
+
+    refute MapSet.member?(
+             StrictCookieBounce.read_only_actions(),
+             {BarkparkWeb.SessionController, :ticket}
+           )
+  end
+
+  test "an unbounced cross-site landing never writes the session (no sign-out by link)" do
+    for path <- ["/papers/some-paper", "/grant/abc", "/status"] do
+      conn = build_conn(:get, path) |> landing("cross-site") |> StrictCookieBounce.call([])
+      assert conn.private[:plug_session_info] == :ignore, "#{path} may write the session"
+    end
+  end
+
+  test "the two sign-in GETs keep their session write" do
+    for path <- ["/login/ticket/abc", "/auth/magic/abc"] do
+      conn = build_conn(:get, path) |> landing("cross-site") |> StrictCookieBounce.call([])
+      refute conn.halted
+      refute conn.private[:plug_session_info] == :ignore, "#{path} lost its session write"
+    end
+  end
+
+  test "through the router: a cross-site GET of a public page sends no Set-Cookie", %{conn: conn} do
+    for path <- ["/status", "/finder"] do
+      resp =
+        conn
+        |> put_req_header("sec-fetch-site", "cross-site")
+        |> put_req_header("sec-fetch-mode", "navigate")
+        |> put_req_header("sec-fetch-dest", "document")
+        |> get(path)
+
+      assert get_resp_header(resp, "set-cookie") == [],
+             "#{path} wrote a session on a cookie-less cross-site landing: " <>
+               "that cookie would replace a signed-in one"
+    end
+  end
+
   test "the router runs it on the browser pipelines: a cross-site OIDC callback is bounced",
        %{conn: conn} do
-    conn = conn |> landing("cross-site") |> get("/v1/auth/oidc/acme/callback?state=s&code=c")
+    conn =
+      conn
+      |> put_req_header("sec-fetch-site", "cross-site")
+      |> put_req_header("sec-fetch-mode", "navigate")
+      |> put_req_header("sec-fetch-dest", "document")
+      |> get("/v1/auth/oidc/acme/callback?state=s&code=c")
+
     assert bounced?(conn)
   end
 
   test "the router runs it on Studio: a cross-site landing on /login is bounced", %{conn: conn} do
-    conn = conn |> landing("cross-site") |> get("/login")
+    conn =
+      conn
+      |> put_req_header("sec-fetch-site", "cross-site")
+      |> put_req_header("sec-fetch-mode", "navigate")
+      |> put_req_header("sec-fetch-dest", "document")
+      |> get("/login")
+
     assert bounced?(conn)
   end
 end

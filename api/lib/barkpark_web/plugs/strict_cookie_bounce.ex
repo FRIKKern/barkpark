@@ -27,8 +27,10 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
 
   It cannot loop: the reload is started by this origin's own document, so its
   `Sec-Fetch-Site` is `same-origin`, never `cross-site`. The page also keeps a
-  per-tab marker and shows a plain "Continue" link instead of reloading a
-  second time within 10 seconds, should a browser ever report it otherwise.
+  per-tab marker keyed by the URL and shows a plain "Continue" link instead of
+  reloading the SAME URL a second time within 10 seconds, should a browser
+  ever report it otherwise. A different URL (a later SSO callback) is never
+  held up by an earlier bounce.
 
   ## Only read-only pages are bounced
 
@@ -36,11 +38,17 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
   link into a signed-in request. That is only safe for a GET that changes
   nothing. A page inside a Barkifact frame can open such a link (the frame
   allows popups), so a GET that consumes something must never be bounced:
-  `/login/ticket/:ticket`, `/auth/magic/:token`, `/auth/reset/:token`,
-  `/auth/confirm/:token` and every other path not listed here keep the plain
-  Strict behaviour (they run signed out). The allowlist:
+  `/login/ticket/:ticket`, `/auth/magic/:token`, `/grant/:token`, share links
+  and every other path not listed here keep the plain Strict behaviour (they
+  run signed out). Two filters, both must pass (`bounceable?/1`): the path
+  is on the allowlist below, and the route it resolves to is a LiveView or
+  one of the reviewed read-only controller actions in `@read_only_actions`.
+  The path allowlist:
 
-    * `/` and `/login` (the form only);
+    * `/`, `/login`, `/login/magic` and `/invitations` (pages and forms only);
+    * the token FORMS `/auth/reset/:token` and `/auth/confirm/:token` (the GET
+      renders a form; the change happens on its same-origin POST, whose CSRF
+      token must match the session the GET used);
     * Studio: `/studio/…`, `/w/:ws/p/:proj/studio/…` and
       `/w/:ws/p/:proj/d/:dataset/studio/…`;
     * the Barkifact shell, `/a/…`;
@@ -48,6 +56,18 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
       `/v1/auth/social/:provider/callback`. They consume a one-time `state`,
       but only a state this browser's own session listed
       (`BarkparkWeb.SsoFlows`), which a third party can't plant.
+
+  ## A landing that is NOT bounced never writes the session
+
+  Browsers STORE a Strict cookie set on a cross-site navigation's response,
+  though they did not SEND one. A page that runs signed out still writes a
+  fresh session (the layout's `get_csrf_token/0` puts a CSRF token in it), and
+  that fresh `__Host-bp_session` would REPLACE the browser's signed-in one:
+  any site could sign a user out with a link. So a cross-site, cookie-less
+  GET navigation that is not bounced runs with
+  `configure_session(ignore: true)`: nothing is written back. The two GETs
+  that exist to sign a browser in keep their write: `/login/ticket/:ticket`
+  and `/auth/magic/:token`.
 
   ## What it never does
 
@@ -73,19 +93,68 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
 
   @impl true
   def call(%Plug.Conn{method: "GET"} = conn, _opts) do
-    if bounceable_path?(conn.path_info) and cross_site_landing?(conn) and
-         not has_session_cookie?(conn) do
-      bounce(conn)
-    else
-      conn
+    cond do
+      not cross_site_landing?(conn) or has_session_cookie?(conn) -> conn
+      bounceable?(conn) -> bounce(conn)
+      signs_in?(conn.path_info) -> conn
+      true -> configure_session(conn, ignore: true)
     end
   end
 
   def call(conn, _opts), do: conn
 
+  # Controller GETs under the allowlisted paths that are known to change
+  # nothing. A LiveView route is read-only on GET by construction (its writes
+  # are socket events), so it needs no entry. Any OTHER controller route under
+  # an allowlisted path is NOT bounced until it is reviewed and added here:
+  # a new GET under `/studio` can't quietly start running with the session.
+  @read_only_actions MapSet.new([
+                       {BarkparkWeb.PageController, :redirect_to_studio},
+                       {BarkparkWeb.SessionController, :new},
+                       {BarkparkWeb.SessionController, :magic_request_form},
+                       {BarkparkWeb.SessionController, :reset_form},
+                       {BarkparkWeb.SessionController, :confirm_form},
+                       {BarkparkWeb.InvitationPageController, :index},
+                       {BarkparkWeb.OidcController, :callback},
+                       {BarkparkWeb.SocialController, :callback},
+                       {BarkparkWeb.StudioRedirectController, :studio},
+                       {BarkparkWeb.StudioRedirectController, :legacy_scoped},
+                       {BarkparkWeb.AdminStudioRedirectController, :settings},
+                       {BarkparkWeb.AdminStudioRedirectController, :connectors},
+                       {BarkparkWeb.AdminStudioRedirectController, :plugins},
+                       {BarkparkWeb.LegacyRedirectController, :onixedit_book}
+                     ])
+
+  @doc "The reviewed read-only controller actions (see `bounceable?/1`)."
+  def read_only_actions, do: @read_only_actions
+
+  @doc """
+  True when this GET may be bounced: its path is on the allowlist AND the
+  route it resolves to is a LiveView or a reviewed read-only controller
+  action. `/a/…` (the Barkifact shell, a plugin route core can't name) is
+  allowed by path: core reserves that prefix for the read-only shell.
+  """
+  def bounceable?(%Plug.Conn{path_info: path_info} = conn) do
+    bounceable_path?(path_info) and read_only_route?(conn)
+  end
+
+  defp read_only_route?(%Plug.Conn{path_info: ["a" | _]}), do: true
+
+  defp read_only_route?(conn) do
+    case Phoenix.Router.route_info(BarkparkWeb.Router, "GET", conn.request_path, conn.host) do
+      %{plug: Phoenix.LiveView.Plug} -> true
+      %{plug: plug, plug_opts: action} -> MapSet.member?(@read_only_actions, {plug, action})
+      _ -> false
+    end
+  end
+
   @doc "True for a path on the read-only allowlist (see the moduledoc)."
   def bounceable_path?([]), do: true
   def bounceable_path?(["login"]), do: true
+  def bounceable_path?(["login", "magic"]), do: true
+  def bounceable_path?(["invitations"]), do: true
+  def bounceable_path?(["auth", "reset", _token]), do: true
+  def bounceable_path?(["auth", "confirm", _token]), do: true
   def bounceable_path?(["studio" | _]), do: true
   def bounceable_path?(["w", _ws, "p", _proj, "studio" | _]), do: true
   def bounceable_path?(["w", _ws, "p", _proj, "d", _dataset, "studio" | _]), do: true
@@ -93,6 +162,11 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
   def bounceable_path?(["v1", "auth", "oidc", _org, "callback"]), do: true
   def bounceable_path?(["v1", "auth", "social", _provider, "callback"]), do: true
   def bounceable_path?(_), do: false
+
+  @doc "The GETs that exist to sign a browser in; their session write is kept."
+  def signs_in?(["login", "ticket", _ticket]), do: true
+  def signs_in?(["auth", "magic", _token]), do: true
+  def signs_in?(_), do: false
 
   @doc false
   def cross_site_landing?(conn) do
@@ -144,7 +218,7 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
     <body><p id="m">Opening Barkpark…</p>
     <script nonce="#{nonce}">
     (function () {
-      var k = "bp-strict-bounce", now = Date.now(), last = 0;
+      var k = "bp-strict-bounce:" + location.href, now = Date.now(), last = 0;
       try { last = Number(sessionStorage.getItem(k)) || 0; sessionStorage.setItem(k, String(now)); } catch (e) {}
       if (now - last < 10000) {
         var a = document.createElement("a");

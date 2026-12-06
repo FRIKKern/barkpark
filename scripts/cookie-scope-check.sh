@@ -11,23 +11,35 @@
 # Lax or None cookie rides requests a page can start; an unprefixed name can be
 # shadowed by a cookie a page tosses onto the parent domain.
 #
-# Studio sets exactly ONE cookie: the session, through `Plug.Session` in
+# The server sets exactly ONE cookie: the session, through `Plug.Session` in
 # `api/lib/barkpark_web/endpoint.ex`. The runtime half of this check is
 # `api/test/barkpark_web/studio_cookie_scope_test.exs`, which reads the real
 # `Set-Cookie` headers. This half is the static tripwire, so a new cookie can't
 # arrive on a route that test doesn't drive.
 #
+# THE ONE NAMED EXCEPTION. The vendored Phoenix LiveView client
+# (`api/priv/static/assets/phoenix_live_view.js`) sets two framework cookies
+# from script: `__phoenix_flash__` (a signed flash carried across a live
+# redirect, 60 s) and `__phoenix_reload_status__` (dev live reload). They are
+# host-only (`path=/`, no Domain) but carry no `__Host-` prefix or SameSite,
+# because the LiveView server reads them by those fixed names. That one file is
+# listed below by path; any OTHER script that sets a cookie fails. Raised with
+# the owner as a named exception (Barkifact P1).
+#
 # THE RULES
 # ---------
-#   1. `put_resp_cookie` appears nowhere in `api/lib` (executable code).
+#   1. Nothing in `api/lib` sets a cookie outside the session: no
+#      `put_resp_cookie`, and no `set-cookie` header written by hand.
 #   2. `Plug.Session` and `same_site` appear only in the endpoint.
 #   3. The endpoint's session config says `same_site: "Strict"`, `path: "/"`,
-#      the `__Host-bp_session` name, and no `domain:` or `extra:` key.
-#   4. No `document.cookie` write in `api/assets/js` (a cookie set by script).
-# Lines whose first non-space character is `#` or `//` are comments, and a
-# mention inside backticks is prose (Elixir and these JS files have no
-# backtick-quoted code that could hide a call... JS template literals excepted,
-# so rule 4 does not exempt backticks).
+#      the `__Host-bp_session` name, and has no `domain:` or `extra:` key
+#      anywhere in its `@session_base` block. Comment lines don't count.
+#   4. No `document.cookie =` or `cookieStore.set` in `api/assets` or
+#      `api/priv/static/assets`, except the one vendored file above. A missing
+#      scan root REFUSES, like an empty `api/lib`.
+# Lines whose first non-space character is `#`, `//` or `*` are comments, and
+# in Elixir a mention inside backticks is prose. JS template literals use
+# backticks, so rule 4 exempts no backticks.
 #
 # Usage:
 #   scripts/cookie-scope-check.sh            # check (CI)
@@ -36,7 +48,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LIBDIR="${COOKIE_SCOPE_LIBDIR:-$ROOT/api/lib}"
-JSDIR="${COOKIE_SCOPE_JSDIR:-$ROOT/api/assets/js}"
+JSDIRS="${COOKIE_SCOPE_JSDIRS:-$ROOT/api/assets:$ROOT/api/priv/static/assets}"
+JS_EXCEPTION="priv/static/assets/phoenix_live_view.js"
 ENDPOINT_REL="barkpark_web/endpoint.ex"
 
 # Print `path:line:text` for every executable hit of $2 under $1, skipping
@@ -65,7 +78,7 @@ hits() {
 }
 
 check() {
-  local lib="$1" js="$2" bad=0 out
+  local lib="$1" jsdirs="$2" bad=0 out
   [ -d "$lib" ] || { echo "cookie-scope-check: $lib does not exist — REFUSING." >&2; exit 3; }
   if [ -z "$(find "$lib" -name '*.ex' -type f -print -quit)" ]; then
     echo "cookie-scope-check: $lib holds no .ex file — REFUSING (a green over zero files)." >&2
@@ -74,36 +87,47 @@ check() {
   local ep="$lib/$ENDPOINT_REL"
   [ -f "$ep" ] || { echo "cookie-scope-check: $ep is missing — REFUSING." >&2; exit 3; }
 
-  out="$(hits "$lib" 'put_resp_cookie')"
+  out="$(hits "$lib" 'put_resp_cookie|(put|merge|prepend)_resp_headers?[(].*[Ss]et-[Cc]ookie')"
   if [ -n "$out" ]; then
     echo "cookie-scope-check: a cookie is set outside the session (rule 1):" >&2
     printf '%s\n' "$out" >&2; bad=1
   fi
 
-  out="$(hits "$lib" 'Plug\.Session|same_site' "$ENDPOINT_REL")"
+  out="$(hits "$lib" 'Plug[.]Session|same_site' "$ENDPOINT_REL")"
   if [ -n "$out" ]; then
     echo "cookie-scope-check: session or SameSite config outside the endpoint (rule 2):" >&2
     printf '%s\n' "$out" >&2; bad=1
   fi
 
-  grep -qE 'same_site: "Strict"' "$ep" || { echo "cookie-scope-check: the endpoint session is not same_site: \"Strict\" (rule 3)." >&2; bad=1; }
-  grep -qE 'path: "/"' "$ep" || { echo "cookie-scope-check: the endpoint session has no path: \"/\" (rule 3)." >&2; bad=1; }
-  grep -qF '"__Host-bp_session"' "$ep" || { echo "cookie-scope-check: the endpoint has no __Host-bp_session name (rule 3)." >&2; bad=1; }
-  if grep -nE 'same_site: "(Lax|None|lax|none)"' "$ep" >&2; then
+  # Rule 3 reads the endpoint without its comment lines, and the session
+  # block from `@session_base [` to its closing `]`.
+  local code block
+  code="$(grep -vE '^[[:space:]]*#' "$ep")"
+  block="$(printf '%s\n' "$code" | awk '/@session_base[[:space:]]*\[/{on=1} on{print} on&&/\]/{exit}')"
+  [ -n "$block" ] || { echo "cookie-scope-check: no @session_base block in the endpoint (rule 3)." >&2; bad=1; }
+  grep -qE 'same_site: "Strict"' <<<"$block" || { echo "cookie-scope-check: the session is not same_site: \"Strict\" (rule 3)." >&2; bad=1; }
+  grep -qE 'path: "/"' <<<"$block" || { echo "cookie-scope-check: the session has no path: \"/\" (rule 3)." >&2; bad=1; }
+  if grep -nE '(^|[^a-z_])(domain|extra):' <<<"$block" >&2; then
+    echo "cookie-scope-check: the session sets a domain or extra attributes (rule 3)." >&2; bad=1
+  fi
+  grep -qF '"__Host-bp_session"' <<<"$code" || { echo "cookie-scope-check: the endpoint has no __Host-bp_session name (rule 3)." >&2; bad=1; }
+  if grep -nE 'same_site: "(Lax|None|lax|none)"' <<<"$code" >&2; then
     echo "cookie-scope-check: the endpoint names a wider SameSite (rule 3)." >&2; bad=1
   fi
-  out="$(hits "$ep" '^[[:space:]]*(domain|extra):')"
-  if [ -n "$out" ]; then
-    echo "cookie-scope-check: the endpoint session sets a domain or extra attributes (rule 3):" >&2
-    printf '%s\n' "$out" >&2; bad=1
-  fi
 
-  if [ -d "$js" ]; then
-    out="$(hits "$js" 'document\.cookie[[:space:]]*=' "" keep)"
+  local dir seen=0 IFS=:
+  for dir in $jsdirs; do
+    [ -d "$dir" ] || continue
+    seen=1
+    out="$(hits "$dir" 'document[.]cookie[[:space:]]*=|cookieStore[.]set' "$JS_EXCEPTION" keep)"
     if [ -n "$out" ]; then
       echo "cookie-scope-check: a script sets a cookie (rule 4):" >&2
       printf '%s\n' "$out" >&2; bad=1
     fi
+  done
+  if [ "$seen" -eq 0 ]; then
+    echo "cookie-scope-check: none of the script roots exist ($jsdirs) — REFUSING (rule 4 would read nothing)." >&2
+    exit 3
   fi
 
   return $bad
@@ -114,7 +138,7 @@ selftest() {
   tmp="$(mktemp -d)"
   # shellcheck disable=SC2064
   trap "rm -rf '$tmp'" EXIT
-  mkdir -p "$tmp/lib/barkpark_web" "$tmp/js"
+  mkdir -p "$tmp/lib/barkpark_web" "$tmp/js/priv/static/assets"
   cat >"$tmp/lib/barkpark_web/endpoint.ex" <<'EP'
 defmodule Fake.Endpoint do
   @session_base [store: :cookie, same_site: "Strict", path: "/"]
@@ -130,9 +154,12 @@ defmodule Fake.Prose do
 end
 PROSE
   echo '// document.cookie = "x" is forbidden' >"$tmp/js/app.js"
+  # The named exception: the vendored LiveView client may set its cookies.
+  echo 'Browser.setCookie = function(n, v){ document.cookie = n + "=" + v + "; path=/" }' \
+    >"$tmp/js/priv/static/assets/phoenix_live_view.js"
 
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIR="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 0 ] || { echo "cookie-scope-check --selftest FAILED: a clean tree exited $rc." >&2; exit 1; }
 
@@ -140,7 +167,7 @@ PROSE
     local f="$1"
     printf '%s\n' "$2" >"$f"
     set +e
-    COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIR="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+    COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
     set -e
     rm -f "$f"
     [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: planted $3 exited $rc, expected 1." >&2; exit 1; }
@@ -152,28 +179,40 @@ end' "a put_resp_cookie"
   def f(conn), do: Plug.Session.call(conn, Plug.Session.init(key: "k", same_site: "Lax"))
 end' "a second Plug.Session"
   plant "$tmp/js/bad.js" 'document.cookie = `sid=${v}; domain=.barkpark.cloud`;' "a script cookie"
+  plant "$tmp/js/bad2.js" 'await cookieStore.set({name: "sid", value: v, domain: "barkpark.cloud"});' "a cookieStore write"
+  plant "$tmp/lib/bad3.ex" 'defmodule B3 do
+  def f(conn), do: Plug.Conn.put_resp_header(conn, "set-cookie", "sid=1; Domain=.barkpark.cloud")
+end' "a hand-written set-cookie header"
 
   cp "$tmp/lib/barkpark_web/endpoint.ex" "$tmp/ep.bak"
   sed 's/same_site: "Strict"/same_site: "Lax"/' "$tmp/ep.bak" >"$tmp/lib/barkpark_web/endpoint.ex"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIR="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a Lax session exited $rc, expected 1." >&2; exit 1; }
-  { cat "$tmp/ep.bak"; echo '  @x [domain: ".barkpark.cloud"]'; } >"$tmp/lib/barkpark_web/endpoint.ex"
-  sed -i.b 's/  @x \[domain/  domain/' "$tmp/lib/barkpark_web/endpoint.ex"
+  sed 's/same_site: "Strict", path/same_site: "Strict", domain: ".barkpark.cloud", path/' "$tmp/ep.bak" >"$tmp/lib/barkpark_web/endpoint.ex"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIR="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
-  [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a domain: key exited $rc, expected 1." >&2; exit 1; }
+  [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: an inline domain: key exited $rc, expected 1." >&2; exit 1; }
+  { grep -v 'same_site' "$tmp/ep.bak"; } | sed 's/@session_base \[store: :cookie, /@session_base [store: :cookie, path: "\/"]\n  # same_site: "Strict"\n  @x [/' >"$tmp/lib/barkpark_web/endpoint.ex"
+  set +e
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  set -e
+  [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a Strict that lives only in a comment exited $rc, expected 1." >&2; exit 1; }
   cp "$tmp/ep.bak" "$tmp/lib/barkpark_web/endpoint.ex"
 
   mkdir -p "$tmp/empty"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/empty" COOKIE_SCOPE_JSDIR="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/empty" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: an empty tree exited 0." >&2; exit 1; }
+  set +e
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/nope:$tmp/nope2" bash "$0" >/dev/null 2>&1; rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: missing script roots exited 0." >&2; exit 1; }
 
-  echo "cookie-scope-check --selftest: OK (clean tree passes; 5 planted wider cookies fail; empty tree refuses)"
+  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 8 planted wider cookies fail; an empty tree and missing script roots refuse)"
 }
 
 if [ "${1:-}" = "--selftest" ]; then
@@ -181,8 +220,8 @@ if [ "${1:-}" = "--selftest" ]; then
   exit 0
 fi
 
-if check "$LIBDIR" "$JSDIR"; then
-  echo "cookie-scope-check: OK (one cookie, the session: __Host-, Path=/, SameSite=Strict, no Domain)"
+if check "$LIBDIR" "$JSDIRS"; then
+  echo "cookie-scope-check: OK (the server sets one cookie, the session: __Host-, Path=/, SameSite=Strict, no Domain; scripts set none but the named LiveView exception)"
 else
   exit 1
 fi

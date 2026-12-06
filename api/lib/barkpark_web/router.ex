@@ -15,8 +15,9 @@ defmodule BarkparkWeb.Router do
   pipeline :browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site landing carries no SameSite=Strict session cookie: reload it
-    # once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
+    # A cross-site landing carries no SameSite=Strict session cookie: reload a
+    # read-only one once, and never let an unbounced one overwrite the session
+    # (BarkparkWeb.Plugs.StrictCookieBounce).
     plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
@@ -229,8 +230,9 @@ defmodule BarkparkWeb.Router do
   pipeline :sso_browser do
     plug(:accepts, ["html", "json"])
     plug(:fetch_session)
-    # A cross-site landing carries no SameSite=Strict session cookie: reload it
-    # once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
+    # A cross-site landing carries no SameSite=Strict session cookie: reload a
+    # read-only one once, and never let an unbounced one overwrite the session
+    # (BarkparkWeb.Plugs.StrictCookieBounce).
     plug(BarkparkWeb.Plugs.StrictCookieBounce)
 
     plug(:put_secure_browser_headers, %{
@@ -650,8 +652,9 @@ defmodule BarkparkWeb.Router do
   pipeline :scoped_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site landing carries no SameSite=Strict session cookie: reload it
-    # once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
+    # A cross-site landing carries no SameSite=Strict session cookie: reload a
+    # read-only one once, and never let an unbounced one overwrite the session
+    # (BarkparkWeb.Plugs.StrictCookieBounce).
     plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
@@ -722,8 +725,9 @@ defmodule BarkparkWeb.Router do
   pipeline :shared_studio_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site landing carries no SameSite=Strict session cookie: reload it
-    # once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
+    # A cross-site landing carries no SameSite=Strict session cookie: reload a
+    # read-only one once, and never let an unbounced one overwrite the session
+    # (BarkparkWeb.Plugs.StrictCookieBounce).
     plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
@@ -778,6 +782,10 @@ defmodule BarkparkWeb.Router do
   pipeline :shared_paper_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
+    # A cross-site landing carries no SameSite=Strict session cookie: reload a
+    # read-only one once, and never let an unbounced one overwrite the session
+    # (BarkparkWeb.Plugs.StrictCookieBounce).
+    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
@@ -2298,6 +2306,10 @@ defmodule BarkparkWeb.Router do
   pipeline :workspace_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
+    # A cross-site landing carries no SameSite=Strict session cookie: reload a
+    # read-only one once, and never let an unbounced one overwrite the session
+    # (BarkparkWeb.Plugs.StrictCookieBounce).
+    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
