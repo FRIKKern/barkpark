@@ -84,7 +84,7 @@ defmodule BarkparkWeb.BulldocsIntentsController do
   """
   def mark_processed(conn, %{"id" => id}) do
     if visible_to_caller?(conn, id) do
-      case Events.mark_processed(id) do
+      case Events.mark_processed(id, caller_scope(conn)) do
         {:ok, event} ->
           conn
           |> put_status(:ok)
@@ -124,8 +124,9 @@ defmodule BarkparkWeb.BulldocsIntentsController do
     end
   end
 
-  # `Events.mark_processed/1` takes no scope, so the boundary is enforced HERE:
-  # read the row first and refuse unless it belongs to the caller's workspace.
+  # `Events.mark_processed/2` applies the workspace scope to its own lookup;
+  # this read adds the dataset binding (which `paper_events` cannot express in
+  # a query) and keeps the workspace check as a second, independent fence.
   # A globally-scoped caller (`[]`) sees every row, exactly as before.
   defp visible_to_caller?(conn, id) do
     workspace_id = Keyword.get(caller_scope(conn), :workspace_id)

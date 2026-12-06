@@ -838,10 +838,18 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
   # ── the advisory half ───────────────────────────────────────────────────────
+  #
+  # MAIN AND NIGHTLY, NOT PR (owner rule 2026-12-02: a PR gates on fast,
+  # crucial checks; slow suites run on main and are fixed forward). This job
+  # is continue-on-error, so on a PR it could only ever annotate, and its live
+  # API proof takes 10-26 min. The PR keeps `Required-check spec gate` (the
+  # hermetic suite and the floor, which reds a lost or added required
+  # context). The push arm (same input paths) and the nightly schedule still
+  # run this job. Skipped, it still renders (job-level `if:`).
   required-checks-drift:
     name: Required-check spec drift (advisory)
     needs: changes
-    if: needs.changes.outputs.touched == 'true'
+    if: needs.changes.outputs.touched == 'true' && github.event_name != 'pull_request'
     continue-on-error: true
     runs-on: ubuntu-latest
     steps:

@@ -23,10 +23,12 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   can, and shows the words. An empty field is refused and the clipboard keeps
   what it held, as in Sanity, so a misclick never wipes the next paste.
 
-  The value copied is the one stored for the open document (its draft when
-  it has one), read from the editor's own copy of it. That copy is the one
-  the form was drawn from: for a viewer it is already redacted
-  (`Shared`'s editor clamp), so a field kept from them is empty here too.
+  The value copied is the one the pane shows, as TanStack's copies what is
+  shown (`DocClip.shown_doc/1`): an old revision (`RevisionView`), the
+  published version (`PublishedView`), or else the open document (its draft
+  when it has one), read from the editor's own copy of it. Each is the
+  version its form was drawn from, so a field the form keeps from a viewer
+  is empty here too.
   Only a top-level field of the open document's schema that the form shows
   is answered for (`shown/2`): a field hidden by its `visibleWhen` is not,
   whatever the page sent. A field locked by its rule is shown, read-only,
@@ -57,6 +59,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Components.Fields.Visibility
   alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocUndo
   alias BarkparkWeb.Studio.Desk.FieldClip
   alias BarkparkWeb.Studio.Desk.FieldLock
@@ -235,8 +238,11 @@ defmodule BarkparkWeb.Studio.Desk.FieldActions do
   # What the browser is told for a copy of field `name`: its three clipboard
   # types, or `empty`, the words that refuse it. nil when no document is open
   # or its schema has no such field.
-  defp copy(%{editor_doc: %{} = doc} = assigns, name) do
-    case shown(assigns, name) do
+  defp copy(%{editor_doc: %{}} = assigns, name) do
+    # The version shown, and its form for the field's `visibleWhen`.
+    doc = DocClip.shown_doc(assigns)
+
+    case shown(Map.put(assigns, :editor_form, DocClip.shown_form(assigns)), name) do
       nil ->
         nil
 

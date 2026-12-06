@@ -72,6 +72,25 @@ function morphStem(raw: string): string {
   return stemToken(w);
 }
 
+/** The base form with its silent e put back after -ing / -ed took it
+ * ("released" → "release", "based" → "base"); null when nothing was stripped
+ * or the stem had a doubled consonant ("planned" never means "plane"). */
+function silentEStem(raw: string): string | null {
+  const w = fold(raw);
+  const cut =
+    w.length > 5 && w.endsWith("ing") ? w.slice(0, -3) : w.length > 4 && w.endsWith("ed") ? w.slice(0, -2) : null;
+  return cut && deDouble(cut) === cut ? cut + "e" : null;
+}
+
+/** Same root by {@link morphStem}, or one side is the other's -ed / -ing form
+ * with a silent e restored — only a stripped suffix may claim it, so "note"
+ * and "not" stay apart. */
+function sameRoot(a: string, b: string): boolean {
+  const sa = morphStem(a);
+  const sb = morphStem(b);
+  return sa === sb || silentEStem(a) === sb || silentEStem(b) === sa;
+}
+
 /** Plain unit-cost Levenshtein — used to measure how far apart two surface forms
  * of the same root are ("publishing" ↔ "publish" = 3), which grades inflection
  * confidence. (Distinct from the keyboard-weighted typo distance below.) */
@@ -242,7 +261,7 @@ function matchTerm(term: string, word: string): { score: number; kind: MatchKind
   const w = fold(word);
   if (t.length < 2 || w.length < 2) return { score: 0, kind: "corrected" };
   if (t === w) return { score: 1, kind: "exact" };
-  if (morphStem(t) === morphStem(w)) {
+  if (sameRoot(t, w)) {
     // Same root, different surface form. Grade confidence by how far apart the
     // two forms are: "operators"→"operator" is 1 step (strong), "publishing"→
     // "publish" is 3 (weaker). Both spelled right, so it stays a SOLID-underline

@@ -811,9 +811,27 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp parse_resource_version(node) do
+    features =
+      node
+      |> xpath(~x"./ResourceVersionFeature"l)
+      |> Enum.map(fn feature_node ->
+        %{}
+        |> put_scalar(feature_node, "ResourceVersionFeatureType", "resourceVersionFeatureType")
+        |> put_scalar(feature_node, "FeatureValue", "featureValue")
+      end)
+      |> Enum.reject(&empty_map?/1)
+
+    # The book keeps one `contentDate`; the first `<ContentDate>` wins.
+    content_date =
+      node
+      |> parse_dates(~x"./ContentDate"l, "ContentDateRole", "contentDateRole")
+      |> List.first()
+
     %{}
     |> put_scalar(node, "ResourceForm", "resourceForm")
+    |> maybe_put("resourceVersionFeatures", if(features == [], do: nil, else: features))
     |> put_scalar(node, "ResourceLink", "resourceLink")
+    |> maybe_put("contentDate", content_date)
   end
 
   # ── PublishingDetail ────────────────────────────────────────────────────

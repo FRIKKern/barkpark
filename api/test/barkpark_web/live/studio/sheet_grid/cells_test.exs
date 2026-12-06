@@ -51,6 +51,13 @@ defmodule BarkparkWeb.Studio.SheetGrid.CellsTest do
       assert Cells.display(%{"v" => 1.0e21}) =~ "e"
     end
 
+    test "a near-ceiling float under a multiplying fmt paints like Core, without raising" do
+      for v <- [1.0e308, -1.0e308], fmt <- ["percent", "currency", "fixed", "thousands"] do
+        cell = %{"v" => v, "fmt" => fmt}
+        assert Cells.display(cell) == Barkpark.Plugins.Sheets.Core.display_value(cell)
+      end
+    end
+
     test "binary value is returned as-is" do
       assert Cells.display(%{"v" => "hello"}) == "hello"
     end

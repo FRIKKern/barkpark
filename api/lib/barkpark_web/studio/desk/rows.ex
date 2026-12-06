@@ -38,8 +38,9 @@ defmodule BarkparkWeb.Studio.Desk.Rows do
 
   @doc """
   What the list at `index` in `panes` is asked for: the desk path that
-  leads to it, how many rows from which, and the sort the editor picked
-  (nil = the declared order).
+  leads to it, how many rows from which, the sort the editor picked
+  (nil = the declared order), and `perspective: :published` when the page
+  reads published versions.
   """
   @spec query(
           [Panes.pane()],
@@ -49,7 +50,12 @@ defmodule BarkparkWeb.Studio.Desk.Rows do
           non_neg_integer()
         ) :: map()
   def query(panes, index, limit \\ @page, sort \\ nil, offset \\ 0) do
-    %{path: Tree.studio_path(panes, index), limit: limit, sort: sort, offset: offset}
+    query = %{path: Tree.studio_path(panes, index), limit: limit, sort: sort, offset: offset}
+
+    # The page's `?perspective=published`, stamped on its panes (`Panes.with_perspective/2`).
+    if match?(%{perspective: :published}, Enum.at(panes, index)),
+      do: Map.put(query, :perspective, :published),
+      else: query
   end
 
   @doc """
@@ -125,10 +131,15 @@ defmodule BarkparkWeb.Studio.Desk.Rows do
       list_sorts: if(sort && is_nil(order), do: %{type => sort}, else: %{}),
       list_orders: if(order, do: %{type => order}, else: %{}),
       # A row's preview read through a reference shows the target's draft
-      # when it has one, as Sanity's list does (J23).
-      prefer_draft_targets: true
+      # when it has one, as Sanity's list does (J23); at the desk's
+      # `?perspective=published` the list and its previews read published
+      # versions only, as the TanStack Studio's `publishedListQuery`.
+      prefer_draft_targets: not published?(query),
+      perspective: if(published?(query), do: :published, else: :drafts)
     ]
   end
+
+  defp published?(query), do: Map.get(query, :perspective) == :published
 
   @doc """
   A list sort as the TanStack Studio keeps it (`app/src/lib/list-prefs.ts`),
