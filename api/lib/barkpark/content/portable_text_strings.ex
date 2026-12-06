@@ -10,14 +10,17 @@ defmodule Barkpark.Content.PortableTextStrings do
   names each field.
 
   WHICH FIELDS. The ones `Barkpark.Content.ShapeMigrations.HtmlRichText`
-  counts and converts (`HtmlRichText.kind/1`): top-level `richText` fields
-  whose format is Portable Text (`Barkpark.Content.RichTextFormat`). Not the
-  legacy `body` / `blocks` region, not PortableDoc fields, not plugin-owned
-  types (`Barkpark.Content.CanonicalShapes`). So the census of stored HTML
-  strings is a count of exactly the documents this rule touches.
+  counts and converts (`HtmlRichText.kind/1`): `richText` fields whose
+  format is Portable Text (`Barkpark.Content.RichTextFormat`), at the top or
+  inside a `composite` or an `arrayOf` (`Barkpark.Content.PortableTextPaths`,
+  task-9dabc249e8881015). Not the legacy `body` / `blocks` region, not
+  PortableDoc fields, not plugin-owned types
+  (`Barkpark.Content.CanonicalShapes`). So the census of stored HTML strings
+  is a count of exactly the documents this rule touches. `details` names a
+  nested field by its patch path: `meta.inner`, `items[_key=="k1"].inner`.
 
-  WHAT IS REFUSED. A non-blank string the write sets: one that differs from
-  the field's value on the row the write starts from. A document that already
+  WHAT IS REFUSED. A non-blank string the write sets: one the row the write
+  starts from does not hold at the same path. A document that already
   holds an HTML string (stored before this rule) keeps taking writes to its
   other fields, and a re-send of the whole document with the same string
   passes. A blank string is left alone, as the census leaves it. A bound
@@ -34,6 +37,7 @@ defmodule Barkpark.Content.PortableTextStrings do
   alias Barkpark.Content.CallerContext
   alias Barkpark.Content.CanonicalShapes
   alias Barkpark.Content.Document
+  alias Barkpark.Content.PortableTextPaths
   alias Barkpark.Content.ShapeMigrations.HtmlRichText
   alias Barkpark.PortableDoc.Projection
 
@@ -50,12 +54,12 @@ defmodule Barkpark.Content.PortableTextStrings do
   def check(type, base, merged, dataset, opts) do
     with true <- client_write?(opts) and is_binary(type) and not CanonicalShapes.exempt?(type),
          merged = as_stored(merged),
-         [_ | _] = strings <- strings(merged),
          [_ | _] = fields <- portable_text_fields(type, dataset, opts),
-         [_ | _] = names <- Enum.filter(strings, &(&1 in fields)),
+         [_ | _] = strings <- PortableTextPaths.strings(fields, merged),
          base = content_of(if is_function(base, 0), do: base.(), else: base),
-         [_ | _] = changed <- Enum.filter(names, &(Map.get(base, &1) != Map.get(merged, &1))) do
-      details = Map.new(changed, &{&1, [@message]})
+         stored = MapSet.new(PortableTextPaths.strings(fields, base)),
+         [_ | _] = changed <- Enum.reject(strings, &MapSet.member?(stored, &1)) do
+      details = Map.new(changed, fn {path, _string} -> {path, [@message]} end)
       {:error, {:validation_failed, "document", details, @hint}}
     else
       _ -> :ok
@@ -83,19 +87,12 @@ defmodule Barkpark.Content.PortableTextStrings do
 
   defp as_stored(merged), do: merged
 
-  # The keys `merged` holds a non-blank string under.
-  defp strings(merged) when is_map(merged) do
-    for {key, value} <- merged,
-        is_binary(key) and is_binary(value) and String.trim(value) != "",
-        do: key
-  end
-
-  defp strings(_merged), do: []
-
+  # The top-level fields a Portable Text field sits in, at any depth: the
+  # ones the census counts (`HtmlRichText.kind/1`).
   defp portable_text_fields(type, dataset, opts) do
     case Content.resolve_schema(type, dataset, opts) do
       {:ok, %{fields: fields}} when is_list(fields) ->
-        for f when is_map(f) <- fields, HtmlRichText.kind(f) == :html, do: f["name"] || f[:name]
+        Enum.filter(fields, &(is_map(&1) and HtmlRichText.kind(&1) != nil))
 
       _ ->
         []
