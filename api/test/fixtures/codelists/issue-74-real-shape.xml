@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Real-shape EDItEUR header: the snapshot issue is an <IssueNumber> element
+  under <ONIXCodeTable>, and each list and code carries its own
+  <IssueNumber> (the issue it last changed in). Not real EDItEUR codes.
+  A comment naming <IssueNumber>99</IssueNumber> or <CodeList> is ignored.
+-->
+<ONIXCodeTable>
+  <IssueNumber>74</IssueNumber>
+  <CodeList>
+    <CodeListNumber>1</CodeListNumber>
+    <CodeListDescription>Notification or update type</CodeListDescription>
+    <IssueNumber>0</IssueNumber>
+    <Code>
+      <CodeValue>01</CodeValue>
+      <CodeDescription>Early notification</CodeDescription>
+      <IssueNumber>0</IssueNumber>
+    </Code>
+  </CodeList>
+</ONIXCodeTable>

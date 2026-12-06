@@ -122,11 +122,13 @@ defmodule Barkpark.Codelists.EDItEUR do
 
       true ->
         try do
+          issue = table_issue(path)
+
           lists =
             path
             |> File.stream!([], 64 * 1024)
             |> SweetXml.stream_tags(:CodeList, discard: [:CodeList])
-            |> Enum.flat_map(fn {:CodeList, element} -> parse_list(element, plugin) end)
+            |> Enum.flat_map(fn {:CodeList, element} -> parse_list(element, plugin, issue) end)
 
           {:ok, lists}
         rescue
@@ -149,17 +151,36 @@ defmodule Barkpark.Codelists.EDItEUR do
   ## Options
 
     * `:plugin` — plugin discriminator. Defaults to `"onixedit"`.
-    * `:issue` — overrides the per-list `issue` field. When the parser
-      could not extract `issue` from the XML (older EDItEUR exports omit
-      a Version attribute), the caller must pass this.
+    * `:issue` — the issue to register under when the file names none
+      (older EDItEUR exports omit the table-level `<IssueNumber>`). When
+      the file does name one, `:issue` must agree with it: a different
+      value returns `{:error, {:issue_mismatch, file_issue, given}}` and
+      nothing is registered, so an issue-74 file is never filed as 73.
   """
   @spec seed([parsed_list()], keyword()) :: {:ok, [String.t()]} | {:error, term()}
   def seed(parsed, opts \\ []) when is_list(parsed) do
     plugin = Keyword.get(opts, :plugin, @plugin_default)
-    fallback_issue = Keyword.get(opts, :issue)
+    given = Keyword.get(opts, :issue)
 
+    with :ok <- check_issues(parsed, given) do
+      register_all(parsed, plugin, given)
+    end
+  end
+
+  # Every list carries the file's issue, so one contradiction refuses the
+  # whole file before any row is written.
+  defp check_issues(_parsed, nil), do: :ok
+
+  defp check_issues(parsed, given) do
+    case Enum.find(parsed, &(&1.issue && &1.issue != to_string(given))) do
+      nil -> :ok
+      list -> {:error, {:issue_mismatch, list.issue, given}}
+    end
+  end
+
+  defp register_all(parsed, plugin, given) do
     Enum.reduce_while(parsed, {:ok, []}, fn list, {:ok, acc} ->
-      issue = list.issue || fallback_issue
+      issue = list.issue || given
 
       cond do
         is_nil(issue) ->
@@ -485,7 +506,36 @@ defmodule Barkpark.Codelists.EDItEUR do
 
   # ── Internals — tree assembly ───────────────────────────────────────────
 
-  defp parse_list(element, _plugin) do
+  # The snapshot's issue is one `<IssueNumber>` element directly under
+  # `<ONIXCodeTable>`, before the first `<CodeList>`. Each `<CodeList>` and
+  # `<Code>` carries its own `<IssueNumber>` too (the issue that list or code
+  # last changed in), so only the header — comments stripped — is read.
+  defp table_issue(path) do
+    path
+    |> File.stream!([], 64 * 1024)
+    |> Enum.reduce_while("", fn chunk, acc ->
+      head = Regex.replace(~r/<!--.*?-->/s, acc <> chunk, "")
+
+      case Regex.split(~r/<CodeList[\s>]/, visible(head), parts: 2) do
+        [before, _rest] -> {:halt, {:header, before}}
+        [_] -> {:cont, head}
+      end
+    end)
+    |> case do
+      {:header, header} -> header
+      head -> visible(head)
+    end
+    |> then(&Regex.run(~r{<IssueNumber>\s*([^<]*?)\s*</IssueNumber>}, &1))
+    |> case do
+      [_, issue] -> trim_or_nil(issue)
+      nil -> nil
+    end
+  end
+
+  # Drops a comment the buffer has opened but not yet closed.
+  defp visible(head), do: Regex.replace(~r/<!--.*\z/s, head, "")
+
+  defp parse_list(element, _plugin, issue) do
     list_number =
       element
       |> xpath(~x"./CodeListNumber/text()"s)
@@ -495,7 +545,6 @@ defmodule Barkpark.Codelists.EDItEUR do
       []
     else
       list_name = element |> xpath(~x"./CodeListDescription/text()"s) |> trim_or_nil()
-      issue = element |> xpath(~x"./@IssueNumber"s) |> trim_or_nil()
 
       flat =
         element

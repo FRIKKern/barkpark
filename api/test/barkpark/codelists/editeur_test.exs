@@ -6,6 +6,7 @@ defmodule Barkpark.Codelists.EDItEURTest do
   alias Barkpark.Content.Codelists.{Codelist, Translation, Value}
 
   @fixture Path.expand("../../fixtures/codelists/synthetic.xml", __DIR__)
+  @issue_74 Path.expand("../../fixtures/codelists/issue-74-real-shape.xml", __DIR__)
 
   describe "parse_xml/2" do
     test "parses every CodeList in the fixture" do
@@ -19,10 +20,15 @@ defmodule Barkpark.Codelists.EDItEURTest do
                "onixedit:list_7"
              ]
 
-      # Synthetic IssueNumber is on the root element only (matching the real
-      # EDItEUR shape), so per-list issue is nil and the caller must supply
-      # one via `--issue` / `seed/2` opts.
+      # The synthetic file has no <IssueNumber> element under its root (only
+      # an attribute, which EDItEUR does not use), so the issue is nil and
+      # the caller must supply one via `--issue` / `seed/2` opts.
       assert Enum.all?(lists, &is_nil(&1.issue))
+    end
+
+    test "reads the snapshot issue from the table-level IssueNumber element" do
+      assert {:ok, [list]} = EDItEUR.parse_xml(@issue_74)
+      assert list.issue == "74"
     end
 
     test "extracts multi-language Description elements when present" do
@@ -138,6 +144,33 @@ defmodule Barkpark.Codelists.EDItEURTest do
         |> Enum.sort()
 
       assert issues == ["73", "74"]
+    end
+  end
+
+  describe "seed/2 — the file's own issue" do
+    test "without :issue, registers the issue written in the file" do
+      {:ok, parsed} = EDItEUR.parse_xml(@issue_74)
+      assert {:ok, ["onixedit:list_1"]} = EDItEUR.seed(parsed)
+
+      assert [%{issue: "74"}] =
+               Codelist
+               |> where([c], c.plugin_name == "onixedit" and c.list_id == "onixedit:list_1")
+               |> Repo.all()
+    end
+
+    test "a matching :issue is accepted" do
+      {:ok, parsed} = EDItEUR.parse_xml(@issue_74)
+      assert {:ok, ["onixedit:list_1"]} = EDItEUR.seed(parsed, issue: "74")
+    end
+
+    test "a contradicting :issue is refused and nothing is registered" do
+      {:ok, parsed} = EDItEUR.parse_xml(@issue_74)
+      assert {:error, {:issue_mismatch, "74", "73"}} = EDItEUR.seed(parsed, issue: "73")
+
+      assert [] ==
+               Codelist
+               |> where([c], c.plugin_name == "onixedit" and c.list_id == "onixedit:list_1")
+               |> Repo.all()
     end
   end
 
