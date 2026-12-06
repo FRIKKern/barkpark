@@ -111,3 +111,10 @@ config :barkpark,
 # Barkpark's own dev runs the publish wall, as every instance we run does
 # (task-8edd8e147c648a36; the library default in config.exs is off).
 config :barkpark, :authoring_wall, true
+
+# The sandbox host family (BarkparkWeb.SandboxHost): hosts that serve untrusted
+# bytes (Barkifact pages) and never Studio. Dev and test reserve
+# `<label>.media.localhost`. Prod sets nothing here: it derives
+# `{label}.media.<endpoint url host>` at runtime, and BARKPARK_SANDBOX_HOST
+# overrides it in any env.
+config :barkpark, :sandbox_host, "{label}.media.localhost"

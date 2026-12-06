@@ -35,12 +35,6 @@ config :barkpark, :media_storage, backend: :local
 # bounded COPY hold are not remedies: `Barkpark.Repo.start_export_pool/1`.
 config :barkpark, :export_pool_size, 1
 
-# The sandbox host family (BarkparkWeb.SandboxHost): hosts that serve untrusted
-# bytes (Barkifact pages) and never Studio. Dev and test reserve
-# `<label>.media.localhost`; prod derives `{label}.media.<PHX_HOST>` in
-# runtime.exs, and BARKPARK_SANDBOX_HOST overrides it anywhere.
-config :barkpark, :sandbox_host, "{label}.media.localhost"
-
 # Configure the endpoint
 config :barkpark, BarkparkWeb.Endpoint,
   url: [host: "localhost"],

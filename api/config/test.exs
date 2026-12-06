@@ -446,3 +446,10 @@ config :barkpark, :authoring_wall, true
 # `Barkpark.Search.Views.flush/0` in its own process, which owns the sandbox
 # connection the timer's process would not have.
 config :barkpark, Barkpark.Search.Views, flush_interval_ms: nil
+
+# The sandbox host family (BarkparkWeb.SandboxHost): hosts that serve untrusted
+# bytes (Barkifact pages) and never Studio. Dev and test reserve
+# `<label>.media.localhost`. Prod sets nothing here: it derives
+# `{label}.media.<endpoint url host>` at runtime, and BARKPARK_SANDBOX_HOST
+# overrides it in any env.
+config :barkpark, :sandbox_host, "{label}.media.localhost"

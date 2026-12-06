@@ -135,4 +135,9 @@ defmodule BarkparkWeb.SandboxHostTest do
       assert_raise ArgumentError, fn -> SandboxHost.boot_check!() end
     end
   end
+
+  test "prod configures no family: it derives one from the endpoint host" do
+    config = Config.Reader.read!(Path.expand("../../config/config.exs", __DIR__), env: :prod)
+    refute Keyword.has_key?(Keyword.get(config, :barkpark, []), :sandbox_host)
+  end
 end
