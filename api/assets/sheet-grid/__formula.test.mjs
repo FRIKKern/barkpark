@@ -426,6 +426,22 @@ check("refColorIndex: normalization groups case + range order", () => {
   assert.equal(Object.keys(m).length, 2);
 });
 
+check("refColorIndex: whole-col and whole-row ranges group across order", () => {
+  const c = F.refColorIndex("=SUM(B:D)+SUM(D:B)");
+  assert.equal(c["B:D"], 0); // D:B normalizes to B:D, same slot
+  assert.equal(Object.keys(c).length, 1);
+  const r = F.refColorIndex("=SUM(3:5)+SUM(5:3)");
+  assert.equal(r["3:5"], 0); // 5:3 normalizes to 3:5, same slot
+  assert.equal(Object.keys(r).length, 1);
+  // a $ form stays its own ref, as $A1 and A1 do for cells
+  const m = F.refColorIndex("=$B:D+B:D+$3:5+3:5");
+  assert.equal(m["$B:D"], 0);
+  assert.equal(m["B:D"], 1);
+  assert.equal(m["$3:5"], 2);
+  assert.equal(m["3:5"], 3);
+  assert.equal(Object.keys(m).length, 4);
+});
+
 check("refColorIndex: 9th distinct ref wraps to slot 0", () => {
   const m = F.refColorIndex("=A1+A2+A3+A4+A5+A6+A7+A8+A9");
   assert.equal(m["A8"], 7);

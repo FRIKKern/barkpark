@@ -343,28 +343,32 @@
   // species fall back to plain anchor:endRef.
   var RE_COLPART = /^(\$?)([A-Za-z]{1,3})$/;
   var RE_ROWPART = /^(\$?)([0-9]+)$/;
+  // Whole-col (B / $D) or whole-row (3 / $5) pair -> low:high, each side
+  // keeping its own $; null when the pair is not one of those species.
+  function normalizeLineRange(aText, bText) {
+    var ca = RE_COLPART.exec(aText);
+    var cb = RE_COLPART.exec(bText);
+    if (ca && cb) {
+      var lo = colToNum(ca[2]) <= colToNum(cb[2]) ? ca : cb;
+      var hi = lo === ca ? cb : ca;
+      return lo[1] + lo[2].toUpperCase() + ":" + hi[1] + hi[2].toUpperCase();
+    }
+    var ra = RE_ROWPART.exec(aText);
+    var rb = RE_ROWPART.exec(bText);
+    if (ra && rb) {
+      var lo2 = parseInt(ra[2], 10) <= parseInt(rb[2], 10) ? ra : rb;
+      var hi2 = lo2 === ra ? rb : ra;
+      return lo2[1] + lo2[2] + ":" + hi2[1] + hi2[2];
+    }
+    return null;
+  }
   function extendRef(value, span, endRef) {
     var s = String(value == null ? "" : value);
     var cur = s.slice(span.start, span.end);
     var anchor = cur.split(":")[0];
     var endText = String(endRef == null ? "" : endRef);
     var endHead = endText.split(":")[0];
-    var newText = null;
-    var ca = RE_COLPART.exec(anchor);
-    var cb = RE_COLPART.exec(endHead);
-    if (ca && cb) {
-      var lo = colToNum(ca[2]) <= colToNum(cb[2]) ? ca : cb;
-      var hi = lo === ca ? cb : ca;
-      newText = lo[1] + lo[2].toUpperCase() + ":" + hi[1] + hi[2].toUpperCase();
-    } else {
-      var ra = RE_ROWPART.exec(anchor);
-      var rb = RE_ROWPART.exec(endHead);
-      if (ra && rb) {
-        var lo2 = parseInt(ra[2], 10) <= parseInt(rb[2], 10) ? ra : rb;
-        var hi2 = lo2 === ra ? rb : ra;
-        newText = lo2[1] + lo2[2] + ":" + hi2[1] + hi2[2];
-      }
-    }
+    var newText = normalizeLineRange(anchor, endHead);
     if (newText == null) newText = normalizeRange(anchor, endText);
     var nv = s.slice(0, span.start) + newText + s.slice(span.end);
     var ns = { start: span.start, end: span.start + newText.length };
@@ -429,7 +433,8 @@
 
   // ── (f) refColorIndex ─────────────────────────────────────────────────────
   // First-occurrence order → hue slot 0..7; the same ref (normalized: upper-
-  // cased, ranges reordered top-left:bottom-right) always maps to its slot;
+  // cased, ranges reordered top-left:bottom-right, whole-col/row ranges
+  // low:high) always maps to its slot;
   // the 9th distinct ref wraps to slot 0.
   function normalizeRefText(text) {
     var up = text.toUpperCase();
@@ -438,6 +443,8 @@
       var a = parseCell(parts[0]);
       var b = parseCell(parts[1]);
       if (a && b) return normalizeRange(parts[0], parts[1]).toUpperCase();
+      var line = normalizeLineRange(parts[0], parts[1]);
+      if (line != null) return line;
     }
     return up;
   }
