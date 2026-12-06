@@ -2467,6 +2467,11 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         --expect-unrendered "Test (Elixir and OTP from .tool-versions) (3)"
         --expect-unrendered "Prod compile gate (Elixir and OTP from .tool-versions)"
         --expect-unrendered "Billing tier floor (rendered)"
+        # ── the CI fold (task-71872f03e2739f61): cloud.yml's one leaf and
+        # elixir.yml's one always-running checks job. Both rows land in the same
+        # diff; neither name existed at either frozen head.
+        --expect-unrendered "Cloud checks (dispatch, path-escape ratchet, compile, test, census)"
+        --expect-unrendered "Elixir checks (path-escape ratchet, format, prod compile, perf bench)"
         --expect-unrendered "Overflow guard (rendered)"
         --expect-unrendered "Modal CSSOM oracle (rendered)"
         --expect-unrendered "Destroy-vs-primary adjacency (rendered)"
@@ -4959,7 +4964,11 @@ fi
 # sentence put back must be reported, naming the check.
 RC19_DOC_CANARY="$TMP/merge-gates-canary.md"
 cp "$MERGE_GATES_DOC" "$RC19_DOC_CANARY"
-printf '\nEverything else on a PR is advisory: `mix-prod-compile`, `validation-perf`\nand `%s` do not block.\n' "$RC19_ADV" >> "$RC19_DOC_CANARY"
+# THE CI FOLD (task-71872f03e2739f61): `mix-prod-compile` and `validation-perf`
+# stopped being JOB ids — they are step groups of elixir.yml's `path-escape`
+# job — so the planted sentence names two job ids still in `Elixir gate`'s
+# needs, `mix-test` and `path-escape`.
+printf '\nEverything else on a PR is advisory: `mix-test`, `path-escape`\nand `%s` do not block.\n' "$RC19_ADV" >> "$RC19_DOC_CANARY"
 RC19_CANARY_N="$(grep -cF "and \`$RC19_ADV\` do not block." "$RC19_DOC_CANARY" || true)"
 if [ "$RC19_CANARY_N" -eq 1 ] && ! diff -q "$MERGE_GATES_DOC" "$RC19_DOC_CANARY" >/dev/null; then
   ok "the canary sentence APPLIED exactly once, naming the derived specimen \`$RC19_ADV\` — the two clauses below are not reading a doc copy that never changed"
@@ -4967,8 +4976,8 @@ else
   bad "the canary sentence landed $RC19_CANARY_N time(s) — the two mutation proofs below would be vacuous"
 fi
 RC19_CANARY_OUT="$(rc_gate_report "$RC19_WFDIR" "$SPEC" "$RC19_DOC_CANARY")"
-if grep -q '^CLAIM	mix-prod-compile' <<<"$RC19_CANARY_OUT" \
-   && grep -q '^CLAIM	validation-perf' <<<"$RC19_CANARY_OUT"; then
+if grep -q '^CLAIM	mix-test' <<<"$RC19_CANARY_OUT" \
+   && grep -q '^CLAIM	path-escape' <<<"$RC19_CANARY_OUT"; then
   ok "…and it FIRES, BY NAME, on the retired sentence put back (mutation-proven able to fail)"
 else
   bad "the planted 'do not block' sentence was not reported — the guard is a grep that can only pass:"
@@ -4997,13 +5006,13 @@ fi
 # the whole doc could score a hit on some OTHER line and look competent. Both
 # scanners see exactly the same two lines and nothing else.
 RC19_WRAP="$TMP/merge-gates-wrapped.md"
-printf 'The `validation-perf` bench is worth watching, though a red run of it\ndoes not block anything on this repo.\n' > "$RC19_WRAP"
-if grep -q '^CLAIM	validation-perf' <<<"$(rc_gate_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC19_WRAP")"; then
+printf 'The `path-escape` ratchet is worth watching, though a red run of it\ndoes not block anything on this repo.\n' > "$RC19_WRAP"
+if grep -q '^CLAIM	path-escape' <<<"$(rc_gate_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC19_WRAP")"; then
   ok "…and it FIRES on a claim soft-wrapped across two lines — the scope is the sentence, not the line"
 else
   bad "a soft-wrapped claim was missed — the scanner has degraded to line scope on a file that wraps at 78 columns"
 fi
-if ! grep -qE "\`validation-perf\`.*($RC_NONBLOCKING_RE)" "$RC19_WRAP"; then
+if ! grep -qE "\`path-escape\`.*($RC_NONBLOCKING_RE)" "$RC19_WRAP"; then
   ok "…and the LINE-scoped rival DROPS that same claim — the sentence scope is measured, not preferred"
 else
   bad "the line-scoped rival caught the wrapped specimen — re-derive why sentence scope was required"
@@ -5033,17 +5042,17 @@ cp "$REPO_ROOT"/.github/workflows/elixir.yml "$RC19_WF/elixir.yml"
 # walking to the `elixir-gate` job key, so the next append re-aims it.
 RC19_NEEDS_LN="$(rc_needs_lineno "$RC19_WF/elixir.yml" elixir-gate)"
 if [ -n "$RC19_NEEDS_LN" ]; then
-  sed -i.bak "${RC19_NEEDS_LN}s/mix-prod-compile/mix-prod-compile-renamed/" \
+  sed -i.bak "${RC19_NEEDS_LN}s/mix-test/mix-test-renamed/" \
     "$RC19_WF/elixir.yml" && rm -f "$RC19_WF/elixir.yml.bak"
 fi
-RC19_DANGLE_N="$(grep -c 'mix-prod-compile-renamed' "$RC19_WF/elixir.yml" || true)"
+RC19_DANGLE_N="$(grep -c 'mix-test-renamed' "$RC19_WF/elixir.yml" || true)"
 if [ -n "$RC19_NEEDS_LN" ] && [ "$RC19_DANGLE_N" -eq 1 ] \
    && ! diff -q "$REPO_ROOT/.github/workflows/elixir.yml" "$RC19_WF/elixir.yml" >/dev/null; then
   ok "the dangling-\`needs:\` mutation APPLIED: \`elixir-gate\`'s needs line (line $RC19_NEEDS_LN, found by job key) now names a job that does not exist, exactly once"
 else
   bad "the dangling-\`needs:\` mutation did not apply (needs line '${RC19_NEEDS_LN:-<none>}', $RC19_DANGLE_N occurrence(s)) — the clause below would be reding on an UNMUTATED tree"
 fi
-if grep -q '^UNRESOLVED.*mix-prod-compile-renamed' <<<"$(rc_gate_report "$RC19_WF" "$SPEC" "$MERGE_GATES_DOC")"; then
+if grep -q '^UNRESOLVED.*mix-test-renamed' <<<"$(rc_gate_report "$RC19_WF" "$SPEC" "$MERGE_GATES_DOC")"; then
   ok "…and a \`needs:\` entry naming no job is UNRESOLVED — a job rename refuses instead of shrinking the graph"
 else
   bad "a dangling \`needs:\` entry was walked past in silence — the derivation fails open"
@@ -5054,11 +5063,11 @@ fi
 # set; if they survive, they were typed here.
 RC19_SPEC="$TMP/rc19-spec.json"
 jq '.protection.required_status_checks.checks |= map(select(.context != "Elixir gate"))' "$SPEC" > "$RC19_SPEC"
-if ! grep -qx 'mix-prod-compile' \
+if ! grep -qx 'mix-test' \
      <<<"$(rc_transitive_upstreams "$REPO_ROOT/.github/workflows" "$RC19_SPEC" | grep '^JOB' | cut -f2 | sort -u)"; then
   ok "…and dropping a context from the SPEC drops its upstreams — the required list is read, not hardcoded"
 else
-  bad "\`mix-prod-compile\` survived removing \`Elixir gate\` from the spec — the target set is typed into this file"
+  bad "\`mix-test\` survived removing \`Elixir gate\` from the spec — the target set is typed into this file"
 fi
 
 # MUTATION 7 — THE VACUITY CONTROL FOR THE WIDENING (task-4f686b3c70162907).
@@ -5089,7 +5098,7 @@ RC19_NEW_CANARY="$TMP/rc19-new-doc-canary.md"
 cp "$REPO_ROOT/${RC19_NEW:-docs/ops/merge-gates.md}" "$RC19_NEW_CANARY"
 # The name is the derived target set's first member, so this sentence stays a
 # lie about a genuinely blocking upstream whatever the graph does next.
-RC19_NEW_TGT="$(rc_transitive_upstreams "$REPO_ROOT/.github/workflows" "$SPEC" | grep '^JOB' | cut -f2 | sort -u | grep -x 'mix-prod-compile' || true)"
+RC19_NEW_TGT="$(rc_transitive_upstreams "$REPO_ROOT/.github/workflows" "$SPEC" | grep '^JOB' | cut -f2 | sort -u | grep -x 'mix-test' || true)"
 [ -n "$RC19_NEW_TGT" ] || RC19_NEW_TGT="${RC19_TARGETS%% *}"
 printf '\nFor the record, a red `%s` does not block merge on this repo.\n' "$RC19_NEW_TGT" >> "$RC19_NEW_CANARY"
 RC19_NEW_OUT="$(rc_gate_report "$REPO_ROOT/.github/workflows" "$SPEC" "$RC19_NEW_CANARY")"
@@ -5384,7 +5393,7 @@ else
 fi
 
 # CLAUSE 2 — the blocking set is derived, and it is not empty.
-if [ -s "$RC20_BLK" ] && grep -qx 'Elixir gate' "$RC20_BLK" && grep -qx 'mix-prod-compile' "$RC20_BLK" \
+if [ -s "$RC20_BLK" ] && grep -qx 'Elixir gate' "$RC20_BLK" && grep -qx 'mix-test' "$RC20_BLK" \
    && grep -qx 'elixir' "$RC20_BLK"; then
   ok "derived what CAN block from source: $(wc -l < "$RC20_BLK" | tr -d ' ') names — required contexts, their jobs, their transitive upstreams, and the workflows that carry them"
 else

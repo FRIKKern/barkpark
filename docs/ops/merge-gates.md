@@ -11,10 +11,10 @@ A PR targeting `main` must clear:
 1. **Static audit** — Reviewer reads the diff for logic, security, and
    architectural fit. Catches most defects but not all (see lessons-learned
    below).
-2. **`format` CI job** — `.github/workflows/elixir.yml`, runs
-   `mix format --check-formatted` through `scripts/format-check.sh`. Its own
-   dedicated, fast job (~30s, no DB, no full compile) so drift is visible in
-   <60s. **Blocking since task-e31b816b4b416db6, and DIFF-SCOPED**: it dropped
+2. **`format` CI check** — `.github/workflows/elixir.yml`, runs
+   `mix format --check-formatted` through `scripts/format-check.sh`. A step
+   group of the `path-escape` job (the CI fold), with its own result at the
+   gate. **Blocking since task-e31b816b4b416db6, and DIFF-SCOPED**: it dropped
    `continue-on-error` and joined `elixir-gate`'s `needs:`, so it blocks
    transitively like every other upstream (SUBSUMED, below). What it enforces is
    NOT "is the tree formatted" — it fails only when a file **the PR's own diff
@@ -28,20 +28,20 @@ A PR targeting `main` must clear:
    BEFORE the job could enter `needs:`, because `needs.<job>.result` reads
    `success` for a FAILED continue-on-error job
    (`scripts/elixir-path-escape-check.test.sh`, `coe_in_needs`).
-3. **`mix-prod-compile` CI job** — same workflow, gated only by the `changes`
-   dispatcher (`needs: [changes]` under the `mix-prod-compile:` job key in
+3. **`mix-prod-compile` CI check** — same workflow, gated only by the `changes`
+   dispatcher (the `id: prod-compile` step of the `path-escape` job in
    elixir.yml — there is **no** edge to `mix-test`; the "NO needs: mix-test"
-   comment directly beneath it records why it was removed, and a reader who
+   comment above that group records why it was removed, and a reader who
    plans around a test→compile ordering is planning around an edge that no
    longer exists. Cited by JOB KEY, not by line, and the reason is measured:
    this sentence pinned bare line numbers until the job moved past them twice,
    the second time mid-session ([history](merge-gates-history.md#the-line-numbers-this-page-pinned-and-lost)).
-   A line number in a doc is correct exactly once; `grep -n '^  mix-prod-compile:'`
+   A line number in a doc is correct exactly once; `grep -n 'id: prod-compile$'`
    is correct always). Cleans `api/_build/prod`, force-recompiles deps,
    then runs `MIX_ENV=prod mix compile --warnings-as-errors`. **This is the
    gate** — and it stops a merge transitively, as an upstream `needs:` of the
    required `Elixir gate`.
-4. **`validation-perf` CI job** — same workflow, independent of `mix-test`.
+4. **`validation-perf` CI check** — same workflow, independent of `mix-test`.
    Runs the synthetic 200-field / 100-rule bench, takes the median of 5 timed
    runs, fails if the median exceeds 100ms. A hard gate, and mechanically
    enforced: it too is an upstream `needs:` of the required `Elixir gate`, so a
@@ -290,8 +290,9 @@ is harmless:
   required aggregator declares upstream jobs in `needs:` and fails closed over
   their results, so a red upstream reds the required context and blocks the
   merge exactly as if it had been required itself. `Elixir gate` is
-  `needs: [changes, mix-test, mix-prod-compile, validation-perf, path-escape, format]`
-  (the `elixir-gate` job's `needs:` line in elixir.yml), so all six block. Driven rather than read off the topology:
+  `needs: [changes, mix-test, path-escape]`, the last carrying the ratchet, prod
+  compile, perf and format checks with one result each (the `elixir-gate` job's
+  `needs:` line in elixir.yml), so all six block. Driven rather than read off the topology:
   its `Decide` body, extracted and run with every upstream `success`, exits 0;
   re-run with only the prod-compile result set to `failure` it exits 1; re-run
   with only the perf-bench result set to `failure` it exits 1, printing

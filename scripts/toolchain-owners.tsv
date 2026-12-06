@@ -60,7 +60,7 @@ deploy/image.tool-versions  cloud/Dockerfile
 deploy/image.tool-versions  scripts/cloud-format-check.sh
 
 # The formatter the format gate measures (reason in the file).
-tools/format.tool-versions  .github/workflows/elixir.yml#format
+tools/format.tool-versions  .github/actions/format-beam/action.yml
 tools/format.tool-versions  scripts/format-check.sh
 
 # Test data. Only a test or fixture path may be data, and each row says why.

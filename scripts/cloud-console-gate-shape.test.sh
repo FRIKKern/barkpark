@@ -430,11 +430,23 @@ for s in cloud console; do
   # THE NEW ONE: every decide gate argument matches its job's actual `if:`.
   assert_fact "$s" gate_if_mismatch ""
   assert_fact "$s" decide_present True
-  assert_fact_min "$s" needs_count 5
-  assert_fact_min "$s" needs_results_count 5
-  assert_fact_min "$s" decide_consumes_count 5
-  assert_fact_min "$s" blocking_count 5
-  assert_fact_min "$s" gate_resolved_count 5
+  # PER-WORKFLOW FLOORS since the CI fold (task-71872f03e2739f61). cloud.yml is
+  # now ONE leaf (`changes`, every check a step group) plus the aggregator and
+  # the post-verdict reporter, so its needs/results/gate counts are honestly 1
+  # and its blocking set 2; it still decides FIVE checks, one per folded group.
+  # A floor only has to exclude ZERO (see assert_fact_min), so 1 is a floor,
+  # not a relaxation of what is judged — the coverage facts above
+  # (blocking_not_in_needs, needs_without_decide, gate_if_mismatch) are
+  # unchanged and still exact.
+  case "$s" in
+    cloud) fl_needs=1 fl_results=1 fl_decide=5 fl_blocking=2 fl_resolved=1 ;;
+    *)     fl_needs=5 fl_results=5 fl_decide=5 fl_blocking=5 fl_resolved=5 ;;
+  esac
+  assert_fact_min "$s" needs_count "$fl_needs"
+  assert_fact_min "$s" needs_results_count "$fl_results"
+  assert_fact_min "$s" decide_consumes_count "$fl_decide"
+  assert_fact_min "$s" blocking_count "$fl_blocking"
+  assert_fact_min "$s" gate_resolved_count "$fl_resolved"
 done
 assert_fact cloud agg_name "Cloud gate"
 assert_fact console agg_name "Console gate"
@@ -643,12 +655,14 @@ elif MODE == "gate-loosen":
                   if n not in ("changes",) and jobs[n].get("if"))
     jobs[victim]["if"] = str(jobs[victim]["if"]).replace("== 'true'", "!= 'false'")
 elif MODE == "coe":
-    victim = next(n for n in agg["needs"] if n != "changes")
+    # The first non-dispatcher need, or the dispatcher itself where it is the
+    # ONLY need (cloud.yml since the CI fold: one leaf carries every check).
+    victim = next((n for n in agg["needs"] if n != "changes"), "changes")
     jobs[victim]["continue-on-error"] = True
 elif MODE == "matrix":
     agg["strategy"] = {"matrix": {"otp": ["27.0"]}}
 elif MODE == "drop-need":
-    victim = next(n for n in agg["needs"] if n != "changes")
+    victim = next((n for n in agg["needs"] if n != "changes"), "changes")
     agg["needs"] = [n for n in agg["needs"] if n != victim]
 
 yaml.safe_dump(wf, open(DST, "w"))
@@ -711,6 +725,11 @@ for pair in "cloud:$WFDIR/cloud.yml:cloud-gate" "console:$WFDIR/console-harness.
   # DIRECTION 2: a job outside the needs-set reds it.
   mutant "$L" "$P" "$A" extra-job blocking_not_in_needs "a11y-ceiling"
   # …and the three the siblings never had.
+  # The two GATE mutants need a path-gated JOB to re-aim. cloud.yml has none
+  # since the CI fold — its path gates are STEP-level `if:`s inside the one
+  # leaf, asserted by scripts/cloud-path-escape-check.test.sh case 8 — so they
+  # run only where such a job exists.
+  if [ "$L" != "cloud" ]; then
   mutant "$L" "$P" "$A" gate-swap   gate_if_mismatch "$( \
     python3 - "$P" "$A" <<'PY'
 import sys, yaml
@@ -729,12 +748,13 @@ print(next(n for n in jobs[sys.argv[2]]["needs"]
            if n != "changes" and jobs[n].get("if")))
 PY
   )"
+  fi
   mutant "$L" "$P" "$A" matrix     agg_matrix "True"
   mutant "$L" "$P" "$A" drop-need  blocking_not_in_needs "$( \
     python3 - "$P" "$A" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-print(next(n for n in wf["jobs"][sys.argv[2]]["needs"] if n != "changes"))
+print(next((n for n in wf["jobs"][sys.argv[2]]["needs"] if n != "changes"), "changes"))
 PY
   )"
   # A continue-on-error job is named by coe_jobs AND, because it is no longer
@@ -744,14 +764,14 @@ PY
     python3 - "$P" "$A" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-print(next(n for n in wf["jobs"][sys.argv[2]]["needs"] if n != "changes"))
+print(next((n for n in wf["jobs"][sys.argv[2]]["needs"] if n != "changes"), "changes"))
 PY
   )"
   mutant "$L" "$P" "$A" coe coe_in_needs "$( \
     python3 - "$P" "$A" <<'PY'
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-print(next(n for n in wf["jobs"][sys.argv[2]]["needs"] if n != "changes"))
+print(next((n for n in wf["jobs"][sys.argv[2]]["needs"] if n != "changes"), "changes"))
 PY
   )"
 done

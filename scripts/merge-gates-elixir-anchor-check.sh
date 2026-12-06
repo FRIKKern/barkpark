@@ -15,7 +15,7 @@
 #
 # WHY A GREP-ABLE ANCHOR AND NOT A REPAIRED LINE NUMBER. A line number is
 # correct exactly once: the next insertion anywhere above it is silent, and
-# nothing in CI reads it. `grep -n '^  mix-prod-compile:'` is correct always,
+# nothing in CI reads it. `grep -n 'id: prod-compile$'` is correct always,
 # and a RENAME — the one thing that can still break it — is loud here.
 #
 # WHAT IT CHECKS, three arms:
@@ -53,7 +53,7 @@ WF="${MG_ANCHOR_WF:-$REPO_ROOT/.github/workflows/elixir.yml}"
 # --- --selftest -------------------------------------------------------------
 # Four arms. The first two are the pair that MATTERS, because together they
 # state what an anchor buys over the line pin it replaced:
-#   (a) RENAME the mix-prod-compile job key   -> must RED, naming the anchor.
+#   (a) RENAME the prod-compile step id       -> must RED, naming the anchor.
 #   (b) INSERT 40 blank lines above that job  -> must stay GREEN. This is the
 #       exact mutation that broke all four old pins (an insertion above them).
 #       A line-pin guard cannot tell (b) from a real break; this one is immune
@@ -87,13 +87,13 @@ if [ "${1:-}" = "--selftest" ]; then
   # baseline: the real tree must pass, or every arm below is meaningless
   run_arm pass "baseline (unmutated tree)" "$TMP/doc.md" "$TMP/wf.yml"
 
-  # (a) rename the anchored job key
-  sed 's/^  mix-prod-compile:$/  mix-prod-compile-v2:/' "$TMP/wf.yml" > "$TMP/wf-renamed.yml"
+  # (a) rename the anchored step id
+  sed 's/^        id: prod-compile$/        id: prod-compile-v2/' "$TMP/wf.yml" > "$TMP/wf-renamed.yml"
   if cmp -s "$TMP/wf.yml" "$TMP/wf-renamed.yml"; then
-    echo "selftest FAIL: arm (a) mutation did not APPLY — '^  mix-prod-compile:' not found"
+    echo "selftest FAIL: arm (a) mutation did not APPLY — '^        id: prod-compile' not found"
     ST_FAIL=1
   else
-    run_arm red "(a) job key renamed" "$TMP/doc.md" "$TMP/wf-renamed.yml"
+    run_arm red "(a) step id renamed" "$TMP/doc.md" "$TMP/wf-renamed.yml"
   fi
 
   # (b) insert 40 blank lines at the top — the mutation that slid the old pins
@@ -106,7 +106,7 @@ if [ "${1:-}" = "--selftest" ]; then
   run_arm red "(c) bare elixir.yml:<line> citation planted in the doc" "$TMP/doc-pinned.md" "$TMP/wf.yml"
 
   # (d) the doc sentence a row anchors on is rewritten away
-  sed 's/the `mix-prod-compile:` job key/the prod-compile job/' "$TMP/doc.md" > "$TMP/doc-reworded.md"
+  sed 's/the `id: prod-compile` step/the prod-compile step/' "$TMP/doc.md" > "$TMP/doc-reworded.md"
   if cmp -s "$TMP/doc.md" "$TMP/doc-reworded.md"; then
     echo "selftest FAIL: arm (d) mutation did not APPLY — doc phrase not found"
     ST_FAIL=1
@@ -160,7 +160,7 @@ while IFS='|' read -r phrase pattern label; do
   ROWS_WALKED=$((ROWS_WALKED + 1))
   check_row "$phrase" "$pattern" "$label"
 done <<'ANCHORS'
-the `mix-prod-compile:` job key|^  mix-prod-compile:|the mix-prod-compile job key
+the `id: prod-compile` step|^        id: prod-compile$|the prod-compile step id
 the "NO needs: mix-test"|^ *# NO `needs: mix-test`\.|the "NO needs: mix-test" comment
 the `elixir-gate` job's `needs:` line|^  elixir-gate:|the elixir-gate job key
 the `elixir-gate` job's `needs:` comment block|^ *#.*`format` IS in `needs`|the "format IS in needs" comment

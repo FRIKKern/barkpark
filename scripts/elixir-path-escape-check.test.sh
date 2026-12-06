@@ -1968,9 +1968,58 @@ emit("dispatcher_matrix", "strategy" in disp)
 emit("dispatcher_outputs", ",".join(sorted(disp.get("outputs", {}))))
 esc = jobs.get("path-escape", {})
 emit("escape_if", str(esc.get("if", "")))
-emit("escape_needs", ",".join(esc.get("needs", [])))
-for n in ("mix-test", "mix-prod-compile", "validation-perf"):
+_en = esc.get("needs", [])
+emit("escape_needs", ",".join([_en] if isinstance(_en, str) else _en))
+emit("escape_coe", esc.get("continue-on-error") is True)
+for n in ("mix-test",):
     emit(f"if::{n}", str(jobs.get(n, {}).get("if", "")))
+# ── THE FOLDED CHECKS (the CI fold, task-71872f03e2739f61) ─────────────────
+# format, the prod compile and the perf bench are STEP GROUPS of the `path-escape`
+# job. Each reaches the aggregator as a job OUTPUT (`needs.path-escape.outputs.<k>`)
+# that the job's `outcomes` step folds from the group's step conclusions
+# (`G_<K>` there). `needs_without_decide` / `gate_mismatches` above only walk
+# `needs.<job>.result` bindings, so they cannot see these — this does, with the
+# same two questions:
+#   (1) every output-bound R_* is DECIDED, and
+#   (2) its decide GATE equals the dispatcher output the group's own `if:` reads.
+# The group's `if:` is resolved from the FIRST step id in its G_<K> fold,
+# following `steps.<id>.outcome == 'success'` back to the step that reads
+# `needs.changes.outputs.<X> == 'true'` (the perf group chains on the prod
+# group's BEAM setup). Anything unresolvable is a MISMATCH, never NEVER.
+esteps = esc.get("steps") or []
+by_id = {st.get("id"): st for st in esteps if st.get("id")}
+oc_env = (by_id.get("outcomes") or {}).get("env") or {}
+def resolve_key(sid, seen=()):
+    st = by_id.get(sid)
+    if st is None or sid in seen:
+        return None
+    cond = str(st.get("if") or "")
+    m = re.search(r"needs\.changes\.outputs\.([A-Za-z0-9_]+) == 'true'", cond)
+    if m:
+        return m.group(1)
+    m = re.search(r"steps\.([A-Za-z0-9_-]+)\.outcome == 'success'", cond)
+    return resolve_key(m.group(1), seen + (sid,)) if m else None
+gate_of = {v: g for _l, v, g in decide_calls}
+folded, fmis = [], []
+for var, expr in (step.get("env") or {}).items():
+    m = re.fullmatch(r"\$\{\{\s*needs\.path-escape\.outputs\.([A-Za-z0-9_]+)\s*\}\}", str(expr).strip())
+    if not m or m.group(1) in ("verdict", "unformatted_in_diff", "unformatted_total"):
+        continue
+    k = m.group(1)
+    folded.append(k)
+    if var not in gate_of:
+        fmis.append("%s: %s is never decided" % (k, var)); continue
+    ids = re.findall(r"steps\.([A-Za-z0-9_-]+)\.conclusion", str(oc_env.get("G_" + k.upper(), "")))
+    if not ids:
+        fmis.append("%s: no G_%s fold in the outcomes step" % (k, k.upper())); continue
+    if "steps.outcomes.outputs.%s" % k not in str((esc.get("outputs") or {}).get(k, "")):
+        fmis.append("%s: job output is not the outcomes fold" % k); continue
+    key = resolve_key(ids[0])
+    want = "${%s}" % out_var_for[key] if key in out_var_for else None
+    if want is None or gate_of[var] != want:
+        fmis.append("%s: gate=%s want=%s" % (k, gate_of[var], want))
+emit("folded_checks", ",".join(sorted(folded)))
+emit("folded_gate_mismatches", ",".join(fmis))
 # ── the Test PARTITIONS (task-8345bf4c2ca2b989) ──────────────────────────
 # The matrix list and TEST_PARTITIONS are two spellings of one number, and the
 # gate's fold trusts the number. They must agree, and the list must be 1..N.
@@ -2075,14 +2124,27 @@ PY
   # are the anti-vacuity companions: without them a detector that matched
   # nothing would report this same serene "".
   assert_fact needs_without_decide ""
-  assert_fact_min needs_count 5
-  assert_fact_min needs_results_count 5
-  assert_fact_min decide_consumes_count 5
+  # THE CI FOLD shrank `needs` to three (changes, mix-test, path-escape): the
+  # ratchet, prod compile, perf bench and format are one job now, decided one
+  # line each through that job's outputs (`folded_*` below). The floors only
+  # have to exclude ZERO; decide calls stay at six, one per check.
+  assert_fact_min needs_count 3
+  assert_fact_min needs_results_count 3
+  assert_fact_min decide_consumes_count 6
   assert_fact dispatcher_if ""
   assert_fact dispatcher_matrix False
   assert_fact dispatcher_outputs "compile,test,test_cells,test_direct,test_mode,test_partitions"
   assert_fact escape_if ""
-  assert_fact escape_needs ""
+  # `changes` SINCE THE CI FOLD, and why that is safe. The job now also runs the
+  # compile-set groups, which must read the dispatcher's answer. It still
+  # carries NO job-level `if:` (escape_if above) and no continue-on-error
+  # (escape_coe), so the ONLY way it can be skipped is the dispatcher itself
+  # failing or being cancelled — and the aggregator reds that run twice over:
+  # `changes (dispatcher)` on R_CHANGES, and this job's skip against its gate
+  # value NEVER on R_ESCAPE (which falls back to the job's own result). It
+  # cannot go dark under a green `Elixir gate`.
+  assert_fact escape_needs "changes"
+  assert_fact escape_coe False
   assert_fact "if::mix-test" "needs.changes.outputs.test == 'true'"
   # The Test partitions fold fail-closed (task-8345bf4c2ca2b989): the list and
   # the number agree, the (last-writer-wins) job output is kept but is not the
@@ -2097,8 +2159,11 @@ PY
   assert_fact cells_downloaded True
   assert_fact v_test_bound_in_env True
   assert_fact cells_env '${{ runner.temp }}/mix-test-cells'
-  assert_fact "if::mix-prod-compile" "needs.changes.outputs.compile == 'true'"
-  assert_fact "if::validation-perf" "needs.changes.outputs.compile == 'true'"
+  # The folded checks: every one bound, decided, folded from its own steps, and
+  # gated on the dispatcher output its own first step reads (compile, for all
+  # three). Mutation-proven below (gate-prod-never, unfold-perf).
+  assert_fact folded_checks "format,perf,prod"
+  assert_fact folded_gate_mismatches ""
   # …and every decide() call's THIRD positional (the gate) matches what the
   # job's own `if:` says it should be. `needs_without_decide` above proves the
   # job's RESULT is judged; this proves it is judged against the RIGHT POLE —
@@ -2123,6 +2188,7 @@ agg = wf["jobs"]["elixir-gate"]
 step = next(s for s in agg["steps"] if "run" in s)
 MODES = ("clean", "needs", "env", "wired",
          "gate-mixtest-never", "gate-escape-compile", "gate-compound-if",
+         "gate-prod-never", "unfold-perf",
          "reporter-muted", "reporter-alwaysruns", "reporter-unwired")
 assert mode in MODES, mode   # a typo'd mode is not a pass
 if mode in ("needs", "env", "wired"):
@@ -2170,6 +2236,15 @@ if mode == "gate-compound-if":
         'decide "changes (dispatcher)"',
         'decide "compound job"           "${R_COMPOUND}" "${O_TEST}"\n'
         'decide "changes (dispatcher)"', 1)
+# ── the FOLDED checks: a step-group gate mutated to NEVER, and a group whose
+#    decide line is deleted, must each be named by folded_gate_mismatches ──
+if mode == "gate-prod-never":
+    step["run"] = step["run"].replace(
+        'decide "mix-prod-compile"        "${R_PROD}"    "${O_COMPILE}"',
+        'decide "mix-prod-compile"        "${R_PROD}"    "NEVER"', 1)
+if mode == "unfold-perf":
+    step["run"] = step["run"].replace(
+        'decide "validation-perf"         "${R_PERF}"    "${O_COMPILE}"\n', '', 1)
 # ── the three clauses of the post-verdict predicate, each proven withdrawable ──
 if mode == "reporter-muted":
     # A muted reporter cannot report its own non-delivery: exemption withdrawn.
@@ -2264,6 +2339,25 @@ PY
   # a compound `if:` cannot be derived and must be an EXPLICIT mismatch, not a
   # silent default to NEVER.
   direction_gate gate-compound-if "compound-job: if:"
+
+  # the folded-check gate guard, both directions it exists for. Both mutations
+  # must APPLY (the facts file differs from clean), or the catch is vacuous.
+  folded_gate() {
+    local mode="$1" want_substr="$2" f="$TMPROOT/mut-$1.yml" ff="$TMPROOT/mut-$1.facts" got
+    python3 "$MUT" "$WF" "$f" "$mode"
+    python3 "$EMIT" "$f" "$ff"
+    got="$(sed -n 's|^folded_gate_mismatches=||p' "$ff")"
+    if has "$got" "$want_substr"; then
+      ok "  mutation[$mode]: folded_gate_mismatches names it ($got)"
+    else
+      no "  mutation[$mode]: folded_gate_mismatches = '${got}', wanted to contain '${want_substr}'"
+    fi
+  }
+  got="$(sed -n 's|^folded_gate_mismatches=||p' "$TMPROOT/mut-clean.facts")"
+  if [ "$got" = "" ]; then ok "  mutation[clean]: folded_gate_mismatches = ''"; else
+    no "  mutation[clean]: folded_gate_mismatches = '${got}', wanted ''"; fi
+  folded_gate gate-prod-never 'prod: gate=NEVER want=${O_COMPILE}'
+  folded_gate unfold-perf     'perf: R_PERF is never decided'
 fi
 echo
 

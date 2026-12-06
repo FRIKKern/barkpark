@@ -4,7 +4,7 @@
 # for cloud.yml's own structural invariants.
 #
 # Honest-gates D26: a harness nobody runs is not a ratchet. This one is executed
-# by cloud.yml's `path-escape` job (unfiltered, so it can never go dark) and by
+# by cloud.yml's path-escape ratchet steps (unfiltered, so they can never go dark) and by
 # the slice gate, via `cloud-path-escape-check.sh --selftest`.
 #
 # The cases that matter are the ones that prove the instruments can FAIL:
@@ -717,18 +717,57 @@ disp = jobs.get("changes", {})
 emit("dispatcher_if", str(disp.get("if", "")))
 emit("dispatcher_matrix", "strategy" in disp)
 emit("dispatcher_outputs", ",".join(sorted(disp.get("outputs", {}))))
-esc = jobs.get("path-escape", {})
-emit("escape_if", str(esc.get("if", "")))
-emit("escape_needs", ",".join(esc.get("needs", [])))
-for n in ("compile", "test", "census"):
-    emit(f"if::{n}", str(jobs.get(n, {}).get("if", "")))
-    emit(f"matrix::{n}", "strategy" in jobs.get(n, {}))
-# THE CENSUS JOB RUNS ONE FILE, AND WHICH ONE IS A FACT. A job that dispatches
+emit("dispatcher_needs", ",".join(disp.get("needs", []) if isinstance(disp.get("needs"), list) else [str(disp.get("needs", ""))] if disp.get("needs") else []))
+# ── THE CI FOLD (task-71872f03e2739f61): every check is a STEP of `changes` ──
+# The ratchet, compile+format, test and the census used to be four jobs whose
+# job-level `if:` this case pinned. They are steps of the one leaf now, so the
+# same facts are read off the STEPS: which dispatcher output each check's own
+# `if:` reads, that the ratchet steps read none, and that the leaf folds each
+# check's steps into the one output the aggregator decides.
+steps = {s.get("id"): s for s in disp.get("steps", []) if isinstance(s, dict) and s.get("id")}
+SETS_CLAUSE = re.compile(r"steps\.sets\.outputs\.([A-Za-z0-9_]+)\s*(==|!=)\s*'([^']*)'")
+CHAIN = re.compile(r"steps\.([A-Za-z0-9_-]+)\.outcome\s*==\s*'success'")
+def set_clauses(sid):
+    return " && ".join("%s%s%s" % m for m in SETS_CLAUSE.findall(str(steps.get(sid, {}).get("if", ""))))
+for n in ("compile", "format", "psql", "census"):
+    emit(f"sets::{n}", set_clauses(n))
+for n in ("migrations", "test"):
+    emit(f"chain::{n}", ",".join(CHAIN.findall(str(steps.get(n, {}).get("if", "")))))
+# Every check step guards itself with `!cancelled()`, so one red never hides the
+# next — without it a red ratchet would silently skip compile and test.
+CHECK_STEPS = ("escape-selftest", "ratchet", "scrub-selftest", "scrub",
+               "dnsvocab-selftest", "refusalvocab-selftest", "refusalvocab",
+               "dnsvocab", "compile", "format", "psql", "migrations", "test", "census")
+emit("check_steps_missing", ",".join(n for n in CHECK_STEPS if n not in steps))
+emit("check_steps_unguarded", ",".join(
+    n for n in CHECK_STEPS if n in steps and "!cancelled()" not in str(steps[n].get("if", ""))))
+# THE RATCHET IS UNFILTERED: no escape step may read a dispatcher answer.
+ESCAPE_STEPS = CHECK_STEPS[:8]
+emit("escape_steps_filtered", ",".join(
+    n for n in ESCAPE_STEPS if n in steps and "steps.sets" in str(steps[n].get("if", ""))))
+# THE FOLD: which step ids the `outcomes` step folds into each output. A check
+# step missing from its group would never reach the aggregator.
+oenv = (steps.get("outcomes", {}).get("env") or {})
+def group(var):
+    return ",".join(re.findall(r"steps\.([A-Za-z0-9_-]+)\.conclusion", str(oenv.get(var, ""))))
+emit("group::escape", group("G_ESCAPE"))
+emit("group::compile", group("G_COMPILE"))
+emit("group::test", group("G_TEST"))
+emit("group::census", group("G_CENSUS"))
+emit("outcomes_if", str(steps.get("outcomes", {}).get("if", "")))
+# …and every folded output reaches a `decide` call in the aggregator.
+out_var = {}
+for var, expr in (step.get("env") or {}).items():
+    m = re.search(r"needs\.changes\.outputs\.([A-Za-z0-9_]+)", str(expr))
+    if m:
+        out_var[m.group(1)] = var
+emit("outputs_without_decide", ",".join(
+    k for k in ("escape", "compile", "test", "census_run") if out_var.get(k) not in consumed))
+# THE CENSUS STEP RUNS ONE FILE, AND WHICH ONE IS A FACT. A step that dispatches
 # on one census's corpus while running a different file is the same drift the
 # tier exists to close, wearing a new costume — so the exact `mix test`
 # invocation is emitted and compared against `--census-source` in the harness.
-cen_runs = [str(s.get("run", "")).strip() for s in jobs.get("census", {}).get("steps", []) if "run" in s]
-emit("census_mix_test", next((r for r in cen_runs if r.startswith("mix test")), ""))
+emit("census_mix_test", str(steps.get("census", {}).get("run", "")).strip())
 out.close()
 PY
   python3 "$EMIT" "$WF" "$FACTS"
@@ -795,35 +834,46 @@ PY
   # `coe_jobs` if that assertion is ever relaxed.
   assert_fact post_verdict_muted ""
   assert_fact needs_without_decide ""
-  assert_fact_min needs_count 5
-  assert_fact_min needs_results_count 5
+  # THE FLOORS ARE THE FOLDED SHAPE, not a relaxation. Since the CI fold the
+  # aggregator needs exactly ONE job, so a needs floor of 5 could only red a
+  # correct tree. What still has to be at least five is the number of `decide`
+  # calls: the dispatcher's job result plus one per folded check — a neutered
+  # decide-call regex reads 0 and reds here.
+  assert_fact_min needs_count 1
+  assert_fact_min needs_results_count 1
   assert_fact_min decide_consumes_count 5
   assert_fact dispatcher_if ""
   assert_fact dispatcher_matrix False
-  # BOTH verdicts, sorted. The census job's `if:` reads the second one, and an
-  # `if:` against an output the dispatcher never emits is an empty string —
-  # falsy, forever, with nothing red.
-  assert_fact dispatcher_outputs "census,cloud"
-  assert_fact escape_if ""
-  assert_fact escape_needs ""
-  assert_fact "if::compile" "needs.changes.outputs.cloud == 'true'"
-  assert_fact "if::test" "needs.changes.outputs.cloud == 'true'"
+  assert_fact dispatcher_needs ""
+  # BOTH path verdicts, every folded check's result, and the refusal channel.
+  # A check's `if:` against an output the dispatcher never emits is an empty
+  # string — falsy, forever, with nothing red.
+  assert_fact dispatcher_outputs "census,census_run,cloud,compile,escape,test,verdict"
+  assert_fact check_steps_missing ""
+  assert_fact check_steps_unguarded ""
+  # The ratchet steps read NO dispatcher answer — unfiltered, can never go dark.
+  assert_fact escape_steps_filtered ""
+  assert_fact "sets::compile" "cloud==true"
+  assert_fact "sets::format" "cloud==true"
+  assert_fact "sets::psql" "cloud==true"
+  assert_fact "chain::migrations" "psql"
+  assert_fact "chain::test" "migrations"
   # ── THE ROW'S CLAIM, AS A MECHANICAL FACT ─────────────────────────────────
   # dr-w26-followup-reader-corpus-dispatch: an api-/web-/js-only diff must
   # dispatch the reader-corpus CENSUS and must NOT dispatch compile+test. Both
   # halves are in this one string — the first clause runs it, the second refuses
-  # to run it twice — and the two `if::` lines above are what keeps the suite out
+  # to run it twice — and the `sets::` lines above are what keep the suite out
   # of the deal.
-  assert_fact "if::census" "needs.changes.outputs.census == 'true' && needs.changes.outputs.cloud != 'true'"
+  assert_fact "sets::census" "census==true && cloud!=true"
   # …and the file it runs is the file the tier derives its roots FROM.
   assert_fact census_mix_test "mix test ${CENSRC#cloud/}"
-  # The three leaves are NOT matrixed: each reads deploy/image.tool-versions
-  # through setup-beam, so one runtime, one published name. The aggregator
-  # stays the required context because a leaf that never starts publishes
-  # "skipped", and a skipped required check is a pass.
-  assert_fact "matrix::census" False
-  assert_fact "matrix::compile" False
-  assert_fact "matrix::test" False
+  # THE FOLD: each check's steps reach the output the aggregator decides.
+  assert_fact "group::escape" "escape-selftest,ratchet,scrub-selftest,scrub,dnsvocab-selftest,refusalvocab-selftest,refusalvocab,dnsvocab"
+  assert_fact "group::compile" "compile,format"
+  assert_fact "group::test" "psql,migrations,test"
+  assert_fact "group::census" "census"
+  assert_fact outcomes_if "always()"
+  assert_fact outputs_without_decide ""
 
   # ── D36 mutation proof: the fifth fact must FIRE, and must go quiet ────────
   # `needs_without_decide = ""` above proves nothing unless the same emitter, on

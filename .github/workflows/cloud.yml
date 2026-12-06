@@ -6,25 +6,38 @@ name: cloud
 # service + `mix test`, mirroring api/'s elixir.yml Test job. The `compile` job keeps
 # the fast compile+format signal (no DB needed).
 #
-# Jobs:
-#   0. changes      — the DISPATCHER. Always runs. Computes the changed-path set and
-#                     emits the one boolean the expensive jobs are gated on.
-#   1. compile      — compile + format. Gated on the cloud path set.
-#   2. test         — Postgres + `mix test`. Gated on the cloud path set.
-#   3. census       — ONE test file. Gated on the CENSUS path set, and only when
-#                     the cloud set did NOT select (`test` already runs it then).
-#   4. path-escape  — the path ratchet + its harness. Unfiltered, blocking.
-#   5. cloud-gate   — the AGGREGATOR. The one name that should be REQUIRED.
+# Jobs (two on every event — the CI fold, task-71872f03e2739f61):
+#   0. changes      — ONE leaf that does all the work, as steps:
+#                       * the DISPATCHER (always): computes the changed-path
+#                         set and emits the two path verdicts;
+#                       * the path-escape ratchet + its harnesses (always,
+#                         unfiltered, blocking);
+#                       * compile + format, then Postgres + `mix test` (only
+#                         when the cloud path set selected);
+#                       * the reader-corpus census, ONE test file (only when
+#                         the CENSUS set selected and the cloud set did not —
+#                         `mix test` already runs it otherwise).
+#                     No job-level `if:`, so it can never be skipped into a
+#                     green. Each check publishes its own outcome as a job
+#                     output, and the aggregator decides over every one.
+#   1. cloud-gate   — the AGGREGATOR. The one name that should be REQUIRED.
+#
+# WHY ONE LEAF AND NOT FIVE JOBS. The account runs about twenty hosted jobs at
+# once for every workflow in the repo, so every job costs a queue slot plus its
+# own runner setup. The dispatcher, the ratchet and the census each ran for
+# well under a minute; as jobs they bought nothing but queue time. As steps
+# they keep their names in the log, their own outcomes, and their reds.
 #
 # ── WHY THERE IS NO `on: … paths:` FILTER HERE ANY MORE ──────────────────────
 # This workflow carried one until wave 9. A WORKFLOW-LEVEL paths filter emits NO
 # check run at all on a non-matching PR, so a required context pointing at this
 # workflow would report "expected" forever and DEADLOCK every docs-only, api-only
 # and js-only PR (honest-gates D18, re-measured as this epic's D89). The filter
-# therefore moves DOWN: an always-running dispatcher computes the path verdict and
-# the expensive jobs carry job-level `if:`. Every job still publishes a check run
-# on every PR; the cheap ones are `skipped`, and the aggregator below decides
-# whether a skip was legitimate. That is what makes `Cloud gate` registrable.
+# therefore moves DOWN: an always-running dispatcher step computes the path
+# verdict and the expensive steps carry their own `if:`. Both jobs still publish
+# a check run on every PR; a check that did not apply reports `skipped` as its
+# outcome, and the aggregator below decides whether that skip was legitimate.
+# That is what makes `Cloud gate` registrable.
 #
 # The path set itself is declared ONCE, in scripts/cloud-path-escape-check.sh —
 # the ratchet that proves it covers everything the suite reads. Nothing here may
@@ -45,16 +58,27 @@ concurrency:
 
 jobs:
   changes:
-    # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
-    # event, always, so the jobs behind it always have a defined answer.
+    # THE ONE LEAF. No `if:`, no matrix, no path filter, no `needs` — it runs on
+    # every event, always, so the aggregator always has an answer for every
+    # check below. It carries the job id `changes` because its first duty is
+    # still the dispatcher's, and every `needs.changes.outputs.*` reader keys
+    # on that id.
     #
-    # It never emits `false` when it cannot tell. On an unresolvable base, a
-    # base with no common ancestor, or an uninterpretable verdict it FAILS; on
-    # an empty diff — rare but legal — it dispatches TRUE. That polarity is the
-    # whole point: a dispatcher that "couldn't tell" and emitted all-false would
-    # skip the entire Cloud suite and publish a green required context.
-    # Never a silent false: fail, or run everything.
-    name: Dispatch (cloud paths)
+    # THE DISPATCHER STEP never emits `false` when it cannot tell. On an
+    # unresolvable base, a base with no common ancestor, or an uninterpretable
+    # verdict it FAILS; on an empty diff — rare but legal — it dispatches TRUE.
+    # That polarity is the whole point: a dispatcher that "couldn't tell" and
+    # emitted all-false would skip the entire Cloud suite and publish a green
+    # required context. Never a silent false: fail, or run everything.
+    #
+    # EVERY CHECK AFTER IT RUNS UNDER `!cancelled()`, so one red never hides
+    # the next: a failed dispatcher still runs the ratchet, a failed ratchet
+    # still runs compile and test. A check whose path set did not select it is
+    # `skipped`, and only that. The `outcomes` step at the bottom folds each
+    # check's steps into ONE result per check — the same vocabulary as
+    # `needs.<job>.result` (success / failure / cancelled / skipped) — and the
+    # aggregator decides over those exactly as it used to decide over five jobs.
+    name: Cloud checks (dispatch, path-escape ratchet, compile, test, census)
     runs-on: ubuntu-latest
     outputs:
       cloud: ${{ steps.sets.outputs.cloud }}
@@ -63,10 +87,27 @@ jobs:
       # census". They are independent questions with independent prices — see
       # THE CENSUS TIER in scripts/cloud-path-escape-check.sh — and EVERY exit
       # from the step below must set BOTH, or a downstream `if:` reads an empty
-      # string and the job silently never runs.
+      # string and the check silently never runs.
       census: ${{ steps.sets.outputs.census }}
+      # One result per folded check, read by `cloud-gate` as R_ESCAPE,
+      # R_COMPILE, R_TEST and R_CENSUS. Computed by the `outcomes` step.
+      escape: ${{ steps.outcomes.outputs.escape }}
+      compile: ${{ steps.outcomes.outputs.compile }}
+      test: ${{ steps.outcomes.outputs.test }}
+      census_run: ${{ steps.outcomes.outputs.census_run }}
+      # REFUSED when any instrument in this job exited 2 — see the channel note
+      # at the ratchet. Read by `cloud-gate` as V_ESCAPE.
+      verdict: ${{ steps.verdict.outputs.verdict }}
     steps:
-      - uses: actions/checkout@v7
+      # ── 1. THE DISPATCHER ────────────────────────────────────────────────
+      # Its own checkout, in a SUBDIRECTORY, removed again right after: the
+      # dispatcher needs the PR HEAD with full history, every other step needs
+      # the merge ref. The head checkout comes FIRST so the merge-ref checkout
+      # that follows replaces it (scripts/workflow-job-shape-check.sh reads
+      # "pinned to the head" as a property of the most recent checkout).
+      - name: Check out the PR head for the dispatcher
+        uses: actions/checkout@v7
+        with:
         with:
           # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
           # `refs/pull/N/merge` — a commit that already contains main's advance
@@ -76,8 +117,8 @@ jobs:
           # (honest-gates D34). Pinning the head sha makes the diff describe
           # THIS PR.
           #
-          # This job ONLY. Every other job here deliberately keeps the merge
-          # ref: they must test the merged result, not the head in isolation.
+          # This checkout ONLY. Every other step here deliberately reads the merge
+          # ref checkout below: they must test the merged result, not the head in isolation.
           # `github.sha` is the fallback for `push` events, which have no PR.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # FULL HISTORY, BLOBLESS. These two options are ORTHOGONAL and this
@@ -113,9 +154,13 @@ jobs:
           # blobless 34 s / .git 189 MB, 5 sampled PRs IDENTICAL on both sides.
           fetch-depth: 0
           filter: blob:none
+          # A subdirectory of the workspace; the step after `sets` removes it
+          # before the merge ref is checked out at the root.
+          path: .dispatch-head
 
       - id: sets
         name: Compute the changed-path set
+        working-directory: .dispatch-head
         run: |
           set -euo pipefail
 
@@ -278,10 +323,10 @@ jobs:
           # expensive one: dispatch TRUE, run everything, print a ::warning
           # naming the skew. Same polarity as the empty-diff branch above and as
           # the job header: fail, or run everything; never a silent false.
-          # This does NOT hide a genuinely broken script — the `path-escape` job
-          # below is DELIBERATELY UNFILTERED and runs `--selftest` and the
-          # ratchet itself on every PR, off the merge ref, and reds the same
-          # required context.
+          # This does NOT hide a genuinely broken script — the path-escape
+          # ratchet steps below are DELIBERATELY UNFILTERED and run `--selftest`
+          # and the ratchet itself on every PR, off the merge ref, and red the
+          # same required context.
           #
           # A file redirect for BOTH sets, never a pipe: `--match` answers through
           # `grep -Eq`, which exits the instant it matches, and a writer still
@@ -342,22 +387,26 @@ jobs:
           echo "cloud=${cloud}" >> "$GITHUB_OUTPUT"
           echo "census=${census}" >> "$GITHUB_OUTPUT"
 
-  path-escape:
-    # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
-    # job proves the dispatcher's path set still covers everything the suite
-    # reads, so gating it on that same set would let it go dark exactly when it
-    # is needed (honest-gates D26: a harness nobody runs is not a ratchet). It
-    # costs a few seconds of bash.
-    name: Cloud path-escape ratchet
-    runs-on: ubuntu-latest
-    outputs:
-      # REFUSED when any instrument in this job exited 2 — see the channel note
-      # below. Read by `cloud-gate` as V_ESCAPE.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    steps:
+      - name: Drop the dispatcher's head checkout
+        if: always()
+        run: rm -rf .dispatch-head
+
+      # ── 2. THE MERGE REF, for every check below ──────────────────────────
+      # `!cancelled()`: a failed dispatcher must not take the ratchet down with
+      # it. The ratchet does not read the dispatcher's answer at all.
       - uses: actions/checkout@v7
         id: setup
+        if: ${{ !cancelled() }}
 
+      # ── 3. THE PATH-ESCAPE RATCHET — DELIBERATELY UNFILTERED ─────────────
+      # No path condition, no dependency on the dispatcher's answer. These
+      # steps prove the dispatcher's path set still covers everything the suite
+      # reads, so gating them on that same set would let them go dark exactly
+      # when they are needed (honest-gates D26: a harness nobody runs is not a
+      # ratchet). They cost a few seconds of bash. Every step id here is folded
+      # into the `escape` output by the `outcomes` step; a new ratchet step
+      # needs an id and a place in that list.
+      #
       # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
       # Every instrument below declares a THREE-code vocabulary in its own
       # header — 0 clean, 1 measured defect, 2 CANNOT MEASURE — and until this
@@ -371,6 +420,8 @@ jobs:
       # bare call site here, or when this job's verdict stops reaching the
       # aggregator below.
       - name: Harness (the ratchet must be able to fail)
+        id: escape-selftest
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh cloud-path-escape-selftest -- bash scripts/cloud-path-escape-check.sh --selftest
 
       - name: Every repo-root read is dispatched on
@@ -379,14 +430,15 @@ jobs:
         run: bash scripts/run-instrument.sh cloud-path-escape -- bash scripts/cloud-path-escape-check.sh
 
       # ── the FailureCopy scrub/strip_ansi ORDER tripwire ──────────────────
-      # Lives in THIS job, not a new one, and not in shell-harnesses.yml:
+      # Lives in THIS job, beside the ratchet, and not in shell-harnesses.yml:
       #
-      #   * `path-escape` is already in `cloud-gate`'s `needs:`, so a red here
-      #     reds the REQUIRED `Cloud gate` context. A new job would have to be
-      #     added to that needs set to mean anything, and a new WORKFLOW could
-      #     not be required at all without a fresh branch-protection context.
-      #   * `path-escape` is DELIBERATELY UNFILTERED (see the comment at the
-      #     top of this job): no `if:`, no dependency on the dispatcher. The
+      #   * the ratchet steps fold into the `escape` result `cloud-gate`
+      #     decides, so a red here reds the REQUIRED `Cloud gate` context. A
+      #     new job would cost a queue slot, and a new WORKFLOW could not be
+      #     required at all without a fresh branch-protection context.
+      #   * the ratchet steps are DELIBERATELY UNFILTERED (see the comment at
+      #     the top of this group): no path condition, no dependency on the
+      #     dispatcher's answer. The
       #     tripwire inherits that. A leak added on a PR that the cloud
       #     dispatcher happens not to fire on would otherwise skip the only
       #     gate that sees it — and the skip would report green.
@@ -400,6 +452,7 @@ jobs:
       # Harness FIRST, subject second — the house selftest-first idiom. A gate
       # that cannot be shown to fail is not evidence that nothing failed.
       - name: Harness (the scrub-order tripwire must be able to fail)
+        id: scrub-selftest
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -414,8 +467,8 @@ jobs:
 
       # ── the DNS step VOCABULARY pin (dr-w22-bl-internal-cli-…-gates) ──────
       # Same job, and for the same three reasons the scrub-order tripwire above
-      # gives — `path-escape` is in `cloud-gate`'s `needs:` so a red here reds
-      # the REQUIRED `Cloud gate`; it is DELIBERATELY UNFILTERED so the pin
+      # gives — it folds into the `escape` result `cloud-gate` decides, so a red
+      # here reds the REQUIRED `Cloud gate`; it is DELIBERATELY UNFILTERED so the pin
       # cannot go dark on the PR that breaks it; and a wired parent `--selftest`
       # is what keeps this script out of shell-harnesses.yml's census by that
       # census's own doctrine.
@@ -434,6 +487,7 @@ jobs:
       #
       # Harness FIRST, subject second — the house selftest-first idiom.
       - name: Harness (the DNS vocabulary pin must be able to fail)
+        id: dnsvocab-selftest
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -441,8 +495,8 @@ jobs:
 
       # ── the REFUSAL-VOCABULARY guard (cchi-w64-…-exit-2-vocabulary) ─────
       # Lives in THIS job for the three reasons the two tripwires above give:
-      # `path-escape` is already in `cloud-gate`'s `needs:`, so a red here reds
-      # the REQUIRED `Cloud gate`; it is DELIBERATELY UNFILTERED, so the guard
+      # it folds into the `escape` result `cloud-gate` decides, so a red here
+      # reds the REQUIRED `Cloud gate`; it is DELIBERATELY UNFILTERED, so the guard
       # cannot go dark on the very PR that adds a bare call site; and a wired
       # parent `--selftest` is what keeps this script out of
       # shell-harnesses.yml's census by that census's own doctrine.
@@ -458,6 +512,7 @@ jobs:
       #
       # Harness FIRST, subject second — the house selftest-first idiom.
       - name: Harness (the refusal-vocabulary guard must be able to fail)
+        id: refusalvocab-selftest
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/run-instrument.sh gate-refusal-vocabulary-selftest -- bash scripts/gate-refusal-vocabulary-check.sh --selftest
 
@@ -473,44 +528,73 @@ jobs:
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/run-instrument.sh cli-dns-step-vocabulary -- bash scripts/cli-dns-step-vocabulary-check.sh
 
-      # `if: always()` and LAST. Every step above appended its verdict to
-      # $GITHUB_ENV, combined worst-first; this copies the combined value into
-      # the single step output this job publishes. A `||` chain over the step
-      # outputs would take the FIRST non-empty verdict and so drop a refusal
-      # that happened after a clean measurement — see run-instrument.sh.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
 
-  compile:
-    name: Cloud control-plane (compile + format)
-    needs: changes
-    if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: cloud
-    steps:
-      - uses: actions/checkout@v7
+      # ── 4. THE CLOUD SUITE — gated on the dispatcher's answers ───────────
+      # ONE BEAM setup and ONE cache for compile+format (MIX_ENV=dev, so
+      # cloud/_build/dev), `mix test` and the census (MIX_ENV=test, so
+      # cloud/_build/test). The two envs build into disjoint trees, so one
+      # cache over cloud/deps + cloud/_build carries both.
+      #
+      # Note what rides in the cloud set beyond cloud/**:
+      # js/packages/create-barkpark-app/templates/** is there because
+      # cloud/priv/templates/** is a COPY of those templates
+      # (`make cloud-templates-sync`), guarded by AppFilesDriftTest in the test
+      # step below. Editing the SOURCE must run that guard on THIS PR — else the
+      # sync is skipped and drift lands (the #963→#969 class). That trigger lives
+      # in scripts/cloud-path-escape-check.sh's CLOUD_PATHS, which is what
+      # `steps.sets.outputs.cloud` resolves through. Losing it would silently drop
+      # the drift guard.
       - name: Setup BEAM
+        id: beam
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && (steps.sets.outputs.cloud == 'true' || steps.sets.outputs.census == 'true') }}
         uses: erlef/setup-beam@v1
         with:
           version-file: deploy/image.tool-versions
           version-type: strict
+
+      # cch-w49-s3: the cross-layer mirror guard
+      # (cloud/test/barkpark_cloud/billing_client_mirror_test.exs) reads the
+      # CONSOLE's own plan catalog by RUNNING it — System.cmd("node", …) over
+      # priv/static/__preview__/__plan_catalog_dump.mjs — and it ASSERTS on a
+      # missing node rather than skipping. So node is a hard dependency of the
+      # test step, pinned here rather than inherited from whatever the runner
+      # image happens to ship (the same discipline every other node-running
+      # workflow in this repo already follows). ~5s.
+      - name: Setup Node
+        id: node
+        if: ${{ !cancelled() && steps.beam.outcome == 'success' && steps.sets.outputs.cloud == 'true' }}
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
       - name: Cache deps
+        id: cache
+        if: ${{ !cancelled() && steps.beam.outcome == 'success' }}
         uses: actions/cache@v6
         with:
           path: |
             cloud/deps
             cloud/_build
-          key: cloud-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+          key: cloud-checks-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
+
       - name: Fetch deps
+        id: deps
+        if: ${{ !cancelled() && steps.beam.outcome == 'success' }}
+        working-directory: cloud
         run: mix deps.get
+
+      # ── 4a. compile + format (no DB) ─────────────────────────────────────
       - name: Compile (warnings as errors)
+        id: compile
+        if: ${{ !cancelled() && steps.sets.outputs.cloud == 'true' && steps.deps.outcome == 'success' }}
+        working-directory: cloud
         run: mix compile --warnings-as-errors
+
       - name: Format check
-        # THE VERSION IS PART OF THE VERDICT. This job formats with the Elixir
+        id: format
+        if: ${{ !cancelled() && steps.sets.outputs.cloud == 'true' && steps.deps.outcome == 'success' }}
+        working-directory: cloud
+        # THE VERSION IS PART OF THE VERDICT. This step formats with the Elixir
         # in deploy/image.tool-versions; dev checkouts run the newer Elixir in
         # tools/format.tool-versions, and the two formatters
         # disagree — so a green local `mix format --check-formatted` is NOT this
@@ -522,84 +606,56 @@ jobs:
           echo "::error title=Cloud format gate ran Elixir $v::This job formatted with Elixir $v (pinned in deploy/image.tool-versions). Dev checkouts run the newer Elixir in tools/format.tool-versions and the two formatters DISAGREE, so a green local 'cd cloud && mix format --check-formatted' does not measure this gate — and a local 'mix format' will rewrite gate-correct bytes into gate-red ones. Reproduce the gate locally with: make cloud-format-check"
           exit 1
 
-  test:
-    name: Cloud control-plane (test)
-    needs: changes
-    # Gated on the SAME set as compile. Note what rides in that set beyond
-    # cloud/**: js/packages/create-barkpark-app/templates/** is here because
-    # cloud/priv/templates/** is a COPY of those templates
-    # (`make cloud-templates-sync`), guarded by AppFilesDriftTest in THIS job.
-    # Editing the SOURCE must run that guard on THIS PR — else the sync is
-    # skipped and drift lands (the #963→#969 class). That trigger used to live
-    # in the workflow-level `on: paths:` filter deleted above; it now lives in
-    # scripts/cloud-path-escape-check.sh's CLOUD_PATHS, which is what this
-    # `if:` resolves through. Losing it would silently drop the drift guard.
-    if: needs.changes.outputs.cloud == 'true'
-    runs-on: ubuntu-latest
-    outputs:
-      # REFUSED when the migration-version reader could not measure — see the
-      # channel note at that step. Read by `cloud-gate` as V_TEST.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    defaults:
-      run:
+      # ── 4b. the test database (shared by the test and census steps) ──────
+      # A POSTGRES CONTAINER STARTED BY A STEP, not a job-level `services:`
+      # block: a service container starts before the first step on EVERY run,
+      # and on most PRs neither path set selects anything that needs it. Same
+      # image, same credentials, same health command (pg_isready, polled every
+      # 2s) as the service block it replaces.
+      #
+      # The census module is `use ExUnit.Case, async: true` and touches no rows,
+      # but cloud/test/test_helper.exs calls `Sandbox.mode(BarkparkCloud.Repo,
+      # :manual)` on the way in — that is suite-wide setup, not that file's, and
+      # it needs a live Repo. So the census path starts the database too.
+      - name: Start Postgres (postgres:15)
+        id: postgres
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && (steps.sets.outputs.cloud == 'true' || steps.sets.outputs.census == 'true') }}
+        run: |
+          set -euo pipefail
+          docker run -d --name cloud-postgres -p 5432:5432 \
+            -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_DB=barkpark_cloud_test postgres:15 >/dev/null
+          for i in $(seq 1 30); do
+            if docker exec cloud-postgres pg_isready -U postgres >/dev/null 2>&1; then
+              echo "postgres is ready after ${i} poll(s)"
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs cloud-postgres || true
+          echo "::error::postgres:15 did not become ready within 60s"
+          exit 1
+
+      - name: Compile (test env, warnings as errors)
+        id: test-compile
+        if: ${{ !cancelled() && steps.deps.outcome == 'success' && (steps.sets.outputs.cloud == 'true' || steps.sets.outputs.census == 'true') }}
         working-directory: cloud
-    services:
-      postgres:
-        image: postgres:15
         env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: barkpark_cloud_test
-        ports:
-          - 5432:5432
-        # --health-interval 2s, not the 10s default: `Waiting for all services
-        # to be ready` was measured at 15.5 s (elixir Test) and 13.6 s (cloud
-        # test) while pg_isready answers in ~3 s — that wait is poll
-        # granularity, not postgres. Same health command, polled sooner.
-        # (Comments cannot live inside the folded `>-` block below: they would
-        # be passed to docker as literal arguments.)
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 5
-    env:
-      MIX_ENV: test
-      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          version-file: deploy/image.tool-versions
-          version-type: strict
-      # cch-w49-s3: the cross-layer mirror guard
-      # (cloud/test/barkpark_cloud/billing_client_mirror_test.exs) reads the
-      # CONSOLE's own plan catalog by RUNNING it — System.cmd("node", …) over
-      # priv/static/__preview__/__plan_catalog_dump.mjs — and it ASSERTS on a
-      # missing node rather than skipping. So node is a hard dependency of this
-      # job, pinned here rather than inherited from whatever the runner image
-      # happens to ship (the same discipline every other node-running workflow
-      # in this repo already follows). ~5s.
-      - name: Setup Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: "20"
-      - name: Cache deps
-        uses: actions/cache@v6
-        with:
-          path: |
-            cloud/deps
-            cloud/_build
-          key: cloud-test-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
-      - name: Fetch deps
-        run: mix deps.get
-      - name: Compile (warnings as errors)
+          MIX_ENV: test
         run: mix compile --warnings-as-errors
+
       - name: DB setup
+        id: db
+        if: ${{ !cancelled() && steps.test-compile.outcome == 'success' && steps.postgres.outcome == 'success' }}
+        working-directory: cloud
+        env:
+          MIX_ENV: test
+          DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
         run: |
           mix ecto.create
           mix ecto.migrate
+
+      # ── 4c. test (cloud set) ─────────────────────────────────────────────
       # BEFORE `mix test`, never after: a colliding version makes ecto.migrate a
       # SILENT NO-OP (`Migrations already up`, exit 0, nothing applied), and the
       # suite then measures a schema the PR never created. task-ac34d17c2aba4458.
@@ -617,7 +673,8 @@ jobs:
       # `--require-db` deliberately: if psql or the service container is missing,
       # that is exit 2 here, not a quiet A-only green.
       - name: psql is present (the schema_migrations reader is psql)
-        working-directory: ${{ github.workspace }}
+        id: psql
+        if: ${{ !cancelled() && steps.sets.outputs.cloud == 'true' && steps.db.outcome == 'success' }}
         run: |
           set -euo pipefail
           if ! command -v psql >/dev/null 2>&1; then
@@ -631,11 +688,13 @@ jobs:
       # This is the call site the row was filed on. `--require-db` means a
       # missing psql, an unreachable DATABASE_URL, or a `--base-ref` that does
       # not resolve all exit 2 — "I could not measure" — and until this commit
-      # that was byte-identical, at `needs.test.result`, to a real migration
+      # that was byte-identical, at the gate, to a real migration
       # version collision. `run-instrument.sh` gives the two different names.
       - name: Migration versions do not collide (before mix test)
         id: migrations
-        working-directory: ${{ github.workspace }}
+        if: ${{ !cancelled() && steps.psql.outcome == 'success' }}
+        env:
+          DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
         run: |
           bash scripts/run-instrument.sh migration-version-collision -- \
             bash scripts/migration-version-collision-check.sh \
@@ -644,107 +703,133 @@ jobs:
             --base-ref origin/main \
             --require-db
       - name: Test
+        id: test
+        if: ${{ !cancelled() && steps.migrations.outcome == 'success' }}
+        working-directory: cloud
+        env:
+          MIX_ENV: test
+          DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
         run: mix test
 
-      # `if: always()` and LAST — see the identical step in `path-escape`.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
-  census:
-    # ── THE CHEAP TIER (dr-w26-followup-reader-corpus-dispatch) ──────────────
-    #
-    # cloud/test/barkpark_cloud/reader_less_instrument_census_test.exs walks
-    # FIVE trees of source — internal, cloud/priv/static, web, js, api — asking
-    # which registered instruments have a reader. Two of those trees are inside
-    # the cloud path set; api/, web/ and js/ are deliberately NOT, because
-    # declaring them there was built and MEASURED at +2233 newly-dispatching
-    # commits per 60 days (api/** alone 1438) — 33% -> 77% of all commits paying
-    # for the whole Postgres-backed suite. So a reader ARRIVING in api/ — the
-    # rot-clearing direction, the good one — did not re-run the census that
-    # scores it, and the stale row's red landed on some later, innocent,
-    # cloud-touching PR instead.
-    #
-    # This job is the honest price of that signal: the census needs ITSELF
-    # dispatched, not the suite. One `mix test` of one file.
-    #
-    # THE `if:` IS THE WHOLE MECHANISM, and both halves are load-bearing:
-    #   * `census == 'true'`  — the diff touched a tree ReaderScan walks. The
-    #     roots are DERIVED from that test's own `@roots` declaration, so the
-    #     corpus and the dispatch condition cannot drift (THE CENSUS TIER in
-    #     scripts/cloud-path-escape-check.sh).
-    #   * `cloud != 'true'`   — when the cloud set DID select, the `test` job
-    #     above already runs this file as part of `mix test`. Running it here
-    #     too would buy a second runner for the same assertions and nothing
-    #     else. The aggregator knows this: a skip against cloud=true is in its
-    #     allow-set, and the reason is written there too.
-    #
-    # NOT a workflow-level `on: … paths:` filter, and never one: that shape
-    # emits no check run at all and deadlocks the required context (D18/D89 —
-    # see the header of this file). The filter stays DOWN here, in a job-level
-    # `if:` fed by the always-running dispatcher.
-    name: Cloud reader-corpus census
-    needs: changes
-    if: needs.changes.outputs.census == 'true' && needs.changes.outputs.cloud != 'true'
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: cloud
-    services:
-      # The census module is `use ExUnit.Case, async: true` and touches no rows,
-      # but cloud/test/test_helper.exs calls `Sandbox.mode(BarkparkCloud.Repo,
-      # :manual)` on the way in — that is suite-wide setup, not this file's, and
-      # it needs a live Repo. Same service block as `test`, deliberately: the
-      # saving this job exists for is NOT running the other ~N thousand tests,
-      # and buying it by starving the helper would just trade a green for a
-      # crash on the first api-only PR.
-      postgres:
-        image: postgres:15
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: barkpark_cloud_test
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 2s
-          --health-timeout 5s
-          --health-retries 5
-        ports:
-          - 5432:5432
-    env:
-      MIX_ENV: test
-      DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
-    steps:
-      - uses: actions/checkout@v7
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          version-file: deploy/image.tool-versions
-          version-type: strict
-      - name: Cache deps
-        uses: actions/cache@v6
-        with:
-          path: |
-            cloud/deps
-            cloud/_build
-          key: cloud-test-${{ runner.os }}-${{ hashFiles('deploy/image.tool-versions') }}-${{ hashFiles('cloud/mix.lock') }}
-      - name: Fetch deps
-        run: mix deps.get
-      - name: Compile (warnings as errors)
-        run: mix compile --warnings-as-errors
-      - name: Create the test database
-        run: mix ecto.create
-      - name: Migrate
-        run: mix ecto.migrate
+      # ── THE CHEAP TIER (dr-w26-followup-reader-corpus-dispatch) ──────────────
+      #
+      # cloud/test/barkpark_cloud/reader_less_instrument_census_test.exs walks
+      # FIVE trees of source — internal, cloud/priv/static, web, js, api — asking
+      # which registered instruments have a reader. Two of those trees are inside
+      # the cloud path set; api/, web/ and js/ are deliberately NOT, because
+      # declaring them there was built and MEASURED at +2233 newly-dispatching
+      # commits per 60 days (api/** alone 1438) — 33% -> 77% of all commits paying
+      # for the whole Postgres-backed suite. So a reader ARRIVING in api/ — the
+      # rot-clearing direction, the good one — did not re-run the census that
+      # scores it, and the stale row's red landed on some later, innocent,
+      # cloud-touching PR instead.
+      #
+      # This step is the honest price of that signal: the census needs ITSELF
+      # dispatched, not the suite. One `mix test` of one file.
+      #
+      #
+      # THE `if:` IS THE WHOLE MECHANISM, and both halves are load-bearing:
+      #   * `census == 'true'`  — the diff touched a tree ReaderScan walks. The
+      #     roots are DERIVED from that test's own `@roots` declaration, so the
+      #     corpus and the dispatch condition cannot drift (THE CENSUS TIER in
+      #     scripts/cloud-path-escape-check.sh).
+      #   * `cloud != 'true'`   — when the cloud set DID select, the Test step
+      #     above already runs this file as part of `mix test`. Running it here
+      #     too would buy a second run of the same assertions and nothing else.
+      #     The aggregator knows this: a skip against cloud=true is in its
+      #     allow-set, and the reason is written there too.
+      #
       # ONE FILE, NAMED ONCE. `scripts/cloud-path-escape-check.sh
       # --census-source` prints this same path — it is where the tier reads its
-      # roots — and the path-escape harness asserts the two agree, so this job
+      # roots — and the path-escape harness asserts the two agree, so this step
       # can never end up dispatching on one census's corpus while running
       # another's file.
       - name: Reader-corpus census
+        id: census
+        if: ${{ !cancelled() && steps.sets.outputs.census == 'true' && steps.sets.outputs.cloud != 'true' && steps.db.outcome == 'success' }}
+        working-directory: cloud
+        env:
+          MIX_ENV: test
+          DATABASE_URL: ecto://postgres:postgres@localhost:5432/barkpark_cloud_test
         run: mix test test/barkpark_cloud/reader_less_instrument_census_test.exs
+
+      # ── 5. ONE RESULT PER CHECK, for the aggregator ──────────────────────
+      # `always()` and near the end. Each folded check is a group of step ids;
+      # its result is the fold of their conclusions, worst first:
+      #   any failure -> failure; else any cancelled -> cancelled;
+      #   a step with NO conclusion (an id typo, a job that died first) ->
+      #   `partial`, which `decide` in cloud-gate does not recognise and so
+      #   reds; all skipped -> skipped; otherwise success. Never a default of
+      #   success: every step in a group chains its `if:` on the success of the
+      #   one before, so a group can only read success when its last step ran.
+      # A setup step (BEAM, cache, deps, Postgres, the test-env compile) is in no
+      # group on purpose: when one fails, the checks behind it are SKIPPED
+      # while their path set said `true`, and that skip is red at the gate.
+      # The job's own result reaches the gate separately, as R_CHANGES, so a
+      # red in a step that is in no group still reds `Cloud gate`.
+      - name: Record one result per check
+        id: outcomes
+        if: always()
+        env:
+          # One `@<conclusion>` token per step, so a step that never got a
+          # conclusion (an id typo, a job that died first) still counts as a
+          # token — an EMPTY one — and folds to `partial`, never to success.
+          G_ESCAPE: >-
+            @${{ steps.escape-selftest.conclusion }}
+            @${{ steps.ratchet.conclusion }}
+            @${{ steps.scrub-selftest.conclusion }}
+            @${{ steps.scrub.conclusion }}
+            @${{ steps.dnsvocab-selftest.conclusion }}
+            @${{ steps.refusalvocab-selftest.conclusion }}
+            @${{ steps.refusalvocab.conclusion }}
+            @${{ steps.dnsvocab.conclusion }}
+          G_COMPILE: >-
+            @${{ steps.compile.conclusion }}
+            @${{ steps.format.conclusion }}
+          G_TEST: >-
+            @${{ steps.psql.conclusion }}
+            @${{ steps.migrations.conclusion }}
+            @${{ steps.test.conclusion }}
+          G_CENSUS: >-
+            @${{ steps.census.conclusion }}
+        run: |
+          set -euo pipefail
+          fold_group() {
+            local x v n=0 skip=0 failed=0 cancelled=0 odd=0
+            for x in $1; do
+              v="${x#@}"
+              n=$((n + 1))
+              case "$v" in
+                success) : ;;
+                skipped) skip=$((skip + 1)) ;;
+                failure) failed=1 ;;
+                cancelled) cancelled=1 ;;
+                *) odd=1 ;;
+              esac
+            done
+            if [ "$failed" = 1 ]; then echo failure
+            elif [ "$cancelled" = 1 ]; then echo cancelled
+            elif [ "$odd" = 1 ] || [ "$n" -eq 0 ]; then echo partial
+            elif [ "$skip" = "$n" ]; then echo skipped
+            else echo success
+            fi
+          }
+          for pair in "escape:${G_ESCAPE}" "compile:${G_COMPILE}" "test:${G_TEST}" "census_run:${G_CENSUS}"; do
+            key="${pair%%:*}"
+            r="$(fold_group "${pair#*:}")"
+            echo "${key}=${r}   (steps: ${pair#*:})"
+            echo "${key}=${r}" >> "$GITHUB_OUTPUT"
+          done
+
+      # `if: always()` and LAST. Every channelled step above appended its
+      # verdict to $GITHUB_ENV, combined worst-first; this copies the combined
+      # value into the single step output this job publishes. A `||` chain over
+      # the step outputs would take the FIRST non-empty verdict and so drop a
+      # refusal that happened after a clean measurement — see run-instrument.sh.
+      - name: Publish this job's refusal verdict
+        id: verdict
+        if: always()
+        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
 
   cloud-gate:
     # ── THE AGGREGATOR — the one name that should carry branch protection ──
@@ -769,27 +854,38 @@ jobs:
     #     aggregator that merely printed `needs.will-fail.result` reported
     #     `success`, and a PR merged through it (honest-gates D19).
     #
-    #   * EVERY job in this workflow is in `needs`. No job here carries
-    #     `continue-on-error` (re-verified at wave 9), so none of them can
-    #     launder a failure into `needs.<job>.result == success`. If one ever
-    #     gains it, it must come OUT of this needs set in the same commit.
+    #   * EVERY job in this workflow is in `needs` — since the CI fold that is
+    #     ONE leaf, `changes`. No job here carries `continue-on-error`, so it
+    #     cannot launder a failure into `needs.changes.result == success`. If
+    #     it ever gains it, it must come OUT of this needs set in the same
+    #     commit.
+    #
+    #   * The leaf's checks are steps, and each one still gets its OWN line in
+    #     the decide body below: the leaf folds every check's steps into one
+    #     result in the same vocabulary as `needs.<job>.result` and publishes
+    #     it as a job output (`escape`, `compile`, `test`, `census_run`). The
+    #     leaf's own job result is judged too, as R_CHANGES, so a red step
+    #     that belongs to no check still reds this context.
     #
     # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
-    # dispatcher output that gated that job was literally 'false'. Everything
-    # else — `failure`, `cancelled`, an unrecognised value, an empty string —
-    # is a FAILURE, including a failure of the dispatcher itself.
+    # dispatcher output that gated that check was literally 'false'. Everything
+    # else — `failure`, `cancelled`, `partial`, an unrecognised value, an empty
+    # string — is a FAILURE, including a failure of the dispatcher itself.
     name: Cloud gate
     if: always()
-    needs: [changes, compile, test, census, path-escape]
+    needs: [changes]
     runs-on: ubuntu-latest
     steps:
       - name: Decide (fail-closed over every upstream result)
         env:
+          # The leaf's own job result: the dispatcher step and every setup
+          # step answer through this one.
           R_CHANGES: ${{ needs.changes.result }}
-          R_COMPILE: ${{ needs.compile.result }}
-          R_TEST: ${{ needs.test.result }}
-          R_CENSUS: ${{ needs.census.result }}
-          R_ESCAPE: ${{ needs.path-escape.result }}
+          # One result per folded check (the leaf's `outcomes` step).
+          R_COMPILE: ${{ needs.changes.outputs.compile }}
+          R_TEST: ${{ needs.changes.outputs.test }}
+          R_CENSUS: ${{ needs.changes.outputs.census_run }}
+          R_ESCAPE: ${{ needs.changes.outputs.escape }}
           O_CLOUD: ${{ needs.changes.outputs.cloud }}
           O_CENSUS: ${{ needs.changes.outputs.census }}
           # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ───────────
@@ -800,9 +896,10 @@ jobs:
           # site of every refusal-capable instrument in the job. Empty means
           # the job never reached one of those steps (skipped, or it died
           # earlier) — which is NOT a claim that nothing refused, so this step
-          # never reads an empty V_* as MEASURED.
-          V_ESCAPE: ${{ needs.path-escape.outputs.verdict }}
-          V_TEST: ${{ needs.test.outputs.verdict }}
+          # never reads an empty V_* as MEASURED. ONE verdict since the fold:
+          # the ratchet's instruments and the test step's migration reader
+          # combine worst-first into the leaf's single `verdict` output.
+          V_ESCAPE: ${{ needs.changes.outputs.verdict }}
         run: |
           set -euo pipefail
 
@@ -929,8 +1026,7 @@ jobs:
               *) echo "  note    ${job}: unrecognised verdict '${v}' on the refusal channel." ;;
             esac
           }
-          note_verdict "path-escape ratchet" "${V_ESCAPE:-}"
-          note_verdict "test"                "${V_TEST:-}"
+          note_verdict "cloud checks (ratchet + test instruments)" "${V_ESCAPE:-}"
 
           decide "changes (dispatcher)"    "${R_CHANGES}" "NEVER"
           decide "path-escape ratchet"     "${R_ESCAPE}"  "NEVER"
@@ -1026,9 +1122,10 @@ jobs:
             and every PR branched from this tip inherits it.
 
             Read the aggregator's "Decide (fail-closed over every upstream
-            result)" step first — it names which upstream job is outside the
-            allow-set (`changes` dispatcher, `path-escape` ratchet, `compile`,
-            `test`, `census`) and on which OTP/Elixir matrix leg.
+            result)" step first — it names which check is outside the
+            allow-set (the `changes` leaf itself, the path-escape ratchet,
+            `compile`, `test`, `census`). Each is a step of the one
+            `Cloud checks` job; its log has the cause.
 
             This issue is idempotent per key: an ongoing failure appends a
             comment rather than opening a new issue. CLOSE IT once main is green
