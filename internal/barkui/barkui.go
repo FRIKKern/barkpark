@@ -108,9 +108,6 @@ func (p Palette) Color(r Role) lipgloss.AdaptiveColor {
 	return c
 }
 
-// TokenOf is the sheet token a role paints with.
-func TokenOf(r Role) string { return roles[r] }
-
 // Footer draws a key-hint line by the footer rule: in each hint, the key (its
 // first word) in the key's role and weight, the rest in the words' role. Hints
 // are split on the rule's separator. The plain text is unchanged, so a line
@@ -145,9 +142,6 @@ func FooterWith(line string, key, words lipgloss.Style) string {
 	}
 	return b.String()
 }
-
-// Separator is the footer rule's separator between two hints.
-func Separator() string { return footerRule.Separator }
 
 // Corners lists the knit corner styles.
 func Corners() []Corner { return []Corner{"soft", "stitch", "round", "square"} }
