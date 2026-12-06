@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 // The inline live-value seam (lvw-t1, wire §3/§6/§9): ValueResolver turns a
@@ -192,5 +194,71 @@ func TestAgainUnknownInlineTypeDegrades(t *testing.T) {
 	out := ansi.Strip(testRegistry().RenderDoc(blocks, RenderCtx{Width: 80, Theme: DarkTheme(), Profile: NoColor}))
 	if !strings.Contains(out, "dual-written fallback") {
 		t.Fatalf("unknown-with-children must render its children, got: %q", out)
+	}
+}
+
+// renderMarkedLeaf draws one inline run with colour forced on, so a mark's
+// style shows up as SGR bytes.
+func renderMarkedLeaf(t *testing.T, ctx RenderCtx, nodes ...any) string {
+	t.Helper()
+	old := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
+	return InlineRenderer{theme: DarkTheme()}.Inline(nodes, ctx)
+}
+
+// The editor stores a valueref as a text leaf with a valueref mark: the
+// terminal shows the live value, not the stale stored text.
+func TestValuerefMarkShowsLiveValue(t *testing.T) {
+	leaf := map[string]any{"type": "text", "value": "12 weeks", "marks": []any{
+		map[string]any{"type": "valueref", "attrs": map[string]any{
+			"target": "t", "field": "f", "fallback": "12 weeks"}},
+	}}
+	ctx := RenderCtx{ValueResolver: func(target, field string) string {
+		if target == "t" && field == "f" {
+			return "6 weeks"
+		}
+		return ""
+	}}
+	got := ansi.Strip(renderMarkedLeaf(t, ctx, leaf))
+	if got != "6 weeks" {
+		t.Fatalf("valueref mark should show the live value 6 weeks, got %q", got)
+	}
+	// No resolver: the mark's pinned fallback.
+	if got := ansi.Strip(renderMarkedLeaf(t, RenderCtx{}, leaf)); got != "12 weeks" {
+		t.Fatalf("unresolved valueref mark should show its fallback, got %q", got)
+	}
+}
+
+// A tag mark draws #name link-styled, exactly like a tag node; a blockref mark
+// draws ^anchor like a blockref node; a wikilink mark draws its alias like a
+// wikilink node.
+func TestSemanticMarksDrawLikeTheirNodes(t *testing.T) {
+	cases := []struct {
+		name string
+		mark map[string]any
+		node map[string]any
+		want string
+	}{
+		{"tag", map[string]any{"type": "tag", "attrs": map[string]any{"name": "launch"}},
+			map[string]any{"type": "tag", "name": "launch"}, "#launch"},
+		{"blockref", map[string]any{"type": "blockref", "target": "p", "anchor": "a1"},
+			map[string]any{"type": "blockref", "target": "p", "anchor": "a1"}, "^a1"},
+		{"wikilink", map[string]any{"type": "wikilink", "attrs": map[string]any{"target": "Plan", "alias": "the plan"}},
+			map[string]any{"type": "wikilink", "target": "Plan", "alias": "the plan"}, "the plan"},
+	}
+	plain := renderMarkedLeaf(t, RenderCtx{}, map[string]any{"type": "text", "value": "x"})
+	for _, c := range cases {
+		leaf := map[string]any{"type": "text", "value": "stored", "marks": []any{c.mark}}
+		got := renderMarkedLeaf(t, RenderCtx{}, leaf)
+		if want := renderMarkedLeaf(t, RenderCtx{}, c.node); got != want {
+			t.Errorf("%s mark should render like the node:\n got  %q\n want %q", c.name, got, want)
+		}
+		if ansi.Strip(got) != c.want {
+			t.Errorf("%s mark should show %q, got %q", c.name, c.want, ansi.Strip(got))
+		}
+		if !strings.Contains(got, "\x1b[") || got == plain {
+			t.Errorf("control: %s mark rendered unstyled (%q)", c.name, got)
+		}
 	}
 }

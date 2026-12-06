@@ -135,6 +135,11 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		// spellings as content, so the renderers must agree or such a paper reads
 		// as structure with zero prose. Mirrors compose_inline in the Elixir twin
 		// (render/inline.ex).
+		// A valueref, wikilink, tag or blockref MARK (the editor's flat stored
+		// form) draws through the matching node arm, as apply_mark/3 does.
+		if node := markedLeafNode(attrStrFirst(n, "value", "text"), marks); node != nil {
+			return ir.typed(node, ctx, insideLink, depth)
+		}
 		value := sanitizeDisplayText(attrStrFirst(n, "value", "text"))
 		if hasCodeMark(marks) {
 			value = sanitizeText(attrStrFirst(n, "value", "text"))
@@ -634,6 +639,56 @@ func markType(m any) string {
 	default:
 		return ""
 	}
+}
+
+// markedLeafNode turns a text leaf that carries a valueref, wikilink, tag or
+// blockref mark into the inline node that mark stands for, or nil when it
+// carries none. The first (outermost) such mark wins, as in the Elixir twin
+// (apply_mark/3 in render/inline.ex), where the outer one is applied last.
+// valueref, tag and blockref read their fields from the mark and drop the
+// stored text (it is only the pinned display token); a wikilink keeps the text,
+// with the leaf's other marks, as its label.
+func markedLeafNode(raw string, marks []any) map[string]any {
+	for i, m := range marks {
+		switch t := markType(m); t {
+		case "valueref":
+			return map[string]any{"type": t, "target": markAttr(m, "target"),
+				"field": markAttr(m, "field"), "fallback": markAttr(m, "fallback")}
+		case "tag":
+			return map[string]any{"type": t, "name": markAttr(m, "name")}
+		case "blockref":
+			return map[string]any{"type": t, "target": markAttr(m, "target"),
+				"anchor": markAttr(m, "anchor")}
+		case "wikilink":
+			rest := make([]any, 0, len(marks)-1)
+			rest = append(rest, marks[:i]...)
+			rest = append(rest, marks[i+1:]...)
+			node := map[string]any{"type": t, "target": markAttr(m, "target"),
+				"children": []any{map[string]any{"type": "text", "value": raw, "marks": rest}}}
+			for _, k := range []string{"alias", "docId", "doc_id"} {
+				if v := markAttr(m, k); v != "" {
+					node[k] = v
+				}
+			}
+			return node
+		}
+	}
+	return nil
+}
+
+// markAttr reads a mark field from `attrs` (ProseMirror shape), else from the
+// mark itself (the flat shape), like markHref.
+func markAttr(m any, key string) string {
+	mm, ok := m.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if attrs, ok := mm["attrs"].(map[string]any); ok {
+		if v := attrStr(attrs, key); v != "" {
+			return v
+		}
+	}
+	return attrStr(mm, key)
 }
 
 // markHref reads a link mark's href from either `attrs.href` (ProseMirror
