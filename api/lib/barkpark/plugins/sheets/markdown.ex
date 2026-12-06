@@ -9,8 +9,12 @@ defmodule Barkpark.Plugins.Sheets.Markdown do
   (`Barkpark.Plugins.Sheets.Core.snapshot_for/2`): a frozen first row becomes the table
   header; without one the header is synthesized column letters (A, B, …) —
   a GitHub table requires a header row. Backslashes escape as `\\\\` and
-  pipes as `\\|`; embedded line breaks flatten to spaces. Tab headings
-  (`## name`) appear when a tab is named or when the document has several tabs.
+  pipes as `\\|`; embedded line breaks flatten to spaces. Cell text and tab
+  names are entity-encoded (`&` `<` `>` `"` `'`) so a renderer that allows
+  inline HTML shows a tag as text instead of running it, and `[` `]` and
+  backticks are backslash-escaped so no link, image or code span can form.
+  Tab headings (`## name`) appear when a tab is named or when the document
+  has several tabs.
   """
 
   alias Barkpark.Plugins.Sheets.Core, as: Core
@@ -74,10 +78,24 @@ defmodule Barkpark.Plugins.Sheets.Markdown do
 
   defp column_letters(_), do: []
 
+  # One pass over the special characters, after backslashes double, so no
+  # replacement is itself re-escaped. Entities decode back to the literal
+  # character in every CommonMark renderer; the backslash escapes keep `|`
+  # inside its cell and stop `[`/`]`/backticks from forming a link, an image
+  # or a code span (inside which an entity would show undecoded).
+  @md_specials ["&", "<", ">", "\"", "'", "|", "[", "]", "`"]
+
   defp escape(value) do
     value
     |> String.replace("\\", "\\\\")
-    |> String.replace("|", "\\|")
     |> String.replace(["\r\n", "\n", "\r"], " ")
+    |> String.replace(@md_specials, &escape_special/1)
   end
+
+  defp escape_special("&"), do: "&amp;"
+  defp escape_special("<"), do: "&lt;"
+  defp escape_special(">"), do: "&gt;"
+  defp escape_special("\""), do: "&quot;"
+  defp escape_special("'"), do: "&#39;"
+  defp escape_special(char), do: "\\" <> char
 end
