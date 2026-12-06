@@ -314,6 +314,19 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
       assert Fmt.classify_format("h:mm:ss") == "datetime"
     end
 
+    test "elapsed [h]/[m]/[s] sections and mm:ss read as time → datetime" do
+      assert Fmt.classify_format("[h]:mm") == "datetime"
+      assert Fmt.classify_format("[h]:mm:ss") == "datetime"
+      assert Fmt.classify_format("mm:ss") == "datetime"
+      assert Fmt.classify_format("[mm]:ss") == "datetime"
+      assert Fmt.classify_format("[Red]0.00") == "fixed"
+      assert Fmt.classify_format("0.00E+00") == nil
+    end
+
+    test "custom [h]:mm:ss classifies the same as builtin id 46" do
+      assert Fmt.classify(164, %{"164" => "[h]:mm:ss"}) == Fmt.classify(46, %{})
+    end
+
     test "thousands detected via #,## pattern" do
       assert Fmt.classify_format("#,##0") == "thousands"
       assert Fmt.classify_format("#,##0;[Red]-#,##0") == "thousands"
