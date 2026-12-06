@@ -16259,3 +16259,68 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The schedule could not be cancelled."
 msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Open calendar"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select date"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Month"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to previous year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to next year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select time"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Set to current time"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Document unavailable"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Not found"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr ""

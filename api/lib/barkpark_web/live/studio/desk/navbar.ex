@@ -19,6 +19,10 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   menu there (styles.css `@media (max-width: 899px)`). Those copies carry no
   `data-test-id`: the page's tab set stays one of each.
 
+  The row is no landmark of its own: the bar around it is the desk's one
+  navigation (`<nav class="navbar">`, as TanStack's), and a navigation inside
+  it would nest one landmark in another.
+
   The layout draws this only where `:desk_base` is set; every other page keeps
   `Nav.studio_tabs/1`.
   """
@@ -41,7 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
     assigns = assign(assigns, main: main, more: more)
 
     ~H"""
-    <div class="studio-bar-tabs dk-nav" role="navigation" aria-label={gettext("Studio sections")}>
+    <div class="studio-bar-tabs dk-nav">
       <a
         :for={tab <- @main}
         href={tab.href}

@@ -138,6 +138,56 @@ defmodule BarkparkWeb.Studio.DeskDocFooterTest do
     assert DocFooter.status(%{editor_doc: %{doc | status: "draft"}}, now) == ""
   end
 
+  # TanStack's `publishTip` (`DocumentPane.tsx`), on its `span.publish-tip`:
+  # the desk's tip layer draws a wrapper's `data-tip` (bp-desk.js).
+  @tip ~s(#{@footer} span.publish-tip)
+
+  test "Publish's tip: with nothing to publish, when it was published; over an edit, none", c do
+    view = open(c)
+
+    assert has_element?(
+             view,
+             ~s(#{@tip}[data-tip="Published just now"] > #{"button[data-desk-publish]"})
+           )
+
+    view |> element("#editor-form") |> render_change(%{"doc" => %{"title" => "Typed"}})
+    render_async(view, 5_000)
+    assert eventually(fn -> not has_element?(view, ~s(#{@publish}[disabled])) end)
+    # TanStack's names its shortcut there, which the desk has not.
+    refute has_element?(view, ~s(#{@tip}[data-tip]))
+  end
+
+  test "Publish's tip in TanStack's words, by state" do
+    at = ~U[2026-11-13 10:00:00Z]
+    now = ~U[2026-11-13 12:00:00Z]
+
+    assert DocFooter.publish_tip(nil, 0, true, at, now) == "Published 2h ago"
+    assert DocFooter.publish_tip(nil, 0, false, at, now) == "No unpublished changes"
+    assert DocFooter.publish_tip(nil, 0, true, nil, now) == "No unpublished changes"
+    assert DocFooter.publish_tip(%{event: "publish"}, 0, true, at, now) == nil
+
+    assert DocFooter.publish_tip(%{event: "publish"}, 2, true, at, now) ==
+             "There are validation errors that need to be fixed before this document can be published"
+  end
+
+  test "Publish's tip in an nb-NO workspace" do
+    Gettext.with_locale(BarkparkWeb.Gettext, "nb_NO", fn ->
+      assert DocFooter.publish_tip(nil, 0, false, nil, DateTime.utc_now()) ==
+               "Ingen upubliserte endringer"
+
+      assert DocFooter.publish_tip(nil, 0, true, DateTime.utc_now(), DateTime.utc_now()) =~
+               ~r/^Publisert /
+    end)
+  end
+
+  # The tip layer redraws a shown tip whose words changed under it: the
+  # errors arrive with the autosave, after the pointer is already there.
+  test "the desk's tip layer follows a shown tip's words" do
+    js = File.read!(Application.app_dir(:barkpark, "priv/static/assets/bp-desk.js"))
+    assert js =~ ~s(attributes: true, attributeFilter: ["data-tip"])
+    assert js =~ ~s{line.firstChild.nodeValue !== a.getAttribute("data-tip")}
+  end
+
   # Control: the old Studio has no such footer.
   test "the old Studio has no Publish footer", c do
     {:ok, _view, html} =

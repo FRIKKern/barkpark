@@ -186,13 +186,90 @@ defmodule BarkparkWeb.Studio.DeskValidationNestedTest do
   # The jump's fallback when the field itself is not drawn. On main it took
   # the first `data-row-index` anywhere under the outer array (a row of an
   # inner array came first) and matched an input by a `-<name>` suffix no
-  # desk id has. A source pin; the real-Chrome run is in the PR.
-  test "the jump's fallback takes the row at the path's own depth" do
+  # desk id has. Then it counted rows around an input by the path's depth,
+  # and a typed array draws each row twice (`li` > `details`), so a nested
+  # typed path landed one level short (task-3a2317bfde518abc). It now walks
+  # the path from the array, row by key or index, and a typed row counts
+  # once. A source pin; the real-Chrome run is in the PR.
+  test "the jump's fallback walks the path row by row, a typed row once" do
     js = File.read!(Application.app_dir(:barkpark, "priv/static/assets/bp-desk-validation.js"))
 
-    assert js =~ "var row = rowOf(path) || outerRow(list, item);"
-    assert js =~ "if (around[depth - 1]) return around[depth - 1];"
-    assert js =~ "rows[i].parentElement.closest(ROW) === list.closest(ROW)"
+    assert js =~ "var row = rowOf(list, path) || outerRow(list, item);"
+    assert js =~ ~s|rows[j].getAttribute("data-row-key") === step[2]|
+    assert js =~ ~s|row.querySelector(":scope > .bp-array-row-body > details.bp-array-item")|
+    assert js =~ "if (hit) next = own(rows[j]);"
+    refute js =~ "around[depth - 1]"
     refute js =~ ~s|=== "-" + name|
+  end
+
+  # The walk finds a row by its `_key` on the `li` that holds it, in a typed
+  # array and in an untyped array inside a typed item (where the form draws
+  # the plain `li`, which had no key).
+  test "a typed array's rows, and an array's rows inside a typed item, carry their keys", c do
+    type = "vt_#{c.n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Typed #{c.n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "parts",
+              "title" => "Parts",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "name" => "group",
+                  "title" => "Group",
+                  "type" => "composite",
+                  "fields" => [
+                    %{"name" => "name", "title" => "Name", "type" => "string"},
+                    %{
+                      "name" => "items",
+                      "title" => "Items",
+                      "type" => "arrayOf",
+                      "of" => %{
+                        "type" => "composite",
+                        "fields" => [%{"name" => "url", "title" => "URL", "type" => "url"}]
+                      }
+                    }
+                  ]
+                },
+                %{
+                  "name" => "plain",
+                  "title" => "Plain",
+                  "type" => "composite",
+                  "fields" => [%{"name" => "text", "title" => "Text", "type" => "string"}]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset
+      )
+
+    view =
+      open(%{c | type: type}, "typed", %{
+        "parts" => [
+          %{"_key" => "p0", "_type" => "plain", "text" => "t"},
+          %{
+            "_key" => "p1",
+            "_type" => "group",
+            "name" => "g",
+            "items" => [
+              %{"_key" => "i0", "url" => "bad item"},
+              %{"_key" => "i1", "url" => "https://x.test"}
+            ]
+          }
+        ]
+      })
+
+    group = ~s(#{@pane} li[data-row-index="1"][data-row-key="p1"])
+    assert has_element?(view, "#{group} > .bp-array-row-body > details.bp-array-item")
+    assert has_element?(view, ~s(#{group} li[data-row-index="0"][data-row-key="i0"]))
+    assert has_element?(view, ~s(#{group} li[data-row-index="1"][data-row-key="i1"]))
   end
 end

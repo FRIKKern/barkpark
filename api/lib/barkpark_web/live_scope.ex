@@ -255,7 +255,7 @@ defmodule BarkparkWeb.LiveScope do
       params = %{"workspace_slug" => ws_slug, "project_slug" => proj_slug, "dataset" => dataset}
 
       case resolve_and_authorize(socket, params) do
-        {:ok, socket} -> {:halt, socket}
+        {:ok, socket} -> {:halt, seats_rechecked(socket)}
         {:halt, socket} -> {:halt, socket}
       end
     else
@@ -264,6 +264,15 @@ defmodule BarkparkWeb.LiveScope do
   end
 
   defp seat_changed(_msg, socket), do: {:cont, socket}
+
+  # Read admission is the floor. A view that admits only some readers (the
+  # desk: admins) asks its own question again once the reader passed it:
+  # an optional `seats_rechecked/1` on the view, which returns the socket.
+  defp seats_rechecked(%{view: view} = socket) do
+    if function_exported?(view, :seats_rechecked, 1),
+      do: view.seats_rechecked(socket),
+      else: socket
+  end
 
   # Membership + read permission via the canonical gate. Anonymous (nil
   # token) is allowed into: (a) the seeded Default workspace — the

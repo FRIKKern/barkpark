@@ -613,7 +613,7 @@ defmodule BarkparkWeb.BulldocsLive do
   defp load_rail_events(paper, anonymous_content) do
     case Map.get(anonymous_content, "goal_id") do
       goal_id when is_binary(goal_id) and goal_id != "" ->
-        Events.list_for_goal(goal_id, paper_scope_opts(paper))
+        Events.list_for_goal(goal_id, Events.paper_read_scope(paper_scope_opts(paper)))
 
       _ ->
         []
@@ -1074,7 +1074,7 @@ defmodule BarkparkWeb.BulldocsLive do
   defp next_simplify_index(slug, scope) do
     count =
       slug
-      |> Events.list_for_paper(scope)
+      |> Events.list_for_paper(Events.paper_read_scope(scope))
       |> Enum.count(fn event ->
         is_binary(event.branch) and String.starts_with?(event.branch, "simplified-")
       end)

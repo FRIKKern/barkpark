@@ -153,10 +153,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  @doc "What a pane's data depends on: two panes with one key show one read."
+  @doc """
+  What a pane's data depends on: two panes with one key show one read. A
+  list read published (`Panes.with_perspective/2`) is another read.
+  """
   @spec data_key(Panes.pane(), String.t(), struct() | nil) :: term()
-  def data_key(pane, dataset, node),
-    do: {Panes.pane_key(pane), pane[:type], dataset, node && node.filter}
+  def data_key(pane, dataset, node) do
+    name = Panes.pane_key(pane)
+    name = if pane[:perspective] == :published, do: {name, :published}, else: name
+    {name, pane[:type], dataset, node && node.filter}
+  end
 
   @doc """
   One pane's read, as the pane itself runs it. `DeskLive` runs it ahead of a
@@ -619,6 +625,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp selected?(panes, index, next), do: same?(Enum.at(panes, index + 1), next)
 
+  # A row opens its pane in the page's perspective (`Panes.with_perspective/2`).
+  defp row_href(panes, index, next, base) do
+    perspective = if match?(%{perspective: :published}, Enum.at(panes, index)), do: :published
+    panes |> Panes.open_after(index, next, base) |> Panes.keep_perspective(perspective)
+  end
+
   # Whether the list's "Create new" is offered: its read is in and allows it.
   defp creatable?(%{data: data}), do: data.ok? and data.result[:creatable] == true
 
@@ -725,7 +737,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       tick: tick,
       picked: tick && Bulk.picked?(bulk, next.id),
       active: Bulk.active?(bulk),
-      patch: next && Panes.open_after(assigns.panes, assigns.index, next, assigns.base),
+      patch: next && row_href(assigns.panes, assigns.index, next, assigns.base),
       selected: next && selected?(assigns.panes, assigns.index, next),
       framed_type: next && framed?(next, assigns.frames) && next.type,
       chevron: next && (next.kind != :doc or pane.kind == :types)
