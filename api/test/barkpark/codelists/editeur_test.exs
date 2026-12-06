@@ -6,6 +6,7 @@ defmodule Barkpark.Codelists.EDItEURTest do
   alias Barkpark.Content.Codelists.{Codelist, Translation, Value}
 
   @fixture Path.expand("../../fixtures/codelists/synthetic.xml", __DIR__)
+  @real_shape Path.expand("../../fixtures/codelists/real-shape-issue-74.xml", __DIR__)
 
   describe "parse_xml/2" do
     test "parses every CodeList in the fixture" do
@@ -19,9 +20,10 @@ defmodule Barkpark.Codelists.EDItEURTest do
                "onixedit:list_7"
              ]
 
-      # Synthetic IssueNumber is on the root element only (matching the real
-      # EDItEUR shape), so per-list issue is nil and the caller must supply
-      # one via `--issue` / `seed/2` opts.
+      # The synthetic fixture puts IssueNumber in an attribute on the root,
+      # which real EDItEUR snapshots never do (they use an element; see
+      # @real_shape), so the parser finds no issue and the caller must
+      # supply one via `--issue` / `seed/2` opts.
       assert Enum.all?(lists, &is_nil(&1.issue))
     end
 
@@ -161,6 +163,36 @@ defmodule Barkpark.Codelists.EDItEURTest do
   end
 
   # ── Helpers ────────────────────────────────────────────────────────────
+
+  describe "the snapshot's own issue" do
+    test "parse_xml/2 reads the table-level IssueNumber, not a list's or a code's" do
+      assert {:ok, [%{list_id: "onixedit:list_1", issue: "74"}]} =
+               EDItEUR.parse_xml(@real_shape)
+    end
+
+    test "seed/2 without :issue registers the issue written in the file" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+      assert {:ok, ["onixedit:list_1"]} = EDItEUR.seed(parsed)
+      assert issues_of("onixedit:list_1") == ["74"]
+    end
+
+    test "seed/2 refuses an :issue that contradicts the file and writes nothing" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+
+      assert {:error, {:issue_mismatch, "74", "73"}} = EDItEUR.seed(parsed, issue: "73")
+      assert issues_of("onixedit:list_1") == []
+
+      assert {:ok, _} = EDItEUR.seed(parsed, issue: "74")
+      assert issues_of("onixedit:list_1") == ["74"]
+    end
+  end
+
+  defp issues_of(list_id) do
+    Codelist
+    |> where([c], c.plugin_name == "onixedit" and c.list_id == ^list_id)
+    |> Repo.all()
+    |> Enum.map(& &1.issue)
+  end
 
   defp registry_counts(plugin, issue) do
     codelists =
