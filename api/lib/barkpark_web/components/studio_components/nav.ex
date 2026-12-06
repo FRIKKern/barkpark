@@ -427,6 +427,9 @@ defmodule BarkparkWeb.StudioComponents.Nav do
   # with "Operator access required" (task-f859c5f7f3a0f9f5). Defaults to true,
   # so a caller that does not say keeps every tab.
   attr :ops?, :boolean, default: true
+  # Whether Structure opens the desk (`BarkparkWeb.Studio.DeskDefault`): the
+  # workspace's `desk_default` is on and the viewer is its admin.
+  attr :desk?, :boolean, default: false
 
   def studio_tabs(assigns) do
     assigns = assign(assigns, :tabs, top_menu_tabs(assigns))
@@ -509,7 +512,8 @@ defmodule BarkparkWeb.StudioComponents.Nav do
         assigns.dataset,
         assigns[:scope_prefix] || "",
         assigns[:admin?] == true,
-        assigns[:current_path]
+        assigns[:current_path],
+        assigns[:desk?] == true
       )
 
     tabs =
@@ -586,9 +590,13 @@ defmodule BarkparkWeb.StudioComponents.Nav do
   `current_path` is the canonical path the viewer is on; on a SCOPED
   surface it seeds the `?return_to=` the flat chat/tmux/styleguide tabs
   carry so leaving one lands back in the same scope (charter D5).
+
+  `desk?` points Structure at the desk (`…/studio/_desk`) instead of the
+  Studio root, for an admin of a workspace with `desk_default` on
+  (`BarkparkWeb.Studio.DeskDefault`). Its highlight rule is unchanged.
   """
   # @canonical capability:studio-nav-model aka:nav-tabs,top-menu,studio-tabs doc:docs/cards/studio.md
-  def default_top_menu_entries(dataset, scope_prefix, admin?, current_path)
+  def default_top_menu_entries(dataset, scope_prefix, admin?, current_path, desk? \\ false)
       when is_binary(dataset) do
     # `Paths` prints the dataset as one path segment; encoded here too, a "%"
     # in it was encoded twice.
@@ -631,7 +639,7 @@ defmodule BarkparkWeb.StudioComponents.Nav do
     [
       %{
         label: gettext("Structure"),
-        path: base,
+        path: if(desk?, do: base <> "/_desk", else: base),
         # folder-tree glyph ships with sup-w1-icon-authority; until it merges
         # the icon component falls back to the generic "file" glyph (graceful).
         icon: "folder-tree",
