@@ -47,7 +47,7 @@ export function seed(): Doc[] {
     published: true,
     changed: false,
   }
-  const docs = [
+  const docs: Doc[] = [
     history,
     ...ORDER.map((n) => {
       const nn = String(n).padStart(2, '0')
