@@ -337,7 +337,7 @@ func (m model) renderRefPicker(width, height int) string {
 	}
 	for i, d := range shown {
 		if logical := i + 1; logical >= start && logical < end {
-			lines = append(lines, renderRefRow(statusIcon(d.Status), d.Title, timeAgo(d.UpdatedAt), logical == m.refPicker.cursor))
+			lines = append(lines, renderRefRow(statusIcon(publishState(&d)), d.Title, timeAgo(d.UpdatedAt), logical == m.refPicker.cursor))
 		}
 	}
 	if end < total {
