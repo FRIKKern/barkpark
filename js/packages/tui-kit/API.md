@@ -5,7 +5,7 @@ The kit draws Barkpark's look in a terminal. It follows tui's own contract (`def
 ## 1. One provider: `Kit`
 
 ```ts
-runApp({ theme: kitTheme('fjord', 'dark'), view })                      // tui's Theme, set once per app
+runApp({ theme: kitTheme('fjord', 'dark'), view })                      // planned: tui's Theme, set once per app
 Kit.Root(frame, { skin: 'fjord', scheme: 'dark', surface: 'base', corner: 'soft' }, () => view())
 Kit.Surface(frame, { surface: 'raised', rect }, () => panel())          // a nested surface: paints its ground
 ```
@@ -21,7 +21,7 @@ Every part is `definePrimitive` output: `Part.Root(frame, props, body)` plus nam
 ```ts
 Button.Root(frame, props, (root) => Button.Control(root, rect))
 button(frame, rect, props)      // the same, one call
-measureButton(props): Size      // the cells it wants, for layout
+buttonSize(props): Size         // the cells it wants, for layout (planned name: Button.measure)
 ```
 - **Names** are BarkUI's (ADR 0001): `Button`, `Checkbox`, `Select`, `TextField`, … all 22. Slots carry UI SDK's names (`Trigger`, `Content`, `Item`, `Control`).
 - **Props** are typed per part. Shared props: `id`, `label` (for agents), `disabled`, `invalid`, `readOnly`, `required`. Today `id` is required on every part. Planned: it becomes optional, needed only when two of a part sit in one frame, as in tui.
@@ -39,7 +39,7 @@ measureButton(props): Size      // the cells it wants, for layout
 ## 4. Layout
 
 Parts draw into a `Rect` the app gives them; the kit never measures the screen itself.
-- `measureX(props)` returns the cells a part wants.
+- `xSize(props)` (today: `buttonSize`, `selectSize`, …) returns the cells a part wants. Planned: `X.measure(props)`.
 - `stack(rect, items, { gap })` and `flow(rect, items, { gap })` place measured parts: in a column, or wrapping like a flex row. A part is drawn whole or not at all, so a scrolled page never shows half a box.
 - `scrollIntoView(focusedRect)` is the app's call: the kit tells the app where the focused part is (`placeOf(frame, focusId)`).
 
