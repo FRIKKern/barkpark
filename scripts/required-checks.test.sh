@@ -2857,6 +2857,8 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # name renders on no PR head and no main push, only on a hand dispatch. DERIVED by
         # scripts/required-checks-ack-derive.sh.
         --expect-unrendered "BarkUI README pictures, retaken"
+        --expect-unrendered "Studio TUI plan (does this change touch it)"
+        --expect-unrendered "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)"
         # ── 2026-12-02 (task-feb33889f4c33ce3): groq-bench.yml is dispatch-only,
         # so no sampled head renders its two job names; their .exclusions rows
         # landed with the workflow.
