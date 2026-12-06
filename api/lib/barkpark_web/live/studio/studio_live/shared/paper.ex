@@ -28,7 +28,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   alias Barkpark.PortableDoc.{HtmlSanitizer, Projection, Render, TaskResolver}
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
-  alias BarkparkWeb.Studio.StudioLive.{Blocks, LeaveScope, PaperCanvas}
+  alias BarkparkWeb.Studio.StudioLive.{Blocks, LeaveScope, PaperCanvas, ViewerClamp}
   alias BarkparkWeb.Studio.StudioLive.PaperMastersSeam
   alias BarkparkWeb.Studio.StudioLive.PaperTaskSeam
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -2532,7 +2532,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
     with %{doc_id: doc_id} <- doc,
          target_doc_id = Content.draft_id(Content.published_id(doc_id)),
-         {:ok, fresh} <- get_fresh_editor_doc(target_doc_id, doc_id, type, dataset, socket) do
+         {:ok, fresh} <- get_fresh_editor_doc(target_doc_id, doc_id, type, dataset, socket),
+         fresh = ViewerClamp.doc(fresh, socket.assigns[:editor_schema], socket) do
       {blocks, synth?, identity_error, table_ids} = resolve_editor_blocks(fresh, type, dataset)
 
       assign(socket,
@@ -2592,9 +2593,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     opts = ScopeHelpers.scope_opts(socket)
 
     case Content.get_document(target_doc_id, type, dataset, opts) do
-      {:ok, fresh} -> {:ok, fresh}
       {:error, :not_found} -> Content.get_document(original_doc_id, type, dataset, opts)
-      {:error, _reason} = err -> err
+      found_or_error -> found_or_error
     end
   end
 

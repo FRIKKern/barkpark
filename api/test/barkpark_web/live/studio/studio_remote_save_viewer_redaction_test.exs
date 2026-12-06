@@ -8,7 +8,8 @@ defmodule BarkparkWeb.Studio.StudioRemoteSaveViewerRedactionTest do
   open form as a `{:doc_updated, …}` frame (`Handlers.Lifecycle.doc_updated/2`),
   which built the form from the raw frame and pushed it: the private value
   the clamp kept out arrived with the next save. The frame now goes through
-  the same clamp first.
+  the same clamp first. So does the document the Beta mode switch reads anew
+  (`Shared.Paper.sync_editor_blocks/2`).
 
   `async: false` — the `:shares` registry is process-global.
   """
@@ -113,6 +114,21 @@ defmodule BarkparkWeb.Studio.StudioRemoteSaveViewerRedactionTest do
     refute render(view) =~ "pushed-secret@example.invalid"
   end
 
+  test "ANONYMOUS share viewer: the Beta mode switch reloads the form without the private field",
+       %{conn: conn, ws: ws, proj: proj} do
+    {:ok, view, html} =
+      live(conn, "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/author/share-form-author")
+
+    refute html =~ "ada-private@example.invalid"
+
+    # `editor-set-mode` reads the document anew (`Paper.sync_editor_blocks/1`)
+    # before it decides whether Beta is allowed.
+    html = render_click(view, "editor-set-mode", %{"mode" => "beta"})
+
+    assert html =~ "Visible biography text"
+    refute html =~ "ada-private@example.invalid"
+  end
+
   test "CONTROL: a write-capable socket's form takes the private field of the save", %{conn: conn} do
     ws = Barkpark.Tenancy.get_default_workspace()
     proj = Barkpark.Tenancy.get_default_project()
@@ -149,5 +165,9 @@ defmodule BarkparkWeb.Studio.StudioRemoteSaveViewerRedactionTest do
 
     assert eventually(fn -> render(view) =~ "Demo bio two" end)
     assert render(view) =~ "editor-pushed@example.invalid"
+
+    # The Beta mode switch's reload keeps it too.
+    assert render_click(view, "editor-set-mode", %{"mode" => "beta"}) =~
+             "editor-pushed@example.invalid"
   end
 end
