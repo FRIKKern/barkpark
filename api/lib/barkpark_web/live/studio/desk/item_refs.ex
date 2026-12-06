@@ -42,15 +42,18 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   @doc """
   The published ids every reference subfield of every object array item of
   `form` holds, in order, without repeats. Read from the buffer alone.
+
+  `of` is one object (`%{"fields" => ...}`) or, Sanity's way, a list of
+  members: a one-member list applies to every item, a longer one gives each
+  item the member its `_type` names (the member's `name`, else its `type`).
   """
   @spec ids(map() | nil, map()) :: [String.t()]
   def ids(form, schema) when is_map(form) do
-    for %{"name" => name, "type" => type, "of" => %{} = of} <- Map.get(schema, :fields) || [],
+    for %{"name" => name, "type" => type, "of" => of} <- Map.get(schema, :fields) || [],
         type in ["arrayOf", "array"],
-        refs = ref_names(of),
-        refs != [],
+        is_map(of) or is_list(of),
         %{} = item <- List.wrap(form[name]),
-        ref <- refs,
+        ref <- ref_names(member(of, item)),
         id = ref_id(item[ref]),
         id != nil,
         uniq: true,
@@ -58,6 +61,13 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   end
 
   def ids(_form, _schema), do: []
+
+  defp member([one], _item), do: one
+
+  defp member(members, item) when is_list(members),
+    do: Enum.find(members, &(is_map(&1) and (&1["name"] || &1["type"]) == item["_type"]))
+
+  defp member(of, _item), do: of
 
   defp ref_names(%{"fields" => fields}) when is_list(fields),
     do: for(%{"name" => n, "type" => "reference"} <- fields, do: n)

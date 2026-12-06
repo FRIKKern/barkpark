@@ -119,7 +119,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       |> Map.put(:ordered?, true)
       |> Map.put(
         :rows,
-        typed_rows(assigns.field, types, assigns[:value] || [], path, item_path(assigns, path))
+        typed_rows(assigns, types, assigns[:value] || [], path, item_path(assigns, path))
       )
       |> Map.put(:members, member_choices(assigns.field, types))
       |> Map.put(:dom_id, "bp-array-" <> sanitize_id("#{assigns.field.name}#{path}"))
@@ -977,22 +977,32 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     row = if is_map(row_value), do: row_value, else: %{}
     spec = (subfield_attr(item, :raw) || %{}) |> Map.get("preview") || %{}
     subs = (Map.get(item, :fields) || []) |> Enum.reject(&is_nil/1)
+    # A named member of a typed array (`of: [%{"type" => "object", ...}]`)
+    # keeps its subfields only in its raw schema; its references are found there.
+    ref_subs = if subs == [], do: raw_subs(item), else: subs
 
     title =
-      text(row, subs, spec["title"], ctx) ||
+      text(row, ref_subs, spec["title"], ctx) ||
         first_text(row, subs) ||
         title_for(item) ||
         gettext("Item")
 
     %{
       title: title,
-      subtitle: text(row, subs, spec["subtitle"], ctx),
+      subtitle: text(row, ref_subs, spec["subtitle"], ctx),
       media: media_url(pick(row, spec["media"]) || first_image(row, subs), ctx),
       # task-835fe5219585ca80: the member type's icon (a named object type
       # carries its schema's), drawn when the row has no media; the document
       # icon when the member has none.
       icon: BarkparkWeb.Icons.row_icon((subfield_attr(item, :raw) || %{})["icon"])
     }
+  end
+
+  defp raw_subs(item) do
+    case subfield_attr(item, :raw) do
+      %{"fields" => fields} when is_list(fields) -> Enum.filter(fields, &is_map/1)
+      _ -> []
+    end
   end
 
   # A preview's title or subtitle as words. A reference subfield (a doc
@@ -1337,8 +1347,9 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
   defp leaf_display(v) when is_number(v) or is_boolean(v) or is_atom(v), do: to_string(v)
   defp leaf_display(v), do: Jason.encode!(v)
 
-  defp typed_rows(field, types, value, path, id_path) when is_list(value) do
+  defp typed_rows(%{field: field} = assigns, types, value, path, id_path) when is_list(value) do
     dupes = dup_keys(value)
+    ctx = preview_ctx(assigns)
 
     value
     |> Enum.with_index()
@@ -1346,7 +1357,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
       row_map = if is_map(row), do: row, else: %{}
       type = row_map["_type"]
       member = Map.get(types, type) || %{type: type, name: type || "item", title: nil}
-      preview = item_preview(member, row_map)
+      preview = item_preview(member, row_map, ctx)
       row_path = "#{path}[#{idx}]"
 
       %{
@@ -1363,7 +1374,7 @@ defmodule BarkparkWeb.Components.Fields.ArrayField do
     end)
   end
 
-  defp typed_rows(_field, _types, _value, _path, _id_path), do: []
+  defp typed_rows(_assigns, _types, _value, _path, _id_path), do: []
 
   # A just-added item holds only `_type`, `_key` and its declared defaults: it
   # opens, so the editor can fill it in at once.
