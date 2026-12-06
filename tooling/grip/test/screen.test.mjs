@@ -409,6 +409,12 @@ test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
     assert.equal(screenCommand(cmd).ok, false, `unknown npm/pnpm option must refuse: ${cmd}`);
   }
   for (const cmd of ["yarn list", "npx cowsay hi"]) assert.equal(screenCommand(cmd).ok, false, cmd);
+  // `command` is the one wrapper the pre-filter leaves to its rule, which admits
+  // exactly `command -v <word>` and nothing else.
+  for (const cmd of ["command rm -rf b", "command -p sh", "command -- npm i x", "command -v -p sh", "command -v sh x", "command -V sh", "grep x a.txt | command rm b", "command -v npm && command rm b"]) {
+    assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
+  }
+  assert.equal(screenCommand("command -v setsid").ok, true);
   for (const cmd of ["npm ls --depth 0", "npm ls --json", "pnpm ls --depth=1", "grep -c '$x' a.txt", "git log --grep=\"publish flow\""]) {
     assert.equal(screenCommand(cmd).ok, true, `must stay admitted: ${cmd} → ${screenCommand(cmd).reason}`);
   }

@@ -1349,7 +1349,9 @@ const findRule = {
 
 const commandRule = {
   check(argv) {
-    if (arg(argv, 1) !== "-v" && arg(argv, 1) !== "-V") return "`command` is admitted only as `command -v <name>`";
+    // EXACTLY `command -v <word>`: any other form (`command rm`, `command -p sh`,
+    // `command -- npm i x`, extra words) runs or resolves something else.
+    if (argv.length !== 3 || argv[1] !== "-v" || !/^[A-Za-z0-9_.+-]+$/.test(argv[2]) || argv[2].startsWith("-")) return "`command` is admitted only as `command -v <name>`";
     return null;
   },
 };
