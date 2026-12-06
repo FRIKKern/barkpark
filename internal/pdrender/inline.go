@@ -221,6 +221,11 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		// errors, NEVER blanks by design (a well-formed node pins `fallback`).
 		return ir.theme.Body.Render(ir.valuerefText(n, ctx))
 
+	case "chip":
+		// Verdict chip (PdChip): the text in its tone colour, then the note
+		// dimmed. Twin of chip/2 in render/walk.ex.
+		return ir.renderVerdictChip(n)
+
 	default:
 		// Unknown inline type → render its children if any. A childless one is
 		// an inline object (a schema's `blocks.inline` type, task-85fee859cf3bfef6):
@@ -243,6 +248,33 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		}
 		return ""
 	}
+}
+
+// renderVerdictChip draws an inline `chip` node. An unknown tone is neutral,
+// never info (walk.ex: a verdict that failed to parse must not look like an
+// informational one); `strong` makes the text bold.
+func (ir InlineRenderer) renderVerdictChip(n map[string]any) string {
+	tone := attrStr(n, "tone")
+	switch tone {
+	case "success", "warning", "danger", "info", "neutral":
+	default:
+		tone = "neutral"
+	}
+	_, style := ir.theme.Callout(tone)
+	if b, _ := n["strong"].(bool); b {
+		style = style.Bold(true)
+	}
+	var out string
+	if text := sanitizeText(attrStr(n, "text")); text != "" {
+		out = style.Render(text)
+	}
+	if note := sanitizeText(attrStr(n, "note")); note != "" {
+		if out != "" {
+			out += " "
+		}
+		out += ir.theme.Dim.Render(note)
+	}
+	return out
 }
 
 // inlineObjectText is an inline object's display text: the first non-empty
