@@ -3703,8 +3703,22 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("WEEKDAY(A2,3)", @wd) == 6
     end
 
+    test "types 11..17 count 1..7 from Monday through Sunday (Excel's table)" do
+      # {type, Friday A1, Sunday A2}
+      rows = [{11, 5, 7}, {12, 4, 6}, {13, 3, 5}, {14, 2, 4}, {15, 1, 3}, {16, 7, 2}, {17, 6, 1}]
+
+      for {t, fri, sun} <- rows do
+        assert eval!("WEEKDAY(A1,#{t})", @wd) == fri, "type #{t} on a Friday"
+        assert eval!("WEEKDAY(A2,#{t})", @wd) == sun, "type #{t} on a Sunday"
+      end
+
+      assert eval!("WEEKDAY(DATE(2026,12,4),16)") == 7
+    end
+
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKDAY(A1,5)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,10)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,18)", @wd) == "#NUM!"
       assert eval!("WEEKDAY(5)") == "#VALUE!"
     end
 
@@ -4328,8 +4342,32 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("WEEKNUM(B1,21)", @wn) == 53
     end
 
+    test "types 11..17 start the week Monday through Sunday" do
+      for cell <- ~w(A1 A2 A3 B1) do
+        assert eval!("WEEKNUM(#{cell},11)", @wn) == eval!("WEEKNUM(#{cell},2)", @wn)
+        assert eval!("WEEKNUM(#{cell},17)", @wn) == eval!("WEEKNUM(#{cell},1)", @wn)
+      end
+
+      # Thursday Jan 1 opens week 1; with Friday starts (15) Friday Jan 2 is week 2.
+      assert eval!("WEEKNUM(A1,15)", @wn) == 1
+      assert eval!("WEEKNUM(DATE(2026,1,2),15)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,2),14)") == 1
+      # Saturday starts (16): Saturday Jan 3 opens week 2.
+      assert eval!("WEEKNUM(DATE(2026,1,3),16)") == 2
+    end
+
+    test "ISOWEEKNUM is WEEKNUM type 21" do
+      assert eval!("ISOWEEKNUM(DATE(2027,1,1))") == 53
+      assert eval!("ISOWEEKNUM(A1)", @wn) == 1
+      assert eval!("ISOWEEKNUM(A3)", @wn) == 2
+      assert eval!("ISOWEEKNUM(7)") == "#VALUE!"
+      assert "ISOWEEKNUM" in Engine.function_names()
+    end
+
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKNUM(A1,5)", @wn) == "#NUM!"
+      assert eval!("WEEKNUM(A1,3)", @wn) == "#NUM!"
+      assert eval!("WEEKNUM(A1,18)", @wn) == "#NUM!"
       assert eval!("WEEKNUM(7)") == "#VALUE!"
     end
   end

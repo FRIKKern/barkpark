@@ -97,7 +97,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     * Dates — `DATE(y, m, d)` (an impossible date is `#VALUE!`), `YEAR`,
       `MONTH`, `DAY` (of a date/datetime cell), and the volatile `TODAY`
       (no args) and `NOW` (no args). The time side: `HOUR`/`MINUTE`/`SECOND`
-      (a pure date reads midnight), `WEEKDAY` (types 1/2/3; 1 = Sun=1..Sat=7),
+      (a pure date reads midnight), `WEEKDAY` (types 1-3, 11-17: `Sheets.Weeks`),
       and the month shifts `EDATE` (day clamps into a shorter month) and
       `EOMONTH` (the target month's last day) — outside year 0001..9999 is
       `#NUM!`.
@@ -124,7 +124,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       `#NUM!`, an LCM past the float64 range canonicalises to `#NUM!`).
     * Dates, continued — `DATEDIF(start, end, unit)` (units
       `Y M D MD YM YD`, case-insensitive; a bad unit or start > end is
-      `#NUM!`), `WEEKNUM` (types 1/2 = Sunday/Monday week start, 21 = ISO),
+      `#NUM!`), `WEEKNUM` (types 1/2, 11-17, 21 = ISO) and `ISOWEEKNUM`,
       `DAYS(end, start)`, `TIME(h, m, s)` (the Excel fractional-day serial —
       `HOUR`/`MINUTE`/`SECOND` now read a numeric serial back), and the
       business-day pair `WORKDAY`/`NETWORKDAYS` (Sat/Sun weekends, optional
@@ -462,7 +462,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
-  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit, UniqueKey, XLookup}
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit, UniqueKey, Weeks, XLookup}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -505,7 +505,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 XOR IFNA COUNTBLANK ISEVEN ISODD
                 ROW COLUMN ROWS COLUMNS
                 TEXT CHAR CODE DOLLAR FIXED HLOOKUP MAXIFS MINIFS
-                SUMSQ GCD LCM DATEDIF WEEKNUM TIME DAYS WORKDAY NETWORKDAYS
+                SUMSQ GCD LCM DATEDIF WEEKNUM ISOWEEKNUM TIME DAYS WORKDAY NETWORKDAYS
                 XLOOKUP XMATCH SUMPRODUCT ADDRESS
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
@@ -1138,7 +1138,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ] ++ TextSplit.function_specs() ++ XLookup.function_specs()
+    ] ++ TextSplit.function_specs() ++ XLookup.function_specs() ++ Weeks.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -3585,23 +3585,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   defp call("WEEKDAY", [x], ctx), do: call("WEEKDAY", [x, {:num, 1}], ctx)
 
-  # WEEKDAY types: 1 (default) Sun=1..Sat=7, 2 Mon=1..Sun=7, 3 Mon=0..Sun=6.
-  # Excel's exotic 11..17 variants are out of scope — an unsupported type is
-  # #NUM! (a domain miss, not a type error).
-  defp call("WEEKDAY", [x, type_ast], ctx) do
-    with %Date{} = d <- eval_date(x, ctx),
-         t when is_integer(t) <- weekday_type(type_ast, ctx) do
-      dow = Date.day_of_week(d)
-
-      case t do
-        1 -> rem(dow, 7) + 1
-        2 -> dow
-        3 -> dow - 1
-      end
-    else
-      {:error, _} = e -> e
-    end
-  end
+  defp call("WEEKDAY", [x, type_ast], ctx), do: week_call(&Weeks.weekday/2, x, type_ast, ctx)
 
   defp call("EDATE", [date_ast, months_ast], ctx) do
     with %Date{} = d <- eval_date(date_ast, ctx),
@@ -4391,14 +4375,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   defp call("WEEKNUM", [x], ctx), do: call("WEEKNUM", [x, {:num, 1}], ctx)
 
-  defp call("WEEKNUM", [x, type_ast], ctx) do
-    with %Date{} = d <- eval_date(x, ctx),
-         t when is_number(t) <- eval_number(type_ast, ctx) do
-      weeknum(d, trunc(t))
-    else
-      {:error, _} = e -> e
-    end
-  end
+  defp call("WEEKNUM", [x, type_ast], ctx), do: week_call(&Weeks.weeknum/2, x, type_ast, ctx)
+  defp call("ISOWEEKNUM", [x], ctx), do: week_call(&Weeks.weeknum/2, x, {:num, 21}, ctx)
 
   # TIME(h, m, s) → the Excel fractional-day serial (TIME(12,0,0) is 0.5).
   # Components truncate and roll over past a day; a negative total is #NUM!.
@@ -5204,10 +5182,14 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp weekday_type(ast, ctx) do
-    case eval_number(ast, ctx) do
+  # WEEKDAY/WEEKNUM return types live in Weeks; an unsupported type is #NUM!
+  # (a domain miss, not a type error).
+  defp week_call(fun, x, type_ast, ctx) do
+    with %Date{} = d <- eval_date(x, ctx),
+         t when is_number(t) <- eval_number(type_ast, ctx) do
+      fun.(d, trunc(t)) || err(:num)
+    else
       {:error, _} = e -> e
-      n -> if trunc(n) in [1, 2, 3], do: trunc(n), else: err(:num)
     end
   end
 
@@ -5252,27 +5234,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     do: Date.diff(e, shift_months(s, div(full_months(s, e), 12) * 12, :clamp))
 
   defp datedif(_s, _e, _unit), do: err(:num)
-
-  # WEEKNUM types: 1 (default) weeks start Sunday, 2 Monday — both system 1
-  # (week 1 is the week containing Jan 1) — and 21 the ISO week. Excel's
-  # exotic 11..17 variants are out of scope: an unsupported type is #NUM!.
-  defp weeknum(d, 1), do: week_of(d, 7)
-  defp weeknum(d, 2), do: week_of(d, 1)
-
-  defp weeknum(d, 21) do
-    {_iso_year, week} = :calendar.iso_week_number({d.year, d.month, d.day})
-    week
-  end
-
-  defp weeknum(_d, _type), do: err(:num)
-
-  # System-1 week number: days-into-year plus Jan 1's offset from the week
-  # start (`start_dow` in Date.day_of_week numbering: 7 = Sunday, 1 = Monday).
-  defp week_of(d, start_dow) do
-    {:ok, jan1} = Date.new(d.year, 1, 1)
-    offset = Integer.mod(Date.day_of_week(jan1) - start_dow, 7)
-    div(Date.day_of_year(d) - 1 + offset, 7) + 1
-  end
 
   # Weekday count over the CLOSED interval [s, e] (s <= e), minus the distinct
   # weekday holidays inside it — closed form, never a day-by-day walk.
