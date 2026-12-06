@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   alias BarkparkWeb.Studio.StudioLive.{
     LeaveScope,
@@ -157,6 +158,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # content in the open form.
   def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
     frame = frame |> with_rev(msg) |> with_event(msg)
+
     doc_data = fresher(frame, socket.assigns[:editor_doc])
 
     cond do
@@ -173,6 +175,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply, socket}
 
       socket.assigns[:editor_dirty] ->
+        doc_data = viewer_clamp(doc_data, socket)
         {socket, clashed} = keep_unsaved_fields(socket, doc_data)
 
         # The fields it rewrote are named in the save region, as TanStack's
@@ -196,6 +199,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
 
       true ->
         schema = socket.assigns[:editor_schema]
+        doc_data = viewer_clamp(doc_data, socket)
         updated_form = Content.doc_to_form(doc_data, schema)
 
         # [server-replaced-widget-values] (Shared): the rich text / reference /
@@ -272,6 +276,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # (`Document.event_id`), not the stamps (`committed_before?/2`,
   # task-52abb7dd314336e1): B stamps first, waits for A's row lock and
   # commits last, so the store holds B's.
+  # A viewer's form takes a save as the clamp drew it: redacted
+  # (`ViewerClamp`, task-53b6f8062ec07543), so no form, push or merge sees a
+  # field kept from it. Asked only for a frame the form takes: the guards
+  # before it read nothing, and a frame of another document never costs a
+  # read of the store.
+  defp viewer_clamp(doc_data, socket),
+    do: ViewerClamp.doc(doc_data, socket.assigns[:editor_schema], socket)
+
   defp fresher(frame, %{} = doc), do: if(committed_before?(frame, doc), do: doc, else: frame)
   defp fresher(frame, _doc), do: frame
 
