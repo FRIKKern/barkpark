@@ -117,7 +117,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
           text_element,
           maybe_element(:TextAuthor, Map.get(item, "textAuthor")),
           maybe_element(:TextSourceCorporate, Map.get(item, "textSourceCorporate")),
-          maybe_element(:TextSourceTitle, Map.get(item, "textSourceTitle"))
+          # ONIX 3.0 names it SourceTitle; TextSourceTitle is the 2.1 name the XSD refuses.
+          maybe_element(:SourceTitle, Map.get(item, "textSourceTitle"))
         ]
         |> Enum.reject(&is_nil/1)
 
