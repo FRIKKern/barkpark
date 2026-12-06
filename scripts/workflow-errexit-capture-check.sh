@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # workflow-errexit-capture-check.sh — a status you capture under `-e` is a
 # status you never see.
 #

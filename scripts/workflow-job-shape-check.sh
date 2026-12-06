@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # workflow-job-shape-check.sh — every job in every workflow must have the shape
 # GitHub Actions requires, or the WHOLE FILE dies at parse time.
 #

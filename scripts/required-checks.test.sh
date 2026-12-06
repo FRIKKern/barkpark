@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # required-checks.test.sh — the mutation proofs for the required-check toolchain.
 #
 # The rule of this epic is that a guard which cannot be shown to FAIL has not

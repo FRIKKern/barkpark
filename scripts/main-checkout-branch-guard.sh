@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 #
 # main-checkout-branch-guard.sh — Golden Rule 8's only possible observer.
 #
