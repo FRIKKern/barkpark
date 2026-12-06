@@ -87,6 +87,26 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
 
   defp one_tab(cells), do: [%{"name" => "Data", "cells" => cells}]
 
+  # Through the HTTP mutate door, so the write broadcasts as it does live.
+  defp mutate!(conn, mutations) do
+    raw = "sheets-reader-mutate-token"
+
+    {:ok, _} =
+      Barkpark.Auth.create_token(
+        raw,
+        "sheets-reader",
+        @dataset,
+        ["read", "write", "admin"],
+        Barkpark.TenancyFixtures.default_workspace_id!()
+      )
+
+    conn
+    |> put_req_header("authorization", "Bearer " <> raw)
+    |> put_req_header("content-type", "application/json")
+    |> post("/v1/data/mutate/#{@dataset}", Jason.encode!(%{"mutations" => mutations}))
+    |> json_response(200)
+  end
+
   # Presence-free async re-renders — retry briefly instead of sleeping.
   defp eventually(fun, tries \\ 100)
   defp eventually(fun, 0), do: fun.()
@@ -274,6 +294,18 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
       assert html =~ ~s(data-v="secret")
       refute html =~ ~s(data-v="public")
     end)
+  end
+
+  test "unpublishing the sheet sends an open reader to the 404 at its URL", %{conn: conn} do
+    create_draft!("rdr-unpub", one_tab(%{"A1" => %{"v" => "public"}}))
+    publish!("rdr-unpub")
+
+    {:ok, view, html} = live(conn, "/sheets/rdr-unpub")
+    assert html =~ ~s(data-v="public")
+
+    mutate!(build_conn(), [%{"unpublish" => %{"id" => "rdr-unpub", "type" => "sheet"}}])
+
+    assert_redirect(view, "/sheets/rdr-unpub", 2_000)
   end
 
   # ── read-only affordances ───────────────────────────────────────────────────
@@ -605,6 +637,29 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
       assert resp =~ "Quarterly Numbers · Barkpark</title>"
       assert resp =~ ~s(<meta property="og:type" content="website")
       assert resp =~ ~s(<meta name="twitter:card" content="summary_large_image")
+    end
+
+    test "a published rename moves the open reader's page title", %{conn: conn} do
+      tabs = one_tab(%{"A1" => %{"v" => "x"}})
+      create_draft!("rdr-rename", tabs, %{"title" => "Old Name"})
+      publish!("rdr-rename")
+
+      {:ok, view, _html} = live(conn, "/sheets/rdr-rename")
+      assert page_title(view) == "Old Name · Barkpark"
+
+      {:ok, _} =
+        Content.upsert_document(
+          "sheet",
+          %{"doc_id" => "rdr-rename", "title" => "New Name", "content" => %{"tabs" => tabs}},
+          @dataset
+        )
+
+      publish!("rdr-rename")
+
+      eventually(fn ->
+        assert render(view) =~ "New Name"
+        assert page_title(view) == "New Name · Barkpark"
+      end)
     end
 
     test "an untitled sheet falls back to the slug in the page title", %{conn: conn} do
