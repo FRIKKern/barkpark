@@ -310,7 +310,7 @@ export function leadingArgReason(head, argv) {
   if (hop) {
     for (const t of argv.slice(1)) {
       const name = t.split("=")[0];
-      if (hop.long.includes(name) || (/^-[A-Za-z]+/.test(t) && !t.startsWith("--") && [...t.slice(1)].some((c) => hop.short.includes(c)))) {
+      if (abbreviatedLongFlag(name, hop.long) || (/^-[A-Za-z]+/.test(t) && !t.startsWith("--") && [...t.slice(1)].some((c) => hop.short.includes(c)))) {
         return `${head} ${t} reaches another host — the screen does not follow a second hop`;
       }
     }

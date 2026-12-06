@@ -1863,7 +1863,8 @@ export const ALLOWED_HEADS = new Map([
   // `hostname evil-name` was admitted — and a positional is not an option to
   // hostname, it is the NEW HOSTNAME. Bare `hostname` (and its read flags
   // `-f`/`-s`/`-i`) still print.
-  ["hostname", { check: (argv) => (firstNonFlag(argv) !== null ? `hostname ${firstNonFlag(argv)} SETS the system hostname — only bare \`hostname\` reads` : null) }],
+  // Read forms only: `-F FILE`/`--file=` SET the hostname with no bare word.
+  ["hostname", { check: (argv) => (argv.slice(1).every((t) => ["-f", "-s", "-i", "-I", "-d", "-a", "-A", "--fqdn", "--short"].includes(t)) ? null : "hostname takes only a read flag (-f -s -i -I -d -a -A) — any other form may SET the hostname") }],
   ["id", plainRule()],
   ["whoami", plainRule()],
   ["env", { check: (argv) => (argv.length > 1 ? "env with arguments runs a command" : null) }],

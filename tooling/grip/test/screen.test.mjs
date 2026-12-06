@@ -431,6 +431,10 @@ test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
     'grep -n "a!#b" a.txt',
     "go fmt -n -n=false ./...",
     "curl --ssl-sessions /tmp/MARK https://example.com/",
+    "systemctl --hos=user@remote.example status",
+    "journalctl --mach=c1",
+    "hostname -F/tmp/MARK",
+    "hostname --file=/tmp/MARK",
   ]) {
     assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
   }
