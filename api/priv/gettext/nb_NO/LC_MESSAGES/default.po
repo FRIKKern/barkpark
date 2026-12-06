@@ -15301,6 +15301,16 @@ msgstr "Full endringslogg på GitHub"
 msgid "Help and resources"
 msgstr "Hjelp og ressurser"
 
+#: lib/barkpark_web/live/studio/desk/help_menu.ex
+#, elixir-autogen, elixir-format
+msgid "Classic Studio"
+msgstr "Klassisk Studio"
+
+#: lib/barkpark_web/layouts/studio.html.heex
+#, elixir-autogen, elixir-format
+msgid "Try the new desk"
+msgstr "Prøv det nye skrivebordet"
+
 #: lib/barkpark_web/live/studio/desk/user_menu.ex
 #, elixir-autogen, elixir-format
 msgid "Light"

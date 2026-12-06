@@ -116,6 +116,7 @@ defmodule BarkparkWeb.StudioChrome do
   alias Barkpark.Auth.ApiToken
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.Text
+  alias BarkparkWeb.Studio.DeskDefault
   alias BarkparkWeb.Studio.ScopeResolver
   alias BarkparkWeb.Studio.StudioLive.Shared
 
@@ -667,6 +668,9 @@ defmodule BarkparkWeb.StudioChrome do
       # must land on the new scope's Settings, not a dataset-ful decoy the
       # desk catch-all would swallow.
       "/settings" -> "/w/#{ws.slug}/p/#{project.slug}/studio/settings"
+      # The target's root is a landing: the desk for its admin when its
+      # `desk_default` is on (`DeskDefault`, the same rule as `/studio`).
+      "" -> DeskDefault.landing(studio_root(ws, project, dataset), ws, socket.assigns)
       subpath -> studio_root(ws, project, dataset) <> subpath
     end
   end
