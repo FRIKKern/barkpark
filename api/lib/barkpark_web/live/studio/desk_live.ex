@@ -72,6 +72,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.StudioLive.LeftPost
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.RejoinForm
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   defmodule NotFound do
     @moduledoc "Raised for a desk URL that names nothing: its dataset segment is not text."
@@ -205,6 +206,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # Joined as `follow/3` joins it, so it takes what that takes.
   defp named?(dataset), do: Text.text?(dataset) and byte_size(dataset) <= @dataset_max
 
+  defp reads_doc?(panes), do: panes |> Enum.drop(-1) |> Enum.any?(&(&1.kind == :doc))
+
   defp splat_bytes(params), do: params |> Map.get("panes", []) |> Enum.join("/") |> byte_size()
 
   defp follow(params, uri, socket) do
@@ -260,6 +263,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
         dataset: dataset,
         desk: desk,
         scope: scope,
+        # Who the panes' reads redact for (`PaneComponent.read/5`), asked on
+        # a patch whose panes read a document: one before the last (the last
+        # is the editor's, or held for it).
+        desk_viewer: if(reads_doc?(panes), do: ViewerClamp.viewer(socket)),
         chain: panes,
         desk_panes: views,
         base: base,
@@ -370,6 +377,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
         true ->
           # The desk's key now: the click takes the document only under the same.
           build = EditorBuild.key(dataset, scope, socket.assigns)
+          # Asked now: a read-ahead is redacted for who hovers (`ViewerClamp`).
+          scope = PaneComponent.with_viewer(scope, ViewerClamp.viewer(socket))
 
           read =
             PaneComponent.in_locale(fn ->
@@ -932,6 +941,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         base={@base}
         dataset={@dataset}
         scope={@scope}
+        viewer={@desk_viewer}
         list_sort={ListMenu.kept(@list_sorts, @desk.menus, view.pane[:type])}
         orderings={menu(@desk, view).orderings}
         choices={@desk.new[view.pane[:type]] || []}

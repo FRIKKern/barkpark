@@ -33,6 +33,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @refresh_after_ms 120
   # A change this soon after a read means more are coming: wait longer.
@@ -114,13 +115,23 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     stale = socket.assigns.stale
     types = MapSet.new(stale, &elem(&1, 0))
 
-    for %{pane: pane, id: id, index: index} <- socket.assigns.desk_panes,
-        index != socket.assigns.active,
-        stale?(pane, stale, types) or refers?(pane, types, socket.assigns) do
-      send_update(PaneComponent, id: id, refresh: true)
-    end
+    panes =
+      for %{pane: pane, id: id, index: index} <- socket.assigns.desk_panes,
+          index != socket.assigns.active,
+          stale?(pane, stale, types) or refers?(pane, types, socket.assigns),
+          do: {id, pane}
+
+    # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
+    viewer =
+      if Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)),
+        do: ViewerClamp.viewer(socket),
+        else: socket.assigns[:desk_viewer]
+
+    for {id, _pane} <- panes,
+        do: send_update(PaneComponent, id: id, refresh: true, viewer: viewer)
 
     socket
+    |> assign(:desk_viewer, viewer)
     |> then(&if(editor_refers?(&1.assigns, types), do: EditorHost.refs_changed(&1), else: &1))
     |> assign(
       stale: MapSet.new(),
@@ -403,7 +414,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   # The pane may have closed meanwhile, or become the editor's.
   defp retry(socket, id) do
     if Enum.any?(socket.assigns.desk_panes, &(&1.id == id and &1.index != socket.assigns.active)) do
-      send_update(PaneComponent, id: id, refresh: true)
+      send_update(PaneComponent, id: id, refresh: true, viewer: socket.assigns[:desk_viewer])
       socket
     else
       assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
