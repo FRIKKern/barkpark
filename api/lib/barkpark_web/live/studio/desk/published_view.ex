@@ -21,6 +21,8 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
     (`DocFooter.bar/1`).
   - An old revision (`rev`) the URL names is drawn in this view's place, as
     TanStack's (`RevisionView`).
+  - A viewer the write tier denies sees the published version redacted, as
+    the editor shows it the draft (`ViewerClamp`).
   - A sheet's grid and a paper's canvas are their own editors
     (LiveComponents, whose events never pass the page's guard): for those
     the view is not drawn, as an old revision is not.
@@ -38,6 +40,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc """
   The editor answered or the URL changed: in the published perspective, the
@@ -81,6 +84,9 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
 
     case Content.get_document(Content.published_id(id), type, dataset, opts) do
       {:ok, %{status: "published"} = pub} ->
+        # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
+        pub = ViewerClamp.doc(pub, schema, socket)
+
         %{
           key: key,
           doc: pub,
