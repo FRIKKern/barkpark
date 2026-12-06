@@ -41,6 +41,36 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     def serve(_conn, _label), do: raise("boom")
   end
 
+  defmodule CspHandler do
+    @moduledoc false
+    import Plug.Conn
+
+    def serve(conn, _label) do
+      csp = Process.get(:test_csp)
+      conn |> put_resp_header("content-security-policy", csp) |> send_resp(200, "page")
+    end
+  end
+
+  defmodule ExitHandler do
+    @moduledoc false
+    def serve(_conn, _label), do: exit(:timeout)
+  end
+
+  defmodule NonConnHandler do
+    @moduledoc false
+    def serve(_conn, _label), do: :oops
+  end
+
+  defmodule SentThenRaiseHandler do
+    @moduledoc false
+    import Plug.Conn
+
+    def serve(conn, _label) do
+      _sent = send_resp(conn, 200, "already sent")
+      raise "after send"
+    end
+  end
+
   defmodule ThrowingHandler do
     @moduledoc false
     def serve(_conn, _label), do: throw(:nope)
@@ -103,7 +133,7 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     assert get_resp_header(conn, "set-cookie") == []
 
     assert get_resp_header(conn, "content-security-policy") == [
-             "default-src 'none'; sandbox allow-scripts"
+             "sandbox allow-scripts; default-src 'none'"
            ]
   end
 
@@ -113,7 +143,7 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
       |> Map.put(:host, "abc.media.localhost")
       |> SandboxHost.call(handler: UnsandboxedHandler)
 
-    assert get_resp_header(conn, "content-security-policy") == ["default-src 'self'; sandbox"]
+    assert get_resp_header(conn, "content-security-policy") == ["sandbox; default-src 'self'"]
   end
 
   test "a raising handler gets a guarded plain 500 with no cookie" do
@@ -136,11 +166,50 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
       |> SandboxHost.call(handler: SameOriginHandler)
 
     assert get_resp_header(conn, "content-security-policy") == [
-             "default-src 'none'; sandbox allow-scripts allow-popups"
+             "sandbox allow-scripts allow-popups; default-src 'none'"
            ]
 
     assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
     assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
+  end
+
+  test "a comma in the handler CSP (several policies) falls back to the floor" do
+    for csp <- [
+          "sandbox allow-scripts allow-same-origin,",
+          "img-src *, sandbox allow-scripts allow-same-origin"
+        ] do
+      Process.put(:test_csp, csp)
+
+      conn =
+        Phoenix.ConnTest.build_conn(:get, "/x")
+        |> Map.put(:host, "abc.media.localhost")
+        |> SandboxHost.call(handler: CspHandler)
+
+      assert get_resp_header(conn, "content-security-policy") == [SandboxHost.floor_csp()],
+             "#{inspect(csp)} was not replaced by the floor"
+    end
+  end
+
+  test "an exit or a non-conn return gets the guarded 500" do
+    for handler <- [ExitHandler, NonConnHandler] do
+      conn =
+        Phoenix.ConnTest.build_conn(:get, "/x")
+        |> Map.put(:host, "abc.media.localhost")
+        |> SandboxHost.call(handler: handler)
+
+      assert conn.status == 500, "#{inspect(handler)} answered #{inspect(conn.status)}"
+      assert conn.resp_body == "Something went wrong."
+    end
+  end
+
+  test "a handler that sends and then raises sends one response, its own" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: SentThenRaiseHandler)
+
+    assert conn.halted
+    assert {200, _headers, "already sent"} = Plug.Test.sent_resp(conn)
   end
 
   test "a throwing handler gets the guarded 500 too" do

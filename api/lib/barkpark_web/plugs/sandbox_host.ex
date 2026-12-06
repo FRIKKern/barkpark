@@ -69,34 +69,49 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
   def floor_csp, do: @floor_csp
 
   # Registered FIRST, so it runs LAST of every before_send: whatever the
-  # handler set or removed, these are the response's final headers.
+  # handler set or removed, these are the response's final headers. Every
+  # `set-cookie` and every `content-security-policy` value is removed (by
+  # key, in any case, all of them, not just the first) and the one CSP below
+  # is put back.
   defp guard(conn) do
     register_before_send(conn, fn conn ->
-      conn = %{conn | resp_cookies: %{}}
+      csp = sandboxed_csp(conn)
 
-      conn
-      |> delete_resp_header("set-cookie")
+      %{conn | resp_cookies: %{}, resp_headers: drop_headers(conn.resp_headers)}
       |> put_resp_header("x-content-type-options", "nosniff")
       |> put_resp_header("referrer-policy", "no-referrer")
-      |> put_resp_header("content-security-policy", sandboxed_csp(conn))
+      |> put_resp_header("content-security-policy", csp)
     end)
   end
 
+  @dropped ~w(set-cookie content-security-policy x-content-type-options referrer-policy)
+
+  defp drop_headers(headers),
+    do: Enum.reject(headers, fn {k, _} -> String.downcase(k) in @dropped end)
+
   @doc false
-  # The handler's CSP with a `sandbox` directive guaranteed (or the floor), and
-  # never `allow-same-origin` in it: the family shares Studio's site, so a
-  # page there must not get a real origin. A later family on its own
-  # registrable domain (`{label}.barkpark.media`) is where that may change.
+  # The handler's CSP with a `sandbox` directive guaranteed and FIRST, and no
+  # `allow-same-origin` in it: the family shares Studio's site, so a page
+  # there must not get a real origin. Anything this can't rewrite with
+  # certainty gets the floor: no CSP, several CSP headers, or a value holding
+  # a comma (a comma separates POLICIES, each enforced on its own). A later
+  # family on its own registrable domain (`{label}.barkpark.media`) is where
+  # same-origin may change.
   def sandboxed_csp(conn) do
-    case get_resp_header(conn, "content-security-policy") do
-      [] -> @floor_csp
-      [csp | _] -> csp |> String.split(";") |> Enum.map(&String.trim/1) |> sandbox_directives()
+    values =
+      for {k, v} <- conn.resp_headers, String.downcase(k) == "content-security-policy", do: v
+
+    case values do
+      [csp] -> if String.contains?(csp, ","), do: @floor_csp, else: rewrite(csp)
+      _ -> @floor_csp
     end
   end
 
-  defp sandbox_directives(directives) do
+  defp rewrite(csp) do
     {sandbox, others} =
-      directives
+      csp
+      |> String.split(";")
+      |> Enum.map(&String.trim/1)
       |> Enum.reject(&(&1 == ""))
       |> Enum.split_with(&(directive_name(&1) == "sandbox"))
 
@@ -106,7 +121,7 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
       |> Enum.reject(&(String.downcase(&1) == "allow-same-origin"))
       |> Enum.uniq()
 
-    Enum.join(others ++ [Enum.join(["sandbox" | tokens], " ")], "; ")
+    Enum.join([Enum.join(["sandbox" | tokens], " ") | others], "; ")
   end
 
   defp directive_name(d),
@@ -136,7 +151,7 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
   defp serve(module, conn, label) do
     case module.serve(conn, label) do
       %Plug.Conn{} = served -> served
-      other -> failed(conn, module, "returned #{inspect(other)}")
+      other -> failed(conn, module, "returned #{inspect(other, limit: 5)}")
     end
   catch
     kind, reason ->

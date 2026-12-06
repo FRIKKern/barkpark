@@ -1178,7 +1178,8 @@ defmodule Barkpark.Plugin do
   `BarkparkWeb.Plugs.SandboxHost` answers every request for it before the
   session, the static files or the router run, and calls the FIRST handler a
   plugin declares here as `handler.serve(conn, label)`. The handler must send
-  a response; it never sees a session, and any `set-cookie` it adds is
+  a response FROM THE CONN IT WAS GIVEN (the stripping runs in that conn's
+  `before_send`); it never sees a session, and any `set-cookie` it adds is
   stripped. With no handler the host answers 404.
 
   The handler owns its own checks (enablement per workspace, capability

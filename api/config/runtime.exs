@@ -1660,28 +1660,28 @@ if config_env() == :prod do
   # DERIVED default never does: a PHX_HOST the template can't use (a port, an
   # IP literal, an underscore) turns the family off with a warning, because
   # refusing would take down a box over an env var nobody changed.
+  explicit_sandbox_host = System.get_env("BARKPARK_SANDBOX_HOST") |> to_string() |> String.trim()
+  derived_sandbox_host = "{label}.media.#{String.trim(host)}"
+
   sandbox_host =
-    case System.get_env("BARKPARK_SANDBOX_HOST") do
-      "off" ->
+    cond do
+      String.downcase(explicit_sandbox_host) == "off" ->
         nil
 
-      value when is_binary(value) and value != "" ->
-        String.trim(value)
+      explicit_sandbox_host != "" ->
+        explicit_sandbox_host
 
-      _ ->
-        derived = "{label}.media.#{String.trim(host)}"
+      BarkparkWeb.SandboxHost.suffix(derived_sandbox_host) ->
+        derived_sandbox_host
 
-        if BarkparkWeb.SandboxHost.suffix(derived) do
-          derived
-        else
-          IO.warn(
-            "PHX_HOST #{inspect(host)} gives no usable sandbox host family; it is off. " <>
-              "Set BARKPARK_SANDBOX_HOST={label}.media.<host> to turn it on.",
-            []
-          )
+      true ->
+        IO.warn(
+          "PHX_HOST #{inspect(host)} gives no usable sandbox host family; it is off. " <>
+            "Set BARKPARK_SANDBOX_HOST={label}.media.<host> to turn it on.",
+          []
+        )
 
-          nil
-        end
+        nil
     end
 
   for origin <- BarkparkWeb.SandboxHost.validate!(sandbox_host, host, check_origin) do
@@ -2142,16 +2142,16 @@ end
 #
 #   BARKPARK_SANDBOX_HOST={label}.media.ws.localhost
 if config_env() != :prod do
-  case System.get_env("BARKPARK_SANDBOX_HOST") do
-    "off" ->
-      config :barkpark, :sandbox_host, nil
-
-    value when is_binary(value) and value != "" ->
-      template = String.trim(value)
-      BarkparkWeb.SandboxHost.validate!(template, System.get_env("PHX_HOST") || "localhost", [])
-      config :barkpark, :sandbox_host, template
-
-    _ ->
+  case System.get_env("BARKPARK_SANDBOX_HOST") |> to_string() |> String.trim() do
+    "" ->
       :ok
+
+    value ->
+      if String.downcase(value) == "off" do
+        config :barkpark, :sandbox_host, nil
+      else
+        BarkparkWeb.SandboxHost.validate!(value, System.get_env("PHX_HOST") || "localhost", [])
+        config :barkpark, :sandbox_host, value
+      end
   end
 end
