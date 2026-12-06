@@ -1026,11 +1026,11 @@
     },
     {
       "context": "Studio TUI plan (does this change touch it)",
-      "reason": "S2 ADVISORY: studio-tui.yml job `plan`, the dispatcher that decides at job level (no `on: … paths:` key) whether the Studio TUI, the tui kit, the BarkUI tokens or the lockfile changed. It renders on every pull request and main push and gates nothing; the walks it dispatches are advisory too. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
+      "reason": "S7 EXCLUDED BY DECISION — HELD FOR THE OWNER: studio-tui.yml job `plan`, the dispatcher that decides at job level (no `on: … paths:` key) whether the Studio TUI, the tui kit, the BarkUI tokens or the lockfile changed. It renders on every pull request and main push. It is a leaf of the Studio TUI walks, not a verdict, so it is never the name to require. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
     },
     {
       "context": "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)",
-      "reason": "S2 ADVISORY: studio-tui.yml job `walks`, the Studio TUI usability walks (js/packages/studio-tui/test/walk.test.ts): eight user jobs by keyboard and by mouse at 120x40 and 80x24 and a hit-test, about a minute. Skipped by its job-level `if:` when the plan says nothing it reads changed, and a skip reads as green, so it is a signal a person reads, never a gate. js-tests runs the same tests through turbo. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
+      "reason": "S7 EXCLUDED BY DECISION — HELD FOR THE OWNER: studio-tui.yml job `walks`, the Studio TUI usability walks (js/packages/studio-tui/test/walk.test.ts): eight user jobs by keyboard and by mouse at 120x40 and 80x24 and a hit-test, about a minute. Its job-level `if:` skips it when the plan says nothing it reads changed, and a skip reads as green, so requiring it would need an aggregator first; js-tests also runs the same tests through turbo. Whether to gate merges on it is the owner's call. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
     }
   ]
 }
