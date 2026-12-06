@@ -187,7 +187,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # keywords need `;` and carry an arbitrary body; `less`/`more` run `!cmd`;
   # `openssl -engine` loads a shared object.
   @admitted_heads ~w(
-    cat head tail wc grep sort uniq cut ls diff jq cd git gh bp curl sed find ssh
+    cat head tail wc grep sort uniq cut tr ls diff jq cd git gh bp curl sed find ssh
   )
 
   # What the REMOTE shell of an admitted `ssh` may run: a few readers and the
@@ -199,7 +199,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # PROGRAM the admitted head runs, and no list of "inert" names has held up.
 
   # ─── shapes ─────────────────────────────────────────────────────────────
-
 
   # `git show` against a REMOTE ref is an L2 read of what the remote holds.
   # `git show HEAD:…` or a local branch reads the local object store — L3.
@@ -612,7 +611,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
        "command it did not inspect"}
   end
 
-
   # ─── THE ALLOW-LIST: the minimum Grip's real reruns use, nothing more ────
   #
   # Ten review rounds each found an allowed option of an allowed tool that
@@ -638,12 +636,13 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     tail | value | nc
     tail | numeric |
     wc | short | lcwm
-    grep | short | ncrlviEohwFqHs
+    grep | short | ncrlviEohwFqHsx
     grep | value | ABC
     grep | longval | --include --exclude --exclude-dir
     sort | short | urn
     uniq | short | c
     cut | value | df
+    tr | short | d
     ls | short | 1lah
     diff | short | uq
     jq | short | rsce
@@ -667,7 +666,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     git rev-list | longval | --max-count
     git cat-file | short | tesp
     git ls-files | none |
-    git status | long | --porcelain --short
     gh pr view | long | --comments
     gh pr view | longval | --json --jq --repo
     gh run view | long | --log --log-failed
@@ -727,6 +725,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   defp allow_key("git", args), do: git_allow_key(args)
   defp allow_key("gh", ["api" | rest]), do: {"gh api", rest}
+
   defp allow_key(head, [noun, verb | rest]) when head in ~w(gh bp),
     do: {"#{head} #{noun} #{verb}", rest}
 
@@ -806,7 +805,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # in `config :barkpark, :grip_curl_hosts`. A route option or a target
   # outside the list is refused.
   @curl_hosts ["localhost", "127.0.0.1", "::1"] ++
-              Application.compile_env(:barkpark, :grip_curl_hosts, [])
+                Application.compile_env(:barkpark, :grip_curl_hosts, [])
 
   defp curl_host_reason(args) do
     case fetch_targets(args, "curl", []) do
@@ -1817,7 +1816,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     ~r/(?<![^\s])\d*(?:>>?|<)(?:&\S*|\s*[^\s|&;]+)/
     |> Regex.scan(mask, return: :index)
     |> Enum.reduce(command, fn [{at, len}], acc ->
-      binary_part(acc, 0, at) <> String.duplicate(" ", len) <>
+      binary_part(acc, 0, at) <>
+        String.duplicate(" ", len) <>
         binary_part(acc, at + len, byte_size(acc) - at - len)
     end)
   end
@@ -1910,10 +1910,13 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     |> Enum.flat_map(fn [word, next] -> server_value(word, next, flags) end)
   end
 
-  defp server_value("-s" <> attached, _next, flags) when attached != "" and "-s" in flags,
-    do: [attached]
+  defp server_value("-s" <> attached, next, flags) when attached != "" do
+    if "-s" in flags, do: [attached], else: server_value_plain("-s" <> attached, next, flags)
+  end
 
-  defp server_value(word, next, flags) do
+  defp server_value(word, next, flags), do: server_value_plain(word, next, flags)
+
+  defp server_value_plain(word, next, flags) do
     case String.split(word, "=", parts: 2) do
       [flag, value] -> if flag in flags, do: [value], else: []
       [flag] -> if flag in flags and next != nil, do: [next], else: []

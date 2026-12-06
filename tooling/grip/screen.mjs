@@ -134,8 +134,9 @@ import { emitProvenance } from "./provenance.mjs";
 import {
   doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
   skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
-  curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS, shrunkAllowReason,
+  curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS,
 } from "./screen-shell.mjs";
+import { shrunkAllowReason } from "./screen-allow.mjs";
 export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
 
 export const HOST_BOUND = [

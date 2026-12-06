@@ -534,8 +534,12 @@ function sh(cmd) {
 
   eq("10.2 the measured refused set is exactly variance.mjs's stated limit",
     refused.join(" "), [...EXECUTOR_UNREACHABLE_BEHAVIOUR_HEADS].sort().join(" "));
-  ok("10.3 at least one head IS reachable — a lock over an all-refused list is vacuous",
-    admitted.length > 0, `admitted: ${JSON.stringify(admitted)}`);
+  // Since grip's screens were shrunk to one read-only allow-list, NO behaviour
+  // head is reachable: every one runs project code. 10.2 still locks the exact
+  // set against variance.mjs and the README, so the lock is not vacuous — it
+  // reds the day any behaviour head becomes reachable again.
+  ok("10.3 no advertised behaviour head is reachable through the shrunk screen",
+    admitted.length === 0, `admitted: ${JSON.stringify(admitted)}`);
 
   // 10.4 the README's stated-limit line is the third copy, and it is parsed,
   // never eyeballed. `an absence is never caught by inspection`.

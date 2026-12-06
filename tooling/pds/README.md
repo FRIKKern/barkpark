@@ -150,7 +150,7 @@ only prove the absence.
   bounded is the honest move; green-lighting it by construction would be the
   vacuous green one level up.
 
-  <!-- pds-stated-limit: executor-unreachable-behaviour-heads = bash node npm pnpm python3 sh zsh -->
+  <!-- pds-stated-limit: executor-unreachable-behaviour-heads = bash go mix node npm pnpm python3 sh zsh -->
 
   That comment is not decoration: section 10 of `rerun-adjudicate.test.mjs`
   parses it, re-runs every head's probe through the live screen, and reds if

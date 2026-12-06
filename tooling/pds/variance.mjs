@@ -76,16 +76,18 @@ import { pipelineSegments, segmentHead, segmentTokens } from "../grip/census.mjs
 // table whose whole job is to be true about the shell.
 //
 // MEASURED 2026-09-10 by handing each probe below to grip's `screenCommand()`
-// (tooling/grip/screen.mjs) — NOT copied from any prose. Seven of the nine
-// heads are unreachable, by two different layers:
+// (tooling/grip/screen.mjs) — NOT copied from any prose. All nine heads are
+// unreachable:
 //
 //   bash sh zsh node python3   refused at the HEAD ("runs an arbitrary script
 //                              or inline program" / "executes arbitrary …")
 //   npm pnpm                   HEAD admitted, but every behaviour-paying
 //                              sub-verb (`test`, `run`) is off the read-only
 //                              sub-verb allowlist
-//   go mix                     ADMITTED — `go test`/`go vet` and `mix test`
-//                              (note `go build` is refused: not a read-only verb)
+//   go mix                     refused since grip's screens were shrunk to
+//                              one read-only allow-list: `go test`/`mix test`
+//                              run project code, so no behaviour head is
+//                              reachable any more (section 10 locks that).
 //
 // The list below is not a second copy of that measurement: section 10 of
 // rerun-adjudicate.test.mjs RE-RUNS the probes through the live screen and reds
@@ -113,7 +115,7 @@ export const BEHAVIOUR_HEADS = Object.freeze(Object.keys(BEHAVIOUR_HEAD_PROBES))
  * Mirrored in README.md's `pds-stated-limit:` line and locked by the test.
  */
 export const EXECUTOR_UNREACHABLE_BEHAVIOUR_HEADS = Object.freeze(
-  ["bash", "node", "npm", "pnpm", "python3", "sh", "zsh"],
+  ["bash", "go", "mix", "node", "npm", "pnpm", "python3", "sh", "zsh"],
 );
 
 /** The axes an exit code can move on. */
