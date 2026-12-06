@@ -914,7 +914,10 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     cond do
       inline == nil and name in bools -> walk_options(rest, spec, key)
       inline != nil and name in values -> walk_options(rest, spec, key)
-      inline == nil and name in values -> walk_options(Enum.drop(rest, 1), spec, key)
+      # A long VALUE is read only in its `=` spelling: an option whose argument
+      # is optional (`diff --color`) never takes the next word, so treating it
+      # as the value would hide that word from the walk.
+      inline == nil and name in values -> unknown_option(key, word <> " (write it as #{name}=VALUE)")
       true -> unknown_option(key, word)
     end
   end
@@ -1145,6 +1148,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     do: leading_letter?(word, "o", ~w(L P I H T)) or leading_letter?(word, "R", ~w(L P I H T))
 
   # uniq [OPTION]... [INPUT [OUTPUT]]; -f/-s/-w take a value.
+  defp uniq_operands(["--" | rest]), do: rest
   defp uniq_operands([flag, _value | rest]) when flag in ~w(-f -s -w), do: uniq_operands(rest)
   defp uniq_operands(["-" | rest]), do: ["-" | uniq_operands(rest)]
   defp uniq_operands(["-" <> _ | rest]), do: uniq_operands(rest)
@@ -1286,6 +1290,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     cond do
       verb not in @git_read_verbs ->
         not_allowlisted("git sub-verb #{inspect(verb)} is not on the read allowlist")
+
+      Enum.any?(args, &String.contains?(&1, "%G")) ->
+        exec_shaped("git %G format placeholders run gpg to verify signatures")
 
       exec_flag ->
         exec_shaped("git #{verb} #{exec_flag} runs a pager/diff program or writes a file")

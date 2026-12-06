@@ -134,7 +134,7 @@ import { emitProvenance } from "./provenance.mjs";
 import {
   doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
   skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
-  curlProtocolReason, treeRecursiveReason, envValueShapeReason,
+  curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS,
 } from "./screen-shell.mjs";
 export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
 
@@ -511,7 +511,8 @@ const GIT_SUBVERB_GUARDS = new Map([
   ["worktree", (argv) => (firstNonFlag(argv, 2) === "list" ? null : "git worktree may only be used as `git worktree list`")],
   ["remote", (argv) => {
     const sub = firstNonFlag(argv, 2);
-    if (sub === null || sub === "show") return null;
+    // `remote show` without -n CONNECTS to the remote (or a URL given as one).
+    if (sub === null || (sub === "show" && argv.includes("-n"))) return null;
     return `git remote sub-verb "${sub}" is not read-only (only \`git remote -v\` / \`git remote show\`)`;
   }],
   ["config", (argv) => (hasFlag(argv, "--get", "--get-all", "--get-regexp", "--list", "-l") ? null : "git config may only be used with --get/--get-all/--get-regexp/--list")],
@@ -565,7 +566,7 @@ const GIT_INERT_CONFIG = new Map([
   ["color.ui", null], ["color.diff", null], ["color.status", null], ["color.branch", null],
   ["core.quotepath", null], ["core.abbrev", null], ["core.autocrlf", null],
   ["log.date", null], ["diff.noprefix", null], ["diff.renames", null],
-  ["safe.directory", null], ["i18n.logoutputencoding", null], ["advice.detachedhead", null],
+["i18n.logoutputencoding", null], ["advice.detachedhead", null],
 ]);
 
 /** @returns {string|null} why a `-c key=value` / `--config-env key=VAR` pair is refused */
@@ -1265,7 +1266,8 @@ const npmRule = {
 
 const killRule = {
   check(argv) {
-    if (arg(argv, 1) !== "-0") return "kill is admitted only as a liveness probe (`kill -0 <pid>`)";
+    // EXACTLY `kill -0 <pid>`: `kill -0 -s KILL 123` sends SIGKILL under bash.
+    if (arg(argv, 1) !== "-0" || argv.length !== 3 || !/^\d+$/.test(argv[2])) return "kill is admitted only as a liveness probe (`kill -0 <pid>`)";
     return null;
   },
 };
@@ -1586,7 +1588,7 @@ export function screenSedScript(script) {
 }
 
 const SED_READ_FLAGS = new Set([
-  "-n", "-E", "-r", "-s", "-u", "-z", "-a", "-l",
+  "-n", "-E", "-r", "-s", "-u", "-z", "-a",
   "--quiet", "--silent", "--regexp-extended", "--separate", "--unbuffered", "--null-data", "--posix", "--debug", "--sandbox",
 ]);
 
@@ -1622,11 +1624,8 @@ const sedRule = {
         i++;
         continue;
       }
-      // `-l N` takes a value; `N` is not the script.
-      if (t === "-l" || t === "--line-length") {
-        i++;
-        continue;
-      }
+      // `-l`: GNU takes a value, BSD does not — which word is the script differs.
+      if (t === "-l" || t === "--line-length") return "sed -l means different things to GNU and BSD sed";
       if (t.startsWith("-") && t.length > 1) {
         if (!SED_READ_FLAGS.has(t)) return `sed flag "${t}" is not on the read-only allowlist (${[...SED_READ_FLAGS].sort().join(", ")})`;
         continue;
@@ -2256,7 +2255,7 @@ export function screenSegment(segment) {
   if (!rule) return `not allowlisted: unknown command head "${head}" — the screen fails CLOSED`;
 
   // For a head whose argument IS a target, a quoted host is still the target.
-  if (head === "curl" || head === "dig") {
+  if (!QUOTED_DATA_HEADS.has(head)) {
     for (const t of argv.slice(1)) {
       const host = hostBoundReason(t);
       if (host) return `host bound: ${host} (as the target of ${head})`;

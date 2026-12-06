@@ -435,6 +435,17 @@ test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
     "journalctl --mach=c1",
     "hostname -F/tmp/MARK",
     "hostname --file=/tmp/MARK",
+    "git remote show 'root@157.180.90.121:repo'",
+    "git remote show origin",
+    "sed -l 'w /tmp/PWN' p",
+    "go test -gcflags=-json=0,/tmp/x ./...",
+    "go list -m -versions example.org/mod",
+    "kill -0 -s KILL 123",
+    "diff --color --paginate a b",
+    "diff -l a b",
+    "git log --format=%G? -1",
+    "git log --show-signature -1",
+    "git -c 'safe.directory=*' -C /tmp/x status",
   ]) {
     assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
   }

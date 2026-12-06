@@ -229,8 +229,11 @@ export function goExtraReason(verb, argv) {
     if (verb === "env" && (name === "w" || name === "u")) return "go env -w/-u REWRITES the persistent go environment file";
     if (name === "mod" && !["readonly", "vendor"].includes(value)) return "go -mod=mod can REWRITE go.mod";
     if (name === "modfile") return "go -modfile points the build at another go.mod";
-    // A tool-flag VALUE is read fail-closed: only plain build switches pass.
-    if (/^(ldflags|gcflags|asmflags)$/.test(name) && !/^[A-Za-z0-9 =,.+\/-]*$/.test(value)) return `go -${name} has a value the screen cannot bound`;
+    // Tool flags hand arbitrary flags to the compiler/linker (-json=, -linkobj=,
+    // -cpuprofile= all write files): refused outright, never evaluated.
+    if (/^(ldflags|gcflags|asmflags)$/.test(name)) return `go -${name} passes flags to the toolchain unread`;
+    // Off-checkout module queries fill the module cache and may fall back to git.
+    if (verb === "list" && (name === "versions" || name === "u" || name === "retracted")) return `go list -${name} queries modules beyond the checkout`;
     if (/^(ldflags|gcflags|asmflags)$/.test(name) && /extld|linkmode|toolexec|profile|asmhdr|(^|\s)-o\b|-buildid|-dump/.test(value)) return `go -${name} ${value} swaps the linker or writes a file`;
     if (name === "args") return "go -args hands the rest to the test binary unread";
     if (verb === "doc" && name === "http") return "go doc -http serves documentation and opens a browser";
@@ -315,6 +318,9 @@ export function leadingArgReason(head, argv) {
       }
     }
   }
+  // diff -l/--paginate forks `pr`; git %G placeholders and --show-signature run gpg.
+  if (head === "diff" && argv.slice(1).some((t) => /^-[A-Za-z]*l/.test(t) || abbreviatedLongFlag(t, ["--paginate"]))) return "diff -l/--paginate starts pr";
+  if (head === "git" && argv.some((t) => t.includes("%G") || abbreviatedLongFlag(t, ["--show-signature"]))) return "git signature checks run gpg";
   if (head === "curl") {
     for (const t of argv.slice(1)) {
       const name = t.split("=")[0];
@@ -399,3 +405,8 @@ export function failClosedReason(command) {
   }
   return null;
 }
+
+// Heads whose QUOTED arguments are data (patterns, text): the host bound reads
+// them masked. Every other head's arguments are targets, re-checked unmasked —
+// `git remote show 'root@<host>:repo'` connects exactly as unquoted does.
+export const QUOTED_DATA_HEADS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "cat", "head", "tail", "sed", "jq", "echo", "printf", "sort", "uniq", "cut", "tr", "nl", "comm", "column", "rev", "wc", "find", "ls", "stat", "file", "tree", "diff", "basename", "dirname", "realpath", "readlink", "date", "cd", "pwd", "true", "false", "type", "which"]);
