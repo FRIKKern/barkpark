@@ -427,6 +427,63 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "e-book technical protection and usage constraints" do
+    @epub_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "a watermarked e-book with a 10 percent print limit sits before TitleDetail and passes the XSD" do
+      doc =
+        @epub_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.merge(%{
+          "productForm" => "ED",
+          "productFormDetail" => "E101",
+          "epubTechnicalProtection" => "02",
+          "epubUsageConstraints" => [
+            %{
+              "epubUsageType" => "02",
+              "epubUsageStatus" => "02",
+              "epubUsageLimit" => %{"quantity" => "10", "epubUsageUnit" => "05"}
+            },
+            %{"epubUsageType" => "06", "epubUsageStatus" => "03"}
+          ]
+        })
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<ProductFormDetail>E101</ProductFormDetail>" <>
+                 "<EpubTechnicalProtection>02</EpubTechnicalProtection>" <>
+                 "<EpubUsageConstraint><EpubUsageType>02</EpubUsageType>" <>
+                 "<EpubUsageStatus>02</EpubUsageStatus>" <>
+                 "<EpubUsageLimit><Quantity>10</Quantity><EpubUsageUnit>05</EpubUsageUnit>" <>
+                 "</EpubUsageLimit></EpubUsageConstraint>" <>
+                 "<EpubUsageConstraint><EpubUsageType>06</EpubUsageType>" <>
+                 "<EpubUsageStatus>03</EpubUsageStatus></EpubUsageConstraint><TitleDetail>"
+    end
+
+    test "a constraint without a status and a limit without a unit are skipped" do
+      doc =
+        Map.put(minimal_book(), "epubUsageConstraints", [
+          %{"epubUsageType" => "02"},
+          %{
+            "epubUsageType" => "06",
+            "epubUsageStatus" => "02",
+            "epubUsageLimit" => %{"quantity" => "3"}
+          }
+        ])
+
+      xml = descriptive_detail_xml(doc)
+
+      assert xml =~ "<EpubUsageType>06</EpubUsageType>"
+      refute xml =~ "<EpubUsageType>02</EpubUsageType>"
+      refute xml =~ "<EpubUsageLimit"
+    end
+  end
+
   describe "audiences" do
     @audience_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
 
