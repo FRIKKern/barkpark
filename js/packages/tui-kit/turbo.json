@@ -11,6 +11,7 @@
         "package.json",
         "vitest.config.ts",
         "$TURBO_ROOT$/../api/priv/barkui/**",
+        "$TURBO_ROOT$/../design/barkui-tui.json",
         "$TURBO_ROOT$/packages/barkui/parts/**",
         "$TURBO_ROOT$/packages/barkui/package.json"
       ]

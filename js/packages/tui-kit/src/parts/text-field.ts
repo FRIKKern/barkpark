@@ -9,6 +9,7 @@ import {
   type PrimitiveContext,
   type Rect,
   truncate,
+  widthOf,
 } from 'tui'
 import { type Common, isClick, K, liveState, type Size } from '../common.ts'
 import {
@@ -18,6 +19,7 @@ import {
   fieldError,
   fieldLabel,
   fieldWidth,
+  indexAtColumn,
   inputLook,
   type Line,
 } from '../field.ts'
@@ -230,7 +232,21 @@ export const TextField = definePrimitive({
     const Control = slot('control', {
       focusable: true,
       keys: (key, part) => tfEdit(part.props, part.state, key),
-      mouse: (key) => isClick(key),
+      // A click focuses the field (tui gives the focus first) and, on the words row, puts the cursor
+      // at the clicked cell, as a browser does; the same scroll the line is drawn with is undone.
+      mouse: (key, part) => {
+        if (!isClick(key) || !key.mouse) return false
+        const props = part.props
+        const top = part.rect.y + (props.label && !props.boxOnly ? 1 : 0)
+        if (key.mouse.y !== top + 1) return true
+        const pad = 3
+        const room = Math.max(1, part.rect.columns - pad * 2)
+        const value = props.value
+        const before = widthOf(value.slice(0, Math.min(part.state.cursor, value.length)))
+        const start = part.focused ? Math.max(0, before - room + 1) : 0
+        part.state.cursor = indexAtColumn(value, start + key.mouse.x - (part.rect.x + pad))
+        return true
+      },
       draw,
     })
     const Still = slot('still', { draw })

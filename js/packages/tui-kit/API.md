@@ -36,6 +36,16 @@ buttonSize(props): Size         // the cells it wants, for layout (planned name:
 - Focus shows as one ring, per decisions 0006 and 0009: inside the cut on a knit box, outside on any other part.
 - `onFocusChange` is not offered. Read focus with `part.focused`, as tui does.
 
+## 3b. Using an app: the keyboard and mouse contract
+
+Every app on the kit gives a person this; the kit's parts and blocks carry it, so an app gets it for free. Set by the owner on 2026-12-06 after the first Studio TUI was "incredibly hard to use". (Today: the focus mark, click-to-place-cursor and the parts' own keys; the rest lands with Kit.Root and the blocks.)
+- **Focus is always visible.** There is one focused element at a time, and it is always drawn. Its mark is the box's own knit silhouette, solid (`━` `┃`), in `--ui-ring-border`. Soft and stitch corners are a notch: the corner cell is empty and the edges stop one cell short. Round and square keep their shapes. A part that is not a knit box takes the same mark around it. In a list, the focused row is bold on the quiet highlight. The focused pane's title is ink and bold, other panes' titles are quiet, and Tab follows reading order.
+- **Keys.** Tab and Shift+Tab move between panes and fields. Arrows move inside one. Enter opens or activates (→ also opens in a list). Esc closes the top layer or goes back one step, and never quits. Typing in a list filters it. Ctrl+K opens the command palette. `?` (F1 in a text field) shows every key for the current place. `q` quits from the top level only.
+- **Footer.** It is built from the focused part's declared keys, by priority. It never cuts a hint mid-word: it drops the least important first and always keeps `? keys`. One `KeyHint[]` table feeds both the footer and the `?` sheet.
+- **Mouse on every part.** Click, hover and the wheel. A click focuses and activates. In a text field or textarea, a click puts the cursor at the clicked cell (and line). The wheel scrolls lists and forms; a click on a list row selects it. A click outside a menu, popover or dialog closes it. Pane titles, ⋯ and ✕ are click targets without being Tab stops. Dragging a pane edge to resize it comes when tui supports drag.
+- **No dead ends.** Every screen has a way back, and the footer names it. Edits autosave with "Saving…" then "Saved"; a destructive action confirms.
+- **Proof.** The tests cover: the focus silhouette for every corner style; click-to-place-cursor; a keyboard walk and a mouse walk for every part; and a hit-test that every rendered control has a mouse target. The last two are planned, with the blocks.
+
 ## 4. Layout
 
 Parts draw into a `Rect` the app gives them; the kit never measures the screen itself.

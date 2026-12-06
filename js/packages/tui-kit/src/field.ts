@@ -46,6 +46,19 @@ export function fieldError(x: number, y: number, words: string, width: number) {
 
 const editing = createTextEditing()
 
+/** The index in `text` at display column `column` (clamped to the text): where a click puts the cursor. */
+export function indexAtColumn(text: string, column: number) {
+  let at = 0
+  let index = 0
+  for (const ch of text) {
+    const w = widthOf(ch)
+    if (at + w > column) return index
+    at += w
+    index += ch.length
+  }
+  return text.length
+}
+
 export interface Line {
   value: string
   cursor: number

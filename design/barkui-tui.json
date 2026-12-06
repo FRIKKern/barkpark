@@ -24,11 +24,11 @@
     "separator": "  "
   },
   "knit": {
-    "_note": "Each row is [lead, run, tail]: the run repeats to fill the width between lead and tail. side is [left, right] on the rows between. edged is a thin edge with the corner's step as one quadrant stitch; filled is a box of fill whose caps are half rows.",
+    "_note": "Each row is [lead, run, tail]: the run repeats to fill the width between lead and tail. side is [left, right] on the rows between. edged is a thin edge; soft and stitch notch the corner (the corner cell empty, the edges one cell short), the web's stepped silhouette in cells, and focus draws the same silhouette solid; filled is a box of fill whose caps are half rows.",
     "edged": {
       "square": { "top": ["┌", "─", "┐"], "side": ["│", "│"], "bottom": ["└", "─", "┘"] },
-      "stitch": { "top": ["▗", "─", "▖"], "side": ["│", "│"], "bottom": ["▝", "─", "▘"] },
-      "soft": { "top": [" ▄", "─", "▄ "], "side": ["▏", "▕"], "bottom": [" ▀", "─", "▀ "] },
+      "stitch": { "top": [" ", "─", " "], "side": ["│", "│"], "bottom": [" ", "─", " "] },
+      "soft": { "top": [" ", "─", " "], "side": ["│", "│"], "bottom": [" ", "─", " "] },
       "round": { "top": [" ▁▄", "─", "▄▁ "], "side": ["▏", "▕"], "bottom": [" ▔▀", "─", "▀▔ "] }
     },
     "filled": {
