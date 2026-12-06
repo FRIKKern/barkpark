@@ -100,7 +100,7 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
 
     assert has_element?(
              view,
-             ~s(a[data-test-id="try-desk"][href="#{ctx.desk}"]),
+             ~s(a[data-test-id="try-desk"][href="#{ctx.desk}?classic=0"]),
              "Try the new desk"
            )
 
@@ -113,7 +113,7 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
 
     assert has_element?(
              view,
-             ~s(#dk-help-menu a[data-desk-classic][href="#{ctx.studio}"]),
+             ~s(#dk-help-menu a[data-desk-classic][href="#{ctx.studio}?classic=1"]),
              "Classic Studio"
            )
 
