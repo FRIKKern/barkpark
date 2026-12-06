@@ -27,6 +27,24 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   """
 
   import SweetXml
+  require Record
+
+  Record.defrecordp(
+    :xml_element,
+    :xmlElement,
+    Record.extract(:xmlElement, from_lib: "xmerl/include/xmerl.hrl")
+  )
+
+  Record.defrecordp(
+    :xml_text,
+    :xmlText,
+    Record.extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl")
+  )
+
+  # Elements inside an XHTML `<Text>` that start a new line in the imported text.
+  @text_block_tags ~w(p div li ul ol br h1 h2 h3 h4 h5 h6 blockquote dt dd tr)
+  # Marks a line break while walking markup; NUL can never occur in XML text.
+  @text_break <<0>>
 
   # `<Language>` / `<Extent>` children, in XSD order (see put_composites/4).
   @language_children ~w(LanguageRole LanguageCode CountryCode RegionCode ScriptCode)
@@ -603,7 +621,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp parse_text_content(node) do
-    text_value = text_at(node, ~x"./Text/text()"s)
+    text_value = text_string(node)
     text_lang = text_at(node, ~x"./Text/@language"s)
 
     text_map =
@@ -620,6 +638,50 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "TextAuthor", "textAuthor")
     |> put_scalar(node, "TextSourceCorporate", "textSourceCorporate")
     |> put_scalar(node, "TextSourceTitle", "textSourceTitle")
+  end
+
+  # The whole string value of `<Text>`, not only its first text node, so an
+  # XHTML text (`<p>One.</p><p>Two.</p>`) or inline markup (`<em>`) keeps
+  # every word. Plain text comes back byte for byte; markup collapses
+  # whitespace and puts each block element on its own line.
+  defp text_string(node) do
+    case xpath(node, ~x"./Text"o) do
+      nil ->
+        ""
+
+      text_el ->
+        content = xml_element(text_el, :content)
+
+        if Enum.any?(content, fn child -> Record.is_record(child, :xmlElement) end) do
+          markup_text(content)
+        else
+          content |> Enum.map(&markup_segment/1) |> IO.iodata_to_binary()
+        end
+    end
+  end
+
+  defp markup_text(content) do
+    content
+    |> Enum.map(&markup_segment/1)
+    |> IO.iodata_to_binary()
+    |> String.split(@text_break)
+    |> Enum.map(&(&1 |> String.replace(~r/\s+/u, " ") |> String.trim()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n")
+  end
+
+  defp markup_segment(xml_text(value: value)), do: to_string(value)
+
+  defp markup_segment(xml_element(name: name, content: content)) do
+    inner = Enum.map(content, &markup_segment/1)
+    if text_block_tag?(name), do: [@text_break, inner, @text_break], else: inner
+  end
+
+  defp markup_segment(_other), do: []
+
+  defp text_block_tag?(name) do
+    local = name |> Atom.to_string() |> String.split(":") |> List.last() |> String.downcase()
+    local in @text_block_tags
   end
 
   defp parse_supporting_resource(node) do
