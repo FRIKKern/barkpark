@@ -108,7 +108,6 @@ jobs:
       - name: Check out the PR head for the dispatcher
         uses: actions/checkout@v7
         with:
-        with:
           # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
           # `refs/pull/N/merge` — a commit that already contains main's advance
           # — while `pull_request.base.sha` LAGS the base branch tip. The
