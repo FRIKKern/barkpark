@@ -626,9 +626,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     paper = socket.assigns[:paper_doc]
 
     with :ok <- master_write_refusal(socket),
-         impl when not is_nil(impl) <- paper_masters_impl(paper) do
+         impl when not is_nil(impl) <- paper_masters_impl(paper),
+         master_doc_id = Barkpark.Content.Writer.generate_id(impl.type_name()),
+         :ok <- master_grant_refusal(socket, impl.type_name(), master_doc_id) do
       opts =
         ScopeHelpers.scope_opts(socket) ++
+          [doc_id: master_doc_id] ++
           if(is_binary(title) and String.trim(title) != "", do: [title: title], else: [])
 
       case impl.save_master(paper.doc_id, block_id, socket.assigns.dataset, opts) do
@@ -680,6 +683,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
       {:error, :master_not_found} ->
         {:error, master_insert_refused(socket, request_id, :master_not_found)}
+
+      # Detached only: the copy is made from the published master (0010 §5b),
+      # and this master has none.
+      {:error, :master_unpublished = reason} ->
+        flash = linked_flash(:insert, reason)
+        {:error, master_insert_refused(socket, request_id, reason, flash)}
     end
   end
 
@@ -747,6 +756,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     do:
       "Publish the master before detaching: a detached copy takes the published version readers see, and there is none."
 
+  defp linked_flash(:insert, :master_unpublished),
+    do:
+      "Publish the master before inserting a copy: a copy takes the published version readers see, and there is none."
+
   defp linked_flash(_action, _reason), do: nil
 
   defp master_insert_refused(socket, request_id, reason, flash \\ nil) do
@@ -795,6 +808,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       true ->
         :ok
     end
+  end
+
+  # A save CREATES and PUBLISHES a new master document, so a grant-graded
+  # socket needs a grant that admits that document, not only the paper it is
+  # saved from. Inert for a membership-derived socket.
+  defp master_grant_refusal(socket, type, doc_id) do
+    if grant_target_denied?(socket, type, doc_id),
+      do: {:refused, refuse_outside_grant(socket)},
+      else: :ok
   end
 
   defp master_refusal_flash(:master_not_found), do: "That master is not available in this paper."

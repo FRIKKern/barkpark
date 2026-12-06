@@ -20,15 +20,51 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
   `attrs` set the event's scope. The caller (upsert_paper, BulldocsLive) stamps
   these from the resolved paper/goal scope (Default fallback when the caller
   provides none) so a goal's events share the goal's workspace/project.
+
+  Linked rows must live in the SAME scope: a `request_event_id` or
+  `parent_event_id` naming an event in another workspace or project (or, for
+  `request_event_id`, another paper) is refused with a changeset error, exactly
+  like a missing id — so no row can point a reader at another tenant's event.
+  The `authorization` verdict is never taken from `attrs` here: only
+  `record_decision/1`, which runs the checks, can mark a row `"authorized"`.
   """
   def create_event(attrs) when is_map(attrs) do
+    attrs
+    |> Map.drop(["authorization", :authorization])
+    |> insert_event()
+  end
+
+  defp insert_event(attrs) do
     # C083: paper events from BulldocsLive and the intents controller are a door;
     # the BlockOps caller is already admitted and nests.
     Door.admit(fn ->
       %Event{}
       |> Event.changeset(attrs)
+      |> validate_linked_event(:request_event_id, [:workspace_id, :project_id, :paper_slug])
+      |> validate_linked_event(:parent_event_id, [:workspace_id, :project_id])
       |> Repo.insert()
     end)
+  end
+
+  # The event `field` names must exist AND share every `same` column with the
+  # row being written. A foreign row reads exactly like a missing one.
+  defp validate_linked_event(%Ecto.Changeset{valid?: false} = changeset, _field, _same),
+    do: changeset
+
+  defp validate_linked_event(changeset, field, same) do
+    case Ecto.Changeset.get_field(changeset, field) do
+      nil ->
+        changeset
+
+      id ->
+        linked = Repo.get(Event, id)
+
+        if linked && same_columns?(linked, changeset, same) do
+          changeset
+        else
+          Ecto.Changeset.add_error(changeset, field, "does not exist")
+        end
+    end
   end
 
   @decision_ttl_seconds 24 * 60 * 60
@@ -82,7 +118,7 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
       |> Map.put("goal_id", request.goal_id)
       |> Map.put("request_event_id", request.id)
       |> Map.put("authorization", "authorized")
-      |> create_event()
+      |> insert_event()
     end
   end
 
@@ -111,7 +147,11 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
   show the untrustworthy rows, not hide them.
 
   `opts` takes the same `:workspace_id` / `:project_id` scope every other
-  read here does.
+  read here does. The follow-up read of the decided requests is scoped too,
+  and a request is only joined to a decision in its OWN workspace, project and
+  paper: a decision row naming another tenant's request (a legacy row, written
+  before ids were checked at write time) shows `requested_by: nil` and the
+  decision's own branch, never the foreign request's actor or branch.
   """
   @spec decision_audit(String.t(), keyword()) :: [map()]
   def decision_audit(paper_slug, opts \\ []) when is_binary(paper_slug) do
@@ -130,11 +170,20 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
     requests =
       Event
       |> where([e], e.id in ^request_ids)
+      |> where([e], e.paper_slug == ^paper_slug)
+      |> scope_opts(opts)
       |> Repo.all()
       |> Map.new(&{&1.id, &1})
 
     Enum.map(decisions, fn decision ->
-      request = Map.get(requests, decision.request_event_id)
+      request =
+        case Map.get(requests, decision.request_event_id) do
+          %Event{} = request ->
+            if same_scope_and_paper?(request, decision), do: request
+
+          nil ->
+            nil
+        end
 
       %{
         decision_id: decision.id,
@@ -148,6 +197,15 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
         authoritative?: authoritative_decision?(decision)
       }
     end)
+  end
+
+  defp same_columns?(linked, changeset, columns) do
+    Enum.all?(columns, &(Map.fetch!(linked, &1) == Ecto.Changeset.get_field(changeset, &1)))
+  end
+
+  defp same_scope_and_paper?(%Event{} = a, %Event{} = b) do
+    a.workspace_id == b.workspace_id and a.project_id == b.project_id and
+      a.paper_slug == b.paper_slug
   end
 
   defp check_decision_type(attrs) do
@@ -204,11 +262,17 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
     end
   end
 
-  defp check_undecided(%Event{id: id}) do
+  # Only a decision in the request's OWN scope and paper counts: a row that
+  # names this request from another workspace (a legacy row, or one stamped
+  # "authorized" before `create_event/1` stopped taking that verdict) can
+  # neither block nor stand in for the real decision.
+  defp check_undecided(%Event{id: id} = request) do
     decided? =
       Event
       |> where([e], e.request_event_id == ^id)
       |> where([e], e.authorization == "authorized")
+      |> where([e], e.paper_slug == ^request.paper_slug)
+      |> scope_exactly(request)
       |> Repo.exists?()
 
     if decided?, do: {:error, :already_decided}, else: :ok
@@ -301,25 +365,40 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
   has the given id (including ids that aren't a valid UUID — paper-intents
   ships opaque `evt_…` strings on bad input, and Ecto would otherwise raise
   `Ecto.Query.CastError` trying to bind them to the `:binary_id` primary key).
+
+  `opts` is REQUIRED and carries the caller's `:workspace_id` / `:project_id`
+  scope, applied to the lookup itself: an event in another workspace or
+  project is `{:error, :not_found}` and is left untouched. `[]` is the
+  explicit, deliberate instance-operator mark across every workspace (the same
+  nil-scope rule as `list_pending_intents/1`).
   """
-  def mark_processed(id) when is_binary(id) do
-    case Repo.uuid_or_nil(id) do
-      nil ->
-        {:error, :not_found}
-
-      uuid ->
-        case Repo.get(Event, uuid) do
-          nil ->
-            {:error, :not_found}
-
-          %Event{} = event ->
-            Door.admit(fn ->
-              event
-              |> Ecto.Changeset.change(processed_at: DateTime.utc_now())
-              |> Repo.update()
-            end)
-        end
+  def mark_processed(id, opts) when is_binary(id) and is_list(opts) do
+    with uuid when is_binary(uuid) <- Repo.uuid_or_nil(id),
+         %Event{} = event <- scoped_get(uuid, opts) do
+      Door.admit(fn ->
+        event
+        |> Ecto.Changeset.change(processed_at: DateTime.utc_now())
+        |> Repo.update()
+      end)
+    else
+      _ -> {:error, :not_found}
     end
+  end
+
+  defp scope_exactly(query, %Event{workspace_id: ws, project_id: project}) do
+    query
+    |> column_eq(:workspace_id, ws)
+    |> column_eq(:project_id, project)
+  end
+
+  defp column_eq(query, column, nil), do: where(query, [e], is_nil(field(e, ^column)))
+  defp column_eq(query, column, value), do: where(query, [e], field(e, ^column) == ^value)
+
+  defp scoped_get(uuid, opts) do
+    Event
+    |> where([e], e.id == ^uuid)
+    |> scope_opts(opts)
+    |> Repo.one()
   end
 
   # Pull `:workspace_id` / `:project_id` from opts and pipe through the shared

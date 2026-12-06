@@ -57,11 +57,16 @@ defmodule BarkparkWeb.PaperMastersController do
   """
   def create(conn, %{"slug" => slug, "blockId" => block_id} = params) when is_binary(block_id) do
     dataset = requested_dataset(params)
-    opts = save_opts(params, scope_opts(conn))
+    master_doc_id = Content.Writer.generate_id(Masters.type_name())
+    opts = save_opts(params, [doc_id: master_doc_id] ++ scope_opts(conn))
 
-    case Masters.save_master(slug, block_id, dataset, opts) do
-      {:ok, %Document{} = master} -> conn |> put_status(:created) |> json(master_json(master))
-      {:error, reason} -> emit_error(conn, reason)
+    if grant_admits_new_master?(conn, dataset, master_doc_id) do
+      case Masters.save_master(slug, block_id, dataset, opts) do
+        {:ok, %Document{} = master} -> conn |> put_status(:created) |> json(master_json(master))
+        {:error, reason} -> emit_error(conn, reason)
+      end
+    else
+      ErrorResponse.emit_custom(conn, 403, "forbidden", "no grant covers a new master here")
     end
   end
 
@@ -168,6 +173,32 @@ defmodule BarkparkWeb.PaperMastersController do
     do: ErrorResponse.emit_custom(conn, 422, "malformed_request", "\"blockId\" is required")
 
   # ── helpers ─────────────────────────────────────────────────────────────────
+
+  # A caller admitted through a GRANT passed a workspace-level write check, but
+  # a save CREATES and PUBLISHES a new master document, so a grant must admit
+  # that document itself, not only the paper it is saved from (the Studio
+  # socket asks the same question). A member is unaffected.
+  defp grant_admits_new_master?(conn, dataset, doc_id) do
+    if conn.assigns[:grant_scoped_read] == true do
+      with %{grants: grants} when is_list(grants) <- conn.assigns[:caller_context],
+           %{id: ws_id} when is_binary(ws_id) <- conn.assigns[:current_workspace],
+           %{id: project_id} when is_binary(project_id) <- conn.assigns[:current_project] do
+        target = %{
+          workspace_id: ws_id,
+          project_id: project_id,
+          dataset: dataset,
+          type: Masters.type_name(),
+          doc_id: doc_id
+        }
+
+        Enum.any?(grants, &(Barkpark.Access.validate(&1, :write, target) == :ok))
+      else
+        _ -> false
+      end
+    else
+      true
+    end
+  end
 
   defp requested_dataset(params) do
     case Map.get(params, "dataset") do
@@ -285,6 +316,9 @@ defmodule BarkparkWeb.PaperMastersController do
         "unauthorized",
         "no authenticated token on this request"
       )
+
+  defp emit_error(conn, :doc_id_taken),
+    do: ErrorResponse.emit_custom(conn, 409, "conflict", "that master id is already taken")
 
   defp emit_error(conn, {:unknown_mode, other}),
     do:

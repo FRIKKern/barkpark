@@ -20,7 +20,8 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
       scope, so a master from another tenant is `{:error, :master_not_found}`
       (the same answer as a missing one: no existence oracle).
     * **Detached insertion.** `insert_detached/7` builds ONE `insert-after`
-      (or `append-block`) op carrying a copy of the node and applies it through
+      (or `append-block`) op carrying a copy of the master's PUBLISHED node
+      (never its draft, 0010 §5b) and applies it through
       `Barkpark.Content.apply_paper_block_ops_once/6` — the existing
       request-identified op path, so every Patch constraint, ratchet,
       normalization, encryption and projection chokepoint runs, and a retried
@@ -65,7 +66,10 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
 
   `opts`: `:workspace_id` / `:project_id` scope the paper lookup exactly like
   the block-op path; `:title` names the master (defaults to the node's own
-  `title`, else its type).
+  `title`, else its type); `:doc_id` fixes the new master's id (a caller that
+  must check a write grant on the document BEFORE it exists mints the id). An
+  id that is already taken, in any scope, is `{:error, :doc_id_taken}`: the
+  save creates, it never overwrites.
   The master is PUBLISHED by the save (0010 §5a), so a linked instance on a
   published paper renders it for the public reader.
   Returns `{:ok, %Document{}}` (the published row) or `{:error, reason}` —
@@ -78,7 +82,8 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
       when is_binary(slug) and is_binary(block_id) and is_binary(dataset) do
     with %Document{} = paper <- resolve_paper(slug, dataset, opts),
          {:ok, node} <- find_node(paper, block_id),
-         {:ok, tier} <- masterable(node) do
+         {:ok, tier} <- masterable(node),
+         :ok <- fresh_doc_id(opts[:doc_id]) do
       attrs = %{
         "title" => opts[:title] || default_title(node),
         "content" => %{
@@ -89,6 +94,12 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
           "node" => node
         }
       }
+
+      attrs =
+        case opts[:doc_id] do
+          id when is_binary(id) -> Map.put(attrs, "doc_id", id)
+          _ -> attrs
+        end
 
       # The caller's context rides along (task-a6307f0d04cf513d): the save
       # PUBLISHES, so a draft-only (`contributor`) seat is refused here as on
@@ -116,15 +127,20 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
   end
 
   @doc """
-  The masters visible in a scope, newest first. `opts`: `:workspace_id`,
-  `:project_id` (both matched exactly, `nil` included).
+  The PUBLISHED masters visible in a scope, newest first. `opts`:
+  `:workspace_id`, `:project_id` (both matched exactly, `nil` included).
+
+  Draft rows are never listed: the list feeds the insert picker of anyone who
+  may write a paper, and an unpublished master (its title and rev included) is
+  not theirs to see, nor something a detached insert would accept.
   """
   def list_masters(dataset \\ @default_dataset, opts \\ []) do
     ws = Keyword.get(opts, :workspace_id)
     project = Keyword.get(opts, :project_id)
+    drafts = DraftId.draft_id("") <> "%"
 
     from(d in Document,
-      where: d.type == @type_name and d.dataset == ^dataset,
+      where: d.type == @type_name and d.dataset == ^dataset and not like(d.doc_id, ^drafts),
       order_by: [desc: d.inserted_at]
     )
     |> scope_eq(:workspace_id, ws)
@@ -186,28 +202,30 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
       Content.apply_paper_block_ops_once(slug, [op], dataset, request_id, principal_key, opts)
     else
       nil -> {:error, :paper_not_found}
-      {:error, :master_not_found} = err -> err
+      {:error, reason} = err when reason in [:master_not_found, :master_unpublished] -> err
     end
   end
 
   @doc """
   The detached-insert op for master `master_id` into the already-resolved
-  `paper`, or `{:error, :master_not_found}`. The master is looked up INSIDE the
-  paper's workspace, project and dataset (the same rule as `insert_detached/7`);
-  the ids are seeded off the canonical `request_id`, so a retried request builds
-  the byte-identical op. This is the seam a caller that owns its own guard
-  ladder and op path (the Studio paper socket) uses instead of
-  `insert_detached/7`.
+  `paper`. The master is looked up INSIDE the paper's workspace, project and
+  dataset (the same rule as `insert_detached/7`); the ids are seeded off the
+  canonical `request_id`, so a retried request builds the byte-identical op.
+  This is the seam a caller that owns its own guard ladder and op path (the
+  Studio paper socket) uses instead of `insert_detached/7`.
+
+  The copy is made from the master's PUBLISHED row, never its draft (0010 §5b):
+  the insert needs write access to the PAPER only and the copy is published
+  with the paper, so copying a draft would let a paper editor publish a master
+  draft they could not publish. A master that exists in scope only as a draft
+  is `{:error, :master_unpublished}`; a missing or foreign one is
+  `{:error, :master_not_found}`.
   """
   def insert_op(%Document{} = paper, master_id, after_id, request_id)
       when is_binary(master_id) do
-    case get_master_in_scope(master_id, paper) do
-      %Document{} = master ->
-        seed = "#{canonical_request_id(request_id)}\u0000#{master_id(master)}"
-        {:ok, detached_insert_op(master, after_id, seed)}
-
-      :master_not_found ->
-        {:error, :master_not_found}
+    with {:ok, master} <- published_master_in_scope(master_id, paper) do
+      seed = "#{canonical_request_id(request_id)}\u0000#{master_id(master)}"
+      {:ok, detached_insert_op(master, after_id, seed)}
     end
   end
 
@@ -242,27 +260,29 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
   """
   def linked_insert_op(%Document{} = paper, master_id, after_id, request_id)
       when is_binary(master_id) do
-    case get_master_in_scope(master_id, paper) do
-      %Document{} = master ->
-        seed = "#{canonical_request_id(request_id)}\u0000linked\u0000#{master_id(master)}"
+    # A linked instance carries only the master's PUBLISHED id; the public
+    # reader resolves published rows and revisions only, so a draft-only master
+    # links (and reads "Master unavailable") without exposing its draft.
+    if master_in_scope?(master_id, paper) do
+      published_id = DraftId.published_id(master_id)
+      seed = "#{canonical_request_id(request_id)}\u0000linked\u0000#{published_id}"
 
-        block = %{
-          "id" => fresh_id(seed, "master-ref"),
-          "type" => MasterRef.type_name(),
-          "master" => master_id(master),
-          "version" => nil
-        }
+      block = %{
+        "id" => fresh_id(seed, "master-ref"),
+        "type" => MasterRef.type_name(),
+        "master" => published_id,
+        "version" => nil
+      }
 
-        case after_id do
-          nil ->
-            {:ok, %{"op" => "append-block", "block" => block}}
+      case after_id do
+        nil ->
+          {:ok, %{"op" => "append-block", "block" => block}}
 
-          id when is_binary(id) ->
-            {:ok, %{"op" => "insert-after", "afterId" => id, "block" => block}}
-        end
-
-      :master_not_found ->
-        {:error, :master_not_found}
+        id when is_binary(id) ->
+          {:ok, %{"op" => "insert-after", "afterId" => id, "block" => block}}
+      end
+    else
+      {:error, :master_not_found}
     end
   end
 
@@ -390,9 +410,10 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
         {:ok, node, master}
 
       :error ->
-        case get_master_in_scope(master_id, paper) do
-          %Document{} -> {:error, :master_unpublished}
-          :master_not_found -> {:error, :master_not_found}
+        if master_in_scope?(master_id, paper) do
+          {:error, :master_unpublished}
+        else
+          {:error, :master_not_found}
         end
     end
   end
@@ -464,49 +485,67 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
     end
   end
 
-  # The master must share the paper's workspace, project AND dataset — matched
-  # exactly in the query, so a foreign master is indistinguishable from none.
-  defp get_master_in_scope(master_id, %Document{} = paper) do
-    base = DraftId.published_id(master_id)
+  defp fresh_doc_id(nil), do: :ok
 
-    from(d in Document,
-      where:
-        d.type == @type_name and d.dataset == ^paper.dataset and
-          d.doc_id in ^[base, DraftId.draft_id(base)],
-      order_by: [asc: d.doc_id],
-      limit: 1
-    )
-    |> scope_eq(:workspace_id, paper.workspace_id)
-    |> scope_eq(:project_id, paper.project_id)
-    |> Repo.one()
-    |> case do
-      %Document{} = master -> master
-      nil -> :master_not_found
-    end
+  defp fresh_doc_id(id) when is_binary(id) do
+    ids = [DraftId.published_id(id), DraftId.draft_id(id)]
+
+    if Repo.exists?(from(d in Document, where: d.doc_id in ^ids)),
+      do: {:error, :doc_id_taken},
+      else: :ok
   end
 
-  # The PUBLISHED row's rev of master `master_id`, in the paper's exact scope
-  # (the same rule as `get_master_in_scope/2`, so a foreign master is
-  # `:master_not_found`, exactly like a missing one). A master that exists in
-  # scope only as a draft is `:master_unpublished`.
-  defp published_rev_in_scope(master_id, %Document{} = paper) do
+  # The master's rows in the paper's exact scope: workspace, project AND
+  # dataset matched in the query, so a foreign master is indistinguishable
+  # from none. The published row and the draft are each picked out BY ID and
+  # returned by role; nothing here depends on how the two ids sort (`drafts.`
+  # sorts before most published ids, which once made a "first row" pick copy
+  # the draft).
+  defp master_rows_in_scope(master_id, %Document{} = paper) do
     base = DraftId.published_id(master_id)
+    draft = DraftId.draft_id(base)
+    ids = [base, draft]
 
     rows =
       from(d in Document,
-        where:
-          d.type == @type_name and d.dataset == ^paper.dataset and
-            d.doc_id in ^[base, DraftId.draft_id(base)],
-        select: {d.doc_id, d.rev}
+        where: d.type == @type_name and d.dataset == ^paper.dataset and d.doc_id in ^ids
       )
       |> scope_eq(:workspace_id, paper.workspace_id)
       |> scope_eq(:project_id, paper.project_id)
       |> Repo.all()
 
-    case {List.keyfind(rows, base, 0), rows} do
-      {{^base, rev}, _} when is_binary(rev) -> {:ok, rev}
-      {_, []} -> {:error, :master_not_found}
-      {_, _draft_only} -> {:error, :master_unpublished}
+    %{
+      published: Enum.find(rows, &(&1.doc_id == base)),
+      draft: Enum.find(rows, &(&1.doc_id == draft))
+    }
+  end
+
+  # True when master `master_id` exists in the paper's scope in any form.
+  defp master_in_scope?(master_id, paper) do
+    case master_rows_in_scope(master_id, paper) do
+      %{published: nil, draft: nil} -> false
+      _ -> true
+    end
+  end
+
+  # The PUBLISHED master row in the paper's scope: the only row a copy that
+  # ships with the paper may come from (0010 §5b). In scope only as a draft is
+  # `:master_unpublished`; missing or foreign is `:master_not_found`.
+  defp published_master_in_scope(master_id, paper) do
+    case master_rows_in_scope(master_id, paper) do
+      %{published: %Document{} = master} -> {:ok, master}
+      %{draft: %Document{}} -> {:error, :master_unpublished}
+      _ -> {:error, :master_not_found}
+    end
+  end
+
+  # The PUBLISHED row's rev of master `master_id`, in the paper's exact scope
+  # (the same rule as `published_master_in_scope/2`).
+  defp published_rev_in_scope(master_id, %Document{} = paper) do
+    case published_master_in_scope(master_id, paper) do
+      {:ok, %Document{rev: rev}} when is_binary(rev) -> {:ok, rev}
+      {:ok, %Document{}} -> {:error, :master_unpublished}
+      {:error, _} = err -> err
     end
   end
 

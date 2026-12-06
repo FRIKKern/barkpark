@@ -146,6 +146,41 @@ defmodule Barkpark.Plugins.Bulldocs.ScopeHardeningTest do
     end
   end
 
+  describe "the insert picker lists published masters only" do
+    test "a draft-only master is not listed and a pending edit does not list twice", ctx do
+      scope = [workspace_id: ctx.ws.id, project_id: ctx.project.id]
+
+      {:ok, _draft_only} =
+        Content.create_document(
+          Masters.type_name(),
+          %{"title" => "Secret draft", "content" => %{"tier" => "widget", "node" => @section}},
+          @dataset,
+          scope
+        )
+
+      {src_slug, src} = seed_paper!([@section], scope)
+      {:ok, master} = Masters.save_master(src_slug, "sec", @dataset, scope_opts(src))
+      edit_master!(master, put_in(@section, ["blocks", Access.at(1), "text"], "Draft only"))
+
+      assert [listed] = Masters.list_for_paper(src)
+      assert listed.doc_id == Masters.master_id(master)
+    end
+
+    test "a save never overwrites an existing master through a chosen doc_id", ctx do
+      scope = [workspace_id: ctx.ws.id, project_id: ctx.project.id]
+      {src_slug, src} = seed_paper!([@section], scope)
+      {:ok, master} = Masters.save_master(src_slug, "sec", @dataset, scope_opts(src))
+
+      assert {:error, :doc_id_taken} =
+               Masters.save_master(
+                 src_slug,
+                 "sec",
+                 @dataset,
+                 [doc_id: Masters.master_id(master)] ++ scope_opts(src)
+               )
+    end
+  end
+
   defp raw_event!(attrs) do
     # Straight through the schema changeset: a LEGACY row, written before linked
     # ids were checked at write time.
@@ -191,6 +226,45 @@ defmodule Barkpark.Plugins.Bulldocs.ScopeHardeningTest do
         refute inspect(row) =~ "foreign-user"
         refute inspect(row) =~ "foreign-secret-branch"
       end
+    end
+  end
+
+  describe "record_decision/1 ignores decisions from another scope" do
+    test "a foreign row stamped authorized cannot block the real decision", ctx do
+      {:ok, request} =
+        Events.create_event(%{
+          "event_type" => "simplify-request",
+          "paper_slug" => "undecided-paper",
+          "goal_id" => "g-undecided",
+          "actor_kind" => "user",
+          "actor_id" => "local-user",
+          "workspace_id" => ctx.ws.id,
+          "project_id" => ctx.project.id
+        })
+
+      # A legacy row in another workspace, stamped authorized before
+      # create_event/1 stopped taking that verdict.
+      raw_event!(%{
+        "event_type" => "simplify-accept",
+        "paper_slug" => "undecided-paper",
+        "request_event_id" => request.id,
+        "authorization" => "authorized",
+        "workspace_id" => ctx.other_ws.id,
+        "project_id" => ctx.other_project.id
+      })
+
+      assert {:ok, decision} =
+               Events.record_decision(%{
+                 "event_type" => "simplify-accept",
+                 "paper_slug" => "undecided-paper",
+                 "request_event_id" => request.id,
+                 "actor_kind" => "user",
+                 "actor_id" => "local-user",
+                 "workspace_id" => ctx.ws.id,
+                 "project_id" => ctx.project.id
+               })
+
+      assert decision.authorization == "authorized"
     end
   end
 
