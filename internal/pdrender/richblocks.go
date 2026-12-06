@@ -13,8 +13,9 @@ import (
 // ── table ──────────────────────────────────────────────────────────────────
 // Mirrors compose_block(table) + the article walk's table/3: a width-aware grid
 // via github.com/charmbracelet/lipgloss/table. The HEADER band is OPT-IN — it
-// renders ONLY when `head` is present, exactly like the model (no implicit
-// rows[0] promotion). `head` is a FLAT array of cell strings; `rows` is an array
+// renders only when `head`, a `header` attr (list, or true lifting rows[0]), a
+// header row or `columns` names one, in compose.ex's order. `head` is a FLAT
+// array of cell strings; `rows` is an array
 // of row arrays. Cells go through the InlineRenderer (bare strings coerce to
 // text). .Width(ctx.Width) auto-sizes columns to the available width.
 //
@@ -78,8 +79,16 @@ func (tr tableRenderer) Render(b Block, ctx RenderCtx) []string {
 	if len(rows)*len(columnKeys) > tableCellCap {
 		return []string{ctx.Theme.Body.Render(tableTooLarge)}
 	}
-	if len(head) == 0 && len(columnHead) > 0 {
-		head = columnHead
+	// No `head`: the block's `header` attr stands in, as compose.ex does — a
+	// list IS the head, `true` lifts the first row into it.
+	noHead := len(head) == 0
+	if noHead {
+		head, rows = tableHeaderAttr(b.Attrs["header"], rows)
+	}
+	if noHead && len(columnHead) > 0 {
+		if len(head) == 0 {
+			head = columnHead
+		}
 		if len(columnKeys) > 0 {
 			normalizedRows := make([]any, 0, len(rows))
 			for _, row := range rows {
@@ -367,6 +376,29 @@ func recordRow(raw any, keys []string) any {
 	return cells
 }
 
+// tableHeaderAttr reads a table's `header` attr: a list is the head; true lifts
+// the first row (a cell array or a {cells} row) out of the body into the head.
+func tableHeaderAttr(header any, rows []any) ([]any, []any) {
+	switch h := header.(type) {
+	case []any:
+		return h, rows
+	case bool:
+		if h && len(rows) > 0 {
+			first := rows[0]
+			if wrapped, ok := first.(map[string]any); ok {
+				if cells, ok := wrapped["cells"].([]any); ok {
+					return cells, rows[1:]
+				}
+			}
+			if cells, ok := first.([]any); ok {
+				return cells, rows[1:]
+			}
+			return []any{first}, rows[1:]
+		}
+	}
+	return nil, rows
+}
+
 func allHeaderCells(cells []any) bool {
 	if len(cells) == 0 {
 		return false
@@ -566,6 +598,9 @@ type pullquoteRenderer struct{ ir InlineRenderer }
 
 func (pr pullquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 	inline := pr.ir.Inline(proseContent(b.Attrs), ctx)
+	if blankInline(inline) {
+		return nil
+	}
 	styled := ctx.Theme.Pullquote.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -591,6 +626,9 @@ type ingressRenderer struct{ ir InlineRenderer }
 
 func (inr ingressRenderer) Render(b Block, ctx RenderCtx) []string {
 	inline := inr.ir.Inline(proseContent(b.Attrs), ctx)
+	if blankInline(inline) {
+		return nil
+	}
 	styled := ctx.Theme.Ingress.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -622,6 +660,9 @@ func (eyebrowRenderer) Render(b Block, ctx RenderCtx) []string {
 		raw = attrStr(b.Attrs, "text")
 	}
 	text := strings.ToUpper(sanitizeText(raw))
+	if blankInline(text) {
+		return nil
+	}
 	spaced := letterSpace(text)
 	if lipgloss.Width(spaced) > ctx.Width {
 		spaced = text
@@ -649,11 +690,14 @@ func letterSpace(s string) string {
 
 // ── byline ─────────────────────────────────────────────────────────────────
 // Mirrors compose_block(byline): `items` joined " · " (else `text`), muted, with
-// a thin bottom rule beneath.
+// a thin bottom rule beneath. A blank byline draws nothing, not a lone rule.
 type bylineRenderer struct{}
 
 func (bylineRenderer) Render(b Block, ctx RenderCtx) []string {
 	text := sanitizeText(bylineText(b.Attrs))
+	if blankInline(text) {
+		return nil
+	}
 	styled := ctx.Theme.Byline.Render(text)
 	lines := wrapLines(styled, ctx.Width)
 
@@ -669,10 +713,11 @@ func (bylineRenderer) Render(b Block, ctx RenderCtx) []string {
 	return append(lines, rule)
 }
 
-// bylineText resolves the byline string: `items` (joined " · ") wins; else the
-// plain `text` field — mirroring compose_block(byline)'s case.
+// bylineText resolves the byline string: an `items` list (joined " · ") wins,
+// even an empty one; else the plain `text` field — mirroring
+// compose_block(byline)'s `items when is_list(items)` case.
 func bylineText(m map[string]any) string {
-	if items := attrSlice(m, "items"); len(items) > 0 {
+	if items, ok := m["items"].([]any); ok {
 		parts := make([]string, 0, len(items))
 		for _, it := range items {
 			parts = append(parts, toStr(it))
