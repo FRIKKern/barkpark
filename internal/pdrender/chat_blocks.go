@@ -409,18 +409,30 @@ func chatCardHeader(ctx RenderCtx, w int, title, status string) string {
 // chatStatusLabel folds the approval lifecycle to its display word — the block's
 // own read-only badge (the TUI footer's badge is a SEPARATE envelope-driven layer
 // in internal/chat's cardResolutionBadge). Mirrors Components.chat_status_label.
+// It folds through chatApprovalStatus itself, so a raw status never reaches the
+// terminal even when a caller forgets to fold first.
 func chatStatusLabel(status string) string {
-	switch status {
+	switch chatApprovalStatus(status) {
 	case "allowed":
 		return "✓ allowed"
 	case "denied":
 		return "⊘ denied"
 	case "canceled":
 		return "— canceled"
-	case "pending", "":
-		return "pending"
 	default:
+		return "pending"
+	}
+}
+
+// chatApprovalStatus folds approval_status to the four known values, defaulting
+// to pending (still awaiting you, never a fake resolution). Mirrors
+// Components.chat_approval_status, which the web reader applies to all three cards.
+func chatApprovalStatus(status string) string {
+	switch status {
+	case "pending", "allowed", "denied", "canceled":
 		return status
+	default:
+		return "pending"
 	}
 }
 
@@ -432,9 +444,9 @@ func (chatApprovalRenderer) Render(b Block, ctx RenderCtx) []string {
 	if tool == "" {
 		tool = "tool"
 	}
-	status := attrStr(b.Attrs, "approval_status")
+	status := chatApprovalStatus(attrStr(b.Attrs, "approval_status"))
 	title := tool
-	if status == "pending" || status == "" {
+	if status == "pending" {
 		title = "Allow " + tool + "?"
 	}
 
@@ -451,7 +463,7 @@ type chatQuestionRenderer struct{}
 
 func (chatQuestionRenderer) Render(b Block, ctx RenderCtx) []string {
 	w := clampWidth(ctx.Width)
-	status := attrStr(b.Attrs, "approval_status")
+	status := chatApprovalStatus(attrStr(b.Attrs, "approval_status"))
 	out := []string{chatCardHeader(ctx, w, "Question", status)}
 
 	questions := attrSlice(b.Attrs, "questions")
@@ -501,7 +513,7 @@ func (chatPlanRenderer) Render(b Block, ctx RenderCtx) []string {
 	if title == "" {
 		title = "Proposed plan"
 	}
-	status := attrStr(b.Attrs, "approval_status")
+	status := chatApprovalStatus(attrStr(b.Attrs, "approval_status"))
 
 	out := []string{chatCardHeader(ctx, w, title, status)}
 	if preview := sanitizeText(attrStr(b.Attrs, "preview")); preview != "" {
