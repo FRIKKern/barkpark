@@ -50,8 +50,11 @@ export interface Line {
 /** One key's edit of a line: the new line, or null when the key is not an edit. */
 export function editLine(line: Line, key: Key): Line | null {
   if (key.name === "paste") {
-    const value = line.value.slice(0, line.cursor) + key.text.replace(/\s+/g, " ") + line.value.slice(line.cursor)
-    return { value, cursor: line.cursor + key.text.length }
+    // A paste lands whole on one line, its line breaks and runs of space as one space; the cursor
+    // goes after what was inserted, not after what was pasted.
+    const inserted = key.text.replace(/\s+/g, " ")
+    const value = line.value.slice(0, line.cursor) + inserted + line.value.slice(line.cursor)
+    return { value, cursor: line.cursor + inserted.length }
   }
   const next = editing.edit(line, key)
   return next ? { value: next.value, cursor: next.cursor } : null

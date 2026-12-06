@@ -46,7 +46,8 @@ function indexOf(value: string, line: number, col: number) {
 export function editLines(value: string, cursor: number, key: Key): { value: string; cursor: number } | null {
   const c = Math.min(cursor, value.length)
   const insert = (s: string) => ({ value: value.slice(0, c) + s + value.slice(c), cursor: c + s.length })
-  if (key.name === "paste") return insert(key.text)
+  // A paste keeps its line breaks, Windows' \r\n and old Mac \r as \n.
+  if (key.name === "paste") return insert(key.text.replace(/\r\n?/g, "\n"))
   if (isEnter(key) || key.name === "newline") return insert("\n")
   if (typed(key)) return insert(key.text)
   if (key.name === "backspace") return c > 0 ? { value: value.slice(0, c - 1) + value.slice(c), cursor: c - 1 } : { value, cursor: c }

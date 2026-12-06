@@ -113,7 +113,8 @@ const Nav = definePrimitive({
         if (key.name === "up") return choosePart(state.part - 1), true
         if (key.name === "home") return choosePart(0), true
         if (key.name === "end") return choosePart(PARTS.length - 1), true
-        if (typed(key) && /[a-z]/i.test(key.text) && !key.shift) {
+        // A letter jumps to the part it starts, except q, which no part starts with: it quits, as the footer says.
+        if (typed(key) && /[a-z]/i.test(key.text) && !key.shift && key.text !== "q") {
           const now = part.frame.time
           part.state.typed = now - part.state.at > 600 ? key.text : part.state.typed + key.text
           part.state.at = now

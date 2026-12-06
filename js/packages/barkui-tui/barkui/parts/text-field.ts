@@ -15,12 +15,7 @@ export function tfOnScreen() {
   return K.clip.columns > 0 && K.clip.rows > 0
 }
 
-/**
- * A knit box `r.rows` tall (a textarea): the top cap, as many words rows as fit, the bottom cap. box()
- * draws three rows, so each row here is that box drawn with the clip held to the one row it gives.
- * Returns the first words row.
- */
-/** A knit box of any height: paint.ts's box() draws tall boxes itself now. */
+/** A knit box of any height (a textarea): paint.ts's box() draws the caps and every words row. */
 export function tfTallBox(r: Rect, look: BoxLook) {
   return box(r, look)
 }
@@ -39,8 +34,8 @@ export function tfListSize(entries: TfEntry[], min = 18): Size {
 /**
  * The list a box opens over the page: UI SDK's popover with the --ui-input edge (so it stands at 3:1
  * off the page), each highlighted row a quiet --bark-highlight fill, group labels in --ui-foreground,
- * separators in --ui-border, and its empty line. A disabled row that the keys reach takes no fill; it
- * shows where the keys are by a --ui-foreground edge (trigger-menu's own look), drawn at its ends.
+ * separators in --ui-border, and its empty line. A disabled row that the keys reach takes no fill; its
+ * words are underlined instead (listRow in paint.ts), with no edge bar at the row's ends.
  */
 export function tfList(r: Rect, entries: TfEntry[], o: { lift?: boolean } = {}) {
   const p = K.p
