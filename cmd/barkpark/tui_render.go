@@ -882,22 +882,55 @@ var htmlEntityReplacer = strings.NewReplacer(
 	"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ",
 )
 
+// htmlBreakTags end a line in the preview when they close (or, for br, appear),
+// so paragraphs, headings and list items don't run into the next word.
+var htmlBreakTags = map[string]bool{
+	"p": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"li": true, "blockquote": true, "pre": true,
+}
+
 // stripHTMLTags drops <…> tags from an html projection string and decodes the
 // common entities, leaving the visible text for the read-only preview box.
+// Block closes and <br> become newlines; blank lines are dropped.
 func stripHTMLTags(s string) string {
-	var b strings.Builder
+	var b, tag strings.Builder
 	inTag := false
 	for _, r := range s {
 		switch {
 		case r == '<':
 			inTag = true
-		case r == '>':
+			tag.Reset()
+		case r == '>' && inTag:
 			inTag = false
-		case !inTag:
+			if htmlTagBreaks(tag.String()) {
+				b.WriteByte('\n')
+			}
+		case inTag:
+			tag.WriteRune(r)
+		default:
 			b.WriteRune(r)
 		}
 	}
-	return htmlEntityReplacer.Replace(b.String())
+	lines := strings.Split(htmlEntityReplacer.Replace(b.String()), "\n")
+	kept := lines[:0]
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// htmlTagBreaks reports whether the tag body between < and > ends a line:
+// a closing block tag (</p>, </li>, …) or any br (<br>, <br/>, <br />).
+func htmlTagBreaks(t string) bool {
+	t = strings.ToLower(strings.TrimSpace(t))
+	closing := strings.HasPrefix(t, "/")
+	t = strings.TrimPrefix(t, "/")
+	if i := strings.IndexAny(t, " \t\n/"); i >= 0 {
+		t = t[:i]
+	}
+	return t == "br" || (closing && htmlBreakTags[t])
 }
 
 // clampLines wraps s to width and keeps at most max physical lines, appending
