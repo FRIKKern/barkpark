@@ -29,6 +29,11 @@ defmodule BarkparkWeb.BrowserRootBucketTest do
     assert :browser_root in BarkparkWeb.Plugs.PluginRouteGuard.scopes()
   end
 
+  test "several buckets can share one callsite (the router may not grow)" do
+    ast = quote do: BarkparkWeb.Router.Plugins.plugin_routes(scope: [:public_root, :browser_root])
+    assert {:__block__, [], [_, _]} = Macro.expand(ast, __ENV__)
+  end
+
   test "a :browser_root route must be a controller route under a reserved prefix" do
     ok = {:get, "/a/:page", SomeController, :show, auth: :browser_root}
     assert BarkparkWeb.Router.Plugins.check_browser_root!(ok) == :ok

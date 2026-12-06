@@ -51,7 +51,7 @@ defmodule BarkparkWeb.Router.Plugins do
   | `:public_root` | `:public_root`        | `pipe_through :browser`; macro emits a per-route `live_session` with the spec's `root_layout:` |
   | `:public_api` | `:public_api`          | `pipe_through :public_api` (JSON, NO auth, `PublicCors`; controller routes), under `/v1/plugins` |
   | `:github_webhook` | `:github_webhook`  | `pipe_through :github_webhook` (JSON + `GithubWebhookSignature` HMAC gate; controller routes), under `/v1/plugins` |
-  | `:browser_root` | `:browser_root`    | `pipe_through :browser` (session, CSRF, bounce, Studio CSP), mounted at the host top level (controller routes only; the controller replaces the CSP it needs) |
+  | `:browser_root` | `:browser_root`    | the top-level `:public_root` block's pipeline (`:browser` session and CSRF, plus the reader's noindex), controller routes under `/a/` only; the controller replaces the CSP |
 
   The `:ingest` bucket gates controller routes with the shared-secret ingest
   token (`RequireIngestToken`) instead of an `api_tokens` bearer — for ingest
@@ -192,8 +192,16 @@ defmodule BarkparkWeb.Router.Plugins do
   `pipe_through` host-router block — see the moduledoc table.
   """
   defmacro plugin_routes(opts \\ []) do
-    scope = Keyword.get(opts, :scope, :admin)
+    case Keyword.get(opts, :scope, :admin) do
+      # Several buckets at ONE callsite share its scope and pipeline (the
+      # top-level `:public_root` block also carries `:browser_root`), so a new
+      # bucket costs no new block in a router that may not grow.
+      scopes when is_list(scopes) -> {:__block__, [], Enum.map(scopes, &routes_for_scope/1)}
+      scope -> routes_for_scope(scope)
+    end
+  end
 
+  defp routes_for_scope(scope) do
     unless scope in [
              :admin,
              :ops,

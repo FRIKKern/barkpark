@@ -13,12 +13,19 @@ defmodule BarkparkWeb.SandboxHost do
 
   ## Configuration
 
-  `config :barkpark, :sandbox_host, "{label}.media.example.com"`, a host
-  template with exactly one `{label}` placeholder as its whole first label.
-  `config/runtime.exs` sets it from `BARKPARK_SANDBOX_HOST`, or derives
-  `{label}.media.<PHX_HOST>` when that is unset. A later move to a separate
-  registrable domain (`{label}.barkpark.media`) is this one setting. `nil` or
-  an invalid template turns the family off: nothing matches.
+  The family is a host template with exactly one `{label}` placeholder as its
+  whole first label, resolved at runtime in this order:
+
+    1. `BARKPARK_SANDBOX_HOST` (`off` turns the family off);
+    2. `config :barkpark, :sandbox_host` (dev and test: `{label}.media.localhost`);
+    3. derived from the endpoint's URL host: `{label}.media.<host>`, so every
+       prod box reserves the family without a config line.
+
+  A later move to a separate registrable domain (`{label}.barkpark.media`) is
+  the env var. `boot_check!/0` (called from `Barkpark.Application.start/2`)
+  refuses an explicit template that does not parse or whose family holds the
+  Studio host; a derived one that does not parse (a port or an IP in the URL
+  host) turns the family off with a warning instead.
 
   ## What matches
 
@@ -38,13 +45,95 @@ defmodule BarkparkWeb.SandboxHost do
 
   @type match :: {:page, String.t()} | :parent | :other | :nomatch
 
-  @doc "The configured template, or nil when the sandbox host family is off."
+  @doc "The template in effect (see Configuration), or nil when the family is off."
   @spec template() :: String.t() | nil
   def template do
-    case Application.get_env(:barkpark, :sandbox_host) do
-      t when is_binary(t) and t != "" -> t
+    case explicit() do
+      :off -> nil
+      t when is_binary(t) -> t
+      nil -> configured_or_derived()
+    end
+  end
+
+  defp explicit do
+    case System.get_env("BARKPARK_SANDBOX_HOST") |> to_string() |> String.trim() do
+      "" -> nil
+      v -> if String.downcase(v) == "off", do: :off, else: v
+    end
+  end
+
+  defp configured_or_derived do
+    case Application.fetch_env(:barkpark, :sandbox_host) do
+      {:ok, t} when is_binary(t) and t != "" -> t
+      {:ok, _off} -> nil
+      :error -> derived()
+    end
+  end
+
+  defp derived do
+    with host when is_binary(host) <- studio_host(),
+         t = "{label}.media." <> host,
+         s when is_binary(s) <- suffix(t) do
+      t
+    else
       _ -> nil
     end
+  end
+
+  defp studio_host do
+    case Application.get_env(:barkpark, BarkparkWeb.Endpoint)[:url] do
+      url when is_list(url) -> url |> Keyword.get(:host) |> then(&(&1 && String.trim(&1)))
+      _ -> nil
+    end
+  end
+
+  @doc """
+  The boot check (`Barkpark.Application.start/2`). Raises when an explicit
+  `BARKPARK_SANDBOX_HOST` does not parse or its family holds the Studio host;
+  warns when a derived template is unusable or a `check_origin` entry covers
+  the family. Returns the template in effect.
+  """
+  @spec boot_check!() :: String.t() | nil
+  def boot_check! do
+    host = studio_host()
+    origins = List.wrap(Application.get_env(:barkpark, BarkparkWeb.Endpoint)[:check_origin])
+    origins = Enum.filter(origins, &is_binary/1)
+
+    case explicit() do
+      :off ->
+        nil
+
+      t when is_binary(t) ->
+        warn_origins(validate!(t, host, origins), t)
+        t
+
+      nil ->
+        t = configured_or_derived()
+
+        if is_nil(t) and is_binary(host) and
+             not Application.get_env(:barkpark, :sandbox_host_quiet, false) do
+          require Logger
+
+          Logger.warning(
+            "the endpoint host #{inspect(host)} gives no usable sandbox host family; it is off. " <>
+              "Set BARKPARK_SANDBOX_HOST={label}.media.<host> to turn it on."
+          )
+        end
+
+        if t, do: warn_origins(validate!(t, host, origins), t)
+        t
+    end
+  end
+
+  defp warn_origins([], _t), do: :ok
+
+  defp warn_origins(covering, t) do
+    require Logger
+
+    Logger.warning(
+      "check_origin entries #{inspect(covering)} cover the sandbox host family #{inspect(t)}; " <>
+        "narrow them so no sandbox origin is ever trusted."
+    )
   end
 
   @doc """

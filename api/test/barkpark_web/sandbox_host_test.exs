@@ -1,6 +1,6 @@
 defmodule BarkparkWeb.SandboxHostTest do
   @moduledoc "The sandbox host family matcher (`BarkparkWeb.SandboxHost`)."
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   alias BarkparkWeb.SandboxHost
 
@@ -90,6 +90,49 @@ defmodule BarkparkWeb.SandboxHostTest do
                "//*.media.guerrilla.barkpark.cloud",
                "https://abc.media.guerrilla.barkpark.cloud"
              ]
+    end
+  end
+
+  describe "template/0 resolution" do
+    setup do
+      prior_env = System.get_env("BARKPARK_SANDBOX_HOST")
+      prior_cfg = Application.fetch_env(:barkpark, :sandbox_host)
+
+      on_exit(fn ->
+        if prior_env,
+          do: System.put_env("BARKPARK_SANDBOX_HOST", prior_env),
+          else: System.delete_env("BARKPARK_SANDBOX_HOST")
+
+        case prior_cfg do
+          {:ok, v} -> Application.put_env(:barkpark, :sandbox_host, v)
+          :error -> Application.delete_env(:barkpark, :sandbox_host)
+        end
+      end)
+
+      :ok
+    end
+
+    test "the env var wins, `off` turns it off, then config, then the endpoint host" do
+      System.put_env("BARKPARK_SANDBOX_HOST", "{label}.barkpark.media")
+      assert SandboxHost.template() == "{label}.barkpark.media"
+
+      System.put_env("BARKPARK_SANDBOX_HOST", " OFF ")
+      assert SandboxHost.template() == nil
+
+      System.delete_env("BARKPARK_SANDBOX_HOST")
+      Application.put_env(:barkpark, :sandbox_host, "{label}.media.example.com")
+      assert SandboxHost.template() == "{label}.media.example.com"
+
+      Application.delete_env(:barkpark, :sandbox_host)
+      host = Application.get_env(:barkpark, BarkparkWeb.Endpoint)[:url][:host]
+
+      assert SandboxHost.template() == "{label}.media." <> host or
+               is_nil(SandboxHost.suffix("{label}.media." <> host))
+    end
+
+    test "boot_check! refuses an explicit template that does not parse" do
+      System.put_env("BARKPARK_SANDBOX_HOST", "*.media.example.com")
+      assert_raise ArgumentError, fn -> SandboxHost.boot_check!() end
     end
   end
 end
