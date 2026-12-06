@@ -144,4 +144,49 @@ defmodule BarkparkWeb.Studio.StudioLive.Paths do
   end
 
   def plugin_link_href(_scope_prefix, href), do: href
+
+  @doc """
+  The desk URL for an old-shape Studio document path, or `:error` when
+  `segments` names no document.
+
+  The document shapes are `[type, id]`, `[list, type, id]` and
+  `["open", type, id]`. Each opens `…/studio/_desk/<type>;<id>`: the type's
+  list, then the document. `type?` says whether a segment names a document
+  type; a menu path such as `["plugins", "tickets"]` names none, so it is
+  `:error`. A `"graph"` path is `:error` too: the desk has no graph pane and
+  sends it back to the Studio. Pure: `type?` does any read.
+  """
+  @spec desk_doc_path(String.t() | nil, [String.t()], String.t(), (String.t() -> boolean())) ::
+          {:ok, String.t()} | :error
+  def desk_doc_path(scope_prefix, segments, dataset, type?) when is_function(type?, 1) do
+    with {type, id} <- doc_segments(segments),
+         true <- type?.(type) do
+      panes = [
+        %{kind: :types},
+        %{kind: :list, type: type},
+        %{kind: :doc, id: id, type: type}
+      ]
+
+      {:ok,
+       BarkparkWeb.Studio.Desk.Panes.to_path(
+         panes,
+         studio_path(scope_prefix, ["_desk"], dataset)
+       )}
+    else
+      _ -> :error
+    end
+  end
+
+  @reserved_heads ["graph", "open"]
+
+  defp doc_segments(["open", type, id]), do: doc_pair(type, id)
+  defp doc_segments([head | _]) when head in @reserved_heads, do: nil
+  defp doc_segments([type, id]), do: doc_pair(type, id)
+  defp doc_segments([_list, type, id]), do: doc_pair(type, id)
+  defp doc_segments(_segments), do: nil
+
+  defp doc_pair(type, id) when is_binary(type) and is_binary(id) and type != "" and id != "",
+    do: {type, id}
+
+  defp doc_pair(_type, _id), do: nil
 end

@@ -195,7 +195,10 @@ defmodule BarkparkWeb.Studio.Desk.Panes do
   """
   @spec perspective(String.t() | nil) :: :drafts | :published
   def perspective(uri) when is_binary(uri) do
-    with {:ok, %URI{query: query}} when is_binary(query) <- URI.new(uri),
+    # The query is read without a whole-URI parse: a split pane's `|` stays
+    # raw in a browser's path, and `URI.new/1` refuses it (task-9001d119a500e035).
+    with [_path, rest] <- String.split(uri, "?", parts: 2),
+         [query | _fragment] = String.split(rest, "#", parts: 2),
          %{"perspective" => "published"} <- URI.decode_query(query) do
       :published
     else
