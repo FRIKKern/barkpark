@@ -75,12 +75,11 @@ A PR targeting `main` must clear:
    description naming a task that is task-backed on the ledger-of-record
    (guerrilla). No task / task not found / task unowned → the check fails. The
    pure ledger decision is the unit-tested `scripts/pr-task-gate.sh`
-   (`bash scripts/pr-task-gate.test.sh`, hermetic, and run in CI by this same
-   workflow's **`PR task gate self-test`** job — deliberately not in
-   `shell-harnesses.yml`, which is paths-filtered and so can never carry a
-   required name). The `PR task gate self-test` job does not carry a required
-   name either and **cannot block a merge**; it lives in this path-unfiltered
-   workflow so that it runs on the same trigger as the gate it tests. The only
+   (`bash scripts/pr-task-gate.test.sh`, hermetic, and run in CI on every PR
+   as a step of pr-meta.yml's **`PR meta gates`** job since 2026-12-06 —
+   deliberately not in `shell-harnesses.yml`, which is paths-filtered, and not
+   in the job below, which a red harness must never turn `skipped`). That step
+   carries no required name and **cannot block a merge**. The only
    name this workflow contributes to the required set is
    `PR references an active task`, the job described in this item; the workflow
    itself only plumbs PR context in. Four designed behaviours:
@@ -147,8 +146,9 @@ A PR targeting `main` must clear:
    2026-07-28 — see *Making `pr-task-gate` binding (required-by-name)* in
    [branch-protection-and-overrides.md](branch-protection-and-overrides.md).
 
-8. **`reland-check` CI job** — `.github/workflows/reland-check.yml`. **Advisory
-   only** (`continue-on-error: true`): flags when a PR changes files a
+8. **`PR meta gates` re-land advisory** — steps of `.github/workflows/pr-meta.yml`
+   (its own `reland-check.yml` until 2026-12-06). **Advisory only**, it never
+   blocks: flags when a PR changes files a
    recently-closed task already landed. Each task's `content.landed.files`
    digest is written at close (the land-digest close path); the check diffs the
    PR's changed files against every closed task's digest. Two dampers keep it
@@ -307,7 +307,7 @@ is harmless:
   halves are load-bearing, and this is why: for a `continue-on-error` job
   `needs.<job>.result` reads `success` even when it failed, so an advisory job
   wired into an aggregator's `needs:` would launder its own red into a green
-  required context. Today the class holds `reland-check`, `sobelow`,
+  required context. Today the class holds `sobelow`,
   `boundary-gate`, `lighthouse`, `gofmt` and `required-checks-drift` — a red run
   of any of them cannot stop a merge. `format` **left this class on 2026-09-04**
   (#15971): it dropped `continue-on-error` FIRST, precisely so the laundering
