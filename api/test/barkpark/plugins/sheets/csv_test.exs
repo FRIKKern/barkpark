@@ -325,7 +325,10 @@ defmodule Barkpark.Plugins.Sheets.CsvTest do
     # in A1 that begins with U+FEFF would put its `=` first. Zero-width
     # characters, spaces, NBSP and a line feed are looked through the same way.
     test "a trigger hidden behind a BOM, zero-width char or whitespace is still prefixed" do
-      leads = ["﻿", "​", "⁠", " ", " ", "\n", "﻿ "]
+      # BOM, zero-width space, word joiner, space, NBSP, line feed, BOM + space
+      leads =
+        [[0xFEFF], [0x200B], [0x2060], [?\s], [0xA0], [?\n], [0xFEFF, ?\s]]
+        |> Enum.map(&List.to_string/1)
 
       for lead <- leads, sep <- [",", ";", "\t"] do
         value = lead <> "=HYPERLINK(1)"
