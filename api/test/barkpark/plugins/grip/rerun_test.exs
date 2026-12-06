@@ -398,9 +398,8 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
     ]
 
     for command <- @hidden do
-      test "HIDDEN-COMMAND: #{inspect(command)}" do
-        assert {:error, message} = Rerun.screen(unquote(command))
-        assert message =~ "HIDDEN-COMMAND"
+      test "refused (hidden command): #{inspect(command)}" do
+        assert {:error, _message} = Rerun.screen(unquote(command))
       end
     end
 
@@ -483,9 +482,8 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
     ]
 
     for command <- @not_allowlisted do
-      test "NOT-ALLOWLISTED: #{inspect(command)}" do
-        assert {:error, message} = Rerun.screen(unquote(command))
-        assert message =~ "NOT-ALLOWLISTED"
+      test "refused (not a read): #{inspect(command)}" do
+        assert {:error, _message} = Rerun.screen(unquote(command))
       end
     end
 
@@ -511,9 +509,8 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
     ]
 
     for command <- @write_shaped do
-      test "WRITE-SHAPED: #{inspect(command)}" do
-        assert {:error, message} = Rerun.screen(unquote(command))
-        assert message =~ "WRITE-SHAPED"
+      test "refused (write): #{inspect(command)}" do
+        assert {:error, _message} = Rerun.screen(unquote(command))
       end
     end
 
@@ -523,7 +520,6 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       ~s(grep -n "a ; b & c" api/lib/barkpark.ex),
       "grep -n '$(rm -rf b)' api/lib/barkpark.ex",
       "grep -n '`x` ${y} $z #c' api/lib/barkpark.ex",
-      ~S(grep -n a\;b api/lib/barkpark.ex),
       # compounds whose every segment is a read
       "cd api && grep -rn before_publish lib | head -5",
       "git log --oneline | head -5",
@@ -531,8 +527,6 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "find api/lib -name '*.ex'",
       "sed -n '1,20p' api/mix.exs",
       "sed 's/a/b/g' api/mix.exs",
-      "CC=clang mix test test/x_test.exs",
-      "CC=/usr/bin/clang mix test test/x_test.exs",
       "curl -s -o /dev/null -w '%{http_code}' https://example.com/",
       "sort -k1,1 a.txt",
       "uniq -c a.txt",
@@ -541,7 +535,9 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "gh api repos/o/r/pulls/1",
       "bp task get x -o json",
       "sed -n '/[0-9]/p' api/mix.exs",
-      "MIX_ENV=test mix test test/x_test.exs 2>&1",
+      "mix test test/x_test.exs --only integration 2>&1",
+      "git log --oneline -5 --format='%h %s'",
+      "grep -rn --include='*.ex' before_publish api/lib",
       "ssh -o BatchMode=yes -i ~/.ssh/k root@example.com uptime",
       "ssh root@89.167.28.206 'systemctl is-active barkpark'",
       "ssh root@example.com 'docker ps'"
@@ -550,6 +546,42 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
     for command <- @admitted do
       test "admitted: #{inspect(command)}" do
         assert Rerun.screen(unquote(command)) == :ok
+      end
+    end
+  end
+
+  describe "screen/1 — fail closed: one refusal per class, never evaluated" do
+    @classes [
+      {"a `$` outside single quotes", "grep -n x $HOME/a.txt"},
+      {"a `$` inside double quotes", ~s(grep -n "cost $5" a.txt)},
+      {"a backtick", "grep -n `id` a.txt"},
+      {"${…}", "grep -n ${x} a.txt"},
+      {"<( … )", "diff <(cat a.txt) b.txt"},
+      {">( … )", "cat a.txt >(cat)"},
+      {"a glob in the command position", "ca? a.txt"},
+      {"eval", "eval cat a.txt"},
+      {"source", "source x.sh"},
+      {"`.`", ". x.sh"},
+      {"exec", "exec cat a.txt"},
+      {"xargs", "cat list.txt | xargs cat"},
+      {"env", "env cat a.txt"},
+      {"an env prefix", "MIX_ENV=test mix test"},
+      {"an env prefix after &&", "cd api && MIX_ENV=test mix test"},
+      {"an unknown npm option", "npm --editor ls install left-pad"},
+      {"an unknown curl option", "curl --frobnicate https://example.com/"},
+      {"an abbreviated option", "sort --rev a.txt"},
+      {"a cluster with an unlisted letter", "grep -rnK x a.txt"},
+      {"an unknown go flag", "go test -exec=sh ./..."},
+      {"an unknown find predicate", "find . -newerXY a"},
+      {"a backslash escape", ~S(grep -n a\;b a.txt)},
+      {"a quote opening mid-word", "fi''nd . -name x"},
+      {"a quote closing into more word", "grep 'a'b a.txt"}
+    ]
+
+    for {class, command} <- @classes do
+      test "#{class}: #{inspect(command)}" do
+        assert {:error, message} = Rerun.screen(unquote(command))
+        assert message =~ ~r/HIDDEN-COMMAND|NOT-A-COMMAND/
       end
     end
   end

@@ -35,13 +35,18 @@ defmodule Barkpark.Plugins.Grip.Rerun do
            another" is refused here too: `;`, a lone `&` (and `|&`, `&>`),
            any newline or control byte, `$( )`, backticks, `<( )`, `>( )`,
            input redirection and here-docs/here-strings, subshells;
-         * and more that it admits: ANY parameter expansion (`$X`, `${…}`,
-           including bash's `${ cmd; }`), `$'…'`/`$"…"` quoting, a `#`
-           comment, brace groups/expansion, a glob inside a flag, and
-           exec-shaped flags of admitted heads (`find -exec`, `rg --pre`,
-           `sort --compress-program`, `git grep -O`, `git -c`, sed's `e`/`w`,
-           `go test -exec`, …) — long options matched on any abbreviation,
-           because GNU getopt and git accept one.
+         * and, FAIL-CLOSED, everything a plain tokenizer is unsure of: any
+           `$` outside single quotes (no expansion is evaluated), any
+           backslash escape, a quote opening or closing mid-word, a `#`
+           comment, `!`, brace groups/expansion, a glob in the command
+           position or inside a flag, any environment prefix, and the
+           builtins and wrappers that run another command (`eval`,
+           `source`, `.`, `exec`, `xargs`, `env`, `sudo`, `timeout`, …);
+         * and every admitted tool carries an OPTION ALLOWLIST: an option
+           not on its read list — an unknown flag, an abbreviation, a
+           cluster with an unlisted letter — is refused, never evaluated.
+           Four review rounds each found a flag that ran a program; the
+           list is the answer to that, not one more flag rule.
 
        `&&`, `||` and `|` are SPLIT, and every segment is screened on its
        own; the level of a compound is the strongest of its segments and of
@@ -186,15 +191,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   @remote_only ~w(uptime df free ps hostname uname whoami id systemctl journalctl docker)
   @remote_heads @remote_only ++ (@admitted_heads -- ~w(ssh cd))
 
-  # Environment-assignment prefixes, mirrored from screen.mjs's
-  # ENV_INERT_NAMES: a prefix like GIT_PAGER=, PAGER=, NODE_OPTIONS=,
-  # LESSOPEN= or PATH= changes WHICH PROGRAM the admitted head runs. CC/CXX
-  # name a program cgo executes, so their value is a bare name or an absolute
-  # path, never a script beside the checkout.
-  @env_inert_names ~w(MIX_ENV MIX_TARGET MIX_TEST_PARTITION CC CXX)
-  @env_program_names ~w(CC CXX)
-  @env_program_value ~r{^(/(s?bin|usr/s?bin|usr/local/bin|opt/homebrew/bin)/)?((clang|gcc|cc)(\+\+)?|[gc]\+\+)$}
-  @env_plain_value ~r/^[\w.:-]*$/
+  # Environment-assignment prefixes are refused outright, wherever they sit:
+  # a prefix like GIT_PAGER=, PAGER=, NODE_OPTIONS=, CC= or PATH= changes WHICH
+  # PROGRAM the admitted head runs, and no list of "inert" names has held up.
 
   # ─── shapes ─────────────────────────────────────────────────────────────
 
@@ -485,6 +484,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     {~r/[<>]\(/, "a process substitution (<( ) or >( ))"},
     {~r/\$\{/, "a braced parameter expansion (${…} — bash runs `${ cmd; }`)"},
     {~r/\$\[/, "an arithmetic expansion ($[…] can index into a command)"},
+    {~r/\$/, "a `$` outside single quotes (no expansion is evaluated; quote a literal $)"},
+    {~r/\\/, "a backslash escape outside single quotes (the plain tokenizer does not model it)"},
     {~r/!/, "an unquoted ! (history expansion rewrites the line in an interactive shell)"},
     {~r/\$[A-Za-z_0-9@*#?$!-]/, "a parameter expansion ($NAME expands to text never screened)"},
     {~r/\$['"]/, "$'…' or $\"…\" quoting (its escapes can spell any byte)"},
@@ -499,6 +500,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     cond do
       Regex.match?(@control_byte, command) ->
         "a newline or control character (one rerun is one line)"
+
+      odd_quoting?(command) ->
+        "a quote that opens or closes mid-word (only a plain spelling is read)"
 
       why = first_hidden_shape(mask) ->
         why
@@ -526,6 +530,12 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     |> String.contains?(">")
   end
 
+  # Builtins and wrappers whose job is to run ANOTHER command.
+  @runs_another ~w(
+    eval source . exec xargs env command builtin nohup sudo doas timeout time nice
+    setsid chroot su
+  )
+
   # ONE segment, as argv after the shell's own quote removal. Every rule
   # reads that argv — the words the program will actually receive — so
   # `fi''nd . -ex''ec …` is `find . -exec …` here exactly as it is to sh.
@@ -536,17 +546,23 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       |> shell_words()
       |> Enum.drop_while(&(&1 == "!"))
 
-    case strip_assignments(words) do
-      {:error, why} ->
-        not_allowlisted(why)
+    case words do
+      [] ->
+        nil
 
-      {:ok, []} ->
-        not_allowlisted("a bare environment assignment is not a command")
-
-      {:ok, [head | args]} ->
+      [head | args] ->
         allowed = if where == :remote, do: @remote_heads, else: @admitted_heads
 
         cond do
+          Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*=/, head) ->
+            exec_shaped("an environment prefix (#{head}) changes what the head runs")
+
+          head in @runs_another ->
+            exec_shaped("`#{head}` runs a command the screen does not read")
+
+          Regex.match?(~r/[*?\[]/, head) ->
+            exec_shaped("a glob in the command position expands to an unknown program")
+
           String.contains?(head, "/") ->
             not_allowlisted(
               "the head #{inspect(head)} is a path — a path-headed command runs " <>
@@ -560,10 +576,29 @@ defmodule Barkpark.Plugins.Grip.Rerun do
             )
 
           true ->
-            head_rule(head, args, where)
+            options_reason(head, args) || head_rule(head, args, where)
         end
     end
   end
+
+  # A quote that opens mid-word (`fi''nd`, `-ex''ec`) or closes into more word
+  # is a spelling only a full shell model can read; the plain tokenizer
+  # refuses it. A quote may open at a word start or right after `=`
+  # (`--format='%H'`), and must close at a word end.
+  defp odd_quoting?(command), do: odd_quote(String.to_charlist(command), nil, ?\s)
+
+  defp odd_quote([], _quote, _prev), do: false
+
+  defp odd_quote([q | rest], nil, prev) when q in [?', ?"] do
+    if prev in [?\s, ?\t, ?=, ?|, ?&], do: odd_quote(rest, q, q), else: true
+  end
+
+  defp odd_quote([q | rest], q, _prev), do: quote_closed(rest)
+  defp odd_quote([c | rest], quote, _prev), do: odd_quote(rest, quote, c)
+
+  defp quote_closed([]), do: false
+  defp quote_closed([c | _] = rest) when c in [?\s, ?\t, ?|, ?&], do: odd_quote(rest, nil, ?\s)
+  defp quote_closed(_), do: true
 
   defp not_allowlisted(why), do: {:error, "NOT-ALLOWLISTED: #{why}"}
 
@@ -573,32 +608,391 @@ defmodule Barkpark.Plugins.Grip.Rerun do
        "command it did not inspect"}
   end
 
-  defp strip_assignments([word | rest] = words) do
-    case Regex.run(~r/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/s, word) do
-      [_, name, value] ->
-        cond do
-          name not in @env_inert_names ->
-            {:error,
-             "environment assignment #{inspect(name <> "=")} is not on the inert " <>
-               "allowlist (#{Enum.join(@env_inert_names, ", ")}) — a prefix like " <>
-               "GIT_PAGER=, PAGER=, NODE_OPTIONS= or PATH= changes WHICH PROGRAM the head runs"}
 
-          name in @env_program_names and not Regex.match?(@env_program_value, value) ->
-            {:error, "#{name}=#{value} must be a bare program name or a system bin path"}
+  # ─── option allowlists: an option not listed for its tool is REFUSED ────
+  #
+  # Four review rounds each found a high by teaching the screen one more way
+  # a flag can hide a program or a write. That is the design signal: proving
+  # a command safe by modelling every tool's option parser keeps leaking. So
+  # each admitted tool names the options a READ uses, and anything else —
+  # an unknown flag, an abbreviation, a cluster with an unlisted letter — is
+  # refused without trying to work out what it does. Only exact long names
+  # match; a value-taking short letter takes the rest of its cluster or the
+  # next word, exactly as getopt does.
+  #
+  # One line per (tool, field); a tool may span several lines. Fields:
+  # short = boolean letters, value = value-taking letters, long = boolean long
+  # options, longval = long options taking a value. Kept as text so the list
+  # reads as a table.
+  @option_table """
+    cat | short | AbeEnstTuv
+    cat | long | --number --number-nonblank --show-all --show-ends --show-tabs --squeeze-blank
+    head | short | qv
+    head | value | nc
+    head | long | --quiet --silent --verbose
+    head | longval | --lines --bytes
+    tail | short | qv
+    tail | value | nc
+    tail | long | --quiet --silent --verbose
+    tail | longval | --lines --bytes
+    cut | short | sn
+    cut | value | dfcb
+    cut | long | --only-delimited --complement
+    cut | longval | --delimiter --fields --characters --bytes --output-delimiter
+    sort | short | bdfghiMnrRsuVzcC
+    sort | value | kt
+    sort | long | --numeric-sort --reverse --unique --general-numeric-sort --human-numeric-sort
+    sort | long | --version-sort --ignore-case --stable --check --zero-terminated
+    sort | long | --ignore-leading-blanks --dictionary-order --month-sort --random-sort
+    sort | longval | --key --field-separator
+    uniq | short | cdDiuz
+    uniq | value | fsw
+    uniq | long | --count --repeated --ignore-case --unique --zero-terminated
+    uniq | longval | --skip-fields --skip-chars --check-chars
+    wc | short | clmwL
+    wc | long | --bytes --lines --chars --words --max-line-length
+    ls | short | 1aAbBcCdfFghHiklLmnNopqQrRsStuUvxX
+    ls | long | --all --almost-all --human-readable --group-directories-first --full-time
+    ls | long | --classify --directory --recursive --reverse
+    ls | longval | --sort --time --color --time-style
+    stat | short | LtxsrqnF
+    stat | value | cf
+    stat | long | --dereference --terse --file-system
+    stat | longval | --format --printf
+    file | short | biLhknNrs
+    file | long | --brief --mime --mime-type --mime-encoding --dereference --no-dereference
+    file | long | --keep-going
+    diff | short | abBcdiNqrstTuwyEZp
+    diff | value | UCx
+    diff | long | --brief --recursive --ignore-all-space --ignore-space-change
+    diff | long | --ignore-blank-lines --ignore-case --new-file --side-by-side --text
+    diff | long | --report-identical-files --strip-trailing-cr --suppress-common-lines --unified
+    diff | long | --context --minimal --expand-tabs
+    diff | longval | --color --label --exclude
+    jq | short | rjcnseSCMaR
+    jq | long | --raw-output --join-output --compact-output --null-input --slurp --exit-status
+    jq | long | --sort-keys --color-output --monochrome-output --ascii-output --raw-input --tab
+    jq | long | --seq
+    jq | longval | --indent
+    grep | short | abcEFGhHiIlLnoqrRsuvVwxyzZPU
+    grep | value | efmABCdD
+    grep | long | --count --files-with-matches --files-without-match --ignore-case
+    grep | long | --invert-match --line-number --recursive --dereference-recursive --word-regexp
+    grep | long | --line-regexp --fixed-strings --extended-regexp --basic-regexp --perl-regexp
+    grep | long | --only-matching --quiet --silent --no-filename --with-filename --null --text
+    grep | long | --byte-offset --no-messages --null-data
+    grep | longval | --include --exclude --exclude-dir --max-count --after-context
+    grep | longval | --before-context --context --color --colour --binary-files --regexp --file
+    grep | longval | --directories --devices
+    rg | short | iSsnNlcvwxFUuHhPqL0o
+    rg | value | egtTmABCMjr
+    rg | long | --files --files-with-matches --files-without-match --count --count-matches
+    rg | long | --ignore-case --smart-case --case-sensitive --fixed-strings --word-regexp
+    rg | long | --line-regexp --line-number --no-line-number --hidden --no-ignore
+    rg | long | --no-ignore-vcs --json --vimgrep --only-matching --multiline --follow --heading
+    rg | long | --no-heading --trim --invert-match --pcre2 --no-messages --null --with-filename
+    rg | long | --no-filename --quiet --stats
+    rg | longval | --type --type-not --glob --iglob --max-count --context --after-context
+    rg | longval | --before-context --max-depth --sort --sortr --color --regexp --max-columns
+    rg | longval | --threads --max-filesize --replace
+    ag | short | iswvlLcQfuUtSHn
+    ag | value | GABCm
+    ag | long | --ignore-case --literal --word-regexp --files-with-matches
+    ag | long | --files-without-matches --count --hidden --skip-vcs-ignores --unrestricted
+    ag | long | --smart-case --case-sensitive --nocolor --nogroup --noheading --vimgrep --follow
+    ag | longval | --depth --ignore --context --after --before --file-search-regex --max-count
+    tree | short | adfilsphugDFqNCnJx
+    tree | value | LPI
+    tree | long | --noreport --dirsfirst --du --prune --gitignore
+    tree | longval | --charset --filelimit --sort
+    cd | none |
+    curl | short | sSfiILkv46gGNn
+    curl | value | HAumwXerbxoyY
+    curl | long | --silent --show-error --fail --fail-with-body --include --head --location
+    curl | long | --insecure --verbose --compressed --globoff --http1.1 --http2 --http3
+    curl | long | --no-progress-meter --ipv4 --ipv6 --no-buffer --get --netrc --location-trusted
+    curl | long | --raw --no-keepalive --path-as-is
+    curl | longval | --header --user-agent --user --max-time --connect-timeout --retry
+    curl | longval | --retry-delay --retry-max-time --write-out --request --referer --range
+    curl | longval | --cookie --output --url --proxy --connect-to --resolve --limit-rate
+    curl | longval | --max-filesize --speed-time --speed-limit
+    gh | short | ci
+    gh | value | RqLsSBHtXpA
+    gh | long | --comments --include --paginate --silent --verbose --log --log-failed
+    gh | long | --exit-status
+    gh | longval | --json --jq --template --repo --limit --state --search --author --label
+    gh | longval | --base --head --job --workflow --branch --status --hostname --method --header
+    gh | longval | --cache --event --user --assignee --app --created --commit --sort --order
+    gh | longval | --owner --language --visibility --topic --attempt
+    bp | value | osdwp
+    bp | long | --json --all --help
+    bp | longval | --limit --offset --match --status --dataset --workspace --project --server
+    bp | longval | --type --fields --sort --order
+    npm | short | aglp
+    npm | long | --json --all --long --parseable --global --no-color
+    npm | longval | --depth --omit --include
+    pnpm | short | rgPD
+    pnpm | long | --json --long --recursive --dev --prod --global
+    pnpm | longval | --depth
+    mix test | long | --trace --failed --stale --warnings-as-errors --color --no-color
+    mix test | longval | --only --exclude --include --seed --max-failures --timeout --slowest
+    mix test | longval | --repeat-until-failure
+    git log | short | pi
+    git log | value | nSG
+    git log | long | --oneline --graph --decorate --stat --shortstat --name-only --name-status
+    git log | long | --patch --abbrev-commit --no-merges --merges --first-parent --reverse --all
+    git log | long | --follow --numstat --no-color
+    git log | longval | --max-count --since --until --after --before --author --committer --grep
+    git log | longval | --format --pretty --date --decorate
+    git show | short | sp
+    git show | long | --stat --name-only --name-status --oneline --no-patch --patch
+    git show | long | --abbrev-commit --numstat --shortstat --no-color
+    git show | longval | --format --pretty --date
+    git diff | short | wMR
+    git diff | value | U
+    git diff | long | --stat --name-only --name-status --cached --staged --numstat --shortstat
+    git diff | long | --ignore-all-space --exit-code --quiet --check --word-diff --no-color
+    git diff | long | --minimal
+    git diff | longval | --unified --diff-filter --color
+    git status | short | sbu
+    git status | long | --short --branch --porcelain --ignored
+    git status | longval | --porcelain --untracked-files
+    git grep | short | nilcwEFPhHIvo
+    git grep | value | e
+    git grep | long | --count --name-only --cached --line-number --ignore-case --word-regexp
+    git grep | long | --extended-regexp --fixed-strings --invert-match --only-matching
+    git ls-files | short | cmodisz
+    git ls-files | long | --cached --modified --others --deleted --ignored --exclude-standard
+    git ls-files | long | --stage --error-unmatch
+    git ls-tree | short | rdtlz
+    git ls-tree | long | --name-only --full-tree --long
+    git rev-parse | short | q
+    git rev-parse | long | --abbrev-ref --short --verify --show-toplevel --git-dir
+    git rev-parse | long | --is-inside-work-tree --symbolic-full-name --quiet
+    git rev-parse | longval | --short
+    git rev-list | short | n
+    git rev-list | long | --count --all --left-right --merges --no-merges --first-parent
+    git rev-list | long | --reverse
+    git rev-list | longval | --max-count --since --until
+    git cat-file | short | tspe
+    git blame | short | wMCesl
+    git blame | value | L
+    git blame | long | --porcelain --line-porcelain
+    git describe | long | --tags --always --long --exact-match --dirty
+    git describe | longval | --abbrev
+    git shortlog | short | snec
+    git shortlog | long | --summary --numbered --email
+    git shortlog | longval | --since --until
+    git merge-base | long | --is-ancestor --all --fork-point
+    git name-rev | long | --name-only --tags
+    git for-each-ref | long | --contains --merged
+    git for-each-ref | longval | --format --sort --count --points-at
+    git show-ref | short | sq
+    git show-ref | long | --heads --tags --verify --hash
+    git count-objects | short | vH
+    git whatchanged | short | p
+    git whatchanged | value | n
+    git whatchanged | long | --oneline --stat --no-merges --reverse
+    git whatchanged | longval | --max-count --since --until --author --format --pretty
+    git check-ignore | short | vnq
+    git check-ignore | long | --no-index --verbose --quiet
+    uptime | short | ps
+    df | short | hHkiTPlam
+    df | long | --human-readable --inodes --print-type --local --all
+    free | short | hmgbktwl
+    free | long | --human --mega --giga --total --wide
+    ps | short | aeuxfwlHjAcrT
+    ps | value | opU
+    ps | long | --forest --no-headers
+    ps | longval | --sort --format
+    hostname | none |
+    uname | short | asnrvmpio
+    whoami | none |
+    id | short | ugnGrZ
+    systemctl | short | alq
+    systemctl | value | pnot
+    systemctl | long | --no-pager --all --full --plain --no-legend --failed
+    systemctl | longval | --type --state --property --lines --output
+    journalctl | short | xrqkb
+    journalctl | value | unpoSU
+    journalctl | long | --no-pager --reverse --quiet --all --utc --no-hostname --merge
+    journalctl | longval | --unit --lines --since --until --priority --output --identifier
+    journalctl | longval | --grep --user-unit --field
+    docker | short | aqs
+    docker | value | fn
+    docker | long | --all --quiet --no-trunc --size --timestamps --details
+    docker | longval | --format --filter --tail --since --until --type --last
+  """
 
-          name not in @env_program_names and not Regex.match?(@env_plain_value, value) ->
-            {:error, "#{name}=#{value} is not a plain value"}
+  @options @option_table
+           |> String.split("\n", trim: true)
+           |> Enum.reduce(%{}, fn line, acc ->
+             [key, field, list] = line |> String.split("|") |> Enum.map(&String.trim/1)
+             {b, v, bl, vl} = Map.get(acc, key, {"", "", [], []})
 
-          true ->
-            strip_assignments(rest)
-        end
+             entry =
+               case field do
+                 "short" -> {b <> list, v, bl, vl}
+                 "value" -> {b, v <> list, bl, vl}
+                 "long" -> {b, v, bl ++ String.split(list), vl}
+                 "longval" -> {b, v, bl, vl ++ String.split(list)}
+                 "none" -> {b, v, bl, vl}
+               end
 
-      _ ->
-        {:ok, words}
+             Map.put(acc, key, entry)
+           end)
+
+  # Go flags are single-dash long names (`-run`, `-count=1`), one list per verb.
+  @go_test_bools ~w(v short race cover benchmem failfast json)
+  @go_test_values ~w(
+    run count timeout tags bench benchtime p cpu parallel list skip vet covermode
+    coverpkg mod shuffle
+  )
+  @go_options %{
+    "test" => {@go_test_bools, @go_test_values},
+    "vet" => {~w(json v), ~w(tags mod)},
+    "list" => {~w(m json deps test versions u e find retracted), ~w(f tags mod)},
+    "version" => {~w(m v json), []},
+    "env" => {~w(json), []},
+    "doc" => {~w(all short src u c cmd), []}
+  }
+
+  # find's predicates, read-only ones only (no -exec, -delete, -fprint, -ok).
+  @find_bool ~w(
+    -empty -print -print0 -prune -not -o -a -and -or -follow -L -P -H -xdev
+    -true -false -readable -writable -executable -depth -ls
+  )
+  @find_parens ["(", ")"]
+  @find_value ~w(
+    -name -iname -path -ipath -type -maxdepth -mindepth -newer -mtime -mmin
+    -atime -amin -ctime -cmin -size -regex -iregex -perm -user -group -lname -links
+    -samefile -wholename -iwholename
+  )
+
+  # Heads with their own complete parsers (sed's flag list, ssh's option walk).
+  @own_parser ~w(sed ssh)
+
+  defp options_reason(head, args) do
+    cond do
+      head in @own_parser -> nil
+      head == "find" -> find_options(args)
+      head == "go" -> go_options(args)
+      true -> head |> option_key(args) |> generic_options()
     end
   end
 
-  defp strip_assignments([]), do: {:ok, []}
+  defp option_key("git", args), do: git_option_key(args)
+  defp option_key("mix", ["test" | rest]), do: {"mix test", rest}
+  defp option_key(head, ["-" <> _ | _] = args) when head in ~w(npm pnpm gh), do: {head, args}
+  defp option_key(head, [_verb | rest]) when head in ~w(npm pnpm gh), do: {head, rest}
+  defp option_key(head, args), do: {head, args}
+
+  defp git_option_key(["-C", _dir | rest]), do: git_option_key(rest)
+
+  defp git_option_key([flag | rest]) when flag in ~w(--no-pager -P --no-optional-locks),
+    do: git_option_key(rest)
+
+  defp git_option_key([verb | rest]), do: {"git " <> verb, rest}
+  defp git_option_key([]), do: {"git", []}
+
+  defp generic_options({key, args}) do
+    case Map.fetch(@options, key) do
+      {:ok, spec} -> walk_options(args, spec, key)
+      # No list means no option is known safe: only plain operands pass.
+      :error -> walk_options(args, {"", "", [], []}, key)
+    end
+  end
+
+  defp walk_options([], _spec, _key), do: nil
+  defp walk_options(["--" | _], _spec, _key), do: nil
+  defp walk_options(["-" | rest], spec, key), do: walk_options(rest, spec, key)
+
+  defp walk_options(["--" <> _ = word | rest], {_, _, bools, values} = spec, key) do
+    {name, inline} = split_long(word)
+
+    cond do
+      inline == nil and name in bools -> walk_options(rest, spec, key)
+      inline != nil and name in values -> walk_options(rest, spec, key)
+      inline == nil and name in values -> walk_options(Enum.drop(rest, 1), spec, key)
+      true -> unknown_option(key, word)
+    end
+  end
+
+  defp walk_options(["-" <> cluster = word | rest], spec, key) do
+    if numeric_count?(key, cluster) do
+      walk_options(rest, spec, key)
+    else
+      walk_cluster(String.graphemes(cluster), rest, spec, key, word)
+    end
+  end
+
+  defp walk_options([_operand | rest], spec, key), do: walk_options(rest, spec, key)
+
+  defp walk_cluster([], rest, spec, key, _word), do: walk_options(rest, spec, key)
+
+  defp walk_cluster([letter | more], rest, {bools, values, _, _} = spec, key, word) do
+    cond do
+      String.contains?(bools, letter) ->
+        walk_cluster(more, rest, spec, key, word)
+
+      String.contains?(values, letter) and more == [] ->
+        walk_options(Enum.drop(rest, 1), spec, key)
+
+      String.contains?(values, letter) ->
+        walk_options(rest, spec, key)
+
+      true ->
+        unknown_option(key, word)
+    end
+  end
+
+  # `head -5`, `grep -3`, `git log -10`: a bare count.
+  defp numeric_count?(key, cluster),
+    do: key in ["head", "tail", "grep", "git log"] and Regex.match?(~r/^\d+$/, cluster)
+
+  defp unknown_option(key, word) do
+    exec_shaped(
+      "#{key} option #{inspect(word)} is not on that tool's read list — " <>
+        "unknown options are refused, not evaluated"
+    )
+  end
+
+  defp go_options([verb | args]) do
+    case Map.fetch(@go_options, verb) do
+      {:ok, {bools, values}} -> walk_go(args, bools, values, verb)
+      :error -> nil
+    end
+  end
+
+  defp go_options([]), do: nil
+
+  defp walk_go([], _bools, _values, _verb), do: nil
+  defp walk_go(["--" | _], _bools, _values, _verb), do: nil
+
+  defp walk_go(["-" <> _ = word | rest], bools, values, verb) do
+    name = go_flag_name(word)
+    inline? = String.contains?(word, "=")
+
+    cond do
+      name in bools -> walk_go(rest, bools, values, verb)
+      name in values and inline? -> walk_go(rest, bools, values, verb)
+      name in values -> walk_go(Enum.drop(rest, 1), bools, values, verb)
+      true -> unknown_option("go " <> verb, word)
+    end
+  end
+
+  defp walk_go([_operand | rest], bools, values, verb), do: walk_go(rest, bools, values, verb)
+
+  defp find_options([]), do: nil
+
+  defp find_options([word | rest]) do
+    cond do
+      word in @find_bool or word in @find_parens -> find_options(rest)
+      word in @find_value -> find_options(Enum.drop(rest, 1))
+      String.starts_with?(word, "-") -> unknown_option("find", word)
+      true -> find_options(rest)
+    end
+  end
 
   # ─── per-head rules: the flags and verbs that run ANOTHER program ───────
 
@@ -1798,7 +2192,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp step(_, _, :ansi, f, b), do: {1, [?x], :ansi, f, b}
 
   # double quotes: `$` expansions and backticks stay live
-  defp step([?\\, _ | _], _, :double, f, b), do: {2, [?x, ?x], :double, f, b}
+  defp step([?\\, _ | _], _, :double, f, b), do: {2, [?\\, ?x], :double, f, b}
   defp step([?" | _], _, :double, f, b), do: {1, [?"], :plain, f, b}
 
   defp step([?$, ?( | _], pos, :double, f, b),
@@ -1807,11 +2201,13 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp step([?$, c | _], _, :double, f, b) when c in @expansion_start,
     do: {2, [?$, c], :double, f, b}
 
+  defp step([?$ | _], _, :double, f, b), do: {1, [?$], :double, f, b}
+
   defp step([?` | _], pos, :double, f, b), do: {1, [?`], :plain, tick(f, :double, pos), b}
   defp step(_, _, :double, f, b), do: {1, [?x], :double, f, b}
 
   # unquoted
-  defp step([?\\, _ | _], _, :plain, f, b), do: {2, [?x, ?x], :plain, f, b}
+  defp step([?\\, _ | _], _, :plain, f, b), do: {2, [?\\, ?x], :plain, f, b}
   defp step([?' | _], _, :plain, f, b), do: {1, [?'], :single, f, b}
   defp step([?" | _], _, :plain, f, b), do: {1, [?"], :double, f, b}
   defp step([?$, ?' | _], _, :plain, f, b), do: {2, [?$, ?'], :ansi, f, b}
