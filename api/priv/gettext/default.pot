@@ -15724,56 +15724,6 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
-msgid "New task"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
-#, elixir-autogen, elixir-format
-msgid "Create new task"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Task title"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Tag"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Choose a tag"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Strength"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Why this tag"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Discard"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Create Task"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
-#, elixir-autogen, elixir-format
-msgid "Title is required"
-msgstr ""
-
-#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
-#, elixir-autogen, elixir-format
 msgid "Change status"
 msgstr ""
 
@@ -16310,4 +16260,134 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/schedule_publish.ex
 #, elixir-autogen, elixir-format
 msgid "The schedule could not be cancelled."
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Open calendar"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select date"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Month"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to previous year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to next year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select time"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Set to current time"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Document unavailable"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Not found"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_menu.ex lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Are you sure you want to discard all changes since last published?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "New task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Create new task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Task title"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Tag"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Choose a tag"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Strength"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Why this tag"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Discard"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
+#, elixir-autogen, elixir-format
+msgid "Create Task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Title is required"
 msgstr ""

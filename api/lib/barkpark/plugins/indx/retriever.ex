@@ -52,17 +52,18 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   require Logger
 
   alias Barkpark.Content
-  alias Barkpark.Plugins.Indx.{Client, Indexer}
+  alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
 
   @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
-  def search(scope, parsed, config, opts) when is_binary(scope) do
+  def search(scope, parsed, _config, opts) when is_binary(scope) do
     text = query_text(parsed)
     # The live dataset is addressed by the TENANT-PARTITIONED index key, not by
     # the raw dataset string: co-tenants share the string `production`, so
     # reading the pointer by scope alone handed workspace B whatever index
     # workspace A last swapped in (`Indexer` moduledoc, "Index identity").
-    dataset = Indexer.current_dataset(Indexer.index_key(scope, opts))
+    index_key = Indexer.index_key(scope, opts)
+    dataset = Indexer.current_dataset(index_key)
 
     # An empty `text` is NOT short-circuited: Indx's empty-query mode is the
     # browse listing (the finder's landing), which still returns records. Only a
@@ -72,7 +73,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         {[], 0, %{}}
 
       true ->
-        do_search(scope, dataset, text, parsed, config, opts)
+        do_search(scope, index_key, dataset, text, parsed, opts)
     end
   end
 
@@ -85,7 +86,12 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   # AFTERWARDS. 200 is the engine's max page and covers the demo corpus whole.
   @candidate_pool 200
 
-  defp do_search(scope, dataset, text, parsed, _config, opts) do
+  # Outcome counters are kept under `index_key`, the TENANT-PARTITIONED key
+  # the live pointer was just read by: co-tenants sharing a dataset name
+  # search different indexes, so one tenant's fallbacks and last error must
+  # not pool with (or be readable as) another's. The key carries a digest,
+  # never a tenant id (`Indexer.index_key/2`).
+  defp do_search(scope, index_key, dataset, text, parsed, opts) do
     client = Keyword.get(opts, :client, Client)
     display_limit = Keyword.get(opts, :limit, 50)
     pool = display_limit |> max(@candidate_pool) |> min(@candidate_pool)
@@ -104,16 +110,18 @@ defmodule Barkpark.Plugins.Indx.Retriever do
       # wide pool never costs 200 authoritative re-reads per keystroke.
       ranked =
         indx_docs
+        |> keep_types(Keyword.get(opts, :type), Keyword.get(opts, :types))
         |> keep_perspective(Keyword.get(opts, :perspective, :published), scope, opts)
         |> reject_excluded(parsed)
         |> rerank_by_title(parsed)
 
       hits =
         ranked
+        |> Enum.drop(clamp_offset(Keyword.get(opts, :offset, 0)))
         |> Enum.take(display_limit)
         |> hydrate_documents(scope, opts)
 
-      Barkpark.Plugins.Indx.Monitor.record_success(scope, %{dataset: dataset})
+      Monitor.record_success(index_key, %{dataset: dataset})
 
       {hits, total_for(ranked, scope, opts), %{}}
     else
@@ -122,7 +130,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         # Monitor counts the outcome + remembers the last error per scope;
         # a telemetry event lets a handler surface this to logs/Datadog.
         Logger.warning("Indx.Retriever: search failed for #{dataset}: #{inspect(err)}")
-        Barkpark.Plugins.Indx.Monitor.record_fallback(scope, err, %{dataset: dataset})
+        Monitor.record_fallback(index_key, err, %{dataset: dataset})
         {[], 0, %{}}
     end
   end
@@ -183,6 +191,28 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   # unlikely-by-default, not impossible, and is not a property this module
   # can check.
   # `Barkpark.Plugins.Indx.RetrieverDropsEngineFacetsTest` reds if it comes back.
+
+  # `:type` and `:types`, as `DocumentsRetriever` applies them in SQL: a hit
+  # must match `:type` when one is given AND sit in `:types` when that list is
+  # non-empty. Read off the light index record's `_type` before the count, so
+  # `?engine=indx&type=post` neither shows nor counts another type.
+  defp keep_types(indx_docs, type, types) do
+    Enum.filter(indx_docs, fn indx_doc ->
+      t = record_type(indx_doc)
+      (not is_binary(type) or t == type) and (not is_list(types) or types == [] or t in types)
+    end)
+  end
+
+  defp record_type(indx_doc) when is_map(indx_doc),
+    do: to_string_or_nil(Map.get(indx_doc, "_type") || Map.get(indx_doc, "type"))
+
+  defp record_type(_other), do: nil
+
+  # Same floor and ceiling as `DocumentsRetriever`: a negative offset reads as
+  # 0, and past 100_000 the page is empty. A page past the candidate pool is
+  # empty too.
+  defp clamp_offset(offset) when is_integer(offset), do: offset |> max(0) |> min(100_000)
+  defp clamp_offset(_other), do: 0
 
   # Indx has no native negation in this path: query_text/1 builds only the
   # POSITIVE query for the engine. The parsed `:excludes` are honored here as a

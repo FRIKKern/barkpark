@@ -8,6 +8,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/FRIKKern/barkpark/internal/barkui"
 )
 
 // ── List / DocList pane ──────────────────────────────────────────────────────
@@ -332,11 +334,18 @@ func (m model) renderPaneItem(item PaneItem, width int, selected, isCursor, isDo
 			line1 += pad + dimStyle.Render(badge)
 		}
 		line2 := fmt.Sprintf("     %s", dimStyle.Render(sub))
-		if selected {
-			line1 = selectedItemStyle.Width(width).Render(fmt.Sprintf(" %s %s", dot, title) + pad + badge)
-			line2 = selectedItemStyle.Width(width).Render(fmt.Sprintf("     %s", sub))
-		} else if isCursor {
-			line1 = inactiveCursorStyle.Width(width).Render(fmt.Sprintf(" %s %s", dot, title) + pad + badge)
+		if selected || isCursor {
+			// The highlighted row is one quiet fill across the whole row: the
+			// status dot is drawn on the fill too (a dot rendered on its own
+			// reset the fill and left a hole at the row's start), and the
+			// subtitle stays muted on it.
+			row := selectedItemStyle
+			if !selected {
+				row = inactiveCursorStyle
+			}
+			onFill := statusStyle(item.Status).Background(rowFill).Render(item.Icon)
+			lead := row.Render(" ")
+			line1 = lead + onFill + row.Width(maxInt(width-1-lipgloss.Width(item.Icon), 0)).Render(" "+title+pad+badge)
 			line2 = inactiveCursorStyle.Width(width).Render(fmt.Sprintf("     %s", sub))
 		}
 		return []string{line1, line2}
@@ -1160,19 +1169,31 @@ func (m model) renderReadFailedState(width, height int) string {
 }
 
 func (m model) renderEmptyState(width, height int) string {
+	msg := "Select a content type to begin"
+	if len(m.path) > 0 {
+		msg = "Select a document to edit"
+	}
+	// A knit card (design/barkui-tui.json) around the message, when the column
+	// has room for it; a narrow column keeps the bare line.
+	body := []string{dimStyle.Render("   " + msg)}
+	if cardW := lipgloss.Width(msg) + 8; width >= cardW+4 && height >= 5 {
+		body = nil
+		for _, r := range barkui.Card([]string{dimStyle.Render(msg)}, cardW, barkui.DefaultCorner, cardEdgeStyle) {
+			body = append(body, "  "+r)
+		}
+	}
 	var lines []string
 	mid := height / 2
 	for i := 0; i < mid-2; i++ {
 		lines = append(lines, "")
 	}
-	msg := "Select a content type to begin"
-	if len(m.path) > 0 {
-		msg = "Select a document to edit"
-	}
-	lines = append(lines, dimStyle.Render("   "+msg))
+	lines = append(lines, body...)
 
 	for len(lines) < height {
 		lines = append(lines, "")
+	}
+	if len(lines) > height {
+		lines = lines[:height]
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)

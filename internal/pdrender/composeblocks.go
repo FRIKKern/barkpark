@@ -233,6 +233,9 @@ func (cr cardRenderer) Render(b Block, ctx RenderCtx) []string {
 		if coerceImage {
 			coerceMediaImages(blocks)
 		}
+		if key == "title" {
+			clampTitleHeadings(blocks)
+		}
 		for _, blk := range blocks {
 			lines = append(lines, cr.reg.Render(blk, childCtx)...)
 		}
@@ -262,6 +265,27 @@ func (cr cardRenderer) Render(b Block, ctx RenderCtx) []string {
 		Width(clampWidth(inner + 2)).
 		Render(body)
 	return strings.Split(card, "\n")
+}
+
+// clampTitleHeadings mirrors components.ex card_title_level: a title-slot
+// heading whose level is not 1..3 draws as level 2, not in the L3 style
+// headingLevel gives 4..6. Each such block gets a fresh Attrs copy, so the
+// card's own slot maps stay unchanged.
+func clampTitleHeadings(blocks []Block) {
+	for i := range blocks {
+		if blocks[i].Type != "heading" {
+			continue
+		}
+		if l := attrInt(blocks[i].Attrs, "level", 2); l >= 1 && l <= 3 {
+			continue
+		}
+		attrs := make(map[string]any, len(blocks[i].Attrs)+1)
+		for k, v := range blocks[i].Attrs {
+			attrs[k] = v
+		}
+		attrs["level"] = 2
+		blocks[i].Attrs = attrs
+	}
 }
 
 // coerceMediaImages implements the Elixir normalize_media_element seam

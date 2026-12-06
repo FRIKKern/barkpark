@@ -311,7 +311,7 @@ tooling-harnesses tooling/task-obsession/reland_fetch.py
 tooling-harnesses tooling/task-obsession/reland_workflow_sim.py
 tooling-harnesses tooling/task-obsession/reland_loudfail.test.sh
 tooling-harnesses tooling/task-obsession/fixtures/*.json
-tooling-harnesses .github/workflows/reland-check.yml
+tooling-harnesses .github/workflows/pr-meta.yml
 tooling-harnesses tooling/fleet/fleet-run.sh
 tooling-harnesses tooling/fleet/fleet-run-verdict-test.sh
 tooling-harnesses tooling/fleet/spend-aggregate.py
@@ -389,6 +389,7 @@ task-lease-renew scripts/task-lease-renew.test.sh
 task-lease-renew scripts/task-lease-sweep.sh
 task-lease-renew scripts/task-lease-sweep.test.sh
 task-lease-renew .github/workflows/task-lease-renew.yml
+task-lease-renew .github/workflows/pr-meta.yml
 task-lease-renew scripts/pr-task-gate.sh
 merge-sweep-review-hold .claude/skills/orchestrate-tasks/helpers/merge-sweep.sh
 merge-sweep-review-hold .claude/skills/orchestrate-tasks/helpers/merge-sweep.test.sh

@@ -194,7 +194,11 @@ defmodule BarkparkWeb.Studio.Caps do
   # item of the open document's array, read from this socket's own editor
   # buffer (`Handlers.ArrayItems.copy/2`), for the clipboard. So does
   # `desk-doc-copy`, with the open document (`Desk.DocClip`).
-  @read_events ~w(airdrop-open airdrop-create paper-selection desk-item-copy desk-doc-copy)
+  # `desk-presence-field` is the desk's `paper-selection` for a form: the
+  # path of the field this socket's user has focused, put into its own
+  # presence meta (`LiveRefresh.put_field/2`), for the others' who-is-here.
+  @read_events ~w(airdrop-open airdrop-create paper-selection desk-item-copy desk-doc-copy
+                  desk-presence-field)
 
   # Admin (tenant-control): the network-shares panel + per-item share popover,
   # plus STRUCTURAL mutation — schema-declared doc actions and bulk
@@ -596,12 +600,21 @@ defmodule BarkparkWeb.Studio.Caps do
   `caps_authorization_parity_test.exs`).
   """
   @spec admin?(Phoenix.LiveView.Socket.t()) :: boolean
-  def admin?(socket) do
-    ws = socket.assigns[:current_workspace]
+  def admin?(socket), do: admin_seat?(socket.assigns)
+
+  @doc """
+  `admin?/1` for an assigns map that is not on a socket: a conn's assigns
+  with `:current_workspace` set to the workspace in question. The landing
+  redirects use it to ask "would the desk admit this caller?" with the same
+  answer the desk's mount gate gives (`BarkparkWeb.Studio.DeskDefault`).
+  """
+  @spec admin_seat?(map()) :: boolean
+  def admin_seat?(assigns) when is_map(assigns) do
+    ws = assigns[:current_workspace]
     ws_id = ws && Map.get(ws, :id)
 
-    token_admin_seat?(socket.assigns[:api_token], ws_id) or
-      account_admin_seat?(socket.assigns[:current_user], ws_id)
+    token_admin_seat?(assigns[:api_token], ws_id) or
+      account_admin_seat?(assigns[:current_user], ws_id)
   end
 
   # The token arm of `admin?/1`. Unlike `derive/1` this one holds no loaded row,

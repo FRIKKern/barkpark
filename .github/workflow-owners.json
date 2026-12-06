@@ -155,6 +155,10 @@
       "owner": "deploy",
       "why_off_pr": "renews the mail.barkpark.cloud LE cert via DNS-01 and reloads postfix on the CP box -- a monthly real-world side effect that must never fire from a PR head."
     },
+    "required-checks-drift.yml": {
+      "owner": "gates",
+      "why_off_pr": "its pull_request checks run as steps of pr-meta.yml's `PR meta gates` job since 2026-12-06 (task-71872f03e2739f61), so every PR still runs them without five extra runner boots; what stays here is the per-main-sha spec-gate, shape and never-cancels verdict and the nightly live-API audit of the committed required set against live protection, which reads a credential no PR run may hold."
+    },
     "scheduled-arm-health.yml": {
       "owner": "gates",
       "why_off_pr": "reads every cron'd workflow's real scheduled-run history against GitHub; its subject is run history, which no diff changes, and on a PR it would cost ~90 gh api calls to re-derive an unchanged verdict."
@@ -166,6 +170,10 @@
     "twoslash.yml": {
       "owner": "studio",
       "why_off_pr": "type-checks docs snippets against the PUBLISHED SDK surface, which only changes on a release."
+    },
+    "next-sanity-site.yml": {
+      "owner": "api",
+      "why_off_pr": "builds the api image and a real next-sanity site and serves it against the booted server, 10+ minutes; CI on PRs only when crucial, so it runs on a path-filtered main push and is fixed forward."
     }
   }
 }
