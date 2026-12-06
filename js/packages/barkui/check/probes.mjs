@@ -252,6 +252,8 @@ export function installHelpers(lists) {
         return { ground: contrast(fill, ground), primary: contrast(fill, over(rgba(resolve('--ui-primary', el.parentElement)), ground)) }
       })
 
+  /** The strips in each band of a knit focus ring: one per side of the knit polygon (css/base.css). */
+  const KNIT_RING = 20
   /** The knit corner (css/base.css, bark-corner): a clip-path polygon whose every point lies in one of the box's four
       corner squares, --bark-corner (at most 8px, and at most a quarter of the box's shorter side) on a side, met in
       turn around the box. Such a clip takes at most that deep off each side and keeps the box's middle whole, so the
@@ -284,14 +286,17 @@ export function installHelpers(lists) {
     return corners.length === 4 && corners.every((c, i) => c === (corners[0] + i) % 4)
   }
 
-  /** The focus ring on the focused element: gap in the ground, edge, halo; drawn once. On a knit box, whose clip would
-      cut that ring away, the ring is drawn inside it, under the box's own edge: the ring's edge, then a solid gap in
-      the ground's colour; no halo. The edge is measured against that gap and against the ground the box sits on, the lower of
+  /** The focus ring on the focused element: a gap in the ground, then the edge; one shape, drawn once, with no outline
+      and no halo round it. On a knit box, whose clip would cut that ring away, the ring is the box's own edge,
+      thickened along the knit cut (css/base.css, bark-focus): no shadow, the border in the ring's edge colour, and the
+      background's layers a 2px band of that colour along every side and step of the cut, then a 2px band of the ground
+      inside it (tests/knit.test.mjs holds the bands' shape to the cut's). The edge is --ui-ring-border, or the danger
+      colour on an invalid box. It is measured against that gap and against the ground the box sits on, the lower of
       the two, so a ring on a box whose ground matches it is red. Its `ratio` is that reading;
       every other answer carries a `fail` by name, a ground that cannot be read too. */
   const ring = (el) => {
     const s = getComputedStyle(el)
-    if (s.outlineStyle !== 'none' && rgba(s.outlineColor)[3] > 0) return { fail: `a second ring is drawn as outline ${s.outlineColor}` }
+    if (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) return { fail: `a second ring is drawn as outline ${s.outlineStyle} ${s.outlineColor}` }
     const layers = []
     let depth = 0
     let cur = ''
@@ -311,25 +316,28 @@ export function installHelpers(lists) {
     const ground = effectiveBg(el.parentElement)
     const want = (n) => resolve(n, el.parentElement)
     if (knitCut(el)) {
-      if (s.boxShadow === 'none' || parsed.length !== 2 || parsed.some((p) => !p || p.x || p.y || p.blur || !p.inset))
-        return { fail: `a knit box's ring is not its edge and gap drawn inside it, which its clip keeps (box-shadow: ${s.boxShadow.slice(0, 80)})` }
-      const [kEdge, kGap] = parsed
-      if (kEdge.spread < 2 || kEdge.color !== want('--ui-ring-border')) return { fail: `knit edge ${kEdge.spread}px ${kEdge.color} is not a 2px --ui-ring-border edge` }
-      if (kGap.spread - kEdge.spread < 2 || rgba(kGap.color)[3] < 1 || kGap.color !== want('--ui-background')) return { fail: `knit gap ${kGap.color} ${kGap.spread - kEdge.spread}px is not a 2px --ui-background gap inside the edge` }
+      if (s.boxShadow !== 'none') return { fail: `a knit box's ring is a shadow, which the cut does not follow (box-shadow: ${s.boxShadow.slice(0, 80)})` }
+      // The layers' colours, in order: KNIT_RING strips of the edge, then as many of the gap.
+      const inks = [...s.backgroundImage.matchAll(/linear-gradient\((rgba?\([^)]*\))/g)].map((m) => m[1])
+      const invalid = el.matches('[data-invalid], [aria-invalid="true"]')
+      const edge = want(invalid ? '--bark-danger-text' : '--ui-ring-border')
+      if (inks.length !== 2 * KNIT_RING || inks.some((c, i) => c !== (i < KNIT_RING ? edge : want('--ui-background'))))
+        return { fail: `a knit box's ring is not ${KNIT_RING} strips of its ${invalid ? '--bark-danger-text' : '--ui-ring-border'} edge and ${KNIT_RING} of the --ui-background gap along its cut (background-image: ${s.backgroundImage.slice(0, 80)})` }
+      if (['Top', 'Right', 'Bottom', 'Left'].some((d) => parseFloat(s[`border${d}Width`]) > 0 && s[`border${d}Color`] !== edge))
+        return { fail: `a knit box's edge stays ${s.borderTopColor} beside its ring, a second shape` }
       if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
-      const kRatio = Math.min(against(kEdge.color, over(rgba(want('--ui-background')), ground)), against(kEdge.color, ground))
+      const kRatio = Math.min(against(edge, over(rgba(want('--ui-background')), ground)), against(edge, ground))
       if (kRatio < 3) return { fail: `knit edge ${kRatio.toFixed(2)}:1 against the ground, needs 3:1`, ratio: kRatio }
       return { ratio: kRatio }
     }
-    if (s.boxShadow === 'none' || parsed.length < 3 || parsed.some((p) => !p || p.x || p.y || p.blur || p.inset))
-      return { fail: `no gap-edge-halo ring (box-shadow: ${s.boxShadow.slice(0, 80)})` }
+    if (s.boxShadow === 'none' || parsed.length !== 2 || parsed.some((p) => !p || p.x || p.y || p.blur || p.inset))
+      return { fail: `no gap-edge ring (box-shadow: ${s.boxShadow.slice(0, 80)})` }
     if (s.clipPath !== 'none') return { fail: `the ring is drawn outside a box its clip-path cuts (${s.clipPath.slice(0, 60)})` }
-    const [gap, edge, halo] = parsed
+    const [gap, edge] = parsed
     if (gap.spread < 2 || rgba(gap.color)[3] < 1) return { fail: `gap ${gap.spread}px ${gap.color} is not a solid 2px gap` }
     if (gap.color !== want('--ui-background')) return { fail: `gap ${gap.color} is not --ui-background` }
     if (edge.spread - gap.spread < 2) return { fail: `edge is ${edge.spread - gap.spread}px, needs 2px` }
     if (edge.color !== want('--ui-ring-border')) return { fail: `edge ${edge.color} is not --ui-ring-border` }
-    if (halo.spread <= edge.spread || halo.color !== want('--ui-ring')) return { fail: `halo ${halo.color} ${halo.spread}px is not --ui-ring outside the edge` }
     // A ground that reads as no colour (behind an open box, with no capture there or a sample outside it: effectiveBg)
     // holds no comparison, so the edge cannot be measured: the stop is red by name, never read at NaN and passed over.
     if (ground.some(Number.isNaN)) return { fail: 'the ground under it could not be read, so its ring edge cannot be measured at 3:1' }
