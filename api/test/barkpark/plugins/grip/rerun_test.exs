@@ -237,6 +237,23 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       assert Rerun.derive_level("mix test test/x_test.exs 2>&1") == "L3"
     end
 
+    test "a curl/wget target is read from argv, not from a URL regex" do
+      assert Rerun.derive_level("curl example.com") == "L1"
+      assert Rerun.derive_level("curl http''://example.com") == "L1"
+      assert Rerun.derive_level("curl http://localhost:x@example.com/") == "L1"
+      assert Rerun.derive_level("curl --connect-to ::example.com: http://localhost/") == "L1"
+      assert Rerun.derive_level("curl -x http://example.com:3128 http://localhost/") == "L1"
+
+      assert Rerun.derive_level(
+               "curl -s -o /dev/null -w '%{http_code}' http://localhost:4000/x 2>/dev/null"
+             ) == "L3"
+    end
+
+    test "an ssh invocation is L1 with or without user@" do
+      assert Rerun.derive_level("ssh prod uptime") == "L1"
+      assert Rerun.derive_level("ssh -l root prod uptime") == "L1"
+    end
+
     test "a command substitution body is levelled as a command of its own" do
       assert Rerun.derive_level("cat $(curl -s https://api.example.com/x)") == "L1"
       assert Rerun.derive_level("cat `curl -s https://api.example.com/x`") == "L1"
@@ -318,6 +335,7 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "go vet -vettool=/tmp/x ./...",
       "bp cmux dispatch --command 'rm -rf b'",
       "bp scaffy apply x.scaffy",
+      "sed 's/[/]/g;s|a|/w MARK|' a.txt",
       # ssh: nothing local may run, and the remote half is screened too
       "ssh -o ProxyCommand='rm -rf b' root@example.com uptime",
       "ssh -oProxyCommand=sh root@example.com uptime",
@@ -387,6 +405,18 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "npm run build",
       "mix cmd rm -rf b",
       "go run x@latest",
+      "go test -mod=mod ./...",
+      "CC=/tmp/MARK go test ./...",
+      "gh pr merge 1",
+      "gh repo delete o/r --yes",
+      "gh api -XDELETE repos/o/r/git/refs/heads/x",
+      "gh api --method=POST repos/o/r/issues",
+      "gh api --meth POST repos/o/r/issues",
+      "gh api -fkey=v repos/o/r/issues",
+      "gh api --raw-field=q=1 graphql",
+      "bp doc delete x",
+      "bp doc mutate x",
+      "file -C -m MARK",
       # ssh: the remote half is screened against a remote allowlist
       "ssh root@example.com 'rm -rf b'",
       "ssh root@example.com 'bash -c \"rm -rf b\"'",
@@ -416,6 +446,11 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "sed -n '1,20p' api/mix.exs",
       "sed 's/a/b/g' api/mix.exs",
       "CC=clang mix test test/x_test.exs",
+      "CC=/usr/bin/clang mix test test/x_test.exs",
+      "gh pr view 1 --json title",
+      "gh api repos/o/r/pulls/1",
+      "bp task get x -o json",
+      "sed -n '/[0-9]/p' api/mix.exs",
       "MIX_ENV=test mix test test/x_test.exs 2>&1",
       "ssh -o BatchMode=yes -i ~/.ssh/k root@example.com uptime",
       "ssh root@89.167.28.206 'systemctl is-active barkpark'",

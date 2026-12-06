@@ -300,6 +300,54 @@ test("a dangerous long flag is refused under ANY unambiguous abbreviation", () =
   assert.equal(screenCommand("rg --pre-glob '*.gz' pattern .").ok, true);
 });
 
+test("review round: shell and option-parser disagreements are REFUSED", () => {
+  const refused = [
+    "find . $IFS-exec sh -c 'touch /tmp/MARK' {} +",
+    "find . {-exec,} sh -c 'touch /tmp/MARK' {} +",
+    "find . \\\n-exec sh -c 'touch /tmp/MARK' {} +",
+    `grep -n "-del\\\nete" a.txt`,
+    `curl -s "https://barkpark.cloud/"`,
+    "sed -l 5 'w /tmp/MARK' notes.md",
+    "sed 's/[/]/g;s|a|/w MARK|' notes.md",
+    "sort --out=/tmp/MARK notes.md",
+    "git branch MARK",
+    "git branch --del x",
+    "git branch -rd x",
+    "gh api -XDELETE repos/o/r/git/refs/heads/x",
+    "gh api --method=POST repos/o/r/issues",
+    "gh api -fkey=v repos/o/r/issues",
+    "gh api --raw-field=q=1 graphql",
+    "curl --json '{}' https://example.com/",
+    "curl --data-ascii x https://example.com/",
+    "curl gopher://example.com/",
+    "grep x a.txt >&1MARK",
+    "grep x a.txt >/dev/null-MARK",
+    "date -us 2020-01-01",
+    "date --se 2020-01-01",
+    "journalctl --rot",
+    "go test -mod=mod ./...",
+    "file -C -m MARK",
+  ];
+  for (const cmd of refused) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${JSON.stringify(cmd)}`);
+  }
+  for (const cmd of [
+    "git branch -a",
+    "git branch --list 'feat/*'",
+    "git tag -l 'v*'",
+    "gh api repos/o/r/pulls/1",
+    "sed -n '/[0-9]/p' notes.md",
+    "curl -s https://example.com/",
+    "go test ./...",
+    "date -u +%Y",
+    "grep -c x a.txt 2>&1",
+  ]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, true, `must stay admitted: ${cmd} → ${r.reason}`);
+  }
+});
+
 test("the two DISCARDING redirections are admitted; every other redirection is not", () => {
   assert.equal(screenCommand("grep -c x a.txt 2>/dev/null").ok, true);
   assert.equal(screenCommand("mix test 2>&1").ok, true);

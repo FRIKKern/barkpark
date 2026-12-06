@@ -81,13 +81,17 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   ## The gap (report it, do not paper over it)
 
-  Three divergences from the Node layer are known and deliberate:
+  Known divergences and bounds, stated rather than discovered later:
 
     * The screen does not reproduce every one of `screen.mjs`'s per-flag
       WRITE checks (`curl -o`, `sort -o`, `tree -o`, `uniq in out`), so a
       write-shaped invocation of an admitted head can be admitted here. A
       write is not a hidden command; it is caught in the Node layer before
-      anything re-executes it. Exec-shaped flags are NOT in this gap.
+      anything re-executes it. Exec-shaped flags are NOT in this gap, and
+      the `gh` and `bp` write verbs are refused here too.
+    * Filesystem STATE is out of reach of any string screen: `cd repo && git
+      status` runs whatever `core.fsmonitor` that repository's config names.
+      The screen bounds what the command says, not what is already on disk.
     * `ssh` is admitted (the Node layer refuses it outright at its host
       bound), because an L1 fact is re-derived by reading a running host.
       What the remote shell will run is screened as a command of its own —
@@ -191,7 +195,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # path, never a script beside the checkout.
   @env_inert_names ~w(MIX_ENV MIX_TARGET MIX_TEST_PARTITION CC CXX)
   @env_program_names ~w(CC CXX)
-  @env_program_value ~r{^(/[\w.+-]+)+$|^[\w.+-]+$}
+  @env_program_value ~r{^(/(s?bin|usr/s?bin|usr/local/bin|opt/homebrew/bin)/)?[\w.+-]+$}
   @env_plain_value ~r/^[\w.:-]*$/
 
   # ─── shapes ─────────────────────────────────────────────────────────────
@@ -276,7 +280,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   # --- write shapes the screen refuses ----------------------------------
   @fd_dup ~r/\d?>&\d+(?=$|[\s|&;)])/
-  @discard_redirect ~r{>>?\s*/dev/(null|stderr|stdout)\b}
+  @discard_redirect ~r{>>?\s*/dev/(null|stderr|stdout)(?=$|[\s|&;)])}
 
   # ─── public API ─────────────────────────────────────────────────────────
 
@@ -583,7 +587,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
                "GIT_PAGER=, PAGER=, NODE_OPTIONS= or PATH= changes WHICH PROGRAM the head runs"}
 
           name in @env_program_names and not Regex.match?(@env_program_value, value) ->
-            {:error, "#{name}=#{value} must name a program by bare name or absolute path"}
+            {:error, "#{name}=#{value} must be a bare program name or a system bin path"}
 
           name not in @env_program_names and not Regex.match?(@env_plain_value, value) ->
             {:error, "#{name}=#{value} is not a plain value"}
@@ -625,7 +629,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   @find_exec ~w(-exec -execdir -ok -okdir -delete -fprint -fprint0 -fprintf -fls)
   @rg_exec ~w(--pre --hostname-bin --pager)
   @curl_exec ~w(--config --engine)
-  @gh_verbs ~w(api pr issue repo run workflow release search status label)
   @pnpm_verbs ~w(ls list why outdated)
   @systemctl_verbs ~w(
     is-active is-enabled is-failed status show list-units list-timers cat
@@ -635,6 +638,12 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     --vacuum-size --vacuum-time --vacuum-files --rotate --flush
     --relinquish-var --setup-keys --update-catalog
   )
+
+  defp head_rule("file", args, _where) do
+    if Enum.any?(args, &(long_flag?(&1, ~w(--compile)) or short_cluster?(&1, ["C"]))) do
+      not_allowlisted("file -C compiles a magic file to disk")
+    end
+  end
 
   defp head_rule("find", args, _where) do
     case Enum.find(args, &(&1 in @find_exec)) do
@@ -669,7 +678,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   defp head_rule("sed", args, _where), do: sed_rule(args, [], false)
   defp head_rule("git", args, _where), do: git_rule(args)
-  defp head_rule("gh", args, _where), do: verb_rule("gh", args, @gh_verbs)
+  defp head_rule("gh", args, _where), do: gh_rule(args)
   defp head_rule("bp", args, _where), do: bp_rule(args)
   defp head_rule("go", args, _where), do: go_rule(args)
   defp head_rule("mix", args, _where), do: mix_rule(args)
@@ -738,6 +747,93 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   defp git_rule([]), do: not_allowlisted("git without a sub-verb")
 
+  # gh: nouns and their read sub-verbs, mirrored from screen.mjs's
+  # GH_READ_NOUNS; `gh api` reads only — a method other than GET/HEAD, or a
+  # field (which turns the request into a POST), is a write. Short options are
+  # read as getopt clusters (`-XDELETE`, `-fkey=v`) and long ones on any
+  # abbreviation (`--meth`).
+  @gh_read_nouns %{
+    "api" => nil,
+    "pr" => ~w(view list checks diff status),
+    "issue" => ~w(view list status),
+    "run" => ~w(view list watch),
+    "repo" => ~w(view list),
+    "release" => ~w(view list),
+    "workflow" => ~w(view list),
+    "cache" => ~w(list),
+    "search" => nil,
+    "label" => ~w(list),
+    "status" => nil
+  }
+  @gh_value_letters ~w(X H f F p q t R)
+
+  defp gh_rule(["-R", _repo | rest]), do: gh_rule(rest)
+  defp gh_rule(["--repo", _repo | rest]), do: gh_rule(rest)
+
+  defp gh_rule([noun | args]) do
+    case Map.fetch(@gh_read_nouns, noun) do
+      :error -> not_allowlisted("gh #{inspect(noun)} is not on the read allowlist")
+      {:ok, nil} -> gh_write_reason(args)
+      {:ok, subs} -> verb_rule("gh #{noun}", args, subs) || gh_write_reason(args)
+    end
+  end
+
+  defp gh_rule([]), do: not_allowlisted("gh without a sub-verb")
+
+  defp gh_write_reason([]), do: nil
+
+  defp gh_write_reason(["--" <> _ = flag | rest]) do
+    {name, inline} = split_long(flag)
+
+    cond do
+      long_flag?(name, ~w(--field --raw-field --input)) ->
+        not_allowlisted("gh #{name} sends a request body (a write)")
+
+      long_flag?(name, ~w(--method)) ->
+        {method, rest} = if inline, do: {inline, rest}, else: take_value(rest)
+        gh_method(method) || gh_write_reason(rest)
+
+      true ->
+        gh_write_reason(rest)
+    end
+  end
+
+  defp gh_write_reason(["-" <> letters | rest]) when letters != "" do
+    gh_cluster(String.graphemes(letters), rest)
+  end
+
+  defp gh_write_reason([_ | rest]), do: gh_write_reason(rest)
+
+  defp gh_cluster([], rest), do: gh_write_reason(rest)
+
+  defp gh_cluster([letter | more], rest) when letter in @gh_value_letters do
+    {value, rest} = if more == [], do: take_value(rest), else: {Enum.join(more), rest}
+
+    cond do
+      letter in ["f", "F"] -> not_allowlisted("gh -#{letter} sends a request body (a write)")
+      letter == "X" -> gh_method(value) || gh_write_reason(rest)
+      true -> gh_write_reason(rest)
+    end
+  end
+
+  defp gh_cluster([_ | more], rest), do: gh_cluster(more, rest)
+
+  defp gh_method(method) do
+    if String.upcase(method || "") not in ["GET", "HEAD"] do
+      not_allowlisted("gh api -X #{method} is a write method")
+    end
+  end
+
+  defp split_long(flag) do
+    case String.split(flag, "=", parts: 2) do
+      [name, value] -> {name, value}
+      [name] -> {name, nil}
+    end
+  end
+
+  defp take_value([value | rest]), do: {value, rest}
+  defp take_value([]), do: {nil, []}
+
   # bp: manifest nouns are HTTP calls; the BUILT-INS are what run local code
   # (cmux dispatch --command, chat host add → ssh, cloud/deploy scripts,
   # scaffy apply → sh -c). Those are refused; scaffy keeps its pure verbs.
@@ -749,10 +845,59 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   )
   @bp_scaffy_verbs ~w(validate fmt discover)
 
+  # …and the WRITES, mirrored from screen.mjs: BP_WRITE_VERBS scanned over
+  # every token, and BP_WRITE_COMMANDS (the `<noun> <verb>` pairs bp's own
+  # capabilities manifest declares writing).
+  @bp_write_verbs ~w(
+    create publish patch delete close claim stamp pulse set update rm add import
+    apply deploy login logout init run next reopen export restore sync install
+    uninstall
+  )
+  @bp_write_commands ~w(
+    access:claim access:grant access:revoke auth:login auth:logout
+    auth:mfa-disable auth:mfa-enroll auth:mfa-verify auth:register
+    auth:request-reset auth:reset auth:verify-email bulldocs:intent-processed
+    bulldocs:patch bulldocs:propose bulldocs:publish chat:approve chat:archive
+    chat:create-session chat:interrupt chat:send-message chat:unarchive
+    chat:update-session cycle:assign cycle:open cycle:promote cycle:quarantine
+    cycle:release-gate-activate cycle:release-gate-open cycle:release-paper-stage
+    cycle:result cycle:rollback cycle:seal doc:create doc:create-if-not-exists
+    doc:create-or-replace doc:delete doc:discard-draft doc:mutate doc:patch
+    doc:publish doc:restore-revision doc:unpublish fleet:beat github:adopt
+    media:add-member media:checkout media:delete media:remove-member
+    media:revoke-share media:share-collection media:undo-checkout media:update
+    media:upload plugin:settings schema:apply schema:delete secret:rm
+    secret:scoped-rm secret:scoped-set secret:set session:link-task session:log
+    session:open session:publish session:touch share:add share:rm task:claim
+    task:close task:move task:next task:pulse task:release task:stage task:stamp
+    ticket:answer ticket:close ticket-key:mint ticket-key:pause ticket-key:revoke
+    ticket-key:rotate ticket-key:unpause token:create token:revoke webhook:create
+    webhook:delete webhook:reenable webhook:replay webhook:rotate
+    webhook:test-send webhook:update workspace:create workspace:member-add
+    workspace:member-rm workspace:member-role workspace:project-create
+  )
+
   defp bp_rule(args) do
+    write =
+      Enum.find(args, fn word ->
+        String.trim_leading(word, "-") in @bp_write_verbs or
+          Regex.match?(~r/^--(file|out|output)(=|$)/, word)
+      end)
+
+    if write do
+      not_allowlisted("bp #{write} mutates the ledger or writes a file")
+    else
+      bp_noun_rule(args)
+    end
+  end
+
+  defp bp_noun_rule(args) do
     case skip_bp_globals(args) do
       [noun | _] when noun in @bp_exec_nouns ->
         exec_shaped("bp #{noun} is a built-in that can run local programs")
+
+      [noun, verb | _] when "#{noun}:#{verb}" in @bp_write_commands ->
+        not_allowlisted("bp #{noun} #{verb} is declared writing by bp's own manifest")
 
       ["scaffy", verb | _] when verb in @bp_scaffy_verbs ->
         nil
@@ -775,6 +920,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     exec_flag = Enum.find(args, &(go_flag_name(&1) in @go_exec_flags))
 
     cond do
+      Enum.any?(args, &(&1 in ~w(-mod=mod --mod=mod) or go_flag_name(&1) == "modfile")) ->
+        not_allowlisted("go -mod=mod / -modfile rewrites go.mod")
+
       verb == "env" and Enum.any?(args, &(&1 in ~w(-w -u))) ->
         not_allowlisted("go env -w/-u rewrites the persistent go environment")
 
@@ -873,8 +1021,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   defp sed_address(<<c, _::binary>> = s) when c in ?0..?9, do: {:ok, trim_digits(s)}
   defp sed_address("$" <> rest), do: {:ok, rest}
-  defp sed_address("/" <> rest), do: sed_delimited(rest, ?/)
-  defp sed_address(<<?\\, d, rest::binary>>), do: sed_delimited(rest, d)
+  defp sed_address("/" <> rest), do: sed_regex(rest, ?/)
+  defp sed_address(<<?\\, d, rest::binary>>), do: sed_regex(rest, d)
   defp sed_address(s), do: {:ok, s}
 
   defp trim_digits(s), do: String.replace(s, ~r/^\d+/, "")
@@ -885,6 +1033,31 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp sed_delimited(<<_, rest::binary>>, d), do: sed_delimited(rest, d)
   defp sed_delimited(<<>>, _d), do: {:error, "address or s/// is unterminated"}
 
+  # A REGEX part (address, s/// pattern). A bracket expression is skipped
+  # whole, and one that holds the delimiter is refused: POSIX/BSD sed read
+  # `[/]` as a literal `/`, other seds end the regex there — so `s/[/]/g;s|a|/w
+  # f|` is two harmless commands to one sed and a FILE WRITE to the other.
+  defp sed_regex(<<?\\, _, rest::binary>>, d), do: sed_regex(rest, d)
+  defp sed_regex(<<d, rest::binary>>, d), do: {:ok, rest}
+  defp sed_regex(<<?[, rest::binary>>, d), do: rest |> bracket_start() |> sed_bracket(d)
+  defp sed_regex(<<_, rest::binary>>, d), do: sed_regex(rest, d)
+  defp sed_regex(<<>>, _d), do: {:error, "address or s/// is unterminated"}
+
+  defp bracket_start("^" <> rest), do: bracket_first(rest)
+  defp bracket_start(rest), do: bracket_first(rest)
+  defp bracket_first("]" <> rest), do: rest
+  defp bracket_first(rest), do: rest
+
+  defp sed_bracket(<<?[, c, rest::binary>>, d) when c in ~c":.=", do: sed_class(rest, c, d)
+  defp sed_bracket(<<?], rest::binary>>, d), do: sed_regex(rest, d)
+  defp sed_bracket(<<d, _::binary>>, d), do: {:error, "a bracket expression holds the delimiter"}
+  defp sed_bracket(<<_, rest::binary>>, d), do: sed_bracket(rest, d)
+  defp sed_bracket(<<>>, _d), do: {:error, "bracket expression is unterminated"}
+
+  defp sed_class(<<c, ?], rest::binary>>, c, d), do: sed_bracket(rest, d)
+  defp sed_class(<<_, rest::binary>>, c, d), do: sed_class(rest, c, d)
+  defp sed_class(<<>>, _c, _d), do: {:error, "character class is unterminated"}
+
   defp sed_command(<<>>), do: :ok
 
   defp sed_command(<<c, rest::binary>>) when c in ~c"pP=qQdDnN" do
@@ -892,7 +1065,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   end
 
   defp sed_command(<<?s, d, rest::binary>>) when d not in ~c" \t\\\n" do
-    with {:ok, rest} <- sed_delimited(rest, d),
+    with {:ok, rest} <- sed_regex(rest, d),
          {:ok, rest} <- sed_delimited(rest, d) do
       [flags] = Regex.run(~r/^[A-Za-z0-9]*/, rest)
       after_flags = binary_part(rest, byte_size(flags), byte_size(rest) - byte_size(flags))
@@ -1034,6 +1207,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp classify(head, raw_head, rest, command, mention_only?, probe) do
     cond do
       # L1 — a running system was touched.
+      head == "ssh" ->
+        "L1"
+
       not mention_only? and Regex.match?(@ssh_read, probe.("ssh")) ->
         "L1"
 
@@ -1041,7 +1217,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
         # The URL is read from the ORIGINAL segment, quotes and all. The head
         # gate is what keeps a MENTIONED url — `grep -n 'https://…' src.ts` —
         # from ever reaching this branch.
-        if first_remote_url_host(command), do: "L1", else: "L3"
+        if fetch_reaches_remote?(head, command), do: "L1", else: "L3"
 
       head == "" ->
         nil
@@ -1155,8 +1331,112 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     end
   end
 
-  defp first_remote_url_host(command) do
-    Enum.find(url_hosts(command), &(not Regex.match?(@loopback_host, &1)))
+  # A curl/wget reaches a running system unless EVERY target it names is
+  # loopback. Read from the shell words (so `http''://host` is `http://host`),
+  # with or without a scheme (`curl example.com` is a remote read), past any
+  # userinfo (`http://localhost:x@example.com/` goes to example.com), and a
+  # flag that re-routes the request (`--connect-to`, `--resolve`, a proxy) is
+  # remote by construction.
+  @fetch_route_long ~w(
+    --connect-to --resolve --proxy --preproxy --socks4 --socks4a --socks5
+    --socks5-hostname --proxy1.0 --doh-url --execute
+  )
+  @fetch_value_long ~w(
+    --header --data --data-raw --data-binary --data-urlencode --data-ascii --json
+    --output --write-out --request --user-agent --user --cookie --cookie-jar
+    --max-time --connect-timeout --range --referer --upload-file --form --config
+    --dump-header --cert --key --cacert --capath --retry --retry-delay
+    --retry-max-time --limit-rate --max-filesize --interface --local-port
+    --stderr --trace --trace-ascii --continue-at --ciphers --output-document
+    --output-file --append-output --tries --timeout --wait --directory-prefix
+  )
+  @fetch_value_letters %{
+    "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t),
+    "wget" => ~w(O o a t T w U P i B)
+  }
+  @fetch_route_letters %{"curl" => ~w(x), "wget" => ~w(e)}
+
+  defp fetch_reaches_remote?(head, command) do
+    command
+    |> String.replace(@fd_dup_any, "")
+    |> shell_words()
+    |> Enum.drop_while(&(&1 != head and not String.ends_with?(&1, "/" <> head)))
+    |> Enum.drop(1)
+    |> fetch_targets(head, [])
+    |> case do
+      :remote -> true
+      hosts -> Enum.any?(hosts, &(not Regex.match?(@loopback_host, &1)))
+    end
+  end
+
+  defp fetch_targets([], _head, hosts), do: hosts
+  defp fetch_targets(["--" | rest], _head, hosts), do: hosts ++ Enum.map(rest, &target_host/1)
+
+  defp fetch_targets(["--" <> _ = flag | rest], head, hosts) do
+    {name, inline} = split_long(flag)
+
+    cond do
+      name in @fetch_route_long ->
+        :remote
+
+      name == "--url" ->
+        {url, rest} = if inline, do: {inline, rest}, else: take_value(rest)
+        fetch_targets(rest, head, [target_host(url || "") | hosts])
+
+      name in @fetch_value_long and inline == nil ->
+        fetch_targets(Enum.drop(rest, 1), head, hosts)
+
+      true ->
+        fetch_targets(rest, head, hosts)
+    end
+  end
+
+  defp fetch_targets(["-" <> letters | rest], head, hosts) when letters != "" do
+    fetch_cluster(String.graphemes(letters), rest, head, hosts)
+  end
+
+  # A redirection is not a target: `2>/dev/null`, or `>` and its file.
+  defp fetch_targets([word | rest], head, hosts) do
+    cond do
+      Regex.match?(~r/^\d*(>>?|<)$/, word) -> fetch_targets(Enum.drop(rest, 1), head, hosts)
+      Regex.match?(~r/^\d*[<>]/, word) -> fetch_targets(rest, head, hosts)
+      true -> fetch_targets(rest, head, [target_host(word) | hosts])
+    end
+  end
+
+  defp fetch_cluster([], rest, head, hosts), do: fetch_targets(rest, head, hosts)
+
+  defp fetch_cluster([letter | more], rest, head, hosts) do
+    cond do
+      letter in Map.fetch!(@fetch_route_letters, head) ->
+        :remote
+
+      letter not in Map.fetch!(@fetch_value_letters, head) ->
+        fetch_cluster(more, rest, head, hosts)
+
+      more == [] ->
+        fetch_targets(Enum.drop(rest, 1), head, hosts)
+
+      true ->
+        fetch_targets(rest, head, hosts)
+    end
+  end
+
+  # `scheme://user:pw@host:port/path` → `host`; a bracketed IPv6 keeps its
+  # inside. No scheme is read the way curl reads it: as a host.
+  defp target_host(word) do
+    authority =
+      word
+      |> String.replace(~r{^[A-Za-z][A-Za-z0-9+.-]*://}, "")
+      |> String.split(~r{[/?#]}, parts: 2)
+      |> hd()
+      |> String.split("@")
+      |> List.last()
+
+    case Regex.run(~r/^\[([^\]]*)\]/, authority) do
+      [_, inside] -> String.downcase(inside)
+      nil -> authority |> String.split(":", parts: 2) |> hd() |> String.downcase()
+    end
   end
 
   defp loopback_only?(command) do
