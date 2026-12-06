@@ -57,6 +57,28 @@ defmodule Barkpark.Plugins.OnixEdit.ImporterTextTest do
            ) == "A\nB\nC\nD"
   end
 
+  defp imported_source_title(source_title_element) do
+    xml =
+      String.replace(
+        xml(~s(<Text language="nob">Omtale.</Text>)),
+        "</TextContent>",
+        source_title_element <> "</TextContent>"
+      )
+
+    {:ok, [product]} = Importer.parse(xml)
+    [text_content | _] = product["collateralDetail"]["textContents"]
+    text_content["textSourceTitle"]
+  end
+
+  test "an ONIX 3.0 SourceTitle reads into textSourceTitle" do
+    assert imported_source_title("<SourceTitle>Bokanmeldelser</SourceTitle>") == "Bokanmeldelser"
+  end
+
+  test "an ONIX 2.1 TextSourceTitle from an older feed still reads into textSourceTitle" do
+    assert imported_source_title("<TextSourceTitle>Bokanmeldelser</TextSourceTitle>") ==
+             "Bokanmeldelser"
+  end
+
   test "a plain text comes back unchanged" do
     assert imported_text(~s(<Text language="nob">En medrivende roman.</Text>)) ==
              "En medrivende roman."

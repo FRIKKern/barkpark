@@ -92,6 +92,31 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
     end
   end
 
+  @reviewed %{
+    "textType" => "06",
+    "contentAudience" => "00",
+    "text" => %{"nob" => "En sterk debut."},
+    "textAuthor" => "Litteraturredaksjonen",
+    "textSourceCorporate" => "Aftenposten",
+    "textSourceTitle" => "Bokanmeldelser"
+  }
+
+  describe "TextContent source title" do
+    test "a review's source title is written as the ONIX 3.0 SourceTitle, after TextSourceCorporate" do
+      out = xml(book(%{"textContents" => [@reviewed]}))
+
+      assert out =~
+               ~r|<TextSourceCorporate>Aftenposten</TextSourceCorporate>\s*<SourceTitle>Bokanmeldelser</SourceTitle>\s*</TextContent>|
+
+      refute out =~ "TextSourceTitle"
+    end
+
+    test "the importer reads the source title back unchanged" do
+      {:ok, [imported | _]} = Importer.parse(xml(book(%{"textContents" => [@reviewed]})))
+      assert get_in(imported, ["collateralDetail", "textContents"]) == [@reviewed]
+    end
+  end
+
   describe "Prize — real XSD gate" do
     setup do
       if System.find_executable("xmllint") do
@@ -109,6 +134,11 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
     @tag :validator
     test "a book whose only collateral is a prize passes the XSD" do
       assert {:ok, _iodata} = Export.to_iodata(book(%{"prizes" => [@prize]}))
+    end
+
+    @tag :validator
+    test "a review with a source title passes the XSD" do
+      assert {:ok, _iodata} = Export.to_iodata(book(%{"textContents" => [@reviewed]}))
     end
   end
 end

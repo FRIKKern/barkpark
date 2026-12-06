@@ -655,7 +655,9 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> maybe_put("text", text_map)
     |> put_scalar(node, "TextAuthor", "textAuthor")
     |> put_scalar(node, "TextSourceCorporate", "textSourceCorporate")
+    # ONIX 2.1 `TextSourceTitle` from older feeds; ONIX 3.0 `SourceTitle` wins when both are sent.
     |> put_scalar(node, "TextSourceTitle", "textSourceTitle")
+    |> put_scalar(node, "SourceTitle", "textSourceTitle")
   end
 
   # The whole string value of `<Text>`, not only its first text node, so an
