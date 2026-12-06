@@ -36,6 +36,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PaneBuilder
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.AsyncResult
 
   @page 100
@@ -45,7 +46,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # out is let land (a storm of saves would otherwise restart it for ever,
   # and the pane would never fill); one more read follows it.
   @impl true
-  def update(%{refresh: _}, socket) do
+  def update(%{refresh: _} = refresh, socket) do
+    socket = assign(socket, :viewer, Map.get(refresh, :viewer, socket.assigns[:viewer]))
+
     if socket.assigns[:in_flight],
       do: {:ok, assign(socket, :again, true)},
       else: {:ok, load(socket)}
@@ -89,7 +92,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
+          ~w(id pane index panes base dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -97,6 +100,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign_new(:bulk_at, fn -> 1 end)
       |> assign_new(:sharers, fn -> [] end)
       |> assign_new(:hint, fn -> nil end)
+      |> assign_new(:viewer, fn -> nil end)
       |> assign_new(:held, fn -> nil end)
       |> assign_new(:frames, fn -> %{} end)
       |> assign_new(:focus, fn -> nil end)
@@ -817,6 +821,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp read_async(socket) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
     %{panes: panes, index: index, limit: limit, sort: sort} = socket.assigns
+    scope = with_viewer(scope, socket.assigns.viewer)
     pane = with_query(pane, panes, index, limit, sort)
     # A list being searched reads the search instead of its rows.
     q = pane.kind == :list && ListSearch.term(socket.assigns.q)
@@ -898,12 +903,26 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp synthesized_divider?(_), do: false
 
-  @doc false
-  def read(%{kind: :list, type: type, search: q}, node, dataset, scope, provisional)
-      when is_binary(q),
-      do: ListSearch.read(type, q, node, dataset, scope, provisional)
+  @doc "`scope` with the viewer a read redacts for (`read/5`), when there is one."
+  def with_viewer(scope, nil), do: scope
+  def with_viewer(scope, viewer), do: [{:viewer, viewer} | scope]
 
-  def read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional) do
+  @doc """
+  The reader. `scope` may carry `viewer:` (`ViewerClamp.viewer/1`, asked by
+  whoever starts the read): a document pane's fields, and the document a
+  hover hands to the editor, are then redacted for that viewer
+  (task-27aec1c173c4e45d). It is taken off before the scope is used.
+  """
+  def read(pane, node, dataset, scope, provisional) do
+    {viewer, scope} = Keyword.pop(scope, :viewer)
+    read(pane, node, dataset, scope, provisional, viewer)
+  end
+
+  defp read(%{kind: :list, type: type, search: q}, node, dataset, scope, provisional, _viewer)
+       when is_binary(q),
+       do: ListSearch.read(type, q, node, dataset, scope, provisional)
+
+  defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, _viewer) do
     rows = pane[:query] && Rows.read(type, pane.query, dataset, scope, node)
 
     case rows || Content.resolve_schema(type, dataset, scope) do
@@ -932,13 +951,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  def read(%{kind: :doc, id: id, type: type} = pane, _node, dataset, scope, provisional) do
+  defp read(%{kind: :doc, id: id, type: type} = pane, _node, dataset, scope, provisional, viewer) do
     # A followed document with no `type=` in the URL: its type is looked up.
     type = (pane[:untyped] && Refs.type_of(id, dataset, scope)) || type
 
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         {%{} = doc, draft?, published?} = fetched <-
-           Content.fetch_doc_with_draft(type, id, dataset, scope) do
+         {%{} = raw, draft?, published?} <- Content.fetch_doc_with_draft(type, id, dataset, scope) do
+      doc = ViewerClamp.for_viewer(raw, schema, viewer)
+      fetched = {doc, draft?, published?}
       # The state is the header's pills, as the edit pane's, not a row.
       %{
         # Named as its editor names it (`DocTitle.header/2`), so a document
