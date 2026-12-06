@@ -6,7 +6,7 @@
 // Same shape as the `tags` hazard in src/server/core.ts and the `sync_tags` /
 // `paths` hazard the write side documents in src/revalidate/index.ts: a bare
 // string is iterable, so `additional: { 'script-src': "'unsafe-inline'" }`
-// walked the string CHARACTER by character. The FORBIDDEN_SCRIPT_SOURCES throw
+// walked the string CHARACTER by character. The forbidden-source throw
 // compared single characters against the forbidden list and never fired, and
 // the merge loop appended `'`, `u`, `n`, `s`, … as separate sources.
 //

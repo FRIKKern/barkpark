@@ -19,8 +19,9 @@
     "limit": "2 KB"
   },
   {
+    "name": "./csp (2026-12-06: main measured 952 B in CI. The source-expression grammar that refuses directive injection, case/whitespace keyword bypasses, non-ASCII bytes and wide script-src sources adds ~215 B brotli even after trimming generateNonce and folding the error messages into one helper, so ~1.17 kB; ~80 B headroom)",
     "path": "dist/csp.mjs",
-    "limit": "1 KB"
+    "limit": "1.25 KB"
   },
   {
     "name": "Root export (2026-09-18: measured 298 B; 202 B headroom) — tsup builds NINE entries and this file capped FIVE. Measured on this head: bloating src/actions/index.ts grew dist/actions.mjs 6610 B -> 241556 B and `pnpm --filter @barkpark/nextjs size` still exited 0, printing the same five unchanged lines. A cap that does not name an entry is not a cap on it.",
