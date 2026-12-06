@@ -94,6 +94,35 @@ defmodule Barkpark.Plugins.OnixEdit.ImportRoundtripTest do
     assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
   end
 
+  test "e-book technical protection and usage constraints survive export, import and re-export" do
+    constraints = [
+      %{
+        "epubUsageType" => "02",
+        "epubUsageStatus" => "02",
+        "epubUsageLimit" => %{"quantity" => "10", "epubUsageUnit" => "05"}
+      },
+      %{"epubUsageType" => "06", "epubUsageStatus" => "03"}
+    ]
+
+    book =
+      @fixture_path
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.merge(%{
+        "epubTechnicalProtection" => "02",
+        "epubUsageConstraints" => constraints
+      })
+
+    {:ok, xml1} = Export.to_string(book, sent_at: @pinned_sent_at)
+    {:ok, [product]} = Importer.parse(xml1)
+
+    assert product["epubTechnicalProtection"] == "02"
+    assert product["epubUsageConstraints"] == constraints
+
+    {:ok, xml2} = Export.to_string(product, sent_at: @pinned_sent_at)
+    assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
+  end
+
   test "cited content survives export, import and re-export" do
     cited = [
       %{

@@ -14,6 +14,12 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
        `<ProductFormFeature>*` — book.json `productFormFeatures[]` (type list
        79, e.g. accessibility or EPUB version), right after the details in XSD
        order. Codes pass through unchecked; an entry with no type is skipped.
+       `<EpubTechnicalProtection>*` (list 144) / `<EpubUsageConstraint>*` —
+       book.json `epubTechnicalProtection` and `epubUsageConstraints[]` (type
+       list 145, status list 146, an optional `epubUsageLimit` of quantity +
+       unit list 147), after the features and before TitleDetail in XSD
+       order. Codes pass through unchecked; a constraint missing its type or
+       status, or a limit missing its quantity or unit, is skipped.
     4. `<TitleDetail>` — derived from the first entry of book.json
        `titleDetails[]`, which carries `titleStatement` + `titleElements[]`
        composites; v1 emits a single `<TitleDetail>` with `<TitleType>01</TitleType>`.
@@ -64,6 +70,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
         product_form(book_doc),
         product_form_detail(book_doc),
         product_form_features(book_doc),
+        epub_technical_protection(book_doc),
+        epub_usage_constraints(book_doc),
         title_detail(book_doc),
         contributors(book_doc),
         editions(book_doc),
@@ -158,6 +166,58 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
         )
       end
     end)
+  end
+
+  # ---- EpubTechnicalProtection (list 144) / EpubUsageConstraint ------------
+
+  # A single code or a list (the importer keeps several as a list).
+  @doc false
+  def epub_technical_protection(book_doc) do
+    book_doc
+    |> Map.get("epubTechnicalProtection")
+    |> List.wrap()
+    |> Enum.filter(&(is_binary(&1) and present?(&1)))
+    |> Enum.map(&XmlBuilder.element(:EpubTechnicalProtection, String.trim(&1)))
+  end
+
+  @doc false
+  def epub_usage_constraints(book_doc) do
+    book_doc
+    |> list_of_maps("epubUsageConstraints")
+    |> Enum.map(fn constraint ->
+      type = Map.get(constraint, "epubUsageType")
+      status = Map.get(constraint, "epubUsageStatus")
+
+      if present?(type) and present?(status) do
+        limits =
+          constraint
+          |> Map.get("epubUsageLimit")
+          |> List.wrap()
+          |> Enum.filter(&is_map/1)
+          |> Enum.map(&build_epub_usage_limit/1)
+
+        XmlBuilder.element(
+          :EpubUsageConstraint,
+          [
+            XmlBuilder.element(:EpubUsageType, trimmed(type)),
+            XmlBuilder.element(:EpubUsageStatus, trimmed(status))
+            | Enum.reject(limits, &is_nil/1)
+          ]
+        )
+      end
+    end)
+  end
+
+  defp build_epub_usage_limit(limit) do
+    quantity = Map.get(limit, "quantity")
+    unit = Map.get(limit, "epubUsageUnit")
+
+    if present?(quantity) and present?(unit) do
+      XmlBuilder.element(:EpubUsageLimit, [
+        XmlBuilder.element(:Quantity, quantity |> to_string() |> String.trim()),
+        XmlBuilder.element(:EpubUsageUnit, trimmed(unit))
+      ])
+    end
   end
 
   # ---- TitleDetail ----------------------------------------------------------

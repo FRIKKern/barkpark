@@ -419,6 +419,8 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           "productFormFeatures",
           @product_form_feature_children
         )
+        |> put_epub_technical_protection(dd)
+        |> put_epub_usage_constraints(dd)
         |> put_title_details(dd)
         |> put_contributors(dd)
         |> put_composites(xpath(dd, ~x"./Language"l), "languages", @language_children)
@@ -433,6 +435,48 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       [one] -> Map.put(acc, "productFormDetail", one)
       many -> Map.put(acc, "productFormDetail", many)
     end
+  end
+
+  # One code, as book.json declares it; several stay a list so none is lost.
+  defp put_epub_technical_protection(acc, dd_node) do
+    case xpath(dd_node, ~x"./EpubTechnicalProtection/text()"ls) do
+      [] -> acc
+      [one] -> Map.put(acc, "epubTechnicalProtection", one)
+      many -> Map.put(acc, "epubTechnicalProtection", many)
+    end
+  end
+
+  # `<EpubUsageLimit>` becomes the `epubUsageLimit` composite; several stay a list.
+  defp put_epub_usage_constraints(acc, dd_node) do
+    constraints =
+      dd_node
+      |> xpath(~x"./EpubUsageConstraint"l)
+      |> Enum.map(fn node ->
+        limits =
+          node
+          |> xpath(~x"./EpubUsageLimit"l)
+          |> Enum.map(fn limit ->
+            %{}
+            |> put_scalar(limit, "Quantity", "quantity")
+            |> put_scalar(limit, "EpubUsageUnit", "epubUsageUnit")
+          end)
+          |> Enum.reject(&empty_map?/1)
+
+        %{}
+        |> put_scalar(node, "EpubUsageType", "epubUsageType")
+        |> put_scalar(node, "EpubUsageStatus", "epubUsageStatus")
+        |> maybe_put(
+          "epubUsageLimit",
+          case limits do
+            [] -> nil
+            [one] -> one
+            many -> many
+          end
+        )
+      end)
+      |> Enum.reject(&empty_map?/1)
+
+    if constraints == [], do: acc, else: Map.put(acc, "epubUsageConstraints", constraints)
   end
 
   defp put_title_details(acc, dd_node) do
