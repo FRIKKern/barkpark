@@ -731,6 +731,8 @@ defmodule BarkparkWeb.Router do
     plug(BarkparkWeb.Plugs.RequireShareScope, surface: :docs)
     plug(BarkparkWeb.Plugs.ResolveWorkspace, allow_anonymous_default: :studio_demo)
     plug(BarkparkWeb.Plugs.ResolveProject)
+    # The Classic Studio choice (`?classic=1|0`), for the desk-default redirect.
+    plug(BarkparkWeb.Plugs.DeskClassic)
   end
 
   # Public-share variant of :scoped_browser for the gated scoped paper reader

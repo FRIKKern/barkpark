@@ -20,9 +20,11 @@ defmodule BarkparkWeb.Studio.DeskDefault do
 
   A link to a document in the old shape (`…/studio/<type>/<id>`,
   `…/studio/<list>/<type>/<id>`) opens the same document on the desk for a
-  caller who would land there: `attach_doc_redirect/1`, on `StudioLive`'s
+  caller who would land there: `attach_doc_redirect/2`, on `StudioLive`'s
   mount. It looks at the URL the page opened with, never at a move inside
-  the old Studio, so the old Studio stays usable behind its link.
+  the old Studio, so the old Studio stays usable behind its link. The
+  "Classic Studio" link sets a choice in the browser's session that turns it
+  off until "Try the new desk" clears it.
   """
 
   import Phoenix.LiveView, only: [attach_hook: 4, detach_hook: 3, push_navigate: 2]
@@ -32,6 +34,7 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   alias BarkparkWeb.Studio.StudioLive.Paths
 
   @doc_hook :desk_default_doc
+  @classic_key "desk_classic"
 
   @desk "/_desk"
 
@@ -80,20 +83,38 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   the desk's own gate), the first `handle_params` sends an old-shape document
   URL to the same document on the desk, query kept (`Paths.desk_doc_path/4`).
   The hook then takes itself off, so a move inside the old Studio stays there.
+
+  The Classic Studio choice turns it off. The browser's session holds it
+  (`BarkparkWeb.Plugs.DeskClassic`: `?classic=1` sets it, `?classic=0`
+  clears it), and a URL reached without a page load that carries
+  `?classic=1` counts too.
   """
-  @spec attach_doc_redirect(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
-  def attach_doc_redirect(%{view: BarkparkWeb.Studio.StudioLive, assigns: assigns} = socket) do
-    if page_desk?(assigns),
+  @spec attach_doc_redirect(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
+  def attach_doc_redirect(
+        %{view: BarkparkWeb.Studio.StudioLive, assigns: assigns} = socket,
+        session
+      ) do
+    if page_desk?(assigns) and not classic?(session),
       do: attach_hook(socket, @doc_hook, :handle_params, &doc_redirect/3),
       else: socket
   end
 
-  def attach_doc_redirect(socket), do: socket
+  def attach_doc_redirect(socket, _session), do: socket
+
+  @doc "The session key that holds the Classic Studio choice."
+  @spec classic_key() :: String.t()
+  def classic_key, do: @classic_key
+
+  @doc "True when the browser chose the old Studio (`?classic=1`)."
+  @spec classic?(map() | nil) :: boolean()
+  def classic?(%{@classic_key => true}), do: true
+  def classic?(_session), do: false
 
   defp doc_redirect(params, uri, socket) do
     socket = detach_hook(socket, @doc_hook, :handle_params)
 
-    with [_ | _] = segments <- params["path"],
+    with false <- params["classic"] == "1",
+         [_ | _] = segments <- params["path"],
          dataset when is_binary(dataset) <- params["dataset"],
          {:ok, to} <-
            Paths.desk_doc_path(
