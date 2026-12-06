@@ -11,8 +11,9 @@ defmodule Barkpark.Plugins.Sheets.Markdown do
   a GitHub table requires a header row. Backslashes escape as `\\\\` and
   pipes as `\\|`; embedded line breaks flatten to spaces. Cell text and tab
   names are entity-encoded (`&` `<` `>` `"` `'`) so a renderer that allows
-  inline HTML shows a tag as text instead of running it, and `[` `]` and
-  backticks are backslash-escaped so no link, image or code span can form.
+  inline HTML shows a tag as text instead of running it. `[` `]`, backticks
+  and `$ * _ ~ = % #` are backslash-escaped, so no link, image, code span,
+  math span or emphasis can form from cell text.
   Tab headings (`## name`) appear when a tab is named or when the document
   has several tabs.
   """
@@ -82,8 +83,11 @@ defmodule Barkpark.Plugins.Sheets.Markdown do
   # replacement is itself re-escaped. Entities decode back to the literal
   # character in every CommonMark renderer; the backslash escapes keep `|`
   # inside its cell and stop `[`/`]`/backticks from forming a link, an image
-  # or a code span (inside which an entity would show undecoded).
-  @md_specials ["&", "<", ">", "\"", "'", "|", "[", "]", "`"]
+  # or a code span, and `$` from forming a math span (inside both, an entity
+  # would show undecoded). `* _ ~ = % #` would only restyle or hide text
+  # (emphasis, strikethrough, highlight, comments, a heading's closing `#`),
+  # so they escape too: the cell reads exactly as typed.
+  @md_specials ["&", "<", ">", "\"", "'", "|", "[", "]", "`", "$", "*", "_", "~", "=", "%", "#"]
 
   defp escape(value) do
     value
