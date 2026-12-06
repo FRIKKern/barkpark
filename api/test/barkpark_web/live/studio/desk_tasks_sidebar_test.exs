@@ -127,6 +127,23 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert has_element?(view, @panel)
   end
 
+  # axe's aria-valid-attr-value (panes-list.spec.ts:22, F13): aria-controls
+  # names the sidebar only while it is in the page.
+  test "the Tasks button names the sidebar in aria-controls only while it is drawn", c do
+    {:ok, view, _html} = live(c.conn, c.base)
+
+    refute has_element?(view, @panel)
+    refute has_element?(view, @bar <> "[aria-controls]")
+
+    open_sidebar(view)
+    assert has_element?(view, @bar <> ~s([aria-controls="dk-tasks"]))
+    assert has_element?(view, "#dk-tasks")
+
+    view |> element(@bar) |> render_click()
+    refute has_element?(view, @panel)
+    refute has_element?(view, @bar <> "[aria-controls]")
+  end
+
   test "a task's view reads its fields, walks the list, and goes back to its row", c do
     task("dts-a-#{c.n}", "First task", c.scope, %{
       "lifecycle_status" => "blocked",
