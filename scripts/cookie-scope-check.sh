@@ -143,6 +143,35 @@ check() {
       printf '%s\n' "$out" >&2; bad=1
     fi
   done
+  # THE NAMED EXCEPTION'S CONDITIONS (lead ruling, Barkifact P1). The vendored
+  # LiveView client may set its two framework cookies only while ALL hold,
+  # each checked here, not asserted in a comment:
+  #   a. it sets exactly those two names and no other cookie;
+  #   b. every cookie write in it (set and delete) is `path=/` with no Domain
+  #      (host-only);
+  #   c. nothing in api/lib reads or names either cookie, so neither can carry
+  #      authentication or authorisation here (LiveView's own server reads the
+  #      flash as a SIGNED token: test/barkpark_web/live_view_cookie_exception_test.exs).
+  for dir in $jsdirs; do
+    local ex="$dir/${JS_EXCEPTION#priv/static/assets/}"
+    case "$dir" in *priv/static/assets) ;; *) continue ;; esac
+    [ -f "$ex" ] || continue
+    local names writers
+    names="$(grep -oE '__phoenix_[a-z_]+__' "$ex" | sort -u | tr '\n' ' ')"
+    if [ "$names" != "__phoenix_flash__ __phoenix_reload_status__ " ]; then
+      echo "cookie-scope-check: the LiveView exception names other cookies: $names (rule 4a)." >&2; bad=1
+    fi
+    writers="$(grep -oE 'document[.]cookie=`[^`]*`' "$ex" | sort -u)"
+    if [ -z "$writers" ] || grep -qv 'path=/' <<<"$writers" || grep -qi 'domain' <<<"$writers"; then
+      echo "cookie-scope-check: a LiveView cookie write is not host-only path=/: $writers (rule 4b)." >&2; bad=1
+    fi
+  done
+  out="$(hits "$lib" '__phoenix_(flash|reload_status)__' "" keep)"
+  if [ -n "$out" ]; then
+    echo "cookie-scope-check: api/lib names a LiveView framework cookie (rule 4c):" >&2
+    printf '%s\n' "$out" >&2; bad=1
+  fi
+
   if [ "$seen" -eq 0 ]; then
     echo "cookie-scope-check: none of the script roots exist ($jsdirs) — REFUSING (rule 4 would read nothing)." >&2
     exit 3
@@ -173,11 +202,11 @@ end
 PROSE
   echo '// document.cookie = "x" is forbidden' >"$tmp/js/app.js"
   # The named exception: the vendored LiveView client may set its cookies.
-  echo 'Browser.setCookie = function(n, v){ document.cookie = n + "=" + v + "; path=/" }' \
+  printf '%s\n' 'setCookie(s,e,t){document.cookie=`${s}=${e}; path=/`} setCookie("__phoenix_flash__",e,60) var D="__phoenix_reload_status__"' \
     >"$tmp/js/priv/static/assets/phoenix_live_view.js"
 
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 0 ] || { echo "cookie-scope-check --selftest FAILED: a clean tree exited $rc." >&2; exit 1; }
 
@@ -185,7 +214,7 @@ PROSE
     local f="$1"
     printf '%s\n' "$2" >"$f"
     set +e
-    COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+    COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
     set -e
     rm -f "$f"
     [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: planted $3 exited $rc, expected 1." >&2; exit 1; }
@@ -218,24 +247,39 @@ end' "a hand-written set-cookie header"
   cp "$tmp/lib/barkpark_web/endpoint.ex" "$tmp/ep.bak"
   sed 's/same_site: "Strict"/same_site: "Lax"/' "$tmp/ep.bak" >"$tmp/lib/barkpark_web/endpoint.ex"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a Lax session exited $rc, expected 1." >&2; exit 1; }
   sed 's/same_site: "Strict", path/same_site: "Strict", domain: ".barkpark.cloud", path/' "$tmp/ep.bak" >"$tmp/lib/barkpark_web/endpoint.ex"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: an inline domain: key exited $rc, expected 1." >&2; exit 1; }
   { grep -v 'same_site' "$tmp/ep.bak"; } | sed 's/@session_base \[store: :cookie, /@session_base [store: :cookie, path: "\/"]\n  # same_site: "Strict"\n  @x [/' >"$tmp/lib/barkpark_web/endpoint.ex"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a Strict that lives only in a comment exited $rc, expected 1." >&2; exit 1; }
   cp "$tmp/ep.bak" "$tmp/lib/barkpark_web/endpoint.ex"
 
+  # The exception's conditions: a third name, a Domain, or api/lib reading one.
+  cp "$tmp/js/priv/static/assets/phoenix_live_view.js" "$tmp/lv.bak"
+  printf '%s\n' 'setCookie(s,e,t){document.cookie=`${s}=${e}; path=/`} "__phoenix_flash__" "__phoenix_reload_status__" "__phoenix_session__"' \
+    >"$tmp/js/priv/static/assets/phoenix_live_view.js"
+  set +e; COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?; set -e
+  [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a third LiveView cookie exited $rc." >&2; exit 1; }
+  printf '%s\n' 'setCookie(s,e,t){document.cookie=`${s}=${e}; path=/; domain=.barkpark.cloud`} "__phoenix_flash__" "__phoenix_reload_status__"' \
+    >"$tmp/js/priv/static/assets/phoenix_live_view.js"
+  set +e; COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?; set -e
+  [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: a Domain on the LiveView cookie exited $rc." >&2; exit 1; }
+  cp "$tmp/lv.bak" "$tmp/js/priv/static/assets/phoenix_live_view.js"
+  plant "$tmp/lib/bad7.ex" 'defmodule B7 do
+  def f(conn), do: conn.req_cookies["__phoenix_flash__"]
+end' "api/lib reading the flash cookie"
+
   mkdir -p "$tmp/empty"
   set +e
-  COOKIE_SCOPE_LIBDIR="$tmp/empty" COOKIE_SCOPE_JSDIRS="$tmp/js" bash "$0" >/dev/null 2>&1; rc=$?
+  COOKIE_SCOPE_LIBDIR="$tmp/empty" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: an empty tree exited 0." >&2; exit 1; }
   set +e
@@ -243,7 +287,7 @@ end' "a hand-written set-cookie header"
   set -e
   [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: missing script roots exited 0." >&2; exit 1; }
 
-  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 11 planted wider cookies fail; an empty tree and missing script roots refuse)"
+  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 12 planted wider cookies and 2 broken exception conditions fail; an empty tree and missing script roots refuse)"
 }
 
 if [ "${1:-}" = "--selftest" ]; then
