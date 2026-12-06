@@ -11,7 +11,7 @@ Schema refs (draft + published) + plugin edges → `{result:{backlinks:[<docs>],
 
 Related — `GET /v1/data/related/:dataset/:id` (`?limit=`, ≤50): weighted-tag overlap + backlinks → `{result:{related:[{doc_id,type,title,score,sources,shared_tags}],count:N}}`.
 
-Tags — `GET /v1/data/tags/:dataset` (`?type=`, default `paper,task`): published counts → `{result:{tags:[{tag,counts,total}],count}}`; `/tags/:dataset/:tag` → `result.documents:[{doc_id,type,title,strength,rationale,main_tag_match}]`.
+Tags — `GET /v1/data/tags/:dataset` (`?type=`, default `paper,task`): published counts → `{result:{tags:[{tag,counts,total}],count}}`; `/tags/:dataset/:tag` (`?limit` 100, ≤1000; `?offset`) → `result.documents:[{doc_id,type,title,strength,rationale,main_tag_match}]` + `hasMore`, `nextOffset`.
 
 Counts — `GET /v1/data/counts/:dataset` [token]: published-only aggregate → `{ok,dataset,perspective:"published",counts:{<type>:N}}` (not `result`-wrapped). Other `?perspective` → 400 ([api-v1.md](../api-v1.md) §4).
 

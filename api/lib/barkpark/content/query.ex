@@ -3947,8 +3947,7 @@ defmodule Barkpark.Content.Query do
   types applies owner-scoping to the WHOLE query when ANY member type is
   owner-scoped (conservative fail-closed — never a leak, at worst a narrower
   mixed-type read). `published_only: true` narrows to the published
-  perspective (the `maybe_published_only` gate; default off, so existing
-  callers are untouched).
+  perspective (the `maybe_published_only` gate; default off).
 
   Ordering (ae-w10 tag-browse reads):
 
@@ -3966,6 +3965,7 @@ defmodule Barkpark.Content.Query do
       `content` read, mirroring `Content.Related`'s main_tag bonus). The
       generic `order=` grammar structurally cannot express this
       parameterized per-tag order — it lives here as a dedicated option.
+      Honours `:limit`/`:offset` (`Content.TagDocsWindow`) for the paged read.
   """
   @spec docs_with_tag(String.t(), String.t() | [String.t()], String.t(), keyword()) ::
           [Document.t()] | [map()]
@@ -4013,7 +4013,7 @@ defmodule Barkpark.Content.Query do
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
-        |> Repo.all()
+        |> Barkpark.Content.TagDocsWindow.all(opts)
 
       _ ->
         base

@@ -575,6 +575,9 @@ defmodule Barkpark.Plugins.CapabilitiesPaginationFlagTest do
       {:top_n, "typeahead, ≤20 suggestions — a ranked head, not a set"},
     "BarkparkWeb.QueryController.related" =>
       {:top_n, "a ranked related-documents head, not a set"},
+    "BarkparkWeb.QueryController.tag_docs" =>
+      {:signalled,
+       "tag detail: result.hasMore (one row past the page) + result.nextOffset, passed back as ?offset=; walked in tags_route_test.exs"},
     "BarkparkWeb.TransactionsController.index" =>
       {:top_n, "Sanity's NDJSON: ≤1,000 lines, no envelope; walk on by fromTime"},
     "BarkparkWeb.PaperAccessController.index" =>
