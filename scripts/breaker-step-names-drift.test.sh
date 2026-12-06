@@ -118,73 +118,84 @@ for path in sys.argv[1:]:
         # The Decide step is the one that EXECUTES the breaker. Find it by
         # position: everything before it is a gate step, so a step appended
         # after Decide (which the breaker can never see) is not miscounted.
-        decide_i = None
-        for i, st in enumerate(steps):
-            if is_decide(st):
-                decide_i = i
-                break
-        if decide_i is None:
+        # EVERY Decide step, not only the first (task-71872f03e2739f61). A
+        # folded job (security.yml since the CI fold) runs one breaker per step
+        # group, and each Decide owns the gate steps between the previous
+        # Decide and itself.
+        decide_is = [i for i, st in enumerate(steps) if is_decide(st)]
+        if not decide_is:
             continue
         breaker_jobs += 1
-        decide = steps[decide_i]
+        for k, decide_i in enumerate(decide_is):
+            start = decide_is[k - 1] + 1 if k else 0
+            decide = steps[decide_i]
+            where = job_id if len(decide_is) == 1 else "%s` Decide `%s" % (job_id, decide.get('id') or k + 1)
 
-        # A gate step = a `run:` step BEFORE Decide that carries an id. `uses:`
-        # steps (checkout, setup-beam, upload-artifact) have no run body and are
-        # never in STEP_OUTCOMES' gate role. An id-less run step is a DELIBERATE
-        # shape in this repo (security.yml's `# ADVISORY — and NO id:` block,
-        # compose-smoke.yml's hardware census): the breaker addresses steps by
-        # id, so an id-less step is outside the map by construction. Those are
-        # NOTED, never silently dropped, and never failed on — the subject of
-        # this guard is the ids that DO exist.
-        gate_ids = []
-        id_name = {}
-        idless = []
-        for st in steps[:decide_i]:
-            if not isinstance(st, dict) or st.get('run') is None:
+            # A gate step = a `run:` step in this Decide's segment that carries
+            # an id AND `continue-on-error: true` — the breaker idiom: its own
+            # failure is muted and the Decide owns its verdict. A step without
+            # that flag (a folded dispatcher, an unfiltered ratchet) fails the
+            # job by itself and is no breaker's subject; before the CI fold
+            # every id'd run step ahead of a Decide carried the flag, so for a
+            # one-Decide job this is the rule it always was. `uses:` steps
+            # (checkout, setup-beam, upload-artifact) have no run body and are
+            # never in STEP_OUTCOMES' gate role. An id-less run step is a
+            # DELIBERATE shape in this repo (security.yml's `# ADVISORY — and NO
+            # id:` block, compose-smoke.yml's hardware census): the breaker
+            # addresses steps by id, so an id-less step is outside the map by
+            # construction. Those are NOTED, never silently dropped, and never
+            # failed on — the subject of this guard is the ids that DO exist.
+            gate_ids = []
+            id_name = {}
+            idless = []
+            for st in steps[start:decide_i]:
+                if not isinstance(st, dict) or st.get('run') is None:
+                    continue
+                if st.get('continue-on-error') is not True:
+                    continue
+                sid = st.get('id')
+                if not sid:
+                    idless.append(str(st.get('name')))
+                    continue
+                gate_ids.append(sid)
+                id_name[sid] = st.get('name')
+            if idless:
+                notes.append("%s job `%s`: %d gate run step(s) before Decide carry no `id:` "
+                             "and are therefore outside STEP_NAMES by construction: %s"
+                             % (path, where, len(idless), "; ".join(idless)))
+
+            env = decide.get('env') or {}
+            raw = env.get('STEP_NAMES')
+            if raw is None:
+                bad.append("%s job `%s`: the Decide step has no STEP_NAMES env — "
+                           "%d gate step(s) would be reported by id, never by name"
+                           % (path, where, len(gate_ids)))
                 continue
-            sid = st.get('id')
-            if not sid:
-                idless.append(str(st.get('name')))
+            try:
+                names = json.loads(raw)
+            except Exception as e:
+                names = None
+                bad.append("%s job `%s`: STEP_NAMES is not parseable JSON: %s" % (path, where, e))
+            if names is not None and not isinstance(names, dict):
+                bad.append("%s job `%s`: STEP_NAMES is not a JSON object" % (path, where))
+                names = None
+            if names is None:
                 continue
-            gate_ids.append(sid)
-            id_name[sid] = st.get('name')
-        if idless:
-            notes.append("%s job `%s`: %d run step(s) before Decide carry no `id:` "
-                         "and are therefore outside STEP_NAMES by construction: %s"
-                         % (path, job_id, len(idless), "; ".join(idless)))
 
-        env = decide.get('env') or {}
-        raw = env.get('STEP_NAMES')
-        if raw is None:
-            bad.append("%s job `%s`: the Decide step has no STEP_NAMES env — "
-                       "%d gate step(s) would be reported by id, never by name"
-                       % (path, job_id, len(gate_ids)))
-            continue
-        try:
-            names = json.loads(raw)
-        except Exception as e:
-            names = None
-            bad.append("%s job `%s`: STEP_NAMES is not parseable JSON: %s" % (path, job_id, e))
-        if names is not None and not isinstance(names, dict):
-            bad.append("%s job `%s`: STEP_NAMES is not a JSON object" % (path, job_id))
-            names = None
-        if names is None:
-            continue
-
-        missing = [i for i in gate_ids if i not in names]
-        extra = [i for i in names if i not in gate_ids]
-        if missing:
-            bad.append("%s job `%s`: STEP_NAMES is missing gate step id(s): %s"
-                       % (path, job_id, ", ".join(missing)))
-        if extra:
-            bad.append("%s job `%s`: STEP_NAMES names id(s) no gate step has: %s"
-                       % (path, job_id, ", ".join(extra)))
-        for sid in gate_ids:
-            if sid in names and names[sid] != id_name[sid]:
-                bad.append("%s job `%s`: STEP_NAMES[%s] is %r but the step's "
-                           "`- name:` is %r — the breaker would ask main about a "
-                           "name it never had" % (path, job_id, sid, names[sid], id_name[sid]))
-        covered += len(gate_ids)
+            missing = [i for i in gate_ids if i not in names]
+            extra = [i for i in names if i not in gate_ids]
+            if missing:
+                bad.append("%s job `%s`: STEP_NAMES is missing gate step id(s): %s"
+                           % (path, where, ", ".join(missing)))
+            if extra:
+                bad.append("%s job `%s`: STEP_NAMES names id(s) no gate step has: %s"
+                           % (path, where, ", ".join(extra)))
+            for sid in gate_ids:
+                if sid in names and names[sid] != id_name[sid]:
+                    bad.append("%s job `%s`: STEP_NAMES[%s] is %r but the step's "
+                               "`- name:` is %r — the breaker would ask main about a "
+                               "name it never had" % (path, where, sid, names[sid], id_name[sid]))
+            covered += len(gate_ids)
 
     if breaker_jobs == 0:
         # A candidate that only MENTIONS the token in prose (a comment, a step
