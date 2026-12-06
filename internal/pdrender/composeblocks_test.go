@@ -590,3 +590,36 @@ func TestNoteReaderSanitizesSlotAndContentCarriers(t *testing.T) {
 		})
 	}
 }
+
+// TestCardTitleLevelClampsToTwo mirrors the web card's card_title_level: a title
+// heading at level 4..6 draws in the level 2 style, not the level 3 style that
+// headingLevel gives 4..6 elsewhere. A level 3 title keeps level 3, and the
+// document's own heading map is not changed.
+func TestCardTitleLevelClampsToTwo(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
+
+	reg := testRegistry()
+	ctx := RenderCtx{Width: 60, Theme: DarkTheme(), Profile: TrueColor}
+	render := func(level any) (string, map[string]any) {
+		title := map[string]any{"type": "heading", "level": level, "text": "The Title"}
+		b := Block{Type: "card", Attrs: map[string]any{"slots": map[string]any{"title": title}}}
+		return strings.Join(reg.Render(b, ctx), "\n"), title
+	}
+
+	l2, _ := render(2)
+	l3, _ := render(3)
+	if l2 == l3 {
+		t.Fatalf("level 2 and level 3 titles must draw differently under colour, both:\n%q", l2)
+	}
+	for _, level := range []any{4, "5", 6} {
+		got, title := render(level)
+		if got != l2 {
+			t.Errorf("level %v title must draw as level 2\n got: %q\nwant: %q", level, got, l2)
+		}
+		if title["level"] != level {
+			t.Errorf("level %v title: the document's heading map changed to %v", level, title["level"])
+		}
+	}
+}
