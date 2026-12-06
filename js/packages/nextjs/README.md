@@ -10,7 +10,7 @@ Next.js App Router integration. Nine subpath entries: `.`, `./server`, `./client
 - `./draft-mode` — `createDraftModeRoutes`
 - `./revalidate` — the working `revalidateBarkpark` (`src/revalidate/index.ts`)
 - `./preload` — preload helpers
-- `./csp` — `createCspMiddleware`, `buildCspPolicy`, `generateNonce`, `cspMatcher`: the per-request-nonce CSP. Serves Next 15 `middleware.ts` AND Next 16 `proxy.ts` (only the exported name differs). Widen `img-src`/`connect-src` via `additional`; `script-src` refuses `'unsafe-inline'`.
+- `./csp` — `createCspMiddleware`, `buildCspPolicy`, `generateNonce`, `cspMatcher`: the per-request-nonce CSP. Serves Next 15 `middleware.ts` AND Next 16 `proxy.ts` (only the exported name differs). Widen `img-src`/`connect-src` via `additional`; `script-src` refuses `'unsafe-inline'` and `'unsafe-eval'` in any case, and every added token must be a CSP source expression or the call throws.
 - root — `revalidateBarkpark` is a throw-only Phase-3 **stub** (`src/index.ts`); use `./revalidate` for the working implementation. Also re-exports public types.
 
 See **ADR-0003** (cache tag scheme — `docs/decisions/0003-sync-tags.md`). Redirect stub at the old path `api/docs/adr/ADR-0003-canonical-sync-tag-convention.md`.

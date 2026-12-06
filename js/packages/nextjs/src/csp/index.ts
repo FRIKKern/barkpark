@@ -35,6 +35,23 @@
 // nonce — so a caller who passes it gets a policy that is *either* a silent
 // no-op or a real hole depending on the browser. Throwing is the honest answer.
 //
+// ## Every added source is parsed, not string-matched
+//
+// The forbidden-source check used to be an exact `includes(src.trim())`, and
+// the merge joined additions into the header verbatim. Three inputs walked
+// through it: `'UNSAFE-EVAL'` (CSP keywords are case-insensitive, so the
+// browser honours it), `https://x 'unsafe-eval'` (one array entry, two tokens
+// in the header), and `x; object-src *` (a `;` starts a NEW directive, and
+// since the browser keeps the FIRST occurrence of a name, an injected
+// `object-src *` ahead of the fixed one replaced the floor). Now every
+// addition is split on spaces and tabs, and each token must match
+// {@link SOURCE} — a scheme-source, a host-source, a known quoted keyword, or
+// a hash — or the call throws naming the token. `;`, `,`, quotes out of
+// place and newlines can never match. A `'nonce-…'` addition is refused too:
+// a nonce from static config is the same on every response, which is
+// `'unsafe-inline'` for anyone who reads one page. The per-request `nonce`
+// and `reportUri` are checked as well, since both land in the header.
+//
 // ## Edge-safe
 //
 // Web Crypto + `next/server` only — no `node:` imports (see
@@ -110,8 +127,43 @@ function asSources(value: unknown): readonly string[] {
   return typeof value === 'string' && value.length > 0 ? [value] : []
 }
 
-/** Sources that make a nonce-based `script-src` meaningless. */
+/** Sources that make a nonce-based `script-src` meaningless (compared lowercased). */
 const FORBIDDEN_SCRIPT_SOURCES = ["'unsafe-inline'", "'unsafe-eval'"] as const
+
+/**
+ * One CSP source expression (CSP3 §2.3.1), case-insensitive like the browser:
+ * a quoted keyword or hash, a scheme-source (`https:`), or a host-source
+ * (`wss://*.example.com:443/path`). No branch admits whitespace, `;`, `,`, or
+ * a quote outside the keyword/hash form, so a token that matches cannot end
+ * the directive or start another one.
+ */
+const SOURCE =
+  /^(?:'(?:self|strict-dynamic|unsafe-(?:inline|eval|hashes)|wasm-unsafe-eval|report-sample|sha(?:256|384|512)-[\w+/-]+=*)'|[a-z][a-z\d+.-]*:|([a-z][a-z\d+.-]*:\/\/)?(\*|(\*\.)?[a-z\d-]+(\.[a-z\d-]+)*)(:(\d+|\*))?(\/[^\s;,'"]*)?)$/i
+
+/** Throw naming the value that would otherwise have been written into the header. */
+function refuse(value: unknown, where: string): never {
+  throw new Error(`buildCspPolicy: refusing to add ${JSON.stringify(value)} to ${where}`)
+}
+
+/**
+ * Split one directive's additions on spaces and tabs, and throw on the first
+ * token that is not a source expression or that defeats the nonce.
+ */
+function tokens(name: string, value: unknown): string[] {
+  return asSources(value).flatMap((src) =>
+    `${src}`.split(/[ \t]+/).filter((tok) => {
+      if (
+        tok &&
+        (!SOURCE.test(tok) ||
+          (name === 'script-src' &&
+            (FORBIDDEN_SCRIPT_SOURCES as readonly string[]).includes(tok.toLowerCase())))
+      ) {
+        refuse(tok, name)
+      }
+      return tok !== ''
+    }),
+  )
+}
 
 export interface CspOptions {
   /**
@@ -159,64 +211,50 @@ function baseDirectives(nonce: string): Array<[string, string[]]> {
  * applies the result.
  *
  * @param nonce - the per-request nonce from {@link generateNonce}.
- * @throws if `additional['script-src']` contains `'unsafe-inline'` or
- *   `'unsafe-eval'` — see the module note on why this is a throw, not a warn.
+ * @throws if `additional` names a floor directive, if any added token is not
+ *   a CSP source expression (or is a nonce), if `additional['script-src']`
+ *   carries `'unsafe-inline'` or `'unsafe-eval'` in any case, or if `nonce` or
+ *   `reportUri` could break out of their place in the header — see the module
+ *   note on why this is a throw, not a warn.
  */
 export function buildCspPolicy(nonce: string, options: CspOptions = {}): string {
-  const extra = options.additional ?? {}
-
-  // Enforce the allow-list BEFORE any directive is built, so a floor key can
-  // never be merged. Throwing (rather than dropping) matches the module's
-  // posture for `'unsafe-inline'` below: a caller who believes they widened
-  // `object-src` and silently did not is worse off than one who is told.
-  for (const name of Object.keys(extra)) {
+  // Validate EVERYTHING that reaches the header before any directive is built,
+  // so no partial policy escapes. A Map, not an object, so a polluted
+  // `Object.prototype['img-src']` cannot stand in for an unvalidated addition.
+  const extra = new Map<string, string[]>()
+  for (const [name, raw] of Object.entries(options.additional ?? {})) {
+    // Throwing (rather than dropping) is the module's posture throughout: a
+    // caller who believes they widened `object-src` and silently did not is
+    // worse off than one who is told. Messages stay terse: `dist/csp.mjs`
+    // sits under a 1.2 kB size-limit cap (js/CLAUDE.md "Bundle budget").
     if (!isExtendable(name)) {
-      // Message kept terse on purpose: `dist/csp.mjs` sits under a 1 kB
-      // size-limit cap (js/CLAUDE.md "Bundle budget"), and the extendable list
-      // is reused from the constant rather than re-spelled.
       throw new Error(
         `buildCspPolicy: "${name}" is in the fixed security floor. ` +
           `Extendable: ${EXTENDABLE_DIRECTIVES.join(' ')}`,
       )
     }
+    extra.set(name, tokens(name, raw))
   }
-
-  const scriptExtras = asSources(extra['script-src'])
-  for (const src of scriptExtras) {
-    if ((FORBIDDEN_SCRIPT_SOURCES as readonly string[]).includes(src.trim())) {
-      throw new Error(
-        `buildCspPolicy: refusing to add ${src} to script-src — it defeats the ` +
-          `per-request nonce this policy exists for. Ship the inline script with ` +
-          `nonce={nonce} instead, or hash it.`,
-      )
-    }
-  }
-
-  const directives = baseDirectives(nonce).map(([name, sources]) => {
-    // `isExtendable` rather than a cast: `name` walks the FULL base list, floor
-    // directives included, so a cast here reads `extra['object-src']` whenever
-    // one is present. The guard above already refuses such a key — this keeps
-    // the invariant readable where it matters instead of depending on a check
-    // twenty lines up.
-    const additions = asSources(isExtendable(name) ? extra[name] : undefined)
-    const merged = [...sources]
-    for (const src of additions) {
-      if (!merged.includes(src)) merged.push(src)
-    }
-    return `${name} ${merged.join(' ')}`
-  })
+  // The nonce must be base64 / base64url, the shape generateNonce mints.
+  if (!/^[\w+/-]+=*$/.test(nonce)) refuse(nonce, 'the nonce')
+  const { reportUri } = options
+  if (reportUri && !/^[^\s;,'"]+$/.test(reportUri)) refuse(reportUri, 'report-uri')
 
   // A directive a consumer widens but the base policy never named (e.g.
   // `worker-src`) still needs to exist, or the addition silently falls through
   // to `default-src`.
-  for (const [name, raw] of Object.entries(extra)) {
-    const additions = asSources(raw)
-    if (additions.length === 0) continue
-    if (directives.some((d) => d.startsWith(`${name} `))) continue
-    directives.push(`${name} ${["'self'", ...additions].join(' ')}`)
+  const base = baseDirectives(nonce)
+  for (const [name, adds] of extra) {
+    if (adds.length && !base.some(([n]) => n === name)) base.push([name, ["'self'"]])
   }
+  const directives = base.map(([name, sources]) => {
+    for (const src of extra.get(name) ?? []) {
+      if (!sources.includes(src)) sources.push(src)
+    }
+    return `${name} ${sources.join(' ')}`
+  })
 
-  if (options.reportUri) directives.push(`report-uri ${options.reportUri}`)
+  if (reportUri) directives.push(`report-uri ${reportUri}`)
 
   return directives.join('; ')
 }
@@ -228,11 +266,7 @@ export function buildCspPolicy(nonce: string, options: CspOptions = {}): string 
  * Node.js Next.js middleware runtimes.
  */
 export function generateNonce(): string {
-  const bytes = new Uint8Array(16)
-  crypto.getRandomValues(bytes)
-  let binary = ''
-  for (const b of bytes) binary += String.fromCharCode(b)
-  return btoa(binary)
+  return btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))))
 }
 
 /**
