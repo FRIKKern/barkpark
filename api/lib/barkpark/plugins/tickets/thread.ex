@@ -421,11 +421,12 @@ defmodule Barkpark.Plugins.Tickets.Thread do
   def list_for_key(key, opts \\ []) do
     case kfetch(key, :id) do
       kid when is_binary(kid) and kid != "" ->
-        scope = key_scope(key) ++ [filter_map: %{"key_id" => kid}]
+        dataset = dataset_of(key)
+        {page_size, opts} = page_opts(key_scope(key) ++ [filter_map: %{"key_id" => kid}], opts)
+        first = Content.list_documents(@type_name, dataset, opts ++ [limit: page_size])
 
-        key
-        |> dataset_of()
-        |> collect_tickets(scope, Keyword.get(opts, :limit, @page_size))
+        first
+        |> more_tickets(dataset, opts, page_size, 0)
         |> Enum.filter(&owned_by_key?(&1, key))
 
       _ ->
@@ -442,42 +443,44 @@ defmodule Barkpark.Plugins.Tickets.Thread do
   """
   @spec list_for_operator(String.t(), keyword()) :: [Document.t()]
   def list_for_operator(dataset, scope) do
-    {page_size, scope} = scope |> operator_scope() |> Keyword.pop(:limit, @page_size)
-    collect_tickets(dataset, scope, page_size)
+    {page_size, opts} = scope |> operator_scope() |> page_opts(scope)
+    first = Content.list_documents(@type_name, dataset, opts ++ [limit: page_size])
+    more_tickets(first, dataset, opts, page_size, 0)
   end
 
-  # Every page of tickets matching `scope` (dataset + tenancy + any filter),
-  # newest-touched first, each page one scoped `Content.list_documents/3`
-  # read. The walk is an OFFSET walk and best-effort under concurrent writes:
-  # a ticket touched mid-walk jumps to page one, so it can be met twice (rows
-  # dedupe by id) or missed until the next read. The offset bound is logged
-  # when hit, never silent. Only this function sets the walk's shape, so a
-  # caller's `:limit`/`:offset`/`:page_size`/`:max_pages` are dropped.
-  defp collect_tickets(dataset, scope, page_size) do
-    opts = Keyword.drop(scope, [:limit, :offset, :page_size, :max_pages])
-    page_size = page_size |> min(@page_size) |> max(1)
-
-    dataset
-    |> walk_tickets(opts, page_size, 0, [])
-    |> Enum.uniq_by(& &1.id)
+  # The ticket lists read every page of tickets matching their scope
+  # (dataset + tenancy + any filter), newest-touched first, each page one
+  # scoped `Content.list_documents/3` read. `page_opts/2` takes the page size
+  # from the caller's `:limit` (default and ceiling @page_size) and drops every
+  # walk-shaping key, so only the walk sets limit and offset.
+  defp page_opts(scope, from) do
+    page_size = from |> Keyword.get(:limit, @page_size) |> min(@page_size) |> max(1)
+    {page_size, Keyword.drop(scope, [:limit, :offset, :page_size, :max_pages])}
   end
 
-  defp walk_tickets(dataset, opts, page_size, offset, acc) do
-    page = Content.list_documents(@type_name, dataset, opts ++ [limit: page_size, offset: offset])
-    acc = [page | acc]
+  # Given the page read at `offset`, read the rest. The walk is an OFFSET walk
+  # and best-effort under concurrent writes: a ticket touched mid-walk jumps
+  # to page one, so it can be met twice (rows dedupe by id) or missed until
+  # the next read. The offset bound is logged when hit, never silent.
+  defp more_tickets(page, dataset, opts, page_size, offset) do
     next = offset + length(page)
 
-    cond do
-      length(page) < page_size ->
-        acc |> Enum.reverse() |> Enum.concat()
+    rest =
+      cond do
+        length(page) < page_size ->
+          []
 
-      next > @max_offset ->
-        Logger.warning("ticket list hit the paging bound; returning the first #{next} rows")
-        acc |> Enum.reverse() |> Enum.concat()
+        next > @max_offset ->
+          Logger.warning("ticket list hit the paging bound; stopped at #{next} rows")
+          []
 
-      true ->
-        walk_tickets(dataset, opts, page_size, next, acc)
-    end
+        true ->
+          @type_name
+          |> Content.list_documents(dataset, opts ++ [limit: page_size, offset: next])
+          |> more_tickets(dataset, opts, page_size, next)
+      end
+
+    Enum.uniq_by(page ++ rest, & &1.id)
   end
 
   # The operator tenancy boundary for tickets is the WORKSPACE, not the
