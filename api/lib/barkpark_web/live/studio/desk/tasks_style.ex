@@ -64,6 +64,24 @@ defmodule BarkparkWeb.Studio.Desk.TasksStyle do
       .dk button.task-status { padding: 0; border: 0; border-radius: 50%; background: none; font: inherit; cursor: pointer; }
       .dk button.task-status:hover { color: var(--dk-fg); }
       .dk .task-refusal { margin: 8px 12px; color: var(--dk-danger-text); overflow-wrap: anywhere; }
+      .dk .tasks-new { flex: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 500; color: var(--dk-fg); cursor: pointer; }
+      .dk .tasks-new:hover { background: var(--dk-card-hover); }
+      .dk .tasks-panel .btn-primary { display: inline-flex; align-items: center; gap: 4px; padding: 8px 12px; border: 0; border-radius: 3px; background: var(--dk-publish-bg); color: var(--dk-publish-fg); font: inherit; font-weight: 500; cursor: pointer; }
+      .dk .tasks-empty .btn-primary { margin-top: 16px; }
+      .dk .task-create { display: flex; flex-direction: column; gap: 12px; padding: 12px; overflow-y: auto; }
+      .dk .task-create :is(input, select, textarea) { box-sizing: border-box; min-width: 0; padding: 6px 8px; border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-field-ring); background: var(--dk-field-fill); color: var(--dk-field-fg); font: inherit; }
+      .dk .task-create :is(input, select, textarea):hover { box-shadow: inset 0 0 0 1px var(--dk-field-hover-ring); }
+      .dk .task-create :is(input, select, textarea):focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
+      .dk .task-create .task-title-input { font-size: 15px; font-weight: 600; }
+      .dk .task-create textarea { resize: vertical; }
+      .dk .task-tags { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; }
+      .dk .task-tags legend { padding: 0 0 4px; font-weight: 500; color: var(--dk-muted); }
+      .dk .task-tag-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px; gap: 6px; }
+      .dk .task-tag-row > input[type="text"] { grid-column: 1 / -1; }
+      .dk .task-create-error { margin: 0; color: var(--dk-danger-text); overflow-wrap: anywhere; }
+      .dk .task-create-actions { display: flex; justify-content: flex-end; gap: 8px; }
+      .dk .task-create-actions .btn-text { padding: 8px 12px; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 500; color: var(--dk-fg); cursor: pointer; }
+      .dk .task-create-actions .btn-text:hover { background: var(--dk-card-hover); }
       .dk .task-circle { box-sizing: border-box; width: 13px; height: 13px; border: 1.2px solid currentColor; border-radius: 50%; }
       .dk .task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
       .dk .task-title { padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 600; line-height: 19px; text-align: left; color: var(--dk-fg-header); overflow-wrap: anywhere; cursor: pointer; }
