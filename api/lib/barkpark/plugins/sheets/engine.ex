@@ -147,10 +147,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       the way Excel does and return the nearest neighbor. `MATCH` positions
       are coordinate-derived, so blank gaps still count toward the position.
     * Reference/array tier — `XLOOKUP(key, lookup_vec, return_vec,
-      [if_not_found], [match_mode])`: both vectors 1-D (either orientation)
-      and equal length, the hit's offset indexes the return vector; modes `0`
-      exact (default), `-1`/`1` nearest-smaller/-larger over UNSORTED data,
-      `2` wildcard; a miss answers the LAZY `if_not_found`, else `#N/A`.
+      [if_not_found], [match_mode], [search_mode])`: both vectors 1-D (either
+      orientation) and equal length, the hit's offset indexes the return
+      vector; `XMATCH(key, vec, [match_mode], [search_mode])` answers the
+      1-based position. Modes: `Barkpark.Plugins.Sheets.XLookup`. A miss
+      answers the LAZY `if_not_found`, else `#N/A`.
       `SUMPRODUCT(range, …)` multiplies positionally-aligned cells across
       same-shape rectangles and sums (text/booleans/blanks count `0`; a shape
       mismatch or non-range argument is `#VALUE!`). `ADDRESS(row, col, [abs],
@@ -461,7 +462,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
-  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit, UniqueKey}
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit, UniqueKey, XLookup}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -505,7 +506,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 ROW COLUMN ROWS COLUMNS
                 TEXT CHAR CODE DOLLAR FIXED HLOOKUP MAXIFS MINIFS
                 SUMSQ GCD LCM DATEDIF WEEKNUM TIME DAYS WORKDAY NETWORKDAYS
-                XLOOKUP SUMPRODUCT ADDRESS
+                XLOOKUP XMATCH SUMPRODUCT ADDRESS
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
                 TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
@@ -1005,17 +1006,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         "Returns the number of working days between two dates."
       ),
       fspec(
-        "XLOOKUP",
-        [
-          farg("search_key"),
-          farg("lookup_range"),
-          farg("result_range"),
-          fopt("missing_value"),
-          fopt("match_mode")
-        ],
-        "Searches a range and returns a matching result."
-      ),
-      fspec(
         "SUMPRODUCT",
         [farg("array1"), frest("array2")],
         "Returns the sum of products of corresponding array entries."
@@ -1148,7 +1138,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ] ++ TextSplit.function_specs()
+    ] ++ TextSplit.function_specs() ++ XLookup.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -2667,12 +2657,18 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   defp parse_call(name, [:rparen | rest]), do: {:ok, {:call, name, []}, rest}
 
+  # An empty argument (`XLOOKUP(k,A:A,B:B,,0,-1)`) parses as :omitted, as Excel
+  # allows; only the X-lookups take one, any other function fails the grammar.
   defp parse_call(name, tokens) do
     case parse_args(tokens, []) do
-      {:ok, args, rest} -> {:ok, {:call, name, args}, rest}
+      {:ok, args, rest} when name in ~w(XLOOKUP XMATCH) -> {:ok, {:call, name, args}, rest}
+      {:ok, args, rest} -> if :omitted in args, do: :error, else: {:ok, {:call, name, args}, rest}
       :error -> :error
     end
   end
+
+  defp parse_args([:comma | rest], acc), do: parse_args(rest, [:omitted | acc])
+  defp parse_args([:rparen | rest], acc), do: {:ok, Enum.reverse([:omitted | acc]), rest}
 
   defp parse_args(tokens, acc) do
     case parse_cmp(tokens) do
@@ -2687,6 +2683,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp eval({:num, n}, _ctx), do: n
   defp eval({:str, s}, _ctx), do: s
   defp eval({:bool, b}, _ctx), do: b
+  defp eval(:omitted, _ctx), do: :blank
   defp eval({:ref, pos}, ctx), do: cell_at(pos, ctx)
   # A range is not a scalar; only aggregate arguments flatten ranges.
   defp eval({:range, _p1, _p2}, _ctx), do: err(:value)
@@ -3878,15 +3875,13 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # walk/2 collects dependencies statically at parse time, so a runtime-
   # computed reference would read stale topo state and dodge #CYCLE!.
 
-  # XLOOKUP(key, lookup_vec, return_vec, [if_not_found], [match_mode]) — the
-  # modern single-value lookup. Both vectors are 1-D (either orientation) and
-  # equal length; the hit's offset in the lookup vector indexes the return
-  # vector. Modes: 0 exact (default), -1 exact-or-next-smaller, 1 exact-or-
-  # next-larger — nearest-neighbour searches valid on UNSORTED data, unlike
-  # MATCH's sorted assumption — and 2 wildcard. A miss answers the LAZY
-  # if_not_found AST (evaluated only on a miss), else #N/A.
+  # XLOOKUP(key, lookup_vec, return_vec, [if_not_found], [match_mode],
+  # [search_mode]) — the modern single-value lookup over 1-D vectors (either
+  # orientation) of equal length; the hit's offset indexes the return vector.
+  # Modes: XLookup (match_mode -1/1 are nearest-neighbour over UNSORTED data).
+  # A miss answers the LAZY if_not_found AST (evaluated only on a miss), else #N/A.
   defp call("XLOOKUP", [key_ast, lookup_ast, return_ast | rest], ctx)
-       when length(rest) <= 2 do
+       when length(rest) <= 3 do
     case eval(key_ast, ctx) do
       {:error, _} = e ->
         e
@@ -3894,21 +3889,33 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       key ->
         with {:ok, l1, l2} <- as_range(lookup_ast),
              {:ok, s1, s2} <- as_range(return_ast),
-             {:ok, cells, base} <- lookup_vector(l1, l2, ctx),
              {:ok, answer_at} <- return_vector(l1, l2, s1, s2),
-             mode when is_integer(mode) <- xlookup_mode(rest, ctx) do
-          case xlookup_find(key, mode, cells) do
-            nil ->
-              case rest do
-                [nf_ast | _] -> eval(nf_ast, ctx)
-                [] -> err(:na)
-              end
-
-            coord ->
-              # A blank answer cell mirrors a plain ref: :blank → 0 at output.
-              cell_at(answer_at.(coord - base), ctx)
+             {:ok, coord, base} <- xlookup_hit(key, l1, l2, Enum.drop(rest, 1), ctx) do
+          case {coord, rest} do
+            {nil, [nf_ast | _]} when nf_ast != :omitted -> eval(nf_ast, ctx)
+            {nil, _} -> err(:na)
+            # A blank answer cell mirrors a plain ref: :blank → 0 at output.
+            _ -> cell_at(answer_at.(coord - base), ctx)
           end
         else
+          :error -> err(:value)
+          {:error, _} = e -> e
+        end
+    end
+  end
+
+  # XMATCH(key, vec, [match_mode], [search_mode]) — the hit's 1-based position.
+  defp call("XMATCH", [key_ast, lookup_ast | rest], ctx) when length(rest) <= 2 do
+    case eval(key_ast, ctx) do
+      {:error, _} = e ->
+        e
+
+      key ->
+        with {:ok, l1, l2} <- as_range(lookup_ast),
+             {:ok, coord, base} when coord != nil <- xlookup_hit(key, l1, l2, rest, ctx) do
+          coord - base + 1
+        else
+          {:ok, nil, _base} -> err(:na)
           :error -> err(:value)
           {:error, _} = e -> e
         end
@@ -5882,20 +5889,13 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # rest is [if_not_found] / [if_not_found, match_mode]; the mode defaults to
-  # 0 (exact) and must land in [-1, 0, 1, 2] (:error → #VALUE! at the caller).
-  defp xlookup_mode([_nf, mode_ast], ctx) do
-    case eval_number(mode_ast, ctx) do
-      {:error, _} = e ->
-        e
-
-      n ->
-        mode = trunc(n)
-        if mode in [-1, 0, 1, 2], do: mode, else: :error
+  # The X-lookups' hit coordinate in search_mode's order (nil on a miss) + base.
+  defp xlookup_hit(key, l1, l2, mode_asts, ctx) do
+    with {:ok, cells, base} <- lookup_vector(l1, l2, ctx),
+         {:ok, mode, search} <- XLookup.modes(mode_asts, &eval_number(&1, ctx)) do
+      {:ok, xlookup_find(key, mode, XLookup.scan_order(cells, search)), base}
     end
   end
-
-  defp xlookup_mode(_rest, _ctx), do: 0
 
   defp xlookup_find(key, 0, cells) do
     case Enum.find(cells, fn {_coord, cell} -> lookup_compare(cell, key) end) do
