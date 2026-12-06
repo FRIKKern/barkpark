@@ -368,7 +368,7 @@ func DefaultRegistry(theme Theme) *Registry {
 	r.blocks["h2"] = headingAtLevel{hr: headingRenderer{ir: ir}, level: 2}
 	r.blocks["h3"] = headingAtLevel{hr: headingRenderer{ir: ir}, level: 3}
 	r.blocks["quote"] = blockquoteRenderer{ir: ir}
-	r.blocks["callout"] = calloutRenderer{ir: ir}
+	r.blocks["callout"] = calloutRenderer{ir: ir, reg: r}
 	r.blocks["divider"] = dividerRenderer{}
 	// section recurses through the registry, so it holds a back-reference.
 	r.blocks["section"] = sectionRenderer{reg: r}

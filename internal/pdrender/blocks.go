@@ -283,8 +283,14 @@ func decodeInlineJSON(s string) ([]any, bool) {
 // Mirrors compose_block(callout) + the walk callout/3: a left-bar "▌ " + tinted
 // body per tone (info/success/warning/danger/neutral), with an optional bold
 // title run-in. Children render at ctx.Width-4 (bar + space + trailing room);
-// below MinWidth the chrome is dropped and the body renders flat.
-type calloutRenderer struct{ ir InlineRenderer }
+// below MinWidth the chrome is dropped and the body renders flat. After the
+// first line come the blocks of slots.body, each through the registry behind
+// the same bar (Render.Callout.compose/2); with a body, an empty first line is
+// left out. The callout holds a Registry back-reference like card.
+type calloutRenderer struct {
+	ir  InlineRenderer
+	reg *Registry
+}
 
 func (cr calloutRenderer) Render(b Block, ctx RenderCtx) []string {
 	tone := attrStrDefault(b.Attrs, "tone", "info")
@@ -305,18 +311,40 @@ func (cr calloutRenderer) Render(b Block, ctx RenderCtx) []string {
 	head.WriteString(cr.ir.Inline(content, ctx))
 	body := head.String()
 
+	var bodyBlocks []Block
+	if cr.reg != nil {
+		bodyBlocks = slotBlocks(cardSlots(b.Attrs)["body"])
+	}
+	// The web render drops the empty first line when a body exists.
+	showHead := len(bodyBlocks) == 0 || ansi.Strip(body) != ""
+
 	const chrome = 4 // "▌ " bar (2) + breathing room (2)
 	inner := ctx.Width - chrome
 	if inner < MinWidth {
 		// Drop the box; render the tinted body flat at full width.
-		styled := bodyStyle.Render(ansi.Strip(body)) // re-tint, drop nested styles
-		return wrapLines(styled, ctx.Width)
+		var out []string
+		if showHead {
+			styled := bodyStyle.Render(ansi.Strip(body)) // re-tint, drop nested styles
+			out = wrapLines(styled, ctx.Width)
+		}
+		childCtx := ctx.Deeper()
+		for _, blk := range bodyBlocks {
+			out = append(out, cr.reg.Render(blk, childCtx)...)
+		}
+		return out
 	}
 
-	wrapped := wrapLines(body, inner)
+	var lines []string
+	if showHead {
+		lines = wrapLines(body, inner)
+	}
+	childCtx := ctx.Deeper().WithWidth(inner)
+	for _, blk := range bodyBlocks {
+		lines = append(lines, cr.reg.Render(blk, childCtx)...)
+	}
 	bar := barStyle.Render("▌")
-	out := make([]string, 0, len(wrapped))
-	for _, line := range wrapped {
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
 		out = append(out, bar+" "+line)
 	}
 	return out
