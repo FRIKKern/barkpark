@@ -1180,7 +1180,8 @@ defmodule Barkpark.Plugin do
   plugin declares here as `handler.serve(conn, label)`. The handler must send
   a response FROM THE CONN IT WAS GIVEN (the stripping runs in that conn's
   `before_send`); it never sees a session, and any `set-cookie` it adds is
-  stripped. With no handler the host answers 404.
+  stripped. It must not use `inform/3` (a 1xx) or `upgrade_adapter/3`:
+  those skip `before_send`. With no handler the host answers 404.
 
   The handler owns its own checks (enablement per workspace, capability
   tokens, headers). It runs before `Plug.Parsers`, so it reads only the path,

@@ -190,6 +190,19 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     end
   end
 
+  test "only the first sandbox directive's tokens are kept" do
+    Process.put(:test_csp, "sandbox allow-scripts; sandbox allow-top-navigation; img-src 'self'")
+
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: CspHandler)
+
+    assert get_resp_header(conn, "content-security-policy") == [
+             "sandbox allow-scripts; img-src 'self'"
+           ]
+  end
+
   test "an exit or a non-conn return gets the guarded 500" do
     for handler <- [ExitHandler, NonConnHandler] do
       conn =

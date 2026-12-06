@@ -1684,7 +1684,7 @@ if config_env() == :prod do
         nil
     end
 
-  for origin <- BarkparkWeb.SandboxHost.validate!(sandbox_host, host, check_origin) do
+  for origin <- BarkparkWeb.SandboxHost.validate!(sandbox_host, String.trim(host), check_origin) do
     IO.warn(
       "check_origin entry #{inspect(origin)} covers the sandbox host family " <>
         "#{inspect(sandbox_host)}; narrow it so no sandbox origin is ever trusted.",

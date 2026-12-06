@@ -115,8 +115,11 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
       |> Enum.reject(&(&1 == ""))
       |> Enum.split_with(&(directive_name(&1) == "sandbox"))
 
+    # A browser honours only the FIRST sandbox directive, so only its tokens
+    # are kept; merging later ones would grant more than the handler got.
     tokens =
       sandbox
+      |> Enum.take(1)
       |> Enum.flat_map(&(&1 |> String.split() |> tl()))
       |> Enum.reject(&(String.downcase(&1) == "allow-same-origin"))
       |> Enum.uniq()
