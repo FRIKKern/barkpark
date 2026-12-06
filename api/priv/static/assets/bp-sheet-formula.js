@@ -86,6 +86,28 @@
         continue;
       }
 
+      // Quoted tab name ('Q1'!B2, 'It''s'!A1) with '' escape: one "sheet" token,
+      // never a ref, so rebase / normalize / hue slots leave it alone. Mirrors
+      // structure.ex scan/3; an unclosed quote falls through as a lone char.
+      if (c === "'") {
+        var q = i + 1;
+        var closed = false;
+        while (q < n) {
+          if (s[q] === "'") {
+            if (s[q + 1] === "'") { q += 2; continue; }
+            q++;
+            closed = true;
+            break;
+          }
+          q++;
+        }
+        if (closed) {
+          out.push({ type: "sheet", text: s.slice(i, q), start: i, end: q, depth: depth });
+          i = q;
+          continue;
+        }
+      }
+
       if (c === "(") {
         out.push({ type: "paren", text: "(", start: i, end: i + 1, depth: depth });
         depth++;
