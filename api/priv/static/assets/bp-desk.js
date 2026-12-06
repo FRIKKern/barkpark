@@ -756,6 +756,19 @@
         doc.head.appendChild(script);
         return script;
       };
+      // A pane's toast (`.dk-toast`) says `words` for 4 s. Shown first, then
+      // filled: the change is what a screen reader reads.
+      var paneToast = function (toast, words) {
+        window.clearTimeout(hook._toastTimer);
+        if (toast.showPopover && !toast.matches(":popover-open")) toast.showPopover();
+        toast.textContent = words;
+        hook._toastTimer = window.setTimeout(function () {
+          toast.textContent = "";
+          if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
+        }, 4000);
+      };
+      // What an action did, as a toast at the bottom right (bp-desk-toast.js).
+      deskScript("data-desk-toast", window.BarkparkDeskToast);
       var fieldScript = function () {
         return deskScript("data-desk-field-actions", window.BarkparkDeskFieldActions);
       };
@@ -825,14 +838,7 @@
           var menu = item.closest("[data-desk-unavailable]");
           var pane = item.closest("[data-pane-index]");
           var toast = pane && pane.querySelector(".dk-toast");
-          if (!toast || !menu) return;
-          if (toast.showPopover && !toast.matches(":popover-open")) toast.showPopover();
-          toast.textContent = menu.getAttribute("data-desk-unavailable");
-          window.clearTimeout(hook._toastTimer);
-          hook._toastTimer = window.setTimeout(function () {
-            toast.textContent = "";
-            if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
-          }, 4000);
+          if (toast && menu) paneToast(toast, menu.getAttribute("data-desk-unavailable"));
         };
         if (!script) return settle();
         timer = window.setTimeout(settle, 4000);
@@ -1679,15 +1685,7 @@
         var pane = item.closest("[data-pane-index]");
         var toast = (menu && menu.parentNode.querySelector(".dk-toast")) || (pane && pane.querySelector(".dk-toast"));
         var say = function (ok) {
-          if (!toast) return;
-          window.clearTimeout(hook._toastTimer);
-          // Shown first, then filled: the change is what a screen reader reads.
-          if (toast.showPopover && !toast.matches(":popover-open")) toast.showPopover();
-          toast.textContent = ok ? item.getAttribute("data-desk-copied") : (menu || item).getAttribute("data-desk-copy-failed");
-          hook._toastTimer = window.setTimeout(function () {
-            toast.textContent = "";
-            if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
-          }, 4000);
+          if (toast) paneToast(toast, ok ? item.getAttribute("data-desk-copied") : (menu || item).getAttribute("data-desk-copy-failed"));
         };
         var fallback = function () {
           var back = root.ownerDocument.activeElement;

@@ -63,6 +63,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias BarkparkWeb.Studio.Desk.DocStyle
   alias BarkparkWeb.Studio.Desk.Text
+  alias BarkparkWeb.Studio.Desk.Toasts
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.Vision
   alias BarkparkWeb.Studio.Desk.VisionListen
@@ -589,10 +590,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).
+  # A publish that landed says so as a toast (`Toasts.told/3`).
   def handle_event(event, params, socket),
     do:
       DocUndo.around(event, params, socket, fn socket ->
-        EditorHost.handle_event(event, params, socket)
+        Toasts.told(event, socket, EditorHost.handle_event(event, params, socket))
       end)
 
   # The lit hit's index from the form: one of the hits, else the first.
@@ -869,6 +871,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     <%!-- What a document frame's header holds before the editor lands
           (`FrameHead`), outside the panes so their walk never meets it. --%>
     <FrameHead.template />
+    <%!-- What an action did, as a toast at the bottom right (`Toasts`). --%>
+    <Toasts.host flash={@flash} />
     <div
       class="pane-layout panes dk"
       id="desk-panes"
@@ -894,6 +898,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       data-desk-vision-js={BarkparkWeb.StaticAssets.path("bp-desk-vision.js")}
       data-desk-new-doc={BarkparkWeb.StaticAssets.path("bp-desk-new-doc.js")}
       data-desk-leave={BarkparkWeb.StaticAssets.path("bp-desk-leave.js")}
+      data-desk-toast={BarkparkWeb.StaticAssets.path("bp-desk-toast.js")}
       style="flex: 1 1 auto; min-height: 0"
       phx-hook="Desk"
     >

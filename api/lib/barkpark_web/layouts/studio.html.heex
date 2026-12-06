@@ -206,7 +206,9 @@
     </:actions>
   </.studio_topbar>
 
-  <.studio_flash flash={@flash} />
+  <%!-- The desk says what an action did as a toast (`Desk.Toasts`), never
+        as this banner. --%>
+  <.studio_flash :if={not is_binary(assigns[:desk_base])} flash={@flash} />
 
   <%!-- The skip link's target: a zero-size focus anchor right before the page
         content, so it lands past the top bar on every Studio page. --%>

@@ -16301,3 +16301,13 @@ msgstr "Velg tid"
 #, elixir-autogen, elixir-format
 msgid "Set to current time"
 msgstr "Sett til nå"
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr "Detaljer"
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} was published"
+msgstr "%{title} ble publisert"

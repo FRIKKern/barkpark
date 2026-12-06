@@ -16296,3 +16296,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Set to current time"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} was published"
+msgstr ""
