@@ -69,6 +69,31 @@ defmodule Barkpark.Plugins.OnixEdit.ImportRoundtripTest do
     assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
   end
 
+  test "product form features survive export, import and re-export" do
+    features = [
+      %{"productFormFeatureType" => "09", "productFormFeatureValue" => "52"},
+      %{
+        "productFormFeatureType" => "15",
+        "productFormFeatureValue" => "101A",
+        "productFormFeatureDescription" => "EPUB 3"
+      }
+    ]
+
+    book =
+      @fixture_path
+      |> File.read!()
+      |> Jason.decode!()
+      |> Map.put("productFormFeatures", features)
+
+    {:ok, xml1} = Export.to_string(book, sent_at: @pinned_sent_at)
+    {:ok, [product]} = Importer.parse(xml1)
+
+    assert product["productFormFeatures"] == features
+
+    {:ok, xml2} = Export.to_string(product, sent_at: @pinned_sent_at)
+    assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
+  end
+
   test "a contributor's name type and ISNI survive export, import and re-export" do
     ids = [
       %{"nameIdType" => "16", "idValue" => "0000000121032683"},

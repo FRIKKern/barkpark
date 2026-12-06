@@ -384,6 +384,49 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "product form features" do
+    @feature_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "ProductFormFeature sits right after ProductFormDetail and passes the XSD" do
+      doc =
+        @feature_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("productFormFeatures", [
+          %{"productFormFeatureType" => "09", "productFormFeatureValue" => "52"},
+          %{
+            "productFormFeatureType" => "15",
+            "productFormFeatureValue" => "101A",
+            "productFormFeatureDescription" => "EPUB 3"
+          }
+        ])
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<ProductFormDetail>B102</ProductFormDetail>" <>
+                 "<ProductFormFeature><ProductFormFeatureType>09</ProductFormFeatureType>" <>
+                 "<ProductFormFeatureValue>52</ProductFormFeatureValue></ProductFormFeature>" <>
+                 "<ProductFormFeature><ProductFormFeatureType>15</ProductFormFeatureType>" <>
+                 "<ProductFormFeatureValue>101A</ProductFormFeatureValue>" <>
+                 "<ProductFormFeatureDescription>EPUB 3</ProductFormFeatureDescription>" <>
+                 "</ProductFormFeature><TitleDetail>"
+    end
+
+    test "a feature with no type is skipped" do
+      doc =
+        Map.put(minimal_book(), "productFormFeatures", [
+          %{"productFormFeatureValue" => "52"},
+          %{"productFormFeatureType" => "", "productFormFeatureDescription" => "Large print"}
+        ])
+
+      refute descriptive_detail_xml(doc) =~ "<ProductFormFeature"
+    end
+  end
+
   describe "audiences" do
     @audience_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
 
