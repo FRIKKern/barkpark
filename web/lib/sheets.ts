@@ -438,15 +438,16 @@ export function formatDisplay(v: unknown, fmt?: string, cur?: string): string {
 
 // A number as `Fmt.display` / `Core.number_to_display` emits it: optional
 // parens/sign, optional currency symbol, grouped or plain integer, optional
-// decimals, optional percent. The second form also accepts bare exponent
+// decimals, then an optional percent or a " kr" suffix (NOK/SEK/DKK put the
+// symbol after: "1,234.50 kr"). The second form also accepts bare exponent
 // notation ("1e-7"). Grouping must be exact 3-digit runs — "1,23" fails.
-const NUMERIC_DISPLAY_GROUPED = /^\(?-?[$€£¥]?\d{1,3}(,\d{3})*(\.\d+)?%?\)?$/;
+const NUMERIC_DISPLAY_GROUPED = /^\(?-?[$€£¥]?\d{1,3}(,\d{3})*(\.\d+)?(%| kr)?\)?$/;
 const NUMERIC_DISPLAY_PLAIN = /^-?\d+(\.\d+)?(e[+-]?\d+)?%?$/i;
 
 /**
  * Does a display string read as a formatted number? Used to right-align snapshot
- * cells whose values are pre-formatted strings ("25.00%", "$1,234.50", "-3.5",
- * "1e-7") rather than raw numbers. Empty / non-numeric text ("", "abc",
+ * cells whose values are pre-formatted strings ("25.00%", "$1,234.50",
+ * "1,234.50 kr", "-3.5", "1e-7") rather than raw numbers. Empty / non-numeric text ("", "abc",
  * "12 apples", "A1", "1,23") reads false.
  */
 export function looksNumericDisplay(s: string): boolean {
