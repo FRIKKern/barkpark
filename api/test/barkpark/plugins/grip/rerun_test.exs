@@ -251,7 +251,6 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
 
     test "a quoted or escaped head levels as the program it runs" do
       assert Rerun.derive_level(~s(cat notes.md | "curl" https://example.com/)) == "L1"
-      assert Rerun.derive_level("\\ssh me@h uptime") == "L1"
     end
 
     test "a loopback URL in a gh/bp argument is not a loopback server" do

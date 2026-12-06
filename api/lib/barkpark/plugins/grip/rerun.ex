@@ -114,6 +114,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   Pure: no process, no filesystem, no clock, no `Repo`.
   """
 
+  alias Barkpark.Plugins.Grip.Rerun.{Lexer, Sed}
+
   # ─── the ladder ─────────────────────────────────────────────────────────
 
   @levels %{"L1" => 1, "L2" => 2, "L3" => 3, "L4" => 4, "L5" => 5, "L6" => 6}
@@ -343,7 +345,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
         "L6"
 
       true ->
-        %{mask: mask, bodies: bodies} = lex(command)
+        %{mask: mask, bodies: bodies} = Lexer.lex(command)
 
         if looks_like_prose?(command, mask) do
           "L6"
@@ -397,7 +399,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   """
   @spec looks_like_prose?(String.t(), String.t() | nil) :: boolean()
   def looks_like_prose?(command, mask \\ nil) do
-    mask = mask || lex(command).mask
+    mask = mask || Lexer.lex(command).mask
 
     cond do
       Regex.match?(@placeholder_angle, mask) -> true
@@ -421,7 +423,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # own, more useful name (NOT-A-COMMAND) instead of reading as a redirect;
   # either way it is refused.
   defp screen_command(command, where) do
-    %{mask: mask, status: status} = lex(command)
+    %{mask: mask, status: status} = Lexer.lex(command)
 
     cond do
       status != :ok ->
@@ -546,7 +548,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     words =
       raw
       |> String.replace(@fd_dup_any, "")
-      |> shell_words()
+      |> Lexer.shell_words()
       |> Enum.drop_while(&(&1 == "!"))
 
     case words do
@@ -1415,93 +1417,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp sed_rule([_file | rest], scripts, expr?), do: sed_rule(rest, scripts, expr?)
 
   defp sed_script_reason(script) do
-    case sed_scan(script) do
+    case Sed.scan(script) do
       :ok -> nil
       {:error, why} -> exec_shaped("sed #{why}")
-    end
-  end
-
-  defp sed_scan(<<>>), do: :ok
-  defp sed_scan(<<c, rest::binary>>) when c in [?\s, ?\t, ?;], do: sed_scan(rest)
-
-  defp sed_scan(script) do
-    case sed_addresses(script) do
-      {:ok, rest} -> rest |> String.replace(~r/^[\s!]*/, "") |> sed_command()
-      error -> error
-    end
-  end
-
-  defp sed_addresses(script) do
-    case sed_address(script) do
-      {:ok, "," <> more} -> sed_address(more)
-      other -> other
-    end
-  end
-
-  defp sed_address(<<c, _::binary>> = s) when c in ?0..?9, do: {:ok, trim_digits(s)}
-  defp sed_address("$" <> rest), do: {:ok, rest}
-  defp sed_address("/" <> rest), do: sed_regex(rest, ?/)
-  defp sed_address(<<?\\, d, rest::binary>>), do: sed_regex(rest, d)
-  defp sed_address(s), do: {:ok, s}
-
-  defp trim_digits(s), do: String.replace(s, ~r/^\d+/, "")
-
-  # Advance past a `d`-delimited span honouring backslash escapes.
-  defp sed_delimited(<<?\\, _, rest::binary>>, d), do: sed_delimited(rest, d)
-  defp sed_delimited(<<d, rest::binary>>, d), do: {:ok, rest}
-  defp sed_delimited(<<_, rest::binary>>, d), do: sed_delimited(rest, d)
-  defp sed_delimited(<<>>, _d), do: {:error, "address or s/// is unterminated"}
-
-  # A REGEX part (address, s/// pattern). A bracket expression is skipped
-  # whole, and one that holds the delimiter is refused: POSIX/BSD sed read
-  # `[/]` as a literal `/`, other seds end the regex there — so `s/[/]/g;s|a|/w
-  # f|` is two harmless commands to one sed and a FILE WRITE to the other.
-  defp sed_regex(<<?\\, _, rest::binary>>, d), do: sed_regex(rest, d)
-  defp sed_regex(<<d, rest::binary>>, d), do: {:ok, rest}
-  defp sed_regex(<<?[, rest::binary>>, d), do: rest |> bracket_start() |> sed_bracket(d)
-  defp sed_regex(<<_, rest::binary>>, d), do: sed_regex(rest, d)
-  defp sed_regex(<<>>, _d), do: {:error, "address or s/// is unterminated"}
-
-  defp bracket_start("^" <> rest), do: bracket_first(rest)
-  defp bracket_start(rest), do: bracket_first(rest)
-  defp bracket_first("]" <> rest), do: rest
-  defp bracket_first(rest), do: rest
-
-  defp sed_bracket(<<?[, c, rest::binary>>, d) when c in ~c":.=", do: sed_class(rest, c, d)
-  defp sed_bracket(<<?], rest::binary>>, d), do: sed_regex(rest, d)
-  defp sed_bracket(<<d, _::binary>>, d), do: {:error, "a bracket expression holds the delimiter"}
-  defp sed_bracket(<<_, rest::binary>>, d), do: sed_bracket(rest, d)
-  defp sed_bracket(<<>>, _d), do: {:error, "bracket expression is unterminated"}
-
-  defp sed_class(<<c, ?], rest::binary>>, c, d), do: sed_bracket(rest, d)
-  defp sed_class(<<_, rest::binary>>, c, d), do: sed_class(rest, c, d)
-  defp sed_class(<<>>, _c, _d), do: {:error, "character class is unterminated"}
-
-  defp sed_command(<<>>), do: :ok
-
-  defp sed_command(<<c, rest::binary>>) when c in ~c"pP=qQdDnN" do
-    rest |> String.replace(~r/^[\s\d]*/, "") |> sed_scan()
-  end
-
-  defp sed_command(<<?s, d, rest::binary>>) when d not in ~c" \t\\\n" do
-    with {:ok, rest} <- sed_regex(rest, d),
-         {:ok, rest} <- sed_delimited(rest, d) do
-      [flags] = Regex.run(~r/^[A-Za-z0-9]*/, rest)
-      after_flags = binary_part(rest, byte_size(flags), byte_size(rest) - byte_size(flags))
-      sed_subst_flags(flags, after_flags)
-    end
-  end
-
-  defp sed_command(<<c, _::binary>>) do
-    {:error, "script command #{inspect(<<c>>)} is not a read-only print form"}
-  end
-
-  defp sed_subst_flags(flags, rest) do
-    cond do
-      String.contains?(flags, "e") -> {:error, "s///e EXECUTES its result as a command"}
-      String.contains?(flags, "w") -> {:error, "s///w WRITES to a file"}
-      Regex.match?(~r/^[gpim0-9]*$/, flags) -> sed_scan(rest)
-      true -> {:error, "s/// flag #{inspect(flags)} is not read-only"}
     end
   end
 
@@ -1634,7 +1552,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
         "L1"
 
       # `gh api https://host/…` sends a full URL as-is: a curl to that host.
-      head == "gh" and Enum.any?(rest, &String.contains?(&1, "://")) ->
+      head == "gh" and gh_api_full_url?(rest) ->
         "L1"
 
       head in ["curl", "wget"] ->
@@ -1690,6 +1608,12 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   end
 
   defp registry_read?(_, _), do: false
+
+  defp gh_api_full_url?(["api" | args]) do
+    Enum.any?(args, &(String.contains?(&1, "://") and not String.starts_with?(&1, "-")))
+  end
+
+  defp gh_api_full_url?(_), do: false
 
   defp generated_artifact_path?(token) do
     Enum.any?(@generated_artifact_patterns, &Regex.match?(&1, token))
@@ -1796,7 +1720,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp fetch_reaches_remote?(head, command) do
     command
     |> blank_redirections()
-    |> shell_words()
+    |> Lexer.shell_words()
     |> Enum.drop_while(&(&1 != head and not String.ends_with?(&1, "/" <> head)))
     |> Enum.drop(1)
     |> fetch_targets(head, [])
@@ -1811,7 +1735,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # proxy user) stays a word and cannot swallow the URL after it. A fetch
   # that names no target at all is rated remote: it fails closed.
   defp blank_redirections(command) do
-    %{mask: mask} = lex(command)
+    %{mask: mask} = Lexer.lex(command)
 
     ~r/(?<![^\s])\d*(?:>>?|<)(?:&\S*|\s*[^\s|&;]+)/
     |> Regex.scan(mask, return: :index)
@@ -1896,7 +1820,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     flags = Map.fetch!(@server_flags, head)
 
     command
-    |> shell_words()
+    |> Lexer.shell_words()
     |> server_values(flags)
     |> case do
       [] -> false
@@ -1986,122 +1910,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   # ─── tokenising ─────────────────────────────────────────────────────────
 
-  # THE LEXER. Returns a SAME-LENGTH mask plus the byte spans of every
-  # substitution body, and whether every quote and substitution closed.
-  #
-  # In the mask, single-quoted content becomes `x` (inert in every POSIX
-  # shell). Double-quoted content becomes `x` EXCEPT what sh still expands
-  # there — a `$` that starts an expansion and a backtick — which stays raw,
-  # because masking those was how `grep -n "$(id)" .` read as a plain grep.
-  # A backslash and the byte it escapes become `xx` in both contexts, so an
-  # escaped quote (`\'`) can never open a span sh does not open. `$'…'`
-  # escapes its own quote too (`$'\''` is ONE quoted `'`), and a lexer that
-  # missed that saw a quoted span where sh saw `; cmd ;` in the clear.
-  #
-  # BYTE offsets are preserved so a caller can slice the ORIGINAL string by
-  # positions found in the mask. Byte-level (not grapheme-level) on purpose: a
-  # multi-byte grapheme replaced by a one-byte `x` would shift every later
-  # offset. Quote characters are ASCII, and a UTF-8 continuation byte can
-  # never collide with one.
-  defp lex(command) do
-    {acc, bodies, state, frames} = scan(:binary.bin_to_list(command), 0, {[], [], :plain, []})
-    status = if state == :plain and frames == [], do: :ok, else: :unterminated
-    mask = acc |> Enum.reverse() |> :erlang.list_to_binary()
-    %{mask: mask, bodies: Enum.reverse(bodies), status: status}
-  end
-
-  defp scan([], _pos, result), do: result
-
-  defp scan(bytes, pos, {acc, bodies, state, frames}) do
-    {taken, out, state, frames, bodies} = step(bytes, pos, state, frames, bodies)
-    scan(Enum.drop(bytes, taken), pos + taken, {Enum.reverse(out, acc), bodies, state, frames})
-  end
-
-  # Bytes after a `$` that start an expansion sh performs inside "…".
-  @expansion_start Enum.concat([~c"{_@*#?$!-", ?a..?z, ?A..?Z, ?0..?9])
-
-  # step(bytes, pos, state, frames, bodies) ->
-  #   {bytes consumed, mask bytes emitted, state, frames, bodies}
-  # frames: {:paren, depth, return_state, body_start} | {:tick, return_state, body_start}
-
-  # single quotes: nothing escapes, nothing expands
-  defp step([?' | _], _, :single, f, b), do: {1, [?'], :plain, f, b}
-  defp step([?\n | _], _, s, f, b) when s != :plain, do: {1, [?\n], s, f, b}
-  defp step(_, _, :single, f, b), do: {1, [?x], :single, f, b}
-
-  # $'…': a backslash escapes the next byte, the quote included
-  defp step([?\\, _ | _], _, :ansi, f, b), do: {2, [?x, ?x], :ansi, f, b}
-  defp step([?' | _], _, :ansi, f, b), do: {1, [?'], :plain, f, b}
-  defp step(_, _, :ansi, f, b), do: {1, [?x], :ansi, f, b}
-
-  # double quotes: `$` expansions and backticks stay live
-  defp step([?\\, _ | _], _, :double, f, b), do: {2, [?\\, ?x], :double, f, b}
-  defp step([?" | _], _, :double, f, b), do: {1, [?"], :plain, f, b}
-
-  defp step([?$, ?( | _], pos, :double, f, b),
-    do: {2, [?$, ?(], :plain, paren(f, :double, pos), b}
-
-  defp step([?$, c | _], _, :double, f, b) when c in @expansion_start,
-    do: {2, [?$, c], :double, f, b}
-
-  defp step([?$ | _], _, :double, f, b), do: {1, [?$], :double, f, b}
-  defp step([?! | _], _, :double, f, b), do: {1, [?!], :double, f, b}
-
-  defp step([?` | _], pos, :double, f, b), do: {1, [?`], :plain, tick(f, :double, pos), b}
-  defp step(_, _, :double, f, b), do: {1, [?x], :double, f, b}
-
-  # unquoted
-  defp step([?\\, _ | _], _, :plain, f, b), do: {2, [?\\, ?x], :plain, f, b}
-  defp step([?' | _], _, :plain, f, b), do: {1, [?'], :single, f, b}
-  defp step([?" | _], _, :plain, f, b), do: {1, [?"], :double, f, b}
-  defp step([?$, ?' | _], _, :plain, f, b), do: {2, [?$, ?'], :ansi, f, b}
-  defp step([?$, ?" | _], _, :plain, f, b), do: {2, [?$, ?"], :double, f, b}
-
-  defp step([c, ?( | _], pos, :plain, f, b) when c in ~c"$<>",
-    do: {2, [c, ?(], :plain, paren(f, :plain, pos), b}
-
-  defp step([?( | _], _, :plain, [{:paren, d, r, s} | f], b),
-    do: {1, [?(], :plain, [{:paren, d + 1, r, s} | f], b}
-
-  defp step([?) | _], p, :plain, [{:paren, 1, r, s} | f], b), do: {1, [?)], r, f, body(b, s, p)}
-
-  defp step([?) | _], _, :plain, [{:paren, d, r, s} | f], b),
-    do: {1, [?)], :plain, [{:paren, d - 1, r, s} | f], b}
-
-  defp step([?` | _], pos, :plain, [{:tick, r, s} | f], b), do: {1, [?`], r, f, body(b, s, pos)}
-  defp step([?` | _], pos, :plain, f, b), do: {1, [?`], :plain, tick(f, :plain, pos), b}
-  defp step([c | _], _, :plain, f, b), do: {1, [c], :plain, f, b}
-
-  # A `$(`/`<(`/`>(` opener is two bytes, a backtick one; the body starts after.
-  defp paren(frames, return_to, pos), do: [{:paren, 1, return_to, pos + 2} | frames]
-  defp tick(frames, return_to, pos), do: [{:tick, return_to, pos + 1} | frames]
-  defp body(bodies, start, pos), do: [{start, pos - start} | bodies]
-
-  # argv after quote removal, split on unquoted blanks. The screen has
-  # already refused every expansion, so this IS what the program receives.
-  defp shell_words(text), do: words(:binary.bin_to_list(text), :plain, [], [], false)
-
-  defp words([], _state, cur, acc, has), do: Enum.reverse(push_word(cur, acc, has))
-  defp words([?\\, c | rest], :plain, cur, acc, _), do: words(rest, :plain, [c | cur], acc, true)
-  defp words([?' | rest], :plain, cur, acc, _), do: words(rest, :single, cur, acc, true)
-  defp words([?" | rest], :plain, cur, acc, _), do: words(rest, :double, cur, acc, true)
-
-  defp words([c | rest], :plain, cur, acc, has) when c in [?\s, ?\t],
-    do: words(rest, :plain, [], push_word(cur, acc, has), false)
-
-  defp words([c | rest], :plain, cur, acc, _), do: words(rest, :plain, [c | cur], acc, true)
-  defp words([?' | rest], :single, cur, acc, has), do: words(rest, :plain, cur, acc, has)
-  defp words([c | rest], :single, cur, acc, has), do: words(rest, :single, [c | cur], acc, has)
-
-  defp words([?\\, c | rest], :double, cur, acc, has) when c in ~c"$`\"\\\n",
-    do: words(rest, :double, [c | cur], acc, has)
-
-  defp words([?" | rest], :double, cur, acc, has), do: words(rest, :plain, cur, acc, has)
-  defp words([c | rest], :double, cur, acc, has), do: words(rest, :double, [c | cur], acc, has)
-
-  defp push_word(_cur, acc, false), do: acc
-  defp push_word(cur, acc, true), do: [cur |> Enum.reverse() |> :erlang.list_to_binary() | acc]
-
   # Split a compound on its UNQUOTED control operators. Positions come from the
   # mask (with descriptor dups blanked, so `2>&1` is not a `&`); the slices
   # come from the original, so a segment keeps its real bytes.
@@ -2144,7 +1952,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp head_token(command) do
     command
     |> String.trim()
-    |> shell_words()
+    |> Lexer.shell_words()
     |> walk_head()
   end
 
