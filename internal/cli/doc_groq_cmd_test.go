@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -274,5 +275,66 @@ func TestDocGroqSendsAQueryTooLongForAGetAsAPost(t *testing.T) {
 	}
 	if body.Query != long || body.Params != `{"slug":"intro"}` || body.Perspective != "drafts" {
 		t.Errorf("body = query of %d bytes, params %q, perspective %q", len(body.Query), body.Params, body.Perspective)
+	}
+}
+
+// --explain sends explain=true on the GET and in a POST's body. -o json prints
+// the whole answer with its explain list; -o table prints the result, then a
+// plan line per read on stderr.
+func TestDocGroqExplainPrintsTheServersPlan(t *testing.T) {
+	const plan = `[{"filter":"_type == \"post\" && title match \"x\"","read":"narrowed",` +
+		`"sql":["_type == \"post\""],"memory":["title match \"x\""]}]`
+	s := newDocGroqServer(t, func(int) string {
+		return `{"query":"q","result":[{"_id":"p1","title":"Hello"}],"ms":1,"syncTags":[],"explain":` + plan + `}`
+	})
+	const query = `*[_type == "post" && title match "x"]`
+
+	code, stdout, stderr := runDocVerb(runDocGroq, s.ctx(), globals{output: "json", outputSet: true}, query, "--explain")
+	if code != exitOK {
+		t.Fatalf("json: exit = %d, stderr=%s", code, stderr)
+	}
+	sent := s.sent()
+	if len(sent) != 1 {
+		t.Fatalf("GETs = %d, want 1", len(sent))
+	}
+	if u, err := url.Parse(sent[0]); err != nil || u.Query().Get("explain") != "true" {
+		t.Errorf("the GET %s does not ask for explain=true", sent[0])
+	}
+	var got struct {
+		Result  []map[string]any
+		Explain []docGroqPlan
+	}
+	if err := json.Unmarshal([]byte(stdout), &got); err != nil {
+		t.Fatalf("-o json is not the whole answer: %v\n%s", err, stdout)
+	}
+	if len(got.Result) != 1 || len(got.Explain) != 1 || got.Explain[0].Read != "narrowed" {
+		t.Errorf("-o json = %s, want the result and the explain list", stdout)
+	}
+
+	code, stdout, stderr = runDocVerb(runDocGroq, s.ctx(), globals{output: "table", outputSet: true}, query, "--explain")
+	if code != exitOK {
+		t.Fatalf("table: exit = %d, stderr=%s", code, stderr)
+	}
+	if !strings.Contains(stdout, "Hello") || strings.Contains(stdout, "plan:") {
+		t.Errorf("table stdout = %q, want the result only", stdout)
+	}
+	const line = `plan: *[_type == "post" && title match "x"] read narrowed, sql _type == "post", memory title match "x"`
+	if !strings.Contains(stderr, line) {
+		t.Errorf("table stderr = %q\nwant the line %q", stderr, line)
+	}
+
+	long := `*[_type == "post" && title in [` + strings.Repeat(`"a b c", `, 2500) + `"x"]]`
+	file := filepath.Join(t.TempDir(), "long.groq")
+	if err := os.WriteFile(file, []byte(long), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := runDocVerb(runDocGroq, s.ctx(), globals{output: "json", outputSet: true},
+		"--query-file", file, "--explain"); code != exitOK {
+		t.Fatalf("post: exit = %d, stderr=%s", code, stderr)
+	}
+	posts := s.posted()
+	var body struct{ Explain bool }
+	if len(posts) != 1 || json.Unmarshal([]byte(posts[0]), &body) != nil || !body.Explain {
+		t.Errorf("the POST body does not carry explain: true (%d POSTs)", len(posts))
 	}
 }
