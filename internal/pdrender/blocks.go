@@ -23,7 +23,7 @@ func wrapLines(s string, width int) []string {
 }
 
 // ── heading ─────────────────────────────────────────────────────────────────
-// Mirrors compose_block(heading) + heading_style/2. Level clamps to 1..3.
+// Mirrors compose_block(heading) + heading_style/2. Levels 4..6 draw as L3.
 // L1: uppercase + the heading style + an underline hairline rule beneath.
 // L2: bold accent. L3: bold dim. (Terminal "size" = weight/case/rule.)
 type headingRenderer struct{ ir InlineRenderer }
@@ -59,13 +59,19 @@ func (h headingRenderer) Render(b Block, ctx RenderCtx) []string {
 	return lines
 }
 
-// headingLevel clamps to 1..3, defaulting to 2 (matches heading_level/1).
+// headingLevel maps a heading's level onto the terminal's three styles. The
+// web render keeps 1..6 (compose.ex heading_level/1); here 4..6 share the L3
+// style so they never draw louder than an L3 above them. Anything else falls
+// back to 2, as heading_level/1 does.
 func headingLevel(m map[string]any) int {
 	l := attrInt(m, "level", 2)
-	if l < 1 || l > 3 {
-		return 2
+	switch {
+	case l >= 1 && l <= 3:
+		return l
+	case l >= 4 && l <= 6:
+		return 3
 	}
-	return l
+	return 2
 }
 
 // ── paragraph ─────────────────────────────────────────────────────────────────
