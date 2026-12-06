@@ -39,7 +39,7 @@ defmodule Barkpark.Content.Papers do
     SchemaDefinition
   }
 
-  alias Barkpark.Content.Papers.{BlockOps, Hollow}
+  alias Barkpark.Content.Papers.{BlockOps, CacheRefresh, Hollow}
   alias Barkpark.PortableDoc.{BodyWalk, HtmlSanitizer, Projection, Render, Synthesis}
   alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
@@ -312,7 +312,7 @@ defmodule Barkpark.Content.Papers do
 
           {:stale, rendered} ->
             # A held managed instance serves the derived HTML without persisting it (C083).
-            Door.admit_or_skip(fn -> refresh_html_cache(paper, blocks, dataset) end, :ok)
+            Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :ok)
             {:blocks, blocks, rendered}
 
           :divergent ->
@@ -405,7 +405,7 @@ defmodule Barkpark.Content.Papers do
         # a reader outage with no upper bound.
         #
         # PROD REPAIR (ops, after this merges — the reader self-heals each row on
-        # first read via `refresh_html_cache/3`, this just does it in bulk):
+        # first read via `CacheRefresh.refresh/3`, this just does it in bulk):
         #
         #     mix barkpark.rehydrate_body_html --type paper --published-only
         #     mix barkpark.rehydrate_body_html --type paper --published-only --write
@@ -462,64 +462,6 @@ defmodule Barkpark.Content.Papers do
     do: block |> Map.values() |> Enum.any?(&resolver_dependent?/1)
 
   defp resolver_dependent?(_), do: false
-
-  # Rewrite the derived HTML cache with a fresh render, so the next read takes
-  # the `:coherent` path instead of re-rendering.
-  #
-  # THE ROW IS READ HERE, NEVER TAKEN FROM THE CALLER (task-4b46da22ae81bc7e).
-  # The doc a caller hands `reader_html/3` can be a view of the row, not the
-  # row: the Studio hands a write-denied viewer's editor doc, which is already
-  # redacted for that viewer (`ViewerClamp`). Writing THAT doc's content back
-  # deleted every private field from the stored row on a viewer's read. So the
-  # stored row is loaded by id, and the cache is rendered from it and written
-  # into it: only `body_html` and `body_html_sv` change, every other key stays
-  # as stored, and the optimistic lock is on the stored row's own `rev`.
-  #
-  # Two conditions, each load-bearing. The paper must be a persisted row (a
-  # bare in-memory %Document{} has no id — the pure unit seam must never touch
-  # the Repo). And the STORED blocks must be byte-identical to the blocks this
-  # read rendered from: `blocks` arrives from the Envelope, i.e. post-redaction,
-  # so a difference means the caller's view is not the row (redacted, or older
-  # than a write since). Then nothing is written.
-  #
-  # Best-effort by construction: this runs inside a READ. A concurrent write, a
-  # stale rev, or no database at all must never turn a servable paper into an
-  # error, so every failure is swallowed and the blocks are served regardless.
-  defp refresh_html_cache(%Document{id: id}, blocks, dataset) when not is_nil(id) do
-    try do
-      with %Document{} = stored <- Repo.get(Document, id),
-           content = stored.content || %{},
-           true <- Projection.read_blocks(content) == blocks do
-        style = get_in(content, ["style"])
-
-        rendered =
-          Render.render_blocks(
-            blocks,
-            Labels.paper_render_opts(dataset, style, provenance_scope(stored))
-          )
-
-        new_content =
-          content
-          |> Map.put("body_html", rendered)
-          |> Map.put("body_html_sv", Render.body_html_render_version())
-
-        stored
-        |> Document.changeset(%{"content" => new_content})
-        |> Ecto.Changeset.optimistic_lock(:rev, fn _ ->
-          :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
-        end)
-        |> Repo.update()
-      end
-    rescue
-      _ -> :error
-    catch
-      _, _ -> :error
-    end
-
-    :ok
-  end
-
-  defp refresh_html_cache(_paper, _blocks, _dataset), do: :ok
 
   # Semantic validity mirrors the reader audit: hidden nodes and non-image
   # accessibility metadata are not authored visible content; visible text and
