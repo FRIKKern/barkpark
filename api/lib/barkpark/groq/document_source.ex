@@ -70,7 +70,7 @@ defmodule Barkpark.Groq.DocumentSource do
   alias Barkpark.Content
   alias Barkpark.Content.{Document, DraftId, Envelope, Schema, Scope}
   alias Barkpark.Content.WriteScope
-  alias Barkpark.Groq.{Evaluator, LimitError, Pushdown, VirtualAsset}
+  alias Barkpark.Groq.{Evaluator, LimitError, Match, Pushdown, VirtualAsset}
   alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Repo
   alias Barkpark.Search.Views
@@ -705,7 +705,7 @@ defmodule Barkpark.Groq.DocumentSource do
     do: 0
 
   defp check_reads({:defined, _path, nil}), do: 1
-  defp check_reads({kind, _path, _a}) when kind in [:in, :member, :some, :ne], do: 1
+  defp check_reads({kind, _path, _a}) when kind in [:in, :member, :some, :ne, :match], do: 1
   defp check_reads(_check), do: 2
 
   # The conditions of a key that the indexes serve, on the stored `content`
@@ -1714,6 +1714,7 @@ defmodule Barkpark.Groq.DocumentSource do
     )
   end
 
+  defp check_condition({:match, path, words}), do: jsonpath_condition(Match.jsonpath(path, words))
   # `a.b op v`: GROQ orders two numbers, two strings or two booleans and
   # answers null for any other pair, so the value at the path must have the
   # type of `v`. Numbers and booleans compare as jsonb, which orders numbers
@@ -2328,9 +2329,8 @@ defmodule Barkpark.Groq.DocumentSource do
     %{constraints | eq: kept, checks: constraints.checks ++ checks}
   end
 
-  # `slug.current in [...]` and `defined(slug.current)` the same way; and
-  # `!defined(slug.current)`, which a bare slug must NOT satisfy, keeps the
-  # check and adds `!defined(slug)` for the declaring types only.
+  # `slug.current in [...]` and `defined(slug.current)` the same way; `!defined(slug.current)`,
+  # which a bare slug must NOT satisfy, keeps the check, adds `!defined(slug)` for declarers.
   defp widen_shape_checks(%{checks: checks} = constraints, positions, state) do
     %{
       constraints
@@ -2511,8 +2511,8 @@ defmodule Barkpark.Groq.DocumentSource do
   defp member_name(%{"name" => name}) when is_binary(name) and name != "", do: name
   defp member_name(_of), do: nil
 
-  defp put_item_types(doc, %{fields: fields}) when is_list(fields), do: typed_fields(doc, fields)
-  defp put_item_types(doc, _schema), do: doc
+  def put_item_types(doc, %{fields: fields}) when is_list(fields), do: typed_fields(doc, fields)
+  def put_item_types(doc, _schema), do: doc
 
   defp typed_fields(obj, fields) do
     Enum.reduce(fields, obj, fn
@@ -2733,7 +2733,7 @@ defmodule Barkpark.Groq.DocumentSource do
   # stays exactly as the envelope emits it. A document written without a title
   # renders `title: nil`; it is dropped, as a Sanity document has no such key,
   # and GROQ reads a missing key and a null the same way.
-  defp to_sanity(doc) do
+  def to_sanity(doc) do
     doc = Map.drop(doc, ["_draft", "_publishedId"])
 
     if is_nil(doc["title"]), do: Map.delete(doc, "title"), else: doc

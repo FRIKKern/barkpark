@@ -241,6 +241,26 @@ defmodule Barkpark.Webhooks do
   end
 
   @doc """
+  The deliverable webhooks of `dataset` that LIST the media `event`. Same
+  selection and workspace envelope as `active_webhooks_for/4`, with two
+  differences: an empty `events` does NOT match (a catch-all document hook never
+  gets media payloads), and `types` is ignored (a media event has no doc type).
+  """
+  def media_webhooks_for(dataset, event, opts \\ []) do
+    now = DateTime.utc_now()
+
+    Webhook
+    |> where([w], w.dataset == ^dataset)
+    |> deliverable(now)
+    |> where([w], fragment("? = '{}'", w.audit_categories))
+    |> where([w], is_nil(w.blocked_threshold_s))
+    |> where([w], fragment("? @> ARRAY[?]::varchar[]", w.events, ^event))
+    |> event_scope(opts)
+    |> Repo.all()
+    |> Enum.filter(&probe_due?(&1, now))
+  end
+
+  @doc """
   Active AUDIT-event subscriptions matching an emitted event (era-w7): a
   non-empty `audit_categories` that CONTAINS the event's category, and (if
   `audit_actions` is set) that CONTAINS the action. Org scope: a subscription
@@ -508,12 +528,19 @@ defmodule Barkpark.Webhooks do
   keeps the OLD at-least-once behaviour rather than being given an invented key.
   Pre-existing rows are NOT backfilled for exactly that reason.
 
+  A DATASET webhook's row sets `endpoint_id` and snapshots `webhook_id` + `body`
+  only: its secret stays on the `webhooks` row, and the key uses the webhook id
+  where a config endpoint uses its url. `media.updated` is never keyed: each
+  metadata edit is its own event.
+
   Returns `{:error, :already_delivered}` when the key is already claimed.
   """
-  def create_media_delivery(payload_snapshot) when is_map(payload_snapshot) do
+  def create_media_delivery(payload_snapshot, endpoint_id \\ nil)
+      when is_map(payload_snapshot) do
     changeset =
       Delivery.changeset(%Delivery{}, %{
         source_kind: "media",
+        endpoint_id: endpoint_id,
         status: "pending",
         attempts: 0,
         payload_snapshot: payload_snapshot,
@@ -538,11 +565,15 @@ defmodule Barkpark.Webhooks do
   # Derive the STABLE media dedup key, or nil when the snapshot carries no
   # identity we can honestly key on. Public-for-test (`@doc false`) so the
   # derivation can be asserted directly rather than inferred from an insert.
+  def media_dedupe_key(%{"webhook_id" => id, "body" => body}) when is_binary(id),
+    do: media_dedupe_key(%{"url" => "webhook:" <> id, "body" => body})
+
   def media_dedupe_key(%{"url" => url, "body" => body})
       when is_binary(url) and is_binary(body) do
     case Jason.decode(body) do
       {:ok, %{"event" => event, "dataset" => dataset, "media_file_id" => file_id}}
-      when is_binary(event) and is_binary(dataset) and not is_nil(file_id) ->
+      when is_binary(event) and event != "media.updated" and is_binary(dataset) and
+             not is_nil(file_id) ->
         digest =
           :crypto.hash(
             :sha256,

@@ -23,14 +23,18 @@ const config: BarkparkClientConfig = {
 }
 
 // Type-level guard (declared, never executed): client.listen()'s filter pins `op`
-// to 'eq' (Phase 1A is eq-only). Revert ListenFilter → QueryOptions['filters'] and
-// the @ts-expect-error below stops applying → tsc fails. Protective at the TYPE level.
-function _listenFilterIsEqOnly(bp: BarkparkClient): void {
+// to 'eq' or 'in' (the stream matches by equality only). Revert ListenFilter →
+// QueryOptions['filters'] and the @ts-expect-error below stops applying → tsc
+// fails. Protective at the TYPE level.
+function _listenFilterIsEqOrIn(bp: BarkparkClient): void {
   bp.listen('post', [{ field: 'status', op: 'eq', value: 'published' }])
-  // @ts-expect-error — a non-eq op is rejected at the type level (eq-only)
+  bp.listen('post', [{ field: 'status', op: 'in', value: ['a', 'b'] }])
+  // @ts-expect-error — any other op is rejected at the type level
   bp.listen('post', [{ field: 'rank', op: 'gt', value: 5 }])
+  // @ts-expect-error — 'in' takes a list
+  bp.listen('post', [{ field: 'status', op: 'in', value: 'a' }])
 }
-void _listenFilterIsEqOnly
+void _listenFilterIsEqOrIn
 
 // The exported ListenOptions types createListenHandle's reconnect/perspective opts.
 const _listenOptions: ListenOptions = { maxReconnects: 3, reconnectBaseMs: 100 }

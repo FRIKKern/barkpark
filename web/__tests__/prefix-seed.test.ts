@@ -218,3 +218,15 @@ test("EXIT GATE: `j` and `ja` queries surface relevant candidates from fixture",
     "`ja` must include JavaScript",
   );
 });
+
+test("titles starting with æ, ø or å index under their own first letter", () => {
+  const seed = buildPrefixSeed([
+    { id: "n1", title: "Ørnen flyr", slug: "ornen-flyr", type: "post" },
+    { id: "n2", title: "Åpen kilde", slug: "apen-kilde", type: "post" },
+  ]);
+  assert.deepEqual(lookupPrefix(seed, "ø").map((d) => d.id), ["n1"]);
+  assert.deepEqual(lookupPrefix(seed, "ør").map((d) => d.id), ["n1"]);
+  assert.deepEqual(lookupPrefix(seed, "Å").map((d) => d.id), ["n2"]);
+  // The old ASCII split dropped the first letter, so "rn" matched "rnen".
+  assert.deepEqual(lookupPrefix(seed, "rn"), []);
+});

@@ -77,6 +77,7 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
     "barkpark_web/controllers/legacy_controller.ex delete/2 → delete_document" => :caller,
     "barkpark_web/controllers/mutate_controller.ex mutate/2 → reader_checked" => :caller,
     "barkpark_web/controllers/mutate_controller.ex reader_checked/4 → apply_mutations" => :caller,
+    "barkpark_web/controllers/sanity_actions_controller.ex create/2 → apply_mutations" => :caller,
     "barkpark_web/controllers/v1/media_collections_controller.ex create/2 → create_folder" =>
       :caller,
     "barkpark_web/live/studio/studio_live/handlers/delete.ex delete_open_doc/3 → delete_document" =>

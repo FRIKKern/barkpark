@@ -8,7 +8,8 @@
 // how the browser rasterises it. The check captures the stage three times: as drawn, with every glyph
 // unpainted (decorations stay), and with every graphic (svg, img, a
 // pseudo-element with a box) unpainted; each toggle is an !important sheet in
-// the earliest cascade layer, put there from the isolated world.
+// the earliest cascade layer, put there from the isolated world. The last is
+// read for graphics alone, so a reading with none does not take it.
 //
 // A label (each line of a text node) is read by match.mjs: its picture against
 // the same string drawn alone by the check, in its own font, colours and ground
@@ -148,7 +149,7 @@ export function installDrawn() {
     }
     // While a named top-layer box is open, what it covers or blocks is read with it closed instead (layers.mjs).
     items = items.filter((t) => !h.behind?.(t.el))
-    return { count: items.length, missing: [...new Set(items.filter((t) => t.key && !keyed.has(t.key)).map((t) => t.key))] }
+    return { count: items.length, graphics: items.filter((t) => t.kind === 'graphic').length, missing: [...new Set(items.filter((t) => t.key && !keyed.has(t.key)).map((t) => t.key))] }
   }
 
   const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'fill-rule', 'clip-rule', 'display', 'object-fit', 'object-position']
@@ -350,10 +351,13 @@ export function installDrawn() {
       control that shows nothing, and every text-only control with no drawn label (see boundaries). `pairs` are
       the token pairs of this view's waits on the sheet; a text drawn in one carries its index as `fits`. */
   const judge = async (drawnPng, noGlyphsPng, noGraphicsPng, clip, scale, root, pairs = []) => {
-    const [a, b, c] = await Promise.all([pixels(drawnPng), pixels(noGlyphsPng), pixels(noGraphicsPng)])
+    // A reading with no graphic takes no capture with every graphic unpainted (reading.mjs): `noGraphicsPng` is null.
+    const [a, b, c] = await Promise.all([pixels(drawnPng), pixels(noGlyphsPng), noGraphicsPng ? pixels(noGraphicsPng) : null])
     const runs = items.filter((t) => t.run)
     const read = items.map((t) => {
-      const r = { t, ...ink(a, t.kind === 'text' ? b : c, clip, scale, t.rects, t.holes) }
+      const without = t.kind === 'text' ? b : c
+      if (!without) throw new Error(`the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ${t.at}`)
+      const r = { t, ...ink(a, without, clip, scale, t.rects, t.holes) }
       if (t.run) r.match = h.match(a, h.rgba(t.draw.ground), clip, scale, t.line, keyed.get(t.key), runs.filter((x) => x !== t).map((x) => x.line))
       if (t.kind === 'text' && pairs.length) r.fits = fitsOf(t, pairs)
       return r

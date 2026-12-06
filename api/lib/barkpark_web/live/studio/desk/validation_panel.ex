@@ -128,14 +128,21 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     end
   end
 
-  # An array's item: named by its `_key` when it has one, as the form's ids.
+  # An array's item: named by its `_key` when it has one no other item in
+  # its array has, else by its place, as the form's ids (`ArrayField`'s
+  # `item_stem/4`). A shared key named the first of them, or no input at all.
   defp item({i, ""}, rest, field, list, here, name, parents) do
     row = Enum.at(list, i)
 
     at =
       case row do
-        %{"_key" => key} when is_binary(key) and key != "" -> ~s(#{here}[_key=="#{key}"])
-        _ -> "#{here}[#{i}]"
+        %{"_key" => key} when is_binary(key) and key != "" ->
+          if Enum.count(list, &match?(%{"_key" => ^key}, &1)) == 1,
+            do: ~s(#{here}[_key=="#{key}"]),
+            else: "#{here}[#{i}]"
+
+        _ ->
+          "#{here}[#{i}]"
       end
 
     {member_fields, kind} = member(field && field["of"], row)
@@ -467,6 +474,11 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
   # `styles.css`): a third of the document pane and never under 320 px, each
   # problem a card in its level's tone. The pane body makes room with padding
   # (`IncomingRefs` says why). Drawn with the panel.
+  #
+  # Under 600 px the panel takes the pane and the form under it is gone, as
+  # TanStack's (`.panes[data-narrow] .doc-split:has(> .inspector) >
+  # .doc-column { display: none; }`): nothing the user cannot see takes the
+  # focus. The document's dialogs and the Inspect layer stay.
   defp sheet(assigns) do
     ~H"""
     <style>
@@ -475,6 +487,7 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
       @media (max-width: 599px) {
         .dk .dk-edit-body:has(> .dk-inspector.validation) { padding-right: 0 !important; }
         .dk .dk-edit-body > .dk-inspector.validation { left: 0; width: auto; border-left: 0; z-index: 2; }
+        .dk .dk-edit-body:has(> .dk-inspector.validation) > :not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }
       }
       .dk .validation .dk-inspector-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 12px 8px; }
       .dk .validation .dk-inspector-head h2 { margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); }

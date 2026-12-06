@@ -46,7 +46,9 @@ defmodule BarkparkWeb.Studio.WebhooksLive do
 
   on_mount {BarkparkWeb.WriteAdmissionLive, :refuse_while_held}
 
-  @events ~w(create update publish unpublish delete discardDraft)
+  @events ~w(create update publish unpublish delete discardDraft
+              media.uploaded media.processed media.processing_failed media.updated
+              media.deleted)
   @blank_form %{"name" => "", "url" => "", "events" => [], "types" => ""}
   @delivery_page 25
 

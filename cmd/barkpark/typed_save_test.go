@@ -412,3 +412,74 @@ func TestScrollAccountingExactAcrossGroupHeaders(t *testing.T) {
 		t.Errorf("scroll formula says line %d, content has FOOTER at %d", target, real)
 	}
 }
+
+// integer and float fields edit as numbers and post JSON numbers (the server
+// refuses the string "5" with "Must be a whole number"); integer refuses a
+// fraction at commit; a date field takes YYYY-MM-DD only.
+func TestIntegerFloatAndDateCommitAndSave(t *testing.T) {
+	var captured []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"result":{"documents":[],"count":0}}`))
+			return
+		}
+		captured, _ = io.ReadAll(r.Body)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	m := typedModel([]Field{
+		{Name: "pages", Title: "Pages", Type: FieldNumber, Kind: "integer"},
+		{Name: "weight", Title: "Weight", Type: FieldNumber, Kind: "float"},
+		{Name: "released", Title: "Released", Type: FieldString, Kind: "date"},
+	}, map[string]string{})
+	m.ds = apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t"})
+
+	commit := func(m model, cursor int, text string) model {
+		m.fieldCursor = cursor
+		m.startFieldEdit()
+		m.textInput.SetValue(text)
+		next, _ := m.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+		return next.(model)
+	}
+
+	m = commit(m, 0, "2.5")
+	if !m.editing || !m.statusErr || !strings.Contains(m.status, "whole number") {
+		t.Fatalf("2.5 in an integer field should refuse and stay editing (editing=%v status=%q)", m.editing, m.status)
+	}
+	m.editing = false
+	m = commit(m, 0, "5")
+	m = commit(m, 1, "2.5")
+
+	m = commit(m, 2, "tomorrow")
+	if !m.editing || !m.statusErr || !strings.Contains(m.status, "YYYY-MM-DD") {
+		t.Fatalf("a date field should refuse \"tomorrow\" (editing=%v status=%q)", m.editing, m.status)
+	}
+	m.editing = false
+	m = commit(m, 2, "2026-12-04")
+	if m.editing || m.dirtyValues["released"] != "2026-12-04" {
+		t.Fatalf("a valid date should commit, got editing=%v val=%q", m.editing, m.dirtyValues["released"])
+	}
+
+	m.saveDocument()
+	var body struct {
+		Mutations []struct {
+			Patch struct {
+				Set map[string]json.RawMessage `json:"set"`
+			} `json:"patch"`
+		} `json:"mutations"`
+	}
+	if err := json.Unmarshal(captured, &body); err != nil || len(body.Mutations) != 1 {
+		t.Fatalf("bad captured body: %v %s", err, captured)
+	}
+	set := body.Mutations[0].Patch.Set
+	if string(set["pages"]) != "5" {
+		t.Errorf("pages on the wire = %s, want the JSON number 5", set["pages"])
+	}
+	if string(set["weight"]) != "2.5" {
+		t.Errorf("weight on the wire = %s, want the JSON number 2.5", set["weight"])
+	}
+	if string(set["released"]) != `"2026-12-04"` {
+		t.Errorf("released on the wire = %s, want the string \"2026-12-04\"", set["released"])
+	}
+}

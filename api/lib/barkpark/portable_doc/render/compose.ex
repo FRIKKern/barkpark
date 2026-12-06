@@ -2464,7 +2464,7 @@ defmodule Barkpark.PortableDoc.Render.Compose do
         if is_list(items), do: [compose_block(child, style)], else: []
 
       child ->
-        Barkpark.PortableDoc.Render.BlockDepth.keep(child, &compose_block(&1, style))
+        [compose_block(child, style)]
     end)
   end
 

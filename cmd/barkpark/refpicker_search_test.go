@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -436,6 +437,45 @@ func TestRefPickerWindowsLongList(t *testing.T) {
 	}
 }
 
+// A schema with its own status field (post: draft | published | archived)
+// puts that CONTENT value in Doc.Status, so the row dot must come from the
+// publish state, as the document list does: an archived published post shows
+// the filled published dot, an archived drafts. one the hollow draft dot.
+func TestSearchAndRefPickerDotsShowPublishState(t *testing.T) {
+	published := Doc{ID: "post-1", Title: "Shipped", Type: "post", Status: "archived",
+		Values: map[string]string{"status": "archived"},
+		Extra:  map[string]json.RawMessage{"_draft": json.RawMessage("false")}}
+	draft := Doc{ID: "drafts.post-2", Title: "Pending", Type: "post", Status: "archived",
+		Values: map[string]string{"status": "archived"}}
+
+	row := func(out, title string) string {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, title) {
+				return line
+			}
+		}
+		t.Fatalf("no row for %q in:\n%s", title, out)
+		return ""
+	}
+	check := func(where, out string) {
+		t.Helper()
+		if l := row(out, "Shipped"); !strings.Contains(l, "●") {
+			t.Errorf("%s: archived published post must show the filled dot: %q", where, l)
+		}
+		if l := row(out, "Pending"); !strings.Contains(l, "○") {
+			t.Errorf("%s: drafts. post must show the hollow dot: %q", where, l)
+		}
+	}
+
+	m := model{width: 120, height: 40, searchQuery: "q", searchHits: []Doc{published, draft}}
+	check("search", m.renderSearchResults(120, 40))
+
+	m = model{width: 120, height: 40, refPicker: refPickerState{
+		active: true, fieldName: "related", refType: "post", items: []Doc{published, draft},
+	}}
+	check("ref picker", m.renderRefPicker(120, 40))
+}
+
 // ─── Help-bar hints ──────────────────────────────────────────────────────────
 
 func TestHelpBarSearchHintOnPanes(t *testing.T) {
@@ -569,5 +609,73 @@ func TestRefPickerNoMatchesAndBackspace(t *testing.T) {
 	m = next.(model)
 	if m.refPicker.filter != "zz" {
 		t.Errorf("backspace should trim the filter, got %q", m.refPicker.filter)
+	}
+}
+
+// Backspace trims a whole letter: after "Bjø" the filter is "Bj", valid
+// text, and the list still shows the rows matching "bj".
+func TestRefPickerBackspaceTrimsAWholeLetter(t *testing.T) {
+	m := model{refPicker: refPickerState{
+		active: true, fieldName: "author", refType: "author",
+		items: []Doc{
+			{ID: "bjornson", Title: "Bjørnstjerne Bjørnson"},
+			{ID: "knut", Title: "Knut Hamsun"},
+		},
+		cursor: 1, filtering: true,
+	}}
+	for _, r := range "Bjø" {
+		next, _ := m.handleRefPickerKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(model)
+	}
+	next, _ := m.handleRefPickerKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	m = next.(model)
+
+	if f := m.refPicker.filter; f != "Bj" || !utf8.ValidString(f) {
+		t.Fatalf("filter after Bjø + backspace = %q, want Bj", f)
+	}
+	if got := m.refPicker.filteredRefItems(); len(got) != 1 || got[0].ID != "bjornson" {
+		t.Errorf("filter Bj = %+v, want just the Bjørnson row", got)
+	}
+}
+
+// The list read is one 100-row page. A reference to a document past that page
+// must still resolve: cacheRefTitlesFor reads the id itself, and only a 404
+// marks the reference broken.
+func TestCacheRefTitlesResolvesATargetPastTheFirstPage(t *testing.T) {
+	var page []string
+	for i := 1; i <= 100; i++ {
+		page = append(page, fmt.Sprintf(`{"_id":"author-%d","_type":"author","title":"Author %d"}`, i, i))
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/v1/data/query/production/author"):
+			_, _ = w.Write([]byte(`{"result":{"documents":[` + strings.Join(page, ",") + `]}}`))
+		case strings.HasSuffix(r.URL.Path, "/v1/data/doc/production/author/author-101"):
+			_, _ = w.Write([]byte(`{"result":{"_id":"author-101","_type":"author","title":"Zed"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	schema := &Schema{
+		Name:   "post",
+		Fields: []Field{{Name: "author", Type: FieldReference, RefType: "author"}},
+	}
+	for _, tc := range []struct {
+		val, want string
+	}{
+		{"author-101", "Zed"},
+		{"author-gone", ""},
+	} {
+		m := model{ds: apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t", Dataset: "production"})}
+		m.selectedDoc = &Doc{ID: "p1", Values: map[string]string{"author": tc.val}}
+		m.editorSchema = schema
+		m.refTitles = map[string]string{}
+		m.cacheRefTitlesFor(schema)
+		title, checked := m.refTitles[tc.val]
+		if !checked || title != tc.want {
+			t.Errorf("%s: refTitles = (%q, %v), want (%q, true)", tc.val, title, checked, tc.want)
+		}
 	}
 }

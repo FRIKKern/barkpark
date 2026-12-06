@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -433,15 +434,41 @@ func emitYAML(sb *strings.Builder, v any, indent int, inline bool) {
 // leading/trailing whitespace is emitted as a JSON-marshalled (double-quoted)
 // string — the same escaping scalarYAML applies to values.
 func keyYAML(k string) string {
-	if k == "" || strings.ContainsAny(k, ":#{}[]&*!|>'\"%@`\n") || strings.TrimSpace(k) != k || looksLikeYAMLScalar(k) {
+	if needsYAMLQuote(k) {
 		return jsonQuote(k)
 	}
 	return k
 }
 
+// needsYAMLQuote reports whether the string s must be double-quoted to emit as
+// a YAML string: empty, carrying an indicator char, padded, starting with a
+// block indicator ("- item", "-", "?x", ","), or re-typed by looksLikeYAMLScalar.
+func needsYAMLQuote(s string) bool {
+	if s == "" || strings.ContainsAny(s, ":#{}[]&*!|>'\"%@`\n") || strings.TrimSpace(s) != s {
+		return true
+	}
+	switch s[0] {
+	case '?', ',':
+		return true
+	case '-':
+		if s == "-" || s[1] == ' ' || s[1] == '\t' || strings.HasPrefix(s, "---") {
+			return true
+		}
+	}
+	return looksLikeYAMLScalar(s)
+}
+
+// yamlNumberRE matches the YAML 1.1/1.2 int and float forms ParseFloat refuses:
+// 0x1F, 0o17, 0b101, 1_000, .5, .inf, .nan (sign and case allowed).
+var yamlNumberRE = regexp.MustCompile(`(?i)^(?:[-+]?(?:0b[01_]+|0o[0-7_]+|0x[0-9a-f_]+|[0-9][0-9_]*(?:\.[0-9_]*)?(?:e[-+]?[0-9]+)?|\.[0-9][0-9_]*(?:e[-+]?[0-9]+)?|\.inf)|\.nan)$`)
+
+// yamlDateRE matches a YAML 1.1 date (2026-12-04, 2026-1-4), which PyYAML reads
+// back as a date. Timestamps with a time carry a colon and are quoted already.
+var yamlDateRE = regexp.MustCompile(`^[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}$`)
+
 // looksLikeYAMLScalar reports whether the string s, emitted BARE, would be
 // re-typed by a YAML consumer (yq, PyYAML) as a NON-string scalar — a bool,
-// null, or number — rather than the string it is. This is the classic "Norway
+// null, number or date — rather than the string it is. This is the classic "Norway
 // problem": the string "no" reads back as the boolean false, "0755" as an
 // integer, "123" as a number — silent data corruption in machine output.
 // scalarYAML/keyYAML double-quote any such string so it round-trips as a string;
@@ -468,7 +495,7 @@ func looksLikeYAMLScalar(s string) bool {
 			return true
 		}
 	}
-	return false
+	return yamlNumberRE.MatchString(s) || yamlDateRE.MatchString(s)
 }
 
 func isScalar(v any) bool {
@@ -503,7 +530,7 @@ func scalarYAML(v any) string {
 	case nil:
 		return "null"
 	case string:
-		if t == "" || strings.ContainsAny(t, ":#{}[]&*!|>'\"%@`\n") || strings.TrimSpace(t) != t || looksLikeYAMLScalar(t) {
+		if needsYAMLQuote(t) {
 			return jsonQuote(t)
 		}
 		return t

@@ -32,6 +32,23 @@ on:
   push:
     branches: [main]
   pull_request:
+    # PATHS ON THE pull_request ARM (2026-12-04, owner rule 2026-12-02: a PR
+    # starts only the jobs its diff can reach). This list is the `changes`
+    # job's own predicate, so a PR that can move this check still runs it,
+    # named, on its own head; a PR that cannot no longer starts a dispatcher
+    # just to be told so. No context here is required or in the pilot gate
+    # list, so an absent run blocks nothing. The push arm is unfiltered:
+    # main still runs this on every sha.
+    paths:
+      - "templates/astro-search-starter/src/**"
+      - "templates/astro-search-starter/scripts/**"
+      - "templates/astro-search-starter/public/**"
+      - "templates/astro-search-starter/vendor/**"
+      - "templates/astro-search-starter/astro.config.mjs"
+      - "templates/astro-search-starter/package.json"
+      - "templates/astro-search-starter/package-lock.json"
+      - "templates/astro-search-starter/tsconfig.json"
+      - ".github/workflows/astro-finder-render-smoke.yml"
   workflow_dispatch:
 
 concurrency:

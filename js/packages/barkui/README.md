@@ -10,7 +10,7 @@
 
 ## Vision
 
-Barkpark Studio, Barkdown, Barkever, BarkBot and the Barkpark desk each draw their own controls and name their own colours today. BarkUI is to give them one set, and an app will pick a skin. Each skin file names a ground, an ink and an accent colour for light and for dark; the deriver works out the rest, and where a worked-out colour has to stay as it was, the skin pins it in `overrides` with a reason for each pin.
+Barkpark Studio, Barkdown, Barkever, BarkBot and the Barkpark desk each draw their own controls and name their own colours today. BarkUI is to give them one set, and an app will pick a skin. Each skin file names a ground, an ink and an accent colour for light and for dark; the deriver works out the rest, and where a worked-out colour has to stay as it was, the skin pins it in `overrides` with a reason for each pin. Each skin has one colour of its own, its primary: it draws the main action, the focus ring and the highlighted row. The default skin, neutral, is pure ink on paper, so there its primary is the ink.
 
 UI SDK supplies the behaviour: focus, menus, trees, grids, drag. BarkUI supplies the look and follows UI SDK's own way of naming parts, states and colours ([0001](docs/decisions/0001-ui-sdk-names-are-the-contract.md)). The plan: PortableDoc keeps what a document is and BarkUI draws it ([0002](docs/decisions/0002-barkui-draws-portable-doc-defines.md)); a table in a document and a table in an app become one part ([0003](docs/decisions/0003-a-block-is-a-part.md)).
 
@@ -32,13 +32,14 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
-**Monday 30 November.** The toolbar, the editor's format bar, and the popover, the editor's link box, joined the BarkUI showroom, each with its keyboard rows red on a planted break. The tabs and the segmented control now show UI SDK's own sliding indicator. The check measures a stage where it stands after the page's first full-page shot, and its style guard lets through the sheets UI SDK writes itself. [The full day](../../../docs/news/2026-11-30.md)
-- **Showroom:** the toolbar and the popover, read in every skin, scheme and at phone width; the tabs' and segmented control's indicator slides to the chosen item ([#30686](https://github.com/FRIKKern/barkpark/pull/30686), [#30545](https://github.com/FRIKKern/barkpark/pull/30545), [#29024](https://github.com/FRIKKern/barkpark/pull/29024))
-- **Check:** a stage moved by the first full-page shot is shot where it stands; UI SDK's own hidden and popover sheets pass, a rule written into them fails by name ([#30938](https://github.com/FRIKKern/barkpark/pull/30938), [#30939](https://github.com/FRIKKern/barkpark/pull/30939))
+**Saturday 5 December.** Two pull requests touched BarkUI's paths, one of them the News for 4 December. Buttons, text boxes and chips now step in at each corner in 2px stitches, set by one corner token and one switch, with soft as the default. The focus ring on those boxes is drawn inside them, because the clip that cuts the corner would cut an outside ring away, and the check holds that ring at 3:1 against its gap and its ground; no planted fault proves those new rules go red yet. [The full day](../../../docs/news/2026-12-05.md)
+- **Knit corner:** buttons, text fields, selects, comboboxes and chips step in at the corners; data-corner picks square, stitch, soft or round; the showroom has a Corner control ([#35489](https://github.com/FRIKKern/barkpark/pull/35489))
+- **News:** the News for 4 December ([#35285](https://github.com/FRIKKern/barkpark/pull/35285))
 
-**Thursday 26 November.** The number input joined the BarkUI showroom, with its five keyboard rows red on a planted break, and the password input's eye now carries a slash across the eye while the password is shown. The check deals radio and select, its two slowest parts, to different jobs, and holds the tabs' and segmented control's sliding indicators to the six places UI SDK writes on them. [The full day](../../../docs/news/2026-11-26.md)
-- **Showroom:** the number input, read in every skin, scheme, surface and at phone width; the shown password eye's slash crosses the eye ([#28878](https://github.com/FRIKKern/barkpark/pull/28878), [#28903](https://github.com/FRIKKern/barkpark/pull/28903))
-- **Check:** the heaviest parts go to different jobs; each sliding indicator may carry only its own six places, each a number of pixels ([#28912](https://github.com/FRIKKern/barkpark/pull/28912), [#28995](https://github.com/FRIKKern/barkpark/pull/28995))
+**Friday 4 December.** Eight pull requests touched BarkUI's paths, two of them the News for 2 and 3 December. BarkUI got a neutral skin, pure ink on paper, and made it the default; later the same day the other five skins took their own colour back for the main action, the focus ring and a highlighted row. A highlighted row lost its edge bar, the slider became a solid disc on a solid rail, and Studio draws its main action and selected rows in ink. The check now fails by name a Tab stop whose ground, the colour behind it, cannot be read. [The full day](../../../docs/news/2026-12-04.md)
+- **Skins:** neutral is the default skin; evergreen, charple, ember, fjord and iris colour the main action, the ring and the highlighted row again; Studio draws in ink ([#34192](https://github.com/FRIKKern/barkpark/pull/34192), [#34743](https://github.com/FRIKKern/barkpark/pull/34743), [#34132](https://github.com/FRIKKern/barkpark/pull/34132))
+- **Look:** a highlighted row is its quiet fill alone, with no edge bar; the slider is a solid thumb on a solid rail in every state ([#34742](https://github.com/FRIKKern/barkpark/pull/34742), [#34744](https://github.com/FRIKKern/barkpark/pull/34744))
+- **Check and News:** a Tab stop whose ground cannot be read is red by name, where it was neither measured nor failed; the News for 2 and 3 December refreshed the board numbers ([#34182](https://github.com/FRIKKern/barkpark/pull/34182), [#34506](https://github.com/FRIKKern/barkpark/pull/34506), [#34507](https://github.com/FRIKKern/barkpark/pull/34507))
 <!-- news:end -->
 
 ## Where things stand
@@ -48,13 +49,13 @@ The showroom is the one home for which parts exist and what is proven for each: 
 <!-- status:start -->
 | What | Read from the files |
 |---|---|
-| Skins in the sheet | 5: evergreen, charple, ember, fjord, iris |
-| Surfaces a part can sit on | 5: base, raised, sunken, primary, inverse |
-| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 262 `--bark-*` (BarkUI's own) |
+| Skins in the sheet | 6: neutral, evergreen, charple, ember, fjord, iris |
+| Surfaces a part can sit on | 4: base, raised, sunken, inverse |
+| Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and package.json; last changed on 2026-11-19.
-<!-- stamp: d530f31c45bd0f58 -->
+Read from the sheet and package.json; last changed on 2026-12-04.
+<!-- stamp: 549154cd89ac853f -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |
@@ -77,7 +78,7 @@ Read from the sheet and package.json; last changed on 2026-11-19.
 | Base styles and the one focus ring | [`css/base.css`](css/base.css) |
 | The checks | [`check/`](check/) in a browser, [`tests/`](tests/) without one; in CI the fast tests by `.github/workflows/js-tests.yml`, the browser check by `.github/workflows/barkui.yml`, one job per group of parts |
 | The blocks on these pages | [`build/status.mjs`](build/status.mjs) from the files; [`build/board.mjs`](build/board.mjs) from the task board |
-| The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs) |
+| The pictures on these pages | [`build/pictures.mjs`](build/pictures.mjs), on a hosted runner by `.github/workflows/barkui-readme-capture.yml`, run by hand |
 | Status, who does what | The BarkUI goal on Barkpark's task board |
 
 ## Layout
@@ -103,6 +104,7 @@ pnpm run build             # dist/showroom/index.html; opens from disk, no serve
 pnpm run check             # press every part in headless Chromium and light the page
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
+gh workflow run barkui-readme-capture.yml --ref <branch>   # the same on a hosted runner; commit its artifact
 node build/status.mjs      # refresh the block above from the sheet and package.json
 node build/board.mjs <goal-task-id>   # refresh the roadmap's block from the board (needs bp)
 node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes

@@ -82,6 +82,18 @@ defmodule BarkparkWeb.MutatePathPatchTest do
     assert content()["meta"] == %{"og" => %{"image" => "x.png"}}
   end
 
+  test "set and setIfMissing on a path through a stored null build the object", %{conn: conn} do
+    assert mutate(conn, %{"set" => %{"seo" => nil}}).status == 200
+    assert Map.fetch(content(), "seo") == {:ok, nil}
+
+    assert mutate(conn, %{"set" => %{"seo.metaTitle" => "x"}}).status == 200
+    assert content()["seo"] == %{"metaTitle" => "x"}
+
+    assert mutate(conn, %{"set" => %{"seo" => nil}}).status == 200
+    assert mutate(conn, %{"setIfMissing" => %{"seo.metaTitle" => "y"}}).status == 200
+    assert content()["seo"] == %{"metaTitle" => "y"}
+  end
+
   test "setIfMissing on a path fills only an absent key", %{conn: conn} do
     patch = %{"setIfMissing" => %{"seo.metaTitle" => "nope", "seo.canonical" => "/pp1"}}
     assert mutate(conn, patch).status == 200

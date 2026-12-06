@@ -246,6 +246,19 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	// ── Armed bulk-unpublish confirm: same two-press contract as delete; the
+	//    marks stay, so the second U takes the same set offline. ──
+	if m.bulkUnpublishArmed {
+		m.bulkUnpublishArmed = false
+		switch key {
+		case "U":
+			m.bulkUnpublish()
+			return m, nil
+		case "esc":
+			return m, nil
+		}
+	}
+
 	// ── Read-only paper: the editor is a scroll surface, not a field form ──
 	// A focused paper BYPASSES every field-editing handler (startFieldEdit,
 	// toggleField, commitFieldEdit, ctrl+s save) — a paper is read-only in the
@@ -329,13 +342,15 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// ── Bulk publish/unpublish (Studio-E3 parity — bulk.go): the same two
-	//    keys, widened to the marked set when the focus is a list pane. ──
+	//    keys, widened to the marked set when the focus is a list pane.
+	//    Bulk U only arms; the armed branch above runs it on the second U. ──
 	if key == "ctrl+p" && m.focus.Target == FocusPane && len(m.marked) > 0 {
 		m.bulkPublish()
 		return m, nil
 	}
 	if key == "U" && m.focus.Target == FocusPane && len(m.marked) > 0 {
-		m.bulkUnpublish()
+		m.bulkUnpublishArmed = true
+		m.setStatusInfo(fmt.Sprintf("unpublish %d marked? press U again to confirm · esc cancel", len(m.marked)))
 		return m, nil
 	}
 
@@ -347,7 +362,7 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	// ── History (`H`, editor only) — revision list + diff-vs-current
-	//    (history.go). Read-only; restore stays in Studio / the API. ──
+	//    (history.go). R R on a row restores it as the draft. ──
 	if key == "H" && m.focus.Target == FocusEditor {
 		m.openHistoryView()
 		return m, nil
@@ -471,6 +486,13 @@ func (m model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "n":
 		if m.focus.Target == FocusPane && m.focus.PaneIndex < len(m.panes) &&
 			m.panes[m.focus.PaneIndex].IsDocList {
+			pane := m.panes[m.focus.PaneIndex]
+			if pane.Node != nil {
+				if why := deskWithholdsCopy(pane.Node.TypeName); why != "" {
+					m.setStatus("new document refused: "+why+".", true)
+					return m, nil
+				}
+			}
 			m.startCreateDoc()
 			return m, textinput.Blink
 		}

@@ -2838,6 +2838,7 @@ defmodule BarkparkWeb.Router do
     # reversing.
     post("/search/:dataset/reindex", SearchController, :reindex)
     get("/export/:dataset", ExportController, :export)
+    get("/validate/:dataset", ValidateController, :validate)
 
     get("/history/:dataset/:type/:doc_id", HistoryController, :index)
     get("/revision/:dataset/:id", HistoryController, :show)
@@ -3952,32 +3953,32 @@ defmodule BarkparkWeb.Router do
     # the admin-gated PATCH below this block is the only write.
     get("/v1/workspace/locale", WorkspaceLocaleController, :show)
 
-    # A codelist registry read (task-93b24f20348f6df0) — any member token.
-    # Not tenant data (Codelists keys on plugin_name/list_id/issue, no
-    # workspace scope); scoped here only for member-token authentication
-    # parity with the rest of this block.
+    # A codelist registry read (task-93b24f20348f6df0) — any member token. Not tenant data
+    # (keyed on plugin_name/list_id/issue); scoped here for member-token authentication parity.
     get("/v1/codelists/:codelist_id", CodelistController, :show)
 
     get("/v1/data/export/:dataset", ExportController, :export)
+    # Sanity's export (@sanity/export, `sanity dataset export`): Sanity NDJSON, `?types=a,b`.
+    get("/v:api_version/data/export/:dataset", ExportController, :sanity_export)
+    get("/v1/data/validate/:dataset", ValidateController, :validate)
     get("/v1/data/analytics/:dataset", AnalyticsController, :index)
-    # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the
-    # masters an author may insert into paper :slug. Writes (save/insert/
-    # pin/detach) ride the scoped-mutate pipeline below.
+    # Paper masters, member-token read half (task-2dc7b441443f3aaf) — the masters an author
+    # may insert into paper :slug. Writes (save/insert/pin/detach) ride scoped-mutate below.
     get("/v1/papers/:slug/masters", PaperMastersController, :index)
-    # A paper's fleet blocks (task list/board/detail, roadmap, …), rendered
-    # server-side (task-4feb8efa46a0ed33) — read-only, so it rides this
-    # token-required scoped-read pipeline like the masters list above.
+    # A paper's fleet blocks (task list/board/detail, roadmap, …), rendered server-side
+    # (task-4feb8efa46a0ed33) — read-only, so it rides this pipeline like the masters above.
     get("/v1/papers/:slug/fleet-blocks", PaperFleetBlocksController, :show)
   end
 
-  # The editor streams: an API token or a member's login-session bearer
-  # (task-cc6ad07a8aa36338, `:require_token_or_member_session`). A signed-in
-  # editor's studio joins presence and listens with their own session.
+  # The editor streams: an API token or a member's login-session bearer (task-cc6ad07a8aa36338,
+  # `:require_token_or_member_session`); a signed-in editor's studio uses its own session.
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through([:scoped_api, :require_token_or_member_session])
 
-    # task-d950c303ef58303d: editor reads share the seated bearer gate.
+    # task-d950c303ef58303d: editor reads share the seated bearer gate (Sanity's dated ones too).
     get("/v1/data/history/:dataset/:type/:doc_id", HistoryController, :index)
+    get("/v:api_version/data/history/:dataset/transactions/:ids", TransactionsController, :index)
+    get("/v:api_version/data/history/:dataset/documents/:ids", HistoryController, :documents)
     get("/v1/data/revision/:dataset/:id", HistoryController, :show)
     get("/v1/data/schedules/:dataset", ScheduleController, :index)
 
@@ -3988,10 +3989,9 @@ defmodule BarkparkWeb.Router do
     # Sanity's Live Content API stream, `client.live.events()` / next-sanity
     # `defineLive` (task-d6566cbed9b7c33c): the same gates as listen.
     get("/v:api_version/data/live/events/:dataset", LiveEventsController, :events)
-    # Editor presence for non-LiveView clients (task-32b73e85f89d4be7). The
-    # GET rides this read pipeline; the POST moves to its own scope right
-    # below (task-db8de40bbc928c54) so it gets the presence_focus rate
-    # class rather than the generic write bucket. Scoped only: the room is
+    # Editor presence for non-LiveView clients (task-32b73e85f89d4be7). The GET rides this read
+    # pipeline; the POST moves to its own scope right below (task-db8de40bbc928c54) so it gets the
+    # presence_focus rate class rather than the generic write bucket. Scoped only: the room is
     # workspace + project.
     get("/v1/data/presence/:dataset", PresenceController, :stream)
   end
@@ -4030,10 +4030,10 @@ defmodule BarkparkWeb.Router do
     pipe_through(:scoped_mutate)
 
     post("/v1/data/mutate/:dataset", MutateController, :mutate)
-    # @sanity/client's writes (task-c6cbf346a07ff01e): the same pipeline and
-    # controller, with Sanity's exact-id semantics. Server-side only: no CORS
-    # on this path (an owner decision, task-5e59bca0170d8eda).
+    # @sanity/client's writes and client.action() (task-c6cbf346a07ff01e, sanity-mutate.md):
+    # Sanity's exact-id semantics; no CORS here (an owner decision, task-5e59bca0170d8eda).
     post("/v:api_version/data/mutate/:dataset", MutateController, :mutate)
+    post("/v:api_version/data/actions/:dataset", SanityActionsController, :create)
     post("/v1/data/doc/:dataset/:type/:doc_id/ops", DocumentOpsController, :apply_op)
     post("/v1/data/disconnect/:dataset/:doc_id", DisconnectController, :create)
 

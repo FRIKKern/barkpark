@@ -16177,6 +16177,126 @@ msgstr ""
 msgid "Publish blocked — %{detail}"
 msgstr ""
 
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "e.g. %{example}"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Not a valid date. Use the format %{format}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish…"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publish the draft of “%{title}” at this time."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time (%{zone})"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publishes %{date} %{time}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Cancel schedule"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a date and a time."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a time in the future."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "This document already has a scheduled publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "There is no draft to publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "You cannot schedule a publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The publish could not be scheduled."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The schedule could not be cancelled."
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Open calendar"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select date"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Month"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to previous year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to next year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select time"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Set to current time"
+msgstr ""
+
 #: lib/barkpark_web/live/studio/desk/vision_saved.ex
 #, elixir-autogen, elixir-format
 msgid "Saved queries"

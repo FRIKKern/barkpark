@@ -100,8 +100,10 @@ defmodule Barkpark.Content.TagDistribution do
     )
     |> where([tag_elem: e], not is_nil(e.tag))
     |> group_by([d, tag_elem: e], [d.type, e.tag])
-    |> select([d, tag_elem: e], %{type: d.type, tag: e.tag, count: count(d.doc_id)})
-    |> order_by([d, tag_elem: e], desc: count(d.doc_id), asc: d.type, asc: e.tag)
+    # Distinct rows: a document listing one tag twice (a flat string and its
+    # weighted twin, or the same name repeated) still counts once.
+    |> select([d, tag_elem: e], %{type: d.type, tag: e.tag, count: count(d.id, :distinct)})
+    |> order_by([d, tag_elem: e], desc: count(d.id, :distinct), asc: d.type, asc: e.tag)
     |> Repo.all()
   end
 

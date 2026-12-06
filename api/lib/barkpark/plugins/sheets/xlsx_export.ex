@@ -103,7 +103,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # The import half divides by the same factor, so heights round-trip.
   @pt_per_px 0.75
 
-  # Determinism (QR-C). An xlsx binary has TWO wall-clock stamps that make two
+  # Determinism (QR-C). An xlsx binary has THREE wall-clock stamps that make two
   # exports of identical content differ byte-for-byte across a clock tick:
   #   1. docProps/core.xml `dcterms:created`/`modified` — elixlsx stamps these
   #      from `workbook.datetime` (Writer.get_docProps_core_xml), which defaults
@@ -111,7 +111,10 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   #   2. the ZIP DOS mod time/date in every local + central directory header —
   #      stamped by `:zip.create` from the wall clock at 2s resolution, with no
   #      elixlsx knob. We patch it out of the finished binary (see below).
-  # Both fixed → identical content exports to identical bytes, by construction.
+  #   3. the 0x5455 extended-timestamp extra field OTP 27+ `:zip.create` adds to
+  #      every header: Unix seconds (mtime, and atime in the local header) from
+  #      the same wall clock at 1s resolution. Patched in the same walk.
+  # All fixed → identical content exports to identical bytes, by construction.
   @export_timestamp "2020-01-01T00:00:00Z"
 
   # The 4 bytes a DOS-time + DOS-date field carries, little-endian, time then
@@ -119,11 +122,26 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # month 1, day 1) — the minimum legal DOS date, so every unzip accepts it.
   @dos_datetime <<0x00, 0x00, 0x21, 0x00>>
 
+  # The same instant as Unix seconds (1980-01-01T00:00:00Z), little-endian:
+  # every 4-byte time in a 0x5455 extended-timestamp extra field.
+  @unix_datetime <<315_532_800::little-32>>
+
   # Barkpark-engine function spellings that Excel does not recognize → the
   # Excel name. `AVG` is a Barkpark alias for `AVERAGE`; exported verbatim it
   # becomes `#NAME?` the moment Excel recalculates. `AVERAGE` is also in the
   # engine's function set, so a re-import recomputes identically.
   @dialect %{"AVG" => "AVERAGE"}
+
+  # Functions newer than Excel 2007 are stored in the file with a future-
+  # function prefix: `_xlfn.XLOOKUP(`, and the dynamic-array SORT and FILTER
+  # as `_xlfn._xlws.SORT(`. Written bare they open as `#NAME?`. The import
+  # side strips the prefix again (`XlsxImport`).
+  @xlws ~w(SORT FILTER)
+  @xlfn ~w(CONCAT TEXTJOIN IFS SWITCH MAXIFS MINIFS XOR IFNA DAYS ISOWEEKNUM
+           XLOOKUP XMATCH UNIQUE SORTBY SEQUENCE RANDARRAY LET HSTACK VSTACK
+           NUMBERVALUE ISFORMULA FORMULATEXT STDEV.S STDEV.P VAR.S VAR.P
+           TEXTBEFORE TEXTAFTER TEXTSPLIT) ++ @xlws
+  @xlfn_call ~r/(?<![\w.])(#{@xlfn |> Enum.map(&Regex.escape/1) |> Enum.join("|")})\s*\(/i
 
   # Barkpark-engine-only functions with NO Excel spelling: exported as a formula
   # they open as `#NAME?` and the engine's computed value (a bar string / a
@@ -521,8 +539,9 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   # the wall clock into every local-file and central-directory header. We walk
   # the central directory from the EOCD, and for each entry overwrite the CDH's
   # 4-byte time/date field (offset 12) and — via the CDH's stored relative
-  # offset — the member's LFH time/date field (offset 10) with `@dos_datetime`.
-  # No re-compression, no reordering: provably 4 bytes per header changed.
+  # offset — the member's LFH time/date field (offset 10) with `@dos_datetime`,
+  # and every 4-byte time in either header's 0x5455 extra field with
+  # `@unix_datetime`. No re-compression, no reordering: only those bytes change.
   #
   # FAIL-OPEN by contract: any structural surprise (bad signature, ZIP64,
   # out-of-bounds offset) returns the UNPATCHED binary — an export must never
@@ -532,8 +551,12 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
     with {:ok, cd_offset, count} <- read_eocd(binary),
          {:ok, header_offsets} <- walk_central_dir(binary, cd_offset, count) do
       header_offsets
-      |> Enum.flat_map(fn {cdh_off, lfh_off} -> [cdh_off + 12, lfh_off + 10] end)
-      |> apply_dos_patches(binary)
+      |> Enum.flat_map(fn {cdh_off, lfh_off} ->
+        [{cdh_off + 12, @dos_datetime}, {lfh_off + 10, @dos_datetime}] ++
+          extended_timestamp_patches(binary, cdh_off + 28, cdh_off + 46) ++
+          extended_timestamp_patches(binary, lfh_off + 26, lfh_off + 30)
+      end)
+      |> apply_patches(binary)
     else
       _ -> binary
     end
@@ -615,15 +638,34 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
 
   defp lfh_signature?(_binary, _offset), do: false
 
-  # Overwrite each 4-byte window at the given offsets with @dos_datetime, in one
-  # left-to-right splice (offsets are sorted; the windows never overlap — CDH
-  # and LFH headers are ≥ 30 bytes apart).
-  defp apply_dos_patches(offsets, binary) do
+  # A header's name length and extra length sit side by side at `lengths_at`;
+  # the name starts at `name_at` and the extra field follows it. Each extra
+  # record is <<id::16, size::16, data::size>>; a 0x5455 record's data is a
+  # flags byte, then 4-byte Unix times — one `{offset, @unix_datetime}` each.
+  defp extended_timestamp_patches(binary, lengths_at, name_at) do
+    <<_::binary-size(lengths_at), name_len::little-16, extra_len::little-16, _::binary>> = binary
+    extra_at = name_at + name_len
+    extra_records(binary, extra_at, extra_at + extra_len, [])
+  end
+
+  defp extra_records(binary, pos, stop, acc) when pos + 4 <= stop do
+    <<_::binary-size(pos), id::little-16, size::little-16, _::binary>> = binary
+    fits = pos + 4 + size <= stop
+    times = if fits and id == 0x5455 and size > 0, do: div(size - 1, 4), else: 0
+    patches = for i <- 0..(times - 1)//1, do: {pos + 5 + 4 * i, @unix_datetime}
+    extra_records(binary, pos + 4 + size, stop, acc ++ patches)
+  end
+
+  defp extra_records(_binary, _pos, _stop, acc), do: acc
+
+  # Overwrite each `{offset, bytes}` window, in one left-to-right splice
+  # (offsets are sorted; the windows never overlap — they are distinct fields).
+  defp apply_patches(patches, binary) do
     {chunks, last} =
-      offsets
+      patches
       |> Enum.sort()
-      |> Enum.reduce({[], 0}, fn off, {acc, pos} ->
-        {[acc, :binary.part(binary, pos, off - pos), @dos_datetime], off + 4}
+      |> Enum.reduce({[], 0}, fn {off, bytes}, {acc, pos} ->
+        {[acc, :binary.part(binary, pos, off - pos), bytes], off + byte_size(bytes)}
       end)
 
     IO.iodata_to_binary([chunks, :binary.part(binary, last, byte_size(binary) - last)])
@@ -831,9 +873,10 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
     end
   end
 
-  # Translate Barkpark-engine function names to their Excel spellings, leaving
-  # string literals untouched: split on quoted spans (`"…"`, with `""` escapes)
-  # keeping the captures, rewrite only the code segments, rejoin.
+  # Translate Barkpark-engine function names to their Excel spellings and
+  # prefix the newer ones (`@xlfn`), leaving string literals untouched: split
+  # on quoted spans (`"…"`, with `""` escapes) keeping the captures, rewrite
+  # only the code segments, rejoin.
   defp translate_dialect(f) do
     ~r/"(?:[^"]|"")*"/
     |> Regex.split(f, include_captures: true)
@@ -844,9 +887,16 @@ defmodule Barkpark.Plugins.Sheets.XlsxExport do
   defp translate_segment(<<?"::utf8, _rest::binary>> = literal), do: literal
 
   defp translate_segment(segment) do
-    Enum.reduce(@dialect, segment, fn {from, to}, acc ->
-      Regex.replace(~r/\b#{from}\s*\(/i, acc, "#{to}(")
-    end)
+    translated =
+      Enum.reduce(@dialect, segment, fn {from, to}, acc ->
+        Regex.replace(~r/\b#{from}\s*\(/i, acc, "#{to}(")
+      end)
+
+    Regex.replace(@xlfn_call, translated, fn _, name -> xlfn_prefix(name) <> name <> "(" end)
+  end
+
+  defp xlfn_prefix(name) do
+    if String.upcase(name) in @xlws, do: "_xlfn._xlws.", else: "_xlfn."
   end
 
   # elixlsx writes `<f>` content verbatim — escape XML metacharacters here;

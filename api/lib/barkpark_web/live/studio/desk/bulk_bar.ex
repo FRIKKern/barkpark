@@ -27,11 +27,16 @@ defmodule BarkparkWeb.Studio.Desk.BulkBar do
   attr :active, :boolean, required: true, doc: "whether the list is selecting"
   attr :target, :any, required: true, doc: "the list's pane"
 
+  attr :dom_id, :string,
+    default: nil,
+    doc: "the tick's own DOM id, so a patch keeps it in its row (`RowWindow`)"
+
   @doc "A row's tick."
   def tick(assigns) do
     ~H"""
     <label class="bulk-check" inert={!@active}>
       <input
+        id={@dom_id}
         type="checkbox"
         aria-label={gettext("Select %{title}", title: @title)}
         checked={@checked}

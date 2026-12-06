@@ -75,12 +75,72 @@ func TestBuildDiffLinesDirtyAwareAndEmptyMarkers(t *testing.T) {
 	}
 }
 
+// A long text with one changed line shows that line only: one - row, one +
+// row and a dim note counting the lines both sides share.
+func TestBuildDiffLinesLongTextShowsOnlyChangedLines(t *testing.T) {
+	var pubLines, draftLines []string
+	for i := 0; i < 50; i++ {
+		pubLines = append(pubLines, fmt.Sprintf("line %02d", i))
+		draftLines = append(draftLines, fmt.Sprintf("line %02d", i))
+	}
+	draftLines[25] = "line 25 edited"
+	m := model{
+		selectedDoc: &Doc{ID: "drafts.p1", Values: map[string]string{"body": strings.Join(draftLines, "\n")}},
+		editorSchema: &apiclient.Schema{Name: "post", Fields: []Field{
+			{Name: "body", Title: "Body", Type: FieldText},
+		}},
+	}
+	pub := Doc{ID: "p1", Values: map[string]string{"body": strings.Join(pubLines, "\n")}}
+
+	var minus, plus, notes []string
+	for _, ln := range m.buildDiffLines(&pub) {
+		switch {
+		case strings.HasPrefix(ln, "- "):
+			minus = append(minus, ln)
+		case strings.HasPrefix(ln, "+ "):
+			plus = append(plus, ln)
+		case strings.Contains(ln, "the same"):
+			notes = append(notes, ln)
+		}
+		if strings.Contains(ln, "line 10") {
+			t.Errorf("an unchanged line must not print: %q", ln)
+		}
+	}
+	if len(minus) != 1 || !strings.Contains(minus[0], "line 25") {
+		t.Errorf("want one - row for line 25, got %q", minus)
+	}
+	if len(plus) != 1 || !strings.Contains(plus[0], "line 25 edited") {
+		t.Errorf("want one + row for the edited line, got %q", plus)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "49 line(s) the same") {
+		t.Errorf("want one note counting 49 lines the same, got %q", notes)
+	}
+}
+
 func TestBuildDiffLinesIdentical(t *testing.T) {
 	m := diffModel()
 	pub := Doc{ID: "p1", Title: "New Title", Values: map[string]string{"category": "Tech", "author": "Knut"}}
 	out := strings.Join(m.buildDiffLines(&pub), "\n")
 	if !strings.Contains(out, "identical") {
 		t.Errorf("identical docs should say so, got:\n%s", out)
+	}
+}
+
+// The name row compares the published and draft NAME, not their titles: an
+// author renamed in Studio keeps its old title on both sides.
+func TestBuildDiffLinesNameComparesNames(t *testing.T) {
+	m := model{
+		selectedDoc: &Doc{ID: "drafts.a1", Title: "Same", Values: map[string]string{"name": "Draft Name"}},
+		editorSchema: &apiclient.Schema{Name: "author", Fields: []Field{
+			{Name: "name", Title: "Name", Type: FieldString},
+		}},
+	}
+	pub := Doc{ID: "a1", Title: "Same", Values: map[string]string{"name": "Published Name"}}
+	out := strings.Join(m.buildDiffLines(&pub), "\n")
+	for _, want := range []string{"- Published Name", "+ Draft Name"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("name diff missing %q in:\n%s", want, out)
+		}
 	}
 }
 

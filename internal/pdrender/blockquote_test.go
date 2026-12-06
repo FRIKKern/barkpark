@@ -94,3 +94,43 @@ func TestListVariantAndQuoteAliases(t *testing.T) {
 		t.Fatalf("quote alias did not render as blockquote, got %q", gotQ)
 	}
 }
+
+// TestBlockquoteCiteMatchesCompose pins blockquote_cite/1 and
+// paragraph_inline/1 (compose.ex): the attribution is `cite || attribution`
+// kept only as a non-blank string, and only a string `text` is a body.
+func TestBlockquoteCiteMatchesCompose(t *testing.T) {
+	reg := testRegistry()
+	ctx := RenderCtx{Width: 60, Theme: DarkTheme(), Profile: NoColor}
+	body := []any{map[string]any{"type": "text", "value": "Invent the future."}}
+
+	cases := []struct {
+		name     string
+		attrs    map[string]any
+		wantDash bool
+		wantText string
+		wantNone bool
+	}{
+		{name: "numeric cite", attrs: map[string]any{"content": body, "cite": float64(42)}},
+		{name: "blank cite", attrs: map[string]any{"content": body, "cite": "   "}},
+		{name: "empty cite beats attribution", attrs: map[string]any{"content": body, "cite": "", "attribution": "X"}},
+		{name: "numeric text, no cite", attrs: map[string]any{"text": float64(42)}, wantNone: true},
+		{name: "named cite", attrs: map[string]any{"content": body, "cite": "Alan Kay"}, wantDash: true, wantText: "— Alan Kay"},
+		{name: "attribution when cite missing", attrs: map[string]any{"content": body, "attribution": "X"}, wantDash: true, wantText: "— X"},
+	}
+	for _, tc := range cases {
+		lines := reg.Render(Block{Type: "blockquote", Attrs: tc.attrs}, ctx)
+		if tc.wantNone {
+			if len(lines) != 0 {
+				t.Fatalf("%s: want nothing, got %q", tc.name, lines)
+			}
+			continue
+		}
+		got := ansi.Strip(strings.Join(lines, "\n"))
+		if has := strings.Contains(got, "—"); has != tc.wantDash {
+			t.Fatalf("%s: dash line = %v, want %v; got %q", tc.name, has, tc.wantDash, got)
+		}
+		if tc.wantText != "" && !strings.Contains(got, tc.wantText) {
+			t.Fatalf("%s: want %q, got %q", tc.name, tc.wantText, got)
+		}
+	}
+}

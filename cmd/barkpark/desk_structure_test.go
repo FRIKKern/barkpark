@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/FRIKKern/barkpark/internal/apiclient"
@@ -196,5 +199,88 @@ func TestBuildDeskFallsBackOnOldServers(t *testing.T) {
 	}
 	if rootStructure == nil || len(rootStructure.Items) == 0 {
 		t.Fatal("fallback desk should have been built from schemas")
+	}
+}
+
+// A singleton declared with documentId arrives as docId; the converter keeps
+// it, and a node without one keeps the type-name convention.
+func TestFromDeskNodeSingletonDocID(t *testing.T) {
+	var n apiclientDeskNode
+	if err := json.Unmarshal([]byte(`{"type":"document","typeName":"settings","docId":"siteSettings"}`), &n); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got := fromDeskNode(n); got == nil || got.DocID != "siteSettings" {
+		t.Fatalf("declared docId lost: %+v", got)
+	}
+	plain := apiclientDeskNode{Type: "document", TypeName: "settings"}
+	if got := fromDeskNode(plain); got == nil || got.DocID != "settings" {
+		t.Fatalf("without docId the DocID must stay the type name: %+v", got)
+	}
+}
+
+// The desk must OPEN the declared document, not the first one of its type:
+// the type query answers with another settings doc, and both the editor and
+// the preview column must show siteSettings instead.
+func TestSingletonOpensItsDeclaredDocument(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/v1/data/doc/production/settings/siteSettings"):
+			_, _ = w.Write([]byte(`{"result":{"id":"siteSettings","_type":"settings","title":"Site Settings"}}`))
+		case strings.Contains(r.URL.Path, "/v1/data/query/"):
+			_, _ = w.Write([]byte(`{"result":{"documents":[{"id":"otherSettings","_type":"settings","title":"Other Settings"}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	prevSchemas, prevRoot := schemas, rootStructure
+	t.Cleanup(func() { schemas, rootStructure = prevSchemas, prevRoot })
+	schemas = []Schema{{Name: "settings", Title: "Settings",
+		Fields: []Field{{Name: "title", Title: "Title", Type: FieldString}}}}
+	var n apiclientDeskNode
+	if err := json.Unmarshal([]byte(`{"id":"root","title":"Structure","type":"list","items":[
+		{"id":"site","title":"Site","type":"document","typeName":"settings","docId":"siteSettings"}]}`), &n); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	rootStructure = fromDeskNode(n)
+
+	m := model{ds: apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t", Dataset: "production"})}
+	m.width, m.height = 120, 40
+	m.path = []string{"site"}
+	m.rebuildPanes()
+	if m.selectedDoc == nil || m.selectedDoc.ID != "siteSettings" {
+		t.Fatalf("editor opened %+v, want siteSettings", m.selectedDoc)
+	}
+	if m.docReadFailed {
+		t.Fatal("a successful read set docReadFailed")
+	}
+
+	m.path = nil
+	m.rebuildPanes()
+	m.focus = focusState{Target: FocusPane, PaneIndex: 0}
+	out := m.renderPreview(60, 12)
+	if !strings.Contains(out, "Site Settings") || strings.Contains(out, "Other Settings") {
+		t.Errorf("preview did not show the declared document:\n%s", out)
+	}
+	for _, p := range paths {
+		if strings.Contains(p, "/v1/data/query/") {
+			t.Errorf("a declared singleton was read through the type query: %s", p)
+		}
+	}
+}
+
+// A declared document that does not exist yet is an honest empty: the editor
+// shows its splash, not a read failure, and never falls back to another doc.
+func TestSingletonWithMissingDeclaredDocumentIsEmpty(t *testing.T) {
+	m := modelAgainst(t, 404, `{"error":"not_found"}`)
+	doc, outcome := m.singletonDoc(&StructureNode{Type: NodeDocument, TypeName: "settings", DocID: "siteSettings"})
+	if doc != nil || outcome.Failed() {
+		t.Fatalf("missing declared doc: got doc=%+v outcome=%d, want nil and OK", doc, outcome)
 	}
 }

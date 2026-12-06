@@ -302,6 +302,15 @@ defmodule Barkpark.Plugins.Sheets.Core do
   end
 
   @doc """
+  CEILING/FLOOR's float path: `step.(n / s) * s` in the 15-digit decimal
+  view. The quotient clamps before the step (0.3 / 0.1 is 2.9999999999999996,
+  so a raw floor lands on 0.2) and the product clamps after (3 * 0.1 is
+  0.30000000000000004), so `FLOOR(0.3, 0.1)` is 0.3, as in Excel.
+  """
+  @spec to_multiple(number(), number(), (float() -> float())) :: float()
+  def to_multiple(n, s, step), do: sig15(step.(sig15(n / s)) * s)
+
+  @doc """
   The single owner of a raw cell map's display string — what the user SEES.
 
   Shared by snapshot synthesis (`occupied_cells/1`) AND conditional-formatting

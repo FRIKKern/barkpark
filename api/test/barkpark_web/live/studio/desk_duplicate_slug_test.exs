@@ -251,4 +251,60 @@ defmodule BarkparkWeb.Studio.DeskDuplicateSlugTest do
     assert has_element?(view, ~s(#{@publish}[disabled]))
     assert {:error, :not_found} = Content.get_document(mine, c.type, @dataset)
   end
+
+  test "a slug inside an object is in use at its own path: listed at seo.slug, Publish blocked",
+       c do
+    nested = "dup_seo_#{c.n}"
+    slug = "seo-shared-#{c.n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => nested,
+          "title" => "Seo #{nested}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "seo",
+              "title" => "SEO",
+              "type" => "object",
+              "fields" => [%{"name" => "slug", "title" => "Slug", "type" => "slug"}]
+            }
+          ]
+        },
+        @dataset
+      )
+
+    for {id, value} <- [{"seo-a", slug}, {"seo-b", slug}, {"seo-c", "seo-free-#{c.n}"}] do
+      {:ok, _} =
+        Content.create_document(
+          nested,
+          %{"doc_id" => "#{id}-#{c.n}", "title" => id, "seo" => %{"slug" => value}},
+          @dataset
+        )
+    end
+
+    problem =
+      ~s([data-pane-editing] aside.validation button.problem[data-desk-problem="seo.slug"])
+
+    visit = fn id ->
+      param = "inspect=sanity%2Fstructure%2Fvalidation"
+      {:ok, view, _html} = live(c.conn, "#{c.base}/#{nested};#{id}-#{c.n},#{param}")
+      assert poll(view, fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+      view
+    end
+
+    view = visit.("seo-a")
+    assert poll(view, fn -> has_element?(view, problem) end), "seo.slug is not listed"
+    assert has_element?(view, ~s(#{problem}[data-level="error"]), "Slug is already in use")
+    assert has_element?(view, ~s(#{problem} .problem-parent), "SEO")
+    assert has_element?(view, ~s(#{@publish}[disabled]))
+
+    # A slug no other document holds is not listed, and Publish stays open.
+    free = visit.("seo-c")
+    settle(free)
+    refute has_element?(free, problem)
+    refute has_element?(free, ~s(#{@publish}[disabled]))
+  end
 end

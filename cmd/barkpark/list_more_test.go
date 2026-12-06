@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,5 +102,85 @@ func TestRefPickerAsksForEveryCandidate(t *testing.T) {
 		if !strings.Contains(q, want) {
 			t.Errorf("picker query %q missing %s", q, want)
 		}
+	}
+}
+
+// A desk list sorts by its declared orderings, as Studio's desk_order does:
+// the node's own, else the schema's desk.orderings, else no ?order= at all.
+// The TUI dropped both and listed every type newest-edited first.
+
+// orderServer answers /v1/schemas with one gadget schema carrying deskJSON,
+// and any other path as an empty query page, recording each query string.
+func orderServer(t *testing.T, deskJSON string) (*apiclient.Client, *[]string) {
+	t.Helper()
+	var mu sync.Mutex
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/v1/schemas/") {
+			fmt.Fprintf(w, `{"schemas":[{"name":"gadget","title":"Gadget","desk":%s}]}`, deskJSON)
+			return
+		}
+		mu.Lock()
+		queries = append(queries, r.URL.RawQuery)
+		mu.Unlock()
+		fmt.Fprint(w, `{"result":{"documents":[],"hasMore":false}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return apiclient.New(apiclient.Config{BaseURL: srv.URL, Token: "t", Dataset: "production"}), &queries
+}
+
+// listOrderSent loads the schemas, builds the gadget list from the desk node
+// JSON and returns the ?order= its one query sent ("" = none) and whether the
+// param was there at all.
+func listOrderSent(t *testing.T, deskJSON, nodeJSON string) (string, bool) {
+	t.Helper()
+	ds, queries := orderServer(t, deskJSON)
+	loaded, err := ds.LoadSchemas()
+	if err != nil {
+		t.Fatalf("LoadSchemas: %v", err)
+	}
+	prev := schemas
+	t.Cleanup(func() { schemas = prev })
+	schemas = loaded
+
+	var n apiclientDeskNode
+	if err := json.Unmarshal([]byte(nodeJSON), &n); err != nil {
+		t.Fatalf("decode node: %v", err)
+	}
+	node := fromDeskNode(n)
+	m := model{ds: ds}
+	m.buildDocListPane(node)
+	if len(*queries) != 1 {
+		t.Fatalf("want one query, got %v", *queries)
+	}
+	q, err := url.ParseQuery((*queries)[0])
+	if err != nil {
+		t.Fatalf("parse query %q: %v", (*queries)[0], err)
+	}
+	_, has := q["order"]
+	return q.Get("order"), has
+}
+
+func TestDocListSendsTheNodesOrderings(t *testing.T) {
+	order, _ := listOrderSent(t,
+		`{"orderings":[{"field":"_updatedAt","direction":"desc"}]}`,
+		`{"type":"document_type_list","typeName":"gadget","orderings":[{"field":"title","direction":"asc"}]}`)
+	if order != "title:asc" {
+		t.Errorf("order = %q, want the node's title:asc (it wins over the schema's)", order)
+	}
+}
+
+func TestDocListFallsBackToTheSchemasDeskOrderings(t *testing.T) {
+	order, _ := listOrderSent(t,
+		`{"orderings":[{"field":"title","direction":"desc"},{"field":"price.amount"},{"field":"bad field","direction":"asc"},{"field":"x","direction":"up"}]}`,
+		`{"type":"document_type_list","typeName":"gadget"}`)
+	if order != "title:desc,price.amount:asc" {
+		t.Errorf("order = %q, want the schema's title:desc,price.amount:asc (unusable entries skipped)", order)
+	}
+}
+
+func TestDocListWithNoOrderingsSendsNoOrder(t *testing.T) {
+	if order, has := listOrderSent(t, `{}`, `{"type":"document_type_list","typeName":"gadget"}`); has {
+		t.Errorf("sent order=%q, want no order param (the server's default)", order)
 	}
 }

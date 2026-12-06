@@ -44,6 +44,8 @@ defmodule Barkpark.Content.FieldVisibility do
   the object where it is used, so there `"parent"` reads that object.
   When the path traverses a list, the walk flat-maps the rest of the path
   across every row — useful for `subjects.subject.subjectCode`-style refs.
+  Against a scalar, `eq`, `in` and `starts_with` then hold when any row
+  matches, and `neq` when no row equals (Sanity's `some()`).
 
   `"hidden": true` on a field hides it whatever `visibleWhen` says: the field
   keeps its stored value, the Studio form does not draw it, and the save path
@@ -214,6 +216,12 @@ defmodule Barkpark.Content.FieldVisibility do
 
   defp walk_path(_, _), do: nil
 
+  # A path through a list walks to a list of leaf values. Against a scalar,
+  # `eq`, `in` and `starts_with` hold when any row matches and `neq` when none
+  # equals: Sanity's `some()` over `subjects[].subject.subjectCode`.
+  defp apply_op("eq", values, expected) when is_list(values) and not is_list(expected),
+    do: Enum.any?(values, &(&1 == expected))
+
   defp apply_op("eq", value, expected), do: value == expected
   defp apply_op("count_eq", value, n) when is_integer(n), do: count_of(value) == n
   defp apply_op("count_neq", value, n) when is_integer(n), do: count_of(value) != n
@@ -226,7 +234,14 @@ defmodule Barkpark.Content.FieldVisibility do
        when op in ~w(count_eq count_neq count_gt count_lt) and is_float(n) and n == trunc(n),
        do: apply_op(op, value, trunc(n))
 
+  defp apply_op("neq", values, expected) when is_list(values) and not is_list(expected),
+    do: not Enum.any?(values, &(&1 == expected))
+
   defp apply_op("neq", value, expected), do: value != expected
+
+  defp apply_op("in", values, list) when is_list(values) and is_list(list),
+    do: values in list or Enum.any?(values, &(&1 in list))
+
   defp apply_op("in", value, list) when is_list(list), do: value in list
   defp apply_op("in", _, _), do: false
   defp apply_op("empty", nil, _), do: true
@@ -239,6 +254,9 @@ defmodule Barkpark.Content.FieldVisibility do
   defp apply_op("starts_with", v, prefix)
        when is_binary(v) and is_binary(prefix),
        do: String.starts_with?(v, prefix)
+
+  defp apply_op("starts_with", values, prefix) when is_list(values) and is_binary(prefix),
+    do: Enum.any?(values, &apply_op("starts_with", &1, prefix))
 
   defp apply_op("starts_with", _, _), do: false
 

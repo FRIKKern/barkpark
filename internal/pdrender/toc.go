@@ -1,6 +1,7 @@
 package pdrender
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -40,9 +41,58 @@ func tocItems(raw any) []tocItem {
 		if text == "" {
 			continue
 		}
-		out = append(out, tocItem{text: text, level: attrInt(m, "level", 1)})
+		out = append(out, tocItem{text: text, level: tocLevel(m["level"])})
 	}
 	return out
+}
+
+// tocLevel mirrors compose.ex toc_level/1: a whole number above 0 is kept, a
+// string gives its leading integer (Integer.parse), and anything else (0, a
+// negative, a fraction, garbage, missing) is level 1. Keeping 0 or a negative
+// would drag minLevel down and hide deeper items the web render shows.
+func tocLevel(raw any) int {
+	n := 0
+	switch v := raw.(type) {
+	case int:
+		n = v
+	case int64:
+		if v > 0 && v <= math.MaxInt32 {
+			n = int(v)
+		}
+	case float64:
+		// JSON numbers decode to float64; Elixir decodes the same text as an
+		// integer, so a whole value counts as one.
+		if v == math.Trunc(v) && v > 0 && v <= math.MaxInt32 {
+			n = int(v)
+		}
+	case string:
+		n = leadingInt(v)
+	}
+	if n < 1 {
+		return 1
+	}
+	return n
+}
+
+// leadingInt reads an optional sign and the digits that follow, like
+// Elixir's Integer.parse/1; no digits, or a value too large, gives 0.
+func leadingInt(s string) int {
+	i := 0
+	if i < len(s) && (s[i] == '+' || s[i] == '-') {
+		i++
+	}
+	j := i
+	for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+		j++
+	}
+	if j == i {
+		return 0
+	}
+	n, err := strconv.Atoi(s[:j])
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 const tocMaxDepth = 6

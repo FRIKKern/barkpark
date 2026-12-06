@@ -45,6 +45,16 @@ defmodule Barkpark.Content.Codelists do
 
   @default_languages ["nob", "eng"]
 
+  # The number of an all-digit issue, NULL for any other ("2024-q1").
+  # Latest issue first is `desc_nulls_last: issue_number(c.issue), desc:
+  # c.issue`: "10" before "9" (`register/3` stores an integer issue
+  # unpadded), other issues by descending string order.
+  defmacrop issue_number(issue) do
+    quote do
+      fragment("CASE WHEN ? ~ '^[0-9]+$' THEN ?::numeric END", unquote(issue), unquote(issue))
+    end
+  end
+
   # ── Friendly-name alias resolver (Task barkpark-2nw) ─────────────────────
   #
   # The OnixEdit `book` schema declares codelist refs by friendly name
@@ -181,9 +191,9 @@ defmodule Barkpark.Content.Codelists do
   Returns the `Codelist` with `values` and their `translations` preloaded, or
   `nil` if no codelist is registered.
 
-  "Latest" is determined by descending `issue` string ordering, which is
-  correct for ONIX-style integer issues padded with leading zeros and for
-  ISO-style semantic versions like `"2024-q1"`. Callers wanting an exact
+  "Latest" is the highest issue: all-digit issues compare as numbers (`"10"`
+  is newer than `"9"`), any other issue by descending string order (ISO-style
+  versions like `"2024-q1"`). Callers wanting an exact
   issue should query the schema modules directly.
   """
   @spec get(String.t(), String.t()) :: %Codelist{} | nil
@@ -207,7 +217,7 @@ defmodule Barkpark.Content.Codelists do
   defp do_get(plugin_name, list_id) do
     Codelist
     |> where([c], c.plugin_name == ^plugin_name and c.list_id == ^list_id)
-    |> order_by([c], desc: c.issue)
+    |> order_by([c], desc_nulls_last: issue_number(c.issue), desc: c.issue)
     |> limit(1)
     |> Repo.one()
     |> case do
@@ -332,7 +342,12 @@ defmodule Barkpark.Content.Codelists do
       from c in Codelist,
         where: ^wanted,
         distinct: [c.plugin_name, c.list_id],
-        order_by: [asc: c.plugin_name, asc: c.list_id, desc: c.issue],
+        order_by: [
+          asc: c.plugin_name,
+          asc: c.list_id,
+          desc_nulls_last: issue_number(c.issue),
+          desc: c.issue
+        ],
         select: %{id: c.id, plugin_name: c.plugin_name, list_id: c.list_id}
 
     from(l in subquery(latest),
@@ -391,7 +406,7 @@ defmodule Barkpark.Content.Codelists do
   def list(plugin_name) do
     Codelist
     |> where([c], c.plugin_name == ^plugin_name)
-    |> order_by([c], asc: c.list_id, desc: c.issue)
+    |> order_by([c], asc: c.list_id, desc_nulls_last: issue_number(c.issue), desc: c.issue)
     |> Repo.all()
   end
 
@@ -755,7 +770,7 @@ defmodule Barkpark.Content.Codelists do
   defp do_latest_codelist_id(plugin_name, list_id) do
     Codelist
     |> where([c], c.plugin_name == ^plugin_name and c.list_id == ^list_id)
-    |> order_by([c], desc: c.issue)
+    |> order_by([c], desc_nulls_last: issue_number(c.issue), desc: c.issue)
     |> limit(1)
     |> Repo.one()
   end
@@ -783,8 +798,10 @@ defmodule Barkpark.Content.Codelists do
   defp pick_translation(translations, languages) do
     by_language = Map.new(translations, &{&1.language, &1})
 
+    # Translations load with no ORDER BY, so the fallback takes the lowest
+    # language code rather than whatever row order Postgres returns.
     Enum.find_value(languages, fn lang -> Map.get(by_language, lang) end) ||
-      List.first(translations)
+      Enum.min_by(translations, & &1.language)
   end
 
   defp build_tree(values, translations_by_value, languages) do

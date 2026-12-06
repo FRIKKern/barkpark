@@ -49,7 +49,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   The list after one of this module's actions, or `current` unchanged for
   an index that is not one of its items.
   """
-  @spec apply_op(String.t(), list(), integer(), map(), map(), boolean()) :: list()
+  @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean()) :: list()
   def apply_op(action, current, idx, field, params, keyed_parent?)
 
   def apply_op("duplicate_row", current, idx, _field, _params, _keyed?)

@@ -115,6 +115,14 @@ defmodule Barkpark.Groq.FnTest do
 
   # Each function calls the next one twice: 2^30 calls if expanded. The cap
   # refuses it while counting, long before the tree is built.
+  test "lower() writes a word-final Greek sigma as ς, as groq-js does" do
+    assert eval!(~s|lower("ΟΔΟΣ")|) == "οδος"
+    assert eval!(~s|lower("ΣΟΦΙΑ")|) == "σοφια"
+    assert eval!(~s|lower("ΟΔΟΣ ΣΟΦΙΑΣ")|) == "οδος σοφιας"
+    assert eval!(~s|string::lower("ΟΔΟΣ")|) == "οδος"
+    assert eval!(~s|lower("Ada LOVELACE")|) == "ada lovelace"
+  end
+
   test "a query that would expand too many calls fails fast" do
     defs =
       for i <- 1..30 do

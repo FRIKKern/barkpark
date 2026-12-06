@@ -178,7 +178,7 @@ describe('buildCspPolicy — the variance the five forks encoded by hand', () =>
 })
 
 describe("buildCspPolicy — script-src 'unsafe-inline' is refused, not merged", () => {
-  // THE mutation target for this file: delete the FORBIDDEN_SCRIPT_SOURCES
+  // THE mutation target for this file: delete the FORBIDDEN_SCRIPT_SOURCE
   // guard in src/csp/index.ts and this suite reds — the policy would otherwise
   // silently emit a nonce alongside 'unsafe-inline', which conformant browsers
   // resolve by IGNORING unsafe-inline and legacy ones resolve by honouring it.

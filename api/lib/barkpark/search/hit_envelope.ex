@@ -71,9 +71,8 @@ defmodule Barkpark.Search.HitEnvelope do
   sites, and `search_channel_test.exs` asserts the envelope against the
   REQUESTED offset rather than against itself.
 
-  `FederatedSearchController` remains the one caller that passes no `:offset`,
-  deliberately: `rekey_federated/1` below drops `hasMore`/`offset`/`nextOffset`
-  together, so that payload is silent about paging rather than mis-stating it.
+  `FederatedSearchController` threads its own clamped `?offset` too, and
+  `rekey_federated/1` below forwards `hasMore`/`offset`/`nextOffset` together.
   """
 
   alias Barkpark.Content.{CallerContext, Envelope}
@@ -186,20 +185,10 @@ defmodule Barkpark.Search.HitEnvelope do
   `truncation` are dropped (the federated surface never carried them — query is
   echoed top-level, the rest are single-surface diagnostics).
 
-  `hasMore` is DELIBERATELY dropped here too, not forwarded — the federated
-  caller (`FederatedSearchController`, owned by a sibling task) never threads
-  an `:offset` opt into `build/5` for this surface, so `hasMore` above is
-  always computed against an assumed `offset` of `0`. Forwarding it would
-  read as "this is page-aware" on a surface that is not yet, which is worse
-  than silence. Revisit together with whoever wires federated pagination.
-
-  `offset`/`nextOffset` are dropped for the SAME reason and MUST stay dropped
-  TOGETHER WITH `hasMore`: the continuation invariant is that a surface saying
-  `hasMore: true` also hands back something to page with. Dropping all three
-  keeps this payload silent about paging, which satisfies the invariant
-  vacuously. Forwarding `hasMore` alone would break it, and forwarding
-  `nextOffset` alone would offer a token derived from an offset the caller
-  never set.
+  `hasMore`, `offset` and `nextOffset` are forwarded TOGETHER: the federated
+  caller (`FederatedSearchController`) threads its clamped `?offset` into
+  `build/5`, so all three describe the page actually served. They stay one
+  fact: a surface saying `hasMore: true` also hands back `nextOffset`.
   """
   @spec rekey_federated(map()) :: map()
   def rekey_federated(envelope) do
@@ -208,7 +197,10 @@ defmodule Barkpark.Search.HitEnvelope do
       total: envelope.count,
       parsedQuery: envelope.parsedQuery,
       highlights: envelope.highlights,
-      recovery: envelope.recovery
+      recovery: envelope.recovery,
+      hasMore: envelope.hasMore,
+      offset: envelope.offset,
+      nextOffset: envelope.nextOffset
     }
   end
 

@@ -82,12 +82,12 @@ func (m *model) startFieldEdit() tea.Cmd {
 		if field.Type == FieldImage {
 			val, _ = parseImageValue(val)
 		}
-		// Empty slug pre-fills the title-derived slug — the same value the
-		// static render ghosts — so enter→enter ACCEPTS the generation
-		// (Sanity's Generate button, two keypresses here). The [gen] label
-		// annotation finally describes a real behavior.
+		// Empty slug pre-fills the slug generated from its source field — the
+		// same value the static render ghosts — so enter→enter ACCEPTS the
+		// generation (Sanity's Generate button, two keypresses here). The
+		// [gen] label annotation finally describes a real behavior.
 		if field.Type == FieldSlug && val == "" && m.selectedDoc != nil {
-			val = toSlug(m.selectedDoc.Title)
+			val = m.generatedSlug(field)
 		}
 		m.textInput.SetValue(val)
 		return textinput.Blink
@@ -232,6 +232,12 @@ func (m *model) commitFieldEdit() bool {
 				m.setStatus("not a number — digits only (esc cancels)", true)
 				return false
 			}
+			if field.Kind == "integer" {
+				if _, err := strconv.ParseInt(t, 10, 64); err != nil {
+					m.setStatus("not a whole number (esc cancels)", true)
+					return false
+				}
+			}
 		}
 		val = t
 	case FieldDatetime:
@@ -248,6 +254,14 @@ func (m *model) commitFieldEdit() bool {
 			return false
 		}
 		val = norm
+	}
+	if field.Kind == "date" {
+		t := strings.TrimSpace(val)
+		if _, err := time.Parse("2006-01-02", t); t != "" && err != nil {
+			m.setStatus("bad date — YYYY-MM-DD (esc cancels)", true)
+			return false
+		}
+		val = t
 	}
 
 	// Schema pattern (validation.pattern): refuse a violating non-empty value
@@ -453,8 +467,10 @@ func (m model) getFieldValue(fieldName string) string {
 		return ""
 	}
 	switch fieldName {
-	case "title", "name":
+	case "title":
 		return m.selectedDoc.Title
+	case "name":
+		return nameFieldValue(m.selectedDoc, m.editorField("name") != nil)
 	case "status":
 		return m.selectedDoc.Status
 	default:
@@ -500,6 +516,30 @@ func (m model) getFieldValue(fieldName string) string {
 	return ""
 }
 
+// nameFieldValue reads a document's own `name` field. The title column is
+// derived from the name only while it is blank, so after a rename in Studio
+// the title still holds the old name: the stored name wins. Title stands in
+// only when the schema has no name field to read.
+func nameFieldValue(d *Doc, schemaHasName bool) string {
+	if v, ok := d.Values["name"]; ok {
+		return v
+	}
+	if schemaHasName {
+		return ""
+	}
+	return d.Title
+}
+
+// generatedSlug is the slug Generate derives for field: from the content field
+// its options.source names (title by default), as the desk does.
+func (m model) generatedSlug(field Field) string {
+	source := field.SlugSource
+	if source == "" {
+		source = "title"
+	}
+	return toSlug(m.getFieldValue(source))
+}
+
 // slugObjectCurrent returns the `current` of a slug stored as an object, and
 // ok=false for any other shape (a string, null, absent, or an object without a
 // string `current`).
@@ -536,7 +576,7 @@ func (m *model) applyDirtyToDoc() {
 	}
 	for k, v := range m.dirtyValues {
 		switch k {
-		case "title", "name":
+		case "title":
 			m.selectedDoc.Title = v
 		case "status":
 			m.selectedDoc.Status = v

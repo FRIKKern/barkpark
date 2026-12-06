@@ -37,8 +37,9 @@ func timeAgo(t time.Time) string {
 	}
 	d := time.Since(t)
 	// Client/server clock skew can make a server timestamp appear to be in the
-	// future, yielding a negative duration. Clamp it so we never render "-2m ago".
-	if d < 0 {
+	// future, yielding a negative duration. Clamp it so we never render "-2m ago",
+	// and say "just now" rather than "0m ago" for anything under a minute.
+	if d < time.Minute {
 		return "just now"
 	}
 	if d.Minutes() < 60 {

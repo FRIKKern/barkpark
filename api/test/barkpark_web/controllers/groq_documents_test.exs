@@ -91,6 +91,22 @@ defmodule BarkparkWeb.GroqDocumentsTest do
     end
   end
 
+  # A perspective stack reads as on the query read: `rX,drafts` is the drafts
+  # overlay, where the draft-only d1 answers under its published id.
+  test "a perspective stack reads as the query read does", %{conn: conn, token: t} do
+    assert %{
+             "documents" => [%{"_id" => "d1", "_originalId" => "drafts.d1", "title" => "Draft"}],
+             "omitted" => []
+           } = get_docs(conn, t, "d1", "?perspective=rX,drafts")
+
+    for stack <- ["rX", "raw,drafts"] do
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer " <> t)
+      |> get("/w/groq-docs/p/site/v2025-02-19/data/doc/#{@dataset}/d1?perspective=#{stack}")
+      |> json_response(400)
+    end
+  end
+
   test "an unknown dataset is a 404, as for the query read", %{conn: conn, token: t} do
     conn
     |> put_req_header("authorization", "Bearer " <> t)
