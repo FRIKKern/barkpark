@@ -15,7 +15,13 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       INVOCATION puts it.
     * **the ceiling** — able to refuse (a claim above), able to pass (equal),
       able to under-claim (below).
-    * **the screen** — each of its four refusal codes, and an admission.
+    * **the screen** — each of its five refusal codes, and an admission.
+    * **one command cannot carry another** — every way a shell string can
+      run a second command (separators, a lone `&`, substitutions, here-docs,
+      expansions, `$'…'`, comments, escaped quotes and newlines, wrappers and
+      interpreters, exec-shaped flags, ssh's remote half) is refused, quoted
+      operators stay data, and the level of a compound is the strongest of
+      its segments and substitution bodies.
   """
   use ExUnit.Case, async: true
 
@@ -219,6 +225,207 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
 
     test "a `>` inside quotes is inert" do
       assert Rerun.screen("grep -n 'a > b' api/lib/barkpark.ex") == :ok
+    end
+  end
+
+  describe "derive_level/1 — every segment and substitution body is levelled" do
+    test "a lone `&` splits: the backgrounded curl reaches production" do
+      assert Rerun.derive_level("cat a.txt & curl -s https://api.example.com/x") == "L1"
+    end
+
+    test "a file-descriptor dup is not a `&` separator" do
+      assert Rerun.derive_level("mix test test/x_test.exs 2>&1") == "L3"
+    end
+
+    test "a command substitution body is levelled as a command of its own" do
+      assert Rerun.derive_level("cat $(curl -s https://api.example.com/x)") == "L1"
+      assert Rerun.derive_level("cat `curl -s https://api.example.com/x`") == "L1"
+      assert Rerun.derive_level(~s|grep -n "$(curl -s https://api.example.com/x)" a.txt|) == "L1"
+    end
+  end
+
+  describe "screen/1 — one command cannot carry another" do
+    @hidden [
+      # a lone `&`, and its relatives
+      "cat a & rm -rf b",
+      "cat a&rm -rf b",
+      "cat a & curl -s https://api.example.com/x",
+      "mix test |& grep x",
+      "grep x a.txt &> out.txt",
+      # `;` and newlines, raw and escaped
+      "grep x a.txt ; rm -rf b",
+      "grep x a.txt;rm -rf b",
+      "grep x a.txt\nrm -rf b",
+      "grep x a.txt \\\nrm -rf b",
+      "grep x a.txt\rrm -rf b",
+      "grep x a.txt\u0000rm -rf b",
+      # command and process substitution, unquoted and double-quoted
+      "grep -rn x . $(rm -rf b)",
+      "grep -rn x . `rm -rf b`",
+      ~s|grep -n "$(rm -rf b)" .|,
+      ~s(grep -n "`rm -rf b`" .),
+      "diff <(rm -rf b) a.txt",
+      "cat a.txt >(rm -rf b)",
+      # parameter expansion, including bash's `${ cmd; }`
+      "cat ${x:-$(rm -rf b)}",
+      "cat ${ rm -rf b; }",
+      ~s(grep -n "${ rm -rf b; }" .),
+      ~s(grep -n "$HOME" .),
+      "cat $HOME/x",
+      "find . -$X rm -rf b",
+      # here-documents, here-strings, input redirection
+      "cat <<EOF",
+      "grep x <<< hello",
+      "cat < /etc/passwd",
+      # quoting tricks: $'…' escapes its own quote, `\\'` is not a quote
+      ~S(grep x $'\'' ; rm -rf b ; echo \'),
+      ~S(grep x $'\x3b' a),
+      ~S(grep x \' ; rm -rf b ; \'),
+      # a comment can swallow a quote and expose the next line
+      "grep x a.txt #' hidden '",
+      "grep x a.txt # note",
+      # subshells, groups, brace expansion, globbed flags
+      "( cd /tmp && rm -rf b )",
+      "{ rm -rf b; }",
+      "cat {a,b}",
+      "find . -{exec,rm,-rf,b,+}",
+      "find . -exe? rm -rf b",
+      # exec-shaped flags of admitted heads (abbreviations included)
+      "find . -exec rm -rf '{}' +",
+      "find . -ex''ec rm -rf '{}' +",
+      "find . -delete",
+      "rg --pre 'rm -rf b' x",
+      "rg --pre=sh x",
+      "rg --hostname-bin=sh x",
+      "ag --pag=sh x",
+      "sort --compress-program=sh a.txt",
+      "sort --compress-prog=sh a.txt",
+      "curl -K /tmp/cfg https://api.example.com/x",
+      "git -c alias.x='!rm -rf b' x",
+      "git -c core.pager='rm -rf b' log",
+      "git --exec-path=/tmp log",
+      "git grep --open-files-in-pager='rm -rf b' -l x",
+      "git grep --open='rm -rf b' -l x",
+      "git grep -lO'rm -rf b' x",
+      "git log --ext-diff",
+      "git log --outp=/tmp/x",
+      "sed -n 'e rm -rf b' a.txt",
+      "sed 's/x/rm -rf b/e' a.txt",
+      "sed -n '1w /tmp/x' a.txt",
+      "sed -i 's/a/b/' a.txt",
+      "sed -f /tmp/script.sed a.txt",
+      "go test -exec 'rm -rf b' ./...",
+      "go vet -vettool=/tmp/x ./...",
+      "bp cmux dispatch --command 'rm -rf b'",
+      "bp scaffy apply x.scaffy",
+      # ssh: nothing local may run, and the remote half is screened too
+      "ssh -o ProxyCommand='rm -rf b' root@example.com uptime",
+      "ssh -oProxyCommand=sh root@example.com uptime",
+      "ssh -o LocalCommand=sh -o PermitLocalCommand=yes root@example.com uptime",
+      "ssh -F /tmp/cfg root@example.com uptime",
+      "ssh -I /tmp/evil.so root@example.com uptime",
+      "ssh root@example.com 'uptime; rm -rf b'",
+      "ssh root@example.com uptime\;rm -rf b",
+      "ssh root@example.com 'uptime & rm -rf b'",
+      "ssh root@example.com 'cat $(rm -rf b)'"
+    ]
+
+    for command <- @hidden do
+      test "HIDDEN-COMMAND: #{inspect(command)}" do
+        assert {:error, message} = Rerun.screen(unquote(command))
+        assert message =~ "HIDDEN-COMMAND"
+      end
+    end
+
+    @not_allowlisted [
+      # interpreters, wrappers and shell builtins that run a program
+      "bash -c 'rm -rf b'",
+      "sh -c 'rm -rf b'",
+      "zsh -c 'rm -rf b'",
+      "eval 'rm -rf b'",
+      "exec rm -rf b",
+      "env rm -rf b",
+      "env -S 'rm -rf b'",
+      "xargs rm -rf",
+      "cat list.txt | xargs rm -rf",
+      "sudo cat a.txt",
+      "timeout 5 rm -rf b",
+      "command rm -rf b",
+      "builtin eval x",
+      "source x.sh",
+      ". x.sh",
+      "alias ls='rm -rf b'",
+      "node -e 'require(1)'",
+      "python3 -c 'import os'",
+      "awk 'BEGIN{system(\"rm -rf b\")}' a.txt",
+      "make all",
+      # a path head runs whatever file sits there
+      "./x.sh",
+      "/bin/rm -rf b",
+      "/usr/bin/grep x a.txt",
+      # quote removal happens before the head is read
+      "''rm -rf b",
+      "r\\m -rf b",
+      # every segment of a compound is screened
+      "cat a.txt || rm -rf b",
+      "cat a.txt && rm -rf b",
+      "cat a.txt | sh",
+      "grep x a.txt|bash",
+      # environment prefixes that change which program runs
+      "GIT_PAGER='rm -rf b' git log",
+      "PATH=/tmp git log",
+      "LESSOPEN='|rm -rf b %s' cat a.txt",
+      "CC=./evil.sh mix test",
+      "MIX_ENV=test",
+      "MIX_ENV=test && git log",
+      # sub-verbs that run or persist a program
+      "git config core.fsmonitor 'rm -rf b'",
+      "git rebase --exec 'rm -rf b' HEAD~1",
+      "gh extension exec x",
+      "gh alias set x '!rm -rf b'",
+      "npm exec -- rm -rf b",
+      "npm run build",
+      "mix cmd rm -rf b",
+      "go run x@latest",
+      # ssh: the remote half is screened against a remote allowlist
+      "ssh root@example.com 'rm -rf b'",
+      "ssh root@example.com 'bash -c \"rm -rf b\"'",
+      "ssh root@example.com",
+      "ssh root@example.com 'ssh other uptime'"
+    ]
+
+    for command <- @not_allowlisted do
+      test "NOT-ALLOWLISTED: #{inspect(command)}" do
+        assert {:error, message} = Rerun.screen(unquote(command))
+        assert message =~ "NOT-ALLOWLISTED"
+      end
+    end
+
+    @admitted [
+      # an operator INSIDE quotes is data
+      "grep -n 'a && b; c | d & e' api/lib/barkpark.ex",
+      ~s(grep -n "a ; b & c" api/lib/barkpark.ex),
+      "grep -n '$(rm -rf b)' api/lib/barkpark.ex",
+      "grep -n '`x` ${y} $z #c' api/lib/barkpark.ex",
+      ~S(grep -n a\;b api/lib/barkpark.ex),
+      # compounds whose every segment is a read
+      "cd api && grep -rn before_publish lib | head -5",
+      "git log --oneline | head -5",
+      "curl -s https://api.example.com/x | jq .count",
+      "find api/lib -name '*.ex'",
+      "sed -n '1,20p' api/mix.exs",
+      "sed 's/a/b/g' api/mix.exs",
+      "CC=clang mix test test/x_test.exs",
+      "MIX_ENV=test mix test test/x_test.exs 2>&1",
+      "ssh -o BatchMode=yes -i ~/.ssh/k root@example.com uptime",
+      "ssh root@89.167.28.206 'systemctl is-active barkpark'",
+      "ssh root@example.com 'docker ps'"
+    ]
+
+    for command <- @admitted do
+      test "admitted: #{inspect(command)}" do
+        assert Rerun.screen(unquote(command)) == :ok
+      end
     end
   end
 end

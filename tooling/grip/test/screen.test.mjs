@@ -37,6 +37,7 @@ import {
   hostBoundReason, maskQuotedSpans, metacharacterReason, splitSegments, tokenize,
   writeShapeReason, runNamedSets,
   doubleQuoteExpansionReason, envAssignmentReason, screenSedScript,
+  quotingHazardReason, abbreviatedLongFlag,
   ALLOWED_HEADS, REFUSED_HEADS, HOST_BOUND, BP_WRITE_COMMANDS, headPathReason,
   DANGER_SET, REGRESSION_SET, NEVER_CRY_WOLF_SET, lexicalResolve,
 } from "../screen.mjs";
@@ -248,6 +249,55 @@ test("shell metacharacters that turn one command into another are REFUSED", () =
     assert.equal(r.ok, false, `must refuse: ${cmd}`);
     assert.match(r.reason, why, `${cmd} → ${r.reason}`);
   }
+});
+
+test("quoting the mask cannot model is REFUSED — $'…' escapes its own quote, # comments end at a newline", () => {
+  // Each of these masked as ONE admitted read while sh ran a second command.
+  const cases = [
+    String.raw`grep x $'\'' ; touch /tmp/MARK ; echo \'`,
+    String.raw`grep x $'\x3b' a.txt`,
+    `grep -n x a.txt #'\ntouch /tmp/MARK\n#'`,
+    "grep -n x a.txt # trailing note",
+    `grep -n x $"a" a.txt`,
+  ];
+  for (const cmd of cases) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${JSON.stringify(cmd)}`);
+    assert.match(r.reason, /ANSI-C|comment/, `${JSON.stringify(cmd)} → ${r.reason}`);
+  }
+  // A quoted or mid-word `#` and a quoted `$'` are data.
+  assert.equal(quotingHazardReason(`grep -c "#" a.txt`), null);
+  assert.equal(quotingHazardReason(`grep -c '$'"'"'x' a.txt`), null);
+  assert.equal(quotingHazardReason("grep -c a#b a.txt"), null);
+  assert.equal(screenCommand(`grep -n "#" a.txt`).ok, true);
+});
+
+test("an unquoted backslash quotes the next byte — the tokenizer agrees with the mask", () => {
+  // `\'` is a literal quote to sh. Read as a span opener, it hid `-delete` from
+  // the find rule inside one token.
+  assert.deepEqual(tokenize(String.raw`find . -name \' -o -delete -name \'`), ["find", ".", "-name", "'", "-o", "-delete", "-name", "'"]);
+  assert.equal(screenCommand(String.raw`find . -name \' -o -delete -name \'`).ok, false);
+});
+
+test("a dangerous long flag is refused under ANY unambiguous abbreviation", () => {
+  // GNU getopt_long and git parse-options accept a prefix; exact comparison let
+  // every one of these run the named program.
+  for (const cmd of [
+    "sort --compress-prog=/tmp/evil.sh big.txt",
+    "sort --compress /tmp/evil.sh big.txt",
+    "ag --pag=/tmp/evil.sh hello .",
+    "rg --hostname=/tmp/evil.sh x .",
+    "git grep --open=/tmp/evil.sh -l x",
+    "git grep --open-files=/tmp/evil.sh -l x",
+    "git log --outp=/tmp/x",
+  ]) {
+    assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
+  }
+  assert.equal(abbreviatedLongFlag("--compress-prog=x", ["--compress-program"]), "--compress-program");
+  assert.equal(abbreviatedLongFlag("--pre-glob", ["--pre"]), null);
+  assert.equal(abbreviatedLongFlag("-o", ["--output"]), null);
+  assert.equal(screenCommand("git log --oneline -5").ok, true);
+  assert.equal(screenCommand("rg --pre-glob '*.gz' pattern .").ok, true);
 });
 
 test("the two DISCARDING redirections are admitted; every other redirection is not", () => {

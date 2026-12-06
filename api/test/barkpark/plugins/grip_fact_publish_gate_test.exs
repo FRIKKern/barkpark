@@ -138,6 +138,15 @@ defmodule Barkpark.Plugins.GripFactPublishGateTest do
       assert reason =~ "NOT-ALLOWLISTED"
     end
 
+    test "a fact whose rerun hides a second command cannot publish" do
+      # Only the head of `cat a & rm -rf b` used to be read, so the backgrounded
+      # second command published as an L3 local read.
+      for rerun <- ["grep -n x a.txt & rm -rf b", ~s|grep -n "$(rm -rf b)" a.txt|] do
+        assert {:halt, reason} = publish(fact(%{"rerun" => rerun}))
+        assert reason =~ "HIDDEN-COMMAND"
+      end
+    end
+
     test "a level that is not on the ladder cannot publish" do
       assert {:halt, reason} = publish(fact(%{"level" => "L0"}))
       assert reason =~ "UNKNOWN-LEVEL"
