@@ -211,6 +211,30 @@ defmodule Barkpark.Plugins.Tickets.InboxPresenterTest do
       assert row.seen == nil
     end
 
+    test "answered and closed rows carry no waiting age, even with an old waiting_since" do
+      tickets = [
+        ticket(status: "open", id: "o", waiting_since: ago(7200)),
+        ticket(
+          status: "answered",
+          id: "a",
+          waiting_since: ago(2 * 86_400),
+          messages: [msg("operator", ago(100))]
+        ),
+        ticket(
+          status: "closed",
+          id: "c",
+          waiting_since: ago(2 * 86_400),
+          messages: [msg("operator", ago(200))]
+        )
+      ]
+
+      model = InboxPresenter.build(tickets, @now)
+
+      assert [%{waiting_age: "2h"}] = model.needs_answer
+      assert [%{waiting_age: "—"}] = model.waiting_on_them
+      assert [%{waiting_age: "—"}] = model.recently_closed
+    end
+
     test "has_attachments? is false when no message carries an attachment" do
       t = ticket(status: "open", messages: [msg("submitter", ago(10))])
       [row] = InboxPresenter.build([t], @now).needs_answer

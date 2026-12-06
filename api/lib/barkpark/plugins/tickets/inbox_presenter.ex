@@ -30,7 +30,7 @@ defmodule Barkpark.Plugins.Tickets.InboxPresenter do
         id:              term,
         key_name:        String.t(),
         subject:         String.t(),
-        waiting_age:     "6h" | "2d" | "now" | ...,   # humanized, see humanize_age/2
+        waiting_age:     "6h" | "2d" | "now" | "—" | ...,   # humanize_age/2; "—" unless open
         message_count:   non_neg_integer,
         has_attachments?: boolean,
         seen:            "seen 2h ago" | "seen just now" | "not seen yet" | nil
@@ -170,11 +170,21 @@ defmodule Barkpark.Plugins.Tickets.InboxPresenter do
       id: field(ticket, :id),
       key_name: field(ticket, :key_name) || "—",
       subject: subject_or_default(field(ticket, :subject)),
-      waiting_age: humanize_age(field(ticket, :waiting_since), now),
+      waiting_age: row_waiting_age(ticket, now),
       message_count: length(msgs),
       has_attachments?: Enum.any?(msgs, &message_has_attachments?/1),
       seen: seen_signal(ticket, now)
     }
+  end
+
+  # Only an open ticket waits on the operator. Answered and closed tickets keep
+  # their last `waiting_since`, so they show the dash, as Triage.waiting_age/2.
+  defp row_waiting_age(ticket, now) do
+    if status(ticket) == "open" do
+      humanize_age(field(ticket, :waiting_since), now)
+    else
+      "—"
+    end
   end
 
   defp subject_or_default(nil), do: "(no subject)"
