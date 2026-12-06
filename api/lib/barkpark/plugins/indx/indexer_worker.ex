@@ -651,10 +651,13 @@ defmodule Barkpark.Plugins.Indx.IndexerWorker do
   defp schema_name(%{"name" => n}), do: n
   defp schema_name(_), do: nil
 
-  # Per-type published-doc cap for a rebuild listing. A type with MORE than
-  # this many published docs is silently truncated out of the index — so we
-  # WARN (naming the type) when a listing comes back exactly at the cap.
+  # Page size for a rebuild listing (the content layer's own per-call cap).
+  # A type is walked page by page with `:offset`, so it is NOT truncated here.
   @rebuild_list_limit 1000
+
+  # The content layer CLAMPS `:offset` to 100_000, so a walk past it would
+  # re-read the same page forever. Stop there and warn: that is the real cap.
+  @rebuild_max_offset 100_000
 
   # Two identities, deliberately not one: the corpus is LISTED by the Barkpark
   # `scope` (dataset string) narrowed by the tenancy opts, while the INDEX it is
@@ -667,7 +670,7 @@ defmodule Barkpark.Plugins.Indx.IndexerWorker do
     index_key = job_index_key(args)
 
     list_opts =
-      [perspective: perspective, limit: limit]
+      [perspective: perspective]
       |> maybe_put(:workspace_id, Map.get(args, "workspace_id"))
       |> maybe_put(:project_id, Map.get(args, "project_id"))
 
@@ -678,8 +681,7 @@ defmodule Barkpark.Plugins.Indx.IndexerWorker do
 
     docs =
       Enum.flat_map(types, fn type ->
-        listed = content.list_documents(type, scope, list_opts)
-        warn_if_truncated(scope, type, listed, limit)
+        listed = list_all(content, type, scope, list_opts, limit)
         Enum.map(listed, &public_only(&1, Map.get(schemas, type, :unknown)))
       end)
 
@@ -708,31 +710,50 @@ defmodule Barkpark.Plugins.Indx.IndexerWorker do
     end
   end
 
-  # Test-only override of the per-type list cap (mirrors `indexer_mod/1`).
+  # Test-only override of the rebuild page size (mirrors `indexer_mod/1`).
   # Prod never sets this arg, so the real @rebuild_list_limit is always used;
-  # tests set a small cap to exercise the truncation-warning branch without
-  # seeding a thousand documents.
+  # tests set a small page to exercise pagination without seeding a thousand
+  # documents. Never above @rebuild_list_limit: the content layer clamps a
+  # larger limit, and a clamped page would read as a short (final) one.
   defp list_limit(args) do
     case Map.get(args, "list_limit") do
-      n when is_integer(n) and n > 0 -> n
+      n when is_integer(n) and n > 0 -> min(n, @rebuild_list_limit)
       _ -> @rebuild_list_limit
     end
   end
 
-  # A listing that comes back at exactly the cap almost certainly means the
-  # type has MORE published docs than we fetched, so the overflow is silently
-  # dropped from the index on every rebuild. Full pagination is deferred (the
-  # AnalyzeString timeout tradeoff makes a much larger corpus riskier this
-  # round) — so at minimum WARN, naming the type, so the truncation is visible.
-  defp warn_if_truncated(scope, type, listed, limit) when length(listed) >= limit do
-    Logger.warning(
-      "Indx.IndexerWorker: type=#{type} scope=#{scope} hit the #{limit}-doc " <>
-        "rebuild list cap — published docs beyond the cap are TRUNCATED out of the index. " <>
-        "Pagination is not yet implemented; the index is incomplete for this type."
-    )
+  # Every published doc of `type`, read in pages of `limit` through the
+  # `content` seam. Follows `Content.Query.collect_all_documents/3`: advance by
+  # the RAW page length, stop on a short page (the honest end), and stop at
+  # @rebuild_max_offset, warning only there because past it the list is a prefix.
+  defp list_all(content, type, scope, opts, limit),
+    do: list_pages(content, type, scope, opts, limit, 0, [])
+
+  defp list_pages(content, type, scope, opts, limit, offset, acc) do
+    page = content.list_documents(type, scope, opts ++ [limit: limit, offset: offset])
+    acc = [page | acc]
+    next_offset = offset + length(page)
+
+    cond do
+      length(page) < limit ->
+        acc |> Enum.reverse() |> Enum.concat()
+
+      next_offset > @rebuild_max_offset ->
+        warn_truncated(scope, type, next_offset)
+        acc |> Enum.reverse() |> Enum.concat()
+
+      true ->
+        list_pages(content, type, scope, opts, limit, next_offset, acc)
+    end
   end
 
-  defp warn_if_truncated(_scope, _type, _listed, _limit), do: :ok
+  defp warn_truncated(scope, type, count) do
+    Logger.warning(
+      "Indx.IndexerWorker: type=#{type} scope=#{scope} hit the #{@rebuild_max_offset}-offset " <>
+        "rebuild listing cap after #{count} docs — published docs beyond it are TRUNCATED " <>
+        "out of the index; the index is incomplete for this type."
+    )
+  end
 
   # The indexer module is `Indexer` in production. Tests pass an
   # `"indexer"` arg naming a fake module so the worker's op branching +

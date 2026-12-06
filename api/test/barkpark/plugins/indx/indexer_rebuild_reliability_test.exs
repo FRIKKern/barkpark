@@ -8,9 +8,10 @@ defmodule Barkpark.Plugins.Indx.IndexerRebuildReliabilityTest do
       and would seat the live query pointer on a FAILED/partial dataset →
       silently wrong search results after a deploy.
 
-    * Bug 2 — `IndexerWorker.run_rebuild/4` lists each type with a fixed cap;
-      a type whose published-doc count hits the cap is silently truncated out
-      of the index. The rebuild must WARN (naming the type) at the cap.
+    * Bug 2 — `IndexerWorker.run_rebuild/4` listed each type with ONE capped
+      call, so every doc past the cap dropped out of the index. The rebuild
+      now pages with `:offset` and hands EVERY doc to the indexer; it WARNS
+      (naming the type) only at the real offset cap.
   """
   use Barkpark.DataCase, async: false
 
@@ -67,8 +68,8 @@ defmodule Barkpark.Plugins.Indx.IndexerRebuildReliabilityTest do
     end
   end
 
-  describe "Bug 2: rebuild warns when a type hits the list cap" do
-    test "a type at the list cap logs a truncation WARNING naming the type" do
+  describe "Bug 2: rebuild pages past the list size" do
+    test "a type with more docs than one page hands every doc to the indexer" do
       ws = create_workspace!()
       proj = create_project!(ws)
       scope_kw = [workspace_id: ws.id, project_id: proj.id]
@@ -79,16 +80,23 @@ defmodule Barkpark.Plugins.Indx.IndexerRebuildReliabilityTest do
       # "post" schema must exist in scope for the rebuild to index post docs.
       register_post_schema!(ds, scope_kw)
 
-      {:ok, _} =
-        Content.create_document("post", %{"doc_id" => "cap-1", "title" => "one"}, ds, scope_kw)
+      for n <- 1..3 do
+        {:ok, _} =
+          Content.create_document(
+            "post",
+            %{"doc_id" => "page-#{n}", "title" => "post #{n}"},
+            ds,
+            scope_kw
+          )
+      end
 
       args = %{
         "scope" => ds,
         "op" => "rebuild",
         "types" => ["post"],
         "perspective" => "raw",
-        # Test-only seams: fake indexer (no live Indx engine) + a cap of 1 so a
-        # single seeded doc trips the truncation branch.
+        # Test-only seams: fake indexer (no live Indx engine) + a page of 1 so
+        # three seeded docs take three full pages and a short (empty) fourth.
         "indexer" => "TruncFakeIndexer",
         "list_limit" => 1,
         "workspace_id" => ws.id,
@@ -100,12 +108,37 @@ defmodule Barkpark.Plugins.Indx.IndexerRebuildReliabilityTest do
           assert :ok = IndexerWorker.perform(%Oban.Job{args: args})
         end)
 
-      assert log =~ "hit the 1-doc rebuild list cap"
+      assert_receive {:rebuild_docs, docs}
+      # A created doc is a draft row ("drafts.<id>"); the raw listing holds it.
+      ids = docs |> Enum.map(&String.replace_prefix(&1.doc_id, "drafts.", "")) |> Enum.sort()
+      assert ids == ["page-1", "page-2", "page-3"]
+      refute log =~ "TRUNCATED"
+    end
+
+    test "a type whose pages stay full warns at the offset cap, naming the type" do
+      args = %{
+        "scope" => "production",
+        "op" => "rebuild",
+        "types" => ["post"],
+        "perspective" => "raw",
+        "indexer" => "TruncFakeIndexer",
+        "content" => FullPageContent,
+        "list_limit" => 1000
+      }
+
+      log =
+        capture_log(fn ->
+          assert :ok = IndexerWorker.perform(%Oban.Job{args: args})
+        end)
+
+      # Offsets 0, 1000, …, 100_000: 101 full pages, then the cap stops the walk.
+      assert_receive {:rebuild_docs, docs}
+      assert length(docs) == 101_000
       assert log =~ "type=post"
       assert log =~ "TRUNCATED"
     end
 
-    test "a type UNDER the cap logs no truncation warning" do
+    test "a type UNDER one page logs no truncation warning" do
       ws = create_workspace!()
       proj = create_project!(ws)
       scope_kw = [workspace_id: ws.id, project_id: proj.id]
@@ -122,7 +155,7 @@ defmodule Barkpark.Plugins.Indx.IndexerRebuildReliabilityTest do
         "types" => ["post"],
         "perspective" => "raw",
         "indexer" => "TruncFakeIndexer",
-        # Cap of 1000 (default-ish) — one doc is well under it.
+        # Page of 1000 (the default) — one doc is well under it.
         "list_limit" => 1000,
         "workspace_id" => ws.id,
         "project_id" => proj.id
@@ -133,7 +166,8 @@ defmodule Barkpark.Plugins.Indx.IndexerRebuildReliabilityTest do
           assert :ok = IndexerWorker.perform(%Oban.Job{args: args})
         end)
 
-      refute log =~ "rebuild list cap"
+      assert_receive {:rebuild_docs, [_one]}
+      refute log =~ "TRUNCATED"
     end
   end
 
@@ -176,12 +210,27 @@ end
 defmodule TruncFakeIndexer do
   @moduledoc false
   # Stands in for Barkpark.Plugins.Indx.Indexer so the worker's run_rebuild can
-  # be exercised without a live Indx engine. Only the corpus SIZE it is handed
-  # matters for the truncation-warning assertion.
+  # be exercised without a live Indx engine. Only the corpus it is handed
+  # matters, so it is sent back to the test process (perform runs in-process).
   def rebuild(_scope, docs) do
+    send(self(), {:rebuild_docs, docs})
     {:ok, %{new_dataset: "trunc_ds_v1", old_dataset: nil, count: length(docs), key_map: %{}}}
   end
 
   def swap(_scope, _result), do: nil
   def delete_dataset(_old, _opts), do: :ok
+end
+
+defmodule FullPageContent do
+  @moduledoc false
+  # A content seam whose every page comes back FULL, as a type far past the
+  # offset cap would: the rebuild must stop at the cap and warn, not loop.
+  def list_schemas(_scope, _opts), do: [%{name: "post", visibility: "public"}]
+
+  def list_documents(type, _scope, opts) do
+    offset = Keyword.fetch!(opts, :offset)
+    for n <- 1..Keyword.fetch!(opts, :limit), do: %{"_id" => "#{type}-#{offset + n}"}
+  end
+
+  def get_document(_id, _type, _scope), do: {:error, :not_found}
 end
