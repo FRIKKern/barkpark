@@ -1,0 +1,11 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": ["src/**", "test/**", "*.ts", "package.json", "vitest.config.ts"]
+    },
+    "typecheck": {
+      "inputs": ["src/**", "test/**", "*.ts", "tsconfig*.json", "$TURBO_ROOT$/tsconfig.base.json"]
+    }
+  }
+}

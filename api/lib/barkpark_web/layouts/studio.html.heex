@@ -22,7 +22,15 @@
         plumb; renders nothing on prod/dev. Layout chrome, outside the diff. --%>
   <BarkparkWeb.StudioComponents.Nav.studio_env_banner />
 
-  <.studio_topbar class={is_binary(assigns[:desk_base]) && "navbar"}>
+  <%!-- On the desk, TanStack's `<nav class="navbar" data-perspective>` (J63). --%>
+  <.studio_topbar
+    class={is_binary(assigns[:desk_base]) && "navbar"}
+    tag={if is_binary(assigns[:desk_base]), do: "nav", else: "div"}
+    perspective={
+      is_binary(assigns[:desk_base]) &&
+        BarkparkWeb.Studio.Desk.Panes.perspective(assigns[:desk_uri])
+    }
+  >
     <:brand>
       <div class="studio-bar-brand">
         <a

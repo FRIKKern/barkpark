@@ -25,7 +25,12 @@ defmodule BarkparkWeb.Studio.DeskFieldsetsTest do
   @form "#{@pane} #editor-form"
 
   @fieldsets [
-    %{"name" => "size", "title" => "Size", "options" => %{"columns" => 2}},
+    %{
+      "name" => "size",
+      "title" => "Size",
+      "description" => "Outer box size",
+      "options" => %{"columns" => 2}
+    },
     %{
       "name" => "more",
       "title" => "More",
@@ -34,7 +39,8 @@ defmodule BarkparkWeb.Studio.DeskFieldsetsTest do
     %{
       "name" => "where",
       "title" => "Where",
-      "options" => %{"collapsible" => true, "collapsed" => false}
+      "options" => %{"collapsible" => true, "collapsed" => false},
+      "description" => "  "
     },
     %{"name" => "quiet", "title" => "Quiet"},
     %{"name" => "grid", "title" => "Grid", "options" => %{"columns" => 2, "collapsed" => true}}
@@ -166,6 +172,20 @@ defmodule BarkparkWeb.Studio.DeskFieldsetsTest do
     assert at.(~s(data-fieldset="size")) < at.(~s(id="width"))
     assert at.(~s(id="height")) < at.(~s(id="note"))
     assert at.(~s(id="note")) < at.(~s(data-fieldset="more"))
+  end
+
+  test "a fieldset's description is drawn under its title; one without draws none", c do
+    view = desk(c)
+
+    assert has_element?(
+             view,
+             ~s(#{set("size")} > legend + p.bp-field-description),
+             "Outer box size"
+           )
+
+    for name <- ~w(more where grid) do
+      refute has_element?(view, ~s(#{set(name)} .bp-field-description)), "#{name} drew one"
+    end
   end
 
   test "a collapsed fieldset starts shut, a collapsible one open; both keep their inputs", c do

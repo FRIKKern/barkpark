@@ -106,10 +106,29 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
   `opts`: `:dataset`, `:workspace_id` and `:project_id` (all required).
   """
   @spec get(term(), keyword()) :: map() | nil
-  def get(id, opts) when is_binary(id) and id != "" do
+  def get(id, opts) do
+    case row(id, opts) do
+      nil ->
+        nil
+
+      doc ->
+        view(
+          doc,
+          Board.field_visibility_gate(Keyword.fetch!(opts, :dataset),
+            workspace_id: workspace!(opts),
+            project_id: project!(opts)
+          )
+        )
+    end
+  end
+
+  @doc """
+  The stored row behind `get/2`, held to the same workspace, project and
+  dataset, or nil. The status verbs (`Desk.TaskStatus`) act on this row only.
+  """
+  @spec row(term(), keyword()) :: Document.t() | nil
+  def row(id, opts) when is_binary(id) and id != "" do
     dataset = Keyword.fetch!(opts, :dataset)
-    ws_id = workspace!(opts)
-    project_id = project!(opts)
     published = DraftId.published_id(id)
 
     from(d in Document,
@@ -117,24 +136,14 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
         d.type == "task" and d.dataset == ^dataset and
           d.doc_id in ^[published, "drafts." <> published]
     )
-    |> Scope.scope_to_workspace(ws_id, project_id)
+    |> Scope.scope_to_workspace(workspace!(opts), project!(opts))
     |> Query.collapse_twins()
     |> Repo.all()
     |> Enum.sort_by(&DraftId.draft?(&1.doc_id))
     |> List.first()
-    |> case do
-      nil ->
-        nil
-
-      doc ->
-        view(
-          doc,
-          Board.field_visibility_gate(dataset, workspace_id: ws_id, project_id: project_id)
-        )
-    end
   end
 
-  def get(_id, _opts), do: nil
+  def row(_id, _opts), do: nil
 
   defp view(%Document{} = doc, readable?) do
     content = doc.content || %{}
