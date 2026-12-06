@@ -2,7 +2,7 @@ defmodule BarkparkWeb.Studio.Desk.Fieldsets do
   @moduledoc """
   Schema fieldsets and folding, as the desk draws them.
 
-  A schema's `"fieldsets"` (`[%{"name", "title", "options"}]`) gather the
+  A schema's `"fieldsets"` (`[%{"name", "title", "description", "options"}]`) gather the
   fields that name one (`"fieldset" => "size"`) under one title, where the
   first of them stands, as the TanStack Studio's `inFieldsets` and Sanity do.
   A fieldset, or an object field, with `options.collapsible` or
@@ -121,6 +121,7 @@ defmodule BarkparkWeb.Studio.Desk.Fieldsets do
             "#{Barkpark.Content.DraftId.published_id(assigns.scope)}-#{set["name"]}"
           ),
         title: set["title"] || set["name"],
+        description: description(set["description"]),
         fields: fields,
         folds: folds?(options),
         open: open?(options),
@@ -138,6 +139,7 @@ defmodule BarkparkWeb.Studio.Desk.Fieldsets do
         <.toggle :if={@folds} id={@id <> "-toggle"} open={@open} title={@title} />
         <span :if={not @folds}>{@title}</span>
       </legend>
+      <p :if={@description} class="bp-field-description">{@description}</p>
       <div class={["fieldset", @columns && "fieldset-columns"]} style={@columns}>
         <%= for field <- @fields do %>
           {render_slot(@inner_block, field)}
@@ -186,6 +188,12 @@ defmodule BarkparkWeb.Studio.Desk.Fieldsets do
   @spec fold_id(String.t(), String.t()) :: String.t()
   def fold_id(prefix, key),
     do: prefix <> "-" <> String.replace(to_string(key), ~r/[^A-Za-z0-9_.-]/, "_")
+
+  # Schema content, shown as written; blank is none.
+  defp description(text) when is_binary(text),
+    do: if(String.trim(text) == "", do: nil, else: text)
+
+  defp description(_text), do: nil
 
   # The column count rides as a custom property; the grid itself is the
   # sheet's, so the sheet's rule for a shut fieldset can win over it.
