@@ -168,6 +168,11 @@ func (ir InlineRenderer) typed(n map[string]any, ctx RenderCtx, insideLink bool,
 		inner := ir.children(n, ctx, insideLink, depth+1)
 		return ir.theme.markStyle("strikethrough").Render(inner)
 
+	case "highlight":
+		// `==text==` / <mark>: walk.ex paints it as a <mark>; here, reverse video.
+		inner := ir.children(n, ctx, insideLink, depth+1)
+		return ir.theme.markStyle("highlight").Render(inner)
+
 	case "code":
 		// The chip body is a FLAT STRING, but 66 published paragraphs (the
 		// 2026-07-25 live census) author it as `children` inline nodes with no
@@ -429,6 +434,8 @@ func (ir InlineRenderer) applyMarks(value string, marks []any, ctx RenderCtx, in
 			style = style.Underline(true)
 		case "strike", "s", "strikethrough":
 			style = style.Strikethrough(true)
+		case "highlight":
+			style = style.Reverse(true)
 		case "code":
 			// code is leaf-only in render.ex; if it is the innermost mark we
 			// switch to the InlineCode chip. Outer marks still apply on top.
