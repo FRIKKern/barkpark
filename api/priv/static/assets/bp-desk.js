@@ -1638,7 +1638,8 @@
           doc.removeEventListener("pointerdown", interrupt, true);
         };
         var isGone = function (row) {
-          var id = decodeURIComponent(row.getAttribute("href") || "").split(/[;|]/).pop().split(",")[0];
+          // The href may keep the page's ?perspective=published.
+          var id = decodeURIComponent((row.getAttribute("href") || "").split("?")[0]).split(/[;|]/).pop().split(",")[0];
           return id === gone || id === "drafts." + gone;
         };
         doc.addEventListener("keydown", interrupt, true);

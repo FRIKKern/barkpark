@@ -217,7 +217,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # below is drawn, and keyed (`EditorBuild.key/3`), in it.
     BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
     desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
-    panes = Tree.parse(splat, desk.root)
+    # Read in the page's perspective (`?perspective=published`), as TanStack's.
+    panes = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(uri))
     desk = expand_open(desk, panes, dataset, scope)
 
     nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
@@ -336,10 +337,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("warm", %{"href" => href}, socket) when is_binary(href) do
     %{base: base, desk: desk, dataset: dataset, scope: scope, warm: warm} = socket.assigns
 
-    with true <- String.starts_with?(href, base <> "/"),
-         true <- byte_size(href) - byte_size(base) <= @splat_max,
-         splat = href |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = Tree.parse(splat, desk.root),
+    # A row's href keeps the page's `?perspective=published` (`Panes.keep_perspective/2`).
+    [path | _] = String.split(href, "?", parts: 2)
+
+    with true <- String.starts_with?(path, base <> "/"),
+         true <- byte_size(path) - byte_size(base) <= @splat_max,
+         splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
+         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -500,7 +504,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # Opened from the keys: its first field takes the focus, as the
       # TanStack Studio's (`bp-desk.js` waits for the editor).
       %{} = hit ->
-        to = Search.href(socket.assigns.base, socket.assigns.desk.root, hit)
+        to =
+          socket.assigns.base
+          |> Search.href(socket.assigns.desk.root, hit)
+          |> Panes.in_perspective(socket.assigns.chain)
 
         if LeaveGuard.ask?(socket) and not LeaveGuard.keeps_path?(socket, to),
           do: {:noreply, LeaveGuard.ask(socket, {:event, "desk-search-open", params})},
@@ -822,6 +829,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
+      perspective={Panes.perspective(@desk_uri)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it
@@ -838,6 +846,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         drawn={@desk_search_drawn}
         root={@desk.root}
         base={@base}
+        perspective={Panes.perspective(@desk_uri)}
       />
     </dialog>
     <%!-- In a box of its own: drawn among the desk's own children, the

@@ -152,10 +152,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  @doc "What a pane's data depends on: two panes with one key show one read."
+  @doc """
+  What a pane's data depends on: two panes with one key show one read. A
+  list read published (`Panes.with_perspective/2`) is another read.
+  """
   @spec data_key(Panes.pane(), String.t(), struct() | nil) :: term()
-  def data_key(pane, dataset, node),
-    do: {Panes.pane_key(pane), pane[:type], dataset, node && node.filter}
+  def data_key(pane, dataset, node) do
+    name = Panes.pane_key(pane)
+    name = if pane[:perspective] == :published, do: {name, :published}, else: name
+    {name, pane[:type], dataset, node && node.filter}
+  end
 
   @doc """
   One pane's read, as the pane itself runs it. `DeskLive` runs it ahead of a
@@ -376,7 +382,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         <FocusMode.button :if={@focus} id={"#{@id}-focus"} index={@index} on={@focus.on} />
         <.link
           :if={@index > 0}
-          patch={Panes.close_from(@panes, @index, @base)}
+          patch={@panes |> Panes.close_from(@index, @base) |> Panes.in_perspective(@panes)}
           class={["dk-close", @pane.kind == :doc && "icon-btn"]}
           aria-label={gettext("Close %{title}", title: title(assigns))}
         >
@@ -479,7 +485,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                 <.link
                   :if={entry.next}
                   id={row.id && row.id <> "-open"}
-                  patch={Panes.open_after(@panes, @index, entry.next, @base)}
+                  patch={row_href(@panes, @index, entry.next, @base)}
                   class={["pane-item", selected?(@panes, @index, entry.next) && "selected"]}
                   aria-current={selected?(@panes, @index, entry.next) && "true"}
                   data-selected={selected?(@panes, @index, entry.next)}
@@ -577,7 +583,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                     <span :if={!ref.type} class="dk-ref-missing">{ref.title}</span>
                     <.link
                       :if={ref.type}
-                      patch={Panes.open_after(@panes, @index, ref_pane(ref, field.path), @base)}
+                      patch={
+                        @panes
+                        |> Panes.open_after(@index, ref_pane(ref, field.path), @base)
+                        |> Panes.in_perspective(@panes)
+                      }
                       class="dk-ref ref-box ref-row"
                       aria-current={selected?(@panes, @index, ref_pane(ref, field.path)) && "true"}
                       data-desk-ref
@@ -695,6 +705,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp ref_pane(ref, path), do: %{kind: :doc, id: ref.id, type: ref.type, parent_ref_path: path}
 
   defp selected?(panes, index, next), do: same?(Enum.at(panes, index + 1), next)
+
+  # A row opens its pane in the page's perspective (`Panes.with_perspective/2`).
+  defp row_href(panes, index, next, base),
+    do: panes |> Panes.open_after(index, next, base) |> Panes.in_perspective(panes)
 
   # Whether the list's "Create new" is offered: its read is in and allows it.
   defp creatable?(%{data: data}), do: data.ok? and data.result[:creatable] == true
@@ -899,9 +913,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp synthesized_divider?(_), do: false
 
   @doc false
-  def read(%{kind: :list, type: type, search: q}, node, dataset, scope, provisional)
+  def read(%{kind: :list, type: type, search: q} = pane, node, dataset, scope, provisional)
       when is_binary(q),
-      do: ListSearch.read(type, q, node, dataset, scope, provisional)
+      do:
+        ListSearch.read(type, q, node, dataset, scope, provisional, pane[:perspective] || :drafts)
 
   def read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional) do
     rows = pane[:query] && Rows.read(type, pane.query, dataset, scope, node)

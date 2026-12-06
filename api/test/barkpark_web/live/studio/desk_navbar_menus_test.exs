@@ -93,7 +93,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarMenusTest do
              )
 
       # The desk's Vision tool (`Desk.Vision`, `DeskVisionTest`) is a tool link.
-      assert has_element?(view, ~s([role="navigation"] a[href$="/_desk/_tools/vision"]), "Vision")
+      assert has_element?(view, ~s(nav.navbar a[href$="/_desk/_tools/vision"]), "Vision")
     end
 
     test "the old Studio keeps its own bar: no .navbar, the old switcher, the theme toggle and Sign out",
