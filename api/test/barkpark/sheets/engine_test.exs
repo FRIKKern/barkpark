@@ -3703,6 +3703,19 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("WEEKDAY(A2,3)", @wd) == 6
     end
 
+    test "types 11..17: day 1 is Monday (11) through Sunday (17), as in Excel" do
+      for {type, fri, sun} <-
+            [{11, 5, 7}, {12, 4, 6}, {13, 3, 5}, {14, 2, 4}] ++
+              [{15, 1, 3}, {16, 7, 2}, {17, 6, 1}] do
+        assert eval!("WEEKDAY(A1,#{type})", @wd) == fri, "type #{type} on a Friday"
+        assert eval!("WEEKDAY(A2,#{type})", @wd) == sun, "type #{type} on a Sunday"
+      end
+
+      assert eval!("WEEKDAY(DATE(2026,12,4),16)") == 7
+      assert eval!("WEEKDAY(A1,18)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,10)", @wd) == "#NUM!"
+    end
+
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKDAY(A1,5)", @wd) == "#NUM!"
       assert eval!("WEEKDAY(5)") == "#VALUE!"
@@ -4326,6 +4339,25 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "type 21 is the ISO week number" do
       assert eval!("WEEKNUM(A1,21)", @wn) == 1
       assert eval!("WEEKNUM(B1,21)", @wn) == 53
+    end
+
+    test "types 11..17 start the week Monday through Sunday; 18 is #NUM!" do
+      for cell <- ~w(A1 A2 A3 B1) do
+        assert eval!("WEEKNUM(#{cell},11)", @wn) == eval!("WEEKNUM(#{cell},2)", @wn)
+        assert eval!("WEEKNUM(#{cell},17)", @wn) == eval!("WEEKNUM(#{cell},1)", @wn)
+      end
+
+      # Thursday Jan 1: a Thursday week holds Jan 1..7; a Friday week starts Jan 2.
+      assert eval!("WEEKNUM(A3,14)", @wn) == 1
+      assert eval!("WEEKNUM(A3,15)", @wn) == 2
+      assert eval!("WEEKNUM(A1,18)", @wn) == "#NUM!"
+    end
+
+    test "ISOWEEKNUM is WEEKNUM type 21 and is a listed function" do
+      assert eval!("ISOWEEKNUM(DATE(2027,1,1))") == 53
+      assert eval!("ISOWEEKNUM(A1)", @wn) == 1
+      assert eval!("ISOWEEKNUM(7)") == "#VALUE!"
+      assert "ISOWEEKNUM" in Engine.function_names()
     end
 
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
