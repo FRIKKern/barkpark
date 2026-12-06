@@ -136,12 +136,11 @@ function knitRow(t: KnitRow, w: number, heavy = false) {
 }
 
 /**
- * The column a shape's side sits in: as many cells in as its lead has blank cells before a glyph. A
- * lead of blanks only is a notch (soft, stitch): the corner cell is empty and the side stands in the
- * first column, the web's stepped silhouette in cells.
+ * The column a shape's side sits in: the first, in both kits (internal/barkui puts Side[0] there too).
+ * A notch (soft, stitch) leaves its corner cell empty above it.
  */
-function sideColumn(t: KnitRow) {
-  return t[0].trim() === '' ? 0 : t[0].length - t[0].trimStart().length
+function sideColumn(_t: KnitRow) {
+  return 0
 }
 
 /** Focus draws the edge's own silhouette, solid: the same corners, with heavy lines for runs and sides. */

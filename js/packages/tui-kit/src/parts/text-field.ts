@@ -138,6 +138,8 @@ export function textFieldSize(props: TextFieldProps): Size {
 
 interface TextState {
   cursor: number
+  /** The first column the line was last drawn from: a click is placed through it. */
+  start: number
 }
 
 /** Edits a controlled line by one key; read-only takes the cursor keys but no edit. True when it took the key. */
@@ -162,6 +164,7 @@ export const TextField = definePrimitive({
   name: 'text-field',
   state: (context: PrimitiveContext<TextFieldProps>): TextState => ({
     cursor: context.props().value.length,
+    start: 0,
   }),
   api: () => ({}),
   agent: (root) => ({
@@ -221,6 +224,7 @@ export const TextField = definePrimitive({
           bg,
           focused: part.focused,
           pad: 3,
+          drawn: (start) => (part.state.start = start),
         },
       )
       y += 3
@@ -239,12 +243,13 @@ export const TextField = definePrimitive({
         const props = part.props
         const top = part.rect.y + (props.label && !props.boxOnly ? 1 : 0)
         if (key.mouse.y !== top + 1) return true
+        // The line on screen was drawn from part.state.start (0 while unfocused). tui hands the focus
+        // over before this runs, so part.focused cannot say how it was drawn.
         const pad = 3
-        const room = Math.max(1, part.rect.columns - pad * 2)
-        const value = props.value
-        const before = widthOf(value.slice(0, Math.min(part.state.cursor, value.length)))
-        const start = part.focused ? Math.max(0, before - room + 1) : 0
-        part.state.cursor = indexAtColumn(value, start + key.mouse.x - (part.rect.x + pad))
+        part.state.cursor = indexAtColumn(
+          props.value,
+          part.state.start + key.mouse.x - (part.rect.x + pad),
+        )
         return true
       },
       draw,

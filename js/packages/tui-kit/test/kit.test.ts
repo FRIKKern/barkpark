@@ -55,6 +55,20 @@ describe('mouse', () => {
     expect(screen(app)).toContain('Twelve Xbooks for spring')
   })
 
+  it('a click in a long value puts the cursor where the value was drawn, not where it scrolls to', () => {
+    reset({}, 'text-field')
+    const app = createTestApp({ ...options, columns: 200, rows: 60 })
+    for (let i = 0; i < 6 && !app.focused().startsWith('text-field-title/'); i++) app.press('tab')
+    app.type('a'.repeat(40))
+    app.press('tab') // leave it: unfocused, the line is drawn from its start
+    const at = app.find('aaaaaaaaaa')
+    expect(at).not.toBeNull()
+    app.click(at!.x + 4, at!.y)
+    app.type('X')
+    expect(app.focused()).toBe('text-field-title/control')
+    expect(screen(app)).toContain('aaaaXaaaa')
+  })
+
   it('a click in a textarea puts the cursor at the clicked line and cell', () => {
     reset({}, 'textarea')
     const app = createTestApp({ ...options, columns: 200, rows: 60 })
@@ -68,36 +82,80 @@ describe('mouse', () => {
 })
 
 describe('focus', () => {
-  // The owner's rule: focus takes the box's own shape. The focused box's top row is the edged knit row
-  // of its corner style (design/barkui-tui.json), solid (heavy runs), in --ui-ring-border.
-  it.each(CORNERS)(
-    'a focused knit box draws the %s silhouette in the ring colour',
-    (corner: Corner) => {
-      const rect = { x: 2, y: 1, columns: 12, rows: 3 }
-      const app = createTestApp({
-        columns: 20,
-        rows: 6,
-        view: (frame) =>
-          withKit(frame, { skin: 'neutral', scheme: 'light', corner }, () => {
-            box(rect, { fill: null, edge: K.p.input, fg: K.p.foreground, focus: true })
-          }),
-      })
-      app.screen()
-      const t = KNIT.edged[corner]
-      const top =
-        t.top[0] + t.top[1].repeat(rect.columns - t.top[0].length - t.top[2].length) + t.top[2]
-      const ring = palette('neutral', 'light', 'base').ringBorder
-      ;[...top].forEach((g, i) => {
-        const cell = app.cell(rect.x + i, rect.y)
-        // The spec's glyph, or its heavy form (focus is the same line, drawn solid).
-        expect([g, HEAVY[g] ?? g]).toContain(cell.text === '' ? ' ' : cell.text)
-        if (g !== ' ') expect(cell.fg).toBe(ring)
-      })
-    },
-  )
+  // The owner's rule: focus takes the box's own shape. Every row of a focused box is the edged knit
+  // row of its corner style (design/barkui-tui.json) drawn solid: each line glyph in its heavy form,
+  // in --ui-ring-border, over an edged box and over a filled one alike.
+  const rowOf = (k: readonly [string, string, string], w: number) =>
+    k[0] + k[1].repeat(w - k[0].length - k[2].length) + k[2]
+  const solid = (g: string) => HEAVY[g] ?? g
+  for (const filled of [false, true]) {
+    it.each(CORNERS)(
+      `a focused ${filled ? 'filled' : 'edged'} box draws the %s silhouette solid in the ring colour`,
+      (corner: Corner) => {
+        const rect = { x: 2, y: 1, columns: 12, rows: 3 }
+        const app = createTestApp({
+          columns: 20,
+          rows: 6,
+          view: (frame) =>
+            withKit(frame, { skin: 'neutral', scheme: 'light', corner }, () => {
+              const look = filled
+                ? { fill: K.p.primary, edge: K.p.primary, fg: K.p.primaryForeground, focus: true }
+                : { fill: null, edge: K.p.input, fg: K.p.foreground, focus: true }
+              box(rect, look)
+            }),
+        })
+        app.screen()
+        const t = KNIT.edged[corner]
+        const ring = palette('neutral', 'light', 'base').ringBorder
+        const expectRow = (y: number, row: string) =>
+          [...row].forEach((g, i) => {
+            const cell = app.cell(rect.x + i, y)
+            expect(cell.text === '' ? ' ' : cell.text).toBe(solid(g))
+            if (g !== ' ') expect(cell.fg).toBe(ring)
+          })
+        expectRow(rect.y, rowOf(t.top, rect.columns))
+        expectRow(rect.y + 2, rowOf(t.bottom, rect.columns))
+        for (const [i, g] of [
+          [0, t.side[0]],
+          [rect.columns - 1, t.side[1]],
+        ] as const) {
+          const cell = app.cell(rect.x + i, rect.y + 1)
+          expect(cell.text).toBe(solid(g))
+          expect(cell.fg).toBe(ring)
+        }
+      },
+    )
+  }
 })
 
 describe('withKit', () => {
+  it("a second app's handlers act on its own palette, not the first app's", () => {
+    const first = createTestApp({
+      columns: 20,
+      rows: 4,
+      view: (frame) => withKit(frame, { skin: 'fjord', scheme: 'light' }, () => {}),
+    })
+    first.screen()
+    let value = ''
+    const second = createTestApp({
+      columns: 60,
+      rows: 8,
+      view: (frame) =>
+        withKit(frame, { skin: 'ember', scheme: 'dark' }, () => {
+          textField(
+            frame,
+            { x: 1, y: 1, columns: 30, rows: 4 },
+            { id: 'name', label: 'Name', value, onValueChange: (v) => (value = v) },
+          )
+        }),
+    })
+    second.press('tab')
+    second.type('Rex')
+    second.type('!')
+    expect(value).toBe('Rex!')
+    expect(K.p).toBe(palette('ember', 'dark', 'base'))
+  })
+
   it('a text field inside withKit takes typing between frames (its handlers keep the frame)', () => {
     let value = ''
     const app = createTestApp({

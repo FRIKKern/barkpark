@@ -93,6 +93,8 @@ export function drawLine(
     mask?: boolean
     pad?: number
     right?: number
+    /** Told the first column the line is drawn from, so a click can be placed through it. */
+    drawn?: (start: number) => void
   },
 ) {
   const p = K.p
@@ -111,6 +113,7 @@ export function drawLine(
     : widthOf(line.value.slice(0, line.cursor))
   // Unfocused, a line shows from its start; focused, it scrolls so the cursor shows.
   const start = o.focused ? Math.max(0, before - room + 1) : 0
+  o.drawn?.(start)
   const visible = [...shown].slice(start).join('')
   put(x, row, truncate(visible, room, ''), { fg: o.fg, bg: o.bg })
   if (o.focused) setCursor(x + before - start, row)

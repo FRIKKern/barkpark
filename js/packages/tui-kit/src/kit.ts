@@ -12,7 +12,10 @@ export interface KitView {
   corner?: Corner
 }
 
+let depth = 0
+
 export function withKit(frame: Frame, view: KitView, body: () => void) {
+  depth++
   const saved = {
     frame: K.frame,
     p: K.p,
@@ -32,10 +35,11 @@ export function withKit(frame: Frame, view: KitView, body: () => void) {
     K.clip = frame.rect
     for (const layer of K.layers) layer()
   } finally {
-    // A nested withKit hands the outer one its theme back. The outermost keeps its frame and palette
-    // after the frame is drawn: key handlers run between frames (a press flashes, a text field asks
-    // for a redraw, a dialog hands focus back), and they act on the frame that was last drawn.
-    if (saved.frame) Object.assign(K, saved)
+    // A nested withKit hands the outer one its theme back. The outermost keeps this frame and its
+    // palette after the frame is drawn: key handlers run between frames (a press flashes, a text
+    // field asks for a redraw, a dialog hands focus back), and they act on the frame last drawn.
+    depth--
+    if (depth > 0) Object.assign(K, saved)
     else Object.assign(K, { corner: saved.corner, clip: saved.clip, layers: saved.layers })
   }
 }
