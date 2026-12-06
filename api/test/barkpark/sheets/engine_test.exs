@@ -3703,8 +3703,23 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("WEEKDAY(A2,3)", @wd) == 6
     end
 
+    test "types 11..17 count 1..7 from a Monday (11) through Sunday (17) start" do
+      # Friday and Sunday under types 11 (Mon=1) .. 17 (Sun=1).
+      table = [{11, 5, 7}, {12, 4, 6}, {13, 3, 5}, {14, 2, 4}, {15, 1, 3}, {16, 7, 2}, {17, 6, 1}]
+
+      for {t, fri, sun} <- table do
+        assert eval!("WEEKDAY(A1,#{t})", @wd) == fri, "type #{t} Friday"
+        assert eval!("WEEKDAY(A2,#{t})", @wd) == sun, "type #{t} Sunday"
+      end
+
+      assert eval!("WEEKDAY(DATE(2026,12,4),16)") == 7
+      assert eval!("WEEKDAY(A1,11.9)", @wd) == 5
+    end
+
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKDAY(A1,5)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,10)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,18)", @wd) == "#NUM!"
       assert eval!("WEEKDAY(5)") == "#VALUE!"
     end
 
@@ -4330,7 +4345,41 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKNUM(A1,5)", @wn) == "#NUM!"
+      assert eval!("WEEKNUM(A1,18)", @wn) == "#NUM!"
       assert eval!("WEEKNUM(7)") == "#VALUE!"
+    end
+
+    test "types 11..17 start the week Monday through Sunday" do
+      for cell <- ~w(A1 A2 A3 B1) do
+        assert eval!("WEEKNUM(#{cell},11)", @wn) == eval!("WEEKNUM(#{cell},2)", @wn)
+        assert eval!("WEEKNUM(#{cell},17)", @wn) == eval!("WEEKNUM(#{cell},1)", @wn)
+      end
+
+      # Jan 1 2026 is a Thursday: a Thursday start (14) begins week 2 on Jan 8,
+      # a Friday start (15) on Jan 2, a Saturday start (16) on Jan 3.
+      assert eval!("WEEKNUM(DATE(2026,1,7),14)") == 1
+      assert eval!("WEEKNUM(DATE(2026,1,8),14)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,2),15)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,2),16)") == 1
+      assert eval!("WEEKNUM(DATE(2026,1,3),16)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,6),12)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,6),13)") == 1
+      assert eval!("WEEKNUM(DATE(2026,1,7),13)") == 2
+    end
+  end
+
+  describe "ISOWEEKNUM" do
+    test "is WEEKNUM type 21" do
+      assert eval!("ISOWEEKNUM(DATE(2027,1,1))") == 53
+      assert eval!("ISOWEEKNUM(DATE(2026,1,1))") == 1
+      assert eval!("ISOWEEKNUM(DATE(2026,12,4))") == 49
+      assert eval!("ISOWEEKNUM(7)") == "#VALUE!"
+    end
+
+    test "is in function_names/0 and function_specs/0" do
+      assert "ISOWEEKNUM" in Engine.function_names()
+      spec = Enum.find(Engine.function_specs(), &(&1.name == "ISOWEEKNUM"))
+      assert [%{name: "date", optional: false}] = spec.args
     end
   end
 
@@ -5165,10 +5214,10 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # 123 after batch 3 + 17 batch-4 names + RAND/RANDBETWEEN = 142, then
       # + TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK (the everyday batch) = 147,
       # then + PMT FV PV NPV IRR RATE NPER (the financial batch) = 154,
-      # then + TEXTBEFORE TEXTAFTER TEXTSPLIT = 157, then + XMATCH = 158.
-      # THE authoritative count.
+      # then + TEXTBEFORE TEXTAFTER TEXTSPLIT = 157, then + XMATCH = 158,
+      # then + ISOWEEKNUM = 159. THE authoritative count.
       assert "RAND" in names and "RANDBETWEEN" in names and "XMATCH" in names
-      assert length(names) == 158
+      assert length(names) == 159
       assert names == Enum.sort(names)
       assert Enum.uniq(names) == names
     end
