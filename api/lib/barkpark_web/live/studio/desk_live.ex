@@ -68,6 +68,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.Vision
   alias BarkparkWeb.Studio.Desk.VisionListen
+  alias BarkparkWeb.Studio.Desk.WhoMenu
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
   alias BarkparkWeb.Studio.StudioLive.LeaveAsk
@@ -601,6 +602,16 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # The navbar's workspace, project and dataset switcher (`ScopeSwitch`).
   def handle_event("desk-scope-" <> _ = event, params, socket),
     do: ScopeSwitch.handle_event(event, params, socket)
+
+  # The field this user has focused, for the others' who-is-here
+  # (`bp-desk-presence.js`, `LiveRefresh.put_field/3`).
+  def handle_event("desk-presence-field", params, socket),
+    do: {:noreply, LiveRefresh.put_field(socket, params["doc"], params["path"])}
+
+  # A who-is-here row (`WhoMenu`): their document, at their field.
+  def handle_event("jump-to-user", %{"type" => type, "doc-id" => id} = params, socket)
+      when is_binary(type) and is_binary(id),
+      do: {:noreply, push_patch(socket, to: WhoMenu.jump(socket, type, id, params["field"]))}
 
   # Vision's Listen and its Stop (`VisionListen`).
   def handle_event("vision-listen-" <> _ = event, params, socket),
