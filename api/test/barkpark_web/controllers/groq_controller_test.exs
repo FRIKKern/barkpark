@@ -1091,7 +1091,13 @@ defmodule BarkparkWeb.GroqControllerTest do
     :telemetry.attach(
       handler,
       [:barkpark, :repo, :query],
-      fn _, _, _, _ -> send(parent, {ref, :q}) end,
+      fn _, _, _, _ ->
+        # The sandbox is shared, so a background process's query fires this
+        # handler too. Count only the request: this process and the tasks it
+        # starts (the evaluation runs in a Task, which carries $callers).
+        if self() == parent or parent in Process.get(:"$callers", []),
+          do: send(parent, {ref, :q})
+      end,
       nil
     )
 
