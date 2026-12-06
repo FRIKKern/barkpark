@@ -94,7 +94,7 @@ check() {
   # Reading or deleting the header is not setting one: those CALLS are cut out
   # of the line before it is tested, so a set on the same line still counts.
   out="$(hits "$lib" 'put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]' \
-    | sed -E 's/(delete|get)_resp_header[(][^)]*[)]//g' \
+    | sed -E 's/(delete|get)_resp_header[(][^()]*[)]//g' \
     | grep -iE '^[^:]*:[^:]*:.*(put_resp_cookie|set-cookie)' || true)"
   if [ -n "$out" ]; then
     echo "cookie-scope-check: a cookie is set outside the session (rule 1):" >&2

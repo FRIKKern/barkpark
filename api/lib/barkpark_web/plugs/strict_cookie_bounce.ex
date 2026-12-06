@@ -134,7 +134,8 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
       try { last = Number(sessionStorage.getItem(k)) || 0; sessionStorage.setItem(k, String(now)); } catch (e) { opaque = true; }
       if (opaque || window.origin === "null" || now - last < 10000) {
         var a = document.createElement("a");
-        a.href = location.href; a.textContent = "Continue to Barkpark";
+        a.href = location.href; a.target = "_blank"; a.rel = "noopener";
+        a.textContent = "Open Barkpark in a new tab";
         var m = document.getElementById("m"); m.textContent = ""; m.appendChild(a);
         return;
       }
