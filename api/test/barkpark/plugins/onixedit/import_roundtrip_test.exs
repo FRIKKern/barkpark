@@ -167,6 +167,32 @@ defmodule Barkpark.Plugins.OnixEdit.ImportRoundtripTest do
     assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
   end
 
+  test "a TextContent sent in English then Norwegian keeps both and exports the Norwegian" do
+    nob = "En medrivende roman om kjærlighet og lengsel."
+    eng = "A captivating novel about love and longing."
+
+    xml1 =
+      @proof_path
+      |> File.read!()
+      |> String.replace(
+        ~s|        <Text language="nob">#{nob}</Text>\n|,
+        ~s|        <Text language="eng">#{eng}</Text>\n        <Text language="nob">#{nob}</Text>\n|,
+        global: false
+      )
+
+    assert xml1 =~ ~s|<Text language="eng">#{eng}</Text>|
+
+    {:ok, [product]} = Importer.parse(xml1)
+    [text_content] = product["collateralDetail"]["textContents"]
+
+    assert text_content["text"] == %{"eng" => eng, "nob" => nob}
+
+    {:ok, xml2} = Export.to_string(product, sent_at: @pinned_sent_at)
+
+    assert xml2 =~ ~s|<Text language="nob">#{nob}</Text>|
+    refute xml2 =~ ~s|<Text language="eng">|
+  end
+
   test "parsing the proof artifact yields one product map with expected core fields" do
     xml = File.read!(@proof_path)
     {:ok, [product]} = Importer.parse(xml)

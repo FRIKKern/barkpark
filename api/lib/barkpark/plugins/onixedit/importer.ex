@@ -645,15 +645,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp parse_text_content(node) do
-    text_value = text_string(node)
-    text_lang = text_at(node, ~x"./Text/@language"s)
-
-    text_map =
-      cond do
-        text_value == "" -> nil
-        text_lang == "" -> %{"first-non-empty" => text_value}
-        true -> %{text_lang => text_value}
-      end
+    text_map = text_map(node)
 
     %{}
     |> put_scalar(node, "TextType", "textType")
@@ -666,23 +658,35 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "SourceTitle", "textSourceTitle")
   end
 
-  # The whole string value of `<Text>`, not only its first text node, so an
+  # ONIX 3.0 repeats `<Text language="..">` once per language, so every
+  # `<Text>` becomes one key of the map. A `<Text>` with no language goes
+  # under "first-non-empty"; the first text sent for a key wins.
+  defp text_map(node) do
+    map =
+      node
+      |> xpath(~x"./Text"l)
+      |> Enum.reduce(%{}, fn text_el, acc ->
+        case {text_string(text_el), text_at(text_el, ~x"./@language"s)} do
+          {"", _lang} -> acc
+          {value, ""} -> Map.put_new(acc, "first-non-empty", value)
+          {value, lang} -> Map.put_new(acc, lang, value)
+        end
+      end)
+
+    if map == %{}, do: nil, else: map
+  end
+
+  # The whole string value of one `<Text>`, not only its first text node, so an
   # XHTML text (`<p>One.</p><p>Two.</p>`) or inline markup (`<em>`) keeps
   # every word. Plain text comes back byte for byte; markup collapses
   # whitespace and puts each block element on its own line.
-  defp text_string(node) do
-    case xpath(node, ~x"./Text"o) do
-      nil ->
-        ""
+  defp text_string(text_el) do
+    content = xml_element(text_el, :content)
 
-      text_el ->
-        content = xml_element(text_el, :content)
-
-        if Enum.any?(content, fn child -> Record.is_record(child, :xmlElement) end) do
-          markup_text(content)
-        else
-          content |> Enum.map(&markup_segment/1) |> IO.iodata_to_binary()
-        end
+    if Enum.any?(content, fn child -> Record.is_record(child, :xmlElement) end) do
+      markup_text(content)
+    else
+      content |> Enum.map(&markup_segment/1) |> IO.iodata_to_binary()
     end
   end
 
