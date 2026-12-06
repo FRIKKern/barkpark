@@ -195,7 +195,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
           maybe_element(:SourceType, plain_text(Map.get(item, "sourceType"))),
           XmlBuilder.element(:SourceTitle, title),
           maybe_element(:ResourceLink, plain_text(Map.get(item, "resourceLink"))),
-          build_cited_date(Map.get(item, "citedDate"))
+          build_content_date(Map.get(item, "citedDate"))
         ]
         |> Enum.reject(&is_nil/1)
 
@@ -206,16 +206,17 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
   end
 
   # `<ContentDate>` needs both its role and its date; either missing drops it.
-  defp build_cited_date(%{} = cited_date) do
-    role = plain_text(Map.get(cited_date, "contentDateRole"))
-    date = PublishingDetail.date_element(Map.get(cited_date, "date"))
+  # Cited content and resource versions share it.
+  defp build_content_date(%{} = content_date) do
+    role = plain_text(Map.get(content_date, "contentDateRole"))
+    date = PublishingDetail.date_element(Map.get(content_date, "date"))
 
     if role && date do
       XmlBuilder.element(:ContentDate, [XmlBuilder.element(:ContentDateRole, role), date])
     end
   end
 
-  defp build_cited_date(_), do: nil
+  defp build_content_date(_), do: nil
 
   # ---- SupportingResource ---------------------------------------------------
 
@@ -254,20 +255,56 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
 
   # ONIX `<ResourceVersion>` mandates both `<ResourceForm>` and `<ResourceLink>`
   # (XSD minOccurs=1). Emitting one without the other is XSD-invalid, so drop the
-  # version entirely unless both are present.
+  # version entirely unless both are present. XSD order: ResourceForm,
+  # ResourceVersionFeature*, ResourceLink, ContentDate (a cover's pixel size,
+  # file size and last-updated date).
   defp build_resource_version(version) when is_map(version) do
     form = Map.get(version, "resourceForm")
     link = Map.get(version, "resourceLink")
 
     if present?(form) and present?(link) do
-      XmlBuilder.element(:ResourceVersion, [
-        XmlBuilder.element(:ResourceForm, resolve_resource_form(form)),
-        XmlBuilder.element(:ResourceLink, link)
-      ])
+      features =
+        version
+        |> Map.get("resourceVersionFeatures", [])
+        |> List.wrap()
+        |> Enum.map(&build_resource_version_feature/1)
+
+      children =
+        [XmlBuilder.element(:ResourceForm, resolve_resource_form(form))]
+        |> Enum.concat(features)
+        |> Enum.concat([
+          XmlBuilder.element(:ResourceLink, link),
+          build_content_date(Map.get(version, "contentDate"))
+        ])
+        |> Enum.reject(&is_nil/1)
+
+      XmlBuilder.element(:ResourceVersion, children)
     else
       nil
     end
   end
+
+  # `<ResourceVersionFeatureType>` is mandatory, so a feature without one is
+  # dropped. Type passes through unchecked; the XSD gate checks it against
+  # List 162.
+  defp build_resource_version_feature(%{} = feature) do
+    case plain_text(Map.get(feature, "resourceVersionFeatureType")) do
+      nil ->
+        nil
+
+      type ->
+        children =
+          [
+            XmlBuilder.element(:ResourceVersionFeatureType, type),
+            maybe_element(:FeatureValue, plain_text(Map.get(feature, "featureValue")))
+          ]
+          |> Enum.reject(&is_nil/1)
+
+        XmlBuilder.element(:ResourceVersionFeature, children)
+    end
+  end
+
+  defp build_resource_version_feature(_), do: nil
 
   # ---- Prize ----------------------------------------------------------------
 
