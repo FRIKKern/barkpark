@@ -218,6 +218,19 @@ defmodule BarkparkWeb.Studio.Desk.Panes do
   def keep_perspective(path, :published), do: path <> "?perspective=published"
   def keep_perspective(path, _drafts), do: path
 
+  @doc """
+  `panes` read in the page's perspective: at `:published` each pane is
+  stamped `perspective: :published`, so a list reads published versions
+  only (`Rows.query/5`) and every pane's rows link on with the perspective,
+  as the TanStack Studio's (`publishedListQuery`, `withPerspective`). The
+  stamp is the page's, not the URL's: `to_path/2` never prints it.
+  """
+  @spec with_perspective([pane()], :drafts | :published) :: [pane()]
+  def with_perspective(panes, :published),
+    do: Enum.map(panes, &Map.put(&1, :perspective, :published))
+
+  def with_perspective(panes, _drafts), do: panes
+
   @doc "A stable key for a pane, for keyed rendering."
   @spec pane_key(pane()) :: String.t()
   def pane_key(%{kind: :types}), do: "types"
