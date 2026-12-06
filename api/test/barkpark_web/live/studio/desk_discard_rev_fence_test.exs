@@ -112,6 +112,10 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
     render_async(view, 5_000)
   end
 
+  # The desk says it as a toast, through its carrier; the old Studio in its banner.
+  defp flash_sel(:desk), do: "#dk-flash p"
+  defp flash_sel(:studio), do: "#studio-flash .flash"
+
   defp eventually(fun), do: Enum.any?(1..200, fn _ -> fun.() or (Process.sleep(10) && false) end)
 
   defp title_shown?(view, text),
@@ -130,7 +134,7 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
 
       assert has_element?(
                view,
-               "#studio-flash .flash",
+               flash_sel(@surface),
                "The document changed since you loaded it"
              ),
              "A was not told the draft changed"
@@ -153,7 +157,7 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
 
       assert has_element?(
                view,
-               "#studio-flash .flash",
+               flash_sel(@surface),
                "The document changed since you loaded it"
              )
 
@@ -162,7 +166,7 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
       # A now sees C's draft: a second press discards it.
       discard(view)
       assert draft_title(ctx) == nil
-      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
+      assert has_element?(view, flash_sel(@surface), "Draft discarded")
     end
 
     test "#{surface}: after a heard save from B, a discard discards B's draft", ctx do
@@ -172,7 +176,7 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
       discard(view)
 
       assert draft_title(ctx) == nil, "the draft A was shown was not discarded"
-      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
+      assert has_element?(view, flash_sel(@surface), "Draft discarded")
     end
 
     test "#{surface}: a discard after A's own edit still discards", ctx do
@@ -183,7 +187,7 @@ defmodule BarkparkWeb.Studio.DeskDiscardRevFenceTest do
       discard(view)
 
       assert draft_title(ctx) == nil, "A's own draft was not discarded"
-      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
+      assert has_element?(view, flash_sel(@surface), "Draft discarded")
     end
   end
 end
