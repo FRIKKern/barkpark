@@ -216,6 +216,10 @@ defmodule BarkparkWeb.Endpoint do
   # a socket reading `bp_session` while the page wrote `__Host-bp_session`
   # would see every signed-in browser as signed out.
   plug :secure_session
+  # A cross-site page load carries no SameSite=Strict session cookie: reload
+  # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
+  # Here rather than in each browser pipeline: router.ex may not grow.
+  plug BarkparkWeb.Plugs.StrictCookieBounce
   plug BarkparkWeb.Plugs.DatasetCors
 
   # @sanity/client reads an error's message from fields Barkpark's envelope

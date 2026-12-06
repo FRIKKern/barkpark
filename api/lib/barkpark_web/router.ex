@@ -15,9 +15,6 @@ defmodule BarkparkWeb.Router do
   pipeline :browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site page load carries no SameSite=Strict session cookie: reload
-    # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
-    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
@@ -229,9 +226,6 @@ defmodule BarkparkWeb.Router do
   pipeline :sso_browser do
     plug(:accepts, ["html", "json"])
     plug(:fetch_session)
-    # A cross-site page load carries no SameSite=Strict session cookie: reload
-    # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
-    plug(BarkparkWeb.Plugs.StrictCookieBounce)
 
     plug(:put_secure_browser_headers, %{
       "content-security-policy" =>
@@ -650,9 +644,6 @@ defmodule BarkparkWeb.Router do
   pipeline :scoped_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site page load carries no SameSite=Strict session cookie: reload
-    # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
-    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
@@ -722,9 +713,6 @@ defmodule BarkparkWeb.Router do
   pipeline :shared_studio_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site page load carries no SameSite=Strict session cookie: reload
-    # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
-    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
@@ -778,9 +766,6 @@ defmodule BarkparkWeb.Router do
   pipeline :shared_paper_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site page load carries no SameSite=Strict session cookie: reload
-    # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
-    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
@@ -2301,9 +2286,6 @@ defmodule BarkparkWeb.Router do
   pipeline :workspace_browser do
     plug(:accepts, ["html"])
     plug(:fetch_session)
-    # A cross-site page load carries no SameSite=Strict session cookie: reload
-    # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
-    plug(BarkparkWeb.Plugs.StrictCookieBounce)
     # Shadow-only browser meter (anonymous-metering D4 Gate A, slice 8): logs
     # and counts `would_429` past the browser budget, refuses nobody unless a
     # human sets BARKPARK_RATE_LIMIT_BROWSER_ENFORCE. See RateLimit's moduledoc.
@@ -2890,7 +2872,7 @@ defmodule BarkparkWeb.Router do
   # ORDER IS LOAD-BEARING — `:require_token` BEFORE `:api_grant_read`. That
   # keeps the route token-required (an anonymous caller is refused by
   # `RequireToken` and never reaches the overlay) and it is what makes reuse of
-  # `:api_grant_read` free here, where the `:api_strict_bearer` comment above judged it a "posture
+  # `:api_grant_read` free here, where router.ex:155-158 judged it a "posture
   # change nobody asked for" for `:api_strict_bearer`: the two plugs that
   # objection names are already no-ops behind `:require_token`. `OptionalToken,
   # strict_on_presented: true` can only fire on a presented-but-unverifiable

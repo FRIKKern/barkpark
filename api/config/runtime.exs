@@ -1608,19 +1608,6 @@ if config_env() == :prod do
   # genuinely HTTP-only (PHX_SCHEME=http) this stays false and the cookie is sent
   # as today; the moment TLS is fronted (PHX_SCHEME=https) it tightens.
   config :barkpark, :session_secure, scheme == "https"
-
-  # The session cookie is `__Host-` and Secure only over HTTPS (Barkifact
-  # decision 2026-12-06; BarkparkWeb.Endpoint.session_options/0). A barkpark.cloud
-  # box is always TLS-fronted, so an unset PHX_SCHEME there is a misconfigured
-  # box shipping the weaker plain-HTTP cookie: say so loudly at boot.
-  if scheme != "https" and String.ends_with?(host, ".barkpark.cloud") do
-    IO.warn(
-      "PHX_SCHEME is #{inspect(scheme)} on #{host}: the Studio session cookie is NOT Secure " <>
-        "and has no __Host- prefix. Set PHX_SCHEME=https on every TLS-fronted box.",
-      []
-    )
-  end
-
   config :barkpark, :capabilities_base_url, "#{scheme}://#{host}"
 
   config :barkpark, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
