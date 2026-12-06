@@ -15,7 +15,9 @@
 # `api/lib/barkpark_web/endpoint.ex`. The runtime half of this check is
 # `api/test/barkpark_web/studio_cookie_scope_test.exs`, which reads the real
 # `Set-Cookie` headers. This half is the static tripwire, so a new cookie can't
-# arrive on a route that test doesn't drive.
+# arrive on a route that test doesn't drive. A static grep can be dodged
+# (`"set" <> "-cookie"`); the runtime test, which reads the headers actually
+# sent, is the guard of record.
 #
 # THE ONE NAMED EXCEPTION. The vendored Phoenix LiveView client
 # (`api/priv/static/assets/phoenix_live_view.js`) sets two framework cookies
@@ -89,7 +91,11 @@ check() {
 
   # Any `set-cookie` in executable code, in any case and on any line of a
   # multi-line call; reading or deleting the header is not setting one.
-  out="$(hits "$lib" 'put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]' | grep -vE '(delete|get)_resp_header' || true)"
+  # Reading or deleting the header is not setting one: those CALLS are cut out
+  # of the line before it is tested, so a set on the same line still counts.
+  out="$(hits "$lib" 'put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]' \
+    | sed -E 's/(delete|get)_resp_header[(][^)]*[)]//g' \
+    | grep -iE '^[^:]*:[^:]*:.*(put_resp_cookie|set-cookie)' || true)"
   if [ -n "$out" ]; then
     echo "cookie-scope-check: a cookie is set outside the session (rule 1):" >&2
     printf '%s\n' "$out" >&2; bad=1
@@ -202,6 +208,9 @@ end' "a second Plug.Session"
   end
 end' "a multi-line upper-case set-cookie header"
   plant "$tmp/lib/bad5.html.heex" '<script>document.cookie = "sid=1; domain=.barkpark.cloud"</script>' "a template script cookie"
+  plant "$tmp/lib/bad6.ex" 'defmodule B6 do
+  def f(conn), do: conn |> delete_resp_header("x") |> put_resp_header("set-cookie", "sid=1")
+end' "a set-cookie on the same line as a delete"
   plant "$tmp/lib/bad3.ex" 'defmodule B3 do
   def f(conn), do: Plug.Conn.put_resp_header(conn, "set-cookie", "sid=1; Domain=.barkpark.cloud")
 end' "a hand-written set-cookie header"
@@ -234,7 +243,7 @@ end' "a hand-written set-cookie header"
   set -e
   [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: missing script roots exited 0." >&2; exit 1; }
 
-  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 10 planted wider cookies fail; an empty tree and missing script roots refuse)"
+  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 11 planted wider cookies fail; an empty tree and missing script roots refuse)"
 }
 
 if [ "${1:-}" = "--selftest" ]; then

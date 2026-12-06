@@ -1,7 +1,7 @@
 defmodule BarkparkWeb.Plugs.StrictCookieBounce do
   @moduledoc """
-  Keeps a `SameSite=Strict` session working for cross-site landings, without
-  letting a link act as the signed-in user or sign them out.
+  Keeps a `SameSite=Strict` session working for cross-site landings, and
+  keeps a cross-site link from signing anyone out.
 
   The Studio session cookie is `SameSite=Strict` (see `BarkparkWeb.Endpoint`).
   A browser does not SEND a Strict cookie on a navigation another site
@@ -14,36 +14,41 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
 
   ## What it does
 
-  For a cross-site, cookie-less top-level page load (`GET` with
+  A cross-site, cookie-less top-level page load (`GET` with
   `Sec-Fetch-Site: cross-site`, `Sec-Fetch-Mode: navigate`,
-  `Sec-Fetch-Dest: document`, and no session cookie), one of two things:
+  `Sec-Fetch-Dest: document`, and no session cookie) gets a tiny `200` page
+  (`no-store`) that reloads the SAME URL from this origin with
+  `location.replace` (with scripts off, a plain "Continue" link: an automatic
+  refresh could loop in a context with no real origin). The reload is same-origin, so the browser sends the Strict cookie
+  and the real route runs as it would have under `SameSite=Lax`: Studio, the
+  sign-in pages and their forms (whose CSRF token then matches the stored
+  session), the SSO starts and callbacks, magic, ticket and grant links
+  (which keep `return_to`), public pages. And because the real route runs
+  WITH the cookie, a signed-out render can never write a fresh session over
+  the signed-in one.
 
-    * **Bounce** (the default). The answer is a tiny `200` page (`no-store`)
-      that reloads the SAME URL from this origin with `location.replace`
-      (a `<meta http-equiv="refresh">` fallback when scripts are off). That
-      reload is same-origin, so the browser sends the Strict cookie and the
-      real route runs as it would have under `SameSite=Lax`: Studio, the
-      sign-in pages and their forms (whose CSRF token then matches the stored
-      session), the SSO starts and callbacks, magic and ticket links (which
-      keep `return_to`), public pages.
-    * **Run signed out, writing nothing** (`configure_session(ignore: true)`)
-      for the few GETs that ACT AS the signed-in user and must never be
-      started by another site: `/grant/:token` (claiming a grant joins a
-      workspace). A Barkifact page can open links (its frame allows popups),
-      so these never get the cookie from a cross-site start, and the
-      `ignore` keeps their signed-out render from replacing the session.
-      `never_bounce?/1` is the list.
+  So for a top-level GET navigation, Strict plus the bounce behaves exactly
+  like today's `Lax`. Strict still holds for every non-GET, every
+  subresource, fetch and frame request, and every request a page inside an
+  opaque sandboxed frame makes itself. A popup or top-level navigation such a
+  page starts is a GET navigation like any other, and gets the Lax behaviour.
 
-  So for a GET navigation, Strict plus the bounce behaves like `Lax` (today's
-  behaviour) everywhere except the never-bounce GETs, where it is stricter.
-  Every non-GET, every subresource, fetch and frame request, and every
-  request from an opaque-origin sandboxed frame keeps the full Strict rule.
+  It cannot loop:
 
-  It cannot loop: the reload is started by this origin's own document, so its
-  `Sec-Fetch-Site` is `same-origin`. The page also keeps a per-tab marker
-  keyed by the URL and shows a plain "Continue" link instead of reloading the
-  SAME URL a second time within 10 seconds, should a browser ever report it
-  otherwise.
+    * the reload is started by this origin's own document, so its
+      `Sec-Fetch-Site` is `same-origin`;
+    * a page that has no real origin (a popup that inherited a frame's
+      sandbox: `window.origin` is `"null"` and storage throws) would reload as
+      cross-site forever, so it shows a plain "Continue to Barkpark" link
+      instead and never reloads;
+    * a per-tab marker keyed by the URL shows the same link instead of
+      reloading the SAME URL a second time within 10 seconds.
+
+  Cost: a cross-site visit from mail or a search engine to a public page
+  takes one extra same-origin round trip, and the real page sees this origin
+  as its referrer. Crawlers send no `Sec-Fetch-*`, so they are untouched.
+  Browsers without `Sec-Fetch-*` (Safari before 16.4) are not bounced; they
+  get plain Strict behaviour.
 
   ## What it never does
 
@@ -70,21 +75,10 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
 
   @impl true
   def call(%Plug.Conn{method: "GET"} = conn, _opts) do
-    cond do
-      not cross_site_landing?(conn) or has_session_cookie?(conn) -> conn
-      never_bounce?(conn.path_info) -> configure_session(conn, ignore: true)
-      true -> bounce(conn)
-    end
+    if cross_site_landing?(conn) and not has_session_cookie?(conn), do: bounce(conn), else: conn
   end
 
   def call(conn, _opts), do: conn
-
-  @doc """
-  The GETs that act as the signed-in user and so are never bounced: they run
-  signed out on a cross-site start and write no session.
-  """
-  def never_bounce?(["grant", _token]), do: true
-  def never_bounce?(_), do: false
 
   @doc false
   def cross_site_landing?(conn) do
@@ -131,14 +125,14 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounce do
     <!doctype html>
     <html lang="en"><head><meta charset="utf-8">
     <meta name="robots" content="noindex">
-    <noscript><meta http-equiv="refresh" content="0"></noscript>
     <title>Barkpark</title></head>
     <body><p id="m">Opening Barkpark…</p>
+    <noscript><p><a href="">Continue to Barkpark</a></p></noscript>
     <script nonce="#{nonce}">
     (function () {
-      var k = "bp-strict-bounce:" + location.href, now = Date.now(), last = 0;
-      try { last = Number(sessionStorage.getItem(k)) || 0; sessionStorage.setItem(k, String(now)); } catch (e) {}
-      if (now - last < 10000) {
+      var k = "bp-strict-bounce:" + location.href, now = Date.now(), last = 0, opaque = false;
+      try { last = Number(sessionStorage.getItem(k)) || 0; sessionStorage.setItem(k, String(now)); } catch (e) { opaque = true; }
+      if (opaque || window.origin === "null" || now - last < 10000) {
         var a = document.createElement("a");
         a.href = location.href; a.textContent = "Continue to Barkpark";
         var m = document.getElementById("m"); m.textContent = ""; m.appendChild(a);

@@ -1,8 +1,7 @@
 defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
   @moduledoc """
   A cross-site, cookie-less page load is reloaded once from this origin so the
-  Strict session cookie rides it, except the GETs that act as the user, which
-  run signed out and write no session. Nothing else is touched.
+  Strict session cookie rides it. Nothing else is touched.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -44,7 +43,7 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
     refute conn.resp_body =~ "acme"
   end
 
-  test "sign-in, SSO, forms, Studio and public pages are all bounced" do
+  test "sign-in, SSO, forms, grant links, Studio and public pages are all bounced" do
     for path <- [
           "/",
           "/login",
@@ -63,18 +62,12 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
           "/v1/auth/social/github/callback",
           "/papers/some-paper",
           "/s/abc",
+          "/grant/abc",
           "/a/abc"
         ] do
       conn = build_conn(:get, path) |> landing("cross-site") |> StrictCookieBounce.call([])
       assert bounced?(conn), "#{path} was not bounced"
     end
-  end
-
-  test "a GET that acts as the user is never bounced, and writes no session" do
-    conn = build_conn(:get, "/grant/abc") |> landing("cross-site") |> StrictCookieBounce.call([])
-
-    refute conn.halted
-    assert conn.private[:plug_session_info] == :ignore
   end
 
   test "a request that carries the session cookie passes through" do
@@ -85,14 +78,21 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
       |> StrictCookieBounce.call([])
 
     refute conn.halted
-    refute conn.private[:plug_session_info] == :ignore
+  end
+
+  test "the page never reloads where it has no real origin, and needs no meta refresh" do
+    page = StrictCookieBounce.page("n0nce")
+
+    assert page =~ ~s(window.origin === "null")
+    assert page =~ "catch (e) { opaque = true; }"
+    refute page =~ "http-equiv"
+    assert page =~ ~s(<noscript><p><a href="">Continue to Barkpark</a></p></noscript>)
   end
 
   test "same-origin, same-site and typed-URL navigations pass through (no loop)" do
     for site <- ["same-origin", "same-site", "none"] do
       conn = build_conn(:get, "/studio") |> landing(site) |> StrictCookieBounce.call([])
       refute conn.halted, "#{site} was bounced"
-      refute conn.private[:plug_session_info] == :ignore
     end
   end
 
@@ -120,12 +120,5 @@ defmodule BarkparkWeb.Plugs.StrictCookieBounceTest do
     for path <- ["/login", "/v1/auth/oidc/acme/callback?state=s&code=c"] do
       assert conn |> nav("cross-site") |> get(path) |> bounced?(), "#{path} was not bounced"
     end
-  end
-
-  test "through the router: a cross-site /grant/:token sets no cookie", %{conn: conn} do
-    resp = conn |> nav("cross-site") |> get("/grant/abc")
-
-    refute bounced?(resp)
-    assert get_resp_header(resp, "set-cookie") == []
   end
 end
