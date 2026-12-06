@@ -12,6 +12,10 @@ import { boxed, fieldsFor } from './fields.ts'
 
 export let moreBelow = false
 export let followed = ''
+export function resetDocument() {
+  followed = ''
+  moreBelow = false
+}
 export function documentPane(frame: Frame, r: Rect, focused: boolean) {
   const c = C()
   const d = current()

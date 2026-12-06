@@ -9,8 +9,10 @@ import {
   DATASETS,
   type Overlay,
   current,
+  discard,
   edit,
   newPost,
+  nextCopyId,
   openAt,
   publish,
   state,
@@ -96,7 +98,7 @@ export function entries(): { title: string; items: Entry[]; query: boolean } {
           {
             label: 'Discard changes',
             run: () => {
-              if (d) d.changed = false
+              if (d) discard(d)
               closeOverlay()
               toast('Changes discarded')
             },
@@ -107,10 +109,11 @@ export function entries(): { title: string; items: Entry[]; query: boolean } {
               if (d)
                 state.docs.unshift({
                   ...d,
-                  id: `${d.id}-copy`,
+                  id: nextCopyId(d.id),
                   title: `${d.title} (copy)`,
                   published: false,
                   changed: true,
+                  live: undefined,
                 })
               closeOverlay()
               toast('Duplicated')

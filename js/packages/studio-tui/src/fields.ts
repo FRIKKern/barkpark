@@ -37,6 +37,9 @@ export function boxed(
 }
 
 export let imageAt = 0
+export function resetFields() {
+  imageAt = 0
+}
 export function fieldsFor(d: Doc): FieldDef[] {
   const c = C()
   const content: FieldDef[] = [
