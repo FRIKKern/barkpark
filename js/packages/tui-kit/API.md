@@ -12,7 +12,7 @@ Kit.Surface(frame, { surface: 'raised', rect }, () => panel())          // a nes
 - `skin` is one of neutral, evergreen, charple, ember, fjord, iris; `scheme` is light or dark; `surface` is base, raised, sunken or inverse; `corner` is soft, stitch, round or square. The app owns each value and passes it each frame. A `system` scheme is the app's call (planned helper: `systemScheme()`).
 - **tui's own components:** tui sets its `Theme` once per app (`runApp({ theme })`), and a tui `Theme` has no ground or surface. So the app passes `kitTheme(skin, scheme)` to `runApp`, and `Kit.Root` checks that it matches. A switch of skin or scheme re-creates the theme. tui components inside a `Kit.Surface` take the kit's colours but do not paint that surface's ground.
 - `useKit(frame)` returns the `KitTheme`: the palette as `--ui-*` and `--bark-*` names in camelCase as `#rrggbb`, plus the corner. It is named apart from tui's `Theme`.
-- **Status:** `withKit(frame, view, body)` is today's provider (src/kit.ts). It scopes the theme to its body and draws the overlays after it. `Kit.Root` is planned to take its place. The module state `K` behind it is internal and not exported.
+- **Status:** `withKit(frame, view, body)` is today's provider (src/kit.ts). It scopes the theme to its body and draws the overlays after it. `Kit.Root` is planned to take its place. The module state `K` behind it is internal: the entry does not export it. `@barkpark/tui-kit/internal` exposes it and the paint helpers (`put`, `fill`, `box`) for apps that draw their own cells until the app blocks land; that subpath may change without notice.
 
 ## 2. A part is a primitive
 
