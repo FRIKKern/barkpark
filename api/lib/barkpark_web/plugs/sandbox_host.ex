@@ -20,14 +20,18 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
     * **No Studio.** The request never reaches `Plug.Static`, the session,
       the router or the request logger. A capability token in the path is
       therefore never written to the Phoenix request log either.
-    * **Always sandboxed.** When the handler sets no `content-security-policy`,
-      the response gets the floor `sandbox; default-src 'none'; …`. When it
-      sets one WITHOUT a `sandbox` directive, `; sandbox` is appended. A page
+    * **Always sandboxed, never same-origin.** When the handler sets no
+      `content-security-policy`, the response gets the floor
+      `sandbox; default-src 'none'; …`. When it sets one, its `sandbox`
+      directive is kept (or added) and any `allow-same-origin` in it is
+      removed, because the family shares Studio's site. A page
       opened top-level skips the iframe's `sandbox` attribute, so the header
       is what keeps every byte served here in an opaque origin: no
       `document.cookie` on the parent domain, no same-site requests with a
-      real origin. `nosniff` and `referrer-policy: no-referrer` are always set.
-    * **A raising handler** gets a plain, guarded 500, not the app's error page.
+      real origin. `nosniff` and `referrer-policy: no-referrer` are set last,
+      after the handler, so it can't remove them.
+    * **A failing handler** (raise, throw, exit, or a non-conn return) gets a
+      plain, guarded 500, not the app's error page.
 
   Phoenix's socket routes (`/live`, `/socket`, `/quiz`, the pulse socket) are
   dispatched before any Endpoint plug, so they are not stopped here. They
@@ -64,39 +68,49 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
   @doc "The CSP a sandbox-host response gets when its handler sets none."
   def floor_csp, do: @floor_csp
 
+  # Registered FIRST, so it runs LAST of every before_send: whatever the
+  # handler set or removed, these are the response's final headers.
   defp guard(conn) do
-    conn
-    |> put_resp_header("x-content-type-options", "nosniff")
-    |> put_resp_header("referrer-policy", "no-referrer")
-    |> register_before_send(fn conn ->
+    register_before_send(conn, fn conn ->
       conn = %{conn | resp_cookies: %{}}
-      conn = delete_resp_header(conn, "set-cookie")
 
-      put_resp_header(conn, "content-security-policy", sandboxed_csp(conn))
+      conn
+      |> delete_resp_header("set-cookie")
+      |> put_resp_header("x-content-type-options", "nosniff")
+      |> put_resp_header("referrer-policy", "no-referrer")
+      |> put_resp_header("content-security-policy", sandboxed_csp(conn))
     end)
   end
 
   @doc false
-  # The handler's CSP with a `sandbox` directive guaranteed, or the floor.
+  # The handler's CSP with a `sandbox` directive guaranteed (or the floor), and
+  # never `allow-same-origin` in it: the family shares Studio's site, so a
+  # page there must not get a real origin. A later family on its own
+  # registrable domain (`{label}.barkpark.media`) is where that may change.
   def sandboxed_csp(conn) do
     case get_resp_header(conn, "content-security-policy") do
-      [] ->
-        @floor_csp
-
-      [csp | _] ->
-        if has_sandbox_directive?(csp),
-          do: csp,
-          else: String.trim_trailing(csp, ";") <> "; sandbox"
+      [] -> @floor_csp
+      [csp | _] -> csp |> String.split(";") |> Enum.map(&String.trim/1) |> sandbox_directives()
     end
   end
 
-  defp has_sandbox_directive?(csp) do
-    csp
-    |> String.split(";")
-    |> Enum.any?(fn d ->
-      d |> String.trim() |> String.downcase() |> String.split() |> List.first() == "sandbox"
-    end)
+  defp sandbox_directives(directives) do
+    {sandbox, others} =
+      directives
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.split_with(&(directive_name(&1) == "sandbox"))
+
+    tokens =
+      sandbox
+      |> Enum.flat_map(&(&1 |> String.split() |> tl()))
+      |> Enum.reject(&(String.downcase(&1) == "allow-same-origin"))
+      |> Enum.uniq()
+
+    Enum.join(others ++ [Enum.join(["sandbox" | tokens], " ")], "; ")
   end
+
+  defp directive_name(d),
+    do: d |> String.split() |> List.first() |> to_string() |> String.downcase()
 
   defp dispatch(conn, {:page, label}, opts) do
     case handler(opts) do
@@ -115,16 +129,43 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
     end
   end
 
+  # A raise, a throw or an exit in the handler answers a guarded plain 500
+  # here, never the app's error page; a handler that returns something other
+  # than a conn is treated the same. When the handler already sent its
+  # response before failing, nothing more is sent.
   defp serve(module, conn, label) do
-    module.serve(conn, label)
-  rescue
-    e ->
-      Logger.error("[SandboxHost] #{inspect(module)}.serve/2 raised: " <> Exception.message(e))
+    case module.serve(conn, label) do
+      %Plug.Conn{} = served -> served
+      other -> failed(conn, module, "returned #{inspect(other)}")
+    end
+  catch
+    kind, reason ->
+      failed(conn, module, Exception.format_banner(kind, reason))
+  end
 
+  defp failed(conn, module, why) do
+    Logger.error("[SandboxHost] #{inspect(module)}.serve/2 #{why}")
+
+    if already_sent?() do
+      %{conn | state: :sent}
+    else
       conn
       |> put_resp_header("cache-control", "no-store")
       |> put_resp_content_type("text/plain", "utf-8")
       |> send_resp(500, "Something went wrong.")
+    end
+  end
+
+  # Plug tells the owner process `{:plug_conn, :sent}` when a response goes
+  # out. Peek for it without consuming it.
+  defp already_sent? do
+    receive do
+      {:plug_conn, :sent} = msg ->
+        send(self(), msg)
+        true
+    after
+      0 -> false
+    end
   end
 
   defp not_found(conn) do
@@ -136,5 +177,5 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
 
   # A handler that forgot to send still must not fall through to Studio.
   defp ensure_halted(%Plug.Conn{state: :unset} = conn), do: conn |> not_found() |> halt()
-  defp ensure_halted(conn), do: halt(conn)
+  defp ensure_halted(%Plug.Conn{} = conn), do: halt(conn)
 end

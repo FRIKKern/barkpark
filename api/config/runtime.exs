@@ -1656,11 +1656,32 @@ if config_env() == :prod do
   # `{label}.barkpark.media` once that domain exists) and `off` turns it off.
   # A template that doesn't parse, or one whose family holds the Studio host,
   # refuses the boot; a check_origin entry that covers the family is warned.
+  # An EXPLICIT BARKPARK_SANDBOX_HOST that is wrong refuses the boot. The
+  # DERIVED default never does: a PHX_HOST the template can't use (a port, an
+  # IP literal, an underscore) turns the family off with a warning, because
+  # refusing would take down a box over an env var nobody changed.
   sandbox_host =
     case System.get_env("BARKPARK_SANDBOX_HOST") do
-      "off" -> nil
-      value when is_binary(value) and value != "" -> String.trim(value)
-      _ -> "{label}.media.#{host}"
+      "off" ->
+        nil
+
+      value when is_binary(value) and value != "" ->
+        String.trim(value)
+
+      _ ->
+        derived = "{label}.media.#{String.trim(host)}"
+
+        if BarkparkWeb.SandboxHost.suffix(derived) do
+          derived
+        else
+          IO.warn(
+            "PHX_HOST #{inspect(host)} gives no usable sandbox host family; it is off. " <>
+              "Set BARKPARK_SANDBOX_HOST={label}.media.<host> to turn it on.",
+            []
+          )
+
+          nil
+        end
     end
 
   for origin <- BarkparkWeb.SandboxHost.validate!(sandbox_host, host, check_origin) do
@@ -2127,7 +2148,7 @@ if config_env() != :prod do
 
     value when is_binary(value) and value != "" ->
       template = String.trim(value)
-      BarkparkWeb.SandboxHost.validate!(template, System.get_env("PHX_HOST"), [])
+      BarkparkWeb.SandboxHost.validate!(template, System.get_env("PHX_HOST") || "localhost", [])
       config :barkpark, :sandbox_host, template
 
     _ ->

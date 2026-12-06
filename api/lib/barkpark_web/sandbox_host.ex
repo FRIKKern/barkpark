@@ -167,7 +167,7 @@ defmodule BarkparkWeb.SandboxHost do
   defp origin_covers_family?(origin, suffix) when is_binary(origin) do
     host =
       origin
-      |> String.replace(~r{\A[a-z]+:}, "")
+      |> String.replace(~r{\A[a-z]+:}i, "")
       |> String.trim_leading("/")
       |> String.split([":", "/"], parts: 2)
       |> hd()

@@ -128,6 +128,7 @@ defmodule BarkparkWeb.Endpoint do
   # (deploy/instance-deploy.sh, sync_static_siblings) builds those siblings for
   # every `assets/*.js|css` and keeps them in step with the checkout; a file
   # without one is served as-is. Off in dev, where the files are edited live.
+
   # FIRST: a request for the sandbox host family (`<label>.media.<host>`,
   # `BarkparkWeb.SandboxHost`) is answered here and halts, before the static
   # files, the session, the request log or the router can run. Those hosts

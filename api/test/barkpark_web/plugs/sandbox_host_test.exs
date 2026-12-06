@@ -41,6 +41,27 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     def serve(_conn, _label), do: raise("boom")
   end
 
+  defmodule ThrowingHandler do
+    @moduledoc false
+    def serve(_conn, _label), do: throw(:nope)
+  end
+
+  defmodule SameOriginHandler do
+    @moduledoc false
+    import Plug.Conn
+
+    def serve(conn, _label) do
+      conn
+      |> put_resp_header(
+        "content-security-policy",
+        "sandbox allow-scripts allow-same-origin allow-popups; default-src 'none'"
+      )
+      |> delete_resp_header("x-content-type-options")
+      |> put_resp_header("referrer-policy", "unsafe-url")
+      |> send_resp(200, "page")
+    end
+  end
+
   defp frame(path, host \\ "abc.media.localhost") do
     %{scoped_conn() | host: host} |> get(path)
   end
@@ -82,7 +103,7 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     assert get_resp_header(conn, "set-cookie") == []
 
     assert get_resp_header(conn, "content-security-policy") == [
-             "sandbox allow-scripts; default-src 'none'"
+             "default-src 'none'; sandbox allow-scripts"
            ]
   end
 
@@ -106,6 +127,30 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     assert conn.resp_body == "Something went wrong."
     assert get_resp_header(conn, "set-cookie") == []
     assert get_resp_header(conn, "content-security-policy") == [SandboxHost.floor_csp()]
+  end
+
+  test "allow-same-origin is stripped, and nosniff/no-referrer can't be undone by a handler" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: SameOriginHandler)
+
+    assert get_resp_header(conn, "content-security-policy") == [
+             "default-src 'none'; sandbox allow-scripts allow-popups"
+           ]
+
+    assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+    assert get_resp_header(conn, "referrer-policy") == ["no-referrer"]
+  end
+
+  test "a throwing handler gets the guarded 500 too" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: ThrowingHandler)
+
+    assert conn.status == 500
+    assert conn.resp_body == "Something went wrong."
   end
 
   test "a handler that sends nothing still 404s and halts" do
