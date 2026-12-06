@@ -166,6 +166,10 @@
     "twoslash.yml": {
       "owner": "studio",
       "why_off_pr": "type-checks docs snippets against the PUBLISHED SDK surface, which only changes on a release."
+    },
+    "next-sanity-site.yml": {
+      "owner": "api",
+      "why_off_pr": "builds the api image and a real next-sanity site and serves it against the booted server, 10+ minutes; CI on PRs only when crucial, so it runs on a path-filtered main push and is fixed forward."
     }
   }
 }
