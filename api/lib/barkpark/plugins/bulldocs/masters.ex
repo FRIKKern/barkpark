@@ -66,10 +66,12 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
 
   `opts`: `:workspace_id` / `:project_id` scope the paper lookup exactly like
   the block-op path; `:title` names the master (defaults to the node's own
-  `title`, else its type); `:doc_id` fixes the new master's id (a caller that
-  must check a write grant on the document BEFORE it exists mints the id). An
-  id that is already taken, in any scope, is `{:error, :doc_id_taken}`: the
-  save creates, it never overwrites.
+  `title`, else its type); `:doc_id` fixes the new master's id (minted when
+  absent; an id already taken in any scope is `{:error, :doc_id_taken}`: the
+  save creates, it never overwrites); `:authorize`, a `fun(type, doc_id) ->
+  boolean`, is asked about the NEW master document before anything is written
+  (a grant-derived caller's grant must admit it, not only the paper), and a
+  `false` is `{:error, :outside_grant}`.
   The master is PUBLISHED by the save (0010 §5a), so a linked instance on a
   published paper renders it for the public reader.
   Returns `{:ok, %Document{}}` (the published row) or `{:error, reason}` —
@@ -83,8 +85,11 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
     with %Document{} = paper <- resolve_paper(slug, dataset, opts),
          {:ok, node} <- find_node(paper, block_id),
          {:ok, tier} <- masterable(node),
-         :ok <- fresh_doc_id(opts[:doc_id]) do
+         doc_id = opts[:doc_id] || Content.Writer.generate_id(@type_name),
+         :ok <- fresh_doc_id(doc_id),
+         :ok <- authorize_new(opts[:authorize], doc_id) do
       attrs = %{
+        "doc_id" => doc_id,
         "title" => opts[:title] || default_title(node),
         "content" => %{
           "tier" => Atom.to_string(tier),
@@ -94,12 +99,6 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
           "node" => node
         }
       }
-
-      attrs =
-        case opts[:doc_id] do
-          id when is_binary(id) -> Map.put(attrs, "doc_id", id)
-          _ -> attrs
-        end
 
       # The caller's context rides along (task-a6307f0d04cf513d): the save
       # PUBLISHES, so a draft-only (`contributor`) seat is refused here as on
@@ -485,7 +484,11 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
     end
   end
 
-  defp fresh_doc_id(nil), do: :ok
+  defp authorize_new(nil, _doc_id), do: :ok
+
+  defp authorize_new(authorize, doc_id) when is_function(authorize, 2) do
+    if authorize.(@type_name, doc_id), do: :ok, else: {:error, :outside_grant}
+  end
 
   defp fresh_doc_id(id) when is_binary(id) do
     ids = [DraftId.published_id(id), DraftId.draft_id(id)]

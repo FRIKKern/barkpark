@@ -57,16 +57,12 @@ defmodule BarkparkWeb.PaperMastersController do
   """
   def create(conn, %{"slug" => slug, "blockId" => block_id} = params) when is_binary(block_id) do
     dataset = requested_dataset(params)
-    master_doc_id = Content.Writer.generate_id(Masters.type_name())
-    opts = save_opts(params, [doc_id: master_doc_id] ++ scope_opts(conn))
+    authorize = &grant_admits_new_master?(conn, dataset, &1, &2)
+    opts = save_opts(params, [authorize: authorize] ++ scope_opts(conn))
 
-    if grant_admits_new_master?(conn, dataset, master_doc_id) do
-      case Masters.save_master(slug, block_id, dataset, opts) do
-        {:ok, %Document{} = master} -> conn |> put_status(:created) |> json(master_json(master))
-        {:error, reason} -> emit_error(conn, reason)
-      end
-    else
-      ErrorResponse.emit_custom(conn, 403, "forbidden", "no grant covers a new master here")
+    case Masters.save_master(slug, block_id, dataset, opts) do
+      {:ok, %Document{} = master} -> conn |> put_status(:created) |> json(master_json(master))
+      {:error, reason} -> emit_error(conn, reason)
     end
   end
 
@@ -178,7 +174,7 @@ defmodule BarkparkWeb.PaperMastersController do
   # a save CREATES and PUBLISHES a new master document, so a grant must admit
   # that document itself, not only the paper it is saved from (the Studio
   # socket asks the same question). A member is unaffected.
-  defp grant_admits_new_master?(conn, dataset, doc_id) do
+  defp grant_admits_new_master?(conn, dataset, type, doc_id) do
     if conn.assigns[:grant_scoped_read] == true do
       with %{grants: grants} when is_list(grants) <- conn.assigns[:caller_context],
            %{id: ws_id} when is_binary(ws_id) <- conn.assigns[:current_workspace],
@@ -187,7 +183,7 @@ defmodule BarkparkWeb.PaperMastersController do
           workspace_id: ws_id,
           project_id: project_id,
           dataset: dataset,
-          type: Masters.type_name(),
+          type: type,
           doc_id: doc_id
         }
 
@@ -316,6 +312,9 @@ defmodule BarkparkWeb.PaperMastersController do
         "unauthorized",
         "no authenticated token on this request"
       )
+
+  defp emit_error(conn, :outside_grant),
+    do: ErrorResponse.emit_custom(conn, 403, "forbidden", "no grant covers a new master here")
 
   defp emit_error(conn, :doc_id_taken),
     do: ErrorResponse.emit_custom(conn, 409, "conflict", "that master id is already taken")

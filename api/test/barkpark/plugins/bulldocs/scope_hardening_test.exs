@@ -166,6 +166,22 @@ defmodule Barkpark.Plugins.Bulldocs.ScopeHardeningTest do
       assert listed.doc_id == Masters.master_id(master)
     end
 
+    test "a save the caller's grant does not admit writes no master", ctx do
+      scope = [workspace_id: ctx.ws.id, project_id: ctx.project.id]
+      {src_slug, src} = seed_paper!([@section], scope)
+      deny = fn type, _doc_id -> type != Masters.type_name() end
+
+      assert {:error, :outside_grant} =
+               Masters.save_master(
+                 src_slug,
+                 "sec",
+                 @dataset,
+                 [authorize: deny] ++ scope_opts(src)
+               )
+
+      assert Masters.list_for_paper(src) == []
+    end
+
     test "a save never overwrites an existing master through a chosen doc_id", ctx do
       scope = [workspace_id: ctx.ws.id, project_id: ctx.project.id]
       {src_slug, src} = seed_paper!([@section], scope)

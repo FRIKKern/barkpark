@@ -385,6 +385,15 @@ defmodule Barkpark.Plugins.Bulldocs.Events do
     end
   end
 
+  @doc """
+  The read scope for a paper's own events, from that paper's scope opts. An
+  unscoped paper's events are unscoped too (every writer stamps the paper's
+  NULL workspace), so `[]` reads the NULL-workspace rows only, never every
+  workspace's events for a same-named goal or slug. Writes keep the opts as-is.
+  """
+  def paper_read_scope([]), do: [workspace_id: :shared_only]
+  def paper_read_scope(scope) when is_list(scope), do: scope
+
   defp scope_exactly(query, %Event{workspace_id: ws, project_id: project}) do
     query
     |> column_eq(:workspace_id, ws)

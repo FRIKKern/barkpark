@@ -613,7 +613,7 @@ defmodule BarkparkWeb.BulldocsLive do
   defp load_rail_events(paper, anonymous_content) do
     case Map.get(anonymous_content, "goal_id") do
       goal_id when is_binary(goal_id) and goal_id != "" ->
-        Events.list_for_goal(goal_id, event_read_scope(paper_scope_opts(paper)))
+        Events.list_for_goal(goal_id, Events.paper_read_scope(paper_scope_opts(paper)))
 
       _ ->
         []
@@ -633,13 +633,6 @@ defmodule BarkparkWeb.BulldocsLive do
   end
 
   defp paper_scope_opts(_), do: []
-
-  # READS only. An unscoped paper's own events are unscoped too (both writers
-  # stamp the paper's NULL workspace), so its rail reads the NULL-workspace
-  # rows and never every workspace's events for a same-named goal or slug.
-  # Writes keep `paper_scope_opts/1` as-is: `[]` stamps nothing.
-  defp event_read_scope([]), do: [workspace_id: :shared_only]
-  defp event_read_scope(scope), do: scope
 
   # The rail's event list names a known event type in the reader's language
   # (ruling 2026-10-10, option (a)): the stored `event_type` and the gitGraph's
@@ -1081,7 +1074,7 @@ defmodule BarkparkWeb.BulldocsLive do
   defp next_simplify_index(slug, scope) do
     count =
       slug
-      |> Events.list_for_paper(event_read_scope(scope))
+      |> Events.list_for_paper(Events.paper_read_scope(scope))
       |> Enum.count(fn event ->
         is_binary(event.branch) and String.starts_with?(event.branch, "simplified-")
       end)
