@@ -16341,3 +16341,35 @@ msgstr "Forkaste endringer?"
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to discard all changes since last published?"
 msgstr "Er du sikker på at du vil forkaste alle endringer siden forrige gang dette dokumentet ble publisert?"
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment"
+msgstr "Legg til kommentar"
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment to %{field}"
+msgstr "Legg til kommentar på %{field}"
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Open comments"
+msgstr "Åpne kommentarer"
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "View comment"
+msgid_plural "View comments"
+msgstr[0] "Vis kommentar"
+msgstr[1] "Vis kommentarer"
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Send comment"
+msgstr "Send kommentar"
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Failed to send."
+msgstr "Klarte ikke å sende."

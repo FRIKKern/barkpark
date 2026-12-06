@@ -441,6 +441,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       }
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.BulkBar.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.SlugInUse.css()) %>
+      <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.FieldComments.css()) %>
     </style>
     """
   end

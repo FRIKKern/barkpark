@@ -1,0 +1,303 @@
+defmodule BarkparkWeb.Studio.Desk.FieldComments do
+  @moduledoc """
+  A field's comments in the desk's form, as the TanStack Studio's
+  (`Comments.tsx` `FieldComments`, Sanity's CommentsField): a button named
+  "Add comment" right after the field's "Field actions", and a composer
+  under it. Once the field has open threads the button is their count,
+  named "Open comments", and it opens the Comments inspector.
+
+  A comment is a `studioComment` document in the open document's dataset,
+  the shape TanStack writes (`lib/comments.ts` `postComment`), so both
+  studios read the same threads: created and published in one batch, with
+  `threadId` its own id and `state` "open". The control is drawn only when
+  the dataset has that schema; TanStack draws it always and its send fails.
+
+  ONE COMPOSER FOR THE FORM. Each field draws its button only; the composer
+  is drawn once (`composer/1`), after `#editor-form` and outside it, so its
+  text never rides the form's autosave. `bp-desk-comments.js` writes the
+  opening button's field and title on it and places it under that button.
+  The server trusts none of it: `desk-comment-post` names a field, checked
+  against the open document's schema, and the document, type and dataset
+  are the pane's (`PostIdentity`), never the page's.
+
+  The post is a `:write` event (`Caps`): a read seat cannot post here, even
+  where the schema's `readerWrites` would let it through the API.
+
+  Threads are read once per document (`follow/1`) and again after a post.
+  """
+  use Phoenix.Component
+  use Gettext, backend: BarkparkWeb.Gettext
+
+  import Phoenix.LiveView, only: [push_event: 3]
+
+  alias Barkpark.Content
+  alias Barkpark.Content.DraftId
+  alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.Desk.HistoryPanel
+  alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.StudioLive.PostIdentity
+  alias BarkparkWeb.Studio.StudioLive.Shared
+  alias Phoenix.LiveView.JS
+
+  @type_name "studioComment"
+  @composer_id "field-comment-composer"
+  @posted "desk:comment-posted"
+  @toast "desk:field-toast"
+  @limit 1000
+  # TanStack's mention: an @ before an email address (`comment-threads.ts`).
+  @mention ~r/@([^\s@]+@[^\s@]+\.[^\s@.,;:!?)]+)/u
+
+  @doc "The comment type's name."
+  def type_name, do: @type_name
+
+  # ── Drawing ────────────────────────────────────────────────────────────────
+
+  attr :name, :string, required: true, doc: "the field's name in the schema"
+  attr :title, :string, required: true, doc: "the field's title, for the composer's label"
+  attr :count, :integer, default: 0, doc: "the field's open threads"
+  attr :href, :string, default: nil, doc: "where the count leads: the Comments inspector"
+
+  @doc """
+  A field's comment button: "Add comment", or the count of its open
+  threads. One id for both, so the button a post turns into the count
+  keeps the focus.
+  """
+  def control(assigns) do
+    assigns = assign(assigns, composer: @composer_id, keep: JS.ignore_attributes(["style"]))
+
+    ~H"""
+    <div class="field-comments" data-has={@count > 0}>
+      <button
+        :if={@count > 0}
+        type="button"
+        id={"field-comments-#{@name}-button"}
+        class="comment-count"
+        aria-label={gettext("Open comments")}
+        title={ngettext("View comment", "View comments", @count)}
+        phx-click={@href && JS.patch(@href)}
+        data-desk-comment-field={@name}
+      ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
+      <button
+        :if={@count == 0}
+        type="button"
+        id={"field-comments-#{@name}-button"}
+        class="icon-btn comment-add"
+        popovertarget={@composer}
+        aria-label={gettext("Add comment")}
+        data-tip={gettext("Add comment")}
+        phx-mounted={@keep}
+        data-desk-comment-field={@name}
+        data-desk-comment-title={@title}
+      ><svg width="25" height="25" viewBox="0 0 25 25" fill="none" aria-hidden="true"><path d="M13 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5H9.5V20.5L13.5 16.5H16.5C17.6046 16.5 18.5 15.6046 18.5 14.5V12M15 6.5H22M18.5 10V3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" /></svg></button>
+    </div>
+    """
+  end
+
+  attr :identity, :string,
+    required: true,
+    doc: "the open document's post identity (`PostIdentity`)"
+
+  @doc """
+  The form's one composer, opened by every field's Add comment. The field
+  it is for and its label are the browser's to write (`bp-desk-comments.js`);
+  a patch leaves them alone.
+  """
+  def composer(assigns) do
+    assigns =
+      assign(assigns,
+        id: @composer_id,
+        key: PostIdentity.key(),
+        label: gettext("Add comment to %{field}", field: "%{field}")
+      )
+
+    ~H"""
+    <div id={@id} popover class="dk-comment-popover" data-desk-comment-composer>
+      <form phx-submit="desk-comment-post" class="dk-composer" data-desk-label={@label}>
+        <input type="hidden" name={@key} value={@identity} />
+        <input type="hidden" name="field" value="" phx-mounted={JS.ignore_attributes(["value"])} data-desk-comment-for />
+        <textarea
+          name="message"
+          rows="1"
+          autofocus
+          aria-label={gettext("Add comment")}
+          phx-mounted={JS.ignore_attributes(["aria-label", "placeholder"])}
+        ></textarea>
+        <button type="submit" class="icon-btn" aria-label={gettext("Send comment")} title={gettext("Send comment")}>
+          <svg width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l13 6-13 6 2-6zM8.5 12.5h11" /></svg>
+        </button>
+      </form>
+    </div>
+    """
+  end
+
+  @doc """
+  What `FieldSlots` hands a field's control: its open thread count and
+  where the count leads. nil when the dataset has no comment schema, or for
+  a field with no name.
+  """
+  @spec of(map(), String.t() | nil) :: map() | nil
+  def of(%{desk_comments: %{on: true, open: open}} = assigns, name) when is_binary(name),
+    do: %{count: Map.get(open, name, 0), href: href(assigns)}
+
+  def of(_assigns, _name), do: nil
+
+  @doc "Whether the open document takes comments: the composer is drawn."
+  def on?(assigns), do: match?(%{on: true}, assigns[:desk_comments])
+
+  defp href(%{chain: [_ | _] = chain, base: base} = assigns) do
+    perspective = Panes.perspective(assigns[:desk_uri])
+
+    HistoryPanel.path(chain, length(chain) - 1, base, perspective, %{
+      inspect: "comments",
+      rev: nil
+    })
+  end
+
+  defp href(_assigns), do: nil
+
+  # ── Threads ────────────────────────────────────────────────────────────────
+
+  @doc """
+  The open document's threads, read when the pane opens another document
+  or the dataset gains or loses the comment schema; an answer for the same
+  one reads nothing. Whether the schema is there is the desk's own list of
+  the dataset's types (`desk.menus`, read with the tree): no query.
+  """
+  def follow(%{assigns: %{editing: {_dataset, _type, _id} = doc}} = socket) do
+    key = {doc, schema?(socket.assigns)}
+
+    case socket.assigns[:desk_comments] do
+      %{key: ^key} -> socket
+      _ -> assign(socket, :desk_comments, read(socket, key))
+    end
+  end
+
+  def follow(socket), do: assign(socket, :desk_comments, nil)
+
+  defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
+  defp schema?(_assigns), do: false
+
+  defp read(_socket, {_doc, false} = key), do: %{key: key, on: false, open: %{}}
+
+  defp read(socket, {{dataset, type, id}, true} = key) do
+    opts =
+      ScopeHelpers.scope_opts(socket) ++
+        [
+          perspective: :drafts,
+          limit: @limit,
+          filter_map: %{"documentId" => DraftId.published_id(id)}
+        ]
+
+    open = @type_name |> Content.list_documents(dataset, opts) |> open_counts(type)
+    %{key: key, on: true, open: open}
+  end
+
+  # Per field, its open threads: the roots (no `parentCommentId`) on this
+  # document type, whose state is open (none is open, as TanStack reads it).
+  defp open_counts(docs, type) do
+    docs
+    |> Enum.map(&(&1.content || %{}))
+    |> Enum.filter(fn c ->
+      c["documentType"] == type and blank?(c["parentCommentId"]) and
+        (c["state"] || "open") == "open" and is_binary(c["fieldPath"])
+    end)
+    |> Enum.frequencies_by(& &1["fieldPath"])
+  end
+
+  defp blank?(value), do: value in [nil, ""]
+
+  # ── The post ───────────────────────────────────────────────────────────────
+
+  @doc """
+  `desk-comment-post`: the composer's send, for the document the form was
+  drawn for (`PostIdentity.pressed/3`).
+  """
+  def handle_event("desk-comment-post", params, socket),
+    do: PostIdentity.pressed(params, socket, &post/2)
+
+  def handle_event(_event, _params, socket), do: {:noreply, socket}
+
+  defp post(%{"field" => name, "message" => message}, socket)
+       when is_binary(name) and is_binary(message) do
+    text = String.trim(message)
+
+    with true <- text != "",
+         %{on: true} <- socket.assigns[:desk_comments],
+         {dataset, type, id} <- socket.assigns[:editing],
+         true <- field?(socket.assigns, name) do
+      comment_id = "comment-" <> Ecto.UUID.generate()
+      doc = comment(comment_id, DraftId.published_id(id), type, name, text, socket)
+      batch = [%{"create" => doc}, %{"publish" => %{"id" => comment_id, "type" => @type_name}}]
+
+      case Content.apply_mutations(batch, dataset, Shared.hook_opts(socket)) do
+        {:ok, _} ->
+          {:noreply,
+           socket
+           |> assign(:desk_comments, nil)
+           |> follow()
+           |> push_event(@posted, %{field: name})}
+
+        _ ->
+          {:noreply,
+           push_event(socket, @toast, %{tone: "critical", title: gettext("Failed to send.")})}
+      end
+    else
+      _ -> {:noreply, socket}
+    end
+  end
+
+  defp post(_params, socket), do: {:noreply, socket}
+
+  defp comment(id, document_id, type, field, text, socket) do
+    %{
+      "_id" => id,
+      "_type" => @type_name,
+      "documentId" => document_id,
+      "documentType" => type,
+      "fieldPath" => field,
+      "threadId" => id,
+      "state" => "open",
+      "message" => text,
+      "mentions" => mentions(text),
+      "authorEmail" => author(socket.assigns[:current_user]),
+      "createdAt" =>
+        DateTime.utc_now() |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601()
+    }
+  end
+
+  defp mentions(text),
+    do: @mention |> Regex.scan(text, capture: :all_but_first) |> List.flatten() |> Enum.uniq()
+
+  defp author(%{email: email}) when is_binary(email), do: email
+  defp author(_user), do: nil
+
+  # A top-level field of the open document's schema, or the form's Title.
+  defp field?(%{editor_schema: %{fields: fields}}, name),
+    do: name == "title" or Enum.any?(List.wrap(fields), &(is_map(&1) and &1["name"] == name))
+
+  defp field?(_assigns, name), do: name == "title"
+
+  # ── Look ───────────────────────────────────────────────────────────────────
+
+  @doc "The control's and the composer's look: TanStack's `.field-comments` and composer."
+  def css do
+    """
+    .dk .dk-edit .field > .field-comments { position: absolute; top: 1px; right: 0; z-index: 2; }
+    .dk .dk-edit .field:has(> .field-comments[data-has]) > .field-actions { right: 52px; }
+    .dk .dk-edit .field-comments > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 25px; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; color: var(--dk-icon-muted); cursor: pointer; }
+    .dk .dk-edit .field-comments > .comment-add { width: 25px; opacity: 0; }
+    .dk .dk-edit .field:is(:hover, :focus-within):not(:has(.field:is(:hover, :focus-within))) > .field-comments > .comment-add, .dk .dk-edit .field-comments > .comment-add:focus-visible { opacity: 1; }
+    .dk .dk-edit .field-comments > button:hover { background: var(--dk-icon-btn-hover); }
+    .dk .dk-edit .field-comments > button:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
+    .dk .dk-edit .field-comments > .comment-count { gap: 2px; padding: 0 6px 0 2px; background: var(--dk-fill-soft); font-size: 12px; font-weight: 500; color: var(--dk-fg); }
+    .dk .dk-comment-popover { box-sizing: border-box; inset: auto; margin: 4px 0; width: 320px; padding: 8px; border: 0; border-radius: 6px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-toast-shadow); position-anchor: --dk-comment; position-area: bottom span-left; position-try-fallbacks: flip-block; }
+    .dk .dk-composer { display: flex; align-items: flex-end; gap: 4px; min-height: 57px; padding: 4px; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-border); }
+    .dk .dk-composer:focus-within { box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
+    .dk .dk-composer textarea { flex: 1; align-self: stretch; min-width: 0; margin: 0; padding: 4px; border: 0; background: none; font: inherit; color: inherit; resize: none; outline: none; }
+    .dk .dk-composer textarea::placeholder { color: var(--dk-placeholder); }
+    .dk .dk-composer button { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
+    .dk .dk-composer button:hover { background: var(--dk-icon-btn-hover); }
+    @media (hover: none) { .dk .dk-edit .field-comments > .comment-add { opacity: 1; } }
+    """
+  end
+end

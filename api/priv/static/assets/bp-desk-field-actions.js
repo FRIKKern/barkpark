@@ -433,5 +433,15 @@
     finishCopy(event.detail);
   });
 
+  // A field's Add comment (bp-desk-comments.js) comes with this script: bp-desk.js has no room.
+  var deskRoot = window.document.querySelector("[data-desk-comments]");
+  if (deskRoot && !window.BarkparkDeskComments && !window.document.querySelector("script[data-desk-comments]")) {
+    var comments = window.document.createElement("script");
+    comments.src = deskRoot.getAttribute("data-desk-comments");
+    comments.async = true;
+    comments.setAttribute("data-desk-comments", "");
+    window.document.head.appendChild(comments);
+  }
+
   window.BarkparkDeskFieldActions = { toast: toast, writeAll: writeAll, readClip: readClip };
 })();

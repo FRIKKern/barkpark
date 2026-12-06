@@ -243,6 +243,7 @@ defmodule BarkparkWeb.Studio.Caps do
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add
     paper-insert-master paper-detach-master paper-pin-master
+    desk-comment-post
   )
 
   @doc """

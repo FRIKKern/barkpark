@@ -16336,3 +16336,35 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to discard all changes since last published?"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment to %{field}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Open comments"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "View comment"
+msgid_plural "View comments"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Send comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Failed to send."
+msgstr ""

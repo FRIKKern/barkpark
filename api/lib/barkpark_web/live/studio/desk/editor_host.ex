@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocMenu
   alias BarkparkWeb.Studio.Desk.DocStatus
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.IncomingRefs
@@ -221,6 +222,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> RevisionView.load()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
+      |> FieldComments.follow()
 
   # The document's references, as links that open the next pane: the
   # Studio's reference fields pick a target, they do not follow one. The
@@ -492,6 +494,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> PublishedView.follow()
       |> NewDoc.settle()
       |> SlugInUse.refresh()
+      |> FieldComments.follow()
       |> JustSaved.follow()
       |> assign(:panes, [])
 
