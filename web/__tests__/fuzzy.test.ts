@@ -89,6 +89,30 @@ test("termHitsWords counts a word with æ, ø or å as a hit", () => {
   assert.equal(termHitsWords("blåbær", ["Blåbær"]), true);
 });
 
+test("termHitsWords counts a -ed / -ing form of a silent-e word as a hit", () => {
+  assert.equal(termHitsWords("released", ["release"]), true);
+  assert.equal(termHitsWords("releasing", ["release"]), true);
+  assert.equal(termHitsWords("based", ["base"]), true);
+});
+
+test("highlightSegments labels released vs release an inflection, not Corrected", () => {
+  for (const term of ["released", "releasing"]) {
+    const hit = highlightSegments("The release notes", [term]).find((s) => s.text === "release");
+    assert.ok(hit?.match, `${term}: expected release to light up`);
+    assert.equal(hit.underline, "solid", `${term}: an inflection keeps a solid underline`);
+    assert.ok(!hit.label!.startsWith("Corrected"), `${term}: labelled ${hit.label}`);
+  }
+  const base = highlightSegments("a base layer", ["based"]).find((s) => s.text === "base");
+  assert.ok(base?.match && !base.label!.startsWith("Corrected"), `based: labelled ${base?.label}`);
+});
+
+test("a silent e is restored only after a stripped suffix", () => {
+  // "care" is not a form of "car", nor "not" of "note", nor "planned" of "plane".
+  assert.equal(termHitsWords("care", ["car"]), false);
+  assert.equal(termHitsWords("not", ["note"]), false);
+  assert.equal(termHitsWords("planned", ["plane"]), false);
+});
+
 /* ── highlightSegments (text-preservation invariant) ───────────────────── */
 
 test("highlightSegments reconstructs the input text exactly", () => {
