@@ -1068,7 +1068,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <%!-- The desk's own dialogs for the Studio's document actions
               (`DocDialog`): the Studio's handlers open and close them. The
               holder is always here, as the notes' is. --%>
-        <div id={"#{@view.id}-dialogs"}>
+        <div id={"#{@view.id}-dialogs"} data-desk-dialogs>
           <DeleteDialog.dialog
             :if={assigns[:show_delete] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
             id={"#{@view.id}-delete-dialog"}

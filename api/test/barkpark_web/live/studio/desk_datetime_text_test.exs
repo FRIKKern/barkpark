@@ -101,7 +101,7 @@ defmodule BarkparkWeb.Studio.DeskDatetimeTextTest do
 
   defp save(view, form), do: view |> form(form) |> render_submit()
 
-  test "desk: a date-time is a text box; the posted instant is stored, and an empty post clears it",
+  test "desk: a date-time is a text box with a calendar button; the posted instant is stored, and an empty post clears it",
        c do
     id = doc!(c, %{"publishedAt" => "2026-09-06T09:00:00.000Z"})
     {view, form} = open(c, :desk, id)
@@ -121,6 +121,13 @@ defmodule BarkparkWeb.Studio.DeskDatetimeTextTest do
 
     assert has_element?(view, ~s(#{wrap}[data-strings]))
     refute has_element?(view, ~s(#{wrap} input[type="datetime-local"]))
+
+    assert has_element?(
+             view,
+             ~s(#{wrap} [phx-update="ignore"] button[data-datetime-open][aria-label="Open calendar"][aria-expanded="false"])
+           )
+
+    assert has_element?(view, ~s(#{wrap}[data-picker-js$="/bp-desk-datepicker.js"]))
 
     hook_post(view, form, "publishedAt", "2026-09-07T09:00:00.000Z")
     assert stored(c, id)["publishedAt"] == "2026-09-07T09:00:00.000Z"

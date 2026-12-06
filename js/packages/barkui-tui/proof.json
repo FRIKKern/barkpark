@@ -1,0 +1,489 @@
+{
+ "ranAt": "2026-12-06T07:39:49.854Z",
+ "parts": {
+  "autocomplete": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "button": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "checkbox": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "combobox": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "command": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "dialog": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "menu": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "menubar": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "number-input": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "password-input": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "popover": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "radio": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "segmented-control": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "select": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "slider": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "switch": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "tabs": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "text-field": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "textarea": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "toolbar": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "tooltip": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  },
+  "trigger-menu": {
+   "sizes": {
+    "pass": true,
+    "detail": ""
+   },
+   "skins": {
+    "pass": true,
+    "detail": ""
+   },
+   "schemes": {
+    "pass": true,
+    "detail": ""
+   },
+   "contrast": {
+    "pass": true,
+    "detail": ""
+   },
+   "keys": {
+    "pass": true,
+    "detail": ""
+   }
+  }
+ }
+}
