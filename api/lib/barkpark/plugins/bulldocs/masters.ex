@@ -116,20 +116,34 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
   end
 
   @doc """
-  The masters visible in a scope, newest first. `opts`: `:workspace_id`,
-  `:project_id` (both matched exactly, `nil` included).
+  The masters visible in a scope, newest first, one row per master. `opts`:
+  `:workspace_id`, `:project_id` (both matched exactly, `nil` included).
+
+  Saving publishes a master and a later edit lands as a `drafts.` row beside
+  it, so an edited master has two rows; the published one is listed and its
+  draft is dropped. A master with only a draft row is still listed.
   """
   def list_masters(dataset \\ @default_dataset, opts \\ []) do
     ws = Keyword.get(opts, :workspace_id)
     project = Keyword.get(opts, :project_id)
 
-    from(d in Document,
-      where: d.type == @type_name and d.dataset == ^dataset,
-      order_by: [desc: d.inserted_at]
-    )
-    |> scope_eq(:workspace_id, ws)
-    |> scope_eq(:project_id, project)
-    |> Repo.all()
+    rows =
+      from(d in Document,
+        where: d.type == @type_name and d.dataset == ^dataset,
+        order_by: [desc: d.inserted_at]
+      )
+      |> scope_eq(:workspace_id, ws)
+      |> scope_eq(:project_id, project)
+      |> Repo.all()
+
+    published =
+      rows
+      |> Enum.reject(&DraftId.draft?(&1.doc_id))
+      |> MapSet.new(& &1.doc_id)
+
+    Enum.reject(rows, fn d ->
+      DraftId.draft?(d.doc_id) and MapSet.member?(published, DraftId.published_id(d.doc_id))
+    end)
   end
 
   @doc """

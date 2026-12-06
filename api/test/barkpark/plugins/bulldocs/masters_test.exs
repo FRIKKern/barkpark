@@ -88,6 +88,38 @@ defmodule Barkpark.Plugins.Bulldocs.MastersTest do
       assert listed.id == master.id
     end
 
+    test "an edited master is listed once, by its published row", ctx do
+      {slug, paper} =
+        seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)
+
+      assert {:ok, master} =
+               Masters.save_master(slug, "sec", @dataset, [title: "Pricing"] ++ scope_opts(paper))
+
+      refute String.starts_with?(master.doc_id, "drafts.")
+
+      {:ok, draft} =
+        Content.upsert_document(
+          Masters.type_name(),
+          %{
+            "doc_id" => master.doc_id,
+            "title" => master.title,
+            "content" => Map.put(master.content, "tier", "section")
+          },
+          @dataset,
+          scope_opts(paper)
+        )
+
+      assert draft.doc_id == "drafts." <> master.doc_id
+
+      assert [listed] = Masters.list_masters(@dataset, scope_opts(paper))
+      assert listed.doc_id == master.doc_id
+      assert listed.title == "Pricing"
+
+      assert [for_paper] = Masters.list_for_paper(paper)
+      assert for_paper.doc_id == master.doc_id
+      assert for_paper.title == "Pricing"
+    end
+
     test "saves a nested element and a widget, refuses locked and unknown nodes", ctx do
       {slug, paper} =
         seed_paper!([@section], workspace_id: ctx.ws.id, project_id: ctx.project.id)
