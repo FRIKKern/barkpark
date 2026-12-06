@@ -719,6 +719,15 @@ jobs:
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-baseline-staleness-check.sh
 
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -735,7 +744,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
-        run: BP_STEP_VERDICT= BP_REFUSALS= bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-inline-overlap -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-inline-overlap -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
       # ONE BEAM for the three scans that need one (fingerprint, sobelow,
       # mix-audit) — it was three setups on three runners. The text-only
@@ -856,6 +865,15 @@ jobs:
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-waiver-merge-time-check.sh --selftest
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -872,7 +890,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
-        run: BP_STEP_VERDICT= BP_REFUSALS= bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-baseline-fingerprint -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-baseline-fingerprint -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
       # ── sobelow (was `Sobelow static analysis (regression gate, baseline
       #    .sobelow-skips)`) ─────────────────────────────────────────────────
@@ -1030,6 +1048,15 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
 
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -1052,7 +1079,7 @@ jobs:
         # red is breaker exit 0 and stays MEASURED-CLEAN, so this channel does
         # NOT re-red the fleet on main's standing findings; a NEW finding is
         # breaker exit 1 and travels.
-        run: BP_STEP_VERDICT= BP_REFUSALS= bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-sobelow -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-sobelow -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
       # ── mix-audit (was `Dependency CVE audit (mix_audit over mix.lock,
       #    non-blocking)`) ────────────────────────────────────────────────────
@@ -1157,6 +1184,15 @@ jobs:
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/hex-audit-oracle.sh --baseline .github/hex-audit-baseline.txt --red-at HIGH
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.locks == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
@@ -1173,7 +1209,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
-        run: BP_STEP_VERDICT= BP_REFUSALS= bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-mix-audit -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-mix-audit -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
       - name: Decide (fail-closed over every upstream result)
         id: decide
@@ -1209,8 +1245,8 @@ jobs:
           # the verdict alone, so it is not bound here (see the header above).
           # Each breaker Decide is wrapped in scripts/run-instrument.sh, which
           # writes that call's verdict to the step's own `outputs.verdict`
-          # (the BP_STEP_VERDICT= prefix on each call keeps one group's verdict
-          # out of the next one's).
+          # (the reset step ahead of each breaker keeps one group's verdict out
+          # of the next one's).
           V_SOBELOW: ${{ steps.brk_sobelow.outputs.verdict }}
           V_OVERLAP: ${{ steps.brk_overlap.outputs.verdict }}
           V_FINGERPRINT: ${{ steps.brk_fingerprint.outputs.verdict }}

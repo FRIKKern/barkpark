@@ -57,7 +57,7 @@
 #     (jobs_outside_gate) except the post-verdict reporter.
 #   * a job's `outputs.verdict` -> the breaker step's own outputs.verdict,
 #     written by run-instrument.sh, bound to a V_* (breaker_verdict_unbound),
-#     reset per call so groups do not bleed (breaker_no_reset).
+#     reset by the step ahead of each breaker (breaker_no_reset).
 #   * the zero-coe contract still holds for JOBS (coe_jobs = "").
 #
 # A harness with only green cases is the defect, not the proof, so every
@@ -252,14 +252,24 @@ emit("breaker_unjudged", csv(str(b.get("id") or "<no id>") for b in breakers
                              if not b.get("id") or not judged(str(b["id"]))))
 # …and each is CHANNELLED: wrapped in run-instrument.sh (whose `verdict=` lands
 # on the step's own outputs), with that verdict bound to a V_* in Decide, and
-# with BP_STEP_VERDICT reset on the call so one group's verdict cannot bleed
-# into the next group's (run-instrument combines worst-first across a job).
+# with a reset step (BP_STEP_VERDICT= and BP_REFUSALS= into $GITHUB_ENV, run
+# always()) directly ahead of it, so one group's verdict cannot bleed into the
+# next group's (run-instrument combines worst-first across a job).
 emit("breaker_unchannelled", csv(str(b.get("id") or "<no id>") for b in breakers
                                  if "run-instrument.sh" not in str(b.get("run"))))
 emit("breaker_verdict_unbound", csv(str(b.get("id") or "<no id>") for b in breakers
                                     if str(b.get("id") or "") not in verdict_var_for))
+RESET = re.compile(r'echo "BP_STEP_VERDICT=" >> "\$GITHUB_ENV"')
+def reset_before(b):
+    i = steps.index(b)
+    if i == 0:
+        return False
+    prev = steps[i - 1]
+    return (bool(RESET.search(str(prev.get("run") or "")))
+            and "BP_REFUSALS=" in str(prev.get("run") or "")
+            and str(prev.get("if", "")).replace(" ", "").startswith("${{always()"))
 emit("breaker_no_reset", csv(str(b.get("id") or "<no id>") for b in breakers
-                             if not str(b.get("run") or "").lstrip().startswith("BP_STEP_VERDICT= BP_REFUSALS= ")))
+                             if not reset_before(b)))
 
 # Every continue-on-error step with an id is a GATE step and must be OWNED by a
 # breaker (named in some STEP_NAMES): its own red is muted, so a step no
@@ -472,10 +482,11 @@ elif mode == "verdict-unbound":
     del dec["env"]["V_SOBELOW"]
 elif mode == "breaker-bare":
     b = step("brk_audit")
-    b["run"] = 'BP_STEP_VERDICT= BP_REFUSALS= bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"'
+    b["run"] = 'bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"'
 elif mode == "no-reset":
-    b = step("brk_fingerprint")
-    b["run"] = b["run"].replace("BP_STEP_VERDICT= BP_REFUSALS= ", "", 1)
+    i = steps.index(step("brk_fingerprint"))
+    assert "BP_STEP_VERDICT" in str(steps[i - 1].get("run")), "no reset step to delete"
+    del steps[i - 1]
 elif mode == "shape-unjudged":
     drop_line('decide "gate-shape"')
 elif mode == "decide-if":
