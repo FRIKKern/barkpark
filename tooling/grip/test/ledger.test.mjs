@@ -1457,14 +1457,15 @@ test("CONTROL: the committed rows fold CLEAN under the hardening — unreadable 
   const folded = foldLedger(DEFAULT_LEDGER_DIR, { now: realNow, screen: screenCommand, scope: "attested" });
   // ── A SECOND NAMED CLASS: THE FAIL-CLOSED PRE-FILTER (PR #35824) ────────────
   // The screen now refuses, before any parse, every environment prefix, `$`,
-  // backslash and mid-word quote. 22 attested rows carry such a shape (mostly a
-  // `CC=clang` prefix on a go/mix run). They are refused as a CLASS whose
-  // reason starts "fail-closed:", and the COUNT is pinned, so a 23rd reds.
+  // backslash and mid-word quote (and, from the review rounds, brace expansion,
+  // `#` comments and unquoted expansions). 24 attested rows carry such a shape
+  // (mostly a `CC=clang` prefix on a go/mix run). They are refused as a CLASS,
+  // and the COUNT is pinned, so a 25th reds.
   // Their evidence can no longer be re-derived by the census — the stated
   // price of refusing what the shell model cannot bound.
-  const PRE_FILTER_ROWS = 22;
+  const PRE_FILTER_ROWS = 24;
   const isBpDryRun = (u) => u.reason === "REFUSED-COMMAND" && String(u.message).includes(BP_DRY_RUN_ROW);
-  const isPreFilter = (u) => u.reason === "REFUSED-COMMAND" && String(u.message).includes("fail-closed:");
+  const isPreFilter = (u) => u.reason === "REFUSED-COMMAND" && /fail-closed:|brace expansion|# comment|unquoted parameter expansion/.test(String(u.message));
   const unexpected = folded.unreadable.filter((u) => !isBpDryRun(u) && !isPreFilter(u));
   assert.equal(unexpected.length, 0, `every row the write path admitted must still fold clean: ${JSON.stringify(unexpected.slice(0, 3))}`);
   // …and both exceptions are asserted to still BE there. A named exception that

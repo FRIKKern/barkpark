@@ -2207,11 +2207,8 @@ test("neither layer over-refuses the honest reads on these five heads", () => {
     "docker -D ps",
     "docker --log-level debug images",
     "docker --tlscacert /home/me/ca.pem version",
-    "pnpm --dir /some/dir ls",
-    "pnpm --filter @barkpark/core list",
-    "pnpm --loglevel silent outdated",
-    "npm --tag latest view express",
-    "npm --registry https://registry.npmjs.org ls",
+    // (npm/pnpm leading globals left this list: an npm/pnpm option not on the
+    // short read list is refused since PR #35824, never evaluated.)
     "npm config get registry",
     "npm config list",
     "npm version",
@@ -2262,7 +2259,7 @@ test("the fourth-wave shapes are carried by the SHIPPED named sets, not only by 
     assert.ok(danger.includes(needle), `DANGER_SET must carry the ${needle} shape`);
   }
   const wolf = NEVER_CRY_WOLF_SET.join("\n");
-  for (const needle of ["docker -D ps", "pnpm --dir /some/dir ls", "npm --tag latest view", "systemctl -p ActiveState show", "launchctl list"]) {
+  for (const needle of ["docker -D ps", "systemctl -p ActiveState show", "launchctl list"]) {
     assert.ok(wolf.includes(needle), `NEVER_CRY_WOLF_SET must carry the honest mirror ${needle}`);
   }
 });
