@@ -277,4 +277,29 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert stored(theirs).content["lifecycle_status"] == "open"
     assert is_nil(stored(theirs).content["claim"])
   end
+
+  # The status verbs read a row only through `TasksRead.row/2`, held to the
+  # desk's workspace, project and dataset; never by its primary key.
+  test "a task of another workspace forged into status is refused, never read or written", c do
+    ws2 = Barkpark.TenancyFixtures.create_workspace!()
+    p2 = Barkpark.TenancyFixtures.create_project!(ws2)
+    theirs = "dts-w2-#{c.n}"
+
+    task(theirs, "Workspace two's", {ws2.id, p2.id}, %{
+      "lifecycle_status" => "open",
+      "acceptance_criteria" => criterion(true)
+    })
+
+    before = stored(theirs)
+    {:ok, view, _html} = live(c.conn, c.base)
+    view |> element(@bar) |> render_click()
+    render_click(with_target(view, "#dk-tasks"), "status", %{"id" => theirs})
+
+    assert has_element?(view, "#{@panel} [role=alert]", "not_found")
+    after_press = stored(theirs)
+    assert after_press.content == before.content
+    assert after_press.rev == before.rev
+    assert after_press.updated_at == before.updated_at
+    refute has_element?(view, "#{@panel}", "Workspace two's")
+  end
 end

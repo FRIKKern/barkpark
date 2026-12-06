@@ -98,7 +98,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
           :ok
 
         {:error, reason} ->
-          if took?, do: release(doc.id, actor)
+          if took?, do: release(doc, actor, opts)
           {:error, words(reason, :close)}
       end
     end
@@ -139,10 +139,11 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   end
 
   # Only the desk's own claim, at the epoch it holds now (a close may move it).
-  defp release(task_id, actor) do
-    with %Document{} = doc <- Barkpark.Repo.get(Document, task_id),
-         epoch when is_integer(epoch) <- own_epoch(doc, actor.worker) do
-      Tasks.release(task_id, actor.worker, [observed_epoch: epoch] ++ caller(actor))
+  # The row is read again through `TasksRead.row/2`, held to the desk's scope.
+  defp release(doc, actor, opts) do
+    with %Document{} = now <- TasksRead.row(doc.doc_id, opts),
+         epoch when is_integer(epoch) <- own_epoch(now, actor.worker) do
+      Tasks.release(now.id, actor.worker, [observed_epoch: epoch] ++ caller(actor))
     end
   end
 
