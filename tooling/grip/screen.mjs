@@ -134,7 +134,7 @@ import { emitProvenance } from "./provenance.mjs";
 import {
   doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
   skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
-  curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS,
+  curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS, shrunkAllowReason,
 } from "./screen-shell.mjs";
 export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
 
@@ -2262,7 +2262,7 @@ export function screenSegment(segment) {
     }
   }
 
-  const why = rule.check(argv);
+  const why = rule.check(argv) ?? shrunkAllowReason(head, argv);
   return why ? `not allowlisted: ${why}` : null;
 }
 

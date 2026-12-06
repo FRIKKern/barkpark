@@ -219,7 +219,7 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
     end
 
     test "a file-descriptor dup and a /dev/null discard are NOT writes" do
-      assert Rerun.screen("mix test test/x_test.exs 2>&1") == :ok
+      assert Rerun.screen("grep -c x api/mix.exs 2>&1") == :ok
       assert Rerun.screen("grep -rn foo api/lib 2>/dev/null") == :ok
     end
 
@@ -553,27 +553,28 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       ~s(grep -n "a ; b & c" api/lib/barkpark.ex),
       "grep -n '$(rm -rf b)' api/lib/barkpark.ex",
       "grep -n '`x` ${y} $z #c' api/lib/barkpark.ex",
-      # compounds whose every segment is a read
+      # compounds whose every segment is on the allow-list
       "cd api && grep -rn before_publish lib | head -5",
       "git log --oneline | head -5",
-      "curl -s https://api.example.com/x | jq .count",
+      "git log --oneline -5 --format='%h %s'",
+      "git -C api show origin/main:mix.exs | grep -c defp",
+      "git diff --stat origin/main -- api/lib",
+      "git ls-tree -r --name-only origin/main api/lib",
+      "git merge-base --is-ancestor abc123 origin/main",
+      "curl -s http://localhost:4000/api/schemas | jq .count",
       "find api/lib -name '*.ex'",
       "sed -n '1,20p' api/mix.exs",
-      "sed 's/a/b/g' api/mix.exs",
-      "curl -s -o /dev/null -w '%{http_code}' https://example.com/",
-      "sort -k1,1 a.txt",
-      "uniq -c a.txt",
-      "tree -L 2 -I node_modules docs",
-      "gh pr view 1 --json=title",
-      "gh api repos/o/r/pulls/1",
-      "bp task get x -o json",
       "sed -n '/[0-9]/p' api/mix.exs",
-      "mix test test/x_test.exs --only=integration 2>&1",
-      "git log --oneline -5 --format='%h %s'",
+      "sort -u a.txt",
+      "uniq -c a.txt",
+      "wc -l a.txt",
+      "gh pr view 1 --json=title",
+      "gh run view 123 --log-failed",
+      "gh api repos/o/r/pulls/1 --jq=.title",
+      "bp task get x -o json",
       "grep -rn --include='*.ex' before_publish api/lib",
       "ssh -o BatchMode=yes -i /home/me/.ssh/k root@example.com uptime",
-      "ssh root@89.167.28.206 'systemctl is-active barkpark'",
-      "ssh root@example.com 'docker ps'"
+      "ssh root@89.167.28.206 'systemctl is-active barkpark'"
     ]
 
     for command <- @admitted do
@@ -613,8 +614,47 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
 
     for {class, command} <- @classes do
       test "#{class}: #{inspect(command)}" do
-        assert {:error, message} = Rerun.screen(unquote(command))
-        assert message =~ ~r/HIDDEN-COMMAND|NOT-A-COMMAND/
+        assert {:error, _message} = Rerun.screen(unquote(command))
+      end
+    end
+  end
+
+  describe "screen/1 — the shrunk allow-list: not-read-only tools only in an exact shape" do
+    @outside [
+      "mix test test/x_test.exs",
+      "go test ./...",
+      "npm ls",
+      "rg foo lib",
+      "tree docs",
+      "stat a.txt",
+      "file a.txt",
+      "gh pr list --json=number",
+      "gh pr merge 1",
+      "gh issue view 1",
+      "gh api -X GET repos/o/r",
+      "gh api repos/o/r -f a=b",
+      "gh api repos/o/r --input=x.json",
+      "bp task close x",
+      "bp doc patch x",
+      "curl -s https://api.example.com/x",
+      "curl -s -o /dev/null http://localhost:4000/",
+      "curl -X GET http://localhost:4000/",
+      "curl -d a=b http://localhost:4000/",
+      "curl -T a http://localhost:4000/",
+      "curl --data-raw=a http://localhost:4000/",
+      "git log --decorate",
+      "git branch -r",
+      "git fetch -q",
+      "ssh root@example.com 'cd /opt && git log'",
+      "ssh root@example.com 'docker ps'",
+      "ssh -v -o StrictHostKeyChecking=no root@example.com uptime",
+      "grep --color=always x a.txt",
+      "sed -E -i 's/a/b/' a.txt"
+    ]
+
+    for command <- @outside do
+      test "refused: #{inspect(command)}" do
+        assert {:error, _message} = Rerun.screen(unquote(command))
       end
     end
   end

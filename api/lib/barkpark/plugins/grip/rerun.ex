@@ -29,7 +29,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
        shell, so a second command hidden inside it is a second command run
        by whoever trusts the ledger. Concretely:
 
-         * every head admitted here is also on `screen.mjs`'s allowlist,
+         * every head admitted here is also admitted by `screen.mjs`,
            except `ssh` (see "The gap");
          * every construct `screen.mjs` refuses as "one command turning into
            another" is refused here too: `;`, a lone `&` (and `|&`, `&>`),
@@ -42,11 +42,17 @@ defmodule Barkpark.Plugins.Grip.Rerun do
            position or inside a flag, any environment prefix, and the
            builtins and wrappers that run another command (`eval`,
            `source`, `.`, `exec`, `xargs`, `env`, `sudo`, `timeout`, …);
-         * and every admitted tool carries an OPTION ALLOWLIST: an option
-           not on its read list — an unknown flag, an abbreviation, a
-           cluster with an unlisted letter — is refused, never evaluated.
-           Four review rounds each found a flag that ran a program; the
-           list is the answer to that, not one more flag rule.
+         * and ONE ALLOW-LIST (`@allow_table`) names every command, verb and
+           option the screen admits — the minimum the recorded reruns in
+           tooling/grip/ledger use. Tools that are not read-only (`curl`,
+           `gh`, `bp`, `ssh`) appear only in an exact read-only shape: curl
+           with no body, method or output option and only to the configured
+           server; `gh pr view`, `gh run view`, and `gh api` with GET only;
+           `bp … get/ready/query`; ssh to one of a few running-system probes.
+           `mix`, `go`, `npm` and friends run project code and are refused.
+           Anything not in the table is refused, never evaluated. Ten review
+           rounds each found a flag that ran a program; the table is the
+           answer to that, not one more flag rule.
 
        `&&`, `||` and `|` are SPLIT, and every segment is screened on its
        own; the level of a compound is the strongest of its segments and of
@@ -181,15 +187,12 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # keywords need `;` and carry an arbitrary body; `less`/`more` run `!cmd`;
   # `openssl -engine` loads a shared object.
   @admitted_heads ~w(
-    cat head tail cut sort uniq wc ls stat file diff jq grep rg ag find tree
-    sed git gh bp go mix npm pnpm curl ssh cd
+    cat head tail wc grep sort uniq cut ls diff jq cd git gh bp curl sed find ssh
   )
 
-  # What the REMOTE shell of an admitted `ssh` may run: the local read heads
-  # (never `ssh` again — one hop is screened, a second is not) plus the
-  # running-system reads an L1 fact is made of. Each has its own guard below.
-  @remote_only ~w(uptime df free ps hostname uname whoami id systemctl journalctl docker)
-  @remote_heads @remote_only ++ (@admitted_heads -- ~w(ssh cd))
+  # What the REMOTE shell of an admitted `ssh` may run: a few readers and the
+  # two running-system probes an L1 fact is made of. Never `ssh` again.
+  @remote_heads ~w(uptime systemctl cat head tail wc grep git)
 
   # Environment-assignment prefixes are refused outright, wherever they sit:
   # a prefix like GIT_PAGER=, PAGER=, NODE_OPTIONS=, CC= or PATH= changes WHICH
@@ -577,7 +580,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
             )
 
           true ->
-            options_reason(head, args) || head_rule(head, args, where)
+            allow_reason(head, args) || head_rule(head, args, where)
         end
     end
   end
@@ -610,320 +613,147 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   end
 
 
-  # ─── option allowlists: an option not listed for its tool is REFUSED ────
+  # ─── THE ALLOW-LIST: the minimum Grip's real reruns use, nothing more ────
   #
-  # Four review rounds each found a high by teaching the screen one more way
-  # a flag can hide a program or a write. That is the design signal: proving
-  # a command safe by modelling every tool's option parser keeps leaking. So
-  # each admitted tool names the options a READ uses, and anything else —
-  # an unknown flag, an abbreviation, a cluster with an unlisted letter — is
-  # refused without trying to work out what it does. Only exact long names
-  # match; a value-taking short letter takes the rest of its cluster or the
-  # next word, exactly as getopt does.
+  # Ten review rounds each found an allowed option of an allowed tool that
+  # wrote a file or started a program. So the list was cut to what the
+  # recorded reruns in tooling/grip/ledger actually use, and every row is a
+  # shape that is read-only as written. A command, verb or option that is
+  # not in this table is REFUSED — never evaluated.
   #
-  # One line per (tool, field); a tool may span several lines. Fields:
-  # short = boolean letters, value = value-taking letters, long = boolean long
-  # options, longval = long options taking a value. Kept as text so the list
-  # reads as a table.
-  @option_table """
-    cat | short | AbeEnstTuv
-    cat | long | --number --number-nonblank --show-all --show-ends --show-tabs --squeeze-blank
-    head | short | qv
+  # Rows are `key | field | letters-or-words`. The key is the head, or the
+  # head plus its verb (`git log`, `gh pr view`, `bp task get`). Fields:
+  #   short   — boolean short letters (clusterable)
+  #   value   — short letters that take a value (the rest of the cluster or
+  #             the next word: each of these REQUIRES its argument)
+  #   long    — long options that never take a value
+  #   longval — long options that take a value, ONLY as `--opt=VALUE`
+  #   numeric — a bare count like `-5` is allowed
+  #   none    — no options at all
+  # Kept as text so it reads as one table; the PR description carries it.
+  @allow_table """
+    cat | short | n
     head | value | nc
-    head | long | --quiet --silent --verbose
-    head | longval | --lines --bytes
-    tail | short | qv
+    head | numeric |
     tail | value | nc
-    tail | long | --quiet --silent --verbose
-    tail | longval | --lines --bytes
-    cut | short | sn
-    cut | value | dfcb
-    cut | long | --only-delimited --complement
-    cut | longval | --delimiter --fields --characters --bytes --output-delimiter
-    sort | short | bdfghiMnrRsuVzcC
-    sort | value | kt
-    sort | long | --numeric-sort --reverse --unique --general-numeric-sort --human-numeric-sort
-    sort | long | --version-sort --ignore-case --stable --check --zero-terminated
-    sort | long | --ignore-leading-blanks --dictionary-order --month-sort --random-sort
-    sort | longval | --key --field-separator
-    uniq | short | cdDiuz
-    uniq | value | fsw
-    uniq | long | --count --repeated --ignore-case --unique --zero-terminated
-    uniq | longval | --skip-fields --skip-chars --check-chars
-    wc | short | clmwL
-    wc | long | --bytes --lines --chars --words --max-line-length
-    ls | short | 1aAbBcCdfFghHiklLmnNopqQrRsStuUvxX
-    ls | long | --all --almost-all --human-readable --group-directories-first --full-time
-    ls | long | --classify --directory --recursive --reverse
-    ls | longval | --sort --time --color --time-style
-    stat | short | LtxsrqnF
-    stat | value | cf
-    stat | long | --dereference --terse --file-system
-    stat | longval | --format --printf
-    file | short | biLhknNrs
-    file | long | --brief --mime --mime-type --mime-encoding --dereference --no-dereference
-    file | long | --keep-going
-    diff | short | abBcdiNqrstTuwyEZp
-    diff | value | UCx
-    diff | long | --brief --recursive --ignore-all-space --ignore-space-change
-    diff | long | --ignore-blank-lines --ignore-case --new-file --side-by-side --text
-    diff | long | --report-identical-files --strip-trailing-cr --suppress-common-lines --unified
-    diff | long | --context --minimal --expand-tabs
-    diff | longval | --color --label --exclude
-    jq | short | rjcnseSCMaR
-    jq | long | --raw-output --join-output --compact-output --null-input --slurp --exit-status
-    jq | long | --sort-keys --color-output --monochrome-output --ascii-output --raw-input --tab
-    jq | long | --seq
-    jq | longval | --indent
-    grep | short | abcEFGhHiIlLnoqrRsuvVwxyzZPU
-    grep | value | efmABCdD
-    grep | long | --count --files-with-matches --files-without-match --ignore-case
-    grep | long | --invert-match --line-number --recursive --dereference-recursive --word-regexp
-    grep | long | --line-regexp --fixed-strings --extended-regexp --basic-regexp --perl-regexp
-    grep | long | --only-matching --quiet --silent --no-filename --with-filename --null --text
-    grep | long | --byte-offset --no-messages --null-data
-    grep | longval | --include --exclude --exclude-dir --max-count --after-context
-    grep | longval | --before-context --context --color --colour --binary-files --regexp --file
-    grep | longval | --directories --devices
-    rg | short | iSsnNlcvwxFUuHhPqL0o
-    rg | value | egtTmABCMjr
-    rg | long | --files --files-with-matches --files-without-match --count --count-matches
-    rg | long | --ignore-case --smart-case --case-sensitive --fixed-strings --word-regexp
-    rg | long | --line-regexp --line-number --no-line-number --hidden --no-ignore
-    rg | long | --no-ignore-vcs --json --vimgrep --only-matching --multiline --follow --heading
-    rg | long | --no-heading --trim --invert-match --pcre2 --no-messages --null --with-filename
-    rg | long | --no-filename --quiet --stats
-    rg | longval | --type --type-not --glob --iglob --max-count --context --after-context
-    rg | longval | --before-context --max-depth --sort --sortr --color --regexp --max-columns
-    rg | longval | --threads --max-filesize --replace
-    ag | short | iswvlLcQfuUtSHn
-    ag | value | GABCm
-    ag | long | --ignore-case --literal --word-regexp --files-with-matches
-    ag | long | --files-without-matches --count --hidden --skip-vcs-ignores --unrestricted
-    ag | long | --smart-case --case-sensitive --nocolor --nogroup --noheading --vimgrep --follow
-    ag | longval | --depth --ignore --context --after --before --file-search-regex --max-count
-    tree | short | adfilsphugDFqNCnJx
-    tree | value | LPI
-    tree | long | --noreport --dirsfirst --du --prune --gitignore
-    tree | longval | --charset --filelimit --sort
+    tail | numeric |
+    wc | short | lcwm
+    grep | short | ncrlviEohwFqHs
+    grep | value | ABC
+    grep | longval | --include --exclude --exclude-dir
+    sort | short | urn
+    uniq | short | c
+    cut | value | df
+    ls | short | 1lah
+    diff | short | uq
+    jq | short | rsce
     cd | none |
-    curl | short | sSfiILkv46gGNn
-    curl | value | HAumwXerbxoyY
-    curl | long | --silent --show-error --fail --fail-with-body --include --head --location
-    curl | long | --insecure --verbose --compressed --globoff --http1.1 --http2 --http3
-    curl | long | --no-progress-meter --ipv4 --ipv6 --no-buffer --get --netrc --location-trusted
-    curl | long | --raw --no-keepalive --path-as-is
-    curl | longval | --header --user-agent --user --max-time --connect-timeout --retry
-    curl | longval | --retry-delay --retry-max-time --write-out --request --referer --range
-    curl | longval | --cookie --output --url --proxy --connect-to --resolve --limit-rate
-    curl | longval | --max-filesize --speed-time --speed-limit
-    gh | short | ci
-    gh | value | RqLsSBHtXpA
-    gh | long | --comments --include --paginate --silent --verbose --log --log-failed
-    gh | long | --exit-status
-    gh | longval | --json --jq --template --repo --limit --state --search --author --label
-    gh | longval | --base --head --job --workflow --branch --status --hostname --method --header
-    gh | longval | --cache --event --user --assignee --app --created --commit --sort --order
-    gh | longval | --owner --language --visibility --topic --attempt
-    bp | value | osdwp
-    bp | long | --json --all --help
-    bp | longval | --limit --offset --match --status --dataset --workspace --project --server
-    bp | longval | --type --fields --sort --order
-    npm | short | aglp
-    npm | long | --json --all --long --parseable --global --no-color
-    npm | longval | --depth --omit --include
-    pnpm | short | rgPD
-    pnpm | long | --json --long --recursive --dev --prod --global
-    pnpm | longval | --depth
-    mix test | long | --trace --failed --stale --warnings-as-errors --color --no-color
-    mix test | longval | --only --exclude --include --seed --max-failures --timeout --slowest
-    mix test | longval | --repeat-until-failure
-    git log | short | pi
-    git log | value | nSG
-    git log | long | --oneline --graph --decorate --stat --shortstat --name-only --name-status
-    git log | long | --patch --abbrev-commit --no-merges --merges --first-parent --reverse --all
-    git log | long | --follow --numstat --no-color
-    git log | longval | --max-count --since --until --after --before --author --committer --grep
-    git log | longval | --format --pretty --date --decorate
-    git show | short | sp
-    git show | long | --stat --name-only --name-status --oneline --no-patch --patch
-    git show | long | --abbrev-commit --numstat --shortstat --no-color
-    git show | longval | --format --pretty --date
-    git diff | short | wMR
-    git diff | value | U
-    git diff | long | --stat --name-only --name-status --cached --staged --numstat --shortstat
-    git diff | long | --ignore-all-space --exit-code --quiet --check --word-diff --no-color
-    git diff | long | --minimal
-    git diff | longval | --unified --diff-filter --color
-    git status | short | sbu
-    git status | long | --short --branch --porcelain --ignored
-    git status | longval | --porcelain --untracked-files
-    git grep | short | nilcwEFPhHIvo
+    git show | short | s
+    git show | long | --stat --name-only --oneline
+    git show | longval | --format
+    git log | short | p
+    git log | value | nSL
+    git log | long | --oneline --no-merges --follow
+    git log | longval | --format --since --grep --date --max-count
+    git log | numeric |
+    git grep | short | nrclEhiwF
     git grep | value | e
-    git grep | long | --count --name-only --cached --line-number --ignore-case --word-regexp
-    git grep | long | --extended-regexp --fixed-strings --invert-match --only-matching
-    git ls-files | short | cmodisz
-    git ls-files | long | --cached --modified --others --deleted --ignored --exclude-standard
-    git ls-files | long | --stage --error-unmatch
-    git ls-tree | short | rdtlz
-    git ls-tree | long | --name-only --full-tree --long
-    git rev-parse | short | q
-    git rev-parse | long | --abbrev-ref --short --verify --show-toplevel --git-dir
-    git rev-parse | long | --is-inside-work-tree --symbolic-full-name --quiet
-    git rev-parse | longval | --short
-    git rev-list | short | n
-    git rev-list | long | --count --all --left-right --merges --no-merges --first-parent
-    git rev-list | long | --reverse
-    git rev-list | longval | --max-count --since --until
-    git cat-file | short | tspe
-    git blame | short | wMCesl
-    git blame | value | L
-    git blame | long | --porcelain --line-porcelain
-    git describe | long | --tags --always --long --exact-match --dirty
-    git describe | longval | --abbrev
-    git shortlog | short | snec
-    git shortlog | long | --summary --numbered --email
-    git shortlog | longval | --since --until
-    git merge-base | long | --is-ancestor --all --fork-point
-    git name-rev | long | --name-only --tags
-    git for-each-ref | long | --contains --merged
-    git for-each-ref | longval | --format --sort --count --points-at
-    git show-ref | short | sq
-    git show-ref | long | --heads --tags --verify --hash
-    git count-objects | short | vH
-    git whatchanged | short | p
-    git whatchanged | value | n
-    git whatchanged | long | --oneline --stat --no-merges --reverse
-    git whatchanged | longval | --max-count --since --until --author --format --pretty
-    git check-ignore | short | vnq
-    git check-ignore | long | --no-index --verbose --quiet
-    uptime | short | ps
-    df | short | hHkiTPlam
-    df | long | --human-readable --inodes --print-type --local --all
-    free | short | hmgbktwl
-    free | long | --human --mega --giga --total --wide
-    ps | short | aeuxfwlHjAcrT
-    ps | value | opU
-    ps | long | --forest --no-headers
-    ps | longval | --sort --format
-    hostname | none |
-    uname | short | asnrvmpio
-    whoami | none |
-    id | short | ugnGrZ
-    systemctl | short | alq
-    systemctl | value | pnot
-    systemctl | long | --no-pager --all --full --plain --no-legend --failed
-    systemctl | longval | --type --state --property --lines --output
-    journalctl | short | xrqkb
-    journalctl | value | unpoSU
-    journalctl | long | --no-pager --reverse --quiet --all --utc --no-hostname --merge
-    journalctl | longval | --unit --lines --since --until --priority --output --identifier
-    journalctl | longval | --grep --user-unit --field
-    docker | short | aqs
-    docker | value | fn
-    docker | long | --all --quiet --no-trunc --size --timestamps --details
-    docker | longval | --format --filter --tail --since --until --type --last
+    git diff | long | --stat --name-only --name-status
+    git ls-tree | short | r
+    git ls-tree | long | --name-only
+    git rev-parse | long | --verify --quiet --short --abbrev-ref --show-toplevel
+    git merge-base | long | --is-ancestor
+    git rev-list | long | --left-right --count
+    git rev-list | longval | --max-count
+    git cat-file | short | tesp
+    git ls-files | none |
+    git status | long | --porcelain --short
+    gh pr view | long | --comments
+    gh pr view | longval | --json --jq --repo
+    gh run view | long | --log --log-failed
+    gh run view | longval | --json --jq --repo --job
+    gh api | value | q
+    gh api | longval | --jq
+    bp task get | value | o
+    bp task ready | value | o
+    bp task ready | longval | --limit
+    bp doc get | value | o
+    bp search query | value | o
+    bp search query | longval | --limit
+    curl | short | sSfiL
+    curl | value | Hw
+    curl | longval | --max-time
+    uptime | none |
+    systemctl is-active | none |
+    systemctl is-enabled | none |
   """
 
-  @options @option_table
-           |> String.split("\n", trim: true)
-           |> Enum.reduce(%{}, fn line, acc ->
-             [key, field, list] = line |> String.split("|") |> Enum.map(&String.trim/1)
-             {b, v, bl, vl} = Map.get(acc, key, {"", "", [], []})
+  @empty_spec %{short: "", value: "", long: [], longval: [], numeric: false}
 
-             entry =
-               case field do
-                 "short" -> {b <> list, v, bl, vl}
-                 "value" -> {b, v <> list, bl, vl}
-                 "long" -> {b, v, bl ++ String.split(list), vl}
-                 "longval" -> {b, v, bl, vl ++ String.split(list)}
-                 "none" -> {b, v, bl, vl}
-               end
+  @allow @allow_table
+         |> String.split("\n", trim: true)
+         |> Enum.reduce(%{}, fn line, acc ->
+           [key, field, list] = line |> String.split("|") |> Enum.map(&String.trim/1)
+           spec = Map.get(acc, key, @empty_spec)
 
-             Map.put(acc, key, entry)
-           end)
+           spec =
+             case field do
+               "short" -> %{spec | short: spec.short <> list}
+               "value" -> %{spec | value: spec.value <> list}
+               "long" -> %{spec | long: spec.long ++ String.split(list)}
+               "longval" -> %{spec | longval: spec.longval ++ String.split(list)}
+               "numeric" -> %{spec | numeric: true}
+               "none" -> spec
+             end
 
-  # Go flags are single-dash long names (`-run`, `-count=1`), one list per verb.
-  @go_test_bools ~w(v short race cover benchmem failfast json)
-  @go_test_values ~w(
-    run count timeout tags bench benchtime p cpu parallel list skip vet covermode
-    coverpkg mod shuffle
-  )
-  @go_options %{
-    "test" => {@go_test_bools, @go_test_values},
-    "vet" => {~w(json v), ~w(tags mod)},
-    "list" => {~w(m json deps test versions u e find retracted), ~w(f tags mod)},
-    "version" => {~w(m v json), []},
-    "env" => {~w(json), []},
-    "doc" => {~w(all short src u c cmd), []}
-  }
+           Map.put(acc, key, spec)
+         end)
 
-  # find's predicates, read-only ones only (no -exec, -delete, -fprint, -ok).
-  @find_bool ~w(
-    -empty -print -print0 -prune -not -o -a -and -or -follow -L -P -H -xdev
-    -true -false -readable -writable -executable -depth -ls
-  )
-  @find_parens ["(", ")"]
-  @find_value ~w(
-    -name -iname -path -ipath -type -maxdepth -mindepth -newer -mtime -mmin
-    -atime -amin -ctime -cmin -size -regex -iregex -perm -user -group -lname -links
-    -samefile -wholename -iwholename
-  )
+  # Heads parsed by their own complete rules: sed (script + `-n`/`-E`), find
+  # (read predicates only), ssh (exact shape, remote command re-screened).
+  @own_parser ~w(sed find ssh)
 
-  # Heads with their own complete parsers (sed's flag list, ssh's option walk).
-  @own_parser ~w(sed ssh)
+  defp allow_reason("find", args), do: find_options(args)
+  defp allow_reason(head, _args) when head in @own_parser, do: nil
 
-  defp options_reason(head, args) do
-    cond do
-      head in @own_parser -> nil
-      head == "find" -> find_options(args)
-      head == "go" -> go_options(args)
-      true -> head |> option_key(args) |> generic_options()
+  defp allow_reason(head, args) do
+    {key, rest} = allow_key(head, args)
+
+    case Map.fetch(@allow, key) do
+      {:ok, spec} -> walk_options(rest, spec, key)
+      :error -> not_allowlisted("#{inspect(key)} is not on the allow-list")
     end
   end
 
-  defp option_key("git", args), do: git_option_key(args)
-  defp option_key("mix", ["test" | rest]), do: {"mix test", rest}
-  defp option_key(head, ["-" <> _ | _] = args) when head in ~w(npm pnpm gh), do: {head, args}
-  defp option_key(head, [_verb | rest]) when head in ~w(npm pnpm gh), do: {head, rest}
-  defp option_key(head, args), do: {head, args}
+  defp allow_key("git", args), do: git_allow_key(args)
+  defp allow_key("gh", ["api" | rest]), do: {"gh api", rest}
+  defp allow_key(head, [noun, verb | rest]) when head in ~w(gh bp),
+    do: {"#{head} #{noun} #{verb}", rest}
 
-  defp git_option_key(["-C", _dir | rest]), do: git_option_key(rest)
+  defp allow_key("systemctl", [verb | rest]), do: {"systemctl " <> verb, rest}
+  defp allow_key(head, args), do: {head, args}
 
-  defp git_option_key([flag | rest]) when flag in ~w(--no-pager -P --no-optional-locks),
-    do: git_option_key(rest)
-
-  defp git_option_key([verb | rest]), do: {"git " <> verb, rest}
-  defp git_option_key([]), do: {"git", []}
-
-  defp generic_options({key, args}) do
-    case Map.fetch(@options, key) do
-      {:ok, spec} -> walk_options(args, spec, key)
-      # No list means no option is known safe: only plain operands pass.
-      :error -> walk_options(args, {"", "", [], []}, key)
-    end
-  end
+  defp git_allow_key(["-C", _dir | rest]), do: git_allow_key(rest)
+  defp git_allow_key(["--no-pager" | rest]), do: git_allow_key(rest)
+  defp git_allow_key([verb | rest]), do: {"git " <> verb, rest}
+  defp git_allow_key([]), do: {"git", []}
 
   defp walk_options([], _spec, _key), do: nil
   defp walk_options(["--" | _], _spec, _key), do: nil
   defp walk_options(["-" | rest], spec, key), do: walk_options(rest, spec, key)
 
-  defp walk_options(["--" <> _ = word | rest], {_, _, bools, values} = spec, key) do
+  defp walk_options(["--" <> _ = word | rest], spec, key) do
     {name, inline} = split_long(word)
 
     cond do
-      inline == nil and name in bools -> walk_options(rest, spec, key)
-      inline != nil and name in values -> walk_options(rest, spec, key)
-      # A long VALUE is read only in its `=` spelling: an option whose argument
-      # is optional (`diff --color`) never takes the next word, so treating it
-      # as the value would hide that word from the walk.
-      inline == nil and name in values -> unknown_option(key, word <> " (write it as #{name}=VALUE)")
+      inline == nil and name in spec.long -> walk_options(rest, spec, key)
+      inline != nil and name in spec.longval -> walk_options(rest, spec, key)
       true -> unknown_option(key, word)
     end
   end
 
   defp walk_options(["-" <> cluster = word | rest], spec, key) do
-    if numeric_count?(key, cluster) do
+    if spec.numeric and Regex.match?(~r/^\d+$/, cluster) do
       walk_options(rest, spec, key)
     else
       walk_cluster(String.graphemes(cluster), rest, spec, key, word)
@@ -934,18 +764,15 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   defp walk_cluster([], rest, spec, key, _word), do: walk_options(rest, spec, key)
 
-  defp walk_cluster([letter | more], rest, {bools, values, _, _} = spec, key, word) do
+  defp walk_cluster([letter | more], rest, spec, key, word) do
     cond do
-      String.contains?(bools, letter) ->
+      String.contains?(spec.short, letter) ->
         walk_cluster(more, rest, spec, key, word)
 
-      String.contains?(values, letter) and more != [] and key == "tree" ->
-        unknown_option(key, word)
-
-      String.contains?(values, letter) and more == [] ->
+      String.contains?(spec.value, letter) and more == [] ->
         walk_options(Enum.drop(rest, 1), spec, key)
 
-      String.contains?(values, letter) ->
+      String.contains?(spec.value, letter) ->
         walk_options(rest, spec, key)
 
       true ->
@@ -953,51 +780,47 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     end
   end
 
-  # `head -5`, `grep -3`, `git log -10`: a bare count.
-  defp numeric_count?(key, cluster),
-    do: key in ["head", "tail", "grep", "git log"] and Regex.match?(~r/^\d+$/, cluster)
-
   defp unknown_option(key, word) do
     exec_shaped(
-      "#{key} option #{inspect(word)} is not on that tool's read list — " <>
-        "unknown options are refused, not evaluated"
+      "#{key} option #{inspect(word)} is not on the allow-list — " <>
+        "options outside the table are refused, not evaluated"
     )
   end
 
-  defp go_options([verb | args]) do
-    case Map.fetch(@go_options, verb) do
-      {:ok, {bools, values}} -> walk_go(args, bools, values, verb)
-      :error -> nil
-    end
-  end
-
-  defp go_options([]), do: nil
-
-  defp walk_go([], _bools, _values, _verb), do: nil
-  defp walk_go(["--" | _], _bools, _values, _verb), do: nil
-
-  defp walk_go(["-" <> _ = word | rest], bools, values, verb) do
-    name = go_flag_name(word)
-    inline? = String.contains?(word, "=")
-
-    cond do
-      name in bools -> walk_go(rest, bools, values, verb)
-      name in values and inline? -> walk_go(rest, bools, values, verb)
-      name in values -> walk_go(Enum.drop(rest, 1), bools, values, verb)
-      true -> unknown_option("go " <> verb, word)
-    end
-  end
-
-  defp walk_go([_operand | rest], bools, values, verb), do: walk_go(rest, bools, values, verb)
+  # find: read predicates only (no -exec, -delete, -fprint, -ok).
+  @find_bool ~w(-not -o -print)
+  @find_value ~w(-name -iname -path -maxdepth -mindepth -type)
 
   defp find_options([]), do: nil
 
   defp find_options([word | rest]) do
     cond do
-      word in @find_bool or word in @find_parens -> find_options(rest)
+      word in @find_bool -> find_options(rest)
       word in @find_value -> find_options(Enum.drop(rest, 1))
       String.starts_with?(word, "-") -> unknown_option("find", word)
       true -> find_options(rest)
+    end
+  end
+
+  # curl may only reach the CONFIGURED server: loopback, plus any host named
+  # in `config :barkpark, :grip_curl_hosts`. A route option or a target
+  # outside the list is refused.
+  @curl_hosts ["localhost", "127.0.0.1", "::1"] ++
+              Application.compile_env(:barkpark, :grip_curl_hosts, [])
+
+  defp curl_host_reason(args) do
+    case fetch_targets(args, "curl", []) do
+      :remote ->
+        not_allowlisted("curl re-routes its request")
+
+      [] ->
+        not_allowlisted("curl names no target")
+
+      hosts ->
+        case Enum.find(hosts, &(&1 not in @curl_hosts)) do
+          nil -> nil
+          host -> not_allowlisted("curl to #{inspect(host)}: only the configured server")
+        end
     end
   end
 
@@ -1090,7 +913,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     if Enum.any?(args, &(long_flag?(&1, @curl_exec) or short_cluster?(&1, ["K"]))) do
       exec_shaped("curl -K/--config/--engine reads options or loads code unseen")
     else
-      curl_write_reason(args)
+      curl_write_reason(args) || curl_host_reason(args)
     end
   end
 
@@ -1566,10 +1389,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # screenSedScript: only `p P = q Q d D n N` and a w-less, e-less `s///`;
   # every flag outside the read-only list (`-i` edits in place, `-f` runs a
   # script file the screen never reads) is refused.
-  @sed_flags ~w(
-    -n -E -r -s -u -z --quiet --silent --regexp-extended --separate
-    --unbuffered --null-data --posix --sandbox
-  )
+  @sed_flags ~w(-n -E)
 
   defp sed_rule([], [], _), do: not_allowlisted("sed without a script")
   defp sed_rule([], scripts, _), do: Enum.find_value(scripts, &sed_script_reason/1)
@@ -1693,15 +1513,11 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # command of its own, one hop deep.
   # Forwarding letters (-L -R -D -W -S) are absent on purpose: each can name a
   # socket path the command creates, and a read needs none of them.
-  @ssh_value_letters ~c"Bbceilmp"
+  @ssh_value_letters ~c"ilp"
   # Not X/Y (the client runs xauth locally and writes a file), A (agent
   # forwarding), t (a remote pager), f/M/g (background, master, gateway).
-  @ssh_bool_letters ~c"46CKknqTvx"
-  @ssh_inert_options ~w(
-    batchmode connecttimeout stricthostkeychecking serveraliveinterval
-    serveralivecountmax loglevel identitiesonly identityfile port user
-    connectionattempts compression hostkeyalias addressfamily
-  )
+  @ssh_bool_letters ~c"46CqTv"
+  @ssh_inert_options ~w(batchmode connecttimeout)
 
   defp ssh_rule(_args, :remote), do: exec_shaped("an ssh inside an ssh is a hop not followed")
   defp ssh_rule(args, :local), do: ssh_flags(args)

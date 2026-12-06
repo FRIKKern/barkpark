@@ -103,7 +103,7 @@ defmodule Barkpark.Plugins.GripFactPublishGateTest do
 
     test "a two-rung skip (L1 claimed on an L3 local test run) is refused" do
       assert {:halt, reason} =
-               publish(fact(%{"rerun" => "mix test test/x_test.exs", "level" => "L1"}))
+               publish(fact(%{"rerun" => "grep -c defp api/mix.exs", "level" => "L1"}))
 
       assert reason =~ "LEVEL-SKIP"
     end
