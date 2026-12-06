@@ -20,14 +20,16 @@ defmodule BarkparkWeb.Studio.Desk.Tree do
   menu, and a segment under it that names one of its groups (`<idx>-<key>`)
   opens a list of the grouped type with that group as its node.
 
-  Left out, as the TanStack Studio leaves them out of its own desk: plugin
-  links and plugin lists.
+  Plugin rows stay, as the old Studio draws them (owner, 2026-12-06: the
+  desk is the Studio people land on). A plugin list opens a list pane of
+  its type, read with the plugin's filter; a plugin link opens no pane: its
+  row is a plain link to the plugin's page (`PaneComponent.node_entries/2`).
   """
 
   alias Barkpark.Structure.Node
   alias BarkparkWeb.Studio.Desk.Panes
 
-  @shown [:list, :divider, :document, :document_type_list]
+  @shown [:list, :divider, :document, :document_type_list, :plugin_document_list, :plugin_link]
 
   @doc """
   The tree as the slice shows it: only node types it can open, no empty
@@ -230,8 +232,9 @@ defmodule BarkparkWeb.Studio.Desk.Tree do
   @spec opens(struct()) :: Panes.pane() | nil
   def opens(%Node{type: :list, id: id}), do: %{kind: :menu, node: id}
 
-  def opens(%Node{type: :document_type_list, id: id, type_name: type}) when is_binary(type),
-    do: %{kind: :list, type: type, node: id}
+  def opens(%Node{type: kind, id: id, type_name: type})
+      when kind in [:document_type_list, :plugin_document_list] and is_binary(type),
+      do: %{kind: :list, type: type, node: id}
 
   # An orphaned type under …Rest (its schema is gone) has no document to open.
   def opens(%Node{type: :document, doc_id: nil, id: "rest-" <> _}), do: nil
@@ -331,9 +334,13 @@ defmodule BarkparkWeb.Studio.Desk.Tree do
         list = %{kind: :list, type: child.type_name || "", node: child.id}
         [list | tree_levels(rest, list)]
 
-      %Node{type: :document_type_list} = child ->
+      %Node{type: kind} = child when kind in [:document_type_list, :plugin_document_list] ->
         type = child.type_name || ""
         [%{kind: :list, type: type, node: child.id} | Panes.parse_doc_segments(rest, type)]
+
+      # A plugin link opens a page of its own, never a pane.
+      %Node{type: :plugin_link} ->
+        [%{kind: :menu, node: segment_id(seg), missing: true}]
     end
   end
 

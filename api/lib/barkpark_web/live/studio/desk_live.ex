@@ -930,6 +930,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
         warm={HoverRead.pane_data(@warm, view.key)}
         panes={@chain}
         base={@base}
+        scope_prefix={@scope_prefix}
+        ops?={assigns[:ops_access?] != false}
         dataset={@dataset}
         scope={@scope}
         list_sort={ListMenu.kept(@list_sorts, @desk.menus, view.pane[:type])}

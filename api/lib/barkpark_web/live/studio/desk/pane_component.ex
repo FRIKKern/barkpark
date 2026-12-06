@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias Barkpark.Content
   alias Barkpark.Content.TitleDerivation
   alias Barkpark.Structure
+  alias BarkparkWeb.LiveAuth
   alias BarkparkWeb.PreviewDay
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.BulkBar
@@ -36,6 +37,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PaneBuilder
+  alias BarkparkWeb.Studio.StudioLive.Paths
   alias Phoenix.LiveView.AsyncResult
 
   @page 100
@@ -467,9 +469,20 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                 aria-posinset={@pane.kind == :list && pos}
                 aria-setsize={@rw && @rw.n}
               >
-                <div :if={is_nil(entry.next)} class="pane-item">
+                <div :if={is_nil(entry.next) and is_nil(entry[:href])} class="pane-item">
                   <span class="pane-item-label">{entry.title}</span>
                 </div>
+                <%!-- A plugin's page: the browser follows it, as the old
+                     Studio's plugin row. No `data-desk-row`, so the desk's
+                     script draws no pane for it. --%>
+                <a :if={entry[:href]} href={entry.href} class="pane-item" data-desk-plugin-link>
+                  <span class="pane-item-label">
+                    <span class="dk-row-title">{row.title}</span>
+                  </span>
+                  <span class="pane-item-chevron" aria-hidden="true">
+                    <BarkparkWeb.Studio.Desk.Glyph.glyph name="chevron-right" />
+                  </span>
+                </a>
                 <BulkBar.tick
                   :if={row.tick}
                   id={entry.next.id}
@@ -806,7 +819,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     data =
       case assigns.node do
         nil -> %{title: title(assigns), note: gettext("This list is not on the desk.")}
-        node -> %{title: title(assigns), entries: node_entries(node)}
+        node -> %{title: title(assigns), entries: node_entries(node, link_opts(assigns))}
       end
 
     assign(socket, :data, AsyncResult.ok(data))
@@ -887,9 +900,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # one, titled or not. One made-up divider stays: the one that closes a
   # titled section (Sanity's Settings: its title, its singletons, then a
   # plain line before the next row).
+  #
+  # A plugin link's row is a plain link to the plugin's page, as the old
+  # Studio's (`PaneBuilder.list_items/2`): its flat href made canonical for
+  # the scope (`Paths.plugin_link_href/2`), and left out for a viewer the
+  # page's `:ops` gate would bounce (`LiveAuth.ops_gated_path?/1`).
   @doc false
-  def node_entries(node) do
+  def node_entries(node, opts \\ []) do
+    prefix = Keyword.get(opts, :scope_prefix, "")
+    ops? = Keyword.get(opts, :ops?, true)
+
     node
+    |> Map.update!(:items, fn items -> Enum.reject(items || [], &bounced_link?(&1, ops?)) end)
     |> Tree.rows()
     |> Enum.map_reduce(false, fn
       %{type: :divider, title: title}, _in_titled when is_binary(title) ->
@@ -898,12 +920,24 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       %{type: :divider} = item, in_titled ->
         {if(in_titled or not synthesized_divider?(item), do: :divider), false}
 
+      %{type: :plugin_link} = item, in_titled ->
+        href = Paths.plugin_link_href(prefix, item.filter)
+        {%{title: item.title || item.id, next: nil, href: href}, in_titled}
+
       item, in_titled ->
         {%{title: item.title || item.id, next: Tree.opens(item)}, in_titled}
     end)
     |> elem(0)
     |> Enum.reject(&is_nil/1)
   end
+
+  defp bounced_link?(%{type: :plugin_link, filter: href}, false),
+    do: LiveAuth.ops_gated_path?(href)
+
+  defp bounced_link?(_item, _ops?), do: false
+
+  defp link_opts(assigns),
+    do: [scope_prefix: assigns[:scope_prefix] || "", ops?: assigns[:ops?] != false]
 
   defp synthesized_divider?(%{type: :divider, title: nil, id: "div-" <> n}),
     do: n != "" and String.match?(n, ~r/^\d+$/)
