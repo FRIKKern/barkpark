@@ -16316,3 +16316,13 @@ msgstr "Ikke funnet"
 #, elixir-autogen, elixir-format
 msgid "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
 msgstr "Det refererte dokumentet eksisterer ikke (ID: %{id}). Du kan enten fjerne referansen eller erstatte den med et annet dokument."
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr "Publisert %{ago}"
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr "Ingen upubliserte endringer"

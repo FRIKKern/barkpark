@@ -16314,3 +16314,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr ""
