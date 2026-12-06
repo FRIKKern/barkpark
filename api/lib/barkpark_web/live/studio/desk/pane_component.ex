@@ -673,11 +673,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # row alone, not every row of the list (task-dfd5b9df60547682).
   # A long list draws only its window's rows (`RowWindow`).
   # Each row also has its `:key`: the dataset its rows were read from
-  # (`shown_key`) and its id (the document's), a divider its place. Never two
-  # alike: a key LiveView sees twice raises. The dataset is in it so a switch
-  # draws new rows, not the same document's row moved and changed: LiveView
-  # 1.1's test client cannot merge that (fixed in 1.2.12, `resolve_templates`
-  # skipped a moved row), though the browser's can.
+  # (`shown_key`), its id (the document's) and a hash of its entry, a divider
+  # its place. Never two alike: a key LiveView sees twice raises. The dataset
+  # and the hash are in it so a row whose document changed (a switch, a
+  # publish, an unpublish that also re-sorts the list) is drawn as a new row,
+  # not as a row moved and changed: LiveView 1.1's test client cannot merge
+  # that (fixed in 1.2.12, `resolve_templates` skipped a moved row;
+  # task-9222db2c96b7c828), though the browser's can. A held title's
+  # keystroke is not in the entry, so it is still a small diff.
   defp rows(assigns) do
     placed = assigns.data.result.entries |> placed() |> Enum.with_index()
 
@@ -695,7 +698,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   end
 
   defp row_key(assigns, entry, pos, _i) when is_map(entry),
-    do: shown_dataset(assigns) <> "/" <> ListSearch.item_id(assigns.id, entry, pos - 1)
+    do:
+      shown_dataset(assigns) <>
+        "/" <>
+        ListSearch.item_id(assigns.id, entry, pos - 1) <>
+        "#" <> Integer.to_string(:erlang.phash2(entry))
 
   defp row_key(_assigns, _divider, _pos, i), do: "divider-#{i}"
 
