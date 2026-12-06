@@ -145,6 +145,16 @@ defmodule BarkparkWeb.Studio.DeskPublishedViewTest do
     assert title_value(view) == "Draft title"
   end
 
+  # task-9001d119a500e035: a split URL holds a raw `|`, which `URI.new/1`
+  # refused, so the page read the perspective as drafts.
+  test "a split pane at ?perspective=published shows the published version", c do
+    id = doc!(c, %{"title" => "Pub title", "summary" => "Pub sum"}, %{"title" => "Draft title"})
+
+    view = open(c, "#{c.type};#{id}|,?perspective=published")
+    assert has_element?(view, @form)
+    assert title_value(view, @form) == "Pub title"
+  end
+
   test "Unpublish keeps the form, empty and read-only, says Unpublished just now, and keeps the draft as stored",
        c do
     id =
@@ -310,6 +320,30 @@ defmodule BarkparkWeb.Studio.DeskPublishedViewTest do
     render_hook(view, "desk-doc-copy", %{})
     assert_push_event(view, "desk:doc-copied", %{json: json})
     assert Jason.decode!(json)["value"]["title"] == "Pub title"
+  end
+
+  test "a field's Copy copies the value shown: published, an old revision, else the draft",
+       c do
+    id = doc!(c, %{"title" => "Pub title"}, %{"title" => "Draft title"})
+
+    rev =
+      id
+      |> Content.list_revisions(c.type, @dataset, limit: 10)
+      |> Enum.find(&(&1.action == "publish"))
+
+    # An old revision copies its own value too.
+    history = ",changesInspectorTab=history,inspect=sanity%2Fstructure%2Fhistory,rev=#{rev.id}"
+
+    for {query, want} <- [
+          {"?perspective=published", "Pub title"},
+          {history, "Pub title"},
+          {"", "Draft title"}
+        ] do
+      view = open(c, "#{c.type};#{id}#{query}")
+      render_hook(view, "desk-field-copy", %{"field" => "title"})
+      assert_push_event(view, "desk:field-copied", %{field: "title", text: text})
+      assert text == want, query
+    end
   end
 
   test "the pills switch the perspective, keeping the pane's params", c do

@@ -25,7 +25,13 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
   - Publish sends the Studio's own `publish` event. It is greyed out when
     there is nothing to publish (the Studio offers no Publish then), as
     TanStack's is, and while a validation error blocks it (`blocked`,
-    `ValidationPanel`): its title then says why, in Sanity's words. A pressed button goes grey, so the focus moves to the "…"
+    `ValidationPanel`). As TanStack's `publishTip`, a tooltip on hover says
+    why, in Sanity's words: the errors, or with nothing to publish when it
+    was published ("Published 5m ago") or "No unpublished changes". The
+    tip is the wrapper's (`span.publish-tip`, `data-tip`, drawn by
+    bp-desk.js's tip layer): a disabled button takes no pointer of its own.
+    TanStack's tip over an enabled Publish names its shortcut, which the
+    desk does not have, so it has none. A pressed button goes grey, so the focus moves to the "…"
     beside it, as TanStack's does. Found by its id as an attribute: a pane
     id (`desk-pane-2-doc:post;x`) is no CSS id selector.
 
@@ -79,6 +85,10 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
     default: nil,
     doc: "the path that opens History on Review changes; nil leaves the words a disabled button"
 
+  attr :seen_at, :any,
+    default: nil,
+    doc: "when the document this tab holds last changed (`seen_at/1`), for Publish's tip"
+
   attr :unpublish?, :boolean,
     default: true,
     doc: "false for a singleton, which is never unpublished: the footer has only its words"
@@ -116,23 +126,26 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
   def bar(assigns) do
     ~H"""
     <.words status={@status} review={@review} />
-    <button
-      type="button"
-      id={"#{@id}-publish"}
-      class="dk-publish"
-      disabled={is_nil(@publish) or @blocked > 0}
-      title={
-        @blocked > 0 &&
-          gettext(
-            "There are validation errors that need to be fixed before this document can be published"
-          )
-      }
-      phx-click={JS.push("publish") |> JS.focus(to: ~s([id="#{@menu_button}"]))}
-      data-desk-publish
-    >
-      <BarkparkWeb.Icons.desk_icon name="publish" size={21} />
-      {(@publish && @publish.label) || gettext("Publish")}
-    </button>
+    <%!-- TanStack's `span.publish-tip` (`DocumentPane.tsx`): blocked by an
+          error, Sanity's tooltip on hover says why. The desk's tip layer
+          (bp-desk.js, `data-tip`) draws it: a disabled button takes no
+          pointer of its own, so the tip is the wrapper's. --%>
+    <style>
+      .dk .publish-tip { display: inline-flex; }
+    </style>
+    <span class="publish-tip" data-tip={publish_tip(@publish, @blocked, @published?, @seen_at)}>
+      <button
+        type="button"
+        id={"#{@id}-publish"}
+        class="dk-publish"
+        disabled={is_nil(@publish) or @blocked > 0}
+        phx-click={JS.push("publish") |> JS.focus(to: ~s([id="#{@menu_button}"]))}
+        data-desk-publish
+      >
+        <BarkparkWeb.Icons.desk_icon name="publish" size={21} />
+        {(@publish && @publish.label) || gettext("Publish")}
+      </button>
+    </span>
     """
   end
 
@@ -192,6 +205,29 @@ defmodule BarkparkWeb.Studio.Desk.DocFooter do
         ""
     end
   end
+
+  @doc "When the document this tab holds last changed: the footer's time (`status/2`)."
+  def seen_at(assigns), do: Map.get(Lifecycle.seen_doc(assigns) || %{}, :updated_at)
+
+  @doc """
+  Publish's tooltip, as TanStack's `publishTip` (`DocumentPane.tsx`): the
+  errors that block it; with nothing to publish, when it was published, or
+  that nothing waits. Nil over an enabled Publish: TanStack's names a
+  shortcut the desk does not have.
+  """
+  def publish_tip(publish, blocked, published?, at, now \\ DateTime.utc_now())
+
+  def publish_tip(_publish, blocked, _published?, _at, _now) when blocked > 0,
+    do:
+      gettext(
+        "There are validation errors that need to be fixed before this document can be published"
+      )
+
+  def publish_tip(nil, _blocked, true, %DateTime{} = at, now),
+    do: gettext("Published %{ago}", ago: ago(at, now))
+
+  def publish_tip(nil, _blocked, _published?, _at, _now), do: gettext("No unpublished changes")
+  def publish_tip(_publish, _blocked, _published?, _at, _now), do: nil
 
   @doc "How long ago `at` was, in the words the footer and the list rows use (\"5m ago\")."
   def ago(%DateTime{} = at, now) do

@@ -347,4 +347,17 @@ defmodule BarkparkWeb.Studio.Desk.PanesTest do
     assert Panes.pane_key(%{kind: :list, type: "category", node: "tree", tree_parent: "c1"}) ==
              "list:category:tree:c1"
   end
+
+  # task-9001d119a500e035: a split pane's `|` stays raw in a browser's path
+  # (it is not in WHATWG's path percent-encode set), and `URI.new/1` refuses it.
+  test "perspective/1 reads the query of a URL with a raw | (a split pane)" do
+    base = "http://localhost:4000/w/ws/p/proj/d/production/studio/_desk/post"
+
+    assert Panes.perspective(base <> ";post-01|,?perspective=published") == :published
+    assert Panes.perspective(base <> ";post-01|?perspective=published") == :published
+    assert Panes.perspective(base <> ";post-01|,") == :drafts
+    assert Panes.perspective(base <> ";post-01|,?perspective=drafts") == :drafts
+    assert Panes.perspective(base <> "?perspective=published#frag") == :published
+    assert Panes.perspective(base <> "?perspective=%zz") == :drafts
+  end
 end

@@ -137,6 +137,9 @@ defmodule BarkparkWeb.Studio.DeskPublishedPaperStoredRowTest do
       assert html =~ "PUBPARA"
       refute html =~ @secret
 
+      # The viewer's draw did write the cache back: the stored-row check is not vacuous.
+      assert after_viewer.content["body_html"] != "<p>stale old cache</p>"
+
       assert after_viewer.content["secret"] == @secret,
              "a read-only viewer's draw of the published paper wrote its row without the private field"
     end
