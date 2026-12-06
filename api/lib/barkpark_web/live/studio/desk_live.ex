@@ -19,7 +19,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
   The last document of the chain is edited by the Studio's own editor
   (`StudioLive` loads it and takes its events); the other panes are
   read-only. Workspace admins only while it is a slice; anyone else lands on
-  the Studio.
+  the Studio, and so does an admin whose seat is cut while the desk is open
+  (`seats_rechecked/1`).
 
   This module is the page: the URL, the tree, the panes in order, and the
   reads kept from a hover. The rest lives beside it, and the callbacks here
@@ -33,6 +34,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   use BarkparkWeb, :live_view
 
+  alias BarkparkWeb.Studio.Caps
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
@@ -151,12 +153,25 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(desk_search_limit: Search.limit(), desk_search_drawn: Search.step())
       |> LiveRefresh.init()
 
-    if socket.assigns[:shares_admin?] do
-      {:ok, socket}
-    else
-      {:ok,
-       push_navigate(socket, to: Paths.studio_path(socket.assigns.scope_prefix, [], dataset))}
-    end
+    if socket.assigns[:shares_admin?], do: {:ok, socket}, else: {:ok, leave(socket)}
+  end
+
+  # A non-admin lands on the Studio, whose editor draws a viewer's document
+  # redacted; the desk's editor holds what it read for an admin.
+  defp leave(socket) do
+    push_navigate(socket,
+      to: Paths.studio_path(socket.assigns.scope_prefix, [], socket.assigns.dataset)
+    )
+  end
+
+  @doc """
+  A seat in the workspace changed while the desk is open
+  (`BarkparkWeb.LiveScope`, after read admission passed again): an admin
+  whose seat was cut leaves the desk, as one is sent off at mount
+  (task-7917d1c85dccfa1e).
+  """
+  def seats_rechecked(socket) do
+    if Caps.admin?(socket), do: socket, else: socket |> assign(:shares_admin?, false) |> leave()
   end
 
   @impl true
@@ -219,7 +234,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # below is drawn, and keyed (`EditorBuild.key/3`), in it.
     BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
     desk = desk(socket.assigns.desk, dataset, scope, socket.assigns)
-    panes = Tree.parse(splat, desk.root)
+    # Read in the page's perspective (`?perspective=published`), as TanStack's.
+    panes = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(uri))
     desk = expand_open(desk, panes, dataset, scope)
 
     nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
@@ -339,10 +355,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("warm", %{"href" => href}, socket) when is_binary(href) do
     %{base: base, desk: desk, dataset: dataset, scope: scope, warm: warm} = socket.assigns
 
-    with true <- String.starts_with?(href, base <> "/"),
-         true <- byte_size(href) - byte_size(base) <= @splat_max,
-         splat = href |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain = Tree.parse(splat, desk.root),
+    # A row's href keeps the page's `?perspective=published` (`Panes.keep_perspective/2`).
+    [path | _] = String.split(href, "?", parts: 2)
+
+    with true <- String.starts_with?(path, base <> "/"),
+         true <- byte_size(path) - byte_size(base) <= @splat_max,
+         splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
+         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),

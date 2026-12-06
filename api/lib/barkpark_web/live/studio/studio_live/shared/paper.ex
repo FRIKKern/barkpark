@@ -629,6 +629,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
          impl when not is_nil(impl) <- paper_masters_impl(paper) do
       opts =
         ScopeHelpers.scope_opts(socket) ++
+          [authorize: &(not grant_target_denied?(socket, &1, &2))] ++
           if(is_binary(title) and String.trim(title) != "", do: [title: title], else: [])
 
       case impl.save_master(paper.doc_id, block_id, socket.assigns.dataset, opts) do
@@ -650,11 +651,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  Insert a DETACHED copy of master `master_id` after block `after_id` (or at
-  the end when `after_id` is nil) through `paper_ops/5`. Same return shape as
-  `paper_ops/5`; a master outside the paper's scope (or missing) is
-  `{:error, socket}` with `last_paper_save_result.rejected = "master_not_found"`,
-  and masters being unavailable is `rejected = "masters_unavailable"`.
+  Insert a DETACHED copy of master `master_id` after `after_id` (or at the end) via `paper_ops/5`;
+  a refusal is `{:error, socket}`, `last_paper_save_result.rejected` naming the reason.
   """
   def paper_insert_master(
         socket,
@@ -678,13 +676,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
       nil ->
         {:error, master_insert_refused(socket, request_id, :masters_unavailable)}
 
-      {:error, :master_not_found} ->
-        {:error, master_insert_refused(socket, request_id, :master_not_found)}
+      {:error, reason} when reason in [:master_not_found, :master_unpublished] ->
+        {:error, master_insert_refused(socket, request_id, reason, linked_flash(:insert, reason))}
     end
   end
 
-  # Detached (a copy, the #20110 default) or LINKED (a `master-ref` block that
-  # follows the master, task-59f078a2fd248698). Same scope rule either way.
+  # Detached (a copy of the PUBLISHED master, 0010 §5b) or LINKED (a `master-ref`).
   defp master_insert_op(impl, :linked, paper, master_id, after_id, request_id),
     do: impl.linked_insert_op(paper, master_id, after_id, request_id)
 
@@ -741,11 +738,12 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     end
   end
 
-  # The one refusal whose remedy differs by action: Pin and Detach both take
-  # the published version, but the author is doing something different.
   defp linked_flash(:detach, :master_unpublished),
     do:
       "Publish the master before detaching: a detached copy takes the published version readers see, and there is none."
+
+  defp linked_flash(:insert, :master_unpublished),
+    do: "Publish the master before inserting a copy: a copy takes its published version."
 
   defp linked_flash(_action, _reason), do: nil
 
@@ -799,6 +797,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   defp master_refusal_flash(:master_not_found), do: "That master is not available in this paper."
   defp master_refusal_flash(:masters_unavailable), do: "Masters are not available here."
+  defp master_refusal_flash(:outside_grant), do: "Your grant does not cover a new master here."
 
   defp master_refusal_flash(:master_unpublished),
     do:

@@ -101,7 +101,7 @@ defmodule Barkpark.Plugins.Bulldocs.EventsTest do
     end
   end
 
-  describe "list_pending_intents/0 and mark_processed/1" do
+  describe "list_pending_intents/0 and mark_processed/2" do
     test "returns only unprocessed actionable intents; excludes lifecycle + processed" do
       goal_id = "bd-intents"
 
@@ -131,7 +131,7 @@ defmodule Barkpark.Plugins.Bulldocs.EventsTest do
           "event_type" => "action:grill"
         })
 
-      {:ok, _} = Events.mark_processed(grill.id)
+      {:ok, _} = Events.mark_processed(grill.id, [])
 
       pending_ids = Events.list_pending_intents() |> Enum.map(& &1.id)
 
@@ -139,7 +139,7 @@ defmodule Barkpark.Plugins.Bulldocs.EventsTest do
       refute grill.id in pending_ids
     end
 
-    test "mark_processed/1 stamps processed_at and drops the row from pending" do
+    test "mark_processed/2 stamps processed_at and drops the row from pending" do
       {:ok, intent} =
         Events.create_event(%{
           "goal_id" => "bd-mark",
@@ -149,14 +149,14 @@ defmodule Barkpark.Plugins.Bulldocs.EventsTest do
       assert is_nil(intent.processed_at)
       assert intent.id in (Events.list_pending_intents() |> Enum.map(& &1.id))
 
-      assert {:ok, marked} = Events.mark_processed(intent.id)
+      assert {:ok, marked} = Events.mark_processed(intent.id, [])
       assert marked.processed_at
 
       refute intent.id in (Events.list_pending_intents() |> Enum.map(& &1.id))
     end
 
-    test "mark_processed/1 on a bad id returns {:error, :not_found}" do
-      assert {:error, :not_found} = Events.mark_processed(Ecto.UUID.generate())
+    test "mark_processed/2 on a bad id returns {:error, :not_found}" do
+      assert {:error, :not_found} = Events.mark_processed(Ecto.UUID.generate(), [])
     end
   end
 

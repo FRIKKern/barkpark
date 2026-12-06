@@ -1021,6 +1021,14 @@ defmodule BarkparkWeb.StudioLocale do
       "reference_actions" => gettext("Reference actions"),
       "clear" => gettext("Clear"),
       "replace" => gettext("Replace"),
+      # A card whose target no document holds (TanStack's `Unavailable`).
+      "unavailable" => gettext("Document unavailable"),
+      "not_found" => gettext("Not found"),
+      "unavailable_why" =>
+        gettext(
+          "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document.",
+          id: "%{id}"
+        ),
       "no_matches" => gettext("No matches"),
       "draft" => gettext("draft"),
       # The picker fills %{types} client-side (the joined ref-type set), so the

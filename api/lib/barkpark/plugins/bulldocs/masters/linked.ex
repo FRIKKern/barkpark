@@ -217,8 +217,9 @@ defmodule Barkpark.Plugins.Bulldocs.Masters.Linked do
   end
 
   # ONE query: the current master row per published id, in scope. Authoring
-  # reads prefer the draft (the latest edit, the row detached insertion copies
-  # from); the public reader reads PUBLISHED rows only.
+  # reads prefer the draft (the latest edit); the public reader reads
+  # PUBLISHED rows only. Detached insertion and Detach never copy through the
+  # authoring read: they take the published row (0010 §5b).
   defp current_rows(_scope, [], _opts), do: %{}
 
   defp current_rows(scope, bases, opts) do

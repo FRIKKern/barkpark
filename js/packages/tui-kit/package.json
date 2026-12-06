@@ -1,0 +1,31 @@
+{
+  "name": "@barkpark/tui-kit",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Barkpark's terminal kit: BarkUI's 22 parts and the app blocks every Barkpark terminal app builds on, drawn in cells on tui. Not published.",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/index.ts",
+    "./internal": "./src/internal.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "showroom": "node showroom.ts",
+    "check": "node check.ts",
+    "gen": "node gen.mjs"
+  },
+  "dependencies": {
+    "tui": "0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "prettier": "^3.9.9",
+    "typescript": "^5.6.0",
+    "vitest": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

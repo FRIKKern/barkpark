@@ -72,6 +72,63 @@ defmodule Barkpark.Plugins.Sheets.MarkdownHtmlTest do
       assert separators.(row) == separators.(header)
     end
 
+    # GFM renderers that allow inline HTML would run a raw tag from a cell, so
+    # cell text is entity-encoded: the tag renders as visible text.
+    test "HTML in a cell is entity-encoded, never raw" do
+      cells = %{
+        "A1" => %{"v" => "<img src=x onerror=alert(1)>"},
+        "B1" => %{"v" => ~s(a & "b" 'c')},
+        "C1" => %{"v" => "<script>alert(1)</script>"}
+      }
+
+      md = Markdown.export(%{"tabs" => [%{"cells" => cells}]})
+
+      refute md =~ "<img"
+      refute md =~ "<script"
+      assert md =~ "| &lt;img src=x onerror=alert(1)&gt; |"
+      assert md =~ "| a &amp; &quot;b&quot; &#39;c&#39; |"
+      assert md =~ "| &lt;script&gt;alert(1)&lt;/script&gt; |"
+    end
+
+    test "a tab name is encoded like a cell" do
+      md = Markdown.export(%{"tabs" => [%{"name" => "<b onmouseover=x>", "cells" => %{}}]})
+      refute md =~ "<b"
+      assert md =~ "## &lt;b onmouseover=x&gt;"
+    end
+
+    test "link, image and code-span syntax cannot form from cell text" do
+      cells = %{
+        "A1" => %{"v" => "[x](javascript:alert(1))"},
+        "B1" => %{"v" => "![i](http://x/y.png)"},
+        "C1" => %{"v" => "`<b>`"}
+      }
+
+      md = Markdown.export(%{"tabs" => [%{"cells" => cells}]})
+
+      assert md =~ ~S"| \[x\](javascript:alert(1)) |"
+      assert md =~ ~S"| !\[i\](http://x/y.png) |"
+      # escaped backticks keep the entities outside a code span, so they decode
+      assert md =~ ~S"| \`&lt;b&gt;\` |"
+    end
+
+    # Displayed values keep their Markdown punctuation verbatim (the export's
+    # values contract); only HTML, link, image and code-span syntax is escaped.
+    test "percent, currency and error values stay verbatim" do
+      cells = %{
+        "A1" => %{"v" => "25.00%"},
+        "B1" => %{"v" => "$1,234.50"},
+        "C1" => %{"v" => "#DIV/0!"}
+      }
+
+      md = Markdown.export(%{"tabs" => [%{"cells" => cells}]})
+      assert md =~ "| 25.00% | $1,234.50 | #DIV/0! |"
+    end
+
+    test "an encoded entity is not decoded twice" do
+      md = Markdown.export(%{"tabs" => [%{"cells" => %{"A1" => %{"v" => "&lt;img&gt;"}}}]})
+      assert md =~ "| &amp;lt;img&amp;gt; |"
+    end
+
     test "without a frozen row the header synthesizes column letters" do
       md = Markdown.export(%{"tabs" => [%{"cells" => %{"B2" => %{"v" => "x"}}}]})
       assert md =~ "| A | B |"

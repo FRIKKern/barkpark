@@ -63,7 +63,7 @@ defmodule Barkpark.Plugins.Bulldocs.Event do
     belongs_to :dataset, Barkpark.Tenancy.Dataset, type: :binary_id
 
     # P6.U6a (barkpark-jwai): NULL = pending intent; a timestamp = consumed by
-    # the paper-side reader loop. Set on `Events.mark_processed/1`, never on
+    # the paper-side reader loop. Set on `Events.mark_processed/2`, never on
     # create — deliberately omitted from the changeset cast/validation.
     field :processed_at, :utc_datetime_usec
 
