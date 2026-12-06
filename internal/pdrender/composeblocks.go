@@ -233,6 +233,9 @@ func (cr cardRenderer) Render(b Block, ctx RenderCtx) []string {
 		if coerceImage {
 			coerceMediaImages(blocks)
 		}
+		if key == "title" {
+			clampCardTitleLevels(blocks)
+		}
 		for _, blk := range blocks {
 			lines = append(lines, cr.reg.Render(blk, childCtx)...)
 		}
@@ -280,6 +283,28 @@ func coerceMediaImages(blocks []Block) {
 			blocks[i].Type = "image"
 			blocks[i].Attrs["type"] = "image"
 		}
+	}
+}
+
+// clampCardTitleLevels mirrors the web card_title_level (components.ex): a
+// title heading keeps level 1..3 and any other level draws as 2, so a level 4
+// title reads as the L2 heading, not the L3 style headingLevel gives 4..6 in a
+// document. Each such heading is replaced by a copy carrying level 2; the
+// block's own attrs map is never written. Scoped to the TITLE slot only.
+func clampCardTitleLevels(blocks []Block) {
+	for i := range blocks {
+		if blocks[i].Type != "heading" {
+			continue
+		}
+		if l := attrInt(blocks[i].Attrs, "level", 2); l >= 1 && l <= 3 {
+			continue
+		}
+		attrs := make(map[string]any, len(blocks[i].Attrs)+1)
+		for k, v := range blocks[i].Attrs {
+			attrs[k] = v
+		}
+		attrs["level"] = 2
+		blocks[i].Attrs = attrs
 	}
 }
 

@@ -162,6 +162,43 @@ func TestStageUsesSlotTextBeforeScalarShadows(t *testing.T) {
 	}
 }
 
+// TestCardTitleLevelClampsLikeTheWeb checks the web's card_title_level rule
+// (components.ex): a title heading at level 4..6 draws as level 2, not in the
+// L3 style a document heading at 4..6 gets; a level 3 title stays level 3. The
+// clamp touches the title slot only and never writes the block's own attrs.
+func TestCardTitleLevelClampsLikeTheWeb(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
+	reg := testRegistry()
+	render := func(slot string, level any) (string, map[string]any) {
+		heading := map[string]any{"type": "heading", "level": level, "text": "Card Title"}
+		b := Block{Type: "card", Attrs: map[string]any{"slots": map[string]any{slot: heading}}}
+		ctx := RenderCtx{Width: 40, Theme: DarkTheme(), Profile: TrueColor}
+		return strings.Join(reg.Render(b, ctx), "\n"), heading
+	}
+	l2, _ := render("title", 2)
+	l3, _ := render("title", 3)
+	if l2 == l3 {
+		t.Fatalf("level 2 and level 3 titles must differ under colour, both:\n%q", l2)
+	}
+	for _, level := range []any{4, "5", 6} {
+		got, heading := render("title", level)
+		if got != l2 {
+			t.Errorf("title at level %v should draw as level 2\n got: %q\nwant: %q", level, got, l2)
+		}
+		if heading["level"] != level {
+			t.Errorf("title at level %v: the block's own level was rewritten to %v", level, heading["level"])
+		}
+	}
+	// Other slots keep the document rule: a level 4 body heading draws as L3.
+	body4, _ := render("body", 4)
+	body3, _ := render("body", 3)
+	if body4 != body3 {
+		t.Errorf("a level 4 body heading should draw as level 3\n got: %q\nwant: %q", body4, body3)
+	}
+}
+
 // TestCardRendersNormally checks the model-B box: a rounded border, the slots
 // in media→title→body→action order, all four slots' recursed content present,
 // and NO per-slot label chrome (the `media`/`action` caption lines model B
