@@ -57,7 +57,7 @@ ENDPOINT_REL="barkpark_web/endpoint.ex"
 hits() {
   local dir="$1" pattern="$2" allowed="${3:-}" backticks="${4:-exempt}"
   local raw
-  raw="$(grep -rHn --include='*.ex' --include='*.exs' --include='*.js' --include='*.ts' -E "$pattern" "$dir" || true)"
+  raw="$(grep -rHn --include='*.ex' --include='*.exs' --include='*.heex' --include='*.eex' --include='*.js' --include='*.mjs' --include='*.ts' --include='*.tsx' -E "$pattern" "$dir" || true)"
   [ -n "$raw" ] || return 0
   printf '%s\n' "$raw" | awk -v allowed="$allowed" -v bt="$backticks" -v pat="$pattern" '
     {
@@ -87,7 +87,9 @@ check() {
   local ep="$lib/$ENDPOINT_REL"
   [ -f "$ep" ] || { echo "cookie-scope-check: $ep is missing — REFUSING." >&2; exit 3; }
 
-  out="$(hits "$lib" 'put_resp_cookie|(put|merge|prepend)_resp_headers?[(].*[Ss]et-[Cc]ookie')"
+  # Any `set-cookie` in executable code, in any case and on any line of a
+  # multi-line call; reading or deleting the header is not setting one.
+  out="$(hits "$lib" 'put_resp_cookie|[Ss][Ee][Tt]-[Cc][Oo][Oo][Kk][Ii][Ee]' | grep -vE '(delete|get)_resp_header' || true)"
   if [ -n "$out" ]; then
     echo "cookie-scope-check: a cookie is set outside the session (rule 1):" >&2
     printf '%s\n' "$out" >&2; bad=1
@@ -110,9 +112,19 @@ check() {
   if grep -nE '(^|[^a-z_])(domain|extra):' <<<"$block" >&2; then
     echo "cookie-scope-check: the session sets a domain or extra attributes (rule 3)." >&2; bad=1
   fi
+  if grep -nE 'Keyword[.](put|merge)[^)]*:(domain|extra|same_site)' <<<"$code" >&2; then
+    echo "cookie-scope-check: the endpoint widens the session options at runtime (rule 3)." >&2; bad=1
+  fi
   grep -qF '"__Host-bp_session"' <<<"$code" || { echo "cookie-scope-check: the endpoint has no __Host-bp_session name (rule 3)." >&2; bad=1; }
   if grep -nE 'same_site: "(Lax|None|lax|none)"' <<<"$code" >&2; then
     echo "cookie-scope-check: the endpoint names a wider SameSite (rule 3)." >&2; bad=1
+  fi
+
+  # Rule 4 in the server templates too: a `<script>` in a layout is a script.
+  out="$(hits "$lib" 'document[.]cookie[[:space:]]*=|cookieStore[.]set' "" keep)"
+  if [ -n "$out" ]; then
+    echo "cookie-scope-check: a template script sets a cookie (rule 4):" >&2
+    printf '%s\n' "$out" >&2; bad=1
   fi
 
   local dir seen=0 IFS=:
@@ -180,6 +192,16 @@ end' "a put_resp_cookie"
 end' "a second Plug.Session"
   plant "$tmp/js/bad.js" 'document.cookie = `sid=${v}; domain=.barkpark.cloud`;' "a script cookie"
   plant "$tmp/js/bad2.js" 'await cookieStore.set({name: "sid", value: v, domain: "barkpark.cloud"});' "a cookieStore write"
+  plant "$tmp/lib/bad4.ex" 'defmodule B4 do
+  def f(conn) do
+    Plug.Conn.put_resp_header(
+      conn,
+      "SET-COOKIE",
+      "sid=1"
+    )
+  end
+end' "a multi-line upper-case set-cookie header"
+  plant "$tmp/lib/bad5.html.heex" '<script>document.cookie = "sid=1; domain=.barkpark.cloud"</script>' "a template script cookie"
   plant "$tmp/lib/bad3.ex" 'defmodule B3 do
   def f(conn), do: Plug.Conn.put_resp_header(conn, "set-cookie", "sid=1; Domain=.barkpark.cloud")
 end' "a hand-written set-cookie header"
@@ -212,7 +234,7 @@ end' "a hand-written set-cookie header"
   set -e
   [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: missing script roots exited 0." >&2; exit 1; }
 
-  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 8 planted wider cookies fail; an empty tree and missing script roots refuse)"
+  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 10 planted wider cookies fail; an empty tree and missing script roots refuse)"
 }
 
 if [ "${1:-}" = "--selftest" ]; then
