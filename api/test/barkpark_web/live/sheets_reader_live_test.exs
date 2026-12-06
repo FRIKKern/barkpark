@@ -1013,4 +1013,43 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
       assert html =~ "Q3 Revenue Model · Barkpark</title>"
     end
   end
+
+  # An open tab follows the published row: unpublish leaves for the 404 a fresh
+  # load gets, a published rename moves the tab title. Driven through the mutate
+  # door: a direct Content call under the sandbox queues its broadcast and never
+  # sends it, so the reader would look unchanged whether the fix exists or not.
+  describe "reader follows the published row" do
+    defp mutate!(op, doc) do
+      assert {:ok, _} =
+               Content.apply_mutations([op], @dataset,
+                 source: :api,
+                 workspace_id: doc.workspace_id
+               )
+    end
+
+    test "unpublishing an open sheet redirects the reader to its URL", %{conn: conn} do
+      create_draft!("rdr-unpub", one_tab(%{"A1" => %{"v" => "public"}}))
+      doc = publish!("rdr-unpub")
+
+      {:ok, view, html} = live(conn, "/sheets/rdr-unpub")
+      assert html =~ ~s(data-v="public")
+
+      mutate!(%{"unpublish" => %{"id" => "rdr-unpub", "type" => "sheet"}}, doc)
+
+      assert_redirect(view, "/sheets/rdr-unpub", 1_000)
+    end
+
+    test "a published rename updates the page title", %{conn: conn} do
+      create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "Old Name"})
+      doc = publish!("rdr-rename")
+
+      {:ok, view, _html} = live(conn, "/sheets/rdr-rename")
+      assert page_title(view) == "Old Name · Barkpark"
+
+      create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "New Name"})
+      mutate!(%{"publish" => %{"id" => "rdr-rename", "type" => "sheet"}}, doc)
+
+      eventually(fn -> assert page_title(view) == "New Name · Barkpark" end)
+    end
+  end
 end
