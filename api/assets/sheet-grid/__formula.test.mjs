@@ -426,6 +426,20 @@ check("refColorIndex: normalization groups case + range order", () => {
   assert.equal(Object.keys(m).length, 2);
 });
 
+check("refColorIndex: whole-column B:D and D:B share one slot, as do rows 3:5 and 5:3", () => {
+  const c = F.refColorIndex("=SUM(B:D)+SUM(D:B)");
+  assert.deepEqual(Object.keys(c), ["B:D"]);
+  assert.equal(c["B:D"], 0);
+  const r = F.refColorIndex("=SUM(3:5)+SUM(5:3)");
+  assert.deepEqual(Object.keys(r), ["3:5"]);
+  assert.equal(r["3:5"], 0);
+  // Each side keeps its own $: $D:B reorders to B:$D; $B:$D stays its own key.
+  const m = F.refColorIndex("=SUM($B:$D)+SUM(D:$B)+SUM($D:B)");
+  assert.deepEqual(Object.keys(m), ["$B:$D", "$B:D", "B:$D"]);
+  // Mixed-$ cell ranges keep their current key.
+  assert.deepEqual(Object.keys(F.refColorIndex("=$A$1:B2+A1")), ["$A$1:B2", "A1"]);
+});
+
 check("refColorIndex: 9th distinct ref wraps to slot 0", () => {
   const m = F.refColorIndex("=A1+A2+A3+A4+A5+A6+A7+A8+A9");
   assert.equal(m["A8"], 7);

@@ -3618,6 +3618,18 @@ check("tab-strip mode: the ACTIVE tab is the stop and follows a server tab switc
   sandbox.document.activeElement = null;
 });
 
+// The bar mirror and the outlines look a token up by its own text; a reversed
+// whole-column range that is not the first ref must find its own colour.
+check("ref colour: =A1+SUM(B:D)+SUM(D:B) gives D:B the slot of B:D, not A1's", () => {
+  const h = mountHook();
+  const colors = h._F.refColorIndex("=A1+SUM(B:D)+SUM(D:B)+SUM(5:3)");
+  assert.equal(h._refSlot("A1", colors), 0);
+  assert.equal(h._refSlot("B:D", colors), 1);
+  assert.equal(h._refSlot("D:B", colors), 1);
+  assert.equal(h._refSlot("5:3", colors), 2);
+  assert.equal(h._refSlot("b5:b3", h._F.refColorIndex("=A1+B3:B5")), 1);
+});
+
 if (failures > 0) {
   console.log(`\n${failures} FAILURE(S)`);
   process.exit(1);

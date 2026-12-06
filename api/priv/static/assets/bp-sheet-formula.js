@@ -438,6 +438,14 @@
       var a = parseCell(parts[0]);
       var b = parseCell(parts[1]);
       if (a && b) return normalizeRange(parts[0], parts[1]).toUpperCase();
+      // Whole-column D:B and whole-row 5:3 reorder low:high as extendRef
+      // does, each side keeping its own $.
+      var ca = RE_COLPART.exec(parts[0]);
+      var cb = RE_COLPART.exec(parts[1]);
+      if (ca && cb) return colToNum(ca[2]) <= colToNum(cb[2]) ? up : parts[1] + ":" + parts[0];
+      var ra = RE_ROWPART.exec(parts[0]);
+      var rb = RE_ROWPART.exec(parts[1]);
+      if (ra && rb) return parseInt(ra[2], 10) <= parseInt(rb[2], 10) ? up : parts[1] + ":" + parts[0];
     }
     return up;
   }
@@ -576,6 +584,7 @@
     extendRef: extendRef,
     cycleDollar: cycleDollar,
     refColorIndex: refColorIndex,
+    normalizeRefText: normalizeRefText,
     normalizeFormula: normalizeFormula,
     rebaseFormula: rebaseFormula,
   };

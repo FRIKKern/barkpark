@@ -1796,8 +1796,10 @@
       return norm in colors ? colors[norm] : 0;
     },
 
-    // refColorIndex keys are normalized (uppercased, range-reordered) — match it.
+    // refColorIndex keys are normalized (uppercased, range-reordered) — match it
+    // by using the formula kernel's own normaliser (whole-col/row ranges too).
     _normRefKey(refText) {
+      if (this._F && this._F.normalizeRefText) return this._F.normalizeRefText(String(refText));
       var up = String(refText).toUpperCase();
       var parts = up.split(":");
       if (parts.length === 2 && this._P) {
