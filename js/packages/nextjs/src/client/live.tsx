@@ -9,6 +9,8 @@ import {
   detectEdgeRuntime,
   type BarkparkClient,
   type EdgeSignal,
+  type ListenFilter,
+  type ListenOptions,
 } from '@barkpark/core'
 
 const DEBOUNCE_MS = 500
@@ -53,7 +55,25 @@ function assertNotEdge(): void {
 
 const ClientContext = createContext<BarkparkClient | null>(null)
 
-export interface BarkparkLiveProps {
+/** What the stream listens to; passed to `client.listen(type, filter, listenOptions)`. */
+export interface LiveListenArgs {
+  /** Refresh only for mutations to documents of this type. Default: every type. */
+  type?: string
+  /** Refresh only for documents matching this equality filter. */
+  filter?: ListenFilter
+  /** Passed to `client.listen()` as is, e.g. a GROQ `query`. */
+  listenOptions?: ListenOptions
+}
+
+function pickListenArgs(src: LiveListenArgs): LiveListenArgs {
+  const out: LiveListenArgs = {}
+  if (src.type !== undefined) out.type = src.type
+  if (src.filter !== undefined) out.filter = src.filter
+  if (src.listenOptions !== undefined) out.listenOptions = src.listenOptions
+  return out
+}
+
+export interface BarkparkLiveProps extends LiveListenArgs {
   /** Override the client provided via BarkparkLiveProvider. */
   client?: BarkparkClient
   /** Debounce window for router.refresh() in ms. Default 500. */
@@ -69,7 +89,9 @@ export interface BarkparkLiveProps {
 /**
  * Mounts a server-sent-events subscription to the configured Barkpark client and
  * triggers a debounced `router.refresh()` on each mutation event (the welcome
- * frame sent on connect does not refresh). Renders nothing.
+ * frame sent on connect does not refresh). Renders nothing. Pass `type`,
+ * `filter` or `listenOptions` to refresh only for the page's own content; an
+ * equal inline value on a re-render keeps the open stream.
  *
  * Edge guard: throws synchronously in render AND inside the subscription when
  * `@barkpark/core`'s {@link detectEdgeRuntime} returns a signal. A plain browser
@@ -101,14 +123,27 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
   const refreshOnFocus = props.refreshOnFocus ?? true
   // A ref, so an inline onError does not tear down and reopen the stream on every render.
   const onErrorRef = useRef(props.onError)
+  // An inline filter array or options object is a new reference on every
+  // render, so the stream is keyed on their JSON: an equal value keeps the open
+  // stream, a changed one reopens it. The ref carries the values themselves
+  // (a Date or an AbortSignal would not survive a JSON round trip); this effect
+  // runs before the subscribe effect below, so a reopen reads the new values.
+  const listenArgsRef = useRef<LiveListenArgs>({})
   useEffect(() => {
     onErrorRef.current = props.onError
+    listenArgsRef.current = pickListenArgs(props)
   })
+  const listenKey = JSON.stringify([
+    props.type ?? null,
+    props.filter ?? null,
+    props.listenOptions ?? null,
+  ])
 
   useEffect(() => {
     if (client === null) return undefined
     return startLiveSubscription({
       client,
+      ...listenArgsRef.current,
       refresh: () => {
         router.refresh()
       },
@@ -120,12 +155,12 @@ export function BarkparkLive(props: BarkparkLiveProps = {}): null {
         else warnTerminated(err)
       },
     })
-  }, [client, router, debounceMs, devWarnMs, refreshOnFocus])
+  }, [client, router, debounceMs, devWarnMs, refreshOnFocus, listenKey])
 
   return null
 }
 
-export interface BarkparkLiveProviderProps {
+export interface BarkparkLiveProviderProps extends LiveListenArgs {
   client: BarkparkClient
   children?: ReactNode
   debounceMs?: number
@@ -157,7 +192,7 @@ export interface BarkparkLiveProviderProps {
  * }
  */
 export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Element {
-  const liveProps: BarkparkLiveProps = { client: props.client }
+  const liveProps: BarkparkLiveProps = { client: props.client, ...pickListenArgs(props) }
   if (props.debounceMs !== undefined) liveProps.debounceMs = props.debounceMs
   if (props.devWarnMs !== undefined) liveProps.devWarnMs = props.devWarnMs
   if (props.refreshOnFocus !== undefined) liveProps.refreshOnFocus = props.refreshOnFocus
@@ -170,7 +205,7 @@ export function BarkparkLiveProvider(props: BarkparkLiveProviderProps): JSX.Elem
   )
 }
 
-export interface StartLiveOpts {
+export interface StartLiveOpts extends LiveListenArgs {
   client: BarkparkClient
   refresh: () => void
   debounceMs?: number
@@ -269,7 +304,7 @@ export function startLiveSubscription(opts: StartLiveOpts): () => void {
   // server sends a welcome frame on every connect, and refreshing on it
   // would cost a wasted server render on each page load and reconnect.
   const openStream = (): void => {
-    const current = opts.client.listen()
+    const current = opts.client.listen(opts.type, opts.filter, opts.listenOptions)
     handle = current
     const gen = generation
     void (async () => {
