@@ -82,12 +82,12 @@ func (m *model) startFieldEdit() tea.Cmd {
 		if field.Type == FieldImage {
 			val, _ = parseImageValue(val)
 		}
-		// Empty slug pre-fills the title-derived slug — the same value the
-		// static render ghosts — so enter→enter ACCEPTS the generation
-		// (Sanity's Generate button, two keypresses here). The [gen] label
-		// annotation finally describes a real behavior.
+		// Empty slug pre-fills the slug generated from its source field — the
+		// same value the static render ghosts — so enter→enter ACCEPTS the
+		// generation (Sanity's Generate button, two keypresses here). The
+		// [gen] label annotation finally describes a real behavior.
 		if field.Type == FieldSlug && val == "" && m.selectedDoc != nil {
-			val = toSlug(m.selectedDoc.Title)
+			val = m.generatedSlug(field)
 		}
 		m.textInput.SetValue(val)
 		return textinput.Blink
@@ -528,6 +528,16 @@ func nameFieldValue(d *Doc, schemaHasName bool) string {
 		return ""
 	}
 	return d.Title
+}
+
+// generatedSlug is the slug Generate derives for field: from the content field
+// its options.source names (title by default), as the desk does.
+func (m model) generatedSlug(field Field) string {
+	source := field.SlugSource
+	if source == "" {
+		source = "title"
+	}
+	return toSlug(m.getFieldValue(source))
 }
 
 // slugObjectCurrent returns the `current` of a slug stored as an object, and

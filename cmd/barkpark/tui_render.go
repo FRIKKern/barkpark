@@ -592,7 +592,7 @@ func (m model) renderField(field Field, width int, isFocused, isEditing bool) []
 	case FieldSlug:
 		slug := val
 		if slug == "" && m.selectedDoc != nil {
-			slug = toSlug(m.selectedDoc.Title)
+			slug = m.generatedSlug(field)
 		}
 		// Full width like every other field — the [gen] hint moved to the label
 		// line above so all the box right edges align.
