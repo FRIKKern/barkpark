@@ -2861,7 +2861,17 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # so no sampled head renders its two job names; their .exclusions rows
         # landed with the workflow.
         --expect-unrendered "GROQ bench (Barkpark vs Sanity)"
-        --expect-unrendered "GROQ bench summary (committed runs)")
+        --expect-unrendered "GROQ bench summary (committed runs)"
+        # 2026-12-06 (task-71872f03e2739f61): pr-task-gate.yml job
+        # `pr-task-gate-selftest` and reland-check.yml job `reland-check` were
+        # folded into pr-meta.yml's `PR meta gates` job as steps (reland-check.yml
+        # is deleted). S8 PULL-REQUEST-ONLY classified both names off the
+        # workflow tree; no workflow publishes either name now, so the frozen
+        # pair cannot reproduce their committed rows and the generator reports
+        # them LOST. The rows stay (a name leaves the ledger only once no
+        # sampled head can render it); these two lines acknowledge them.
+        --expect-unrendered "PR task gate self-test"
+        --expect-unrendered "Re-land advisory (already-landed overlap)")
 ACK=(--expect-unrendered "Elixir gate" --expect-unrendered "PR references an active task"
      "${ACK_EX[@]}")
 
@@ -8296,10 +8306,14 @@ RC27_NAMES=("${RC30_NAMES_SAVE[@]}")
 # constant since long before this stage existed), while the required gate itself
 # is SKIPPED because the committed spec requires it.
 RC30_REAL="$(bash "$GEN" "${FIXARGS[@]}" "${ACK[@]}" --explain 2>&1)" && RC30_RRC=0 || RC30_RRC=$?
-if grep -qF "exclude  PR task gate self-test  — S8 PULL-REQUEST-ONLY (pr-task-gate.yml" <<<"$RC30_REAL"; then
-  ok "the class SEES pr-task-gate.yml: 'PR task gate self-test' is classified S8 off the real workflow tree, on a window that renders neither of that file's names"
+# 2026-12-06 (task-71872f03e2739f61): the self-test job left pr-task-gate.yml
+# for a step of pr-meta.yml's `PR meta gates` job, so pr-task-gate.yml now
+# publishes exactly ONE name — the required one — and S8 must not invent the
+# other. Its committed row is carried by an ACK_EX line instead (§14 above).
+if grep -qF "exclude  PR task gate self-test  — S8 PULL-REQUEST-ONLY" <<<"$RC30_REAL"; then
+  bad "30h 'PR task gate self-test' is still classified S8 off the real tree (exit $RC30_RRC) — S8 is claiming a name no pull_request-only workflow publishes: $(grep -E 's8 |exclude  PR task gate' <<<"$RC30_REAL" | head -3 | tr '\n' '⏎')"
 else
-  bad "30h 'PR task gate self-test' was not classified S8 against the real tree (exit $RC30_RRC) — pr-task-gate.yml's trigger block moved, or the stage did: $(grep -E 's8 |exclude  PR task gate' <<<"$RC30_REAL" | head -3 | tr '\n' '⏎')"
+  ok "the self-test name is no longer S8-classified: pr-task-gate.yml publishes only its required context, and the moved step's old name is carried by ACK_EX"
 fi
 if grep -qF "s8 skip  PR references an active task" <<<"$RC30_REAL"; then
   ok "…and its SIBLING, the required context 'PR references an active task', is skipped by the same stage — the two names of one pull_request-only workflow land on opposite sides, so S8 is not a blanket verdict on a file"
@@ -8331,7 +8345,10 @@ section "28. the spec gate's DISPATCHER lists the workflow tree — the input th
 # The predicate is LIFTED from the YAML here, never restated: a clause that
 # carries its own copy of the regex passes forever after the workflow's copy
 # moves.
-RC28_WF="$REPO_ROOT/.github/workflows/required-checks-drift.yml"
+# MOVED 2026-12-06 (task-71872f03e2739f61): the dispatcher is now the
+# `Dispatch (required-checks inputs):` step pair of pr-meta.yml's `PR meta
+# gates` job; required-checks-drift.yml has no pull_request arm any more.
+RC28_WF="$REPO_ROOT/.github/workflows/pr-meta.yml"
 RC28_LINE="$(grep -nE "grep -qE '\^\(.*\)\\\$' <<<\"\\\$files\"" "$RC28_WF" | head -1 || true)"
 if [ -z "$RC28_LINE" ]; then
   bad "28a no dispatcher predicate of the form \`grep -qE '^(…)$' <<<\"\$files\"\` in $RC28_WF — it moved, was renamed, or went back to a pipeline; every clause below would be vacuous"
