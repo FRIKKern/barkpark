@@ -95,12 +95,11 @@
     if (!dialog.open && dialog.showModal) dialog.showModal();
   }
 
-  var ROW = "details.bp-array-item, li[data-row-index]";
-
   // What the jump aims at, in order of preference, or null while nothing of
   // the field is drawn yet. `item`: the index of the field's outermost row.
   // The field itself, by its id; when it is not drawn (a kind that hides
-  // it), the row it sits in, then its array's Add.
+  // it, or a typed array's field, which the form names its own way), the
+  // deepest row on its path, then its array's Add.
   function targets(path, item) {
     var exact = byId(path);
     if (exact) return [exact];
@@ -108,40 +107,75 @@
     if (cut < 0) return null;
     var list = byId(path.slice(0, cut));
     if (!list) return null;
-    var row = rowOf(path) || outerRow(list, item);
+    var row = rowOf(list, path) || outerRow(list, item);
     var add = (list.closest(".field") || list.parentElement || list).querySelector(".bp-array-btn-add, [data-add-member-menu] > summary, button[phx-value-op='add']");
     return [row && row.querySelector(":scope > summary, :scope > [data-desk-item-open]"), add, list].filter(Boolean);
   }
 
-  // The deepest row on the path that is drawn. A row's inputs are named by
-  // its own path and more (`rows[_key=="a"].items[1].url`), and its rows
-  // sit in each other, so the row at the path's depth around such an input
-  // is it: never a row of an array inside it, never one of the same index
-  // in another array.
-  function rowOf(path) {
-    for (var end = path.lastIndexOf("]"); end > 0; end = path.lastIndexOf("]", end - 1)) {
-      var stem = path.slice(0, end + 1);
-      var inside = startingWith(stem + ".") || startingWith(stem + "[");
-      if (!inside) continue;
-      var around = [];
-      for (var node = inside; node; node = node.parentElement) if (node.matches && node.matches(ROW)) around.unshift(node);
-      var depth = stem.split("[").length - 1;
-      if (around[depth - 1]) return around[depth - 1];
-    }
-    return null;
+  var ROW = "details.bp-array-item, li[data-row-index]";
+  var STEP = /([^.[\]]+)|\[(?:_key=="([^"]*)"|(\d+))\]/g;
+
+  // A typed array draws each row twice, an `li[data-row-index]` holding the
+  // item's `details[data-row-index]`: one row, and the details opens it.
+  function own(row) {
+    return (row && row.matches("li[data-row-index]") && row.querySelector(":scope > .bp-array-row-body > details.bp-array-item")) || row;
   }
 
-  function startingWith(prefix) {
-    var found = pane().querySelectorAll("[id]");
-    for (var i = 0; i < found.length; i++) if (found[i].id.indexOf(prefix) === 0) return found[i];
+  // The row a node sits in, at its own level.
+  function rowAround(node) {
+    var up = node && node.parentElement && node.parentElement.closest(ROW);
+    return up && up.matches("details.bp-array-item") ? up : own(up);
+  }
+
+  // The deepest drawn row on the path, walked step by step from the array:
+  // a row by its `_key` (`data-row-key`) or its index, an array inside it by
+  // its field's name, at that row's own level. Never a row of an array
+  // inside it, never one of the same index in another array, and a typed
+  // array's row counts once.
+  function rowOf(list, path) {
+    var steps = [];
+    var m;
+    STEP.lastIndex = 0;
+    while ((m = STEP.exec(path))) steps.push(m);
+    var row = null;
+    for (var i = 1; i < steps.length; i++) {
+      var step = steps[i];
+      // A field's name: the array of that name in this row, if it is one
+      // (an object's name is passed, its arrays sit at the row's level).
+      // Before the first row, the array is the one found by its id.
+      if (step[1]) {
+        if (row) list = arrayIn(row, step[1]) || list;
+        continue;
+      }
+      var next = null;
+      var rows = list ? list.children : [];
+      for (var j = 0; j < rows.length && !next; j++) {
+        if (!rows[j].matches("li[data-row-index]")) continue;
+        var hit = step[2] !== undefined ? rows[j].getAttribute("data-row-key") === step[2] : rows[j].getAttribute("data-row-index") === step[3];
+        if (hit) next = own(rows[j]);
+      }
+      if (!next) return row;
+      row = next;
+      list = null;
+    }
+    return row;
+  }
+
+  // The list of rows of the array named `name` directly in `row`.
+  function arrayIn(row, name) {
+    var found = row.querySelectorAll("fieldset[data-field-name]");
+    for (var i = 0; i < found.length; i++) {
+      if (found[i].getAttribute("data-field-name") !== name || rowAround(found[i]) !== row) continue;
+      return found[i].querySelector(":scope > ol.bp-array-rows");
+    }
     return null;
   }
 
   // The array's own row at `item`, not a row of an array inside one.
   function outerRow(list, item) {
-    var rows = list.querySelectorAll(ROW);
+    var rows = list.children;
     for (var i = 0; i < rows.length; i++) {
-      if (rows[i].getAttribute("data-row-index") === String(item) && rows[i].parentElement.closest(ROW) === list.closest(ROW)) return rows[i];
+      if (rows[i].matches("li[data-row-index]") && rows[i].getAttribute("data-row-index") === String(item)) return own(rows[i]);
     }
     return null;
   }
