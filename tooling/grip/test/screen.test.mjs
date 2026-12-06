@@ -76,7 +76,8 @@ test("screen.mjs imports NOTHING from rerun.mjs (D29: a denylist verdict must ne
   // transitive assertion below PINS rather than trusts. Without it screen.mjs
   // was the last runnable entry point whose safety report could not name its
   // own checkout (D78).
-  const ALLOWED_NON_BUILTIN = ["./provenance.mjs"];
+  // ./screen-shell.mjs holds the shell-syntax checks (pure, imports nothing).
+  const ALLOWED_NON_BUILTIN = ["./provenance.mjs", "./screen-shell.mjs"];
   const imports = [...src.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   const forbidden = imports.filter((i) => !i.startsWith("node:") && !ALLOWED_NON_BUILTIN.includes(i));
   assert.deepEqual(forbidden, [], `screen.mjs may import node: builtins and ${ALLOWED_NON_BUILTIN.join(", ")} only; found: ${imports.join(", ")}`);
@@ -89,8 +90,13 @@ test("screen.mjs imports NOTHING from rerun.mjs (D29: a denylist verdict must ne
   const provSrc = readFileSync(fileURLToPath(new URL("../provenance.mjs", import.meta.url)), "utf8");
   const provImports = [...provSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   assert.ok(provImports.length > 0, "the provenance.mjs import sweep read nothing");
-  assert.ok(provImports.every((i) => i.startsWith("node:")),
+  // provenance.mjs runs its fixed `git` queries through exec-fixed.mjs, which
+  // is itself builtin-only — checked here, so the allowance stays transitive.
+  assert.ok(provImports.every((i) => i.startsWith("node:") || i === "./exec-fixed.mjs"),
     `provenance.mjs must stay builtin-only or screen.mjs inherits its dependencies; found: ${provImports.join(", ")}`);
+  const fixedSrc = readFileSync(fileURLToPath(new URL("../exec-fixed.mjs", import.meta.url)), "utf8");
+  const fixedImports = [...fixedSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
+  assert.ok(fixedImports.every((i) => i.startsWith("node:")), `exec-fixed.mjs must stay builtin-only; found: ${fixedImports.join(", ")}`);
   assert.ok(!/from\s+["'][^"']*rerun\.mjs/.test(src), "screen.mjs must not import rerun.mjs");
   // The dynamic imports it also has are node: builtins, in the CLI only.
   const dynamic = [...src.matchAll(/await import\(["']([^"']+)["']\)/g)].map((m) => m[1]);
@@ -124,6 +130,8 @@ for (const marker of ["#", " ", "?"]) {
     // tree must be runnable so a false isMain is the ONLY way stdout comes back
     // empty.
     copyFileSync(fileURLToPath(new URL("../provenance.mjs", import.meta.url)), join(dir, "provenance.mjs"));
+    copyFileSync(fileURLToPath(new URL("../screen-shell.mjs", import.meta.url)), join(dir, "screen-shell.mjs"));
+    copyFileSync(fileURLToPath(new URL("../exec-fixed.mjs", import.meta.url)), join(dir, "exec-fixed.mjs"));
     try {
       const run = spawnSync(process.execPath, [copy, "--selftest"], { encoding: "utf8" });
       assert.ok(run.stdout.length > 0, `expected non-empty stdout, got stderr: ${run.stderr}`);
@@ -980,17 +988,15 @@ test("metacharacterReason and screenSegment are usable on their own", () => {
 // ── 8. THE SECOND-EXECUTION-PATH QUESTION (brief: harvest.mjs, 606 lines) ────
 
 test("harvest.mjs holds ONE execution path and it runs a MODULE CONSTANT, not corpus input", () => {
-  // Read in full for this slice. harvest.mjs DOES execute a child process —
-  // `execFileSync("bash", ["-c", LIST_COMMAND])` at :78 — which a grep for
-  // `spawnSync` misses entirely. But the string it runs is the module-level
-  // LIST_COMMAND constant (:59-61), never a value from the corpus, a fact or a
-  // caller. So it is NOT a second path for historical commands and does not
-  // need this screen. This test pins that reading so the finding cannot rot.
+  // harvest.mjs runs ONE child process: a fixed `find` with the module-level
+  // LIST_ARGV, through exec.mjs's execFixed — an argv, never a shell. The
+  // argv is a constant, never a value from the corpus, a fact or a caller, so
+  // it is not a second path for historical commands. Pinned so it cannot rot.
   const src = readFileSync(fileURLToPath(new URL("../harvest.mjs", import.meta.url)), "utf8");
-  const execs = [...src.matchAll(/\b(execFileSync|execSync|spawnSync|spawn|exec|fork)\s*\(/g)].map((m) => m[1]);
-  assert.deepEqual(execs, ["execFileSync"], `harvest.mjs's execution surface changed: ${execs.join(", ")} — re-audit whether it now runs untrusted input`);
-  assert.match(src, /execFileSync\("bash", \["-c", LIST_COMMAND\]/, "the one exec must still run the LIST_COMMAND constant");
-  assert.match(src, /const LIST_COMMAND =\s*\n?\s*"find /, "LIST_COMMAND must remain a module-level literal");
+  const execs = [...src.matchAll(/\b(execFileSync|execSync|spawnSync|spawn|exec|fork|execFixed|spawnFixed|shellScreened)\s*\(/g)].map((m) => m[1]);
+  assert.deepEqual(execs, ["execFixed"], `harvest.mjs's execution surface changed: ${execs.join(", ")} — re-audit whether it now runs untrusted input`);
+  assert.match(src, /execFixed\("find", LIST_ARGV,/, "the one exec must still run the LIST_ARGV constant");
+  assert.match(src, /const LIST_ARGV = \[/, "LIST_ARGV must remain a module-level literal");
 });
 
 // ── 9. FLAG-SPELLING BYPASSES (added in review) ──────────────────────────────

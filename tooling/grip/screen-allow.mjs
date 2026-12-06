@@ -1,6 +1,31 @@
-// screen-allow.mjs — the shrunk allow-list shared in spirit with the Elixir
-// screen (Barkpark.Plugins.Grip.Rerun's @allow_table). screen.mjs runs it after
-// each head's own rule: a command, verb or option outside the table is refused.
+// screen-allow.mjs — THE EXECUTION GATE. `screenForExecution` is what every
+// command grip or pds RUNS must pass (exec.mjs is the only caller that spawns).
+// It is `screenCommand` (classification: pre-filter, host bound, per-head
+// rules) PLUS the shrunk allow-list below, shared with the Elixir screen
+// (Barkpark.Plugins.Grip.Rerun's @allow_table): a command, verb or option
+// outside the table is refused at the execution boundary, never evaluated.
+
+import { screenCommand, maskQuotedSpans, splitSegments, tokenize } from "./screen.mjs";
+
+/** @returns {{ok: boolean, reason: string}} the verdict for RUNNING `cmd` */
+export function screenForExecution(cmd) {
+  const first = screenCommand(cmd);
+  if (!first.ok) return first;
+  const raw = String(cmd ?? "").trim();
+  for (const seg of splitSegments(raw, maskQuotedSpans(raw))) {
+    const words = [];
+    const argv = tokenize(seg);
+    for (let i = 0; i < argv.length; i++) {
+      const w = argv[i];
+      if (/^\d*>{1,2}$/.test(w)) i++; // `>` / `2>` and the file after it
+      else if (!/^\d*>/.test(w)) words.push(w); // `2>&1`, `>/dev/null`
+    }
+    if (!words.length) continue;
+    const why = shrunkAllowReason(words[0].split("/").pop(), words);
+    if (why) return { ok: false, reason: `execution allow-list: ${why}` };
+  }
+  return first;
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // THE SHRUNK ALLOW-LIST — the same table as the Elixir screen (minus ssh and

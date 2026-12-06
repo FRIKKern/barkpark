@@ -21,7 +21,8 @@
 //
 // Dependency-free. ESM, node: builtins only. No side effect on import.
 
-import { spawnSync } from "node:child_process";
+import { shellScreened, spawnFixed } from "./exec.mjs";
+import { screenForExecution } from "./screen-allow.mjs";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
@@ -539,7 +540,7 @@ const SSH_DENIED = /permission denied|no such identity|could not resolve hostnam
 // tooling/grip cwd and FAILED from the repo root, and seal.mjs's CLI had to
 // paper over it by chdir-ing in main() (a fix its library path never got).
 function shell(cmd, timeoutMs, cwd) {
-  return finishSpawn(Date.now(), spawnSync("/bin/sh", ["-c", cmd], {
+  return finishSpawn(Date.now(), shellScreened(cmd, {
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
@@ -556,7 +557,7 @@ function shell(cmd, timeoutMs, cwd) {
  * absence of the interpreter the gate would otherwise have to out-guess.
  */
 function spawnArgv(file, args, timeoutMs) {
-  return finishSpawn(Date.now(), spawnSync(file, args, {
+  return finishSpawn(Date.now(), spawnFixed(file, args, {
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: 8 * 1024 * 1024,
@@ -1050,6 +1051,12 @@ export function runRerun(command, opts = {}) {
   const safety = classifySafety(cmd);
   if (!safety.safe) {
     return decorate({ ...base, verdict: VERDICT.UNSAFE_RERUN, scope: null, reason: safety.reason });
+  }
+
+  // 1b. THE EXECUTION GATE — the same one every grip/pds spawn passes.
+  const screened = screenForExecution(cmd);
+  if (!screened.ok) {
+    return decorate({ ...base, verdict: VERDICT.UNSAFE_RERUN, scope: null, reason: `screen: ${screened.reason}` });
   }
 
   // 2. SCOPE + WARMTH — never start a run we already know is too expensive.

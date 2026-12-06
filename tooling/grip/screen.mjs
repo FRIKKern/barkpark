@@ -136,7 +136,6 @@ import {
   skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
   curlProtocolReason, treeRecursiveReason, envValueShapeReason, QUOTED_DATA_HEADS,
 } from "./screen-shell.mjs";
-import { shrunkAllowReason } from "./screen-allow.mjs";
 export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
 
 export const HOST_BOUND = [
@@ -2263,7 +2262,7 @@ export function screenSegment(segment) {
     }
   }
 
-  const why = rule.check(argv) ?? shrunkAllowReason(head, argv);
+  const why = rule.check(argv);
   return why ? `not allowlisted: ${why}` : null;
 }
 
@@ -2391,8 +2390,9 @@ export function writeShapeReason(scanned) {
 const refuse = (reason) => ({ ok: false, reason });
 
 /**
- * Screen a historical command for re-execution by the census.
- *
+ * CLASSIFICATION, NOT AN EXECUTION GATE. Used by fold, mint and leads to judge
+ * a stored command; nothing may RUN on this verdict alone — every spawn goes
+ * through exec.mjs, which requires screenForExecution (screen-allow.mjs).
  * @param {string} cmd
  * @returns {{ok: boolean, reason: string}}
  */
