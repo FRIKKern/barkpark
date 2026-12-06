@@ -1,0 +1,22 @@
+▣ Studio  [Structure]  Content            ⌗ default/default/production  s switch
+ Content                    │                                                  │
+────────────────────────────│                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │   ▄──────────────────────────────────▄           │
+                            │  ▏ Select a content type to begin     ▕          │
+                            │   ▀──────────────────────────────────▀           │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+                            │                                                  │
+ j/k navigate  / search  h/l switch pane  enter select  s scope  ? keys  esc ba…

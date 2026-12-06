@@ -173,7 +173,7 @@ defmodule BarkparkWeb.Studio.DeskEditorHistoryTest do
       assert editor_shows?(view, "title", "Post draft")
 
       BarkparkWeb.EditorPost.press(view, "discard-draft", %{})
-      assert has_element?(view, ~s([data-test-id="discard-draft-modal"]))
+      assert has_element?(view, ~s([data-desk-dialog="discard"]))
       BarkparkWeb.EditorPost.press(view, "confirm-discard", %{})
 
       # The store is right...
@@ -332,6 +332,68 @@ defmodule BarkparkWeb.Studio.DeskEditorHistoryTest do
              )
 
       assert has_element?(view, ~s([data-pane-editing][data-desk-inspecting]))
+    end
+
+    # Under 600 px the open History takes the pane and hides the form, as
+    # TanStack's does. Its rule hid every child of the edit body but the
+    # inspector, the document's dialogs too: at 390 px, History open, a
+    # Delete from the menu opened a dialog that was in the page and never
+    # drawn, with the focus in it (task-c7f0bb516d58a020). The dialogs and
+    # the Inspect layer stay, as under the Validation panel's rule. The rule
+    # is a stylesheet the page draws with History; the real-Chrome run at
+    # 390 px is in the PR.
+    test "under 600 px the open History hides the form, never the document's dialogs", ctx do
+      {:ok, view, _} = live(ctx.conn, at(ctx, @history))
+      settle(view)
+
+      hide =
+        ".dk .dk-edit-body:has(> .dk-inspector.history:not([hidden])) > " <>
+          ":not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }"
+
+      assert render(view) =~ "@media (max-width: 599px) { " <> hide <> " }"
+
+      BarkparkWeb.EditorPost.press(view, "delete-doc", %{})
+
+      # The Delete dialog sits in the holder that rule keeps, a child of the
+      # edit body beside the open History.
+      assert has_element?(
+               view,
+               ~s([data-pane-editing] .dk-edit-body > div[id$="-dialogs"][data-desk-dialogs] [role="dialog"][data-desk-dialog="delete"])
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-pane-editing] .dk-edit-body > aside[aria-label="History"])
+             )
+    end
+
+    # Discard as well: it opened the old Studio's modal, inside the form
+    # that rule hides, so at 390 px with History open it was never drawn
+    # (task-c7f0bb516d58a020). The desk's own Discard dialog sits in the
+    # holder the rule keeps.
+    test "with History open, Discard changes asks in the holder History keeps", ctx do
+      {:ok, view, _} = live(ctx.conn, at(ctx, @history))
+      settle(view)
+
+      BarkparkWeb.EditorPost.press_on(
+        view,
+        element(
+          view,
+          ~s([data-pane-editing] [role="menu"][id$="-editor-actions"] [data-desk-doc-action="discard-draft"])
+        )
+      )
+
+      assert has_element?(
+               view,
+               ~s([data-pane-editing] .dk-edit-body > div[id$="-dialogs"][data-desk-dialogs] [role="dialog"][data-desk-dialog="discard"])
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-pane-editing] .dk-edit-body > aside[aria-label="History"])
+             )
+
+      refute has_element?(view, "#discard-modal-dialog")
     end
   end
 

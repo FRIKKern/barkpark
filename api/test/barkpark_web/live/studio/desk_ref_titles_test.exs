@@ -177,6 +177,37 @@ defmodule BarkparkWeb.Studio.DeskRefTitlesTest do
     refute has_element?(view, @edit <> ~s( a[data-desk-doc-action="open-reference"]))
   end
 
+  test "(c) a reference no document holds is pushed as missing, for its card's Document unavailable",
+       c do
+    gone = "rt-gone-#{System.unique_integer([:positive])}"
+    two = c.one <> "-two"
+
+    {:ok, _} =
+      Content.create_document(
+        c.post,
+        %{
+          "doc_id" => two,
+          "title" => "Post Two",
+          "content" => %{"author" => %{"_ref" => gone, "_type" => "reference"}}
+        },
+        @dataset
+      )
+
+    {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.post};#{two}")
+
+    # odd-refs.spec.ts J27: the card reads `missing` and says so (main pushed no
+    # entry for it, so the card kept the id as its title).
+    assert_push_event(
+      view,
+      "desk:ref-targets",
+      %{refs: [%{path: "author", id: ^gone, missing: true}]},
+      5_000
+    )
+
+    # Nothing to open: the menu holds no reference link for it.
+    refute has_element?(view, @edit <> ~s( a[data-desk-doc-action="open-reference"]))
+  end
+
   test "control: a change of a type the editor cannot reference does not read its strip", c do
     {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.post};#{c.one}")
     assert_push_event(view, "desk:ref-targets", %{refs: [%{title: "Ada Lovelace"}]}, 5_000)

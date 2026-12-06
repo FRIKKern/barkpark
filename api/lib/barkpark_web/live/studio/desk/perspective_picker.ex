@@ -94,8 +94,10 @@ defmodule BarkparkWeb.Studio.Desk.PerspectivePicker do
   """
   @spec href(String.t() | nil, :published | :drafts) :: String.t() | nil
   def href(uri, to) when is_binary(uri) do
-    case URI.new(uri) do
-      {:ok, %URI{path: path, query: query}} when is_binary(path) ->
+    # `URI.parse/1`, not `URI.new/1`: a split pane's `|` stays raw in a
+    # browser's path, and `URI.new/1` refuses it (task-9001d119a500e035).
+    case URI.parse(uri) do
+      %URI{path: path, query: query} when is_binary(path) ->
         params =
           query
           |> decode()

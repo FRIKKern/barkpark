@@ -117,6 +117,37 @@ defmodule BarkparkWeb.Studio.Desk.FieldTextTest do
                "Label: One\nLabel: Two"
     end
 
+    test "an array item is labelled by its own member type's fields, not the first member's" do
+      field = %{
+        "type" => "array",
+        "of" => [
+          %{
+            "type" => "quote",
+            "fields" => [
+              %{"name" => "text", "title" => "Quote text"},
+              %{"name" => "url", "title" => "Source"}
+            ]
+          },
+          %{
+            "type" => "link",
+            "fields" => [
+              %{"name" => "url", "title" => "Address"},
+              %{"name" => "text", "title" => "Link text"}
+            ]
+          }
+        ]
+      }
+
+      items = [
+        %{"_key" => "a", "_type" => "quote", "text" => "Hi", "url" => "q"},
+        %{"_key" => "b", "_type" => "link", "text" => "Docs", "url" => "/docs"},
+        %{"_key" => "c", "_type" => "other", "text" => "X"}
+      ]
+
+      assert FieldText.show(items, field) ==
+               "Quote text: Hi, Source: q\nAddress: /docs, Link text: Docs\nQuote text: X"
+    end
+
     test "a date is the workspace's day; a date-time is a marker PreviewDay turns into its day" do
       assert FieldText.show("2026-09-27", %{"type" => "date"}) == "27.09.2026"
 

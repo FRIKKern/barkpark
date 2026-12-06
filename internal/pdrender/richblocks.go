@@ -13,8 +13,9 @@ import (
 // ── table ──────────────────────────────────────────────────────────────────
 // Mirrors compose_block(table) + the article walk's table/3: a width-aware grid
 // via github.com/charmbracelet/lipgloss/table. The HEADER band is OPT-IN — it
-// renders ONLY when `head` is present, exactly like the model (no implicit
-// rows[0] promotion). `head` is a FLAT array of cell strings; `rows` is an array
+// renders only when `head`, a `header` attr (list, or true lifting rows[0]), a
+// header row or `columns` names one, in compose.ex's order. `head` is a FLAT
+// array of cell strings; `rows` is an array
 // of row arrays. Cells go through the InlineRenderer (bare strings coerce to
 // text). .Width(ctx.Width) auto-sizes columns to the available width.
 //
@@ -78,8 +79,16 @@ func (tr tableRenderer) Render(b Block, ctx RenderCtx) []string {
 	if len(rows)*len(columnKeys) > tableCellCap {
 		return []string{ctx.Theme.Body.Render(tableTooLarge)}
 	}
-	if len(head) == 0 && len(columnHead) > 0 {
-		head = columnHead
+	// No `head`: the block's `header` attr stands in, as compose.ex does — a
+	// list IS the head, `true` lifts the first row into it.
+	noHead := len(head) == 0
+	if noHead {
+		head, rows = tableHeaderAttr(b.Attrs["header"], rows)
+	}
+	if noHead && len(columnHead) > 0 {
+		if len(head) == 0 {
+			head = columnHead
+		}
 		if len(columnKeys) > 0 {
 			normalizedRows := make([]any, 0, len(rows))
 			for _, row := range rows {
@@ -113,10 +122,12 @@ func (tr tableRenderer) Render(b Block, ctx RenderCtx) []string {
 	for _, c := range head {
 		headCells = append(headCells, strings.ToUpper(ansi.Strip(tr.cellString(c, ctx))))
 	}
-	var bodyRows [][]string
+	headAligns := cellAligns(head)
+	var bodyRows, bodyAligns [][]string
 	for _, r := range rows {
 		if cells := tr.rowCells(r, colTypes, ctx); len(cells) > 0 {
 			bodyRows = append(bodyRows, cells)
+			bodyAligns = append(bodyAligns, cellAligns(r))
 		}
 	}
 	keep := tableColumnsDrawn(headCells, bodyRows, ctx.Width)
@@ -145,17 +156,27 @@ func (tr tableRenderer) Render(b Block, ctx RenderCtx) []string {
 		// num/delta columns right-align so digits/deltas line up on their ones
 		// place — the header rides right too so the label sits over its column.
 		// colRightAlign is false for every column when `cols` is absent, so this
-		// path stays byte-identical to the legacy render.
+		// path stays byte-identical to the legacy render. A cell's own `align`
+		// (center | right) wins over its column type, as compose.ex
+		// table_cell_align does for the web table; no align changes nothing.
 		if row == ltable.HeaderRow {
 			hs := headerStyle.Padding(0, 1)
 			if colRightAlign(colTypes, col) {
 				hs = hs.Align(lipgloss.Right)
+			}
+			if pos, ok := cellAlignAt(headAligns, col); ok {
+				hs = hs.Align(pos)
 			}
 			return hs
 		}
 		bs := bodyStyle.Padding(0, 1)
 		if colRightAlign(colTypes, col) {
 			bs = bs.Align(lipgloss.Right)
+		}
+		if row >= 0 && row < len(bodyAligns) {
+			if pos, ok := cellAlignAt(bodyAligns[row], col); ok {
+				bs = bs.Align(pos)
+			}
 		}
 		return bs
 	})
@@ -277,6 +298,42 @@ func colType(types []string, i int) string {
 	return "text"
 }
 
+// cellAligns reads each cell's `align` in a head or body row (a cell array or a
+// {cells} row): "center" or "right", "" where a cell has none or another value —
+// the same set compose.ex table_cell_align carries to the web table.
+func cellAligns(row any) []string {
+	if wrapped, ok := row.(map[string]any); ok {
+		if cells, ok := wrapped["cells"].([]any); ok {
+			row = cells
+		}
+	}
+	cells, _ := row.([]any)
+	out := make([]string, len(cells))
+	for i, c := range cells {
+		if m, ok := c.(map[string]any); ok {
+			if a := attrStr(m, "align"); a == "center" || a == "right" {
+				out[i] = a
+			}
+		}
+	}
+	return out
+}
+
+// cellAlignAt maps column col's align in aligns to a lipgloss position; false
+// when the cell has none, so the column-type alignment stands.
+func cellAlignAt(aligns []string, col int) (lipgloss.Position, bool) {
+	if col < 0 || col >= len(aligns) {
+		return 0, false
+	}
+	switch aligns[col] {
+	case "right":
+		return lipgloss.Right, true
+	case "center":
+		return lipgloss.Center, true
+	}
+	return 0, false
+}
+
 // colRightAlign reports whether column col right-aligns (num + delta). Always
 // false when `cols` is absent, which is what keeps the legacy render byte-stable.
 func colRightAlign(types []string, col int) bool {
@@ -365,6 +422,29 @@ func recordRow(raw any, keys []string) any {
 		cells = append(cells, row[key])
 	}
 	return cells
+}
+
+// tableHeaderAttr reads a table's `header` attr: a list is the head; true lifts
+// the first row (a cell array or a {cells} row) out of the body into the head.
+func tableHeaderAttr(header any, rows []any) ([]any, []any) {
+	switch h := header.(type) {
+	case []any:
+		return h, rows
+	case bool:
+		if h && len(rows) > 0 {
+			first := rows[0]
+			if wrapped, ok := first.(map[string]any); ok {
+				if cells, ok := wrapped["cells"].([]any); ok {
+					return cells, rows[1:]
+				}
+			}
+			if cells, ok := first.([]any); ok {
+				return cells, rows[1:]
+			}
+			return []any{first}, rows[1:]
+		}
+	}
+	return nil, rows
 }
 
 func allHeaderCells(cells []any) bool {
@@ -566,6 +646,9 @@ type pullquoteRenderer struct{ ir InlineRenderer }
 
 func (pr pullquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 	inline := pr.ir.Inline(proseContent(b.Attrs), ctx)
+	if blankInline(inline) {
+		return nil
+	}
 	styled := ctx.Theme.Pullquote.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -591,6 +674,9 @@ type ingressRenderer struct{ ir InlineRenderer }
 
 func (inr ingressRenderer) Render(b Block, ctx RenderCtx) []string {
 	inline := inr.ir.Inline(proseContent(b.Attrs), ctx)
+	if blankInline(inline) {
+		return nil
+	}
 	styled := ctx.Theme.Ingress.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -622,6 +708,9 @@ func (eyebrowRenderer) Render(b Block, ctx RenderCtx) []string {
 		raw = attrStr(b.Attrs, "text")
 	}
 	text := strings.ToUpper(sanitizeText(raw))
+	if blankInline(text) {
+		return nil
+	}
 	spaced := letterSpace(text)
 	if lipgloss.Width(spaced) > ctx.Width {
 		spaced = text
@@ -649,11 +738,14 @@ func letterSpace(s string) string {
 
 // ── byline ─────────────────────────────────────────────────────────────────
 // Mirrors compose_block(byline): `items` joined " · " (else `text`), muted, with
-// a thin bottom rule beneath.
+// a thin bottom rule beneath. A blank byline draws nothing, not a lone rule.
 type bylineRenderer struct{}
 
 func (bylineRenderer) Render(b Block, ctx RenderCtx) []string {
 	text := sanitizeText(bylineText(b.Attrs))
+	if blankInline(text) {
+		return nil
+	}
 	styled := ctx.Theme.Byline.Render(text)
 	lines := wrapLines(styled, ctx.Width)
 
@@ -669,10 +761,11 @@ func (bylineRenderer) Render(b Block, ctx RenderCtx) []string {
 	return append(lines, rule)
 }
 
-// bylineText resolves the byline string: `items` (joined " · ") wins; else the
-// plain `text` field — mirroring compose_block(byline)'s case.
+// bylineText resolves the byline string: an `items` list (joined " · ") wins,
+// even an empty one; else the plain `text` field — mirroring
+// compose_block(byline)'s `items when is_list(items)` case.
 func bylineText(m map[string]any) string {
-	if items := attrSlice(m, "items"); len(items) > 0 {
+	if items, ok := m["items"].([]any); ok {
 		parts := make([]string, 0, len(items))
 		for _, it := range items {
 			parts = append(parts, toStr(it))

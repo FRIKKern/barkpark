@@ -305,7 +305,7 @@ DENY_PATTERNS = [
     "seal-reading.yml",     # one machine-taken reading per merged state
     "weekly-changelog.yml", # its group carries a dispatch input; never shared
     "architecture.yml",     # Boundary gate's per-merge main verdict is what a bisect reads
-    "required-checks-drift.yml",  # stale-tree verdict per main sha, pinned by stale-tree-ci-wiring.test.sh
+    "required-checks-drift.yml",  # per-merge spec-gate + shape verdict per main sha (stale-tree moved to pr-meta.yml 2026-12-06)
     "security.yml",         # per-merge Sobelow verdict: a shared group once left 12 of 14 main commits unscanned (#15661)
     "barkui.yml",           # its push dispatcher diffs event.before..sha: an evicted merge would never be checked
     "astro-finder-render-smoke.yml",  # same: push dispatcher diffs event.before..sha, no nightly backstop

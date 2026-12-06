@@ -137,7 +137,8 @@ rotated_note="$(python3 -c "import json;print('rotated' in json.load(open('$tmp/
 check "rotated-token note names rotation"    True    "$rotated_note"
 
 echo "== 6. the WORKFLOW's own shell, run against a localhost stub ledger =="
-# reland_workflow_sim.py extracts reland-check.yml's real `run:` blocks and
+# reland_workflow_sim.py extracts the re-land steps' real `run:` blocks (job
+# `pr-meta` of pr-meta.yml since 2026-12-06) and
 # executes them, so a shell edit that reintroduces a silent green reds here.
 # The stub holds 1000+1 docs and the ONE task that landed the changed file sits
 # at index 1000: a finding appears if and ONLY if the offset walk happened.
@@ -252,8 +253,8 @@ echo "== 8. the task-id extractor cannot kill the step (mode 4) =="
 # such a PR is failed by pr-task-gate regardless, and reland must not silently
 # suppress on an id the gate would not accept. Widening reland alone would put
 # the two instruments back out of step, which is the defect, not the fix.
-WF="../../.github/workflows/reland-check.yml"
-check "reland-check.yml is readable"          1  "$([ -r "$WF" ] && echo 1 || echo 0)"
+WF="../../.github/workflows/pr-meta.yml"
+check "pr-meta.yml (re-land steps) is readable" 1  "$([ -r "$WF" ] && echo 1 || echo 0)"
 
 # Pull the `run:` body of the step whose id is `ref`, dedent it, and run it the
 # way GitHub does: `bash -e`, with PR_BODY in the environment.
