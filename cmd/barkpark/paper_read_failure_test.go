@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -225,5 +227,72 @@ func TestPaperNoticeMatchesTheEstablishedFailureVocabulary(t *testing.T) {
 	// It must never borrow the doc-list wording — that one asserts emptiness.
 	if strings.Contains(notice, "No documents yet") {
 		t.Errorf("paper notice reuses the empty-state wording:\n%s", notice)
+	}
+}
+
+// pagedTaskServer serves `total` tasks the way the query route pages them: no
+// ?limit= gets the 100-row default page, and hasMore says rows were left out.
+func pagedTaskServer(t *testing.T, total int) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		limit := 100
+		if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 {
+			limit = v
+		}
+		n := min(limit, total)
+		rows := make([]string, 0, n)
+		for i := 1; i <= n; i++ {
+			rows = append(rows, fmt.Sprintf(`{"_id":"task-%d","_type":"task","title":"Task number %d","lifecycle_status":"open"}`, i, i))
+		}
+		fmt.Fprintf(w, `{"result":{"documents":[%s],"hasMore":%t}}`, strings.Join(rows, ","), n < total)
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func pagedTaskPaperModel(t *testing.T, srvURL, taskID string) model {
+	t.Helper()
+	prev := schemas
+	t.Cleanup(func() { schemas = prev })
+	schemas = []Schema{{Name: "task", Title: "Tasks"}}
+	theme := barkparkPaperTheme()
+	blocks := `{"version":1,"blocks":[{"type":"paragraph","content":[{"type":"text","value":"Tracked by "},{"type":"wikilink","target":"` + taskID + `","docId":"` + taskID + `"}]}]}`
+	decoded, err := pdrender.Decode([]byte(blocks))
+	if err != nil || len(decoded) == 0 {
+		t.Fatalf("fixture: block tree did not decode (%v, %d blocks)", err, len(decoded))
+	}
+	return model{
+		ds:                  apiclient.New(apiclient.Config{BaseURL: srvURL, Token: "t", Dataset: "production"}),
+		paperTheme:          theme,
+		paperProfile:        pdrender.NoColor,
+		paperRegistry:       pdrender.DefaultRegistry(theme),
+		selectedPaperBlocks: decoded,
+	}
+}
+
+// A task chip past row 100 of its type used to render as a plain link with no
+// notice, because the read took the server's default 100-row page.
+func TestPaperPaneResolvesATaskChipPastTheDefaultPage(t *testing.T) {
+	srv := pagedTaskServer(t, 150)
+	out := pagedTaskPaperModel(t, srv.URL, "task-150").buildPaperContent(72)
+	if !strings.Contains(out, "Task number 150") {
+		t.Errorf("the chip for the 150th task did not resolve:\n%s", out)
+	}
+	if strings.Contains(out, "Couldn't load") {
+		t.Errorf("a complete read reported a failure:\n%s", out)
+	}
+}
+
+// A page that still has more rows is an incomplete read: a chip it could not
+// find must raise the incomplete-render notice, not pass as an honest miss.
+func TestPaperPaneFlagsAMissAgainstATruncatedPage(t *testing.T) {
+	srv := pagedTaskServer(t, docListMax+50)
+	id := fmt.Sprintf("task-%d", docListMax+50)
+	out := pagedTaskPaperModel(t, srv.URL, id).buildPaperContent(72)
+	if !strings.Contains(out, paperReadFailedLine) {
+		t.Errorf("a miss against a page with hasMore rendered no notice:\n%s", out)
+	}
+	if !strings.Contains(out, id) {
+		t.Errorf("the miss lost its inline degrade %q:\n%s", id, out)
 	}
 }

@@ -522,27 +522,43 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
 
   # The importer convention: a leading "=" means formula (passes through as
   # the string the session parses); otherwise numbers/booleans coerce so the
-  # engine sees real scalars, everything else stays text.
+  # engine sees real scalars, everything else stays text. As in Excel, the
+  # number check ignores surrounding spaces and takes ".5", "-.5" and "5.";
+  # a value that stays text keeps its spaces.
   def parse_raw("=" <> _ = value), do: value
 
   def parse_raw(value) do
-    case Integer.parse(value) do
+    trimmed = String.trim(value)
+
+    case Integer.parse(trimmed) do
       {i, ""} ->
         i
 
       _ ->
-        case Float.parse(value) do
+        case Float.parse(complete_dot(trimmed)) do
           {f, ""} ->
             f
 
           _ ->
-            case String.upcase(value) do
+            case String.upcase(trimmed) do
               "TRUE" -> true
               "FALSE" -> false
               _ -> value
             end
         end
     end
+  end
+
+  # Float.parse needs a digit on both sides of the dot: ".5" -> "0.5",
+  # "-.5" -> "-0.5", "5." -> "5.0". A lone "." or "-." stays as it is.
+  defp complete_dot(str) do
+    str =
+      case Regex.run(~r/^([+-]?)\.(\d.*)$/s, str) do
+        [_, sign, rest] -> sign <> "0." <> rest
+        nil -> str
+      end
+
+    if Regex.match?(~r/\d\.$/, str), do: str <> "0", else: str
   end
 
   # ── collaborator presence (M4) ───────────────────────────────────────────

@@ -54,9 +54,10 @@ defmodule BarkparkWeb.Components.Fields.TagsField do
   nothing.
 
     * `add_tag`: `value`, trimmed, at the end; a blank value adds nothing.
-    * `remove_tag`: the tag at `index` when it is `value`, else the first
-      tag that is `value` (the list moved under a press made before it was
-      drawn again), else nothing.
+    * `remove_tag`: the tag at `index` when it is drawn as `value`, else the
+      first tag drawn as `value` (the list moved under a press made before it
+      was drawn again), else nothing. A stored `3` or `true` is drawn, and
+      its × posts, as `"3"` or `"true"`.
   """
   @spec apply_op(String.t(), list(), map()) :: list()
   def apply_op("add_tag", current, %{"value" => value}) when is_binary(value) do
@@ -70,9 +71,14 @@ defmodule BarkparkWeb.Components.Fields.TagsField do
     at = index(params["index"])
 
     cond do
-      is_integer(at) and Enum.at(current, at) == value -> List.delete_at(current, at)
-      (found = Enum.find_index(current, &(&1 == value))) != nil -> List.delete_at(current, found)
-      true -> current
+      is_integer(at) and at < length(current) and display(Enum.at(current, at)) == value ->
+        List.delete_at(current, at)
+
+      (found = Enum.find_index(current, &(display(&1) == value))) != nil ->
+        List.delete_at(current, found)
+
+      true ->
+        current
     end
   end
 

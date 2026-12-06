@@ -25,6 +25,23 @@ describe('revalidateBarkpark', () => {
     else process.env.BARKPARK_ALLOW_ALL_REVALIDATE = originalEnv
   })
 
+  it('every revalidateTag call carries { expire: 0 }, never the one-argument form Next 16 deprecates', () => {
+    revalidateBarkpark({
+      type: 'post',
+      doc_id: 'p1',
+      dataset: 'production',
+      ids: ['a'],
+      types: ['t1'],
+      sync_tags: ['bp:ws:acme:p:blog:ds:production:doc:p1'],
+    })
+
+    expect(mockedRevalidateTag.mock.calls.length).toBe(6)
+    for (const call of mockedRevalidateTag.mock.calls as unknown[][]) {
+      expect(call).toHaveLength(2)
+      expect(call[1]).toEqual({ expire: 0 })
+    }
+  })
+
   it('sync_tags present → revalidateTag called with each sync_tag exactly once', () => {
     revalidateBarkpark({
       event: 'publish',
@@ -54,9 +71,9 @@ describe('revalidateBarkpark', () => {
       dataset: 'production',
     })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all', { expire: 0 })
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(3)
   })
 
@@ -85,19 +102,19 @@ describe('revalidateBarkpark', () => {
   it('legacy {_id, _type, dataset} → canonical bp:ds:* tags', () => {
     revalidateBarkpark({ _id: 'p1', _type: 'post', dataset: 'production' })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all', { expire: 0 })
   })
 
   it('legacy {ids, types, dataset} → fans out canonical tags', () => {
     revalidateBarkpark({ ids: ['a', 'b'], types: ['t1', 't2'], dataset: 'production' })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:a')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:b')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:t1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:t2')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:a', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:b', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:t1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:t2', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all', { expire: 0 })
   })
 
   it('string input → no-op (no dataset context)', () => {
@@ -250,9 +267,9 @@ describe('revalidateBarkpark', () => {
       project: 'blog',
     })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:post')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:post', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:_all', { expire: 0 })
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(3)
   })
 
@@ -265,9 +282,9 @@ describe('revalidateBarkpark', () => {
       project_slug: 'blog',
     })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:post')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:post', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:_all', { expire: 0 })
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(3)
   })
 
@@ -279,9 +296,9 @@ describe('revalidateBarkpark', () => {
       workspace: 'acme',
     })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all', { expire: 0 })
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(3)
   })
 
@@ -293,9 +310,9 @@ describe('revalidateBarkpark', () => {
       dataset: 'production',
     })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all', { expire: 0 })
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(3)
   })
 
@@ -322,11 +339,11 @@ describe('revalidateBarkpark', () => {
       project: 'blog',
     })
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:a')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:b')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:t1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:t2')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:_all')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:a', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:doc:b', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:t1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:type:t2', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ws:acme:p:blog:ds:production:_all', { expire: 0 })
   })
 
   // revalidateBarkpark is public and documented to take a raw `await req.json()`
@@ -394,9 +411,9 @@ describe('revalidateBarkpark', () => {
     const forward: (p: WebhookPayload) => void = (p) => revalidateBarkpark(p)
     forward(payload)
 
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1')
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:_all', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:p1', { expire: 0 })
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:type:post', { expire: 0 })
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(3)
   })
 
@@ -405,8 +422,8 @@ describe('revalidateBarkpark', () => {
       dataset: 'production',
       document: { _id: 'd1', _type: 42, title: 'x' } as Record<string, unknown>,
     })
-    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:d1')
-    expect(mockedRevalidateTag).not.toHaveBeenCalledWith('bp:ds:production:type:42')
+    expect(mockedRevalidateTag).toHaveBeenCalledWith('bp:ds:production:doc:d1', { expire: 0 })
+    expect(mockedRevalidateTag.mock.calls.map((c) => c[0])).not.toContain('bp:ds:production:type:42')
     expect(mockedRevalidateTag).toHaveBeenCalledTimes(2)
   })
 })

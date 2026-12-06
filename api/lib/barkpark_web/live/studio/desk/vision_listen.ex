@@ -170,7 +170,7 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
   def request(params, assigns) when is_map(params) do
     with {:ok, dataset} <- dataset(params["dataset"], assigns),
          {:ok, listen} <- listen_params(params),
-         {:ok, filter} <- parse(listen) do
+         {:ok, filter} <- parse(listen, dataset) do
       scope = ScopeHelpers.scope_opts_from_assigns(assigns)
 
       filter =
@@ -255,8 +255,8 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
     _ -> {:error, gettext("The query string could not be read")}
   end
 
-  defp parse(listen) do
-    case ListenFilter.parse(listen) do
+  defp parse(listen, dataset) do
+    case ListenFilter.parse(listen, %{"dataset" => dataset}) do
       {:ok, filter} ->
         {:ok, filter}
 

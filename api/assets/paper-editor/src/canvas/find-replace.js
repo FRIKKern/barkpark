@@ -16,18 +16,30 @@ export const findReplaceKey = new PluginKey("bpFindReplace");
 
 const EMPTY = { query: "", caseSensitive: false, matches: [], active: -1 };
 
+// Lowercase one character at a time, keeping every character's length, so an index in
+// the folded text is the same index in the source. Plain toLowerCase() turns the dotted
+// capital "İ" into two units ("i" + U+0307), which shifted every later match by one.
+function foldCase(text) {
+  let out = "";
+  for (const ch of text) {
+    const lower = ch.toLowerCase();
+    out += lower.length >= ch.length ? lower.slice(0, ch.length) : ch;
+  }
+  return out;
+}
+
 // Every [from, to) of `query` in the doc's text nodes (a match never crosses a node).
 export function findMatches(doc, query, caseSensitive) {
   if (!query) return [];
-  const needle = caseSensitive ? query : query.toLowerCase();
+  const needle = caseSensitive ? query : foldCase(query);
   const matches = [];
   doc.descendants((node, pos) => {
     if (!node.isText) return true;
-    const hay = caseSensitive ? node.text : node.text.toLowerCase();
+    const hay = caseSensitive ? node.text : foldCase(node.text);
     let i = hay.indexOf(needle);
     while (i !== -1) {
-      matches.push({ from: pos + i, to: pos + i + query.length });
-      i = hay.indexOf(needle, i + Math.max(1, query.length));
+      matches.push({ from: pos + i, to: pos + i + needle.length });
+      i = hay.indexOf(needle, i + Math.max(1, needle.length));
     }
     return true;
   });

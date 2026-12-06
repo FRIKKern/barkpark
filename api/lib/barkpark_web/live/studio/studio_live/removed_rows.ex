@@ -36,7 +36,8 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
   theirs dropped and takes the ones it added, as the outer list does
   (task-31ae84365977189e): A's words in an item B removed go to the banner
   under the item's input. So is each list in an object inside such a row
-  (task-6adfb6c15f80a37d).
+  (task-6adfb6c15f80a37d), and in an object field at the document's top
+  level (task-d57d28d8d8ba2363).
 
   When in doubt the field keeps its clash, as before the walk (#31264
   review): a row B removed that A changed where the banner cannot say it
@@ -90,6 +91,14 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     else
       {mine, []}
     end
+  end
+
+  # An object field at the document's top level (task-d57d28d8d8ba2363):
+  # the lists in it, as in an object inside a row.
+  defp drop_at(at, mine, base, theirs, moved) when is_map(mine) and not is_struct(mine) do
+    if objects?(base, theirs),
+      do: inner_drop(at, mine, base, theirs, moved),
+      else: {mine, []}
   end
 
   defp drop_at(_at, mine, _base, _theirs, _moved), do: {mine, []}
@@ -151,6 +160,12 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     end
   end
 
+  defp add_in(mine, base, theirs, moved) when is_map(mine) and not is_struct(mine) do
+    if objects?(base, theirs),
+      do: inner(mine, base, theirs, fn v, b, t -> add_in(v, b, t, moved) end),
+      else: mine
+  end
+
   defp add_in(mine, _base, _theirs, _moved), do: mine
 
   @doc """
@@ -171,6 +186,10 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
     else
       mine
     end
+  end
+
+  def order(mine, base, theirs) when is_map(mine) and not is_struct(mine) do
+    if objects?(base, theirs), do: inner(mine, base, theirs, &order/3), else: mine
   end
 
   def order(mine, _base, _theirs), do: mine
@@ -239,6 +258,9 @@ defmodule BarkparkWeb.Studio.StudioLive.RemovedRows do
       i -> List.insert_at(rows, i + 1, row)
     end
   end
+
+  defp objects?(base, theirs),
+    do: is_map(base) and not is_struct(base) and is_map(theirs) and not is_struct(theirs)
 
   defp keyed?(rows) do
     keys = for %{"_key" => k} when is_binary(k) and k != "" <- rows, do: k

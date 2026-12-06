@@ -201,6 +201,9 @@ defmodule Barkpark.Content.Broadcast do
           doc_id: doc.doc_id,
           rev: doc.rev,
           previous_rev: prev_rev,
+          # The event row's time, so the listen stream's live `timestamp`
+          # equals the one its Last-Event-ID replay reads from the row.
+          timestamp: ev.inserted_at,
           # Additive workspace/project context (LOCKED #10): existing
           # subscribers ignore unknown keys; the nextjs revalidate consumer
           # and workspace-scoped subscribers filter on these.

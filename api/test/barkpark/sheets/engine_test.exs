@@ -7,6 +7,7 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
   use ExUnit.Case, async: true
 
   doctest Barkpark.Plugins.Sheets.Engine
+  doctest Barkpark.Plugins.Sheets.ArraySort
 
   alias Barkpark.Plugins.Sheets.Engine
 
@@ -1046,6 +1047,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("ROUND(2.5,0)") == 3
       assert eval!("ROUND(-2.5,0)") == -3
     end
+
+    test "0 digits round the 15-digit decimal view, not the binary noise" do
+      # 1.005*100 is 100.49999999999999 in IEEE; the decimal is 100.5.
+      assert eval!("ROUND(1.005*100,0)") == 101
+    end
   end
 
   describe "AND / OR" do
@@ -1167,6 +1173,14 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       # 4.35*100 = 434.99999999999994.
       assert eval!("ROUNDDOWN(4.35,2)") == 4.35
     end
+
+    test "0 digits: scaling noise never leaks a step up/down" do
+      # (0.1+0.2)*10 is 3.0000000000000004 — a naive ceil steps to 4.
+      assert eval!("ROUNDUP((0.1+0.2)*10,0)") == 3
+      # (0.7+0.1)*10 is 7.999999999999999 — a naive trunc lands on 7.
+      assert eval!("TRUNC((0.7+0.1)*10)") == 8
+      assert eval!("ROUNDDOWN((0.7+0.1)*10,0)") == 8
+    end
   end
 
   describe "INT" do
@@ -1191,6 +1205,13 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "TRIM strips ends and collapses internal runs" do
       assert eval!(~s{TRIM("  a   b  ")}) == "a b"
+      assert eval!(~s{TRIM("  a   b ")}) == "a b"
+    end
+
+    test "TRIM removes only spaces, as Excel does" do
+      assert eval!(~s{LEN(TRIM(CHAR(160)&"x"))}) == 2
+      assert eval!(~s{LEN(TRIM(CHAR(9)&"x"))}) == 2
+      assert eval!(~s{LEN(TRIM("x"&CHAR(10)))}) == 2
     end
 
     test "UPPER / LOWER" do
@@ -2498,6 +2519,26 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert cell!(~s{VLOOKUP("b",A1:B2,2,FALSE)}, cells) |> Map.take(["v", "t"]) ==
                %{"v" => 0, "t" => "n"}
     end
+
+    test "exact mode honours * ? ~ wildcards, as MATCH does; approximate stays literal" do
+      cells = %{
+        "A1" => %{"v" => "Bob"},
+        "B1" => %{"v" => 1},
+        "A2" => %{"v" => "John"},
+        "B2" => %{"v" => 2},
+        "A3" => %{"v" => "ab"},
+        "B3" => %{"v" => 3},
+        "A4" => %{"v" => "a*"},
+        "B4" => %{"v" => 4}
+      }
+
+      assert eval!(~s{VLOOKUP("Jo*",A1:B4,2,FALSE)}, cells) == 2
+      assert eval!(~s{VLOOKUP("?ob",A1:B4,2,FALSE)}, cells) == 1
+      # ~* is a literal star: skips "ab" and finds only "a*".
+      assert eval!(~s{VLOOKUP("a~*",A1:B4,2,FALSE)}, cells) == 4
+      # Approximate mode compares "Jo*" as plain text: "bob" <= "jo*" < "john".
+      assert eval!(~s{VLOOKUP("Jo*",A1:B2,2)}, cells) == 1
+    end
   end
 
   describe "MATCH" do
@@ -2679,6 +2720,17 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       cells = %{"A1" => %{"v" => 4}, "A2" => %{"f" => "1/0"}, "A3" => %{"v" => 6}}
       assert eval!("SUM(UNIQUE(A1:A3))", cells) == "#DIV/0!"
     end
+
+    test "text in another case is the same value; the first occurrence stays" do
+      cells = %{"A1" => %{"v" => "Apple"}, "A2" => %{"v" => "apple"}, "A3" => %{"v" => "Pear"}}
+      assert eval!("COUNTA(UNIQUE(A1:A3))", cells) == 2
+      assert eval!("UNIQUE(A1:A3)", cells) == "Apple"
+    end
+
+    test "1 and a computed 1.0 are one value" do
+      cells = %{"A1" => %{"v" => 1}, "A2" => %{"f" => "0.5+0.5"}}
+      assert eval!("COUNTA(UNIQUE(A1:A2))", cells) == 1
+    end
   end
 
   describe "dynamic arrays: SORT" do
@@ -2697,6 +2749,49 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "numbers sort before text" do
       cells = %{"A1" => %{"v" => "z"}, "A2" => %{"v" => 5}, "A3" => %{"v" => "a"}}
       assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3))}, cells) == "5,a,z"
+    end
+
+    test "SORT(A1:B3,2,-1) spills the table's rows ordered by column B, largest first" do
+      out =
+        run(%{
+          "A1" => %{"v" => "x"},
+          "B1" => %{"v" => 1},
+          "A2" => %{"v" => "y"},
+          "B2" => %{"v" => 3},
+          "A3" => %{"v" => "z"},
+          "B3" => %{"v" => 2},
+          "D1" => %{"f" => "=SORT(A1:B3,2,-1)"}
+        })
+
+      assert for(r <- 1..3, do: [out["D#{r}"]["v"], out["E#{r}"]["v"]]) ==
+               [["y", 3], ["z", 2], ["x", 1]]
+
+      assert out["D1"]["spill_dims"] == [3, 2]
+    end
+
+    test "sort_index and sort_order: SORT(A1:A3,1,-1) descends", %{cells: cells} do
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1,-1))}, cells) == "3,2,1"
+      assert eval!(~s{TEXTJOIN(",",1,SORT(A1:A3,1))}, cells) == "1,2,3"
+    end
+
+    test "a sort_index past the width is #VALUE!", %{cells: cells} do
+      assert eval!("SORT(A1:A3,2)", cells) == "#VALUE!"
+      assert eval!("SORT(A1:A3,2,-1)", cells) == "#VALUE!"
+      assert eval!("SORT(A1:A3,0,1)", cells) == "#VALUE!"
+    end
+
+    test "by_col sorts whole columns by the chosen row" do
+      cells = %{
+        "A1" => %{"v" => "a"},
+        "B1" => %{"v" => "b"},
+        "C1" => %{"v" => "c"},
+        "A2" => %{"v" => 3},
+        "B2" => %{"v" => 1},
+        "C2" => %{"v" => 2}
+      }
+
+      assert eval!("CONCAT(SORT(A1:C2,2,1,TRUE))", cells) == "bca123"
+      assert eval!("SORT(A1:C2,3,1,TRUE)", cells) == "#VALUE!"
     end
   end
 
@@ -2752,6 +2847,62 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       }
 
       assert eval!("SUM(FILTER(A1:A3,B1:B2))", cells) == "#VALUE!"
+    end
+
+    test "a multi-column range spills both columns of each kept row" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 2},
+        "A3" => %{"v" => 3},
+        "B1" => %{"v" => "a"},
+        "B2" => %{"v" => "b"},
+        "B3" => %{"v" => "c"},
+        "C1" => %{"v" => true},
+        "C2" => %{"v" => false},
+        "C3" => %{"v" => true},
+        "E1" => %{"f" => "=FILTER(A1:B3,C1:C3)"}
+      }
+
+      out = run(cells)
+      assert [out["E1"]["v"], out["F1"]["v"]] == [1, "a"]
+      assert [out["E2"]["v"], out["F2"]["v"]] == [3, "c"]
+      assert out["E1"]["spill_dims"] == [2, 2]
+    end
+
+    test "a one-row include keeps columns" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "B1" => %{"v" => 2},
+        "C1" => %{"v" => 3},
+        "A2" => %{"v" => true},
+        "B2" => %{"v" => false},
+        "C2" => %{"v" => true}
+      }
+
+      assert eval!("SUM(FILTER(A1:C1,A2:C2))", cells) == 4
+    end
+
+    test "if_empty answers when nothing is kept" do
+      cells = %{
+        "A1" => %{"v" => 1},
+        "A2" => %{"v" => 2},
+        "A3" => %{"v" => 3},
+        "B1" => %{"v" => false},
+        "B2" => %{"v" => 0},
+        "B3" => %{"v" => false}
+      }
+
+      assert eval!(~s{FILTER(A1:A3,B1:B3,"none")}, cells) == "none"
+      assert eval!("COUNTA(FILTER(A1:A3,B1:B3))", cells) == 0
+    end
+
+    test "an include that is neither one column nor one row is #VALUE!" do
+      cells =
+        for c <- ~w(A B C D), r <- 1..3, into: %{} do
+          {"#{c}#{r}", %{"v" => if(c in ~w(C D), do: true, else: r)}}
+        end
+
+      assert eval!("SUM(FILTER(A1:B3,C1:D3))", cells) == "#VALUE!"
     end
   end
 
@@ -3427,7 +3578,15 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("FLOOR(2.5)") == 2
       assert eval!("CEILING(7,2)") === 8
       assert eval!("FLOOR(7,2)") === 6
-      assert eval!("CEILING(0.3,0.1)") != nil
+    end
+
+    test "a decimal significance lands on the decimal multiple" do
+      assert eval!("FLOOR(0.3,0.1)") == 0.3
+      assert eval!("FLOOR(0.7,0.1)") == 0.7
+      assert eval!("CEILING(1.1,0.1)") == 1.1
+      assert eval!("CEILING(0.3,0.1)") == 0.3
+      assert eval!("FLOOR(-0.3,-0.1)") == -0.3
+      assert eval!("CEILING(-0.3,0.1)") == -0.3
     end
 
     test "negative x follows Excel's sign rules" do
@@ -3544,8 +3703,23 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!("WEEKDAY(A2,3)", @wd) == 6
     end
 
+    test "types 11..17 count 1..7 from a Monday (11) through Sunday (17) start" do
+      # Friday and Sunday under types 11 (Mon=1) .. 17 (Sun=1).
+      table = [{11, 5, 7}, {12, 4, 6}, {13, 3, 5}, {14, 2, 4}, {15, 1, 3}, {16, 7, 2}, {17, 6, 1}]
+
+      for {t, fri, sun} <- table do
+        assert eval!("WEEKDAY(A1,#{t})", @wd) == fri, "type #{t} Friday"
+        assert eval!("WEEKDAY(A2,#{t})", @wd) == sun, "type #{t} Sunday"
+      end
+
+      assert eval!("WEEKDAY(DATE(2026,12,4),16)") == 7
+      assert eval!("WEEKDAY(A1,11.9)", @wd) == 5
+    end
+
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKDAY(A1,5)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,10)", @wd) == "#NUM!"
+      assert eval!("WEEKDAY(A1,18)", @wd) == "#NUM!"
       assert eval!("WEEKDAY(5)") == "#VALUE!"
     end
 
@@ -3871,6 +4045,22 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
       assert eval!(~s|HLOOKUP("zzz",A1:C2,2,FALSE)|, @hl) == "#N/A"
     end
 
+    test "exact mode honours * ? ~ wildcards; approximate stays literal" do
+      cells = %{
+        "A1" => %{"v" => "Ann"},
+        "B1" => %{"v" => "Bob"},
+        "C1" => %{"v" => "b?b"},
+        "A2" => %{"v" => 1},
+        "B2" => %{"v" => 2},
+        "C2" => %{"v" => 3}
+      }
+
+      assert eval!(~s|HLOOKUP("?ob",A1:C2,2,FALSE)|, cells) == 2
+      assert eval!(~s|HLOOKUP("b~?b",A1:C2,2,FALSE)|, cells) == 3
+      # "ann" <= "b*" < "bob": approximate keeps Ann's column.
+      assert eval!(~s|HLOOKUP("b*",A1:B2,2)|, cells) == 1
+    end
+
     test "approximate (default) keeps the last value <= key" do
       assert eval!("HLOOKUP(25,A1:C2,2)", @hl_num) == "b"
       assert eval!("HLOOKUP(30,A1:C2,2)", @hl_num) == "c"
@@ -4155,7 +4345,41 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
     test "an unsupported type is #NUM!; a non-date is #VALUE!" do
       assert eval!("WEEKNUM(A1,5)", @wn) == "#NUM!"
+      assert eval!("WEEKNUM(A1,18)", @wn) == "#NUM!"
       assert eval!("WEEKNUM(7)") == "#VALUE!"
+    end
+
+    test "types 11..17 start the week Monday through Sunday" do
+      for cell <- ~w(A1 A2 A3 B1) do
+        assert eval!("WEEKNUM(#{cell},11)", @wn) == eval!("WEEKNUM(#{cell},2)", @wn)
+        assert eval!("WEEKNUM(#{cell},17)", @wn) == eval!("WEEKNUM(#{cell},1)", @wn)
+      end
+
+      # Jan 1 2026 is a Thursday: a Thursday start (14) begins week 2 on Jan 8,
+      # a Friday start (15) on Jan 2, a Saturday start (16) on Jan 3.
+      assert eval!("WEEKNUM(DATE(2026,1,7),14)") == 1
+      assert eval!("WEEKNUM(DATE(2026,1,8),14)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,2),15)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,2),16)") == 1
+      assert eval!("WEEKNUM(DATE(2026,1,3),16)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,6),12)") == 2
+      assert eval!("WEEKNUM(DATE(2026,1,6),13)") == 1
+      assert eval!("WEEKNUM(DATE(2026,1,7),13)") == 2
+    end
+  end
+
+  describe "ISOWEEKNUM" do
+    test "is WEEKNUM type 21" do
+      assert eval!("ISOWEEKNUM(DATE(2027,1,1))") == 53
+      assert eval!("ISOWEEKNUM(DATE(2026,1,1))") == 1
+      assert eval!("ISOWEEKNUM(DATE(2026,12,4))") == 49
+      assert eval!("ISOWEEKNUM(7)") == "#VALUE!"
+    end
+
+    test "is in function_names/0 and function_specs/0" do
+      assert "ISOWEEKNUM" in Engine.function_names()
+      spec = Enum.find(Engine.function_specs(), &(&1.name == "ISOWEEKNUM"))
+      assert [%{name: "date", optional: false}] = spec.args
     end
   end
 
@@ -4422,6 +4646,78 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     test "bignum: a huge returned int canonicalises to #NUM!, no crash" do
       cells = %{"A1" => %{"v" => "k"}, "B1" => %{"v" => Integer.pow(10, 400)}}
       assert eval!(~s|XLOOKUP("k",A1:A1,B1:B1)|, cells) == "#NUM!"
+    end
+  end
+
+  describe "XLOOKUP search_mode / XMATCH" do
+    @xs %{
+      "A1" => %{"v" => "x"},
+      "A2" => %{"v" => "y"},
+      "A3" => %{"v" => "x"},
+      "A4" => %{"v" => "z"},
+      "A5" => %{"v" => "w"},
+      "B1" => %{"v" => 10},
+      "B2" => %{"v" => 20},
+      "B3" => %{"v" => 30},
+      "B4" => %{"v" => 40},
+      "B5" => %{"v" => 50},
+      # duplicate nearest neighbours (5 twice) for match_mode -1
+      "N1" => %{"v" => 5},
+      "N2" => %{"v" => 7},
+      "N3" => %{"v" => 5},
+      "P1" => %{"v" => "first"},
+      "P2" => %{"v" => "seven"},
+      "P3" => %{"v" => "last"}
+    }
+
+    test "search_mode -1 returns the last match; 1, 2 and -2 the first" do
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,-1)|, @xs) == 30
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5)|, @xs) == 10
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,1)|, @xs) == 10
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,2)|, @xs) == 10
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,-2)|, @xs) == 10
+    end
+
+    test "search_mode -1 also runs the wildcard and nearest modes from the end" do
+      assert eval!(~s|XLOOKUP("x*",A1:A5,B1:B5,"n",2,-1)|, @xs) == 30
+      assert eval!(~s|XLOOKUP(6,N1:N3,P1:P3,"n",-1)|, @xs) == "first"
+      assert eval!(~s|XLOOKUP(6,N1:N3,P1:P3,"n",-1,-1)|, @xs) == "last"
+    end
+
+    test "an omitted if_not_found still answers #N/A on a miss" do
+      assert eval!(~s|XLOOKUP("q",A1:A5,B1:B5,,0,-1)|, @xs) == "#N/A"
+    end
+
+    test "an empty argument is still out of grammar for any other function" do
+      assert eval!("SUM(1,,2)") == "#REF!"
+      assert eval!("SUM(1,)") == "#REF!"
+      assert eval!(~s|IF(TRUE,,1)|) == "#REF!"
+    end
+
+    test "XMATCH gives the 1-based position, the last one with search_mode -1" do
+      assert eval!(~s|XMATCH("x",A1:A5)|, @xs) == 1
+      assert eval!(~s|XMATCH("z",A1:A5)|, @xs) == 4
+      assert eval!(~s|XMATCH("x",A1:A5,0,-1)|, @xs) == 3
+      assert eval!(~s|XMATCH("x",A1:A5,,-1)|, @xs) == 3
+      assert eval!(~s|XMATCH(6,N1:N3,-1,-1)|, @xs) == 3
+      assert eval!(~s|XMATCH("q",A1:A5)|, @xs) == "#N/A"
+    end
+
+    test "XMATCH counts blank gaps and reads a row vector" do
+      cells = %{"A1" => %{"v" => "a"}, "A3" => %{"v" => "b"}, "C1" => %{"v" => "b"}}
+      assert eval!(~s|XMATCH("b",A1:A3)|, cells) == 3
+      assert eval!(~s|XMATCH("b",A1:C1)|, cells) == 3
+    end
+
+    test "an unknown mode, a 2-D range or a wrong arity is #VALUE!; errors propagate" do
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,3)|, @xs) == "#VALUE!"
+      assert eval!(~s|XLOOKUP("x",A1:A5,B1:B5,,0,0)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x",A1:A5,0,3)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x",A1:A5,5)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x",A1:B5)|, @xs) == "#VALUE!"
+      assert eval!(~s|XMATCH("x")|, @xs) == "#VALUE!"
+      assert eval!("XMATCH(1/0,A1:A5)", @xs) == "#DIV/0!"
+      assert eval!(~s|XMATCH("x",A1:A5,0,1/0)|, @xs) == "#DIV/0!"
     end
   end
 
@@ -4917,10 +5213,11 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
 
       # 123 after batch 3 + 17 batch-4 names + RAND/RANDBETWEEN = 142, then
       # + TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK (the everyday batch) = 147,
-      # then + PMT FV PV NPV IRR RATE NPER (the financial batch) = 154.
-      # THE authoritative count.
-      assert "RAND" in names and "RANDBETWEEN" in names
-      assert length(names) == 154
+      # then + PMT FV PV NPV IRR RATE NPER (the financial batch) = 154,
+      # then + TEXTBEFORE TEXTAFTER TEXTSPLIT = 157, then + XMATCH = 158,
+      # then + ISOWEEKNUM = 159. THE authoritative count.
+      assert "RAND" in names and "RANDBETWEEN" in names and "XMATCH" in names
+      assert length(names) == 159
       assert names == Enum.sort(names)
       assert Enum.uniq(names) == names
     end
@@ -5415,7 +5712,8 @@ defmodule Barkpark.Plugins.Sheets.EngineTest do
     end
 
     test "an intermediate array argument flattens too" do
-      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "4321"
+      # SORT keeps the table's rows: [[3, 4], [1, 2]], ordered by column A
+      assert eval!("CONCAT(SORT(A1:B2, -1))", quad()) == "3412"
       assert eval!("CONCAT(SEQUENCE(2, 2))", quad()) == "1234"
     end
 

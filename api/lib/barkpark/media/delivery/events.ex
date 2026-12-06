@@ -1,10 +1,11 @@
 defmodule Barkpark.Media.Delivery.Events do
   @moduledoc """
   Outbound webhooks for the media lifecycle (`media.uploaded`, `media.processed`,
-  `media.deleted`).
+  `media.processing_failed`, `media.updated`, `media.deleted`).
 
-  Endpoints are configured via `:media_webhooks, :endpoints` — separate from
-  document webhooks because media events are blob-centric.
+  Two kinds of receiver get an event: the endpoints in `:media_webhooks,
+  :endpoints`, and the dataset's own webhooks whose `events` LIST it
+  (`Webhooks.media_webhooks_for/3`, inside the file's workspace).
 
   ## Converged onto the shared durable-row retry machinery
 
@@ -25,6 +26,7 @@ defmodule Barkpark.Media.Delivery.Events do
 
   require Logger
   alias Barkpark.Media.Delivery.Cdn
+  alias Barkpark.Media.Storage.MediaFile
   alias Barkpark.Tenancy
   alias Barkpark.Webhooks
   alias Barkpark.Webhooks.{Dispatcher, Webhook}
@@ -46,7 +48,7 @@ defmodule Barkpark.Media.Delivery.Events do
     # BACKPRESSURES beyond that (queues, never drops). Each first attempt persists
     # a durable row and (on a retryable failure) SCHEDULES its retry off-slot, so
     # the pool is never saturated by sleeping tasks under a retry storm.
-    endpoints = endpoints(dataset, event)
+    endpoints = endpoints(dataset, event, file)
 
     Task.Supervisor.start_child(Barkpark.TaskSupervisor, fn ->
       Barkpark.WebhookDeliverySupervisor
@@ -130,9 +132,50 @@ defmodule Barkpark.Media.Delivery.Events do
     Map.merge(payload, %{forced: true, referencedByCount: count})
   end
 
+  # `media.updated` names the metadata keys the edit changed (`dispatch_updated/5`).
+  defp put_override_witness(payload, %{changed: [_ | _] = keys}),
+    do: Map.put(payload, :changed, keys)
+
   defp put_override_witness(payload, _override), do: payload
 
-  defp endpoints(dataset, event) do
+  @doc """
+  Send `media.updated` for a metadata edit of `file`'s asset document. `keys`
+  are the keys the edit named; the payload's `changed` lists the metadata ones
+  whose value differs between `before` (nil when the edit created the document)
+  and `after_doc`. An edit that changed nothing sends nothing.
+  """
+  @spec dispatch_updated(String.t(), struct(), struct() | nil, struct(), [String.t()]) :: :ok
+  def dispatch_updated(dataset, file, before, after_doc, keys) do
+    changed =
+      Enum.filter(Barkpark.Media.metadata_fields(), fn key ->
+        key in keys and metadata_value(before, key) != metadata_value(after_doc, key)
+      end)
+
+    case changed do
+      [] -> :ok
+      _ -> dispatch(dataset, "media.updated", file, after_doc, %{changed: changed})
+    end
+  end
+
+  defp metadata_value(nil, _key), do: nil
+  defp metadata_value(doc, "title"), do: doc.title
+  defp metadata_value(doc, key), do: Map.get(doc.content || %{}, key)
+
+  defp endpoints(dataset, event, file) do
+    config_endpoints(dataset, event) ++ dataset_webhooks(dataset, event, file)
+  end
+
+  # The dataset's webhooks that list `event`, in the file's workspace. A failed
+  # lookup must not fail the upload, edit or delete that fired the event.
+  defp dataset_webhooks(dataset, event, file) do
+    Webhooks.media_webhooks_for(dataset, event, MediaFile.scope_opts(file))
+  rescue
+    e ->
+      Logger.warning("Media webhook: dataset webhook lookup failed: #{Exception.message(e)}")
+      []
+  end
+
+  defp config_endpoints(dataset, event) do
     Application.get_env(:barkpark, :media_webhooks, [])
     |> Keyword.get(:endpoints, [])
     |> Enum.filter(fn endpoint ->
@@ -147,6 +190,31 @@ defmodule Barkpark.Media.Delivery.Events do
   # source event is gone by design), then run the FIRST attempt through the shared
   # dispatcher. A retryable failure is SCHEDULED off-slot by the dispatcher; a
   # crash is recovered by the StuckDeliverySweeper. No in-task sleep.
+  #
+  # A dataset webhook's row names its id and snapshots only the body, never the
+  # secret; it is signed with the webhook's own secret, and a retry re-reads the
+  # live row. MUST precede the config clause below (a struct is a map).
+  defp deliver(%Webhook{} = webhook, body) do
+    snapshot = %{"webhook_id" => webhook.id, "body" => body}
+
+    case Webhooks.create_media_delivery(snapshot, webhook.id) do
+      {:ok, delivery} ->
+        _ = Dispatcher.deliver_media(webhook, body, delivery)
+        :ok
+
+      {:error, :already_delivered} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "Media webhook #{webhook.id}: could not persist durable delivery row " <>
+            "(#{inspect(reason)}); single best-effort attempt"
+        )
+
+        single_shot(webhook.url, webhook.secret, body)
+    end
+  end
+
   defp deliver(endpoint, body) do
     url = Map.get(endpoint, :url) || Map.get(endpoint, "url")
 

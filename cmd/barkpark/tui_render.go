@@ -8,6 +8,8 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/FRIKKern/barkpark/internal/barkui"
 )
 
 // ── List / DocList pane ──────────────────────────────────────────────────────
@@ -323,10 +325,8 @@ func (m model) renderPaneItem(item PaneItem, width int, selected, isCursor, isDo
 		// Bulk mark (space — bulk.go): marked rows swap the leading space for
 		// a highlighted ✓, same physical width so nothing shifts.
 		lead := " "
-		if item.Doc != nil && m.marked != nil {
-			if _, ok := m.marked[strings.TrimPrefix(item.Doc.ID, "drafts.")]; ok {
-				lead = lipgloss.NewStyle().Bold(true).Foreground(highlight).Render("✓")
-			}
+		if item.Doc != nil && m.markIndex(strings.TrimPrefix(item.Doc.ID, "drafts.")) >= 0 {
+			lead = lipgloss.NewStyle().Bold(true).Foreground(highlight).Render("✓")
 		}
 
 		line1 := fmt.Sprintf("%s%s %s", lead, dot, style.Render(title))
@@ -334,11 +334,18 @@ func (m model) renderPaneItem(item PaneItem, width int, selected, isCursor, isDo
 			line1 += pad + dimStyle.Render(badge)
 		}
 		line2 := fmt.Sprintf("     %s", dimStyle.Render(sub))
-		if selected {
-			line1 = selectedItemStyle.Width(width).Render(fmt.Sprintf(" %s %s", dot, title) + pad + badge)
-			line2 = selectedItemStyle.Width(width).Render(fmt.Sprintf("     %s", sub))
-		} else if isCursor {
-			line1 = inactiveCursorStyle.Width(width).Render(fmt.Sprintf(" %s %s", dot, title) + pad + badge)
+		if selected || isCursor {
+			// The highlighted row is one quiet fill across the whole row: the
+			// status dot is drawn on the fill too (a dot rendered on its own
+			// reset the fill and left a hole at the row's start), and the
+			// subtitle stays muted on it.
+			row := selectedItemStyle
+			if !selected {
+				row = inactiveCursorStyle
+			}
+			onFill := statusStyle(item.Status).Background(rowFill).Render(item.Icon)
+			lead := row.Render(" ")
+			line1 = lead + onFill + row.Width(maxInt(width-1-lipgloss.Width(item.Icon), 0)).Render(" "+title+pad+badge)
 			line2 = inactiveCursorStyle.Width(width).Render(fmt.Sprintf("     %s", sub))
 		}
 		return []string{line1, line2}
@@ -594,7 +601,7 @@ func (m model) renderField(field Field, width int, isFocused, isEditing bool) []
 	case FieldSlug:
 		slug := val
 		if slug == "" && m.selectedDoc != nil {
-			slug = toSlug(m.selectedDoc.Title)
+			slug = m.generatedSlug(field)
 		}
 		// Full width like every other field — the [gen] hint moved to the label
 		// line above so all the box right edges align.
@@ -753,8 +760,8 @@ func (m model) renderField(field Field, width int, isFocused, isEditing bool) []
 		case title != "":
 			rv = title + " " + dimStyle.Render(val)
 		case checked:
-			// cacheRefTitlesFor fetched the whole refType list and the target
-			// was NOT in it — a broken reference (deleted target). Sanity
+			// cacheRefTitlesFor read the target id directly and the server
+			// answered 404 — a broken reference (deleted target). Sanity
 			// surfaces these; silently rendering the bare id hid them.
 			rv = val + "  " + statusDraft.Render("⚠ not found")
 		default:
@@ -884,22 +891,55 @@ var htmlEntityReplacer = strings.NewReplacer(
 	"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&nbsp;", " ",
 )
 
+// htmlBreakTags end a line in the preview when they close (or, for br, appear),
+// so paragraphs, headings and list items don't run into the next word.
+var htmlBreakTags = map[string]bool{
+	"p": true, "h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true,
+	"li": true, "blockquote": true, "pre": true,
+}
+
 // stripHTMLTags drops <…> tags from an html projection string and decodes the
 // common entities, leaving the visible text for the read-only preview box.
+// Block closes and <br> become newlines; blank lines are dropped.
 func stripHTMLTags(s string) string {
-	var b strings.Builder
+	var b, tag strings.Builder
 	inTag := false
 	for _, r := range s {
 		switch {
 		case r == '<':
 			inTag = true
-		case r == '>':
+			tag.Reset()
+		case r == '>' && inTag:
 			inTag = false
-		case !inTag:
+			if htmlTagBreaks(tag.String()) {
+				b.WriteByte('\n')
+			}
+		case inTag:
+			tag.WriteRune(r)
+		default:
 			b.WriteRune(r)
 		}
 	}
-	return htmlEntityReplacer.Replace(b.String())
+	lines := strings.Split(htmlEntityReplacer.Replace(b.String()), "\n")
+	kept := lines[:0]
+	for _, l := range lines {
+		if strings.TrimSpace(l) != "" {
+			kept = append(kept, l)
+		}
+	}
+	return strings.Join(kept, "\n")
+}
+
+// htmlTagBreaks reports whether the tag body between < and > ends a line:
+// a closing block tag (</p>, </li>, …) or any br (<br>, <br/>, <br />).
+func htmlTagBreaks(t string) bool {
+	t = strings.ToLower(strings.TrimSpace(t))
+	closing := strings.HasPrefix(t, "/")
+	t = strings.TrimPrefix(t, "/")
+	if i := strings.IndexAny(t, " \t\n/"); i >= 0 {
+		t = t[:i]
+	}
+	return t == "br" || (closing && htmlBreakTags[t])
 }
 
 // clampLines wraps s to width and keeps at most max physical lines, appending
@@ -977,10 +1017,10 @@ func (m model) renderPreview(width, height int) string {
 		// Same discrimination the doc-list preview makes: zero docs from a
 		// FAILED read must not render as the blank "" a genuinely empty type
 		// renders as.
-		docs, outcome := m.ds.QueryResult(child.TypeName, "")
+		doc, outcome := m.singletonDoc(child)
 		schema := findSchema(child.TypeName)
-		if len(docs) > 0 && schema != nil {
-			content := clipContentToHeight(m.buildDocPreview(&docs[0], schema, width), height)
+		if doc != nil && schema != nil {
+			content := clipContentToHeight(m.buildDocPreview(doc, schema, width), height)
 			return paneBorder.Width(width).Height(height).Render(content)
 		}
 		if outcome.Failed() {
@@ -1129,19 +1169,31 @@ func (m model) renderReadFailedState(width, height int) string {
 }
 
 func (m model) renderEmptyState(width, height int) string {
+	msg := "Select a content type to begin"
+	if len(m.path) > 0 {
+		msg = "Select a document to edit"
+	}
+	// A knit card (design/barkui-tui.json) around the message, when the column
+	// has room for it; a narrow column keeps the bare line.
+	body := []string{dimStyle.Render("   " + msg)}
+	if cardW := lipgloss.Width(msg) + 8; width >= cardW+4 && height >= 5 {
+		body = nil
+		for _, r := range barkui.Card([]string{dimStyle.Render(msg)}, cardW, barkui.DefaultCorner, cardEdgeStyle) {
+			body = append(body, "  "+r)
+		}
+	}
 	var lines []string
 	mid := height / 2
 	for i := 0; i < mid-2; i++ {
 		lines = append(lines, "")
 	}
-	msg := "Select a content type to begin"
-	if len(m.path) > 0 {
-		msg = "Select a document to edit"
-	}
-	lines = append(lines, dimStyle.Render("   "+msg))
+	lines = append(lines, body...)
 
 	for len(lines) < height {
 		lines = append(lines, "")
+	}
+	if len(lines) > height {
+		lines = lines[:height]
 	}
 
 	content := lipgloss.JoinVertical(lipgloss.Left, lines...)

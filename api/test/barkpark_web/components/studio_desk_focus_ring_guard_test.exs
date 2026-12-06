@@ -57,7 +57,10 @@ defmodule BarkparkWeb.StudioDeskFocusRingGuardTest do
     {".bp-doc-row-body:focus-visible", "every document row body"},
     # spd-bl-doc-checkbox-is-an-unfocusable-span — the bulk-select control is a
     # real <button role="checkbox"> now; its ring rides the same pinned list.
-    {".bp-doc-checkbox:focus-visible", "the bulk-select checkbox on every doc row"},
+    # The ring is drawn round the 14px box a person sees, not the button's
+    # padded hit area, so it can stand off the checked ink box.
+    {".bp-doc-checkbox:focus-visible .bp-doc-checkbox-box",
+     "the bulk-select checkbox on every doc row"},
     # spd-w18-desk-chips-answer — the chips are Tab-reachable anchors and now
     # show it; the ring graduated out of the absent-list below.
     {".bp-desk-chip:focus-visible", "the desk filter chips"},
@@ -208,6 +211,48 @@ defmodule BarkparkWeb.StudioDeskFocusRingGuardTest do
 
       assert rule_body(fallback, ".btn:focus-visible") =~ "var(--ring,"
       assert rule_body(fallback, ".btn:focus-visible") =~ "#"
+    end
+  end
+
+  describe "the ink fills draw their ring offset" do
+    # Studio fills four controls in ink (the primary button, the pane add
+    # button, the active desk chip and the checked bulk-select box), and the
+    # ring is ink too. An inset ring on an ink fill is ink on ink, so these four
+    # draw it OFFSET, as BarkUI's base.css does: a 2px gap in the ground, then
+    # the ring. design/check.mjs Part H measures the ring on the grounds.
+    @ink_fill_rings [
+      ".btn-primary:focus-visible",
+      ".pane-add-btn:focus-visible",
+      ".bp-desk-chip:focus-visible",
+      ".bp-doc-checkbox:focus-visible .bp-doc-checkbox-box"
+    ]
+
+    for selector <- @ink_fill_rings do
+      test "#{selector} stands off its ink fill" do
+        body = rule_body(sheet(), unquote(selector)) || ""
+
+        assert body =~ "outline-offset: 2px",
+               "`#{unquote(selector)}` must draw its ring 2px OUTSIDE the ink fill. " <>
+                 "Got: #{inspect(body)}"
+      end
+    end
+
+    test "SABOTAGE CONTROL: the offset check says NO to an inset ring" do
+      inset =
+        ".pane-add-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }"
+
+      offset =
+        ".pane-add-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }"
+
+      assert rule_body(offset, ".pane-add-btn:focus-visible") =~ "outline-offset: 2px"
+
+      refute rule_body(inset, ".pane-add-btn:focus-visible") =~ "outline-offset: 2px",
+             "the offset check cannot fail, so it guards nothing"
+    end
+
+    test "the bulk-select button hands its ring to the box" do
+      assert rule_body(sheet(), ".bp-doc-checkbox:focus-visible") =~ "outline: none",
+             "the button's own ring would draw a second ring round the padded hit area"
     end
   end
 

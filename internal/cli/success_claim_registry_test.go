@@ -1053,11 +1053,10 @@ func claimBodyBytes(resp any) []byte {
 // through: it is held FIXED across the pair, so the only thing that can move
 // the -o json envelope is the count the server returned.
 var migrateClaimPlan = migratePlan{
-	from:    migrateEndpoint{name: "src", url: "http://src", kind: "local"},
-	to:      migrateEndpoint{name: "dst", url: "http://dst", kind: "local"},
-	dataset: "production",
-	types:   []migrateTypeCount{{Type: "post", Count: migrateClaimSent}},
-	total:   migrateClaimSent,
+	from:  migrateEndpoint{name: "src", url: "http://src", kind: "local", dataset: "production"},
+	to:    migrateEndpoint{name: "dst", url: "http://dst", kind: "local", dataset: "production"},
+	types: []migrateTypeCount{{Type: "post", Count: migrateClaimSent}},
+	total: migrateClaimSent,
 }
 
 // migrateClaimSent is how many documents the batch SENT — the number the old

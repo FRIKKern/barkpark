@@ -141,7 +141,7 @@ func (m model) renderSearchResults(width, height int) string {
 		if badge := previewValue(*hit, schemaListPreview(hit.Type).Badge); badge != "" {
 			sub += " " + badge
 		}
-		lines = append(lines, renderRefRow(statusIcon(hit.Status), truncate(hit.Title, 40), sub, i == m.searchCursor))
+		lines = append(lines, renderRefRow(statusIcon(publishState(hit)), truncate(hit.Title, 40), sub, i == m.searchCursor))
 	}
 	if end < len(m.searchHits) {
 		lines = append(lines, dimStyle.Render(fmt.Sprintf("  … %d more", len(m.searchHits)-end)))

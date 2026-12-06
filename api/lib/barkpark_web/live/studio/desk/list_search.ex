@@ -55,9 +55,29 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   def term(_q), do: nil
 
-  @doc "The id of row `i` of a pane (0-based): what `aria-activedescendant` names."
-  @spec item_id(String.t(), non_neg_integer()) :: String.t()
-  def item_id(pane_id, i), do: "#{pane_id}-item-#{i}"
+  @doc """
+  The id of a list pane's row: what `aria-activedescendant` names. Keyed by
+  the row's document (percent-encoded, so no space or quote gets in), so a
+  re-sort moves the element with its document instead of patching it over
+  with another document's row. A row with no document keeps its place `i`
+  (0-based).
+  """
+  @spec item_id(String.t(), map(), non_neg_integer()) :: String.t()
+  def item_id(pane_id, %{next: %{id: id}}, _i) when is_binary(id),
+    do: "#{pane_id}-item-" <> URI.encode(id, &URI.char_unreserved?/1)
+
+  def item_id(pane_id, _entry, i), do: "#{pane_id}-at-#{i}"
+
+  @doc "The lit row's id, or nil when no row is lit."
+  @spec lit_id(map()) :: String.t() | nil
+  def lit_id(assigns) do
+    with true <- searching?(assigns),
+         %{} = entry <- Enum.at(entries(assigns), assigns[:lit]) do
+      item_id(assigns.id, entry, assigns[:lit])
+    else
+      _ -> nil
+    end
+  end
 
   @doc "The id of a pane's rows: what the box `aria-controls`."
   @spec rows_id(String.t()) :: String.t()
@@ -81,7 +101,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   attr :id, :string, required: true, doc: "the pane's id"
   attr :q, :string, required: true
-  attr :lit, :integer, required: true
+  attr :active, :string, default: nil, doc: "the lit row's id (`lit_id/1`)"
   attr :searching, :boolean, required: true
   attr :myself, :any, required: true
 
@@ -119,7 +139,7 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
           aria-autocomplete="list"
           aria-expanded={to_string(@searching)}
           aria-controls={rows_id(@id)}
-          aria-activedescendant={@searching && item_id(@id, @lit)}
+          aria-activedescendant={@active}
           phx-keydown="list-search-key"
           phx-target={@myself}
         />
@@ -253,10 +273,12 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   defp drawn(%{assigns: %{data: %{ok?: true, result: result}}}), do: result[:searched]
   defp drawn(_socket), do: nil
 
-  defp rows(%{assigns: %{data: %{ok?: true, result: %{entries: entries}}}}),
+  defp rows(socket), do: entries(socket.assigns)
+
+  defp entries(%{data: %{ok?: true, result: %{entries: entries}}}),
     do: Enum.filter(entries, &is_map/1)
 
-  defp rows(_socket), do: []
+  defp entries(_assigns), do: []
 
   # ── the read ───────────────────────────────────────────────────────────────
 
@@ -306,11 +328,12 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   @doc """
   Hits in the TanStack Studio's order: the more search words a title word
-  starts with, the higher; then the newest edit first.
+  starts with, the higher; then the newest edit first. The query splits into
+  words as a title does, so "e-post" looks for "e" and "post".
   """
   @spec rank([map()], String.t()) :: [map()]
   def rank(entries, q) do
-    terms = q |> String.downcase() |> String.split(~r/\s+/u, trim: true)
+    terms = words(q)
 
     entries
     |> Enum.sort_by(& &1.updated, {:desc, DateTime})
@@ -319,9 +342,11 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   end
 
   defp score(title, terms) do
-    words = title |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
+    words = words(title)
     Enum.count(terms, fn t -> Enum.any?(words, &String.starts_with?(&1, t)) end)
   end
+
+  defp words(text), do: text |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
 
   defp entry(doc, schema) do
     id = Content.published_id(doc.doc_id)

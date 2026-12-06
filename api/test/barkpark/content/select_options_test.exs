@@ -33,4 +33,27 @@ defmodule Barkpark.Content.SelectOptionsTest do
     assert SelectOptions.list(%{"layout" => "radio"}) == []
     assert SelectOptions.list(nil) == []
   end
+
+  test "normalize/1 and values/1 read Sanity's options map like a bare list" do
+    sanity = %{"list" => [%{"value" => "a", "title" => "A"}], "layout" => "radio"}
+
+    assert SelectOptions.normalize(sanity) == [%{value: "a", label: "A"}]
+    assert SelectOptions.values(sanity) == ["a"]
+    assert SelectOptions.normalize(%{list: ["b"]}) == [%{value: "b", label: "b"}]
+    assert SelectOptions.normalize(%{"layout" => "radio"}) == []
+  end
+
+  test "normalize/1 reads a bare list as before" do
+    assert SelectOptions.normalize([%{"value" => "a", "title" => "A"}]) == [
+             %{value: "a", label: "A"}
+           ]
+
+    assert SelectOptions.normalize(["x", 2]) == [
+             %{value: "x", label: "x"},
+             %{value: "2", label: "2"}
+           ]
+
+    assert SelectOptions.values(["x"]) == ["x"]
+    assert SelectOptions.normalize(nil) == []
+  end
 end

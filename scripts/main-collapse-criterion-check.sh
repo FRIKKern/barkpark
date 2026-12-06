@@ -154,7 +154,8 @@ for r in rows:
             hit = None
             for base, al in pop:
                 for a in al:
-                    if norm(a) and norm(a) in n:
+                    # whole words only: a short alias (`ci`) must not match inside "decision"
+                    if norm(a) and re.search(r"(?<![a-z0-9])" + re.escape(norm(a)) + r"(?![a-z0-9])", n):
                         hit = base
                         break
                 if hit:

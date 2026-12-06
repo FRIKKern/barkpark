@@ -8,8 +8,9 @@ defmodule BarkparkWeb.Studio.ArraySelectKeptTest do
 
   A post that holds the same values the form drew for the stored list is
   untouched, and the store keeps its bytes. A change of the list is still
-  saved. A select whose options do not read as a list is drawn as a row
-  list, where a reorder or a removed duplicate is an edit (#27958 review).
+  saved. A select with no options is drawn as a row list, where a reorder
+  or a removed duplicate is an edit (#27958 review). Sanity's
+  `options: {list: [...]}` reads as a list, so it draws as checkboxes.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -39,14 +40,7 @@ defmodule BarkparkWeb.Studio.ArraySelectKeptTest do
               "type" => "arrayOf",
               "of" => %{"name" => "s", "type" => "select", "options" => ["a", "b"]}
             },
-            # Drawn as a row list, not checkboxes: Sanity's options shape,
-            # and no options.
-            %{
-              "name" => "arrlist",
-              "title" => "Arr list",
-              "type" => "arrayOf",
-              "of" => %{"name" => "s", "type" => "select", "options" => %{"list" => ["a", "b"]}}
-            },
+            # Drawn as a row list, not checkboxes: no options.
             %{
               "name" => "arrnone",
               "title" => "Arr none",
@@ -156,34 +150,32 @@ defmodule BarkparkWeb.Studio.ArraySelectKeptTest do
       assert stored(c, id)["arr"] == ["a", "b", "true"]
     end
 
-    test "#{surface}: a row list's move down is saved, options as {list: [...]} or none", c do
-      for name <- ["arrlist", "arrnone"] do
-        id = doc!(c, %{name => ["a", "b"]})
-        {view, _form} = open(c, @surface, id)
+    test "#{surface}: a row list's move down is saved", c do
+      id = doc!(c, %{"arrnone" => ["a", "b"]})
+      {view, _form} = open(c, @surface, id)
 
-        BarkparkWeb.EditorPost.press(view, "array_op", %{
-          "action" => "move_down",
-          "field" => name,
-          "path" => "doc[#{name}]",
-          "index" => "0"
-        })
+      BarkparkWeb.EditorPost.press(view, "array_op", %{
+        "action" => "move_down",
+        "field" => "arrnone",
+        "path" => "doc[arrnone]",
+        "index" => "0"
+      })
 
-        assert stored(c, id)[name] == ["b", "a"], name
-      end
+      assert stored(c, id)["arrnone"] == ["b", "a"]
     end
 
     test "#{surface}: a row list's removed duplicate is saved", c do
-      id = doc!(c, %{"arrlist" => ["a", "a", "b"]})
+      id = doc!(c, %{"arrnone" => ["a", "a", "b"]})
       {view, _form} = open(c, @surface, id)
 
       BarkparkWeb.EditorPost.press(view, "array_op", %{
         "action" => "remove_row",
-        "field" => "arrlist",
-        "path" => "doc[arrlist]",
+        "field" => "arrnone",
+        "path" => "doc[arrnone]",
         "index" => "0"
       })
 
-      assert stored(c, id)["arrlist"] == ["a", "b"]
+      assert stored(c, id)["arrnone"] == ["a", "b"]
     end
   end
 end

@@ -316,6 +316,8 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
+      result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)
+
       case result do
         {:ok, _} ->
           Barkpark.Content.BatchFault.after_commit!()
@@ -1224,7 +1226,8 @@ defmodule Barkpark.Content.Mutations do
   # and falls through to it. Order: setIfMissing fills absent defaults → set
   # merges (overriding) → inc/dec adjust the merged numeric values →
   # append/prepend extend list fields → unset removes. Promoted/system fields
-  # (title/status/_id/_type/_rev) stay protected in `content`; an unset of
+  # (title/status/_id/_type/_rev, and _draft/_publishedId/_createdAt/_updatedAt,
+  # which a read derives from the row) stay protected in `content`; an unset of
   # `title` clears the title COLUMN, as `set {title: ""}` does; malformed ops (a
   # non-map setIfMissing/inc/dec/append/prepend, a non-list unset, a non-numeric
   # delta, non-list append/prepend items) are ignored, not fatal.
@@ -2066,7 +2069,7 @@ defmodule Barkpark.Content.Mutations do
   # different one (a declaring type's `content["title"]` shadowing the column)
   # with a different remedy, and it is not this row.
   defp patch_protected_keys(patch, type, dataset, opts) do
-    base = ~w(title status _id _type _rev)
+    base = ~w(title status _id _type _rev _draft _publishedId _createdAt _updatedAt)
 
     if patch_mentions_status?(patch) and is_binary(type) and
          Writer.schema_declares_status?(type, dataset, opts) do
@@ -2118,9 +2121,9 @@ defmodule Barkpark.Content.Mutations do
     |> ok_then(&Map.merge(&1, Map.drop(set_plain, protected)))
     |> path_ops(set_paths, protected, &set_fun/1, true)
     |> ok_then(&apply_delta(&1, inc_plain, protected, 1))
-    |> path_ops(numeric(inc_paths), protected, &delta_fun(&1, 1), true)
+    |> path_ops(numeric(inc_paths), protected, &delta_fun(&1, 1), :absent_only)
     |> ok_then(&apply_delta(&1, dec_plain, protected, -1))
-    |> path_ops(numeric(dec_paths), protected, &delta_fun(&1, -1), true)
+    |> path_ops(numeric(dec_paths), protected, &delta_fun(&1, -1), :absent_only)
     |> ok_then(&apply_array_op(&1, Map.get(patch, "append"), protected, :append))
     |> ok_then(&apply_array_op(&1, Map.get(patch, "prepend"), protected, :prepend))
     |> apply_insert(Map.get(patch, "insert"), protected)

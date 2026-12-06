@@ -1,6 +1,7 @@
 package pdrender
 
 import (
+	"math"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -15,7 +16,7 @@ import (
 //   - chat-tool-diff — a file-mutation as a colored +/- line diff (preferring
 //     the server's derived rows, with a bounded fallback for canonical input).
 //   - chat-todo      — the living checklist card: ☒/◐/☐ glyphs + "N/M done".
-//   - chat-thinking  — a dim "✻ Thought for N tokens" provenance row.
+//   - chat-thinking  — a dim "✻ thought for ~N tokens" provenance row.
 //
 // These carry the SAME visual vocabulary as chat_tool_renderer.ex (glyphs,
 // "N/M done", the +/− diff prefixes) so a session reads identically whether the
@@ -369,21 +370,40 @@ func todoGlyphStyle(status string, accent, ok, dim lipgloss.Style) (string, lipg
 }
 
 // ── chat-thinking ─────────────────────────────────────────────────────────────
-// The dim extended-thinking provenance row (charter D25): a single "✻ Thought
-// for N tokens" line — the thought BODY stays collapsed (Studio shows only the
-// token count too), so the transcript reads clean while still being honest that
-// the model reasoned. A frame without a token count degrades to "✻ Thinking…".
+// The dim extended-thinking provenance row (charter D25): a single "✻ thought
+// for ~N tokens" line, the words Studio's chat_thinking_html draws (the ~ marks
+// the count as an estimate). The thought BODY stays collapsed, so the transcript
+// reads clean while still being honest that the model reasoned. Any integer
+// count, 0 included, draws the count; a block whose tokens is not an integer
+// (missing, a string, a fraction) reads "✻ thought", as the web does. It never
+// says "Thinking…": the block is a settled record, not a live state.
 type chatThinkingRenderer struct{}
 
 func (chatThinkingRenderer) Render(b Block, ctx RenderCtx) []string {
 	w := clampWidth(ctx.Width)
 	dim := ctx.Theme.Dim
-	tokens := attrInt(b.Attrs, "tokens", 0)
-	label := "✻ Thinking…"
-	if tokens > 0 {
-		label = "✻ Thought for " + itoa(tokens) + " tokens"
+	label := "✻ thought"
+	if tokens, ok := chatThinkingTokens(b.Attrs); ok {
+		label = "✻ thought for ~" + itoa(tokens) + " tokens"
 	}
 	return []string{truncateANSI(dim.Render(label), w)}
+}
+
+// chatThinkingTokens reads tokens only when it is an integer, mirroring the
+// web's is_integer guard. JSON numbers decode to float64, so a whole float counts;
+// a string is refused (attrInt would coerce "12", the web would not).
+func chatThinkingTokens(m map[string]any) (int, bool) {
+	switch v := m["tokens"].(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		if v == math.Trunc(v) && v >= math.MinInt64 && v < math.MaxInt64 {
+			return int(v), true
+		}
+	}
+	return 0, false
 }
 
 // ── chat-approval / chat-question / chat-plan (the INTERACTIVE cards) ──────────
@@ -409,18 +429,30 @@ func chatCardHeader(ctx RenderCtx, w int, title, status string) string {
 // chatStatusLabel folds the approval lifecycle to its display word — the block's
 // own read-only badge (the TUI footer's badge is a SEPARATE envelope-driven layer
 // in internal/chat's cardResolutionBadge). Mirrors Components.chat_status_label.
+// It folds through chatApprovalStatus itself, so a raw status never reaches the
+// terminal even when a caller forgets to fold first.
 func chatStatusLabel(status string) string {
-	switch status {
+	switch chatApprovalStatus(status) {
 	case "allowed":
 		return "✓ allowed"
 	case "denied":
 		return "⊘ denied"
 	case "canceled":
 		return "— canceled"
-	case "pending", "":
-		return "pending"
 	default:
+		return "pending"
+	}
+}
+
+// chatApprovalStatus folds approval_status to the four known values, defaulting
+// to pending (still awaiting you, never a fake resolution). Mirrors
+// Components.chat_approval_status, which the web reader applies to all three cards.
+func chatApprovalStatus(status string) string {
+	switch status {
+	case "pending", "allowed", "denied", "canceled":
 		return status
+	default:
+		return "pending"
 	}
 }
 
@@ -432,9 +464,9 @@ func (chatApprovalRenderer) Render(b Block, ctx RenderCtx) []string {
 	if tool == "" {
 		tool = "tool"
 	}
-	status := attrStr(b.Attrs, "approval_status")
+	status := chatApprovalStatus(attrStr(b.Attrs, "approval_status"))
 	title := tool
-	if status == "pending" || status == "" {
+	if status == "pending" {
 		title = "Allow " + tool + "?"
 	}
 
@@ -451,7 +483,7 @@ type chatQuestionRenderer struct{}
 
 func (chatQuestionRenderer) Render(b Block, ctx RenderCtx) []string {
 	w := clampWidth(ctx.Width)
-	status := attrStr(b.Attrs, "approval_status")
+	status := chatApprovalStatus(attrStr(b.Attrs, "approval_status"))
 	out := []string{chatCardHeader(ctx, w, "Question", status)}
 
 	questions := attrSlice(b.Attrs, "questions")
@@ -501,7 +533,7 @@ func (chatPlanRenderer) Render(b Block, ctx RenderCtx) []string {
 	if title == "" {
 		title = "Proposed plan"
 	}
-	status := attrStr(b.Attrs, "approval_status")
+	status := chatApprovalStatus(attrStr(b.Attrs, "approval_status"))
 
 	out := []string{chatCardHeader(ctx, w, title, status)}
 	if preview := sanitizeText(attrStr(b.Attrs, "preview")); preview != "" {

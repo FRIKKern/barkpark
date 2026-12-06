@@ -83,6 +83,12 @@ defmodule BarkparkWeb.SessionPagesTest do
       html = conn |> get("/login") |> html_response(200)
 
       assert html =~ "Barkpark <b>Studio</b>"
+      # The brand mark is the Barkpark dog with its tongue out, two px a
+      # stitch, not the old evergreen tree glyph.
+      assert html =~ ~s(data-mark="barkpark-dog")
+      assert html =~ ~s(width="32" height="32")
+      assert html =~ ~s(d="M13 6h1v1h-1z")
+      refute html =~ "M12 2 6.5 10H9"
       assert html =~ "bp-auth-card"
       assert html =~ ~s(action="/login/account")
       assert html =~ "Forgot password?"

@@ -755,6 +755,238 @@ defmodule Barkpark.Content.ValidationTest do
     end
   end
 
+  # ─── v2 — Sanity's other number rules ──────────────────────────────────────
+
+  describe "v2 — positive, negative, greaterThan, lessThan, precision" do
+    # The `meta` composite makes the schema v2, where number rules run.
+    defp number_rule_schema(rule) do
+      %{
+        "fields" => [
+          %{"name" => "n", "type" => "number", "validation" => rule},
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "note", "type" => "string"}]
+          }
+        ]
+      }
+    end
+
+    defp number_codes(value, rule, level \\ :errors) do
+      %{"n" => value, "meta" => %{"note" => "ok"}}
+      |> Validation.check_findings(nil, number_rule_schema(rule))
+      |> Map.fetch!(level)
+      |> Enum.map(& &1.code)
+    end
+
+    test "a write of -5 to a positive field is refused" do
+      content = %{"n" => -5, "meta" => %{"note" => "ok"}}
+
+      assert {:error, %{"n" => msgs}} =
+               Validation.validate(content, nil, number_rule_schema(%{"positive" => true}))
+
+      assert Enum.any?(msgs, &String.contains?(&1, "Must be a positive number"))
+    end
+
+    test "positive flags -1, passes 0 and 1 (Sanity's positive() is min(0))" do
+      assert number_codes(-1, %{"positive" => true}) == [:number_not_positive]
+      assert number_codes(0, %{"positive" => true}) == []
+      assert number_codes(1, %{"positive" => true}) == []
+    end
+
+    test "negative flags 0 and 1, passes -1" do
+      assert number_codes(0, %{"negative" => true}) == [:number_not_negative]
+      assert number_codes(1, %{"negative" => true}) == [:number_not_negative]
+      assert number_codes(-1, %{"negative" => true}) == []
+    end
+
+    test "greaterThan and lessThan are strict" do
+      assert number_codes(5, %{"greaterThan" => 5}) == [:number_not_greater_than]
+      assert number_codes(5.01, %{"greaterThan" => 5}) == []
+      assert number_codes(10, %{"lessThan" => 10}) == [:number_not_less_than]
+      assert number_codes(9.99, %{"lessThan" => 10}) == []
+    end
+
+    test "precision 2 flags 1.234, passes 1.23, 1.0 and 7" do
+      assert number_codes(1.234, %{"precision" => 2}) == [:number_too_precise]
+      assert number_codes(0.00001, %{"precision" => 2}) == [:number_too_precise]
+
+      for ok <- [1.23, 1.0, 7] do
+        assert number_codes(ok, %{"precision" => 2}) == []
+      end
+    end
+
+    test "level warning lands in warnings, not errors" do
+      rule = %{"positive" => true, "level" => "warning"}
+      assert number_codes(-1, rule) == []
+      assert number_codes(-1, rule, :warnings) == [:number_not_positive]
+    end
+
+    test "a message override replaces the wording" do
+      rule = %{"lessThan" => 3, "message" => "Too many"}
+      content = %{"n" => 4, "meta" => %{"note" => "ok"}}
+
+      assert [%{code: :custom, message: "Too many"}] =
+               Validation.check_findings(content, nil, number_rule_schema(rule)).errors
+    end
+
+    test "the schema check does not call these keys unknown" do
+      rule = %{
+        "positive" => true,
+        "negative" => true,
+        "greaterThan" => 1,
+        "lessThan" => 9,
+        "precision" => 2
+      }
+
+      assert Barkpark.Content.SchemaUnknownKeys.unknown(number_rule_schema(rule)) == []
+    end
+  end
+
+  describe "v2 — exact length, uppercase, lowercase" do
+    # The `meta` composite makes the schema v2.
+    defp string_rule_schema(rule) do
+      %{
+        "fields" => [
+          %{"name" => "s", "type" => "string", "validation" => rule},
+          %{
+            "name" => "tags",
+            "type" => "arrayOf",
+            "validation" => rule,
+            "of" => %{"type" => "string"}
+          },
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "note", "type" => "string"}]
+          }
+        ]
+      }
+    end
+
+    defp rule_findings(content, rule, level \\ :errors) do
+      content
+      |> Map.put("meta", %{"note" => "ok"})
+      |> Validation.check_findings(nil, string_rule_schema(rule))
+      |> Map.fetch!(level)
+    end
+
+    defp rule_codes(content, rule, level \\ :errors),
+      do: content |> rule_findings(rule, level) |> Enum.map(& &1.code)
+
+    test "length 5 flags abcd and abcdef, passes abcde" do
+      assert [%{code: :string_wrong_length, params: %{length: 5}, path: "/s"}] =
+               rule_findings(%{"s" => "abcd"}, %{"length" => 5})
+
+      assert rule_codes(%{"s" => "abcdef"}, %{"length" => 5}) == [:string_wrong_length]
+      assert rule_codes(%{"s" => "abcde"}, %{"length" => 5}) == []
+    end
+
+    test "a write of 4 characters to a length 5 field is refused" do
+      content = %{"s" => "abcd", "meta" => %{"note" => "ok"}}
+
+      assert {:error, %{"s" => msgs}} =
+               Validation.validate(content, nil, string_rule_schema(%{"length" => 5}))
+
+      assert Enum.any?(msgs, &String.contains?(&1, "Must be exactly 5 characters"))
+    end
+
+    test "length 5 flags a 4-item array, passes 5 items" do
+      assert [%{code: :list_wrong_length, params: %{length: 5}, path: "/tags"}] =
+               rule_findings(%{"tags" => ~w(a b c d)}, %{"length" => 5})
+
+      assert rule_codes(%{"tags" => ~w(a b c d e)}, %{"length" => 5}) == []
+    end
+
+    test "uppercase flags Abc, passes ABC-1" do
+      assert rule_codes(%{"s" => "Abc"}, %{"uppercase" => true}) == [:string_not_uppercase]
+      assert rule_codes(%{"s" => "ABC-1"}, %{"uppercase" => true}) == []
+    end
+
+    test "lowercase flags abC, passes abc-1" do
+      assert rule_codes(%{"s" => "abC"}, %{"lowercase" => true}) == [:string_not_lowercase]
+      assert rule_codes(%{"s" => "abc-1"}, %{"lowercase" => true}) == []
+    end
+
+    test "level info lands in warnings, not errors" do
+      rule = %{"length" => 5, "uppercase" => true, "level" => "info"}
+      assert rule_codes(%{"s" => "abcd"}, rule) == []
+
+      assert rule_codes(%{"s" => "abcd"}, rule, :warnings) ==
+               [:string_wrong_length, :string_not_uppercase]
+    end
+
+    test "a message override replaces the wording" do
+      rule = %{"length" => 5, "message" => "Five letters"}
+
+      assert [%{code: :custom, message: "Five letters"}] = rule_findings(%{"s" => "abcd"}, rule)
+    end
+
+    test "a non-integer length is a no-op" do
+      for len <- ["5", 5.0, nil] do
+        assert rule_codes(%{"s" => "abcd", "tags" => ~w(a)}, %{"length" => len}) == []
+      end
+    end
+
+    test "the schema check does not call these keys unknown" do
+      rule = %{"length" => 5, "uppercase" => true, "lowercase" => true}
+      assert Barkpark.Content.SchemaUnknownKeys.unknown(string_rule_schema(rule)) == []
+    end
+  end
+
+  # ─── v2 — text in a number field is a finding, not a silent string ────────
+
+  describe "v2 — a number leaf holding a non-number" do
+    defp number_kind_schema do
+      %{
+        "fields" => [
+          %{"name" => "priority", "type" => "number"},
+          %{"name" => "count", "type" => "integer"},
+          %{
+            "name" => "meta",
+            "type" => "composite",
+            "fields" => [%{"name" => "note", "type" => "string"}]
+          }
+        ]
+      }
+    end
+
+    test "a number field holding abc gives a not_a_number finding" do
+      content = %{"priority" => "abc", "meta" => %{"note" => "ok"}}
+
+      assert %{errors: errors} = Validation.check_findings(content, nil, number_kind_schema())
+
+      assert [%{code: :not_a_number, params: %{expected: "number"}}] =
+               Enum.filter(errors, &(&1.path == "/priority"))
+
+      assert {:error, %{"priority" => [_]}} =
+               Validation.validate(content, nil, number_kind_schema())
+    end
+
+    test "an integer field holding a fraction gives a not_a_number finding" do
+      content = %{"count" => 1.5, "meta" => %{"note" => "ok"}}
+
+      assert %{errors: [%{path: "/count", code: :not_a_number}]} =
+               Validation.check_findings(content, nil, number_kind_schema())
+    end
+
+    test "numbers, whole numbers and unset values pass" do
+      for content <- [%{"priority" => 2.5, "count" => 3}, %{"priority" => nil, "count" => nil}] do
+        content = Map.put(content, "meta", %{"note" => "ok"})
+        assert {:ok, ^content} = Validation.validate(content, nil, number_kind_schema())
+      end
+    end
+
+    test "a cleared number or integer field (\"\") gives no finding" do
+      content = %{"priority" => "", "count" => "", "meta" => %{"note" => "ok"}}
+
+      assert %{errors: [], warnings: []} =
+               Validation.check_findings(content, nil, number_kind_schema())
+
+      assert {:ok, ^content} = Validation.validate(content, nil, number_kind_schema())
+    end
+  end
+
   # ─── malformed rule value is a no-op, not a reject-all (both paths) ────────
 
   describe "malformed validation rule is a no-op" do

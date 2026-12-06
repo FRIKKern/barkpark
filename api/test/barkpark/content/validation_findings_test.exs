@@ -322,6 +322,42 @@ defmodule Barkpark.Content.ValidationFindingsTest do
     assert Enum.find(not_map, &(&1.path == "/links/0")).code == :expected_object
   end
 
+  # ── v2: a required list or object holding nothing ─────────────────────────
+  # The desk stores [] once a list's last item is removed; Sanity unsets it,
+  # so Required fires. An empty object reads the same way.
+
+  @required_empty_schema %{
+    "name" => "post",
+    "fields" => [
+      %{
+        "name" => "banners",
+        "type" => "arrayOf",
+        "of" => %{"type" => "composite", "fields" => [%{"name" => "title", "type" => "string"}]},
+        "validation" => %{"required" => true}
+      },
+      %{
+        "name" => "seo",
+        "type" => "composite",
+        "fields" => [%{"name" => "description", "type" => "string"}],
+        "validation" => %{"required" => true}
+      }
+    ]
+  }
+
+  defp required_empty(content),
+    do: Validation.check_findings(content, "t", @required_empty_schema).errors
+
+  test "v2: a required list or object holding nothing is Required" do
+    filled = %{"banners" => [%{"title" => "x"}], "seo" => %{"description" => "y"}}
+    assert required_empty(filled) == []
+
+    assert [%{path: "/banners", code: :required, message: "Required"}] =
+             required_empty(%{filled | "banners" => []})
+
+    assert [%{path: "/seo", code: :required, message: "Required"}] =
+             required_empty(%{filled | "seo" => %{}})
+  end
+
   # ── richText custom object blocks: not_in_list, block required field ─────
 
   @callout %{
@@ -439,8 +475,11 @@ defmodule Barkpark.Content.ValidationFindingsTest do
                  rich_text_shape text_not_string image_shape file_shape
                  rect_shape rect_out_of_range missing_type unknown_type
                  block_fields_invalid not_in_list list_too_short list_too_long
-                 list_not_unique number_too_small number_too_large
+                 list_not_unique number_too_small number_too_large not_a_number
+                 number_not_positive number_not_negative number_not_greater_than
+                 number_not_less_than number_too_precise
                  string_too_short string_too_long portable_text_not_portabledoc custom
+                 string_wrong_length list_wrong_length string_not_uppercase string_not_lowercase
                  cross_validation unknown_desk_icon unknown_desk_preset
                  pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
                  pt_mark_undeclared pt_style_undeclared pt_list_undeclared pt_level_shape

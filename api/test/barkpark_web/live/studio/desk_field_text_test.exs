@@ -60,6 +60,13 @@ defmodule BarkparkWeb.Studio.Desk.FieldTextTest do
       assert FieldText.show(3) == "3"
     end
 
+    test "a whole-number float prints as an integer, in a comma list too" do
+      assert FieldText.show(1500.0) == "1500"
+      assert FieldText.show(100.0) == "100"
+      assert FieldText.show(1.25) == "1.25"
+      assert FieldText.show([1.0, 2.5]) == "1, 2.5"
+    end
+
     # Feel walk 2: Tags read `[ "fixture", "t2" ]`, SEO its JSON, a slug
     # `{ "current": … }`, Featured "false". TanStack's read-only form shows values.
     test "a slug is its text, a yes/no is Yes or No" do
@@ -108,6 +115,37 @@ defmodule BarkparkWeb.Studio.Desk.FieldTextTest do
                %{"_key" => "b", "label" => "Two"}
              ]) ==
                "Label: One\nLabel: Two"
+    end
+
+    test "an array item is labelled by its own member type's fields, not the first member's" do
+      field = %{
+        "type" => "array",
+        "of" => [
+          %{
+            "type" => "quote",
+            "fields" => [
+              %{"name" => "text", "title" => "Quote text"},
+              %{"name" => "url", "title" => "Source"}
+            ]
+          },
+          %{
+            "type" => "link",
+            "fields" => [
+              %{"name" => "url", "title" => "Address"},
+              %{"name" => "text", "title" => "Link text"}
+            ]
+          }
+        ]
+      }
+
+      items = [
+        %{"_key" => "a", "_type" => "quote", "text" => "Hi", "url" => "q"},
+        %{"_key" => "b", "_type" => "link", "text" => "Docs", "url" => "/docs"},
+        %{"_key" => "c", "_type" => "other", "text" => "X"}
+      ]
+
+      assert FieldText.show(items, field) ==
+               "Quote text: Hi, Source: q\nAddress: /docs, Link text: Docs\nQuote text: X"
     end
 
     test "a date is the workspace's day; a date-time is a marker PreviewDay turns into its day" do

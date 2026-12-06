@@ -53,6 +53,42 @@ defmodule Barkpark.Content.DocumentSize do
   end
 
   @doc """
+  The refusal `validate/1` gives, measured before the changeset.
+  `Barkpark.Content.Writer.check_document_schema/4` calls it ahead of the
+  schema walk, so an oversized document is answered 413 instead of being
+  walked by every rule to a 422. Like `validate/1`, a key missing from `attrs`
+  keeps the previous row's value, and an update that leaves title and content
+  as the row has them is not measured, so re-saving an old large row works.
+  """
+  @spec check_write(map(), map() | nil) ::
+          :ok | {:error, {:document_too_large, pos_integer(), non_neg_integer()}}
+  def check_write(attrs, prev_doc) when is_map(attrs) do
+    title = attr(attrs, :title, prev_doc)
+    content = attr(attrs, :content, prev_doc)
+
+    case prev_doc do
+      %{title: ^title, content: ^content} -> :ok
+      _ -> refuse_if_over(title, content)
+    end
+  end
+
+  defp refuse_if_over(title, content) do
+    with limit when is_integer(limit) <- max_bytes(),
+         size when size > limit <- measure(title, content) do
+      {:error, {:document_too_large, limit, size}}
+    else
+      _ -> :ok
+    end
+  end
+
+  defp attr(attrs, key, prev_doc) do
+    case Map.fetch(attrs, Atom.to_string(key)) do
+      {:ok, value} -> value
+      :error -> Map.get(attrs, key, if(is_map(prev_doc), do: Map.get(prev_doc, key)))
+    end
+  end
+
+  @doc """
   Changeset guard: adds a `:content` error tagged `validation:
   :document_too_large` when the changed title/content exceed the cap.
   """

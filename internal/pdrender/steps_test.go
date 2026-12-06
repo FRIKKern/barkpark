@@ -40,3 +40,29 @@ func TestStepsRendererEmptyIsSilent(t *testing.T) {
 		t.Fatalf("empty steps should render nothing, got %d lines", len(lines))
 	}
 }
+
+// TestStepsRendererReadsChildren pins parity with compose.ex
+// container_children/1: a step's `children` render like `blocks`, win when
+// both are set, and keep a title-less step in the numbering.
+func TestStepsRendererReadsChildren(t *testing.T) {
+	reg := testRegistry()
+	para := func(text string) []any {
+		return []any{map[string]any{"type": "paragraph", "content": []any{map[string]any{"type": "text", "value": text}}}}
+	}
+	b := Block{Type: "steps", Attrs: map[string]any{
+		"steps": []any{
+			map[string]any{"title": "Title", "children": para("Child body.")},
+			map[string]any{"children": para("Untitled body.")},
+			map[string]any{"title": "Both", "children": para("From children."), "blocks": para("From blocks.")},
+		},
+	}}
+	got := ansi.Strip(strings.Join(reg.Render(b, RenderCtx{Width: 60, Theme: DarkTheme(), Profile: NoColor}), "\n"))
+	for _, want := range []string{"1. Title", "Child body.", "2.", "Untitled body.", "3. Both", "From children."} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("steps render missing %q, got %q", want, got)
+		}
+	}
+	if strings.Contains(got, "From blocks.") {
+		t.Fatalf("children must win over blocks, got %q", got)
+	}
+}

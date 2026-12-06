@@ -18,6 +18,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   fields with its signature. Nothing here reads or writes a document.
   """
 
+  alias BarkparkWeb.Components.FieldInputs
+
   @string_types ~w(string text url email select)
 
   @doc "A field's signature, as `clipboard.ts` `signature()`."
@@ -38,10 +40,15 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   def sig(%{"type" => type}) when is_binary(type), do: type
   def sig(_field), do: "?"
 
-  # The type a reference field takes.
-  defp ref_types(%{"refType" => type}) when is_binary(type), do: type
-
-  defp ref_types(_field), do: "?"
+  # The types a reference field takes, as the form's picker reads them
+  # (`refType`, Sanity's `to`, `refTypes`): one is `author`, several are
+  # `author,editor`, as `clipboard.ts` joins them.
+  defp ref_types(field) do
+    case FieldInputs.reference_types(field) do
+      [] -> "?"
+      types -> Enum.join(types, ",")
+    end
+  end
 
   # An array's member: one type, or several (a list of one is that one).
   defp member_sig(%{} = member), do: sig(member)
@@ -77,11 +84,22 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   end
 
   def as_text(value) when is_binary(value), do: value
-  def as_text(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  def as_text(value) when is_number(value), do: number_text(value)
+  def as_text(value) when is_boolean(value), do: to_string(value)
   def as_text(_value), do: ""
 
   defp joined(values),
     do: values |> Enum.map(&as_text/1) |> Enum.reject(&(&1 == "")) |> Enum.join(", ")
+
+  # A number as Paste field writes it into a text field: a whole float under
+  # 1e15 is its digits (1500.0 is `1500`, not `1.5e3`), else the short form.
+  defp number_text(n) when is_integer(n), do: Integer.to_string(n)
+
+  defp number_text(n) when is_float(n) do
+    if n == Float.floor(n) and abs(n) < 1.0e15,
+      do: n |> trunc() |> Integer.to_string(),
+      else: :erlang.float_to_binary(n, [:short])
+  end
 
   @typedoc "The three clipboard types of one copy."
   @type copy :: %{json: String.t(), html: String.t(), text: String.t()}

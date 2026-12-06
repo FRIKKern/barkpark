@@ -97,7 +97,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     * Dates — `DATE(y, m, d)` (an impossible date is `#VALUE!`), `YEAR`,
       `MONTH`, `DAY` (of a date/datetime cell), and the volatile `TODAY`
       (no args) and `NOW` (no args). The time side: `HOUR`/`MINUTE`/`SECOND`
-      (a pure date reads midnight), `WEEKDAY` (types 1/2/3; 1 = Sun=1..Sat=7),
+      (a pure date reads midnight), `WEEKDAY` (types 1/2/3 and 11..17: `Weeks`),
       and the month shifts `EDATE` (day clamps into a shorter month) and
       `EOMONTH` (the target month's last day) — outside year 0001..9999 is
       `#NUM!`.
@@ -124,7 +124,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       `#NUM!`, an LCM past the float64 range canonicalises to `#NUM!`).
     * Dates, continued — `DATEDIF(start, end, unit)` (units
       `Y M D MD YM YD`, case-insensitive; a bad unit or start > end is
-      `#NUM!`), `WEEKNUM` (types 1/2 = Sunday/Monday week start, 21 = ISO),
+      `#NUM!`), `WEEKNUM` (types 1/2, 11..17, 21 = ISO), `ISOWEEKNUM`,
       `DAYS(end, start)`, `TIME(h, m, s)` (the Excel fractional-day serial —
       `HOUR`/`MINUTE`/`SECOND` now read a numeric serial back), and the
       business-day pair `WORKDAY`/`NETWORKDAYS` (Sat/Sun weekends, optional
@@ -147,10 +147,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       the way Excel does and return the nearest neighbor. `MATCH` positions
       are coordinate-derived, so blank gaps still count toward the position.
     * Reference/array tier — `XLOOKUP(key, lookup_vec, return_vec,
-      [if_not_found], [match_mode])`: both vectors 1-D (either orientation)
-      and equal length, the hit's offset indexes the return vector; modes `0`
-      exact (default), `-1`/`1` nearest-smaller/-larger over UNSORTED data,
-      `2` wildcard; a miss answers the LAZY `if_not_found`, else `#N/A`.
+      [if_not_found], [match_mode], [search_mode])`: both vectors 1-D (either
+      orientation) and equal length, the hit's offset indexes the return
+      vector; `XMATCH(key, vec, [match_mode], [search_mode])` answers the
+      1-based position. Modes: `Barkpark.Plugins.Sheets.XLookup`. A miss
+      answers the LAZY `if_not_found`, else `#N/A`.
       `SUMPRODUCT(range, …)` multiplies positionally-aligned cells across
       same-shape rectangles and sums (text/booleans/blanks count `0`; a shape
       mismatch or non-range argument is `#VALUE!`). `ADDRESS(row, col, [abs],
@@ -200,23 +201,24 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   plain range would.
 
     * `UNIQUE(range)` — the range's non-blank values in coordinate order,
-      duplicates dropped keeping first occurrence.
-    * `SORT(range, [order])` — `order` `-1` sorts descending, anything else
-      (default) ascending; numbers sort before text before booleans. (This is
-      a 1-D simplification of Excel's `SORT(array, sort_index, sort_order)`:
-      the flattened vector has a single sort key, so the second arg is the
-      ORDER, not a column index.)
-    * `FILTER(range, include)` — keeps each `range` value whose positionally
-      aligned `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and
-      text are falsy). `range` and `include` must flatten to the same length,
-      else `#VALUE!`.
+      duplicates (text in any case, 1 and 1.0) dropped keeping the first.
+    * `SORT(range, [sort_index], [sort_order], [by_col])` — Excel's form:
+      whole rows move together, ordered by column `sort_index` (default `1`);
+      `sort_order` `-1` descends; a truthy `by_col` sorts columns by row
+      `sort_index`. A `sort_index` past the grid is `#VALUE!`; a lone negative
+      second argument is the order, so `SORT(range, -1)` still descends.
+      Key order and blanks: `Barkpark.Plugins.Sheets.ArraySort`.
+    * `FILTER(range, include, [if_empty])` — keeps the rows of `range` whose
+      `include` value is truthy (numbers via `!= 0`, `TRUE`; blank and text are
+      falsy); a one-row `include` keeps columns. Another shape is `#VALUE!`;
+      keeping nothing answers `if_empty`, else an empty array.
     * `SEQUENCE(rows, [cols], [start], [step])` — pure generation, row-major;
       `start`/`step` default to `1`. A non-positive dimension is `#VALUE!` and
       `rows*cols` beyond the array cap is `#NUM!`.
     * `COUNTUNIQUE(args…)` — the count of distinct non-blank values across its
       arguments (ranges, arrays and scalars).
     * `TRANSPOSE(range)` — the genuinely 2-D one: rows become columns. Where
-      `UNIQUE`/`SORT`/`FILTER` flatten their source to a vector, `TRANSPOSE`
+      `UNIQUE` flattens its source to a vector, `TRANSPOSE`
       reads a RECTANGULAR grid, keeps blanks, and keeps an element error IN
       PLACE (Excel transposes an error cell like any other value). An empty
       source is `#VALUE!` and a result past the array cap is `#NUM!`.
@@ -460,6 +462,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ""
   """
 
+  alias Barkpark.Plugins.Sheets.{ArrayFilter, ArraySort, TextSplit, UniqueKey, Weeks, XLookup}
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Fmt
 
@@ -502,12 +505,12 @@ defmodule Barkpark.Plugins.Sheets.Engine do
                 XOR IFNA COUNTBLANK ISEVEN ISODD
                 ROW COLUMN ROWS COLUMNS
                 TEXT CHAR CODE DOLLAR FIXED HLOOKUP MAXIFS MINIFS
-                SUMSQ GCD LCM DATEDIF WEEKNUM TIME DAYS WORKDAY NETWORKDAYS
-                XLOOKUP SUMPRODUCT ADDRESS
+                SUMSQ GCD LCM DATEDIF WEEKNUM ISOWEEKNUM TIME DAYS WORKDAY NETWORKDAYS
+                XLOOKUP XMATCH SUMPRODUCT ADDRESS
                 AVERAGEA MAXA MINA GEOMEAN HARMEAN MROUND QUOTIENT JOIN
                 NUMBERVALUE CLEAN T N ISFORMULA TYPE DATEVALUE TIMEVALUE YEARFRAC
                 TRANSPOSE CONCAT SUBTOTAL HSTACK VSTACK
-                PMT FV PV NPV IRR RATE NPER)
+                PMT FV PV NPV IRR RATE NPER TEXTBEFORE TEXTAFTER TEXTSPLIT)
   @aggregates ~w(SUM AVG AVERAGE MIN MAX COUNT COUNTA)
   @cmp_ops [:eq, :ne, :lt, :le, :gt, :ge]
   @error_values ~w(#CYCLE! #REF! #VALUE! #DIV/0! #N/A #NUM! #SPILL! #NAME?)
@@ -825,7 +828,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       ),
       fspec(
         "FILTER",
-        [farg("range"), farg("condition")],
+        [farg("range"), farg("condition"), fopt("if_empty")],
         "Returns the rows in a range that meet a condition."
       ),
       fspec(
@@ -1003,17 +1006,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         "Returns the number of working days between two dates."
       ),
       fspec(
-        "XLOOKUP",
-        [
-          farg("search_key"),
-          farg("lookup_range"),
-          farg("result_range"),
-          fopt("missing_value"),
-          fopt("match_mode")
-        ],
-        "Searches a range and returns a matching result."
-      ),
-      fspec(
         "SUMPRODUCT",
         [farg("array1"), frest("array2")],
         "Returns the sum of products of corresponding array entries."
@@ -1146,7 +1138,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
         ],
         "Returns the interest rate per period of an annuity."
       )
-    ]
+    ] ++ TextSplit.function_specs() ++ XLookup.function_specs() ++ Weeks.function_specs()
   end
 
   defp fspec(name, args, doc), do: %{name: name, args: args, doc: doc}
@@ -2665,12 +2657,18 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   defp parse_call(name, [:rparen | rest]), do: {:ok, {:call, name, []}, rest}
 
+  # An empty argument (`XLOOKUP(k,A:A,B:B,,0,-1)`) parses as :omitted, as Excel
+  # allows; only the X-lookups take one, any other function fails the grammar.
   defp parse_call(name, tokens) do
     case parse_args(tokens, []) do
-      {:ok, args, rest} -> {:ok, {:call, name, args}, rest}
+      {:ok, args, rest} when name in ~w(XLOOKUP XMATCH) -> {:ok, {:call, name, args}, rest}
+      {:ok, args, rest} -> if :omitted in args, do: :error, else: {:ok, {:call, name, args}, rest}
       :error -> :error
     end
   end
+
+  defp parse_args([:comma | rest], acc), do: parse_args(rest, [:omitted | acc])
+  defp parse_args([:rparen | rest], acc), do: {:ok, Enum.reverse([:omitted | acc]), rest}
 
   defp parse_args(tokens, acc) do
     case parse_cmp(tokens) do
@@ -2685,6 +2683,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp eval({:num, n}, _ctx), do: n
   defp eval({:str, s}, _ctx), do: s
   defp eval({:bool, b}, _ctx), do: b
+  defp eval(:omitted, _ctx), do: :blank
   defp eval({:ref, pos}, ctx), do: cell_at(pos, ctx)
   # A range is not a scalar; only aggregate arguments flatten ranges.
   defp eval({:range, _p1, _p2}, _ctx), do: err(:value)
@@ -3234,7 +3233,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp call("TRIM", [s], ctx) do
     case eval_text(s, ctx) do
       {:error, _} = e -> e
-      txt -> txt |> String.trim() |> String.replace(~r/ +/, " ")
+      txt -> txt |> String.trim(" ") |> String.replace(~r/ +/, " ")
     end
   end
 
@@ -3334,6 +3333,9 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       {:error, _} = e -> e
     end
   end
+
+  defp call(name, args, ctx) when name in ~w(TEXTBEFORE TEXTAFTER TEXTSPLIT),
+    do: TextSplit.call(name, args, &eval(&1, ctx), &eval_text(&1, ctx), &eval_number(&1, ctx))
 
   # EXACT is the one case-SENSITIVE text comparison (all other text ops fold case).
   defp call("EXACT", [a, b], ctx) do
@@ -3583,19 +3585,11 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   defp call("WEEKDAY", [x], ctx), do: call("WEEKDAY", [x, {:num, 1}], ctx)
 
-  # WEEKDAY types: 1 (default) Sun=1..Sat=7, 2 Mon=1..Sun=7, 3 Mon=0..Sun=6.
-  # Excel's exotic 11..17 variants are out of scope — an unsupported type is
-  # #NUM! (a domain miss, not a type error).
+  # WEEKDAY's and WEEKNUM's return types (1/2/3, 11..17, 21) live in Weeks.
   defp call("WEEKDAY", [x, type_ast], ctx) do
     with %Date{} = d <- eval_date(x, ctx),
-         t when is_integer(t) <- weekday_type(type_ast, ctx) do
-      dow = Date.day_of_week(d)
-
-      case t do
-        1 -> rem(dow, 7) + 1
-        2 -> dow
-        3 -> dow - 1
-      end
+         t when is_number(t) <- eval_number(type_ast, ctx) do
+      Weeks.weekday(d, t)
     else
       {:error, _} = e -> e
     end
@@ -3873,15 +3867,13 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # walk/2 collects dependencies statically at parse time, so a runtime-
   # computed reference would read stale topo state and dodge #CYCLE!.
 
-  # XLOOKUP(key, lookup_vec, return_vec, [if_not_found], [match_mode]) — the
-  # modern single-value lookup. Both vectors are 1-D (either orientation) and
-  # equal length; the hit's offset in the lookup vector indexes the return
-  # vector. Modes: 0 exact (default), -1 exact-or-next-smaller, 1 exact-or-
-  # next-larger — nearest-neighbour searches valid on UNSORTED data, unlike
-  # MATCH's sorted assumption — and 2 wildcard. A miss answers the LAZY
-  # if_not_found AST (evaluated only on a miss), else #N/A.
+  # XLOOKUP(key, lookup_vec, return_vec, [if_not_found], [match_mode],
+  # [search_mode]) — the modern single-value lookup over 1-D vectors (either
+  # orientation) of equal length; the hit's offset indexes the return vector.
+  # Modes: XLookup (match_mode -1/1 are nearest-neighbour over UNSORTED data).
+  # A miss answers the LAZY if_not_found AST (evaluated only on a miss), else #N/A.
   defp call("XLOOKUP", [key_ast, lookup_ast, return_ast | rest], ctx)
-       when length(rest) <= 2 do
+       when length(rest) <= 3 do
     case eval(key_ast, ctx) do
       {:error, _} = e ->
         e
@@ -3889,21 +3881,33 @@ defmodule Barkpark.Plugins.Sheets.Engine do
       key ->
         with {:ok, l1, l2} <- as_range(lookup_ast),
              {:ok, s1, s2} <- as_range(return_ast),
-             {:ok, cells, base} <- lookup_vector(l1, l2, ctx),
              {:ok, answer_at} <- return_vector(l1, l2, s1, s2),
-             mode when is_integer(mode) <- xlookup_mode(rest, ctx) do
-          case xlookup_find(key, mode, cells) do
-            nil ->
-              case rest do
-                [nf_ast | _] -> eval(nf_ast, ctx)
-                [] -> err(:na)
-              end
-
-            coord ->
-              # A blank answer cell mirrors a plain ref: :blank → 0 at output.
-              cell_at(answer_at.(coord - base), ctx)
+             {:ok, coord, base} <- xlookup_hit(key, l1, l2, Enum.drop(rest, 1), ctx) do
+          case {coord, rest} do
+            {nil, [nf_ast | _]} when nf_ast != :omitted -> eval(nf_ast, ctx)
+            {nil, _} -> err(:na)
+            # A blank answer cell mirrors a plain ref: :blank → 0 at output.
+            _ -> cell_at(answer_at.(coord - base), ctx)
           end
         else
+          :error -> err(:value)
+          {:error, _} = e -> e
+        end
+    end
+  end
+
+  # XMATCH(key, vec, [match_mode], [search_mode]) — the hit's 1-based position.
+  defp call("XMATCH", [key_ast, lookup_ast | rest], ctx) when length(rest) <= 2 do
+    case eval(key_ast, ctx) do
+      {:error, _} = e ->
+        e
+
+      key ->
+        with {:ok, l1, l2} <- as_range(lookup_ast),
+             {:ok, coord, base} when coord != nil <- xlookup_hit(key, l1, l2, rest, ctx) do
+          coord - base + 1
+        else
+          {:ok, nil, _base} -> err(:na)
           :error -> err(:value)
           {:error, _} = e -> e
         end
@@ -4108,42 +4112,37 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   defp call("UNIQUE", [ast], ctx) do
     case flat_values(ast, ctx) do
       {:error, _} = e -> e
-      {:ok, vals} -> {:array, vals |> Enum.uniq() |> Enum.map(&[&1])}
+      {:ok, vals} -> {:array, vals |> Enum.uniq_by(&UniqueKey.key/1) |> Enum.map(&[&1])}
     end
   end
 
-  defp call("SORT", [ast], ctx), do: call("SORT", [ast, {:num, 1}], ctx)
-
-  defp call("SORT", [ast, order_ast], ctx) do
-    with {:ok, vals} <- flat_values(ast, ctx),
-         ord when is_number(ord) <- eval_number(order_ast, ctx) do
-      dir = if ord < 0, do: :desc, else: :asc
-      {:array, vals |> Enum.sort_by(&sort_key/1, dir) |> Enum.map(&[&1])}
+  # SORT moves whole rows (or columns) of the grid: ArraySort. A source error
+  # propagates; a lone negative second argument is the order: SORT(x, -1).
+  defp call("SORT", [ast | opts], ctx) when length(opts) <= 3 do
+    with {:ok, grid} <- array_grid(ast, ctx),
+         nil <- Enum.find(List.flatten(grid), &match?({:error, _}, &1)),
+         opts = Enum.map(opts, &scalarize(eval(&1, ctx))),
+         nil <- Enum.find(opts, &match?({:error, _}, &1)),
+         {:ok, index, dir, by_col} <- ArraySort.args(opts),
+         {:ok, rows} <- ArraySort.sort(grid, index, dir, by_col) do
+      {:array, rows}
     else
       {:error, _} = e -> e
       _ -> err(:value)
     end
   end
 
-  defp call("FILTER", [data_ast, cond_ast], ctx) do
-    data = array_vector(data_ast, ctx)
-    mask = array_vector(cond_ast, ctx)
-
-    cond do
-      e = Enum.find(data ++ mask, &match?({:error, _}, &1)) ->
-        e
-
-      data == [] or length(data) != length(mask) ->
-        err(:value)
-
-      true ->
-        kept =
-          data
-          |> Enum.zip(mask)
-          |> Enum.filter(fn {_d, c} -> truthy(c) == {:ok, true} end)
-          |> Enum.map(&elem(&1, 0))
-
-        {:array, Enum.map(kept, &[&1])}
+  # FILTER keeps whole rows (or, for a one-row include, columns): ArrayFilter.
+  # Nothing kept answers the optional third argument, else an empty array.
+  defp call("FILTER", [data_ast, cond_ast | if_empty], ctx) when length(if_empty) < 2 do
+    with {:ok, data} <- array_grid(data_ast, ctx),
+         {:ok, mask} <- array_grid(cond_ast, ctx),
+         nil <- Enum.find(List.flatten([data, mask]), &match?({:error, _}, &1)),
+         {:ok, kept} <- ArrayFilter.keep(data, mask, &(truthy(&1) == {:ok, true})) do
+      if kept == [] and if_empty != [], do: eval(hd(if_empty), ctx), else: {:array, kept}
+    else
+      :mismatch -> err(:value)
+      e -> e
     end
   end
 
@@ -4177,8 +4176,8 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE/SORT/FILTER
-  # (which flatten to a vector) this is genuinely 2-D, so it reads the argument
+  # TRANSPOSE(range | array) — flip rows and columns. Unlike UNIQUE (which
+  # flattens to a vector) this is genuinely 2-D, so it reads the argument
   # through `array_grid/2`: a rectangular, row-major grid that KEEPS blanks and
   # keeps element errors IN PLACE (Excel transposes an error cell like any other
   # value, and the spill writer types each element through `output/1`). An empty
@@ -4201,7 +4200,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # materialises to nothing (an all-blank range) contributes no rows/columns;
   # all-empty is #VALUE!, and a result past the array cap is #NUM!.
   defp call("VSTACK", args, ctx) when args != [], do: stack(args, ctx, :vertical)
-
   defp call("HSTACK", args, ctx) when args != [], do: stack(args, ctx, :horizontal)
 
   defp call("COUNTUNIQUE", args, ctx) when args != [] do
@@ -4384,11 +4382,12 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   end
 
   defp call("WEEKNUM", [x], ctx), do: call("WEEKNUM", [x, {:num, 1}], ctx)
+  defp call("ISOWEEKNUM", [x], ctx), do: call("WEEKNUM", [x, {:num, 21}], ctx)
 
   defp call("WEEKNUM", [x, type_ast], ctx) do
     with %Date{} = d <- eval_date(x, ctx),
          t when is_number(t) <- eval_number(type_ast, ctx) do
-      weeknum(d, trunc(t))
+      Weeks.weeknum(d, t)
     else
       {:error, _} = e -> e
     end
@@ -4942,7 +4941,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # before rounding — 1.005*100 is 100.49999999999999 in IEEE, but Excel
   # rounds the DECIMAL 100.5, so ROUND(1.005,2) = 1.01, never 1.0.
   defp fn_round(x, n) when n >= 0 and is_integer(x), do: x
-  defp fn_round(x, 0), do: round(x)
+  defp fn_round(x, 0), do: round(Sheets.sig15(x))
 
   defp fn_round(x, n) when n > 0 do
     # Cap the scale exponent: rounding a representable float beyond ~300 decimals
@@ -4960,7 +4959,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # +1-ulp scaling like 1.1*100 = 110.00000000000001 must not ceil an extra
   # step) but rounds away from zero at the scaled precision.
   defp fn_roundup(x, n) when n >= 0 and is_integer(x), do: x
-  defp fn_roundup(x, 0), do: ceil_away(x)
+  defp fn_roundup(x, 0), do: ceil_away(Sheets.sig15(x))
 
   defp fn_roundup(x, n) when n > 0 do
     p = Integer.pow(10, min(n, 300))
@@ -4975,7 +4974,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # ROUNDDOWN mirrors fn_round (sig15: a -1-ulp scaling like 4.35*100 =
   # 434.99999999999994 must not trunc a step short) but rounds toward zero.
   defp fn_rounddown(x, n) when n >= 0 and is_integer(x), do: x
-  defp fn_rounddown(x, 0), do: trunc_toward(x)
+  defp fn_rounddown(x, 0), do: trunc_toward(Sheets.sig15(x))
 
   defp fn_rounddown(x, n) when n > 0 do
     p = Integer.pow(10, min(n, 300))
@@ -5013,17 +5012,17 @@ defmodule Barkpark.Plugins.Sheets.Engine do
 
   # CEILING/FLOOR round to a multiple of `sig`. Excel's rules: a positive x
   # with a negative sig is #NUM!; sig 0 is 0 for CEILING but #DIV/0! for FLOOR
-  # (the classic asymmetry). Integer pairs stay exact via floor_div; the float
-  # path goes through safe_arith (a bignum coercion overflow is #NUM!).
+  # (the classic asymmetry). Integer pairs stay exact via floor_div; floats land
+  # on the decimal multiple (Core.to_multiple); bignum overflow is #NUM!.
   defp fn_ceiling(_n, s) when s == 0, do: 0
   defp fn_ceiling(n, s) when n > 0 and s < 0, do: err(:num)
   defp fn_ceiling(n, s) when is_integer(n) and is_integer(s), do: -Integer.floor_div(-n, s) * s
-  defp fn_ceiling(n, s), do: safe_arith(fn -> :math.ceil(n / s) * s end)
+  defp fn_ceiling(n, s), do: safe_arith(fn -> Sheets.to_multiple(n, s, &:math.ceil/1) end)
 
   defp fn_floor(_n, s) when s == 0, do: err(:div0)
   defp fn_floor(n, s) when n > 0 and s < 0, do: err(:num)
   defp fn_floor(n, s) when is_integer(n) and is_integer(s), do: Integer.floor_div(n, s) * s
-  defp fn_floor(n, s), do: safe_arith(fn -> :math.floor(n / s) * s end)
+  defp fn_floor(n, s), do: safe_arith(fn -> Sheets.to_multiple(n, s, &:math.floor/1) end)
 
   # ISEVEN/ISODD: truncate toward zero, then test the remainder's parity
   # (`want` 0 = even, 1 = odd). rem is exact on bignum integers.
@@ -5198,13 +5197,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  defp weekday_type(ast, ctx) do
-    case eval_number(ast, ctx) do
-      {:error, _} = e -> e
-      n -> if trunc(n) in [1, 2, 3], do: trunc(n), else: err(:num)
-    end
-  end
-
   # Month arithmetic for EDATE (:clamp — the day clamps into a shorter target
   # month) and EOMONTH (:eom — the target month's last day). Pure integer math,
   # so a bignum month offset can't raise; it just lands outside the year
@@ -5246,27 +5238,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     do: Date.diff(e, shift_months(s, div(full_months(s, e), 12) * 12, :clamp))
 
   defp datedif(_s, _e, _unit), do: err(:num)
-
-  # WEEKNUM types: 1 (default) weeks start Sunday, 2 Monday — both system 1
-  # (week 1 is the week containing Jan 1) — and 21 the ISO week. Excel's
-  # exotic 11..17 variants are out of scope: an unsupported type is #NUM!.
-  defp weeknum(d, 1), do: week_of(d, 7)
-  defp weeknum(d, 2), do: week_of(d, 1)
-
-  defp weeknum(d, 21) do
-    {_iso_year, week} = :calendar.iso_week_number({d.year, d.month, d.day})
-    week
-  end
-
-  defp weeknum(_d, _type), do: err(:num)
-
-  # System-1 week number: days-into-year plus Jan 1's offset from the week
-  # start (`start_dow` in Date.day_of_week numbering: 7 = Sunday, 1 = Monday).
-  defp week_of(d, start_dow) do
-    {:ok, jan1} = Date.new(d.year, 1, 1)
-    offset = Integer.mod(Date.day_of_week(jan1) - start_dow, 7)
-    div(Date.day_of_year(d) - 1 + offset, 7) + 1
-  end
 
   # Weekday count over the CLOSED interval [s, e] (s <= e), minus the distinct
   # weekday holidays inside it — closed form, never a day-by-day walk.
@@ -5461,7 +5432,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # ── dynamic-array helpers ───────────────────────────────────────────────────
 
   # Materialise an argument to a flat list of non-blank values for the
-  # order-insensitive producers (UNIQUE/SORT/COUNTUNIQUE), propagating any
+  # order-insensitive producers (UNIQUE/COUNTUNIQUE), propagating any
   # error the same way a range does.
   defp flat_values(ast, ctx) do
     vals = raw_flat(ast, ctx)
@@ -5479,18 +5450,6 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     case eval(ast, ctx) do
       {:array, rows} -> List.flatten(rows)
       :blank -> []
-      other -> [other]
-    end
-  end
-
-  # Like raw_flat but KEEPS blanks (as the :blank sentinel) so FILTER can align
-  # a data vector against its include vector by position.
-  defp array_vector({:range, p1, p2}, ctx), do: List.flatten(range_grid(p1, p2, ctx))
-  defp array_vector({:ref, pos}, ctx), do: [cell_at(pos, ctx)]
-
-  defp array_vector(ast, ctx) do
-    case eval(ast, ctx) do
-      {:array, rows} -> List.flatten(rows)
       other -> [other]
     end
   end
@@ -5517,16 +5476,9 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # Total sort order for SORT: numbers, then text (case-folded), then booleans,
-  # then anything else — mirroring Excel's type grouping.
-  defp sort_key(n) when is_number(n), do: {0, n}
-  defp sort_key(s) when is_binary(s), do: {1, String.downcase(s)}
-  defp sort_key(b) when is_boolean(b), do: {2, bool_rank(b)}
-  defp sort_key(other), do: {3, other}
-
   # ── 2-D array helpers (TRANSPOSE / HSTACK / VSTACK / CONCAT) ────────────────
   #
-  # `array_grid/2` is the 2-D counterpart of `raw_flat`/`array_vector`: it
+  # `array_grid/2` is the 2-D counterpart of `raw_flat`: it
   # materialises an argument as a RECTANGULAR row-major grid instead of a
   # vector, so the shape survives (that is the whole point of TRANSPOSE and the
   # stackers). Blanks stay as the `:blank` sentinel and element errors stay in
@@ -5536,9 +5488,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
   # to append.
 
   defp array_grid({:range, p1, p2, _bounds}, ctx), do: array_grid({:range, p1, p2}, ctx)
-
   defp array_grid({:range, p1, p2}, ctx), do: {:ok, range_grid(p1, p2, ctx)}
-
   defp array_grid({:ref, pos}, ctx), do: {:ok, [[cell_at(pos, ctx)]]}
 
   defp array_grid(ast, ctx) do
@@ -5756,12 +5706,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
           if lookup_le?(cell, val), do: r, else: best
         end)
       else
-        case Enum.find(column_cells(c1, r1, r2, ctx), fn {_r, cell} ->
-               lookup_compare(cell, val)
-             end) do
-          {r, _cell} -> r
-          nil -> nil
-        end
+        match_exact(val, column_cells(c1, r1, r2, ctx))
       end
 
     case row do
@@ -5781,12 +5726,7 @@ defmodule Barkpark.Plugins.Sheets.Engine do
           if lookup_le?(cell, val), do: c, else: best
         end)
       else
-        case Enum.find(row_cells(r1, c1, c2, ctx), fn {_c, cell} ->
-               lookup_compare(cell, val)
-             end) do
-          {c, _cell} -> c
-          nil -> nil
-        end
+        match_exact(val, row_cells(r1, c1, c2, ctx))
       end
 
     case col do
@@ -5914,20 +5854,13 @@ defmodule Barkpark.Plugins.Sheets.Engine do
     end
   end
 
-  # rest is [if_not_found] / [if_not_found, match_mode]; the mode defaults to
-  # 0 (exact) and must land in [-1, 0, 1, 2] (:error → #VALUE! at the caller).
-  defp xlookup_mode([_nf, mode_ast], ctx) do
-    case eval_number(mode_ast, ctx) do
-      {:error, _} = e ->
-        e
-
-      n ->
-        mode = trunc(n)
-        if mode in [-1, 0, 1, 2], do: mode, else: :error
+  # The X-lookups' hit coordinate in search_mode's order (nil on a miss) + base.
+  defp xlookup_hit(key, l1, l2, mode_asts, ctx) do
+    with {:ok, cells, base} <- lookup_vector(l1, l2, ctx),
+         {:ok, mode, search} <- XLookup.modes(mode_asts, &eval_number(&1, ctx)) do
+      {:ok, xlookup_find(key, mode, XLookup.scan_order(cells, search)), base}
     end
   end
-
-  defp xlookup_mode(_rest, _ctx), do: 0
 
   defp xlookup_find(key, 0, cells) do
     case Enum.find(cells, fn {_coord, cell} -> lookup_compare(cell, key) end) do

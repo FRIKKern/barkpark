@@ -32,6 +32,14 @@ test("sibilant + es drops just the es", () => {
   assert.equal(stemToken("dishes"), "dish");
 });
 
+test("single s or z + es drops only the s, so the plural meets its singular", () => {
+  assert.equal(stemToken("cases"), stemToken("case"));
+  assert.equal(stemToken("databases"), stemToken("database"));
+  assert.equal(stemToken("sizes"), stemToken("size"));
+  assert.equal(stemToken("responses"), stemToken("response"));
+  assert.equal(stemToken("databases"), "database");
+});
+
 test("keeps -ss and vowel+s words intact (no foot-gun folding)", () => {
   assert.equal(stemToken("class"), "class");
   assert.equal(stemToken("process"), "process");

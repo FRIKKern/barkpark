@@ -312,4 +312,126 @@ defmodule BarkparkWeb.Integration.MutationsTest do
       assert {:ok, _} = Content.get_document("drafts.ifx-3", "post", "test")
     end
   end
+
+  describe "a 412 in a batch names the committed rev" do
+    test "a 412 after an earlier patch of the same doc in the batch names the committed rev",
+         %{conn: conn} do
+      d = create_draft!("rev-412")
+      fenced = %{"id" => "rev-412", "type" => "post", "ifRevisionID" => "stale"}
+
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"patch" => %{"id" => "rev-412", "type" => "post", "set" => %{"mood" => "a"}}},
+            %{"patch" => Map.put(fenced, "set", %{"mood" => "b"})}
+          ]
+        })
+
+      details = json_response(resp, 412)["error"]["details"]
+      assert details["actual"] == d.rev
+      assert details["index"] == 1
+      assert details["expected"] == "stale"
+      assert {:ok, %{rev: rev}} = Content.get_document(d.doc_id, "post", "test")
+      assert rev == d.rev
+    end
+
+    test "a 412 on a doc the rolled-back batch created names no rev", %{conn: conn} do
+      resp =
+        mutate(conn, %{
+          "mutations" => [
+            %{"create" => %{"_id" => "rev-412-new", "_type" => "post", "title" => "n"}},
+            %{
+              "patch" => %{
+                "id" => "rev-412-new",
+                "type" => "post",
+                "ifRevisionID" => "stale",
+                "set" => %{"mood" => "b"}
+              }
+            }
+          ]
+        })
+
+      details = json_response(resp, 412)["error"]["details"]
+      assert details["actual"] == nil
+      assert details["index"] == 1
+    end
+  end
+
+  # A read derives these four from the row and drops any stored copy, so a
+  # stored one is invisible to every read. The tests read the row from the Repo.
+  @derived ~w(_draft _publishedId _createdAt _updatedAt)
+
+  defp stored_content(doc_id) do
+    Barkpark.Repo.get_by!(Barkpark.Content.Document,
+      doc_id: doc_id,
+      type: "post",
+      dataset: "test"
+    ).content
+  end
+
+  describe "reserved envelope keys never reach stored content" do
+    test "a patch setting _createdAt leaves the stored content without that key", %{conn: conn} do
+      _ = create_draft!("rk-set")
+
+      set = %{"_createdAt" => "1999-01-01T00:00:00Z", "_draft" => false, "mood" => "sunny"}
+
+      assert conn
+             |> mutate(%{
+               "mutations" => [%{"patch" => %{"id" => "rk-set", "type" => "post", "set" => set}}]
+             })
+             |> json_response(200)
+
+      content = stored_content("drafts.rk-set")
+      assert content["mood"] == "sunny"
+      assert Map.take(content, @derived) == %{}
+    end
+
+    test "a patch with ops naming the keys stores none of them", %{conn: conn} do
+      _ = create_draft!("rk-ops")
+
+      patch = %{
+        "id" => "rk-ops",
+        "type" => "post",
+        "set" => %{"_publishedId" => "elsewhere", "mood" => "rainy"},
+        "setIfMissing" => %{"_updatedAt" => "1999-01-01T00:00:00Z"}
+      }
+
+      assert conn |> mutate(%{"mutations" => [%{"patch" => patch}]}) |> json_response(200)
+
+      content = stored_content("drafts.rk-ops")
+      assert content["mood"] == "rainy"
+      assert Map.take(content, @derived) == %{}
+    end
+
+    test "create and createOrReplace with a nested content map store none of them",
+         %{conn: conn} do
+      nested = fn id ->
+        %{
+          "_id" => id,
+          "_type" => "post",
+          "title" => "t",
+          "content" => %{
+            "_createdAt" => "1999-01-01T00:00:00Z",
+            "_publishedId" => "x",
+            "mood" => "calm"
+          }
+        }
+      end
+
+      assert conn
+             |> mutate(%{
+               "mutations" => [
+                 %{"create" => nested.("rk-create")},
+                 %{"createOrReplace" => nested.("rk-cor")}
+               ]
+             })
+             |> json_response(200)
+
+      for id <- ~w(drafts.rk-create drafts.rk-cor) do
+        content = stored_content(id)
+        assert content["mood"] == "calm"
+        assert Map.take(content, @derived) == %{}
+      end
+    end
+  end
 end

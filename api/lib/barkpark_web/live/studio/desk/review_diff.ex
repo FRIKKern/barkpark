@@ -185,14 +185,14 @@ defmodule BarkparkWeb.Studio.Desk.ReviewDiff do
   defp value_label(%{"type" => "boolean"}, v) when is_boolean(v),
     do: if(v, do: gettext("On"), else: gettext("Off"))
 
-  defp value_label(%{"type" => "number"}, v) when is_number(v), do: to_string(v)
+  defp value_label(%{"type" => "number"}, v) when is_number(v), do: number_text(v)
   defp value_label(%{"type" => t}, v) when t in ~w(date datetime) and is_binary(v), do: v
 
   defp value_label(%{"options" => options} = field, v) when is_binary(v) or is_number(v) do
     case option_list(options) do
       [_ | _] = list ->
         hit = Enum.find(list, &(option_value(&1) == v))
-        if hit, do: to_string(option_title(hit) || v), else: to_string(v)
+        if hit, do: shown_value(option_title(hit) || v), else: shown_value(v)
 
       _ ->
         value_label(Map.delete(field, "options"), v)
@@ -200,6 +200,19 @@ defmodule BarkparkWeb.Studio.Desk.ReviewDiff do
   end
 
   defp value_label(_field, _v), do: :none
+
+  defp shown_value(v) when is_number(v), do: number_text(v)
+  defp shown_value(v), do: to_string(v)
+
+  # A whole float prints as the integer the input shows (1500.0 as 1500,
+  # never 1.5e3); any other float in its short form.
+  defp number_text(n) when is_integer(n), do: Integer.to_string(n)
+
+  defp number_text(n) when is_float(n) do
+    if n == Float.floor(n) and abs(n) < 1.0e15,
+      do: n |> trunc() |> Integer.to_string(),
+      else: :erlang.float_to_binary(n, [:short])
+  end
 
   defp option_list(%{"list" => list}) when is_list(list), do: list
   defp option_list(list) when is_list(list), do: list
