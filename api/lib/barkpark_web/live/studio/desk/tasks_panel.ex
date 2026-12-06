@@ -52,7 +52,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       aria-label={gettext("Tasks")}
       data-tip={gettext("Tasks")}
       aria-pressed={to_string(@open)}
-      aria-controls="dk-tasks"
+      aria-controls={@open && "dk-tasks"}
       phx-click="desk-tasks-toggle"
     >
       <BarkparkWeb.Icons.desk_icon name="checkmark-circle" size={21} />
