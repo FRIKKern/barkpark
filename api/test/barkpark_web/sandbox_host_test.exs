@@ -53,4 +53,43 @@ defmodule BarkparkWeb.SandboxHostTest do
     refute SandboxHost.origin?("http://localhost:4000")
     refute SandboxHost.origin?("null")
   end
+
+  describe "validate!/3 (the boot check)" do
+    test "a template that does not parse refuses the boot" do
+      for bad <- ["{LABEL}.media.x.com", "*.media.x.com", "{label}.com", "media.{label}.x.com"] do
+        assert_raise ArgumentError, ~r/not a host template/, fn ->
+          SandboxHost.validate!(bad, "guerrilla.barkpark.cloud", [])
+        end
+      end
+    end
+
+    test "a family that holds the Studio host refuses the boot" do
+      assert_raise ArgumentError, ~r/inside the sandbox host family/, fn ->
+        SandboxHost.validate!("{label}.barkpark.cloud", "guerrilla.barkpark.cloud", [])
+      end
+    end
+
+    test "nil (off) and a sound template pass; covering origins are returned" do
+      assert SandboxHost.validate!(nil, "guerrilla.barkpark.cloud", ["https://x"]) == []
+
+      origins = [
+        "https://guerrilla.barkpark.cloud",
+        "https://barkpark.cloud",
+        "https://*.vercel.app",
+        "https://*.barkpark.cloud",
+        "//*.media.guerrilla.barkpark.cloud",
+        "https://abc.media.guerrilla.barkpark.cloud"
+      ]
+
+      assert SandboxHost.validate!(
+               "{label}.media.guerrilla.barkpark.cloud",
+               "guerrilla.barkpark.cloud",
+               origins
+             ) == [
+               "https://*.barkpark.cloud",
+               "//*.media.guerrilla.barkpark.cloud",
+               "https://abc.media.guerrilla.barkpark.cloud"
+             ]
+    end
+  end
 end

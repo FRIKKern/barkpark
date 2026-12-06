@@ -25,6 +25,22 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     def serve(conn, _label), do: conn
   end
 
+  defmodule UnsandboxedHandler do
+    @moduledoc false
+    import Plug.Conn
+
+    def serve(conn, _label) do
+      conn
+      |> put_resp_header("content-security-policy", "default-src 'self';")
+      |> send_resp(200, "<svg/>")
+    end
+  end
+
+  defmodule RaisingHandler do
+    @moduledoc false
+    def serve(_conn, _label), do: raise("boom")
+  end
+
   defp frame(path, host \\ "abc.media.localhost") do
     %{scoped_conn() | host: host} |> get(path)
   end
@@ -50,7 +66,8 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
 
   test "Studio on its own host is untouched" do
     conn = %{scoped_conn() | host: "localhost"} |> get("/login")
-    refute conn.status == 404
+    assert conn.status == 200
+    assert conn.resp_body =~ "<form"
   end
 
   test "a handler's cookies are stripped and its own CSP is kept" do
@@ -67,6 +84,28 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     assert get_resp_header(conn, "content-security-policy") == [
              "sandbox allow-scripts; default-src 'none'"
            ]
+  end
+
+  test "a handler CSP without a sandbox directive gets one appended" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x.svg")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: UnsandboxedHandler)
+
+    assert get_resp_header(conn, "content-security-policy") == ["default-src 'self'; sandbox"]
+  end
+
+  test "a raising handler gets a guarded plain 500 with no cookie" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: RaisingHandler)
+
+    assert conn.halted
+    assert conn.status == 500
+    assert conn.resp_body == "Something went wrong."
+    assert get_resp_header(conn, "set-cookie") == []
+    assert get_resp_header(conn, "content-security-policy") == [SandboxHost.floor_csp()]
   end
 
   test "a handler that sends nothing still 404s and halts" do

@@ -1609,11 +1609,6 @@ if config_env() == :prod do
   # as today; the moment TLS is fronted (PHX_SCHEME=https) it tightens.
   config :barkpark, :session_secure, scheme == "https"
 
-  # The sandbox host family (BarkparkWeb.SandboxHost): `<label>.media.<host>`,
-  # where Barkifact pages run, one origin per page. Derived from PHX_HOST so
-  # every box reserves it; BARKPARK_SANDBOX_HOST (end of this file) overrides,
-  # e.g. `{label}.barkpark.media` once that domain exists.
-  config :barkpark, :sandbox_host, "{label}.media.#{host}"
   config :barkpark, :capabilities_base_url, "#{scheme}://#{host}"
 
   config :barkpark, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
@@ -1654,6 +1649,29 @@ if config_env() == :prod do
     end
 
   check_origin = ["#{scheme}://#{host}"] ++ always_allowed_origins ++ extra_origins
+
+  # The sandbox host family (BarkparkWeb.SandboxHost): `<label>.media.<host>`,
+  # where Barkifact pages run, one origin per page. Derived from PHX_HOST so
+  # every box reserves it; BARKPARK_SANDBOX_HOST overrides it (e.g.
+  # `{label}.barkpark.media` once that domain exists) and `off` turns it off.
+  # A template that doesn't parse, or one whose family holds the Studio host,
+  # refuses the boot; a check_origin entry that covers the family is warned.
+  sandbox_host =
+    case System.get_env("BARKPARK_SANDBOX_HOST") do
+      "off" -> nil
+      value when is_binary(value) and value != "" -> String.trim(value)
+      _ -> "{label}.media.#{host}"
+    end
+
+  for origin <- BarkparkWeb.SandboxHost.validate!(sandbox_host, host, check_origin) do
+    IO.warn(
+      "check_origin entry #{inspect(origin)} covers the sandbox host family " <>
+        "#{inspect(sandbox_host)}; narrow it so no sandbox origin is ever trusted.",
+      []
+    )
+  end
+
+  config :barkpark, :sandbox_host, sandbox_host
 
   # WebAuthn / passkeys: the relying-party id is the public host, and the
   # expected client origin is scheme://host. Derived from PHX_HOST so passkeys
@@ -2096,19 +2114,23 @@ case System.get_env("BARKPARK_MAX_DOCUMENT_BYTES") do
     :ok
 end
 
-# THE SANDBOX HOST FAMILY (BarkparkWeb.SandboxHost, Barkifact decision
-# 2026-12-06). A host template with one `{label}` as its first label; requests
-# for those hosts never reach Studio. Prod derives `{label}.media.<PHX_HOST>`
-# above; this wins in every env. `off` turns the family off.
+# THE SANDBOX HOST FAMILY outside prod (BarkparkWeb.SandboxHost, Barkifact
+# decision 2026-12-06). Prod derives and validates it above; dev and test
+# default to `{label}.media.localhost` (config.exs). BARKPARK_SANDBOX_HOST
+# overrides it here too, validated the same way; `off` turns it off.
 #
 #   BARKPARK_SANDBOX_HOST={label}.media.ws.localhost
-case System.get_env("BARKPARK_SANDBOX_HOST") do
-  "off" ->
-    config :barkpark, :sandbox_host, nil
+if config_env() != :prod do
+  case System.get_env("BARKPARK_SANDBOX_HOST") do
+    "off" ->
+      config :barkpark, :sandbox_host, nil
 
-  value when is_binary(value) and value != "" ->
-    config :barkpark, :sandbox_host, String.trim(value)
+    value when is_binary(value) and value != "" ->
+      template = String.trim(value)
+      BarkparkWeb.SandboxHost.validate!(template, System.get_env("PHX_HOST"), [])
+      config :barkpark, :sandbox_host, template
 
-  _ ->
-    :ok
+    _ ->
+      :ok
+  end
 end

@@ -128,15 +128,15 @@ defmodule BarkparkWeb.Endpoint do
   # (deploy/instance-deploy.sh, sync_static_siblings) builds those siblings for
   # every `assets/*.js|css` and keeps them in step with the checkout; a file
   # without one is served as-is. Off in dev, where the files are edited live.
-  # The root layout's stylesheets and body scripts, cut out of the template
-  # at compile time and served under a content hash with a year of
-  # `immutable` caching (BarkparkWeb.RootAssets, task-cca3c6d48e57097e).
   # FIRST: a request for the sandbox host family (`<label>.media.<host>`,
   # `BarkparkWeb.SandboxHost`) is answered here and halts, before the static
   # files, the session, the request log or the router can run. Those hosts
   # serve untrusted bytes (Barkifact pages) and must never serve Studio.
   plug BarkparkWeb.Plugs.SandboxHost
 
+  # The root layout's stylesheets and body scripts, cut out of the template
+  # at compile time and served under a content hash with a year of
+  # `immutable` caching (BarkparkWeb.RootAssets, task-cca3c6d48e57097e).
   plug BarkparkWeb.Plugs.RootAssets
 
   # The `/assets` files the root layout links, under a content hash:

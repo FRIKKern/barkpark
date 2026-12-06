@@ -52,7 +52,21 @@ defmodule BarkparkWeb.SandboxHost do
   template is unset or invalid.
   """
   @spec suffix() :: String.t() | nil
-  def suffix, do: suffix(template())
+  def suffix do
+    t = template()
+
+    # Read on every request on every host, so the parsed suffix is cached per
+    # template: a changed template (a test, a reconfigured box) re-parses once.
+    case :persistent_term.get({__MODULE__, :suffix}, :unset) do
+      {^t, cached} ->
+        cached
+
+      _ ->
+        parsed = suffix(t)
+        :persistent_term.put({__MODULE__, :suffix}, {t, parsed})
+        parsed
+    end
+  end
 
   @doc false
   def suffix("{label}." <> rest) do
@@ -115,6 +129,57 @@ defmodule BarkparkWeb.SandboxHost do
   end
 
   def origin?(_), do: false
+
+  @doc """
+  Refuse a configuration that would let untrusted bytes near Studio. Called
+  from `config/runtime.exs` at boot with the template, the Studio host and
+  the `check_origin` list. Raises when:
+
+    * a non-nil template does not parse (`{LABEL}.x`, `*.media.x`, a bare
+      TLD): a typo must not silently turn the family off;
+    * the Studio host itself is in the family (`{label}.barkpark.cloud` would
+      make `guerrilla.barkpark.cloud` a page host).
+
+  Returns the list of `check_origin` entries that cover the family (a
+  wildcard such as `https://*.barkpark.cloud`, or a sandbox host itself), for
+  the caller to warn about: a sandboxed frame sends `Origin: null`, so such an
+  entry admits no browser page today, but it is wider than it should be.
+  """
+  @spec validate!(String.t() | nil, String.t() | nil, [String.t()]) :: [String.t()]
+  def validate!(nil, _studio_host, _origins), do: []
+
+  def validate!(template, studio_host, origins) when is_binary(template) do
+    suffix =
+      suffix(template) ||
+        raise ArgumentError,
+              "BARKPARK_SANDBOX_HOST #{inspect(template)} is not a host template: it must be " <>
+                "`{label}.` followed by at least two DNS labels, e.g. {label}.media.example.com"
+
+    if is_binary(studio_host) and match(studio_host, suffix) != :nomatch do
+      raise ArgumentError,
+            "the Studio host #{inspect(studio_host)} is inside the sandbox host family " <>
+              "#{inspect(template)}: untrusted pages would be served on Studio's own host"
+    end
+
+    Enum.filter(origins, &origin_covers_family?(&1, suffix))
+  end
+
+  defp origin_covers_family?(origin, suffix) when is_binary(origin) do
+    host =
+      origin
+      |> String.replace(~r{\A[a-z]+:}, "")
+      |> String.trim_leading("/")
+      |> String.split([":", "/"], parts: 2)
+      |> hd()
+      |> normalize()
+
+    case host do
+      "*." <> base -> suffix == base or String.ends_with?(suffix, "." <> base)
+      _ -> match(host, suffix) != :nomatch
+    end
+  end
+
+  defp origin_covers_family?(_origin, _suffix), do: false
 
   defp normalize(host), do: host |> String.downcase() |> String.trim_trailing(".")
 

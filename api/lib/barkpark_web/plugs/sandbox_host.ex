@@ -20,23 +20,31 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
     * **No Studio.** The request never reaches `Plug.Static`, the session,
       the router or the request logger. A capability token in the path is
       therefore never written to the Phoenix request log either.
-    * **A sandbox floor.** When the handler sets no `content-security-policy`,
-      the response gets `sandbox; default-src 'none'`, so any byte served here
-      runs in an opaque origin with nothing to reach. `nosniff` and
-      `referrer-policy: no-referrer` are always set.
+    * **Always sandboxed.** When the handler sets no `content-security-policy`,
+      the response gets the floor `sandbox; default-src 'none'; …`. When it
+      sets one WITHOUT a `sandbox` directive, `; sandbox` is appended. A page
+      opened top-level skips the iframe's `sandbox` attribute, so the header
+      is what keeps every byte served here in an opaque origin: no
+      `document.cookie` on the parent domain, no same-site requests with a
+      real origin. `nosniff` and `referrer-policy: no-referrer` are always set.
+    * **A raising handler** gets a plain, guarded 500, not the app's error page.
 
   Phoenix's socket routes (`/live`, `/socket`, `/quiz`, the pulse socket) are
   dispatched before any Endpoint plug, so they are not stopped here. They
   carry no Studio cookie on a sandbox host (the session cookie is host-only),
   and a browser page on a sandbox host is refused by `check_origin`, which
   never lists a sandbox origin: an opaque frame sends `Origin: null`, and
-  `BarkparkWeb.SandboxHost.origin?/1` is the predicate the tests pin against
-  the configured allowlist.
+  every byte on a sandbox host is served sandboxed (see above), so no page
+  there has a real origin to send. `BarkparkWeb.SandboxHost.validate!/3`
+  checks the configured `check_origin` list at boot and warns about an entry
+  that covers the family.
   """
 
   @behaviour Plug
 
   import Plug.Conn
+
+  require Logger
 
   alias BarkparkWeb.SandboxHost
 
@@ -64,18 +72,36 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
       conn = %{conn | resp_cookies: %{}}
       conn = delete_resp_header(conn, "set-cookie")
 
-      if get_resp_header(conn, "content-security-policy") == [] do
-        put_resp_header(conn, "content-security-policy", @floor_csp)
-      else
-        conn
-      end
+      put_resp_header(conn, "content-security-policy", sandboxed_csp(conn))
+    end)
+  end
+
+  @doc false
+  # The handler's CSP with a `sandbox` directive guaranteed, or the floor.
+  def sandboxed_csp(conn) do
+    case get_resp_header(conn, "content-security-policy") do
+      [] ->
+        @floor_csp
+
+      [csp | _] ->
+        if has_sandbox_directive?(csp),
+          do: csp,
+          else: String.trim_trailing(csp, ";") <> "; sandbox"
+    end
+  end
+
+  defp has_sandbox_directive?(csp) do
+    csp
+    |> String.split(";")
+    |> Enum.any?(fn d ->
+      d |> String.trim() |> String.downcase() |> String.split() |> List.first() == "sandbox"
     end)
   end
 
   defp dispatch(conn, {:page, label}, opts) do
     case handler(opts) do
       nil -> not_found(conn)
-      module -> module.serve(conn, label)
+      module -> serve(module, conn, label)
     end
   end
 
@@ -87,6 +113,18 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
       {:ok, module} -> module
       :error -> Barkpark.Plugins.Registry.collect_sandbox_host_handler()
     end
+  end
+
+  defp serve(module, conn, label) do
+    module.serve(conn, label)
+  rescue
+    e ->
+      Logger.error("[SandboxHost] #{inspect(module)}.serve/2 raised: " <> Exception.message(e))
+
+      conn
+      |> put_resp_header("cache-control", "no-store")
+      |> put_resp_content_type("text/plain", "utf-8")
+      |> send_resp(500, "Something went wrong.")
   end
 
   defp not_found(conn) do

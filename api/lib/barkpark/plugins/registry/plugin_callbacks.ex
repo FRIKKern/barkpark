@@ -18,31 +18,6 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
   alias Barkpark.Plugins.Registry.ResolverChain
 
   @doc """
-  First-wins resolver for the Studio preview pane (Goal barkpark-G1
-  task s3). Walks every registered plugin in load order (Application
-  config when set, otherwise alphabetical-by-name — same source of
-  truth as the additive resolver chain), calls `content_renderer/3` on
-  each, and returns the FIRST `{:ok, iodata}` it gets back. When every
-  plugin returns `:skip` (or no plugin implements the callback) the
-  function returns `:none` and the StudioLive caller hides the preview
-  pane entirely.
-
-  Three reasons this is a simple first-wins instead of an additive
-  `reduce_resolvers/3` fold:
-
-    1. Only one preview can render per doc-type at a time — the pane
-       holds a single `<pre>`. Two plugins claiming `"book"` would
-       fight over the surface.
-    2. The host has no built-in baseline to seed (unlike top-menu /
-       desk-items / doc-actions). With plugins=[] there is no preview.
-    3. The returned iodata flows straight into the rendered pane — no
-       merge / sort / dedup step would be meaningful.
-
-  Defensive: a plugin whose `content_renderer/3` raises is treated as
-  `:skip` and the chain continues. The host never crashes because a
-  preview renderer exploded mid-edit.
-  """
-  @doc """
   First-wins resolver for the sandbox host (`BarkparkWeb.Plugs.SandboxHost`).
   Walks the registered plugins in load order and returns the first module a
   plugin's `sandbox_host_handler/0` names, when that module is loaded and
@@ -79,6 +54,31 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
       nil
   end
 
+  @doc """
+  First-wins resolver for the Studio preview pane (Goal barkpark-G1
+  task s3). Walks every registered plugin in load order (Application
+  config when set, otherwise alphabetical-by-name — same source of
+  truth as the additive resolver chain), calls `content_renderer/3` on
+  each, and returns the FIRST `{:ok, iodata}` it gets back. When every
+  plugin returns `:skip` (or no plugin implements the callback) the
+  function returns `:none` and the StudioLive caller hides the preview
+  pane entirely.
+
+  Three reasons this is a simple first-wins instead of an additive
+  `reduce_resolvers/3` fold:
+
+    1. Only one preview can render per doc-type at a time — the pane
+       holds a single `<pre>`. Two plugins claiming `"book"` would
+       fight over the surface.
+    2. The host has no built-in baseline to seed (unlike top-menu /
+       desk-items / doc-actions). With plugins=[] there is no preview.
+    3. The returned iodata flows straight into the rendered pane — no
+       merge / sort / dedup step would be meaningful.
+
+  Defensive: a plugin whose `content_renderer/3` raises is treated as
+  `:skip` and the chain continues. The host never crashes because a
+  preview renderer exploded mid-edit.
+  """
   @spec collect_content_renderer(String.t(), map(), map()) :: {:ok, iodata()} | :none
   def collect_content_renderer(doc_type, content, ctx \\ %{})
       when is_binary(doc_type) and is_map(content) and is_map(ctx) do
