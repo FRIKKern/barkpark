@@ -106,6 +106,9 @@ export function useOptimisticDocument<T extends { _id: string; _type: string }>(
           committedSeqRef.current = mySeq
           setCommitted(next)
           committedRef.current = next
+          // A newer mutation committed, so an earlier conflict no longer describes
+          // the last mutation; drop it rather than leave it over saved data.
+          setConflict(undefined)
           // Only re-sync server-derived fields (_rev/_updatedAt/…) when this was
           // the sole in-flight call — a newer pending payload must not be clobbered.
           if (inflightRef.current === 1) latestRef.current = next

@@ -234,6 +234,30 @@ describe('useOptimisticDocument', () => {
     expect(capture.current?.conflict).toBeUndefined()
   })
 
+  it('a successful mutate after a conflict clears the stale conflict', async () => {
+    const serverDoc: TestDoc = { ...baseDoc, title: 'retried' }
+    let calls = 0
+    const action = vi.fn(async (_optimistic: TestDoc): Promise<TestDoc> => {
+      calls += 1
+      if (calls === 1) throw new BarkparkConflictError('conflict', { serverEtag: 'abc' })
+      return serverDoc
+    })
+    const capture = renderHook(baseDoc, action)
+
+    await act(async () => {
+      capture.current?.mutate({ title: 'first' })
+    })
+    expect(capture.current?.conflict).toEqual({ serverEtag: 'abc' })
+
+    await act(async () => {
+      capture.current?.mutate({ title: 'retried' })
+    })
+    expect(action).toHaveBeenCalledTimes(2)
+    expect(capture.current?.conflict).toBeUndefined()
+    expect(capture.current?.data).toEqual(serverDoc)
+    expect(capture.current?.pending).toBe(false)
+  })
+
   it('non-conflict errors propagate to ErrorBoundary, conflict stays undefined', async () => {
     const action = vi.fn(async (): Promise<TestDoc> => {
       throw new Error('network boom')
