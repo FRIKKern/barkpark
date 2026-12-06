@@ -194,7 +194,7 @@ function publish() {
   d.publishedAt = state.now
   toast(`Published “${d.title || 'Untitled'}”`)
   // The button goes quiet once published; the keys stay in the document, on the title.
-  state.focusNext = 'title/control'
+  state.focusNext = firstFieldFocus()
 }
 function newPost() {
   const n = state.docs.length + 1
@@ -217,7 +217,7 @@ function newPost() {
   state.open = d.id
   state.group = 'content'
   state.scroll = 0
-  state.focusNext = 'title/control'
+  state.focusNext = firstFieldFocus()
   toast('New post: give it a title')
 }
 /** Choosing another type closes the panes to its right, as in the Studio: the open document goes. */
@@ -229,13 +229,17 @@ function chooseType(i: number) {
   state.open = null
   state.scroll = 0
 }
+/** The first Tab stop of the open document's form: the title in Content and All fields, else the groups row. */
+function firstFieldFocus() {
+  return state.group === 'meta' ? 'groups/group' : 'title/control'
+}
 function openAt(i: number) {
   const d = visible()[i]
   if (!d) return
   state.cursor = i
   state.open = d.id
   state.scroll = 0
-  state.focusNext = 'title/control'
+  state.focusNext = firstFieldFocus()
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -648,7 +652,7 @@ function fieldsFor(d: Doc): FieldDef[] {
       draw: (f, r) => {
         w(f, r.x, r.y, 'Author', { bold: true })
         const b = { x: r.x, y: r.y + 1, columns: r.columns, rows: 3 }
-        boxed(f, b, c.p.input, [''])
+        boxed(f, b, f.focused === 'author/group' ? c.p.ringBorder : c.p.input, [''])
         w(f, r.x + 2, r.y + 2, d.author ? `◉ ${d.author}` : 'Select…', {
           fg: d.author ? c.ink : c.quiet,
         })
@@ -803,6 +807,7 @@ function fieldsFor(d: Doc): FieldDef[] {
 }
 
 let moreBelow = false
+let followed = ''
 function documentPane(frame: Frame, r: Rect, focused: boolean) {
   const c = C()
   const d = current()
@@ -903,12 +908,6 @@ function documentPane(frame: Frame, r: Rect, focused: boolean) {
       .slice(0, formBottom - formTop)
       .forEach((l, i) => w(frame, fx, formTop + i, l, { fg: c.quiet }))
   } else {
-    scrollArea(
-      frame,
-      { x: r.x, y: formTop, columns: r.columns, rows: formBottom - formTop },
-      'form-scroll',
-      (dlt) => (state.scroll = Math.max(0, state.scroll + dlt)),
-    )
     // The groups row is part of the form: it scrolls with it.
     const defs = fieldsFor(d)
     const tops: number[] = []
@@ -918,13 +917,21 @@ function documentPane(frame: Frame, r: Rect, focused: boolean) {
       vy += f.h + 1
     }
     const height = formBottom - formTop
-    // Keep the focused field in view.
+    // Keep the focused field in view, when the focus moves; the wheel may scroll away from it after.
+    const owns: Record<string, string[]> = {
+      slug: ['gen/'],
+      author: ['author/'],
+      categories: ['cat-add/'],
+      image: ['image/'],
+    }
     const fi = defs.findIndex(
       (f) =>
         frame.focused.startsWith(`${f.id}/`) ||
-        (f.id === 'slug' && frame.focused.startsWith('gen/')),
+        (owns[f.id] ?? []).some((p) => frame.focused.startsWith(p)),
     )
-    if (fi >= 0) {
+    const moved = frame.focused !== followed
+    followed = frame.focused
+    if (fi >= 0 && moved) {
       if (tops[fi] - state.scroll < 0) state.scroll = tops[fi]
       if (tops[fi] + defs[fi].h - state.scroll > height)
         state.scroll = tops[fi] + defs[fi].h - height
@@ -991,6 +998,14 @@ function documentPane(frame: Frame, r: Rect, focused: boolean) {
     clipRows = null
     K.clip = frame.rect
     if (state.scroll + height < vy) moreBelow = true
+    // The wheel scrolls the form, drawn last so it is asked first: over a field it scrolls the page
+    // (as the Studio's page does), and a click falls through to the field below.
+    scrollArea(
+      frame,
+      { x: r.x, y: formTop, columns: r.columns, rows: height },
+      'form-scroll',
+      (dlt) => (state.scroll = Math.max(0, state.scroll + dlt)),
+    )
   }
   // The publish bar: status (Saving… / Saved / last published), Publish, the menu.
   const fy = r.y + r.rows - 3
@@ -1386,6 +1401,18 @@ function view(frame: Frame) {
     }
     drawOverlay(frame)
     footer(frame, rows - 1, columns, pane)
+    // A focus whose control is gone (a group switch, a publish) goes to the nearest stop in the same
+    // pane, never to the first pane on the screen.
+    const ids = (frame as unknown as { focusables: { id: string }[] }).focusables.map((f) => f.id)
+    if (!state.overlay && !ids.includes(frame.focused)) {
+      frame.focused =
+        pane === 2 && ids.includes('groups/group')
+          ? 'groups/group'
+          : pane === 0
+            ? 'content/list'
+            : 'list/list'
+      frame.redraw()
+    }
   })
 }
 
