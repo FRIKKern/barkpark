@@ -390,7 +390,7 @@ jobs:
       # Real gate (NOT continue-on-error): typecheck + the node --test unit
       # suite + lint for web/. Before this, web/'s 100+ pure-logic tests and its
       # types only ran locally / at Vercel build — a broken test or type error
-      # could land on main unnoticed. Node 22 is required: the suite is `node
+      # could reach main unnoticed. Node 22 is needed: the suite is `node
       # --test` over `.ts` files, which relies on type-stripping (default-on
       # since Node 22.18). Every step is gated on the dispatcher's `web` output.
       - name: Detect web app presence
