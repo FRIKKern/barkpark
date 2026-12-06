@@ -83,7 +83,7 @@
 // no module state and imports nothing from the grip layer, so it cannot inherit
 // a fold bug into its own headline.
 
-import { spawnSync } from "node:child_process";
+import { spawnFixed } from "./exec.mjs";
 import { openSync, closeSync, readSync, readFileSync, rmSync, mkdtempSync, statSync } from "node:fs";
 import { constants as bufferConstants } from "node:buffer";
 import { tmpdir } from "node:os";
@@ -320,7 +320,7 @@ function withCaptureFile(cmd, args, { cwd }, consume) {
   let status = null;
   let error = null;
   try {
-    const res = spawnSync(cmd, args, { stdio: ["ignore", fd, "ignore"], cwd });
+    const res = spawnFixed(cmd, args, { stdio: ["ignore", fd, "ignore"], cwd });
     status = res.status;
     error = res.error ?? null;
   } finally {

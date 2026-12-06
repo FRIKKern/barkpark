@@ -22,15 +22,41 @@ defmodule Barkpark.Plugins.Grip.Rerun do
        transcribed from `level.mjs`, not re-invented — including the
        comments that say WHY a rule is shaped the way it is, because those
        are the parts a re-invention gets wrong.
-    2. **The screen is knowingly a SUBSET, and only in the strict
-       direction.** `screen.mjs` is ~2900 lines of per-command, per-flag write
-       analysis, because its caller RE-EXECUTES the command — each false-safe
-       there is an execution. Nothing here ever executes anything: this screen
-       is an ADMISSION test ("is this string a re-derivable command at all?"),
-       not an execution guard. It therefore screens at the HEAD token, on an
-       allowlist, and refuses what it cannot classify. A command the Node
-       screen would refuse on a flag (`npm run build`, `go build -o x`) is
-       admitted here on its head — see "The gap" below.
+    2. **The screen is STRICTER than `screen.mjs` wherever one command can
+       carry another.** Nothing here ever executes anything — this screen is
+       an ADMISSION test ("is this string a re-derivable command at all?") —
+       but an admitted `rerun` is exactly what a later reader copies into a
+       shell, so a second command hidden inside it is a second command run
+       by whoever trusts the ledger. Concretely:
+
+         * every head admitted here is also admitted by `screen.mjs`,
+           except `ssh` (see "The gap");
+         * every construct `screen.mjs` refuses as "one command turning into
+           another" is refused here too: `;`, a lone `&` (and `|&`, `&>`),
+           any newline or control byte, `$( )`, backticks, `<( )`, `>( )`,
+           input redirection and here-docs/here-strings, subshells;
+         * and, FAIL-CLOSED, everything a plain tokenizer is unsure of: any
+           `$` outside single quotes (no expansion is evaluated), any
+           backslash escape, a quote opening or closing mid-word, a `#`
+           comment, `!`, brace groups/expansion, a glob in the command
+           position or inside a flag, any environment prefix, and the
+           builtins and wrappers that run another command (`eval`,
+           `source`, `.`, `exec`, `xargs`, `env`, `sudo`, `timeout`, …);
+         * and ONE ALLOW-LIST (`@allow_table`) names every command, verb and
+           option the screen admits — the minimum the recorded reruns in
+           tooling/grip/ledger use. Tools that are not read-only (`curl`,
+           `gh`, `bp`, `ssh`) appear only in an exact read-only shape: curl
+           with no body, method or output option and only to the configured
+           server; `gh pr view`, `gh run view`, and `gh api` with GET only;
+           `bp … get/ready/query`; ssh to one of a few running-system probes.
+           `mix`, `go`, `npm` and friends run project code and are refused.
+           Anything not in the table is refused, never evaluated. Ten review
+           rounds each found a flag that ran a program; the table is the
+           answer to that, not one more flag rule.
+
+       `&&`, `||` and `|` are SPLIT, and every segment is screened on its
+       own; the level of a compound is the strongest of its segments and of
+       every substitution body inside it.
 
   ## The ladder (`/papers/survey-once-build-forever`, charter D1/D2)
 
@@ -66,12 +92,21 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   ## The gap (report it, do not paper over it)
 
-  Two divergences from the Node layer are known and deliberate:
+  Known divergences and bounds, stated rather than discovered later:
 
-    * The screen is head-level. It does not reproduce `screen.mjs`'s per-verb
-      and per-flag write detection, so a write-shaped invocation of an
-      admitted head is admitted here. It is caught in the Node layer before
-      anything re-executes it, which is the layer where execution happens.
+    * WRITE flags are refused as well as exec ones (`sort -o`, `uniq IN OUT`,
+      `tree -o`/`-R`, curl's `-o`/`-O`/`--trace`/`-w %output{}` and request
+      bodies), because what the ledger stores is copied out by readers the
+      Node layer never sees.
+    * Filesystem STATE is out of reach of any string screen: `cd repo && git
+      status` runs whatever `core.fsmonitor` that repository's config names.
+      The screen bounds what the command says, not what is already on disk.
+    * `ssh` is admitted (the Node layer refuses it outright at its host
+      bound), because an L1 fact is re-derived by reading a running host.
+      What the remote shell will run is screened as a command of its own —
+      the same rules, one level deep, against a small remote read allowlist —
+      and `-o` takes only inert option names, so `ProxyCommand`,
+      `LocalCommand`, `-F` and `-I` are refused.
     * `L5` is never derived, exactly as in `level.mjs` — reading a doc locally
       is mechanically L3. A fact may still CLAIM L5; being below every derived
       rung except L6, such a claim can never be a level-skip.
@@ -142,22 +177,32 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # purpose — @known_heads exists to suppress a PROSE demotion and therefore
   # names writers (`rm`, `mkdir`, `systemctl`) so that a real destructive
   # command is not mistaken for prose; those must not be admitted as the
-  # re-derivation of a fact. `export`/`set`/`source`/`.` are likewise dropped:
-  # `source x.sh` runs an arbitrary script under a navigation-shaped head.
-  @admitted_heads @l3_heads ++
-                    @remote_api_heads ++
-                    @prefix_wrappers ++
-                    ~w(curl wget ssh cd pushd popd for while until if case done fi esac)
+  # re-derivation of a fact.
+  #
+  # Every entry is also on screen.mjs's ALLOWED_HEADS, except `ssh`. What is
+  # NOT here, and why: interpreters and wrappers (`sh`, `bash`, `zsh`, `node`,
+  # `python`, `elixir`, `awk`, `make`, `xargs`, `sudo`, `env`, `timeout`,
+  # `time`, `nice`) each run a program the screen never reads — `bash -c '…'`,
+  # `awk 'BEGIN{system("…")}'`, `xargs sh`, `sudo …`; loop and conditional
+  # keywords need `;` and carry an arbitrary body; `less`/`more` run `!cmd`;
+  # `openssl -engine` loads a shared object.
+  @admitted_heads ~w(
+    cat head tail wc grep sort uniq cut tr ls diff jq cd git gh bp curl sed find ssh
+  )
+
+  # What the REMOTE shell of an admitted `ssh` may run: a few readers and the
+  # two running-system probes an L1 fact is made of. Never `ssh` again.
+  @remote_heads ~w(uptime systemctl cat head tail wc grep git)
+
+  # Environment-assignment prefixes are refused outright, wherever they sit:
+  # a prefix like GIT_PAGER=, PAGER=, NODE_OPTIONS=, CC= or PATH= changes WHICH
+  # PROGRAM the admitted head runs, and no list of "inert" names has held up.
 
   # ─── shapes ─────────────────────────────────────────────────────────────
 
-  # ssh: ALLOW FLAGS between `ssh` and the `user@host` — an adjacency regex
-  # false-demoted a genuine `ssh -o BatchMode=yes … root@…` read (charter D2).
-  @ssh_read ~r/\bssh\b[^\n]*@/
-
   # `git show` against a REMOTE ref is an L2 read of what the remote holds.
   # `git show HEAD:…` or a local branch reads the local object store — L3.
-  @git_show_remote ~r{\bgit\s+show\s+(?:['"]?)(?:refs/remotes/|origin/|upstream/)\S*:}
+  @git_show_remote ~r{\bgit\s+(?:(?:-C\s+\S+|--no-pager|-P)\s+)*show\s+(?:['"]?)(?:refs/remotes/|origin/|upstream/)\S*:}
   @gh_api ~r/\bgh\s+api\b/
 
   # Loopback hosts a curl can hit without leaving the laptop. A loopback curl
@@ -170,7 +215,13 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # PROMOTES a local dev-server read to L1.
   @url_token ~r{\b[a-z][a-z0-9+.-]*://(\[[0-9A-Fa-f:.]+\]|[^/\s:'"]+)}i
 
-  @segment_operator ~r/\|\||&&|;;|;|\||\n/
+  # Every UNQUOTED control operator that ends one command and starts another.
+  # The lone `&` was missing: `cat a & curl https://prod/x` levelled on `cat`
+  # alone (L3, not L1), and the screen only ever saw the `cat`. Split runs on
+  # a mask in which file-descriptor dups (`2>&1`) are already blanked, so the
+  # `&` of a dup is never read as a separator.
+  @segment_operator ~r/\|\||&&|;;|;|\|&|\||&|\n|\r/
+  @fd_dup_any ~r/\d*[<>]&(?:\d+|-)(?=$|[\s|&;)])/
 
   # The value-taking `bp` global flags, mirrored from internal/cli/globals.go's
   # `valueFlags` map (the arity AUTHORITY). The subcommand anchor must skip the
@@ -224,8 +275,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   ]
 
   # --- write shapes the screen refuses ----------------------------------
-  @fd_dup ~r/\d?>&\d/
-  @discard_redirect ~r{>>?\s*/dev/(null|stderr|stdout)\b}
+  @fd_dup ~r/\d?>&\d+(?=$|[\s|&;)])/
+  @discard_redirect ~r{>>?\s*/dev/(null|stderr|stdout)(?=$|[\s|&;)])}
 
   # ─── public API ─────────────────────────────────────────────────────────
 
@@ -235,16 +286,23 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   @doc """
   The fail-closed publish screen over a `rerun` string.
 
-  Returns `:ok`, or `{:error, message}` naming ONE of four refusal codes:
+  Returns `:ok`, or `{:error, message}` naming ONE of five refusal codes:
 
     * `NO-RERUN` — absent, non-string, or blank. A fact with no command is not
       re-derivable, and publishing it would put an unfalsifiable row in the
       ledger.
     * `NOT-A-COMMAND` — the parseability floor fired: the string carries a
       template slot (`<rev>`, `[--force]`), an elision (`…`), a slash-joined
-      shorthand (`gh pr view 1/2/3`) or a prose segment.
-    * `NOT-ALLOWLISTED` — a segment's head token is not on the read allowlist.
-      Fail-closed: an unrecognised head is REFUSED, never admitted.
+      shorthand (`gh pr view 1/2/3`), a prose segment, or an unterminated
+      quote or substitution.
+    * `HIDDEN-COMMAND` — the string could run a command the screen did not
+      inspect: a substitution, a separator other than `&&`/`||`/`|`, a
+      parameter expansion, a comment, a newline, or an exec-shaped flag of an
+      admitted head. Deny by default: the screen refuses what it cannot
+      bound rather than guessing what the shell will make of it.
+    * `NOT-ALLOWLISTED` — a segment's head, sub-verb or environment prefix is
+      not on the read allowlist. Fail-closed: an unrecognised head is
+      REFUSED, never admitted.
     * `WRITE-SHAPED` — an unquoted output redirection to something other than
       `/dev/null` (a file-descriptor dup like `2>&1` is not a write).
   """
@@ -258,7 +316,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
          "re-derives it — a fact with no command cannot be re-derived, and its " <>
          "level would be L6 by construction"}
     else
-      screen_command(command, mask_quoted(command))
+      screen_command(command, :local)
     end
   end
 
@@ -285,12 +343,18 @@ defmodule Barkpark.Plugins.Grip.Rerun do
         "L6"
 
       true ->
-        mask = mask_quoted(command)
+        %{mask: mask, bodies: bodies} = lex(command)
 
         if looks_like_prose?(command, mask) do
           "L6"
         else
-          walk_levels(command, mask)
+          # A substitution body is a command that RUNS: `cat $(curl
+          # https://prod/x)` reads production whatever its outer head says.
+          # Each body is levelled as a command of its own, and the strongest
+          # of the outer walk and every body wins.
+          bodies
+          |> Enum.map(fn {offset, len} -> derive_level(binary_part(command, offset, len)) end)
+          |> Enum.reduce(walk_levels(command, mask), &strongest_rung/2)
         end
     end
   end
@@ -333,7 +397,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   """
   @spec looks_like_prose?(String.t(), String.t() | nil) :: boolean()
   def looks_like_prose?(command, mask \\ nil) do
-    mask = mask || mask_quoted(command)
+    mask = mask || lex(command).mask
 
     cond do
       Regex.match?(@placeholder_angle, mask) -> true
@@ -351,41 +415,115 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   # ─── screen internals ───────────────────────────────────────────────────
 
-  defp screen_command(command, mask) do
-    if looks_like_prose?(command, mask) do
-      {:error,
-       "NOT-A-COMMAND: #{inspect(command)} does not parse as one runnable " <>
-         "shell command (template slot, elision, or prose) — a recipe that " <>
-         "cannot be re-run is not a recipe"}
-    else
-      screen_heads(command, mask)
+  # ORDER: parse, then the prose floor, then everything that could hide a
+  # second command, then the heads, then writes. The prose floor runs before
+  # the hidden-command scan only so a template slot like `<path>` keeps its
+  # own, more useful name (NOT-A-COMMAND) instead of reading as a redirect;
+  # either way it is refused.
+  defp screen_command(command, where) do
+    %{mask: mask, status: status} = lex(command)
+
+    cond do
+      status != :ok ->
+        not_a_command(command, "an unterminated quote or substitution")
+
+      looks_like_prose?(command, mask) ->
+        not_a_command(command, "template slot, elision, or prose")
+
+      reason = hidden_command_reason(command, mask) ->
+        hidden(command, reason)
+
+      true ->
+        screen_segments(command, mask, where)
     end
   end
 
-  defp screen_heads(command, mask) do
-    case command |> split_segments(mask) |> unadmitted_head() do
-      nil ->
-        if write_redirect?(mask) do
-          {:error,
-           "WRITE-SHAPED: #{inspect(command)} redirects output to a file — a " <>
-             "rerun command re-derives a fact, it does not produce one"}
-        else
-          :ok
-        end
+  defp not_a_command(command, why) do
+    {:error,
+     "NOT-A-COMMAND: #{inspect(command)} does not parse as one runnable " <>
+       "shell command (#{why}) — a recipe that cannot be re-run is not a recipe"}
+  end
 
-      head ->
+  defp hidden(command, reason) do
+    {:error,
+     "HIDDEN-COMMAND: #{inspect(command)} carries #{reason} — the screen " <>
+       "refuses any shape that could run a command it did not inspect"}
+  end
+
+  defp screen_segments(command, mask, where) do
+    result =
+      command
+      |> split_segments(mask)
+      |> Enum.find_value(fn {raw, _seg_mask} -> screen_segment(raw, where) end)
+
+    cond do
+      result != nil ->
+        result
+
+      write_redirect?(mask) ->
         {:error,
-         "NOT-ALLOWLISTED: the segment headed by #{inspect(head)} is not on the " <>
-           "read allowlist — the screen is fail-closed, so a head it cannot " <>
-           "classify as a read is refused"}
+         "WRITE-SHAPED: #{inspect(command)} redirects output to a file — a " <>
+           "rerun command re-derives a fact, it does not produce one"}
+
+      true ->
+        :ok
     end
   end
 
-  defp unadmitted_head(segments) do
-    Enum.find_value(segments, fn {raw, _mask} ->
-      {head, _raw_head, _rest} = head_token(trim_segment(raw))
-      if head != "" and head not in @admitted_heads, do: head
-    end)
+  # Every construct below turns one command string into more than one
+  # command, or into a command the screen cannot read. Scanned on the MASK,
+  # in which single-quoted content is inert and a double-quoted span keeps
+  # ONLY the bytes sh still expands there (`$`, backticks) — so `grep -n
+  # "$(id)" .` is caught and `grep -n '$(id)' .` is data.
+  #
+  # Control bytes are read from the RAW string: a newline inside quotes is
+  # data to sh, but one rerun is one line, and a backslash-newline is a
+  # continuation the mask would otherwise blank.
+  @control_byte ~r/[\x00-\x08\x0a-\x1f\x7f]/
+
+  @hidden_shapes [
+    {~r/\$\(|`/, "a command substitution ($( ) or backticks)"},
+    {~r/[<>]\(/, "a process substitution (<( ) or >( ))"},
+    {~r/\$\{/, "a braced parameter expansion (${…} — bash runs `${ cmd; }`)"},
+    {~r/\$\[/, "an arithmetic expansion ($[…] can index into a command)"},
+    {~r/\$/, "a `$` outside single quotes (no expansion is evaluated; quote a literal $)"},
+    {~r/\\/, "a backslash escape outside single quotes (the plain tokenizer does not model it)"},
+    {~r/!/, "an unquoted ! (history expansion rewrites the line in an interactive shell)"},
+    {~r/\$[A-Za-z_0-9@*#?$!-]/, "a parameter expansion ($NAME expands to text never screened)"},
+    {~r/\$['"]/, "$'…' or $\"…\" quoting (its escapes can spell any byte)"},
+    {~r/;/, "a `;` command separator"},
+    {~r/</, "an input redirection, here-document or here-string"},
+    {~r/[(){}]/, "a subshell, group or brace expansion"},
+    {~r/(^|[\s|&])#/, "a `#` comment (it can swallow a quote and expose the next line)"},
+    {~r/[*?\[]/, "an unquoted glob (the local shell expands it to file names first)"},
+    {~r/(^|\s)~/, "an unquoted ~ (the local shell expands it to a home directory first)"}
+  ]
+
+  defp hidden_command_reason(command, mask) do
+    cond do
+      Regex.match?(@control_byte, command) ->
+        "a newline or control character (one rerun is one line)"
+
+      odd_quoting?(command) ->
+        "a quote that opens or closes mid-word (only a plain spelling is read)"
+
+      why = first_hidden_shape(mask) ->
+        why
+
+      true ->
+        lone_ampersand(mask)
+    end
+  end
+
+  defp first_hidden_shape(mask) do
+    Enum.find_value(@hidden_shapes, fn {re, why} -> if Regex.match?(re, mask), do: why end)
+  end
+
+  # A `&` that is neither half of `&&` nor part of a descriptor dup: a
+  # background job (`cat a & rm -rf b`), `|&`, or `&>`.
+  defp lone_ampersand(mask) do
+    rest = mask |> String.replace(@fd_dup_any, "") |> String.replace("&&", "")
+    if String.contains?(rest, "&"), do: "a lone `&` (a background job runs a second command)"
   end
 
   defp write_redirect?(mask) do
@@ -393,6 +531,1037 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     |> String.replace(@fd_dup, "")
     |> String.replace(@discard_redirect, "")
     |> String.contains?(">")
+  end
+
+  # Builtins and wrappers whose job is to run ANOTHER command.
+  @runs_another ~w(
+    eval source . exec xargs env command builtin nohup sudo doas timeout time nice
+    setsid chroot su
+  )
+
+  # ONE segment, as argv after the shell's own quote removal. Every rule
+  # reads that argv — the words the program will actually receive — so
+  # `fi''nd . -ex''ec …` is `find . -exec …` here exactly as it is to sh.
+  defp screen_segment(raw, where) do
+    words =
+      raw
+      |> String.replace(@fd_dup_any, "")
+      |> shell_words()
+      |> Enum.drop_while(&(&1 == "!"))
+
+    case words do
+      [] ->
+        nil
+
+      [head | args] ->
+        allowed = if where == :remote, do: @remote_heads, else: @admitted_heads
+
+        cond do
+          Regex.match?(~r/^[A-Za-z_][A-Za-z0-9_]*=/, head) ->
+            exec_shaped("an environment prefix (#{head}) changes what the head runs")
+
+          head in @runs_another ->
+            exec_shaped("`#{head}` runs a command the screen does not read")
+
+          Regex.match?(~r/[*?\[]/, head) ->
+            exec_shaped("a glob in the command position expands to an unknown program")
+
+          String.contains?(head, "/") ->
+            not_allowlisted(
+              "the head #{inspect(head)} is a path — a path-headed command runs " <>
+                "whatever file sits there, not the allowlisted tool"
+            )
+
+          head not in allowed ->
+            not_allowlisted(
+              "the segment headed by #{inspect(head)} is not on the read allowlist — " <>
+                "the screen is fail-closed, so a head it cannot classify as a read is refused"
+            )
+
+          true ->
+            allow_reason(head, args) || head_rule(head, args, where)
+        end
+    end
+  end
+
+  # A quote that opens mid-word (`fi''nd`, `-ex''ec`) or closes into more word
+  # is a spelling only a full shell model can read; the plain tokenizer
+  # refuses it. A quote may open at a word start or right after `=`
+  # (`--format='%H'`), and must close at a word end.
+  defp odd_quoting?(command), do: odd_quote(String.to_charlist(command), nil, ?\s)
+
+  defp odd_quote([], _quote, _prev), do: false
+
+  defp odd_quote([q | rest], nil, prev) when q in [?', ?"] do
+    if prev in [?\s, ?\t, ?=, ?|, ?&], do: odd_quote(rest, q, q), else: true
+  end
+
+  defp odd_quote([q | rest], q, _prev), do: quote_closed(rest)
+  defp odd_quote([c | rest], quote, _prev), do: odd_quote(rest, quote, c)
+
+  defp quote_closed([]), do: false
+  defp quote_closed([c | _] = rest) when c in [?\s, ?\t, ?|, ?&], do: odd_quote(rest, nil, ?\s)
+  defp quote_closed(_), do: true
+
+  defp not_allowlisted(why), do: {:error, "NOT-ALLOWLISTED: #{why}"}
+
+  defp exec_shaped(why) do
+    {:error,
+     "HIDDEN-COMMAND: #{why} — the screen refuses any shape that could run a " <>
+       "command it did not inspect"}
+  end
+
+  # ─── THE ALLOW-LIST: the minimum Grip's real reruns use, nothing more ────
+  #
+  # Ten review rounds each found an allowed option of an allowed tool that
+  # wrote a file or started a program. So the list was cut to what the
+  # recorded reruns in tooling/grip/ledger actually use, and every row is a
+  # shape that is read-only as written. A command, verb or option that is
+  # not in this table is REFUSED — never evaluated.
+  #
+  # Rows are `key | field | letters-or-words`. The key is the head, or the
+  # head plus its verb (`git log`, `gh pr view`, `bp task get`). Fields:
+  #   short   — boolean short letters (clusterable)
+  #   value   — short letters that take a value (the rest of the cluster or
+  #             the next word: each of these REQUIRES its argument)
+  #   long    — long options that never take a value
+  #   longval — long options that take a value, ONLY as `--opt=VALUE`
+  #   numeric — a bare count like `-5` is allowed
+  #   none    — no options at all
+  # Kept as text so it reads as one table; the PR description carries it.
+  @allow_table """
+    cat | short | n
+    head | value | nc
+    head | numeric |
+    tail | value | nc
+    tail | numeric |
+    wc | short | lcwm
+    grep | short | ncrlviEohwFqHsx
+    grep | value | ABC
+    grep | longval | --include --exclude --exclude-dir
+    sort | short | urn
+    uniq | short | c
+    cut | value | df
+    tr | short | d
+    ls | short | 1lah
+    diff | short | uq
+    jq | short | rsce
+    cd | none |
+    git show | short | s
+    git show | long | --stat --name-only --oneline
+    git show | longval | --format
+    git log | short | p
+    git log | value | nSL
+    git log | long | --oneline --no-merges --follow
+    git log | longval | --format --since --grep --date --max-count
+    git log | numeric |
+    git grep | short | nrclEhiwF
+    git grep | value | e
+    git diff | long | --stat --name-only --name-status
+    git ls-tree | short | r
+    git ls-tree | long | --name-only
+    git rev-parse | long | --verify --quiet --short --abbrev-ref --show-toplevel
+    git merge-base | long | --is-ancestor
+    git rev-list | long | --left-right --count
+    git rev-list | longval | --max-count
+    git cat-file | short | tesp
+    git ls-files | none |
+    gh pr view | long | --comments
+    gh pr view | longval | --json --jq --repo
+    gh run view | long | --log --log-failed
+    gh run view | longval | --json --jq --repo --job
+    gh api | value | q
+    gh api | longval | --jq
+    bp task get | value | o
+    bp task ready | value | o
+    bp task ready | longval | --limit
+    bp doc get | value | o
+    bp search query | value | o
+    bp search query | longval | --limit
+    curl | short | sSfiL
+    curl | value | Hw
+    curl | longval | --max-time
+    uptime | none |
+    systemctl is-active | none |
+    systemctl is-enabled | none |
+  """
+
+  @empty_spec %{short: "", value: "", long: [], longval: [], numeric: false}
+
+  @allow @allow_table
+         |> String.split("\n", trim: true)
+         |> Enum.reduce(%{}, fn line, acc ->
+           [key, field, list] = line |> String.split("|") |> Enum.map(&String.trim/1)
+           spec = Map.get(acc, key, @empty_spec)
+
+           spec =
+             case field do
+               "short" -> %{spec | short: spec.short <> list}
+               "value" -> %{spec | value: spec.value <> list}
+               "long" -> %{spec | long: spec.long ++ String.split(list)}
+               "longval" -> %{spec | longval: spec.longval ++ String.split(list)}
+               "numeric" -> %{spec | numeric: true}
+               "none" -> spec
+             end
+
+           Map.put(acc, key, spec)
+         end)
+
+  # Heads parsed by their own complete rules: sed (script + `-n`/`-E`), find
+  # (read predicates only), ssh (exact shape, remote command re-screened).
+  @own_parser ~w(sed find ssh)
+
+  defp allow_reason("find", args), do: find_options(args)
+  defp allow_reason(head, _args) when head in @own_parser, do: nil
+
+  defp allow_reason(head, args) do
+    {key, rest} = allow_key(head, args)
+
+    case Map.fetch(@allow, key) do
+      {:ok, spec} -> walk_options(rest, spec, key)
+      :error -> not_allowlisted("#{inspect(key)} is not on the allow-list")
+    end
+  end
+
+  defp allow_key("git", args), do: git_allow_key(args)
+  defp allow_key("gh", ["api" | rest]), do: {"gh api", rest}
+
+  defp allow_key(head, [noun, verb | rest]) when head in ~w(gh bp),
+    do: {"#{head} #{noun} #{verb}", rest}
+
+  defp allow_key("systemctl", [verb | rest]), do: {"systemctl " <> verb, rest}
+  defp allow_key(head, args), do: {head, args}
+
+  defp git_allow_key(["-C", _dir | rest]), do: git_allow_key(rest)
+  defp git_allow_key(["--no-pager" | rest]), do: git_allow_key(rest)
+  defp git_allow_key([verb | rest]), do: {"git " <> verb, rest}
+  defp git_allow_key([]), do: {"git", []}
+
+  defp walk_options([], _spec, _key), do: nil
+  defp walk_options(["--" | _], _spec, _key), do: nil
+  defp walk_options(["-" | rest], spec, key), do: walk_options(rest, spec, key)
+
+  defp walk_options(["--" <> _ = word | rest], spec, key) do
+    {name, inline} = split_long(word)
+
+    cond do
+      inline == nil and name in spec.long -> walk_options(rest, spec, key)
+      inline != nil and name in spec.longval -> walk_options(rest, spec, key)
+      true -> unknown_option(key, word)
+    end
+  end
+
+  defp walk_options(["-" <> cluster = word | rest], spec, key) do
+    if spec.numeric and Regex.match?(~r/^\d+$/, cluster) do
+      walk_options(rest, spec, key)
+    else
+      walk_cluster(String.graphemes(cluster), rest, spec, key, word)
+    end
+  end
+
+  defp walk_options([_operand | rest], spec, key), do: walk_options(rest, spec, key)
+
+  defp walk_cluster([], rest, spec, key, _word), do: walk_options(rest, spec, key)
+
+  defp walk_cluster([letter | more], rest, spec, key, word) do
+    cond do
+      String.contains?(spec.short, letter) ->
+        walk_cluster(more, rest, spec, key, word)
+
+      String.contains?(spec.value, letter) and more == [] ->
+        walk_options(Enum.drop(rest, 1), spec, key)
+
+      String.contains?(spec.value, letter) ->
+        walk_options(rest, spec, key)
+
+      true ->
+        unknown_option(key, word)
+    end
+  end
+
+  defp unknown_option(key, word) do
+    exec_shaped(
+      "#{key} option #{inspect(word)} is not on the allow-list — " <>
+        "options outside the table are refused, not evaluated"
+    )
+  end
+
+  # find: read predicates only (no -exec, -delete, -fprint, -ok).
+  @find_bool ~w(-not -o -print)
+  @find_value ~w(-name -iname -path -maxdepth -mindepth -type)
+
+  defp find_options([]), do: nil
+
+  defp find_options([word | rest]) do
+    cond do
+      word in @find_bool -> find_options(rest)
+      word in @find_value -> find_options(Enum.drop(rest, 1))
+      String.starts_with?(word, "-") -> unknown_option("find", word)
+      true -> find_options(rest)
+    end
+  end
+
+  # curl may only reach the CONFIGURED server: loopback, plus any host named
+  # in `config :barkpark, :grip_curl_hosts`. A route option or a target
+  # outside the list is refused.
+  @curl_hosts ["localhost", "127.0.0.1", "::1"] ++
+                Application.compile_env(:barkpark, :grip_curl_hosts, [])
+
+  defp curl_host_reason(args) do
+    case fetch_targets(args, "curl", []) do
+      :remote ->
+        not_allowlisted("curl re-routes its request")
+
+      [] ->
+        not_allowlisted("curl names no target")
+
+      hosts ->
+        case Enum.find(hosts, &(&1 not in @curl_hosts)) do
+          nil -> nil
+          host -> not_allowlisted("curl to #{inspect(host)}: only the configured server")
+        end
+    end
+  end
+
+  # ─── per-head rules: the flags and verbs that run ANOTHER program ───────
+
+  # Long options are matched on ANY unambiguous abbreviation: GNU getopt_long
+  # (sort, sed, ag) and git's parse-options both accept `--compress-prog=sh`
+  # for `--compress-program=sh` and `--open=cmd` for `--open-files-in-pager`.
+  defp long_flag?(word, flags) do
+    case Regex.run(~r/^(--[^=]+)/, word) do
+      [_, name] when byte_size(name) >= 3 -> Enum.any?(flags, &String.starts_with?(&1, name))
+      _ -> false
+    end
+  end
+
+  defp any_long_flag?(args, flags), do: Enum.find(args, &long_flag?(&1, flags))
+
+  # A short-option cluster (`-sK`, `-lO<cmd>`) whose leading letters carry any
+  # of `letters`.
+  defp short_cluster?(word, letters) do
+    case Regex.run(~r/^-([A-Za-z]+)/, word) do
+      [_, cluster] -> Enum.any?(String.graphemes(cluster), &(&1 in letters))
+      _ -> false
+    end
+  end
+
+  @find_exec ~w(-exec -execdir -ok -okdir -delete -fprint -fprint0 -fprintf -fls)
+  @rg_exec ~w(--pre --hostname-bin --pager)
+  @curl_exec ~w(--config --engine)
+  @pnpm_verbs ~w(ls list why outdated)
+  @systemctl_verbs ~w(
+    is-active is-enabled is-failed status show list-units list-timers cat
+  )
+  @docker_verbs ~w(ps logs inspect images version info)
+  @journalctl_writes ~w(
+    --vacuum-size --vacuum-time --vacuum-files --rotate --flush
+    --relinquish-var --setup-keys --update-catalog --sync --cursor-file
+    --smart-relinquish-var
+  )
+
+  defp head_rule("file", args, _where) do
+    if Enum.any?(args, &(long_flag?(&1, ~w(--compile)) or short_cluster?(&1, ["C"]))) do
+      not_allowlisted("file -C compiles a magic file to disk")
+    end
+  end
+
+  defp head_rule("find", args, _where) do
+    case Enum.find(args, &(&1 in @find_exec)) do
+      nil -> nil
+      flag -> exec_shaped("find #{flag} runs a command or writes a file")
+    end
+  end
+
+  defp head_rule("rg", args, _where) do
+    if flag = any_long_flag?(args, @rg_exec) do
+      exec_shaped("rg #{flag} runs an arbitrary command")
+    end
+  end
+
+  defp head_rule("ag", args, _where) do
+    if flag = any_long_flag?(args, ~w(--pager)) do
+      exec_shaped("ag #{flag} runs an arbitrary command")
+    end
+  end
+
+  defp head_rule("sort", args, _where) do
+    cond do
+      flag = any_long_flag?(args, ~w(--compress-program)) ->
+        exec_shaped("sort #{flag} runs an arbitrary program on every spill")
+
+      Enum.any?(args, &(long_flag?(&1, ~w(--output)) or leading_letter?(&1, "o", ~w(k t S T)))) ->
+        write_shaped("sort -o writes its output to a file")
+
+      true ->
+        nil
+    end
+  end
+
+  defp head_rule("tree", args, _where) do
+    if Enum.any?(args, &(long_flag?(&1, ~w(--output)) or tree_write_cluster?(&1))) do
+      write_shaped("tree -o / -R writes files")
+    end
+  end
+
+  defp head_rule("uniq", args, _where) do
+    if length(uniq_operands(args)) > 1, do: write_shaped("uniq's 2nd operand is an OUTPUT file")
+  end
+
+  defp head_rule("curl", args, _where) do
+    if Enum.any?(args, &(long_flag?(&1, @curl_exec) or short_cluster?(&1, ["K"]))) do
+      exec_shaped("curl -K/--config/--engine reads options or loads code unseen")
+    else
+      curl_write_reason(args) || curl_host_reason(args)
+    end
+  end
+
+  defp head_rule("sed", args, _where), do: sed_rule(args, [], false)
+  defp head_rule("git", args, _where), do: git_rule(args)
+  defp head_rule("gh", args, _where), do: gh_rule(args)
+  defp head_rule("bp", args, _where), do: bp_rule(args)
+  defp head_rule("go", args, _where), do: go_rule(args)
+  defp head_rule("mix", args, _where), do: mix_rule(args)
+  defp head_rule("npm", args, _where), do: npm_rule(args)
+  defp head_rule("pnpm", args, _where), do: verb_rule("pnpm", args, @pnpm_verbs)
+  defp head_rule("ssh", args, where), do: ssh_rule(args, where)
+  defp head_rule("systemctl", args, :remote), do: verb_rule("systemctl", args, @systemctl_verbs)
+  defp head_rule("docker", args, :remote), do: verb_rule("docker", args, @docker_verbs)
+
+  defp head_rule("journalctl", args, :remote) do
+    if flag = any_long_flag?(args, @journalctl_writes) do
+      not_allowlisted("journalctl #{flag} rewrites the journal")
+    end
+  end
+
+  defp head_rule("hostname", [_ | _], :remote) do
+    not_allowlisted("`hostname` with an argument SETS the hostname")
+  end
+
+  defp head_rule(_head, _args, _where), do: nil
+
+  # ─── writes (mirrored from screen.mjs) ──────────────────────────────────
+
+  defp write_shaped(why) do
+    {:error, "WRITE-SHAPED: #{why} — a rerun command re-derives a fact, it does not produce one"}
+  end
+
+  # `letter` appears in a short cluster BEFORE any value-taking letter
+  # (whose value is the rest of the cluster): `-uo f` writes, `-k1o` does not.
+  defp leading_letter?(word, letter, value_letters) do
+    case Regex.run(~r/^-([A-Za-z][^\s]*)$/, word) do
+      [_, cluster] ->
+        cluster
+        |> String.graphemes()
+        |> Enum.reduce_while(false, fn c, _ ->
+          cond do
+            c == letter -> {:halt, true}
+            c in value_letters -> {:halt, false}
+            true -> {:cont, false}
+          end
+        end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp tree_write_cluster?(word),
+    do: leading_letter?(word, "o", ~w(L P I H T)) or leading_letter?(word, "R", ~w(L P I H T))
+
+  # uniq [OPTION]... [INPUT [OUTPUT]]; -f/-s/-w take a value.
+  defp uniq_operands(["--" | rest]), do: rest
+  defp uniq_operands([flag, _value | rest]) when flag in ~w(-f -s -w), do: uniq_operands(rest)
+  defp uniq_operands(["-" | rest]), do: ["-" | uniq_operands(rest)]
+  defp uniq_operands(["-" <> _ | rest]), do: uniq_operands(rest)
+  defp uniq_operands([operand | rest]), do: [operand | uniq_operands(rest)]
+  defp uniq_operands([]), do: []
+
+  @curl_write_long ~w(
+    --output --remote-name --remote-name-all --remote-header-name --create-dirs
+    --output-dir --dump-header --cookie-jar --trace --trace-ascii --libcurl
+    --stderr --etag-save --data --data-raw --data-binary --data-urlencode
+    --data-ascii --json --form --form-string --upload-file --hsts --alt-svc
+  )
+  @curl_null_ok ~w(--output --dump-header --cookie-jar --trace --trace-ascii --stderr)
+  # Not Z: `-Z` is --parallel and takes no value; reading one hid `-Zo FILE`.
+  @curl_value_letters ~w(o T d F X w H b c K E u A e D Y y m U Q P r C t z x)
+
+  defp curl_write_reason([]), do: nil
+
+  defp curl_write_reason(["--expand-" <> _ = flag | _]) do
+    write_shaped("curl #{flag} is an option spelling the screen cannot bound")
+  end
+
+  defp curl_write_reason(["--" <> _ = flag | rest]) do
+    {name, inline} = split_long(flag)
+    {value, after_value} = if inline, do: {inline, rest}, else: take_value(rest)
+
+    cond do
+      long_flag?(name, ~w(--request)) ->
+        curl_method(value) || curl_write_reason(after_value)
+
+      long_flag?(name, ~w(--url)) ->
+        curl_scheme(value || "") || curl_write_reason(after_value)
+
+      long_flag?(name, ~w(--proto-default)) ->
+        curl_scheme("#{value}://") || curl_write_reason(after_value)
+
+      long_flag?(name, ~w(--write-out)) ->
+        curl_format(value) || curl_write_reason(after_value)
+
+      name in @curl_null_ok and value == "/dev/null" ->
+        curl_write_reason(after_value)
+
+      long_flag?(name, @curl_write_long) ->
+        write_shaped("curl #{name} writes a file or sends a body")
+
+      true ->
+        curl_write_reason(rest)
+    end
+  end
+
+  defp curl_write_reason(["-" <> letters | rest]) when letters != "" do
+    curl_cluster(String.graphemes(letters), rest)
+  end
+
+  defp curl_write_reason([target | rest]), do: curl_scheme(target) || curl_write_reason(rest)
+
+  # GET/HEAD bounds a request only over http(s): `gopher://` and `dict://`
+  # carry raw bytes to the target, and curl GUESSES such a scheme from a
+  # scheme-less host (`dict.example.org`).
+  @curl_guessed ~r/^(dict|gopher|ftps?|ldaps?|imaps?|smtps?|pop3s?|tftp|telnet|mqtt|rtsp|smbs?)\./i
+
+  defp curl_scheme(target) do
+    case Regex.run(~r{^([A-Za-z][A-Za-z0-9+.-]*)://}, target) do
+      [_, scheme] ->
+        if String.downcase(scheme) not in ["http", "https"],
+          do: write_shaped("curl #{scheme}:// is not an http(s) read")
+
+      nil ->
+        if Regex.match?(@curl_guessed, target),
+          do: write_shaped("curl #{target} has no scheme and curl guesses a non-http one")
+    end
+  end
+
+  defp curl_cluster([], rest), do: curl_write_reason(rest)
+  defp curl_cluster(["O" | _], _rest), do: write_shaped("curl -O writes the response to a file")
+
+  defp curl_cluster([letter | more], rest) do
+    if letter in @curl_value_letters do
+      {value, rest} = if more == [], do: take_value(rest), else: {Enum.join(more), rest}
+      curl_letter(letter, value) || curl_write_reason(rest)
+    else
+      curl_cluster(more, rest)
+    end
+  end
+
+  defp curl_letter(letter, value) when letter in ~w(o D c) and value != "/dev/null",
+    do: write_shaped("curl -#{letter} writes a file")
+
+  defp curl_letter(letter, _) when letter in ~w(T d F),
+    do: write_shaped("curl -#{letter} sends a request body")
+
+  defp curl_letter("X", value), do: curl_method(value)
+  defp curl_letter("w", value), do: curl_format(value)
+  defp curl_letter(_, _), do: nil
+
+  defp curl_method(method) do
+    if String.upcase(method || "") not in ["GET", "HEAD"],
+      do: write_shaped("curl -X #{method} is a write method")
+  end
+
+  defp curl_format(format) do
+    if String.contains?(format || "", "%output{") or String.starts_with?(format || "", "@"),
+      do: write_shaped("curl -w %output{…} / @file writes or reads an unseen format")
+  end
+
+  # The FIRST word must be a listed verb: a leading flag could eat the next
+  # word as its value and smuggle a different verb past the check.
+  defp verb_rule(head, [verb | _], verbs) do
+    if verb not in verbs do
+      not_allowlisted("#{head} #{inspect(verb)} is not a read verb (#{Enum.join(verbs, ", ")})")
+    end
+  end
+
+  defp verb_rule(head, [], _verbs), do: not_allowlisted("#{head} without a sub-verb")
+
+  # git: `-c`, `--config-env`, `--exec-path`, `--git-dir` and friends rewrite
+  # what git runs (an alias `!cmd`, a pager, core.sshCommand, core.fsmonitor),
+  # so only `-C <dir>` and the pager-OFF switches may precede the verb.
+  @git_read_verbs ~w(
+    show log diff status grep ls-files ls-tree rev-parse rev-list cat-file
+    blame describe shortlog merge-base name-rev for-each-ref show-ref
+    count-objects whatchanged check-ignore
+  )
+  @git_quiet_globals ~w(--no-pager -P --no-optional-locks)
+  @git_exec_long ~w(
+    --open-files-in-pager --ext-diff --output --exec --upload-pack --receive-pack
+  )
+
+  defp git_rule(["-C", _dir | rest]), do: git_rule(rest)
+  defp git_rule([flag | rest]) when flag in @git_quiet_globals, do: git_rule(rest)
+
+  defp git_rule(["-" <> _ = flag | _]) do
+    exec_shaped("git #{flag} before the verb can rewrite which program git runs")
+  end
+
+  defp git_rule([verb | args]) do
+    exec_flag = Enum.find(args, &(long_flag?(&1, @git_exec_long) or short_cluster?(&1, ["O"])))
+
+    cond do
+      verb not in @git_read_verbs ->
+        not_allowlisted("git sub-verb #{inspect(verb)} is not on the read allowlist")
+
+      Enum.any?(args, &String.contains?(&1, "%G")) ->
+        exec_shaped("git %G format placeholders run gpg to verify signatures")
+
+      exec_flag ->
+        exec_shaped("git #{verb} #{exec_flag} runs a pager/diff program or writes a file")
+
+      true ->
+        nil
+    end
+  end
+
+  defp git_rule([]), do: not_allowlisted("git without a sub-verb")
+
+  # gh: nouns and their read sub-verbs, mirrored from screen.mjs's
+  # GH_READ_NOUNS; `gh api` reads only — a method other than GET/HEAD, or a
+  # field (which turns the request into a POST), is a write. Short options are
+  # read as getopt clusters (`-XDELETE`, `-fkey=v`) and long ones on any
+  # abbreviation (`--meth`).
+  @gh_read_nouns %{
+    "api" => nil,
+    "pr" => ~w(view list checks diff status),
+    "issue" => ~w(view list status),
+    "run" => ~w(view list watch),
+    "repo" => ~w(view list),
+    "release" => ~w(view list),
+    "workflow" => ~w(view list),
+    "cache" => ~w(list),
+    "search" => nil,
+    "label" => ~w(list),
+    "status" => nil
+  }
+  @gh_value_letters ~w(X H f F p q t R)
+
+  defp gh_rule(["-R", _repo | rest]), do: gh_rule(rest)
+  defp gh_rule(["--repo", _repo | rest]), do: gh_rule(rest)
+
+  defp gh_rule([noun | args]) do
+    case Map.fetch(@gh_read_nouns, noun) do
+      :error -> not_allowlisted("gh #{inspect(noun)} is not on the read allowlist")
+      {:ok, nil} -> gh_write_reason(args)
+      {:ok, subs} -> verb_rule("gh #{noun}", args, subs) || gh_write_reason(args)
+    end
+  end
+
+  defp gh_rule([]), do: not_allowlisted("gh without a sub-verb")
+
+  defp gh_write_reason([]), do: nil
+
+  defp gh_write_reason(["--" <> _ = flag | rest]) do
+    {name, inline} = split_long(flag)
+
+    cond do
+      long_flag?(name, ~w(--field --raw-field --input)) ->
+        not_allowlisted("gh #{name} sends a request body (a write)")
+
+      long_flag?(name, ~w(--web)) ->
+        not_allowlisted("gh --web launches a browser")
+
+      long_flag?(name, ~w(--method)) ->
+        {method, rest} = if inline, do: {inline, rest}, else: take_value(rest)
+        gh_method(method) || gh_write_reason(rest)
+
+      true ->
+        gh_write_reason(rest)
+    end
+  end
+
+  defp gh_write_reason(["-" <> letters | rest]) when letters != "" do
+    gh_cluster(String.graphemes(letters), rest)
+  end
+
+  defp gh_write_reason([_ | rest]), do: gh_write_reason(rest)
+
+  defp gh_cluster([], rest), do: gh_write_reason(rest)
+
+  defp gh_cluster(["w" | _], _rest), do: not_allowlisted("gh -w launches a browser")
+
+  defp gh_cluster([letter | more], rest) when letter in @gh_value_letters do
+    {value, rest} = if more == [], do: take_value(rest), else: {Enum.join(more), rest}
+
+    cond do
+      letter in ["f", "F"] -> not_allowlisted("gh -#{letter} sends a request body (a write)")
+      letter == "X" -> gh_method(value) || gh_write_reason(rest)
+      true -> gh_write_reason(rest)
+    end
+  end
+
+  defp gh_cluster([_ | more], rest), do: gh_cluster(more, rest)
+
+  defp gh_method(method) do
+    if String.upcase(method || "") not in ["GET", "HEAD"] do
+      not_allowlisted("gh api -X #{method} is a write method")
+    end
+  end
+
+  defp split_long(flag) do
+    case String.split(flag, "=", parts: 2) do
+      [name, value] -> {name, value}
+      [name] -> {name, nil}
+    end
+  end
+
+  defp take_value([value | rest]), do: {value, rest}
+  defp take_value([]), do: {nil, []}
+
+  # bp: manifest nouns are HTTP calls; the BUILT-INS are what run local code
+  # (cmux dispatch --command, chat host add → ssh, cloud/deploy scripts,
+  # scaffy apply → sh -c). Those are refused; scaffy keeps its pure verbs.
+  @bp_exec_nouns ~w(
+    cmux chat chat-host agent dev launch go-live deploy cloud setup uninstall
+    upgrade mcp listen attach register server tinker make migrate seed import
+    export onramp provider instance vercel completion login signup logout
+    subscribe use barkparks doctor style
+  )
+  @bp_scaffy_verbs ~w(validate fmt discover)
+
+  # …and the WRITES, mirrored from screen.mjs: BP_WRITE_VERBS scanned over
+  # every token, and BP_WRITE_COMMANDS (the `<noun> <verb>` pairs bp's own
+  # capabilities manifest declares writing).
+  @bp_write_verbs ~w(
+    create publish patch delete close claim stamp pulse set update rm add import
+    apply deploy login logout init run next reopen export restore sync install
+    uninstall
+  )
+  @bp_write_commands ~w(
+    access:claim access:grant access:revoke auth:login auth:logout
+    auth:mfa-disable auth:mfa-enroll auth:mfa-verify auth:register
+    auth:request-reset auth:reset auth:verify-email bulldocs:intent-processed
+    bulldocs:patch bulldocs:propose bulldocs:publish chat:approve chat:archive
+    chat:create-session chat:interrupt chat:send-message chat:unarchive
+    chat:update-session cycle:assign cycle:open cycle:promote cycle:quarantine
+    cycle:release-gate-activate cycle:release-gate-open cycle:release-paper-stage
+    cycle:result cycle:rollback cycle:seal doc:create doc:create-if-not-exists
+    doc:create-or-replace doc:delete doc:discard-draft doc:mutate doc:patch
+    doc:publish doc:restore-revision doc:unpublish fleet:beat github:adopt
+    media:add-member media:checkout media:delete media:remove-member
+    media:revoke-share media:share-collection media:undo-checkout media:update
+    media:upload plugin:settings schema:apply schema:delete secret:rm
+    secret:scoped-rm secret:scoped-set secret:set session:link-task session:log
+    session:open session:publish session:touch share:add share:rm task:claim
+    task:close task:move task:next task:pulse task:release task:stage task:stamp
+    ticket:answer ticket:close ticket-key:mint ticket-key:pause ticket-key:revoke
+    ticket-key:rotate ticket-key:unpause token:create token:revoke webhook:create
+    webhook:delete webhook:reenable webhook:replay webhook:rotate
+    webhook:test-send webhook:update workspace:create workspace:member-add
+    workspace:member-rm workspace:member-role workspace:project-create
+  )
+
+  defp bp_rule(args) do
+    bp_noun_rule(args) || bp_write_rule(args)
+  end
+
+  defp bp_write_rule(args) do
+    write =
+      Enum.find(args, fn word ->
+        String.trim_leading(word, "-") in @bp_write_verbs or
+          Regex.match?(~r/^--(file|out|output)(=|$)/, word)
+      end)
+
+    if write, do: not_allowlisted("bp #{write} mutates the ledger or writes a file")
+  end
+
+  defp bp_noun_rule(args) do
+    words = skip_bp_globals(args)
+    pair = words |> Enum.take(2) |> Enum.join(":")
+
+    case words do
+      [noun | _] when noun in @bp_exec_nouns ->
+        exec_shaped("bp #{noun} is a built-in that can run local programs")
+
+      _ when pair in @bp_write_commands ->
+        not_allowlisted("bp #{pair} is declared writing by bp's own manifest")
+
+      ["scaffy", verb | _] when verb in @bp_scaffy_verbs ->
+        nil
+
+      ["scaffy" | _] ->
+        exec_shaped("bp scaffy may only validate, fmt or discover")
+
+      _ ->
+        nil
+    end
+  end
+
+  @go_verbs ~w(test vet list version env doc)
+  @go_exec_flags ~w(
+    c o exec toolexec vettool testlog coverprofile cpuprofile memprofile
+    blockprofile mutexprofile trace outputdir gocoverdir fuzzcachedir
+  )
+
+  defp go_rule([verb | args] = all) when verb in @go_verbs do
+    exec_flag = Enum.find(args, &(go_flag_name(&1) in @go_exec_flags))
+
+    cond do
+      why = go_extra_reason(verb, args) ->
+        not_allowlisted(why)
+
+      exec_flag ->
+        exec_shaped("go #{exec_flag} runs an arbitrary binary or writes a file")
+
+      true ->
+        verb_rule("go", all, @go_verbs)
+    end
+  end
+
+  defp go_rule(args), do: verb_rule("go", args, @go_verbs)
+
+  # Flags read with their value, in either spelling (`-mod mod`, `--mod=mod`).
+  defp go_extra_reason(verb, args) do
+    args
+    |> Enum.with_index()
+    |> Enum.find_value(fn {word, i} ->
+      name = go_flag_name(word)
+      value = go_flag_value(word, Enum.at(args, i + 1))
+      go_flag_reason(verb, name, value)
+    end)
+  end
+
+  defp go_flag_value(word, next) do
+    case String.split(word, "=", parts: 2) do
+      [_, value] -> value
+      [_] -> next || ""
+    end
+  end
+
+  defp go_flag_reason("env", name, _) when name in ["w", "u"],
+    do: "go env -w/-u rewrites the persistent go environment"
+
+  defp go_flag_reason(_, "mod", value) when value not in ["readonly", "vendor"],
+    do: "go -mod=mod rewrites go.mod"
+
+  defp go_flag_reason(_, "modfile", _), do: "go -modfile points the build at another go.mod"
+  defp go_flag_reason("doc", "http", _), do: "go doc -http serves docs and opens a browser"
+
+  defp go_flag_reason(_, name, value) when name in ["ldflags", "gcflags", "asmflags"] do
+    if value =~ ~r/extld|linkmode|toolexec/, do: "go -#{name} swaps the external linker"
+  end
+
+  defp go_flag_reason(_, _, _), do: nil
+
+  # `-test.cpuprofile=` is `-cpuprofile=` to the test binary.
+  defp go_flag_name("-" <> _ = word) do
+    word
+    |> String.trim_leading("-")
+    |> String.split("=", parts: 2)
+    |> hd()
+    |> String.replace_prefix("test.", "")
+  end
+
+  defp go_flag_name(_), do: nil
+
+  defp mix_rule(["test" | args]) do
+    if flag = any_long_flag?(args, ~w(--cover --export-coverage)) do
+      not_allowlisted("mix test #{flag} writes coverage output")
+    end
+  end
+
+  defp mix_rule(args), do: verb_rule("mix", args, ~w(test))
+
+  @npm_verbs ~w(ls view info outdated why root bin config version)
+
+  defp npm_rule(["config", sub | _]) when sub not in ~w(get list ls) do
+    not_allowlisted("npm config #{sub} rewrites .npmrc")
+  end
+
+  defp npm_rule(["version", _ | _]) do
+    not_allowlisted("npm version with an argument bumps, commits and tags")
+  end
+
+  defp npm_rule(args), do: verb_rule("npm", args, @npm_verbs)
+
+  # sed: what makes it safe is the SCRIPT. Ported from screen.mjs's
+  # screenSedScript: only `p P = q Q d D n N` and a w-less, e-less `s///`;
+  # every flag outside the read-only list (`-i` edits in place, `-f` runs a
+  # script file the screen never reads) is refused.
+  @sed_flags ~w(-n -E)
+
+  defp sed_rule([], [], _), do: not_allowlisted("sed without a script")
+  defp sed_rule([], scripts, _), do: Enum.find_value(scripts, &sed_script_reason/1)
+  defp sed_rule(["--", script | _], [], false), do: sed_rule([], [script], true)
+  defp sed_rule(["--" | _], scripts, expr?), do: sed_rule([], scripts, expr?)
+
+  defp sed_rule([flag, script | rest], scripts, _) when flag in ["-e", "--expression"] do
+    sed_rule(rest, [script | scripts], true)
+  end
+
+  defp sed_rule(["--expression=" <> script | rest], scripts, _) do
+    sed_rule(rest, [script | scripts], true)
+  end
+
+  defp sed_rule(["-" <> _ = flag | rest], scripts, expr?) do
+    if flag in @sed_flags do
+      sed_rule(rest, scripts, expr?)
+    else
+      exec_shaped("sed flag #{inspect(flag)} is not on the read-only allowlist")
+    end
+  end
+
+  defp sed_rule([script | rest], [], false), do: sed_rule(rest, [script], true)
+  defp sed_rule([_file | rest], scripts, expr?), do: sed_rule(rest, scripts, expr?)
+
+  defp sed_script_reason(script) do
+    case sed_scan(script) do
+      :ok -> nil
+      {:error, why} -> exec_shaped("sed #{why}")
+    end
+  end
+
+  defp sed_scan(<<>>), do: :ok
+  defp sed_scan(<<c, rest::binary>>) when c in [?\s, ?\t, ?;], do: sed_scan(rest)
+
+  defp sed_scan(script) do
+    case sed_addresses(script) do
+      {:ok, rest} -> rest |> String.replace(~r/^[\s!]*/, "") |> sed_command()
+      error -> error
+    end
+  end
+
+  defp sed_addresses(script) do
+    case sed_address(script) do
+      {:ok, "," <> more} -> sed_address(more)
+      other -> other
+    end
+  end
+
+  defp sed_address(<<c, _::binary>> = s) when c in ?0..?9, do: {:ok, trim_digits(s)}
+  defp sed_address("$" <> rest), do: {:ok, rest}
+  defp sed_address("/" <> rest), do: sed_regex(rest, ?/)
+  defp sed_address(<<?\\, d, rest::binary>>), do: sed_regex(rest, d)
+  defp sed_address(s), do: {:ok, s}
+
+  defp trim_digits(s), do: String.replace(s, ~r/^\d+/, "")
+
+  # Advance past a `d`-delimited span honouring backslash escapes.
+  defp sed_delimited(<<?\\, _, rest::binary>>, d), do: sed_delimited(rest, d)
+  defp sed_delimited(<<d, rest::binary>>, d), do: {:ok, rest}
+  defp sed_delimited(<<_, rest::binary>>, d), do: sed_delimited(rest, d)
+  defp sed_delimited(<<>>, _d), do: {:error, "address or s/// is unterminated"}
+
+  # A REGEX part (address, s/// pattern). A bracket expression is skipped
+  # whole, and one that holds the delimiter is refused: POSIX/BSD sed read
+  # `[/]` as a literal `/`, other seds end the regex there — so `s/[/]/g;s|a|/w
+  # f|` is two harmless commands to one sed and a FILE WRITE to the other.
+  defp sed_regex(<<?\\, _, rest::binary>>, d), do: sed_regex(rest, d)
+  defp sed_regex(<<d, rest::binary>>, d), do: {:ok, rest}
+  defp sed_regex(<<?[, rest::binary>>, d), do: rest |> bracket_start() |> sed_bracket(d)
+  defp sed_regex(<<_, rest::binary>>, d), do: sed_regex(rest, d)
+  defp sed_regex(<<>>, _d), do: {:error, "address or s/// is unterminated"}
+
+  defp bracket_start("^" <> rest), do: bracket_first(rest)
+  defp bracket_start(rest), do: bracket_first(rest)
+  defp bracket_first("]" <> rest), do: rest
+  defp bracket_first(rest), do: rest
+
+  defp sed_bracket(<<?[, c, rest::binary>>, d) when c in ~c":.=", do: sed_class(rest, c, d)
+  defp sed_bracket(<<?], rest::binary>>, d), do: sed_regex(rest, d)
+  defp sed_bracket(<<d, _::binary>>, d), do: {:error, "a bracket expression holds the delimiter"}
+  defp sed_bracket(<<_, rest::binary>>, d), do: sed_bracket(rest, d)
+  defp sed_bracket(<<>>, _d), do: {:error, "bracket expression is unterminated"}
+
+  defp sed_class(<<c, ?], rest::binary>>, c, d), do: sed_bracket(rest, d)
+  defp sed_class(<<_, rest::binary>>, c, d), do: sed_class(rest, c, d)
+  defp sed_class(<<>>, _c, _d), do: {:error, "character class is unterminated"}
+
+  defp sed_command(<<>>), do: :ok
+
+  defp sed_command(<<c, rest::binary>>) when c in ~c"pP=qQdDnN" do
+    rest |> String.replace(~r/^[\s\d]*/, "") |> sed_scan()
+  end
+
+  defp sed_command(<<?s, d, rest::binary>>) when d not in ~c" \t\\\n" do
+    with {:ok, rest} <- sed_regex(rest, d),
+         {:ok, rest} <- sed_delimited(rest, d) do
+      [flags] = Regex.run(~r/^[A-Za-z0-9]*/, rest)
+      after_flags = binary_part(rest, byte_size(flags), byte_size(rest) - byte_size(flags))
+      sed_subst_flags(flags, after_flags)
+    end
+  end
+
+  defp sed_command(<<c, _::binary>>) do
+    {:error, "script command #{inspect(<<c>>)} is not a read-only print form"}
+  end
+
+  defp sed_subst_flags(flags, rest) do
+    cond do
+      String.contains?(flags, "e") -> {:error, "s///e EXECUTES its result as a command"}
+      String.contains?(flags, "w") -> {:error, "s///w WRITES to a file"}
+      Regex.match?(~r/^[gpim0-9]*$/, flags) -> sed_scan(rest)
+      true -> {:error, "s/// flag #{inspect(flags)} is not read-only"}
+    end
+  end
+
+  # ssh: the LOCAL side must not run anything (ProxyCommand, LocalCommand,
+  # KnownHostsCommand, a config file, a PKCS#11 provider), and the REMOTE side
+  # is a command string the remote shell parses again — so it is rebuilt from
+  # argv exactly as ssh does (words joined by spaces) and screened as a
+  # command of its own, one hop deep.
+  # Forwarding letters (-L -R -D -W -S) are absent on purpose: each can name a
+  # socket path the command creates, and a read needs none of them.
+  @ssh_value_letters ~c"ilp"
+  # Not X/Y (the client runs xauth locally and writes a file), A (agent
+  # forwarding), t (a remote pager), f/M/g (background, master, gateway).
+  @ssh_bool_letters ~c"46CqTv"
+  @ssh_inert_options ~w(batchmode connecttimeout)
+
+  defp ssh_rule(_args, :remote), do: exec_shaped("an ssh inside an ssh is a hop not followed")
+  defp ssh_rule(args, :local), do: ssh_flags(args)
+
+  defp ssh_flags(["--", dest | remote]), do: ssh_remote(dest, remote)
+  defp ssh_flags(["-o", opt | rest]), do: ssh_option(opt, rest)
+  defp ssh_flags(["-o" <> opt | rest]) when opt != "", do: ssh_option(opt, rest)
+
+  defp ssh_flags(["-" <> flags | rest]) when flags != "" do
+    ssh_cluster(String.to_charlist(flags), rest)
+  end
+
+  defp ssh_flags([dest | remote]), do: ssh_remote(dest, remote)
+  defp ssh_flags([]), do: not_allowlisted("ssh without a destination")
+
+  defp ssh_cluster([], rest), do: ssh_flags(rest)
+  defp ssh_cluster([c | more], rest) when c in @ssh_bool_letters, do: ssh_cluster(more, rest)
+  defp ssh_cluster([c], [_value | rest]) when c in @ssh_value_letters, do: ssh_flags(rest)
+  defp ssh_cluster([c | _value], rest) when c in @ssh_value_letters, do: ssh_flags(rest)
+  defp ssh_cluster([?o], [opt | rest]), do: ssh_option(opt, rest)
+  defp ssh_cluster([?o | opt], rest), do: ssh_option(to_string(opt), rest)
+
+  defp ssh_cluster([c | _], _rest) do
+    exec_shaped("ssh -#{<<c>>} can run a local program or skip the remote command")
+  end
+
+  defp ssh_option(opt, rest) do
+    name = opt |> String.split(~r/[=\s]/, parts: 2) |> hd() |> String.downcase()
+
+    if name in @ssh_inert_options do
+      ssh_flags(rest)
+    else
+      exec_shaped("ssh -o #{opt} is not an inert option (ProxyCommand and kin run commands)")
+    end
+  end
+
+  defp ssh_remote(_dest, []) do
+    not_allowlisted("ssh without a remote command opens an interactive shell")
+  end
+
+  defp ssh_remote(_dest, remote) do
+    case screen_command(Enum.join(remote, " "), :remote) do
+      :ok -> nil
+      {:error, why} -> {:error, "#{why} (in the command ssh hands the remote shell)"}
+    end
   end
 
   # ─── level internals ────────────────────────────────────────────────────
@@ -420,6 +1589,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       true -> best
     end
   end
+
+  defp strongest_rung(a, b), do: if(rank(a) <= rank(b), do: a, else: b)
 
   defp stronger(nil, level), do: level
   defp stronger(best, level), do: if(rank(level) < rank(best), do: level, else: best)
@@ -456,14 +1627,21 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp classify(head, raw_head, rest, command, mention_only?, probe) do
     cond do
       # L1 — a running system was touched.
-      not mention_only? and Regex.match?(@ssh_read, probe.("ssh")) ->
+      head == "ssh" ->
+        "L1"
+
+      registry_read?(head, rest) ->
+        "L1"
+
+      # `gh api https://host/…` sends a full URL as-is: a curl to that host.
+      head == "gh" and Enum.any?(rest, &String.contains?(&1, "://")) ->
         "L1"
 
       head in ["curl", "wget"] ->
         # The URL is read from the ORIGINAL segment, quotes and all. The head
         # gate is what keeps a MENTIONED url — `grep -n 'https://…' src.ts` —
         # from ever reaching this branch.
-        if first_remote_url_host(command), do: "L1", else: "L3"
+        if fetch_reaches_remote?(head, command), do: "L1", else: "L3"
 
       head == "" ->
         nil
@@ -476,7 +1654,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
       head in @remote_api_heads ->
         cond do
-          loopback_only?(command) -> "L3"
+          loopback_server?(head, command) -> "L3"
           head == "bp" and local_scaffy_invocation?(command) -> "L3"
           true -> "L2"
         end
@@ -499,6 +1677,19 @@ defmodule Barkpark.Plugins.Grip.Rerun do
         nil
     end
   end
+
+  # A package-registry or module-proxy query reads a RUNNING remote service.
+  defp registry_read?("npm", [verb | _]) when verb in ~w(view info show v outdated), do: true
+  defp registry_read?("pnpm", [verb | _]) when verb in ~w(view info outdated), do: true
+
+  defp registry_read?("go", ["list" | args]) do
+    names = Enum.map(args, &go_flag_name/1)
+
+    # Any `go list -m` may fetch module files from the proxy.
+    "m" in names
+  end
+
+  defp registry_read?(_, _), do: false
 
   defp generated_artifact_path?(token) do
     Enum.any?(@generated_artifact_patterns, &Regex.match?(&1, token))
@@ -577,14 +1768,158 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     end
   end
 
-  defp first_remote_url_host(command) do
-    Enum.find(url_hosts(command), &(not Regex.match?(@loopback_host, &1)))
+  # A curl/wget reaches a running system unless EVERY target it names is
+  # loopback. Read from the shell words (so `http''://host` is `http://host`),
+  # with or without a scheme (`curl example.com` is a remote read), past any
+  # userinfo (`http://localhost:x@example.com/` goes to example.com), and a
+  # flag that re-routes the request (`--connect-to`, `--resolve`, a proxy) is
+  # remote by construction.
+  @fetch_route_long ~w(
+    --connect-to --resolve --proxy --preproxy --socks4 --socks4a --socks5
+    --socks5-hostname --proxy1.0 --doh-url --execute --config --input-file
+  )
+  @fetch_value_long ~w(
+    --header --data --data-raw --data-binary --data-urlencode --data-ascii --json
+    --output --write-out --request --user-agent --user --cookie --cookie-jar
+    --max-time --connect-timeout --range --referer --upload-file --form --config
+    --dump-header --cert --key --cacert --capath --retry --retry-delay
+    --retry-max-time --limit-rate --max-filesize --interface --local-port
+    --stderr --trace --trace-ascii --continue-at --ciphers --output-document
+    --output-file --append-output --tries --timeout --wait --directory-prefix
+  )
+  @fetch_value_letters %{
+    "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t U Q P),
+    "wget" => ~w(O o a t T w U P i B)
+  }
+  @fetch_route_letters %{"curl" => ~w(x K), "wget" => ~w(e i)}
+
+  defp fetch_reaches_remote?(head, command) do
+    command
+    |> blank_redirections()
+    |> shell_words()
+    |> Enum.drop_while(&(&1 != head and not String.ends_with?(&1, "/" <> head)))
+    |> Enum.drop(1)
+    |> fetch_targets(head, [])
+    |> case do
+      :remote -> true
+      [] -> true
+      hosts -> Enum.any?(hosts, &(not Regex.match?(@loopback_host, &1)))
+    end
   end
 
-  defp loopback_only?(command) do
-    case url_hosts(command) do
+  # Redirections are found on the MASK, so a quoted `'>'` (a value such as a
+  # proxy user) stays a word and cannot swallow the URL after it. A fetch
+  # that names no target at all is rated remote: it fails closed.
+  defp blank_redirections(command) do
+    %{mask: mask} = lex(command)
+
+    ~r/(?<![^\s])\d*(?:>>?|<)(?:&\S*|\s*[^\s|&;]+)/
+    |> Regex.scan(mask, return: :index)
+    |> Enum.reduce(command, fn [{at, len}], acc ->
+      binary_part(acc, 0, at) <>
+        String.duplicate(" ", len) <>
+        binary_part(acc, at + len, byte_size(acc) - at - len)
+    end)
+  end
+
+  defp fetch_targets([], _head, hosts), do: hosts
+  defp fetch_targets(["--" | rest], _head, hosts), do: hosts ++ Enum.map(rest, &target_host/1)
+
+  defp fetch_targets(["--" <> _ = flag | rest], head, hosts) do
+    {name, inline} = split_long(flag)
+
+    cond do
+      String.starts_with?(name, "--expand-") or
+          Enum.any?(@fetch_route_long, &String.starts_with?(&1, name)) ->
+        :remote
+
+      name == "--url" ->
+        {url, rest} = if inline, do: {inline, rest}, else: take_value(rest)
+        fetch_targets(rest, head, [target_host(url || "") | hosts])
+
+      name in @fetch_value_long and inline == nil ->
+        fetch_targets(Enum.drop(rest, 1), head, hosts)
+
+      true ->
+        fetch_targets(rest, head, hosts)
+    end
+  end
+
+  defp fetch_targets(["-" <> letters | rest], head, hosts) when letters != "" do
+    fetch_cluster(String.graphemes(letters), rest, head, hosts)
+  end
+
+  defp fetch_targets([word | rest], head, hosts),
+    do: fetch_targets(rest, head, [target_host(word) | hosts])
+
+  defp fetch_cluster([], rest, head, hosts), do: fetch_targets(rest, head, hosts)
+
+  defp fetch_cluster([letter | more], rest, head, hosts) do
+    cond do
+      letter in Map.fetch!(@fetch_route_letters, head) ->
+        :remote
+
+      letter not in Map.fetch!(@fetch_value_letters, head) ->
+        fetch_cluster(more, rest, head, hosts)
+
+      more == [] ->
+        fetch_targets(Enum.drop(rest, 1), head, hosts)
+
+      true ->
+        fetch_targets(rest, head, hosts)
+    end
+  end
+
+  # `scheme://user:pw@host:port/path` → `host`; a bracketed IPv6 keeps its
+  # inside. No scheme is read the way curl reads it: as a host.
+  defp target_host(word) do
+    authority =
+      word
+      |> String.replace(~r{^[A-Za-z][A-Za-z0-9+.-]*://}, "")
+      |> String.split(~r{[/?#]}, parts: 2)
+      |> hd()
+      |> String.split("@")
+      |> List.last()
+
+    case Regex.run(~r/^\[([^\]]*)\]/, authority) do
+      [_, inside] -> String.downcase(inside)
+      nil -> authority |> String.split(":", parts: 2) |> hd() |> String.downcase()
+    end
+  end
+
+  # bp and gh talk to their configured server. Only a server FLAG naming a
+  # loopback host makes the call local — a loopback URL elsewhere in the
+  # arguments (`gh issue list --search http://localhost`) is a search term.
+  @server_flags %{"bp" => ~w(-s --server), "gh" => ~w(--hostname)}
+
+  defp loopback_server?(head, command) do
+    flags = Map.fetch!(@server_flags, head)
+
+    command
+    |> shell_words()
+    |> server_values(flags)
+    |> case do
       [] -> false
-      hosts -> Enum.all?(hosts, &Regex.match?(@loopback_host, &1))
+      hosts -> Enum.all?(hosts, &Regex.match?(@loopback_host, target_host(&1)))
+    end
+  end
+
+  defp server_values(words, flags) do
+    words
+    |> Enum.chunk_every(2, 1, [nil])
+    |> Enum.flat_map(fn [word, next] -> server_value(word, next, flags) end)
+  end
+
+  defp server_value("-s" <> attached, next, flags) when attached != "" do
+    if "-s" in flags, do: [attached], else: server_value_plain("-s" <> attached, next, flags)
+  end
+
+  defp server_value(word, next, flags), do: server_value_plain(word, next, flags)
+
+  defp server_value_plain(word, next, flags) do
+    case String.split(word, "=", parts: 2) do
+      [flag, value] -> if flag in flags, do: [value], else: []
+      [flag] -> if flag in flags and next != nil, do: [next], else: []
     end
   end
 
@@ -651,43 +1986,131 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   # ─── tokenising ─────────────────────────────────────────────────────────
 
-  # A SAME-LENGTH mask in which the CONTENT of every quoted span becomes `x`.
-  # BYTE offsets are preserved so a caller can slice the ORIGINAL string by
-  # positions found in the mask. Everything structural — segment splitting, the
-  # prose floor — reads the mask, so `grep -n 'a && b' file` is one segment and
-  # the `https://…` literal inside `grep -n 'https://…' src.ts` is inert. That
-  # literal is the exact string on which the refuted prose scanner stamped L1.
+  # THE LEXER. Returns a SAME-LENGTH mask plus the byte spans of every
+  # substitution body, and whether every quote and substitution closed.
   #
-  # Byte-level (not grapheme-level) on purpose: a multi-byte grapheme replaced
-  # by a one-byte `x` would shift every later offset and make `binary_part/3`
-  # slice the original at the wrong place. Quote characters are ASCII, and a
-  # UTF-8 continuation byte can never collide with one.
-  defp mask_quoted(command) do
-    command
-    |> :binary.bin_to_list()
-    |> mask_bytes(nil, [])
-    |> :erlang.list_to_binary()
+  # In the mask, single-quoted content becomes `x` (inert in every POSIX
+  # shell). Double-quoted content becomes `x` EXCEPT what sh still expands
+  # there — a `$` that starts an expansion and a backtick — which stays raw,
+  # because masking those was how `grep -n "$(id)" .` read as a plain grep.
+  # A backslash and the byte it escapes become `xx` in both contexts, so an
+  # escaped quote (`\'`) can never open a span sh does not open. `$'…'`
+  # escapes its own quote too (`$'\''` is ONE quoted `'`), and a lexer that
+  # missed that saw a quoted span where sh saw `; cmd ;` in the clear.
+  #
+  # BYTE offsets are preserved so a caller can slice the ORIGINAL string by
+  # positions found in the mask. Byte-level (not grapheme-level) on purpose: a
+  # multi-byte grapheme replaced by a one-byte `x` would shift every later
+  # offset. Quote characters are ASCII, and a UTF-8 continuation byte can
+  # never collide with one.
+  defp lex(command) do
+    {acc, bodies, state, frames} = scan(:binary.bin_to_list(command), 0, {[], [], :plain, []})
+    status = if state == :plain and frames == [], do: :ok, else: :unterminated
+    mask = acc |> Enum.reverse() |> :erlang.list_to_binary()
+    %{mask: mask, bodies: Enum.reverse(bodies), status: status}
   end
 
-  defp mask_bytes([], _quote, acc), do: Enum.reverse(acc)
+  defp scan([], _pos, result), do: result
 
-  defp mask_bytes([byte | rest], nil, acc) when byte in [?', ?"],
-    do: mask_bytes(rest, byte, [byte | acc])
+  defp scan(bytes, pos, {acc, bodies, state, frames}) do
+    {taken, out, state, frames, bodies} = step(bytes, pos, state, frames, bodies)
+    scan(Enum.drop(bytes, taken), pos + taken, {Enum.reverse(out, acc), bodies, state, frames})
+  end
 
-  defp mask_bytes([byte | rest], nil, acc), do: mask_bytes(rest, nil, [byte | acc])
+  # Bytes after a `$` that start an expansion sh performs inside "…".
+  @expansion_start Enum.concat([~c"{_@*#?$!-", ?a..?z, ?A..?Z, ?0..?9])
 
-  defp mask_bytes([byte | rest], quote, acc) when byte == quote,
-    do: mask_bytes(rest, nil, [byte | acc])
+  # step(bytes, pos, state, frames, bodies) ->
+  #   {bytes consumed, mask bytes emitted, state, frames, bodies}
+  # frames: {:paren, depth, return_state, body_start} | {:tick, return_state, body_start}
 
-  defp mask_bytes([?\n | rest], quote, acc), do: mask_bytes(rest, quote, [?\n | acc])
-  defp mask_bytes([_byte | rest], quote, acc), do: mask_bytes(rest, quote, [?x | acc])
+  # single quotes: nothing escapes, nothing expands
+  defp step([?' | _], _, :single, f, b), do: {1, [?'], :plain, f, b}
+  defp step([?\n | _], _, s, f, b) when s != :plain, do: {1, [?\n], s, f, b}
+  defp step(_, _, :single, f, b), do: {1, [?x], :single, f, b}
+
+  # $'…': a backslash escapes the next byte, the quote included
+  defp step([?\\, _ | _], _, :ansi, f, b), do: {2, [?x, ?x], :ansi, f, b}
+  defp step([?' | _], _, :ansi, f, b), do: {1, [?'], :plain, f, b}
+  defp step(_, _, :ansi, f, b), do: {1, [?x], :ansi, f, b}
+
+  # double quotes: `$` expansions and backticks stay live
+  defp step([?\\, _ | _], _, :double, f, b), do: {2, [?\\, ?x], :double, f, b}
+  defp step([?" | _], _, :double, f, b), do: {1, [?"], :plain, f, b}
+
+  defp step([?$, ?( | _], pos, :double, f, b),
+    do: {2, [?$, ?(], :plain, paren(f, :double, pos), b}
+
+  defp step([?$, c | _], _, :double, f, b) when c in @expansion_start,
+    do: {2, [?$, c], :double, f, b}
+
+  defp step([?$ | _], _, :double, f, b), do: {1, [?$], :double, f, b}
+  defp step([?! | _], _, :double, f, b), do: {1, [?!], :double, f, b}
+
+  defp step([?` | _], pos, :double, f, b), do: {1, [?`], :plain, tick(f, :double, pos), b}
+  defp step(_, _, :double, f, b), do: {1, [?x], :double, f, b}
+
+  # unquoted
+  defp step([?\\, _ | _], _, :plain, f, b), do: {2, [?\\, ?x], :plain, f, b}
+  defp step([?' | _], _, :plain, f, b), do: {1, [?'], :single, f, b}
+  defp step([?" | _], _, :plain, f, b), do: {1, [?"], :double, f, b}
+  defp step([?$, ?' | _], _, :plain, f, b), do: {2, [?$, ?'], :ansi, f, b}
+  defp step([?$, ?" | _], _, :plain, f, b), do: {2, [?$, ?"], :double, f, b}
+
+  defp step([c, ?( | _], pos, :plain, f, b) when c in ~c"$<>",
+    do: {2, [c, ?(], :plain, paren(f, :plain, pos), b}
+
+  defp step([?( | _], _, :plain, [{:paren, d, r, s} | f], b),
+    do: {1, [?(], :plain, [{:paren, d + 1, r, s} | f], b}
+
+  defp step([?) | _], p, :plain, [{:paren, 1, r, s} | f], b), do: {1, [?)], r, f, body(b, s, p)}
+
+  defp step([?) | _], _, :plain, [{:paren, d, r, s} | f], b),
+    do: {1, [?)], :plain, [{:paren, d - 1, r, s} | f], b}
+
+  defp step([?` | _], pos, :plain, [{:tick, r, s} | f], b), do: {1, [?`], r, f, body(b, s, pos)}
+  defp step([?` | _], pos, :plain, f, b), do: {1, [?`], :plain, tick(f, :plain, pos), b}
+  defp step([c | _], _, :plain, f, b), do: {1, [c], :plain, f, b}
+
+  # A `$(`/`<(`/`>(` opener is two bytes, a backtick one; the body starts after.
+  defp paren(frames, return_to, pos), do: [{:paren, 1, return_to, pos + 2} | frames]
+  defp tick(frames, return_to, pos), do: [{:tick, return_to, pos + 1} | frames]
+  defp body(bodies, start, pos), do: [{start, pos - start} | bodies]
+
+  # argv after quote removal, split on unquoted blanks. The screen has
+  # already refused every expansion, so this IS what the program receives.
+  defp shell_words(text), do: words(:binary.bin_to_list(text), :plain, [], [], false)
+
+  defp words([], _state, cur, acc, has), do: Enum.reverse(push_word(cur, acc, has))
+  defp words([?\\, c | rest], :plain, cur, acc, _), do: words(rest, :plain, [c | cur], acc, true)
+  defp words([?' | rest], :plain, cur, acc, _), do: words(rest, :single, cur, acc, true)
+  defp words([?" | rest], :plain, cur, acc, _), do: words(rest, :double, cur, acc, true)
+
+  defp words([c | rest], :plain, cur, acc, has) when c in [?\s, ?\t],
+    do: words(rest, :plain, [], push_word(cur, acc, has), false)
+
+  defp words([c | rest], :plain, cur, acc, _), do: words(rest, :plain, [c | cur], acc, true)
+  defp words([?' | rest], :single, cur, acc, has), do: words(rest, :plain, cur, acc, has)
+  defp words([c | rest], :single, cur, acc, has), do: words(rest, :single, [c | cur], acc, has)
+
+  defp words([?\\, c | rest], :double, cur, acc, has) when c in ~c"$`\"\\\n",
+    do: words(rest, :double, [c | cur], acc, has)
+
+  defp words([?" | rest], :double, cur, acc, has), do: words(rest, :plain, cur, acc, has)
+  defp words([c | rest], :double, cur, acc, has), do: words(rest, :double, [c | cur], acc, has)
+
+  defp push_word(_cur, acc, false), do: acc
+  defp push_word(cur, acc, true), do: [cur |> Enum.reverse() |> :erlang.list_to_binary() | acc]
 
   # Split a compound on its UNQUOTED control operators. Positions come from the
-  # mask; the slices come from the original, so a segment keeps its real bytes.
+  # mask (with descriptor dups blanked, so `2>&1` is not a `&`); the slices
+  # come from the original, so a segment keeps its real bytes.
   defp split_segments(command, mask) do
+    op_mask = Regex.replace(@fd_dup_any, mask, &String.duplicate("x", byte_size(&1)))
+
     cuts =
       @segment_operator
-      |> Regex.scan(mask, return: :index)
+      |> Regex.scan(op_mask, return: :index)
       |> Enum.map(fn [{start, len} | _] -> {start, start + len} end)
 
     {spans, from} =
@@ -716,10 +2139,12 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # segment keywords and harmless prefix wrappers. `head` is the basename (so
   # `/usr/bin/grep` heads as `grep`); `raw_head` keeps the written form,
   # because `./run.sh` levels on its shape, not its name.
+  # Words after the shell's quote removal: `"curl" https://x` and `\ssh h`
+  # run curl and ssh, so they must level as curl and ssh.
   defp head_token(command) do
     command
     |> String.trim()
-    |> String.split(~r/\s+/, trim: true)
+    |> shell_words()
     |> walk_head()
   end
 

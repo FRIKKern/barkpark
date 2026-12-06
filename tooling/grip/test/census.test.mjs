@@ -88,6 +88,7 @@ test("the safety bound is screenCommand and NEVER classifySafety", () => {
     "classifySafety admits 22/22 named outage probes where screenCommand admits 0/22");
   // And the comment stripping must not have hollowed the check out.
   assert.ok(CODE.includes("screenCommand(cmd)"), "the gate call itself must survive the comment strip");
+  assert.ok(CODE.includes("screenForExecution(cmd)"), "and nothing runs without the execution gate");
 });
 
 test("a named outage command is REFUSED before any spawn, carrying the screen's own reason", () => {
@@ -386,9 +387,12 @@ test("test runners are EXCLUDED by default, counted, and opt-in-able", () => {
   assert.equal(off.outcome, OUTCOME.SKIPPED_TEST_RUNNER);
   assert.equal(exec.calls.length, 0, "the honest default is to NOT run repo code the screen never examined");
 
+  // Opting in no longer reaches a spawn: the execution gate (screenForExecution)
+  // admits no test runner — each runs repo code no allow-list row covers.
   const on = censusOne("go test ./internal/cli/", { exec, includeTestRunners: true });
-  assert.equal(on.executed, true);
-  assert.equal(exec.calls.length, 1);
+  assert.equal(on.executed, false);
+  assert.equal(on.outcome, OUTCOME.REFUSED);
+  assert.equal(exec.calls.length, 0);
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
