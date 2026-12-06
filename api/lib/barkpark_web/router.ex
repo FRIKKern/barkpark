@@ -2890,7 +2890,7 @@ defmodule BarkparkWeb.Router do
   # ORDER IS LOAD-BEARING — `:require_token` BEFORE `:api_grant_read`. That
   # keeps the route token-required (an anonymous caller is refused by
   # `RequireToken` and never reaches the overlay) and it is what makes reuse of
-  # `:api_grant_read` free here, where router.ex:155-158 judged it a "posture
+  # `:api_grant_read` free here, where the `:api_strict_bearer` comment above judged it a "posture
   # change nobody asked for" for `:api_strict_bearer`: the two plugs that
   # objection names are already no-ops behind `:require_token`. `OptionalToken,
   # strict_on_presented: true` can only fire on a presented-but-unverifiable

@@ -56,7 +56,15 @@ JS_EXCEPTION="priv/static/assets/phoenix_live_view.js"
 # (a-c below) were reviewed against these bytes; a LiveView upgrade changes
 # the hash and reds this check until someone re-checks the conditions on the
 # new client and bumps the pin in the same PR.
-LV_SHA256="${COOKIE_SCOPE_LV_SHA256:-4186093b9f38b6287923a385f528592793ea33fd341c602c6cb8e208e298e423}"
+LV_SHA256_PINNED=4186093b9f38b6287923a385f528592793ea33fd341c602c6cb8e208e298e423
+# The override exists for --selftest's fixture tree only. Anywhere else (a
+# workflow `env:`) it would be a one-line way to silence rule 4d, so it is
+# refused unless the selftest itself set it.
+if [ -n "${COOKIE_SCOPE_LV_SHA256:-}" ] && [ "${COOKIE_SCOPE_SELFTEST:-}" != 1 ]; then
+  echo "cookie-scope-check: COOKIE_SCOPE_LV_SHA256 is a selftest-only override — REFUSING." >&2
+  exit 3
+fi
+LV_SHA256="${COOKIE_SCOPE_LV_SHA256:-$LV_SHA256_PINNED}"
 
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
@@ -165,6 +173,8 @@ check() {
   for dir in $jsdirs; do
     local ex="$dir/${JS_EXCEPTION#priv/static/assets/}"
     case "$dir" in *priv/static/assets) ;; *) continue ;; esac
+    # A renamed or removed client skips 4a-4d here, and is then just another
+    # script under the generic rule 4, which fails on any cookie write in it.
     [ -f "$ex" ] || continue
     local names writers
     if [ "$(sha256_of "$ex")" != "$LV_SHA256" ]; then
@@ -219,7 +229,8 @@ PROSE
     >"$tmp/js/priv/static/assets/phoenix_live_view.js"
 
   COOKIE_SCOPE_LV_SHA256="$(sha256_of "$tmp/js/priv/static/assets/phoenix_live_view.js")"
-  export COOKIE_SCOPE_LV_SHA256
+  COOKIE_SCOPE_SELFTEST=1
+  export COOKIE_SCOPE_LV_SHA256 COOKIE_SCOPE_SELFTEST
   set +e
   COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e

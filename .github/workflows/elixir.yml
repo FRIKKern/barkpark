@@ -1773,8 +1773,9 @@ jobs:
       # `__Host-`, Secure, Path=/ and SameSite=Strict, with a check that fails
       # on any wider one. This is the static half (grep + awk, seconds, no
       # deps); `test/barkpark_web/studio_cookie_scope_test.exs` reads the real
-      # Set-Cookie headers. --selftest FIRST: it plants five wider cookies and
-      # requires each to red, and a clean tree to pass.
+      # Set-Cookie headers. --selftest FIRST: it plants twelve wider cookies and
+      # five broken exception conditions and requires each to red, and a clean
+      # tree to pass.
       - name: The Studio cookie-scope check must be able to fail
         # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
         if: matrix.partition == 1
