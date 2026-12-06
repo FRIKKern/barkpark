@@ -610,11 +610,17 @@ func (inr ingressRenderer) Render(b Block, ctx RenderCtx) []string {
 // ── eyebrow ────────────────────────────────────────────────────────────────
 // Mirrors compose_block(eyebrow): UPPERCASE, letter-spaced, accent kicker. The
 // terminal can't kern, so letter-spacing is faked by joining the chars with a
-// space — an honest approximation of 0.08em tracking.
+// space — an honest approximation of 0.08em tracking. Like the web render it
+// reads `content` (the canvas's inline array, marks flattened) first and only
+// then the flat `text`, so an eyebrow stored as content is not blank.
 type eyebrowRenderer struct{}
 
 func (eyebrowRenderer) Render(b Block, ctx RenderCtx) []string {
-	text := strings.ToUpper(sanitizeText(attrStr(b.Attrs, "text")))
+	raw := inlineNodesText(attrSlice(b.Attrs, "content"))
+	if raw == "" {
+		raw = attrStr(b.Attrs, "text")
+	}
+	text := strings.ToUpper(sanitizeText(raw))
 	spaced := letterSpace(text)
 	if lipgloss.Width(spaced) > ctx.Width {
 		spaced = text
