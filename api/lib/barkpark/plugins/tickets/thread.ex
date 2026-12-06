@@ -57,9 +57,11 @@ defmodule Barkpark.Plugins.Tickets.Thread do
   @type_name "ticket"
   @dataset_default "production"
 
-  # Rows per page for the ticket lists. Every page is read
-  # (`Content.collect_all_documents/3`), so this bounds one query, not the list.
+  # Rows per page for the ticket lists. Every page is read, so this bounds
+  # one query, not the list. `@max_offset` mirrors `Content.list_documents/3`'s
+  # offset clamp: past it a read would return the same page again.
   @page_size 1000
+  @max_offset 100_000
 
   # Charter Decision 2: cap the embedded thread so one runaway ticket can't
   # grow an unbounded document. Past the cap, callers get a 422 "open a fresh
@@ -445,21 +447,37 @@ defmodule Barkpark.Plugins.Tickets.Thread do
   end
 
   # Every page of tickets matching `scope` (dataset + tenancy + any filter),
-  # newest-touched first. The walk is an OFFSET walk and best-effort under
-  # concurrent writes: a ticket touched mid-walk jumps to page one, so it can
-  # be met twice (rows dedupe by id) or missed until the next read. The
-  # walk's own bound (about 100k rows) is logged when hit, never silent. A
-  # caller's `:page_size`/`:max_pages` are dropped so only this function
-  # sets the walk's shape.
+  # newest-touched first, each page one scoped `Content.list_documents/3`
+  # read. The walk is an OFFSET walk and best-effort under concurrent writes:
+  # a ticket touched mid-walk jumps to page one, so it can be met twice (rows
+  # dedupe by id) or missed until the next read. The offset bound is logged
+  # when hit, never silent. Only this function sets the walk's shape, so a
+  # caller's `:limit`/`:offset`/`:page_size`/`:max_pages` are dropped.
   defp collect_tickets(dataset, scope, page_size) do
-    opts = Keyword.drop(scope, [:page_size, :max_pages]) ++ [page_size: page_size]
-    {docs, truncated} = Content.collect_all_documents(@type_name, dataset, opts)
+    opts = Keyword.drop(scope, [:limit, :offset, :page_size, :max_pages])
+    page_size = page_size |> min(@page_size) |> max(1)
 
-    if truncated == :cap do
-      Logger.warning("ticket list hit the paging bound; returning the first #{length(docs)} rows")
+    dataset
+    |> walk_tickets(opts, page_size, 0, [])
+    |> Enum.uniq_by(& &1.id)
+  end
+
+  defp walk_tickets(dataset, opts, page_size, offset, acc) do
+    page = Content.list_documents(@type_name, dataset, opts ++ [limit: page_size, offset: offset])
+    acc = [page | acc]
+    next = offset + length(page)
+
+    cond do
+      length(page) < page_size ->
+        acc |> Enum.reverse() |> Enum.concat()
+
+      next > @max_offset ->
+        Logger.warning("ticket list hit the paging bound; returning the first #{next} rows")
+        acc |> Enum.reverse() |> Enum.concat()
+
+      true ->
+        walk_tickets(dataset, opts, page_size, next, acc)
     end
-
-    Enum.uniq_by(docs, & &1.id)
   end
 
   # The operator tenancy boundary for tickets is the WORKSPACE, not the
