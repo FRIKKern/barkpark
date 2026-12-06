@@ -19,7 +19,8 @@ name: next-sanity-site
 #
 # MAIN ONLY, NEVER ON A PULL REQUEST (CI-only-when-crucial): it builds the api
 # image and a Next site, ~10+ minutes, so it runs on a push to main that
-# touches the Sanity-compat routes, the harness or this file, and on
+# touches the Sanity-compat routes (controllers, the GROQ engine, the
+# mutation pipeline, the schema write the seed uses), the harness or this file, and on
 # workflow_dispatch. A red on main is fixed forward; its owner is in
 # .github/workflow-owners.json. No secrets: the admin token is minted for the
 # throwaway instance, masked, and dies with the job.
@@ -33,6 +34,10 @@ on:
       - "api/lib/barkpark_web/controllers/mutate*"
       - "api/lib/barkpark_web/controllers/media*"
       - "api/lib/barkpark/groq/**"
+      - "api/lib/barkpark/groq.ex"
+      - "api/lib/barkpark/content/mutations.ex"
+      - "api/lib/barkpark/content/mutations/**"
+      - "api/lib/barkpark_web/controllers/schema_controller.ex"
       - "js/test-harnesses/next-sanity-site/**"
       - ".github/workflows/next-sanity-site.yml"
   workflow_dispatch:

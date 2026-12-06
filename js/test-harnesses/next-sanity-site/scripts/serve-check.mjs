@@ -3,7 +3,8 @@
 //
 // Checks the served site: every fixture post page answers 200 with the
 // fixture's title and body text, the index lists every title (read live from
-// Barkpark on the request), and a slug that is not in the fixture is a 404.
+// Barkpark on the request), a draft-only post is neither listed nor served,
+// and a slug that is not in the fixture is a 404.
 import fs from 'node:fs'
 
 const base = (process.env.SITE_URL || 'http://127.0.0.1:3000').replace(/\/$/, '')
@@ -12,7 +13,12 @@ const fixture = JSON.parse(
 )
 
 const escape = (s) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+  s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;')
 
 async function get(path) {
   const res = await fetch(`${base}${path}`, { signal: AbortSignal.timeout(30_000) })
@@ -52,6 +58,15 @@ const index = await get('/')
 check(index.status === 200, `/ answers ${index.status}`)
 for (const doc of fixture.documents) {
   check(index.html.includes(escape(doc.title)), `/ lists "${doc.title}"`)
+}
+
+for (const draft of fixture.drafts ?? []) {
+  check(!index.html.includes(escape(draft.title)), `/ does not list the draft "${draft.title}"`)
+  const page = await get(`/posts/${draft.slug.current}`)
+  check(
+    page.status === 404,
+    `/posts/${draft.slug.current} (draft only) answers ${page.status} (want 404)`,
+  )
 }
 
 const missing = await get('/posts/not-in-the-fixture')

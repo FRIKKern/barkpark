@@ -61,6 +61,9 @@ if (schemaError) console.log(`seed: ${schemaError}; retrying after the documents
 
 const tx = client.transaction()
 for (const doc of fixture.documents) tx.createOrReplace(doc)
+// A draft with no published twin: the site reads the published perspective,
+// so it must never show it (serve-check asserts that).
+for (const doc of fixture.drafts ?? []) tx.createOrReplace(doc)
 const result = await tx.commit({ visibility: 'sync' })
 console.log(`seed: committed ${result.results.length} mutation(s)`)
 
