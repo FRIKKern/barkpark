@@ -84,11 +84,22 @@ defmodule BarkparkWeb.Studio.Desk.FieldClip do
   end
 
   def as_text(value) when is_binary(value), do: value
-  def as_text(value) when is_number(value) or is_boolean(value), do: to_string(value)
+  def as_text(value) when is_number(value), do: number_text(value)
+  def as_text(value) when is_boolean(value), do: to_string(value)
   def as_text(_value), do: ""
 
   defp joined(values),
     do: values |> Enum.map(&as_text/1) |> Enum.reject(&(&1 == "")) |> Enum.join(", ")
+
+  # A number as Paste field writes it into a text field: a whole float under
+  # 1e15 is its digits (1500.0 is `1500`, not `1.5e3`), else the short form.
+  defp number_text(n) when is_integer(n), do: Integer.to_string(n)
+
+  defp number_text(n) when is_float(n) do
+    if n == Float.floor(n) and abs(n) < 1.0e15,
+      do: n |> trunc() |> Integer.to_string(),
+      else: :erlang.float_to_binary(n, [:short])
+  end
 
   @typedoc "The three clipboard types of one copy."
   @type copy :: %{json: String.t(), html: String.t(), text: String.t()}
