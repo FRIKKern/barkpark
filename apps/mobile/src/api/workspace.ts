@@ -11,22 +11,33 @@ import type { InstanceConnection } from './instance'
 
 export const DEFAULT_LOCALE = 'en'
 
-/** The workspace locale ('en', 'nb-NO', …), or 'en' when it cannot be read. */
-export async function fetchWorkspaceLocale(client: BarkparkClient): Promise<string> {
+// A read and whether to keep it for the app run. A real answer and a 404 (the
+// connection names no workspace) are kept; offline, a 5xx or a garbled body is
+// not, so the next mount asks again instead of pinning English.
+type LocaleRead = { locale: string; keep: boolean }
+
+async function readWorkspaceLocale(client: BarkparkClient): Promise<LocaleRead> {
   try {
     const response = await client.fetchRaw<Response>('/v1/workspace/locale')
-    if (!response.ok) return DEFAULT_LOCALE
+    if (!response.ok) return { locale: DEFAULT_LOCALE, keep: response.status === 404 }
     const body = (await response.json()) as { locale?: unknown }
-    return typeof body.locale === 'string' && body.locale !== '' ? body.locale : DEFAULT_LOCALE
+    const locale =
+      typeof body.locale === 'string' && body.locale !== '' ? body.locale : DEFAULT_LOCALE
+    return { locale, keep: true }
   } catch {
-    return DEFAULT_LOCALE
+    return { locale: DEFAULT_LOCALE, keep: false }
   }
+}
+
+/** The workspace locale ('en', 'nb-NO', …), or 'en' when it cannot be read. */
+export async function fetchWorkspaceLocale(client: BarkparkClient): Promise<string> {
+  return (await readWorkspaceLocale(client)).locale
 }
 
 // One read per connection per app run: the reader and the chat transcript
 // both ask, and a language change is rare enough that the next launch picks
-// it up.
-const cache = new Map<string, Promise<string>>()
+// it up. A failed read leaves the cache, so a later mount reads again.
+const cache = new Map<string, Promise<LocaleRead>>()
 
 /** The workspace locale for `key`'s connection; English until it resolves. */
 export function useWorkspaceLocale(client: BarkparkClient, key: string): string {
@@ -36,10 +47,14 @@ export function useWorkspaceLocale(client: BarkparkClient, key: string): string 
     let live = true
     let pending = cache.get(key)
     if (pending === undefined) {
-      pending = fetchWorkspaceLocale(client)
-      cache.set(key, pending)
+      const read = readWorkspaceLocale(client)
+      cache.set(key, read)
+      void read.then(({ keep }) => {
+        if (!keep && cache.get(key) === read) cache.delete(key)
+      })
+      pending = read
     }
-    void pending.then((value) => {
+    void pending.then(({ locale: value }) => {
       if (live) setLocale(value)
     })
     return () => {
