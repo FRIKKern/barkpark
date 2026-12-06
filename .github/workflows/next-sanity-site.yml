@@ -1,0 +1,152 @@
+name: next-sanity-site
+# A real next-sanity site builds and serves against Barkpark
+# (task-aef42614661fd65e, goal task-a588837ca0211bf0).
+#
+# js/test-harnesses/next-sanity-site is a minimal next-sanity blog, written as
+# a Sanity user would write it, with @sanity/client and next-sanity pinned
+# exactly. Only its project settings point it at Barkpark: projectId, dataset,
+# apiHost (with useProjectHostname: false, docs/contracts/groq-query.md) and a
+# token. This job boots Postgres and Phoenix from THIS commit with the
+# self-host compose file (fresh database, secrets generated per run, nothing
+# shared), seeds the sanity_site_fixture dataset through @sanity/client's own
+# writes, runs `next build` (every post page is prerendered from Barkpark's
+# GROQ route), then serves the site with `next start` and checks that each
+# published post page shows the fixture's title and body text, the index
+# lists them on a live request, and an unknown slug is a 404.
+#
+# A broken Sanity-compat GROQ or mutate route turns this red: the seed's
+# writes or read-back fail, or `next build` cannot prerender the posts.
+#
+# MAIN ONLY, NEVER ON A PULL REQUEST (CI-only-when-crucial): it builds the api
+# image and a Next site, ~10+ minutes, so it runs on a push to main that
+# touches the Sanity-compat routes, the harness or this file, and on
+# workflow_dispatch. A red on main is fixed forward; its owner is in
+# .github/workflow-owners.json. No secrets: the admin token is minted for the
+# throwaway instance, masked, and dies with the job.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "api/lib/barkpark_web/controllers/groq*"
+      - "api/lib/barkpark_web/controllers/live_events*"
+      - "api/lib/barkpark_web/controllers/mutate*"
+      - "api/lib/barkpark_web/controllers/media*"
+      - "api/lib/barkpark/groq/**"
+      - "js/test-harnesses/next-sanity-site/**"
+      - ".github/workflows/next-sanity-site.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # main-collapse: harness-ok - publishes no required context, deploys nothing; a newer main push needs only the newest verdict (task-aef42614661fd65e)
+  group: next-sanity-site-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  site:
+    name: next-sanity site builds and serves against Barkpark
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_PROJECT_NAME: next-sanity-site
+      # The project settings, the only thing the site changes to leave Sanity.
+      NEXT_PUBLIC_SANITY_PROJECT_ID: barkpark
+      NEXT_PUBLIC_SANITY_DATASET: sanity_site_fixture
+      NEXT_PUBLIC_SANITY_API_HOST: http://localhost:4000/w/default/p/default
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        timeout-minutes: 5
+        with:
+          version: 9
+
+      - name: Setup Node (pnpm store cached on the lockfile)
+        uses: actions/setup-node@v7
+        timeout-minutes: 5
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+
+      - name: Install the site (frozen lockfile, this package only)
+        timeout-minutes: 10
+        working-directory: js
+        run: pnpm install --frozen-lockfile --filter @barkpark/next-sanity-site
+
+      - name: Boot Postgres and Phoenix from this commit (compose, fresh database)
+        timeout-minutes: 30
+        run: |
+          set -euo pipefail
+          # Fresh secrets per run, the commands .env.example teaches. The admin
+          # token is masked and lives only in this job.
+          token="bp_admin_$(openssl rand -hex 24)"
+          echo "::add-mask::$token"
+          {
+            echo "SECRET_KEY_BASE=$(openssl rand -base64 64 | tr -d '\n')"
+            echo "BARKPARK_CLOAK_KEY=$(openssl rand -base64 32)"
+            echo "BARKPARK_KEK=$(openssl rand -base64 32)"
+            echo "PREVIEW_JWT_SECRET=$(openssl rand -base64 32)"
+            echo "BARKPARK_RELEASE_CAPTURE_HMAC_SECRET=$(openssl rand -base64 32)"
+            echo "BARKPARK_SEED_ADMIN_TOKEN=$token"
+          } > "$RUNNER_TEMP/site.env"
+          {
+            echo "SANITY_API_READ_TOKEN=$token"
+            echo "SANITY_API_WRITE_TOKEN=$token"
+          } >> "$GITHUB_ENV"
+          set -a; . "$RUNNER_TEMP/site.env"; set +a
+          export PHX_HOST=localhost PORT=4000
+          export BARKPARK_BUILD_COMMIT="$GITHUB_SHA"
+          docker compose build api
+          docker compose up -d
+          for i in $(seq 1 120); do
+            if curl -fsS http://localhost:4000/status.json > /dev/null 2>&1; then
+              echo "Barkpark answered /status.json after ~$((i * 5)) s"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Barkpark did not answer /status.json within 10 minutes"
+          exit 1
+
+      - name: Seed the sanity_site_fixture dataset with @sanity/client
+        timeout-minutes: 5
+        working-directory: js/test-harnesses/next-sanity-site
+        run: pnpm run site:seed
+
+      - name: next build (prerenders every post from Barkpark)
+        timeout-minutes: 15
+        working-directory: js/test-harnesses/next-sanity-site
+        run: pnpm run site:build
+
+      - name: Serve with next start and check the published pages
+        timeout-minutes: 5
+        working-directory: js/test-harnesses/next-sanity-site
+        run: |
+          set -euo pipefail
+          pnpm run site:start -p 3000 > "$RUNNER_TEMP/next-start.log" 2>&1 &
+          SITE_URL=http://127.0.0.1:3000 pnpm run site:check
+
+      - name: Logs on failure
+        if: failure()
+        timeout-minutes: 5
+        run: |
+          # compose refuses to parse its file without the required vars.
+          set -a; . "$RUNNER_TEMP/site.env" 2>/dev/null || true; set +a
+          PHX_HOST=localhost docker compose logs --no-color api 2>/dev/null | tail -n 200 || true
+          cat "$RUNNER_TEMP/next-start.log" 2>/dev/null || true
+
+      - name: Stop Barkpark
+        if: always()
+        timeout-minutes: 5
+        run: |
+          set -a; . "$RUNNER_TEMP/site.env" 2>/dev/null || true; set +a
+          PHX_HOST=localhost docker compose down -v --remove-orphans || true

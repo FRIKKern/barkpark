@@ -1,0 +1,30 @@
+{
+  "name": "@barkpark/next-sanity-site",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A minimal next-sanity blog site, as a Sanity user would write it, pointed at a booted Barkpark by changing only project settings (projectId, dataset, apiHost, token). Built and served by .github/workflows/next-sanity-site.yml on main. Test-only, never published.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "site:seed": "node scripts/seed.mjs",
+    "site:build": "next build",
+    "site:start": "next start",
+    "site:check": "node scripts/serve-check.mjs"
+  },
+  "dependencies": {
+    "@sanity/client": "7.28.0",
+    "next": "16.2.1",
+    "next-sanity": "13.5.1",
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
+  },
+  "devDependencies": {
+    "@types/node": "20.19.39",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3"
+  },
+  "engines": {
+    "node": ">=22.12"
+  }
+}

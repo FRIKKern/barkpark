@@ -1,0 +1,63 @@
+{
+  "dataset": "sanity_site_fixture",
+  "schemas": [
+    {
+      "name": "post",
+      "title": "Post",
+      "fields": [
+        { "name": "title", "title": "Title", "type": "string" },
+        { "name": "slug", "title": "Slug", "type": "slug", "options": { "source": "title" } },
+        { "name": "publishedAt", "title": "Published at", "type": "datetime" },
+        { "name": "body", "title": "Body", "type": "array" }
+      ]
+    }
+  ],
+  "documents": [
+    {
+      "_id": "post-barkpark-serves-next-sanity",
+      "_type": "post",
+      "title": "Barkpark serves a next-sanity site",
+      "slug": { "_type": "slug", "current": "barkpark-serves-next-sanity" },
+      "publishedAt": "2026-12-06T12:00:00Z",
+      "body": [
+        {
+          "_type": "block",
+          "_key": "b1",
+          "style": "normal",
+          "markDefs": [],
+          "children": [
+            {
+              "_type": "span",
+              "_key": "s1",
+              "text": "Written by @sanity/client through the Sanity mutate route and read back by next-sanity.",
+              "marks": []
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "_id": "post-only-project-settings-changed",
+      "_type": "post",
+      "title": "Only project settings changed",
+      "slug": { "_type": "slug", "current": "only-project-settings-changed" },
+      "publishedAt": "2026-12-05T12:00:00Z",
+      "body": [
+        {
+          "_type": "block",
+          "_key": "b1",
+          "style": "normal",
+          "markDefs": [],
+          "children": [
+            {
+              "_type": "span",
+              "_key": "s1",
+              "text": "The site sets projectId, dataset, apiHost and a token, and nothing else.",
+              "marks": []
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
