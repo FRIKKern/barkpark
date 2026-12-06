@@ -11,6 +11,9 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
     2. `<ProductForm>` — book.json `productForm` resolved through code list 150.
     3. `<ProductFormDetail>` — zero-or-more book.json `productFormDetail`
        (single value or list) resolved through list 175.
+       `<ProductFormFeature>*` — book.json `productFormFeatures[]` (type list
+       79, e.g. accessibility or EPUB version), right after the details in XSD
+       order. Codes pass through unchecked; an entry with no type is skipped.
     4. `<TitleDetail>` — derived from the first entry of book.json
        `titleDetails[]`, which carries `titleStatement` + `titleElements[]`
        composites; v1 emits a single `<TitleDetail>` with `<TitleType>01</TitleType>`.
@@ -60,6 +63,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
         product_composition(book_doc),
         product_form(book_doc),
         product_form_detail(book_doc),
+        product_form_features(book_doc),
         title_detail(book_doc),
         contributors(book_doc),
         editions(book_doc),
@@ -121,6 +125,39 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
   defp build_product_form_detail(code) when is_binary(code) do
     {:ok, code} = Codelists.product_form_detail(code)
     XmlBuilder.element(:ProductFormDetail, code)
+  end
+
+  # ---- ProductFormFeature (list 79) ----------------------------------------
+
+  # Codes pass through unchecked: list 79 values point at many other lists
+  # (196 accessibility, 220 EPUB version) and the XSD checks the type.
+  @doc false
+  def product_form_features(book_doc) do
+    book_doc
+    |> list_of_maps("productFormFeatures")
+    |> Enum.map(fn feature ->
+      type = Map.get(feature, "productFormFeatureType")
+
+      if present?(type) do
+        XmlBuilder.element(
+          :ProductFormFeature,
+          Enum.reject(
+            [
+              XmlBuilder.element(:ProductFormFeatureType, trimmed(type)),
+              maybe_element(
+                :ProductFormFeatureValue,
+                Map.get(feature, "productFormFeatureValue")
+              ),
+              maybe_element(
+                :ProductFormFeatureDescription,
+                Map.get(feature, "productFormFeatureDescription")
+              )
+            ],
+            &is_nil/1
+          )
+        )
+      end
+    end)
   end
 
   # ---- TitleDetail ----------------------------------------------------------

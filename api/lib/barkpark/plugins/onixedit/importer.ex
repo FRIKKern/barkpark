@@ -46,9 +46,10 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   # Marks a line break while walking markup; NUL can never occur in XML text.
   @text_break <<0>>
 
-  # `<Language>` / `<Extent>` children, in XSD order (see put_composites/4).
+  # `<Language>` / `<Extent>` / `<ProductFormFeature>` children, in XSD order (see put_composites/4).
   @language_children ~w(LanguageRole LanguageCode CountryCode RegionCode ScriptCode)
   @extent_children ~w(ExtentType ExtentValue ExtentValueRoman ExtentUnit)
+  @product_form_feature_children ~w(ProductFormFeatureType ProductFormFeatureValue ProductFormFeatureDescription)
 
   # ONIX 3.0 reference messages declare `xmlns="http://ns.editeur.org/onix/3.0/reference"`
   # as the default namespace on `<ONIXMessage>`. Threading namespace bindings
@@ -413,6 +414,11 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
         acc
         |> put_scalar(dd, "ProductForm", "productForm")
         |> put_product_form_detail(dd)
+        |> put_composites(
+          xpath(dd, ~x"./ProductFormFeature"l),
+          "productFormFeatures",
+          @product_form_feature_children
+        )
         |> put_title_details(dd)
         |> put_contributors(dd)
         |> put_composites(xpath(dd, ~x"./Language"l), "languages", @language_children)
