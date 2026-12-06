@@ -103,6 +103,28 @@ defmodule Barkpark.PortableDoc.PlaceLayoutSpecTest do
            ]
   end
 
+  test "a place for a block the section does not hold is refused" do
+    layout =
+      place(
+        &put_in(&1, ["frames", "wide", "places", "ghost"], %{"area" => [3, 1, 4, 7], "z" => 2})
+      )
+
+    assert refused(layout) == [{:value_not_allowed, "/blocks/0/layout/frames/wide/places/ghost"}]
+  end
+
+  test "an area out of order or wider than its frame is refused" do
+    backwards = place(&put_in(&1, ["frames", "wide", "places", "a", "area"], [2, 7, 1, 1]))
+    too_wide = place(&put_in(&1, ["frames", "wide", "places", "b", "area"], [1, 7, 3, 14]))
+
+    assert refused(backwards) == [
+             {:value_not_allowed, "/blocks/0/layout/frames/wide/places/a/area"}
+           ]
+
+    assert refused(too_wide) == [
+             {:value_not_allowed, "/blocks/0/layout/frames/wide/places/b/area"}
+           ]
+  end
+
   test "every layout that is not a place layout validates as before" do
     assert validate(%{"mode" => "grid", "tracks" => 3, "gap" => "md"}) == :ok
     assert validate(%{"mode" => "masonry", "frames" => 7}) == :ok
