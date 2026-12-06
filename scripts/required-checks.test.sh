@@ -5447,13 +5447,21 @@ required contexts live on `main` (2026-07-28; see *Pre-merge gates*).
 MD
 RC20_CANARY_OUT="$(rc20_overstatements "$RC20_CANARY" "$RC20_ALL" "$RC20_BLK")"
 
-# CLAUSE 4 — mutation-proven able to fail, on all four instances at once.
+# CLAUSE 4 — mutation-proven able to fail, on every instance at once.
+# A canary name that NO workflow publishes any more cannot be reported by a
+# section whose name universe is derived from the workflow tree — that is the
+# section working, not missing. `PR task gate self-test` left the tree on
+# 2026-12-06 (task-71872f03e2739f61: it is a step of pr-meta.yml's `PR meta
+# gates` now), so it is skipped BY THE SAME DERIVATION, never by a typed list,
+# and the clause still demands at least three live names fire.
 RC20_MISSED=""
+RC20_FIRED=0
 for nm in 'plugin-node' 'vendored-assets' 'PR task gate self-test' 'doc-gates'; do
-  grep -q "^OVER	$nm	" <<<"$RC20_CANARY_OUT" || RC20_MISSED="$RC20_MISSED $nm"
+  grep -qxF "$nm" "$RC20_ALL" || continue
+  if grep -q "^OVER	$nm	" <<<"$RC20_CANARY_OUT"; then RC20_FIRED=$((RC20_FIRED + 1)); else RC20_MISSED="$RC20_MISSED $nm"; fi
 done
-if [ -z "$RC20_MISSED" ]; then
-  ok "…and it FIRES, BY NAME, on all four retired claims put back verbatim (plugin-node, vendored-assets, PR task gate self-test, doc-gates)"
+if [ -z "$RC20_MISSED" ] && [ "$RC20_FIRED" -ge 3 ]; then
+  ok "…and it FIRES, BY NAME, on every retired claim put back verbatim whose name the workflow tree still publishes ($RC20_FIRED of plugin-node, vendored-assets, PR task gate self-test, doc-gates)"
 else
   bad "the canary put back the pre-fix sentences and this section missed:$RC20_MISSED"
   printf '%s\n' "$RC20_CANARY_OUT" | sed 's/^/       /' >&2
@@ -5514,6 +5522,24 @@ rc20_strip_disclosure() { # <doc> <name> <out>
 RC20_ADV_SAVED_ALL="$(comm -12 \
   <(rc_advisory_specimen "$REPO_ROOT/.github/workflows" "$SPEC" "$MERGE_GATES_DOC" | sort -u) \
   <(rc20_disclosure_saved "$MERGE_GATES_DOC" "$RC20_ALL" "$RC20_BLK" | sort -u))"
+# FALLBACK (2026-12-06, task-71872f03e2739f61): the continue-on-error specimen
+# was `reland-check`, whose job is now steps of pr-meta.yml's `PR meta gates`.
+# A job outside every required context's transitive closure cannot block
+# either, continue-on-error or not, so when no continue-on-error job is on the
+# roster the specimen is the first name that is DERIVED non-blocking (the
+# name universe minus what can block) and saved by its disclosure.
+# Only a name on a NUMBERED roster item qualifies: that is the unit the strip
+# below replaces.
+if [ -z "$RC20_ADV_SAVED_ALL" ]; then
+  while IFS= read -r rc20c; do
+    [ -n "$rc20c" ] || continue
+    if grep -qF -- "\`$rc20c\`" <<<"$(grep -E '^[0-9]+\.[[:space:]]' "$MERGE_GATES_DOC")"; then
+      RC20_ADV_SAVED_ALL="$rc20c"; break
+    fi
+  done <<<"$(comm -12 \
+    <(comm -23 <(sort -u "$RC20_ALL") <(sort -u "$RC20_BLK")) \
+    <(rc20_disclosure_saved "$MERGE_GATES_DOC" "$RC20_ALL" "$RC20_BLK" | sort -u))"
+fi
 RC20_ADV_SAVED="${RC20_ADV_SAVED_ALL%%$'\n'*}"
 if [ -n "$RC20_ADV_SAVED" ]; then
   ok "derived the DELETE specimen: \`$RC20_ADV_SAVED\` is on the must-clear roster, carries continue-on-error, is in no required aggregator's needs, and is reported the moment its disclosure stops matching"
