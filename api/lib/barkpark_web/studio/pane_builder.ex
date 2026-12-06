@@ -459,7 +459,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
           end
 
         plugin_filter = if is_map(node.filter), do: node.filter, else: %{}
-        list_opts = [perspective: :drafts, filter_map: plugin_filter] ++ scope(opts)
+        list_opts = [filter_map: plugin_filter] ++ list_scope(opts)
 
         {docs, has_more, filter_error} =
           list_page_for(rest, type_name, dataset, list_opts, opts, schema)
@@ -518,7 +518,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         active_desk = Keyword.get(opts, :desk)
         active_group = find_desk_group(desk_groups, active_desk)
 
-        list_opts = [perspective: :drafts] ++ scope(opts)
+        list_opts = list_scope(opts)
 
         list_opts =
           if node.filter,
@@ -678,9 +678,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
         {panes, nil}
 
       {doc, _is_draft, _has_pub} ->
-        list_opts =
-          [perspective: :drafts, filter_map: tree_level_filter(node, parent, pub_id)] ++
-            scope(opts)
+        list_opts = [filter_map: tree_level_filter(node, parent, pub_id)] ++ list_scope(opts)
 
         list_opts =
           case desk_order(nil, schema, Map.get(node, :orderings)) do
@@ -962,6 +960,8 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
       _ -> []
     end
   end
+
+  defp list_scope(opts), do: [perspective: opts[:perspective] || :drafts] ++ scope(opts)
 
   # The `/w/:ws/p/:proj` URL prefix threaded from `rebuild_panes` (or `""` on
   # a flat surface). Feeds `list_items/2`'s plugin-link canonicalisation.
