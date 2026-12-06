@@ -104,12 +104,14 @@ defmodule Barkpark.Plugins.Indx.Retriever do
       # wide pool never costs 200 authoritative re-reads per keystroke.
       ranked =
         indx_docs
+        |> keep_types(Keyword.get(opts, :type), Keyword.get(opts, :types))
         |> keep_perspective(Keyword.get(opts, :perspective, :published), scope, opts)
         |> reject_excluded(parsed)
         |> rerank_by_title(parsed)
 
       hits =
         ranked
+        |> Enum.drop(clamp_offset(Keyword.get(opts, :offset, 0)))
         |> Enum.take(display_limit)
         |> hydrate_documents(scope, opts)
 
@@ -183,6 +185,28 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   # unlikely-by-default, not impossible, and is not a property this module
   # can check.
   # `Barkpark.Plugins.Indx.RetrieverDropsEngineFacetsTest` reds if it comes back.
+
+  # `:type` and `:types`, as `DocumentsRetriever` applies them in SQL: a hit
+  # must match `:type` when one is given AND sit in `:types` when that list is
+  # non-empty. Read off the light index record's `_type` before the count, so
+  # `?engine=indx&type=post` neither shows nor counts another type.
+  defp keep_types(indx_docs, type, types) do
+    Enum.filter(indx_docs, fn indx_doc ->
+      t = record_type(indx_doc)
+      (not is_binary(type) or t == type) and (not is_list(types) or types == [] or t in types)
+    end)
+  end
+
+  defp record_type(indx_doc) when is_map(indx_doc),
+    do: to_string_or_nil(Map.get(indx_doc, "_type") || Map.get(indx_doc, "type"))
+
+  defp record_type(_other), do: nil
+
+  # Same floor and ceiling as `DocumentsRetriever`: a negative offset reads as
+  # 0, and past 100_000 the page is empty. A page past the candidate pool is
+  # empty too.
+  defp clamp_offset(offset) when is_integer(offset), do: offset |> max(0) |> min(100_000)
+  defp clamp_offset(_other), do: 0
 
   # Indx has no native negation in this path: query_text/1 builds only the
   # POSITIVE query for the engine. The parsed `:excludes` are honored here as a
