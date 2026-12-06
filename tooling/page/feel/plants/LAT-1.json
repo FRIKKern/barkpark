@@ -1,0 +1,3 @@
+{"gestures": [{"name": "drag-card-late", "events": [
+  {"input_frame": 0, "present_frame": 1}, {"input_frame": 1, "present_frame": 2}, {"input_frame": 2, "present_frame": 3}, {"input_frame": 3, "present_frame": 4}, {"input_frame": 4, "present_frame": 7}, {"input_frame": 5, "present_frame": 6}, {"input_frame": 6, "present_frame": 7}, {"input_frame": 7, "present_frame": 8}, {"input_frame": 8, "present_frame": 9}, {"input_frame": 9, "present_frame": 10}
+]}]}

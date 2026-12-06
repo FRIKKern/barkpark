@@ -1,0 +1,4 @@
+{"gestures": [
+  {"name": "drag-card-two-undos", "before": {"a": {"col": 1, "row": 1}}, "after": {"a": {"col": 3, "row": 1}},
+   "undo": {"a": {"col": 2, "row": 1}}, "redo": {"a": {"col": 3, "row": 1}}}
+]}

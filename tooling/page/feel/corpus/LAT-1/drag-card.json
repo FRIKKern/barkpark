@@ -1,0 +1,4 @@
+{"gestures": [{"name": "drag-card", "events": [
+  {"input_frame": 0, "present_frame": 1}, {"input_frame": 1, "present_frame": 2}, {"input_frame": 2, "present_frame": 3}, {"input_frame": 3, "present_frame": 4}, {"input_frame": 4, "present_frame": 5}, {"input_frame": 5, "present_frame": 6}, {"input_frame": 6, "present_frame": 7}, {"input_frame": 7, "present_frame": 8}, {"input_frame": 8, "present_frame": 9}, {"input_frame": 9, "present_frame": 10},
+  {"input_frame": 10, "present_frame": 11}, {"input_frame": 11, "present_frame": 12}, {"input_frame": 12, "present_frame": 13}, {"input_frame": 13, "present_frame": 15}, {"input_frame": 14, "present_frame": 15}, {"input_frame": 15, "present_frame": 16}, {"input_frame": 16, "present_frame": 17}, {"input_frame": 17, "present_frame": 18}, {"input_frame": 18, "present_frame": 19}, {"input_frame": 19, "present_frame": 20}
+]}]}

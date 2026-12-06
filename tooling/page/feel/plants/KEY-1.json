@@ -1,0 +1,5 @@
+{"gestures": [
+  {"name": "drag-card", "input": "pointer", "before": {"a": {"col": 1, "w": 2}}, "after": {"a": {"col": 2, "w": 2}}},
+  {"name": "arrow-right", "input": "keyboard", "before": {"a": {"col": 1, "w": 2}}, "after": {"a": {"col": 2, "w": 2}}},
+  {"name": "drag-edge", "input": "pointer", "before": {"a": {"col": 1, "w": 2}}, "after": {"a": {"col": 1, "w": 3}}}
+]}

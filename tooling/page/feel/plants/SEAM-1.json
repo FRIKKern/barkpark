@@ -1,0 +1,6 @@
+{"transitions": [
+  {"name": "edit-title-shifts",
+   "before": [{"id": "title", "x": 24, "y": 40, "w": 320, "h": 32}, {"id": "body", "x": 24, "y": 88, "w": 320, "h": 120}],
+   "editing": [{"id": "title", "x": 24, "y": 41, "w": 320, "h": 32}, {"id": "body", "x": 24, "y": 88, "w": 320, "h": 120}],
+   "after": [{"id": "title", "x": 24, "y": 40, "w": 320, "h": 32}, {"id": "body", "x": 24, "y": 88, "w": 320, "h": 120}]}
+]}

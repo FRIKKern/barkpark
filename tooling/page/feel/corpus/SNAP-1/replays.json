@@ -1,0 +1,4 @@
+{"replays": [
+  {"name": "drag-card", "recorded": {"area": "1 / 2 / 3 / 5", "z": 2, "rows": 2}, "replayed": {"area": "1 / 2 / 3 / 5", "z": 2, "rows": 2}},
+  {"name": "drop-on-top", "recorded": {"area": "2 / 1 / 4 / 3", "z": 3, "rows": 3}, "replayed": {"area": "2 / 1 / 4 / 3", "z": 3, "rows": 3}}
+]}
