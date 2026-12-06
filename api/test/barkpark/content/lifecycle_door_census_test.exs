@@ -67,6 +67,10 @@ defmodule Barkpark.Content.LifecycleDoorCensusTest do
   @task_verbs "task-8078ea8cff5bdef0"
 
   @census %{
+    # Barkifact: `Pages` gets its opts from `ScopeHelpers.scope_opts/1` (the
+    # request's or the pane's caller context) on every write and delete.
+    "barkpark/plugins/barkifact/pages.ex delete/3 → delete_document" => :caller,
+    "barkpark/plugins/barkifact/pages.ex write/5 → apply_mutations" => :caller,
     "barkpark/content/papers/value_writeback.ex maybe_propagate_publish/3 → publish_document" =>
       :caller,
     "barkpark/content/papers/value_writeback.ex writeback/6 → apply_mutations" => :caller,

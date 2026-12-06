@@ -73,6 +73,7 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
   # the pipeline's `:current_workspace`, an explicitly authorized param, or the
   # row's own binding) or `:global` (the controller legitimately reads no tenant
   # rows), with the reason.
+  @barkifact_flat "flat copy 404s without workspace_slug; scoped keys on current_workspace"
   @census %{
     # LegacyController.index
     {"GET", "/api/documents/:type"} =>
@@ -946,6 +947,11 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
        "instance settings keyed on the ADMIN TOKEN's own id (Settings.get/put/delete take " <>
          "user_id:); the plugin_settings table has no workspace column. Source carries no " <>
          "scope marker at all."},
+    {"POST", "/v1/plugins/barkifacts"} => {:workspace_derived, @barkifact_flat},
+    {"GET", "/v1/plugins/barkifacts"} => {:workspace_derived, @barkifact_flat},
+    {"GET", "/v1/plugins/barkifacts/:id"} => {:workspace_derived, @barkifact_flat},
+    {"GET", "/v1/plugins/barkifacts/:id/versions"} => {:workspace_derived, @barkifact_flat},
+    {"DELETE", "/v1/plugins/barkifacts/:id"} => {:workspace_derived, @barkifact_flat},
     # EcosystemPanelSnapshotController.create
     {"POST", "/v1/plugins/ecosystem-panel/snapshot"} =>
       {:workspace_derived,

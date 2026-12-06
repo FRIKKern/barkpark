@@ -636,7 +636,8 @@ defmodule Barkpark.Tenancy.DatasetDelete do
 
   defp delete_documents(%{dataset: ds, project: p, workspace: ws} = target) do
     # Emptying a dataset removes fixed documents too (Content.FixedDocuments).
-    opts = [workspace_id: ws.id, project_id: p.id, fixed_documents: :skip]
+    # `source: :worker`: a system teardown, not a user door.
+    opts = [workspace_id: ws.id, project_id: p.id, fixed_documents: :skip, source: :worker]
 
     Document
     |> in_dataset(target)

@@ -2546,7 +2546,7 @@ defmodule Barkpark.Tenancy do
       end)
       |> Enum.uniq()
 
-    opts = [workspace_id: ws_id, fixed_documents: :skip]
+    opts = [workspace_id: ws_id, fixed_documents: :skip, source: :worker]
 
     Enum.reduce_while(docs, :ok, fn {base_id, type, dataset}, :ok ->
       case Content.delete_document(base_id, type, dataset, opts) do

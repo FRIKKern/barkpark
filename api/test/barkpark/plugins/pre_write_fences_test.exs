@@ -53,8 +53,14 @@ defmodule Barkpark.Plugins.PreWriteFencesTest do
       # The GitHub plugin loads before Tasks and declares ONE fence of its own
       # (`content.github` is server-owned — r4a async authz sweep). The Tasks
       # nine follow it, in the writer's order, unchanged.
+      # Barkifact loads first (alphabetical) and declares one fence: only the
+      # plugin writes a `barkifact` row.
       assert Registry.collect_pre_write_fences() ==
-               [{Barkpark.Plugins.Github.LinkFence, :check} | @writer_order]
+               [
+                 {Barkpark.Plugins.Barkifact.Guard, :refuse_foreign_write},
+                 {Barkpark.Plugins.Github.LinkFence, :check}
+                 | @writer_order
+               ]
     end
   end
 

@@ -273,6 +273,13 @@ defmodule BarkparkWeb.Studio.NavParitySweepTest do
     },
     %{route: "/studio/ecosystem-panel", disposition: :reflect_only},
 
+    # Barkifact pane (plugin, off by default): no tab of its own in P1. Counted,
+    # not mounted: the pane reads pages only in a workspace that turned it on.
+    %{route: "/w/:workspace_slug/p/:project_slug/studio/barkifacts", disposition: :reflect_only},
+    %{route: "/w/:workspace_slug/p/:project_slug/studio/barkifacts/:id", disposition: :reflect_only},
+    %{route: "/studio/barkifacts", disposition: :reflect_only},
+    %{route: "/studio/barkifacts/:id", disposition: :reflect_only},
+
     # ── other installed-plugin routes — counted, not mounted here ──
     %{route: "/studio/onixedit/ping", disposition: :reflect_only},
     %{route: "/admin/projects/list", disposition: :reflect_only},

@@ -1,0 +1,8 @@
+{
+  "plugin_name": "barkifact",
+  "version": "0.1.0",
+  "description": "Barkifact — web pages an agent or a person publishes into a project and opens through a link. Each page is a private `barkifact` document; every publish is a revision. Page code runs only in a sandboxed frame on its own origin (the sandbox host). Off in every workspace until an admin turns it on.",
+  "capabilities": ["schemas"],
+  "module": "Barkpark.Plugins.Barkifact",
+  "schemas": [{ "name": "barkifact", "version": "1", "file": "schemas/barkifact.json" }]
+}

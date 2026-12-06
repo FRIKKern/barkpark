@@ -44,7 +44,14 @@ defmodule Barkpark.Plugins.PrePublishFencesTest do
     # Plugins-off: exercises the write/publish fences that enabled plugins register
     @tag :requires_plugins
     test "the Registry resolves exactly those two, in that order, under the default load order" do
-      assert Registry.collect_pre_publish_fences() == @publish_order
+      # Barkifact (alphabetically first in the default load order) declares one
+      # in-transaction fence of its own: a publish's `ifRev` against the locked
+      # row. The Tasks pair follows, unchanged.
+      assert Registry.collect_pre_publish_fences() ==
+               [
+                 {:in_transaction, Barkpark.Plugins.Barkifact.Guard, :same_rev_in_transaction}
+                 | @publish_order
+               ]
     end
   end
 

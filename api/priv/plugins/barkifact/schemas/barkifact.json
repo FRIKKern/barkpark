@@ -1,0 +1,86 @@
+{
+  "name": "barkifact",
+  "title": "Barkifacts",
+  "icon": "🐾",
+  "visibility": "private",
+  "owner_scoped": true,
+  "fields": [
+    {
+      "name": "pageTitle",
+      "title": "Page title",
+      "type": "string",
+      "visibility": "private",
+      "description": "The page's title. Stored as pageTitle, not title: `title` is a filterable column every caller may test against."
+    },
+    {
+      "name": "description",
+      "title": "Description",
+      "type": "text",
+      "visibility": "private"
+    },
+    {
+      "name": "icon",
+      "title": "Icon",
+      "type": "string",
+      "visibility": "private"
+    },
+    {
+      "name": "files",
+      "title": "Files",
+      "type": "arrayOf",
+      "visibility": "private",
+      "description": "The page's file manifest. The entry is index.html. Bytes live in the blobstore under the sha256 the server computed.",
+      "of": {
+        "type": "composite",
+        "fields": [
+          {
+            "name": "path",
+            "title": "Path",
+            "type": "string"
+          },
+          {
+            "name": "contentType",
+            "title": "Content type",
+            "type": "string"
+          },
+          {
+            "name": "size",
+            "title": "Size (bytes)",
+            "type": "number"
+          },
+          {
+            "name": "sha256",
+            "title": "SHA-256",
+            "type": "string"
+          }
+        ]
+      }
+    },
+    {
+      "name": "contract",
+      "title": "Runtime contract",
+      "type": "string",
+      "visibility": "private"
+    },
+    {
+      "name": "access",
+      "title": "Who can open it",
+      "type": "string",
+      "visibility": "private",
+      "description": "private (the owner and workspace admins). Sharing is P2."
+    },
+    {
+      "name": "note",
+      "title": "Publish note",
+      "type": "string",
+      "visibility": "private"
+    },
+    {
+      "name": "version",
+      "title": "Version",
+      "type": "number",
+      "visibility": "private",
+      "description": "1 on the first publish; every publish and every rollback adds one."
+    }
+  ]
+}

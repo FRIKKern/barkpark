@@ -718,7 +718,13 @@ defmodule Barkpark.Content.Lifecycle do
   #
   # The "paper" arm is byte-identical to what it was: same query, same
   # `Repo.rollback(:not_found)`, same passthrough for every other type.
-  defp lock_published_row(%Document{id: id}, type) when type in ["paper", "task"] do
+  # Every type's incumbent is locked, not only paper and task: an
+  # `:in_transaction` pre-publish fence of ANY plugin is promised the locked row
+  # (`PrePublishFences`), and a plugin's rev check against an unlocked read is
+  # a race (two publishes over one rev both pass). Barkifact's `ifRev` fence
+  # relies on it. Publishes of one document now serialize; of different
+  # documents, not.
+  defp lock_published_row(%Document{id: id}, _type) do
     Repo.one(from(d in Document, where: d.id == ^id, lock: "FOR UPDATE")) ||
       Repo.rollback(:not_found)
   end

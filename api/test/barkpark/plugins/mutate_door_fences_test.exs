@@ -66,8 +66,15 @@ defmodule Barkpark.Plugins.MutateDoorFencesTest do
     # Plugins-off: exercises the write/publish fences that enabled plugins register
     @tag :requires_plugins
     test "the Registry resolves exactly those four, in that order, under the default load order" do
-      assert Registry.collect_mutate_door_fences() == @fence_order
-      assert MutateDoorFences.list() == @fence_order
+      # Barkifact loads first (alphabetical) and refuses every raw mutation of
+      # a `barkifact` row in both phases; the Tasks guards follow, unchanged.
+      barkifact = [
+        {:before_rev, Barkpark.Plugins.Barkifact.Guard, :refuse_raw_mutation},
+        {:after_claim, Barkpark.Plugins.Barkifact.Guard, :refuse_raw_mutation}
+      ]
+
+      assert Registry.collect_mutate_door_fences() == barkifact ++ @fence_order
+      assert MutateDoorFences.list() == barkifact ++ @fence_order
     end
 
     # Plugins-off: exercises the write/publish fences that enabled plugins register
