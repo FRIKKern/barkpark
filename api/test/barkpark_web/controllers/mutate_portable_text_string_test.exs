@@ -141,4 +141,42 @@ defmodule BarkparkWeb.MutatePortableTextStringTest do
 
     assert_refused(set(c.id, %{"intro" => "<p>changed</p>"}), "intro")
   end
+
+  # A bound block (`fieldName` + `value`) in `blocks` is copied into its
+  # field when the document is stored, so its string is the field's.
+  test "a string sent as a bound block's value is refused, on create and on patch set", c do
+    bound = %{"id" => "k1", "type" => "field-text", "fieldName" => "intro", "value" => "<p>x</p>"}
+
+    assert_refused(mutate([%{"create" => doc(c.id, %{"blocks" => [bound]})}]), "intro")
+    assert stored(c.id, c.ws_id) == nil
+
+    assert_ok(mutate([%{"create" => doc(c.id, %{"title" => "t"})}]))
+    assert_refused(set(c.id, %{"blocks" => [bound]}), "intro")
+    refute is_binary(stored(c.id, c.ws_id)["intro"])
+
+    assert_ok(set(c.id, %{"blocks" => [%{bound | "value" => @blocks}]}))
+    assert stored(c.id, c.ws_id)["intro"] == @blocks
+  end
+
+  test "the document block ops door answers the same 422, naming the field", c do
+    bound = %{"id" => "k1", "type" => "field-text", "fieldName" => "intro", "value" => @blocks}
+    assert_ok(mutate([%{"create" => doc(c.id, %{"blocks" => [bound]})}]))
+
+    {:ok, draft} =
+      Content.get_document("drafts." <> c.id, @type_name, @dataset, workspace_id: c.ws_id)
+
+    op = %{"op" => "patch-block", "id" => "k1", "patch" => %{"value" => "<p>via ops</p>"}}
+
+    resp =
+      scoped_conn()
+      |> put_req_header("authorization", "Bearer #{@token}")
+      |> put_req_header("content-type", "application/json")
+      |> post(
+        "/v1/data/doc/#{@dataset}/#{@type_name}/#{c.id}/ops",
+        Jason.encode!(%{"op" => op, "ifRev" => draft.rev})
+      )
+
+    assert_refused(resp, "intro")
+    assert stored(c.id, c.ws_id)["intro"] == @blocks
+  end
 end

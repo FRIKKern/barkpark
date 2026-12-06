@@ -20,7 +20,8 @@ defmodule Barkpark.Content.PortableTextStrings do
   the field's value on the row the write starts from. A document that already
   holds an HTML string (stored before this rule) keeps taking writes to its
   other fields, and a re-send of the whole document with the same string
-  passes. A blank string is left alone, as the census leaves it.
+  passes. A blank string is left alone, as the census leaves it. A bound
+  block in `blocks` (`fieldName` + `value`) counts as a write to its field.
 
   WHO. A client write: `source: :api` with a caller context, admin or not
   (both HTTP doors set one, `BarkparkWeb.ScopeHelpers.scope_opts/1`).
@@ -34,6 +35,7 @@ defmodule Barkpark.Content.PortableTextStrings do
   alias Barkpark.Content.CanonicalShapes
   alias Barkpark.Content.Document
   alias Barkpark.Content.ShapeMigrations.HtmlRichText
+  alias Barkpark.PortableDoc.Projection
 
   @message "is a Portable Text field: send an array of blocks, not a string"
   @hint ~s(Send the field as Portable Text blocks, e.g. [{"_type":"block","children":[{"_type":"span","text":"…"}]}], or leave it out.)
@@ -47,6 +49,7 @@ defmodule Barkpark.Content.PortableTextStrings do
   @spec check(String.t() | nil, term(), map(), String.t(), keyword()) :: :ok | {:error, term()}
   def check(type, base, merged, dataset, opts) do
     with true <- client_write?(opts) and is_binary(type) and not CanonicalShapes.exempt?(type),
+         merged = as_stored(merged),
          [_ | _] = strings <- strings(merged),
          [_ | _] = fields <- portable_text_fields(type, dataset, opts),
          [_ | _] = names <- Enum.filter(strings, &(&1 in fields)),
@@ -64,8 +67,23 @@ defmodule Barkpark.Content.PortableTextStrings do
       match?(%CallerContext{}, Keyword.get(opts, :caller_context))
   end
 
-  # The keys `merged` holds a non-blank string under, sorted so a refusal
-  # names its fields in one order.
+  # `merged` as the writer will store it: a bound block in `blocks` (one
+  # with a `fieldName`) is copied into `content[fieldName]`, the last one
+  # for a name winning (`PortableDoc.Projection.project/3`). So a string
+  # sent as a bound block's value is judged as one sent in the field.
+  defp as_stored(%{"blocks" => [_ | _] = blocks} = merged) do
+    projected =
+      for b <- blocks,
+          is_map(b) and Projection.bound?(b),
+          into: %{},
+          do: {b["fieldName"], Projection.projected_value(b)}
+
+    Map.merge(merged, projected)
+  end
+
+  defp as_stored(merged), do: merged
+
+  # The keys `merged` holds a non-blank string under.
   defp strings(merged) when is_map(merged) do
     for {key, value} <- merged,
         is_binary(key) and is_binary(value) and String.trim(value) != "",
