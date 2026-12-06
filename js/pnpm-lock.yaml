@@ -421,6 +421,25 @@ importers:
         specifier: ^4.1.0
         version: 4.1.9(@types/node@20.19.39)(@vitest/browser-playwright@4.1.9)(@vitest/coverage-v8@4.1.9)(happy-dom@20.14.5)(jsdom@25.0.1)(msw@2.15.0(@types/node@20.19.39)(typescript@5.9.3))(vite@7.3.5(@types/node@20.19.39)(jiti@2.7.0))
 
+  packages/tui-kit:
+    dependencies:
+      tui:
+        specifier: 0.2.1
+        version: 0.2.1
+    devDependencies:
+      '@types/node':
+        specifier: ^20
+        version: 20.19.39
+      prettier:
+        specifier: ^3.9.9
+        version: 3.9.9
+      typescript:
+        specifier: ^5.6.0
+        version: 5.9.3
+      vitest:
+        specifier: ^4.1.0
+        version: 4.1.9(@types/node@20.19.39)(@vitest/browser-playwright@4.1.9)(@vitest/coverage-v8@4.1.9)(happy-dom@20.14.5)(jsdom@25.0.1)(msw@2.15.0(@types/node@20.19.39)(typescript@5.9.3))(vite@7.3.5(@types/node@20.19.39)(jiti@2.7.0))
+
   test-harnesses/astro-decoy:
     devDependencies:
       '@astrojs/react':
@@ -841,6 +860,7 @@ packages:
 
   '@cloudflare/vitest-pool-workers@0.22.0':
     resolution: {integrity: sha512-OJv/qikkOgxnKxJ5xrLS7zuOLZhc/6iziU+llqZm4tiQf2CJUYwlMuXN68VaWIQebORd1AUx4w6A0oy8XRbuaQ==}
+    deprecated: '@cloudflare/vitest-pool-workers has been renamed to @cloudflare/vitest-plugin. This package will not receive future updates.'
     peerDependencies:
       '@vitest/runner': ^4.1.0
       '@vitest/snapshot': ^4.1.0
@@ -5705,6 +5725,10 @@ packages:
         optional: true
       typescript:
         optional: true
+
+  tui@0.2.1:
+    resolution: {integrity: sha512-8D+S+1k9/FzEWhSBShviLZ+Pevs4mIc0F2q6rkTDxqoroYikhqdRBYr/BhmcN+QrquLBcKyqbMOsknTEQ9dWZA==}
+    engines: {node: '>=24'}
 
   turbo@2.11.5:
     resolution: {integrity: sha512-qLXheqz3TUvJpHIV6MUBwkNkvwKxMVG/QsimyiKT9DfNWPHJ294G/i5nDaH+fbHJt3UH7orubNNxAqYkbUNGAQ==}
@@ -12114,6 +12138,8 @@ snapshots:
       - supports-color
       - tsx
       - yaml
+
+  tui@0.2.1: {}
 
   turbo@2.11.5:
     optionalDependencies:
