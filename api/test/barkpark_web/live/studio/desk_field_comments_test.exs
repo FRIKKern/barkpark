@@ -221,4 +221,17 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     assert html =~ "You don&#39;t have access to do that."
     assert comments(c) == []
   end
+
+  test "a full workspace refuses a comment, as /v1 answers 402, and writes nothing", c do
+    comment_schema!()
+    view = desk(c)
+    ws = Tenancy.get_default_workspace()
+    {:ok, _} = Barkpark.Tenancy.Quota.set_quota(ws, Barkpark.Tenancy.Quota.usage(ws.id))
+
+    html = send_comment(view, "excerpt", "Hello")
+
+    assert html =~ "reached its document quota"
+    assert comments(c) == []
+    assert has_element?(view, "#field-comments-excerpt-button.comment-add")
+  end
 end
