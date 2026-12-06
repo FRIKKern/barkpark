@@ -30,7 +30,7 @@ defmodule BarkparkWeb.MutateController do
 
       case reader_checked(conn, mutations, dataset, opts) do
         {:ok, {tx_id, results}} ->
-          body = %{transactionId: tx_id, results: results}
+          body = %{transactionId: tx_id, results: results_body(results, conn.params)}
           body = if dry_run, do: Map.put(body, :dryRun, true), else: body
 
           # The INFER half of the unscoped-write ruling NAMES the workspace it
@@ -92,6 +92,19 @@ defmodule BarkparkWeb.MutateController do
   defp dry_run_flag(flag) when flag in [true, "true"], do: {:ok, true}
   defp dry_run_flag(flag) when flag in [false, "false"], do: {:ok, false}
   defp dry_run_flag(other), do: {:error, {:invalid_dry_run, other}}
+
+  # `returnDocuments` (@sanity/client's flag), body field or query param.
+  # The client sends `false` and then reads only `id` and `operation` per
+  # result, so a large batch need not carry every rendered document back.
+  # Absent or anything else keeps the document, as before.
+  defp results_body(results, %{"returnDocuments" => flag}) when flag in [false, "false"] do
+    Enum.map(results, fn
+      %{} = result -> Map.delete(result, :document)
+      other -> other
+    end)
+  end
+
+  defp results_body(results, _params), do: results
 
   # `restore` (task-419052f535f92f4b), body field or query param, off by
   # default. `bp import` sends it so a created document is written as it was
@@ -157,7 +170,9 @@ defmodule BarkparkWeb.MutateController do
   # (task-778e3617070bce11). Named in a non-fatal warning, never refused: a
   # 400 here could break clients that send harmless extras.
   # `transactionId`: @sanity/client sends its own; Barkpark mints the id.
-  @known_body_keys ~w(mutations dryRun visibility restore transactionId autoGenerateArrayKeys)
+  # `returnIds`: results always carry each id, so it needs no reading.
+  @known_body_keys ~w(mutations dryRun visibility restore transactionId autoGenerateArrayKeys
+                      returnDocuments returnIds)
 
   defp warn_unknown_keys(%{} = body) do
     case body |> Map.keys() |> Enum.reject(&(&1 in @known_body_keys)) |> Enum.sort() do
