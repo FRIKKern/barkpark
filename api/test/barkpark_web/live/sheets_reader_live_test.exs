@@ -276,6 +276,46 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
     end)
   end
 
+  # Unpublish and publish go through `/v1/data/mutate` (`Content.apply_mutations/3`):
+  # a direct Content call queues its broadcast under the SQL sandbox, so the
+  # reader would never hear it and the test would pass with or without the fix.
+  defp mutate!(op, workspace_id) do
+    {:ok, _} =
+      Content.apply_mutations([op], @dataset, source: :api, workspace_id: workspace_id)
+
+    :ok
+  end
+
+  test "unpublishing an open sheet reloads the tab to the 404, not the old cells",
+       %{conn: conn} do
+    create_draft!("rdr-unpub", one_tab(%{"A1" => %{"v" => "public"}}))
+    doc = publish!("rdr-unpub")
+
+    {:ok, view, html} = live(conn, "/sheets/rdr-unpub")
+    assert html =~ ~s(data-v="public")
+
+    mutate!(%{"unpublish" => %{"id" => "rdr-unpub", "type" => "sheet"}}, doc.workspace_id)
+
+    assert_redirect(view, "/sheets/rdr-unpub")
+    assert_error_sent 404, fn -> get(conn, "/sheets/rdr-unpub") end
+  end
+
+  test "a published rename moves the open tab's title", %{conn: conn} do
+    create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "Old Name"})
+    doc = publish!("rdr-rename")
+
+    {:ok, view, _html} = live(conn, "/sheets/rdr-rename")
+    assert page_title(view) == "Old Name · Barkpark"
+
+    create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "New Name"})
+    mutate!(%{"publish" => %{"id" => "rdr-rename", "type" => "sheet"}}, doc.workspace_id)
+
+    eventually(fn ->
+      assert render(view) =~ "New Name"
+      assert page_title(view) == "New Name · Barkpark"
+    end)
+  end
+
   # ── read-only affordances ───────────────────────────────────────────────────
 
   test "every editing affordance is absent; the tab switcher remains", %{conn: conn} do
