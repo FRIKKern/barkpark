@@ -1,0 +1,1 @@
+{"extends": "../clean/snapshot.json", "doc_id": "page-empty-heading", "set": {"blocks.3.text": "  "}}

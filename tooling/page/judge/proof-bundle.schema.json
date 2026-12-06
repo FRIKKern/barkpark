@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "proof-bundle.schema.json",
+  "title": "Page proof bundle",
+  "description": "What the page judge returns for one revision: every law it checked and the measurements behind them. A page may publish only with status pass.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["doc_id", "rev", "judge_version", "judged_at", "status", "laws", "boxes", "outline", "reading_order", "contrast", "stress", "diffs"],
+  "properties": {
+    "doc_id": { "type": "string" },
+    "rev": { "type": ["integer", "string"] },
+    "judge_version": { "type": "string" },
+    "judged_at": { "type": "string" },
+    "status": { "enum": ["pass", "fail"] },
+    "laws": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["id", "status", "measured", "threshold"],
+      "properties": { "id": { "type": "string" }, "status": { "enum": ["pass", "fail", "accepted"] }, "measured": { "type": "number" }, "threshold": { "type": "number" } }
+    } },
+    "boxes": { "type": "object", "additionalProperties": { "type": "object", "additionalProperties": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["block", "x", "y", "w", "h"],
+      "properties": { "block": { "type": "string" }, "x": { "type": "number" }, "y": { "type": "number" }, "w": { "type": "number" }, "h": { "type": "number" } }
+    } } } },
+    "outline": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["level", "text"],
+      "properties": { "level": { "type": "integer" }, "text": { "type": "string" } }
+    } },
+    "reading_order": { "type": "array", "items": { "type": "string" } },
+    "contrast": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["fg", "bg", "ratio", "min", "where"],
+      "properties": { "fg": { "type": "string" }, "bg": { "type": "string" }, "ratio": { "type": "number" }, "min": { "type": "number" }, "where": { "type": "string" } }
+    } },
+    "stress": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["case", "status"],
+      "properties": { "case": { "type": "string" }, "status": { "enum": ["pass", "fail"] } }
+    } },
+    "diffs": { "type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["frame", "width", "changed_px"],
+      "properties": { "frame": { "type": "string" }, "width": { "type": "integer" }, "changed_px": { "type": "integer" } }
+    } }
+  }
+}

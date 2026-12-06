@@ -1,0 +1,1 @@
+{"extends": "../clean/snapshot.json", "doc_id": "page-contrast", "set": {"colors.0.fg": "#9a9a9a"}}

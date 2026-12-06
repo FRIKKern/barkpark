@@ -1,0 +1,1 @@
+{"extends": "../clean/snapshot.json", "doc_id": "page-missing-alt", "set": {"blocks.1.alt": null}}

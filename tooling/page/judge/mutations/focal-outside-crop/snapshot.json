@@ -1,0 +1,1 @@
+{"extends": "../clean/snapshot.json", "doc_id": "page-focal-outside-crop", "set": {"blocks.1.focal.y": 0.1}}

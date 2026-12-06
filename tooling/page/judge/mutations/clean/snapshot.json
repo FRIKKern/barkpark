@@ -1,0 +1,40 @@
+{
+  "doc_id": "page-clean", "rev": 1, "measured_at": "2026-12-06T00:00:00Z",
+  "blocks": [
+    { "id": "title", "kind": "heading", "level": 1, "text": "Spring list", "section": "hero" },
+    { "id": "cover", "kind": "image", "alt": "Six book covers on a table", "focal": { "x": 0.5, "y": 0.4 }, "section": "hero" },
+    { "id": "intro", "kind": "text", "text": "Six new books this spring.", "section": "body" },
+    { "id": "more", "kind": "heading", "level": 2, "text": "Read more", "section": "body" }
+  ],
+  "reading_order": ["title", "cover", "intro", "more"],
+  "colors": [
+    { "fg": "#1a1a1a", "bg": "#ffffff", "where": "intro" },
+    { "fg": "#ffffff", "bg": "#1a1a1a", "where": "title", "large": true }
+  ],
+  "frames": {
+    "phone": {
+      "320": {
+        "viewport": { "w": 320, "h": 640 }, "scroll_w": 320,
+        "sections": { "hero": { "x": 0, "y": 0, "w": 320, "h": 300 }, "body": { "x": 0, "y": 300, "w": 320, "h": 200 } },
+        "boxes": [
+          { "block": "title", "x": 16, "y": 16, "w": 288, "h": 40, "content_w": 200, "content_h": 36 },
+          { "block": "cover", "x": 16, "y": 72, "w": 288, "h": 200, "crop": { "x": 0.1, "y": 0, "w": 0.8, "h": 1 } },
+          { "block": "intro", "x": 16, "y": 316, "w": 288, "h": 60, "content_w": 280, "content_h": 48 },
+          { "block": "more", "x": 16, "y": 392, "w": 288, "h": 40, "content_w": 120, "content_h": 32 }
+        ]
+      }
+    },
+    "desktop": {
+      "1280": {
+        "viewport": { "w": 1280, "h": 800 }, "scroll_w": 1280,
+        "sections": { "hero": { "x": 0, "y": 0, "w": 1280, "h": 400 }, "body": { "x": 0, "y": 400, "w": 1280, "h": 200 } },
+        "boxes": [
+          { "block": "title", "x": 64, "y": 64, "w": 560, "h": 64, "content_w": 400, "content_h": 56 },
+          { "block": "cover", "x": 656, "y": 32, "w": 560, "h": 336, "crop": { "x": 0, "y": 0.2, "w": 1, "h": 0.6 } },
+          { "block": "intro", "x": 64, "y": 432, "w": 560, "h": 40, "content_w": 500, "content_h": 24 },
+          { "block": "more", "x": 64, "y": 496, "w": 560, "h": 48, "content_w": 180, "content_h": 40 }
+        ]
+      }
+    }
+  }
+}
