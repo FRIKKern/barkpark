@@ -91,7 +91,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
+          ~w(id pane index panes base scope_prefix ops? dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)

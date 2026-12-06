@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.DeskPluginRowsTest do
 
   import Phoenix.LiveViewTest
 
+  alias Barkpark.Accounts
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
@@ -105,7 +106,10 @@ defmodule BarkparkWeb.Studio.DeskPluginRowsTest do
     assert hrefs(desk_html, ~s([data-pane-index="0"] a[data-desk-plugin-link])) == old
   end
 
-  test "with every plugin off, the desk has no plugin row", c do
+  # What with every plugin off must not change: the desk draws no plugin
+  # link and opens no plugin list. (Plugin-owned schemas still in the
+  # dataset keep their own rows, as before: the kill switch's Plugins row.)
+  test "with every plugin off, the desk has no plugin link and no plugin list", c do
     off =
       for %{name: name} <- Barkpark.Plugins.Registry.all(),
           into: %{},
@@ -114,10 +118,57 @@ defmodule BarkparkWeb.Studio.DeskPluginRowsTest do
     {:ok, _} = Tenancy.set_workspace_plugin_settings(c.ws_id, off)
     ticket_schema!()
 
-    {:ok, view, html} = live(c.conn, c.desk)
+    {:ok, _view, html} = live(c.conn, c.desk)
 
     refute html =~ "data-desk-plugin-link"
-    refute has_element?(view, ~s([data-pane-index="0"] a[data-desk-row]), "Plugins")
-    refute has_element?(view, ~s([data-pane-index="0"] a[data-desk-row]), "Tickets")
+    refute html =~ "plugin-doclist-"
+    refute html =~ "plugin-grp-"
+  end
+
+  # Plugins-off: needs Tasks' ops links and the Media plugin's link.
+  @tag :requires_plugins
+  test "a workspace admin without ops sees the old Studio's links, canonical for the scope", c do
+    ws = Barkpark.TenancyFixtures.create_workspace!()
+    proj = Barkpark.TenancyFixtures.create_project!(ws)
+
+    {:ok, _} =
+      Tenancy.set_workspace_plugin_settings(ws.id, %{
+        "media" => %{"enabled" => true, "placement" => "main"}
+      })
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "mediaAsset",
+          "title" => "Media asset",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+        },
+        @dataset,
+        workspace_id: ws.id
+      )
+
+    email = "desk-plugin-rows-#{c.n}@example.com"
+    {:ok, user} = Accounts.register_user(%{email: email, password: "correct-horse-battery"})
+    {:ok, _} = Tenancy.Auth.create_membership(ws.id, user.id, "admin", "user")
+    {:ok, raw} = Accounts.create_user_session_token(user)
+    conn = Plug.Test.init_test_session(Phoenix.ConnTest.recycle(c.conn), %{"user_session" => raw})
+
+    studio = "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio"
+
+    # The root: Tasks' Projects and Fleet are `:ops` pages, and this seat has
+    # no ops, so the old Studio leaves them out.
+    {:ok, _old, old_html} = live(conn, studio)
+    {:ok, _desk, desk_html} = live(conn, studio <> "/_desk")
+    old = hrefs(old_html, ~s(#pane-structure a.nav-plugin-entry))
+    assert old == []
+    assert hrefs(desk_html, ~s([data-pane-index="0"] a[data-desk-plugin-link])) == old
+
+    # The Media list: its Media Library link, written for the scope.
+    {:ok, _old, old_html} = live(conn, studio <> "/media-desk")
+    {:ok, _desk, desk_html} = live(conn, studio <> "/_desk/media-desk")
+    old = hrefs(old_html, "a.nav-plugin-entry")
+    assert old == [studio <> "/media"]
+    assert hrefs(desk_html, ~s([data-pane-index="1"] a[data-desk-plugin-link])) == old
   end
 end
