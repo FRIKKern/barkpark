@@ -112,6 +112,8 @@ defmodule BarkparkWeb.Studio.StudioLive do
 
     socket =
       socket
+      # A desk-default admin's old-shape document URL opens on the desk.
+      |> BarkparkWeb.Studio.DeskDefault.attach_doc_redirect()
       |> reset_read_memo_per_callback()
       # The schema table's version, read at mount and moved by a schema
       # write's broadcast, not once per callback (task-5ebd32518e2aaae4).

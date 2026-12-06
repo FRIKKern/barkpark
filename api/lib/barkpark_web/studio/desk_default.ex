@@ -16,12 +16,22 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   The landing redirects all ask here: `StudioRedirectController`
   (`/`, `/studio`, `/studio/:dataset`, post-login, `/w/:ws`),
   `GrantController` (grant claim) and `InvitationPageController` (accept).
-  Only the root moves. A link to a document or a page under the root keeps its
-  path.
+  Only the root moves. A link to a page under the root keeps its path.
+
+  A link to a document in the old shape (`…/studio/<type>/<id>`,
+  `…/studio/<list>/<type>/<id>`) opens the same document on the desk for a
+  caller who would land there: `attach_doc_redirect/1`, on `StudioLive`'s
+  mount. It looks at the URL the page opened with, never at a move inside
+  the old Studio, so the old Studio stays usable behind its link.
   """
+
+  import Phoenix.LiveView, only: [attach_hook: 4, detach_hook: 3, push_navigate: 2]
 
   alias Barkpark.Tenancy.Workspace
   alias BarkparkWeb.Studio.Caps
+  alias BarkparkWeb.Studio.StudioLive.Paths
+
+  @doc_hook :desk_default_doc
 
   @desk "/_desk"
 
@@ -54,4 +64,49 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   def landing(studio_root, workspace, assigns) when is_binary(studio_root) do
     if desk?(workspace, assigns), do: studio_root <> @desk, else: studio_root
   end
+
+  @doc """
+  On `StudioLive`'s own mount (not the desk's, which mounts it too): when the
+  workspace's switch is on and the page's admin seat holds (`shares_admin?`,
+  the desk's own gate), the first `handle_params` sends an old-shape document
+  URL to the same document on the desk, query kept (`Paths.desk_doc_path/4`).
+  The hook then takes itself off, so a move inside the old Studio stays there.
+  """
+  @spec attach_doc_redirect(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def attach_doc_redirect(%{view: BarkparkWeb.Studio.StudioLive, assigns: assigns} = socket) do
+    if on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true,
+      do: attach_hook(socket, @doc_hook, :handle_params, &doc_redirect/3),
+      else: socket
+  end
+
+  def attach_doc_redirect(socket), do: socket
+
+  defp doc_redirect(params, uri, socket) do
+    socket = detach_hook(socket, @doc_hook, :handle_params)
+
+    with [_ | _] = segments <- params["path"],
+         dataset when is_binary(dataset) <- params["dataset"],
+         {:ok, to} <-
+           Paths.desk_doc_path(
+             socket.assigns[:scope_prefix],
+             segments,
+             dataset,
+             &type?(&1, dataset, socket)
+           ) do
+      {:halt, push_navigate(socket, to: with_query(to, URI.parse(uri).query))}
+    else
+      _ -> {:cont, socket}
+    end
+  end
+
+  # A document type in this dataset, read in the page's scope.
+  defp type?(type, dataset, socket) do
+    match?(
+      {:ok, _schema},
+      Barkpark.Content.resolve_schema(type, dataset, BarkparkWeb.ScopeHelpers.scope_opts(socket))
+    )
+  end
+
+  defp with_query(path, query) when query in [nil, ""], do: path
+  defp with_query(path, query), do: path <> "?" <> query
 end
