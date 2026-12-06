@@ -115,7 +115,9 @@ function levenshtein(a: string, b: string): number {
 /* ── human typo model: keyboard adjacency + a mini-phonetic key ───────────── */
 
 /** QWERTY neighbour map — a substitution between adjacent keys is a far likelier
- * slip than a random one, so it costs less below. Built once from the rows. */
+ * slip than a random one, so it costs less below. Built once from the rows. Each
+ * row sits half a key right of the one above, so a key touches (r-1,c),(r-1,c+1)
+ * above and (r+1,c-1),(r+1,c) below: s touches w, e, z and x, not q or c. */
 const KEY_NEIGHBORS: Map<string, Set<string>> = (() => {
   const rows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
   const at = (r: number, c: number) => (rows[r] ? rows[r][c] : undefined);
@@ -126,8 +128,8 @@ const KEY_NEIGHBORS: Map<string, Set<string>> = (() => {
       const set = m.get(k) ?? new Set<string>();
       for (const [rr, cc] of [
         [r, c - 1], [r, c + 1],
-        [r - 1, c - 1], [r - 1, c],
-        [r + 1, c], [r + 1, c + 1],
+        [r - 1, c], [r - 1, c + 1],
+        [r + 1, c - 1], [r + 1, c],
       ]) {
         const n = at(rr, cc);
         if (n) set.add(n);
