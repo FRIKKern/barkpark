@@ -1,0 +1,79 @@
+name: studio-tui
+
+# The Studio TUI's usability walks: the eight jobs a new user does (open, edit the title, switch
+# field group, publish, back, search, new post, switch dataset), each by keyboard alone and by mouse
+# alone at 120x40 and 80x24, plus a hit-test that every visible control takes a click
+# (js/packages/studio-tui/test/walk.test.ts, CONTRACT in its README). Fast: one package, about a
+# minute. The path decision is made at job level by a plan step, never by a workflow-level `paths:`
+# key, so the check renders on every PR (see go-tests.yml, THE SKIP SHIM).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: studio-tui-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: "Studio TUI plan (does this change touch it)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.touch.outputs.run }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '2' }}
+      - name: "Studio TUI: did this change touch it or the kit under it?"
+        id: touch
+        run: |
+          set +e
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            files=$(git diff --name-only --no-renames "origin/${{ github.base_ref }}...HEAD")
+          else
+            files=$(git diff --name-only --no-renames HEAD^ HEAD)
+          fi
+          status=$?
+          set -e
+          if [ "$status" -ne 0 ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "studio-tui: diff unknown (status $status), running the walks"; exit 0
+          fi
+          if printf '%s\n' "$files" | grep -qE '^(js/packages/studio-tui/|js/packages/tui-kit/|api/priv/barkui/|design/barkui-tui\.json$|js/pnpm-lock\.yaml$|\.github/workflows/studio-tui\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"; echo "studio-tui: touched, running the walks"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"; echo "studio-tui: not touched, skipping the walks"
+          fi
+
+  walks:
+    name: "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)"
+    needs: plan
+    if: needs.plan.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - name: Setup Node 24 (tui and the kit need it)
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+          cache-dependency-path: js/pnpm-lock.yaml
+      - name: Install the Studio TUI and the kit only
+        run: pnpm install --frozen-lockfile --filter "@barkpark/studio-tui..."
+      - name: Typecheck
+        run: pnpm --filter @barkpark/studio-tui typecheck
+      - name: "Walks and hit-test"
+        run: pnpm --filter @barkpark/studio-tui test
