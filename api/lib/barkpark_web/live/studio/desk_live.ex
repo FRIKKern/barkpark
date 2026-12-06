@@ -852,6 +852,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
+      actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
+      write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it
