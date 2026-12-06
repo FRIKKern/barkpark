@@ -20,7 +20,9 @@ defmodule Mix.Tasks.Barkpark.Codelists.Seed do
 
   ## Issue versioning
 
-  `--issue` is required. Re-running with the same issue is a no-op
+  The issue comes from the snapshot's own `<IssueNumber>`. `--issue` is
+  needed only for a file that does not state one; when both are present
+  and differ, seeding is refused. Re-running with the same issue is a no-op
   (idempotent re-registration). Re-running with a *different* issue
   inserts a new codelist row alongside the previous one — issue 73 and
   issue 74 of the same list_id can coexist.
@@ -56,10 +58,6 @@ defmodule Mix.Tasks.Barkpark.Codelists.Seed do
     plugin = Keyword.get(opts, :plugin, "onixedit")
     issue = Keyword.get(opts, :issue) || Keyword.get(opts, :version)
 
-    if is_nil(issue) or issue == "" do
-      Mix.raise("--issue VERSION is required (e.g. --issue 73)")
-    end
-
     source =
       case EDItEUR.resolve_source(plugin: plugin, source: Keyword.get(opts, :source)) do
         {:ok, path} ->
@@ -70,7 +68,8 @@ defmodule Mix.Tasks.Barkpark.Codelists.Seed do
           exit({:shutdown, 1})
       end
 
-    Mix.shell().info("==> seeding codelists for #{plugin} from #{source} (issue #{issue})")
+    issue_label = issue || "from file"
+    Mix.shell().info("==> seeding codelists for #{plugin} from #{source} (issue #{issue_label})")
 
     Mix.Task.run("app.start")
 

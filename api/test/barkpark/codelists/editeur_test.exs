@@ -6,6 +6,7 @@ defmodule Barkpark.Codelists.EDItEURTest do
   alias Barkpark.Content.Codelists.{Codelist, Translation, Value}
 
   @fixture Path.expand("../../fixtures/codelists/synthetic.xml", __DIR__)
+  @real_shape Path.expand("../../fixtures/codelists/real-shape-issue-74.xml", __DIR__)
 
   describe "parse_xml/2" do
     test "parses every CodeList in the fixture" do
@@ -19,10 +20,16 @@ defmodule Barkpark.Codelists.EDItEURTest do
                "onixedit:list_7"
              ]
 
-      # Synthetic IssueNumber is on the root element only (matching the real
-      # EDItEUR shape), so per-list issue is nil and the caller must supply
-      # one via `--issue` / `seed/2` opts.
+      # The synthetic fixture has no <IssueNumber> element (only a root
+      # attribute, which no real snapshot carries), so the caller must
+      # supply the issue via `--issue` / `seed/2` opts.
       assert Enum.all?(lists, &is_nil(&1.issue))
+    end
+
+    test "reads the issue from the table-level <IssueNumber>, not the per-list ones" do
+      assert {:ok, lists} = EDItEUR.parse_xml(@real_shape)
+      assert Enum.map(lists, & &1.list_id) == ["onixedit:list_1", "onixedit:list_7"]
+      assert Enum.all?(lists, &(&1.issue == "74"))
     end
 
     test "extracts multi-language Description elements when present" do
@@ -141,6 +148,29 @@ defmodule Barkpark.Codelists.EDItEURTest do
     end
   end
 
+  describe "seed/2 — the snapshot's own issue" do
+    test "without :issue, registers the issue written in the file" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+      assert {:ok, _} = EDItEUR.seed(parsed)
+
+      assert ["74"] = issues_for("onixedit:list_1")
+    end
+
+    test "an :issue that agrees with the file is accepted" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+      assert {:ok, _} = EDItEUR.seed(parsed, issue: 74)
+
+      assert ["74"] = issues_for("onixedit:list_1")
+    end
+
+    test "an :issue that contradicts the file is refused and registers nothing" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+
+      assert {:error, {:issue_mismatch, "74", "73"}} = EDItEUR.seed(parsed, issue: "73")
+      assert [] = issues_for("onixedit:list_1")
+    end
+  end
+
   describe "resolve_source/1" do
     test "argument wins over env wins over plugin settings" do
       System.put_env("BARKPARK_ONIX_CODELIST_PATH", "/from/env.xml")
@@ -161,6 +191,14 @@ defmodule Barkpark.Codelists.EDItEURTest do
   end
 
   # ── Helpers ────────────────────────────────────────────────────────────
+
+  defp issues_for(list_id) do
+    Codelist
+    |> where([c], c.plugin_name == "onixedit" and c.list_id == ^list_id)
+    |> Repo.all()
+    |> Enum.map(& &1.issue)
+    |> Enum.sort()
+  end
 
   defp registry_counts(plugin, issue) do
     codelists =

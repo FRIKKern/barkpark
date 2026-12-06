@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Real-shape EDItEUR header: the snapshot states its issue once, as the
+  first <IssueNumber> element under <ONIXCodeTable>. Each <CodeList> and
+  <Code> carries its own <IssueNumber> (the issue that introduced it).
+  Not real codes; tests only.
+-->
+<ONIXCodeTable>
+	<IssueNumber>74</IssueNumber>
+	<CodeList>
+		<CodeListNumber>1</CodeListNumber>
+		<CodeListDescription>Notification or update type</CodeListDescription>
+		<IssueNumber>0</IssueNumber>
+		<Code>
+			<CodeValue>01</CodeValue>
+			<CodeDescription>Early notification</CodeDescription>
+			<IssueNumber>0</IssueNumber>
+			<ModifiedNumber/>
+			<DeprecatedNumber/>
+		</Code>
+	</CodeList>
+	<CodeList>
+		<CodeListNumber>7</CodeListNumber>
+		<CodeListDescription>Product form detail</CodeListDescription>
+		<IssueNumber>3</IssueNumber>
+		<Code>
+			<CodeValue>EB</CodeValue>
+			<CodeDescription>Digital download</CodeDescription>
+			<IssueNumber>9</IssueNumber>
+			<ModifiedNumber/>
+			<DeprecatedNumber/>
+		</Code>
+	</CodeList>
+</ONIXCodeTable>

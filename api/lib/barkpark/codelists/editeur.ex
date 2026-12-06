@@ -64,6 +64,10 @@ defmodule Barkpark.Codelists.EDItEUR do
   @bundled_issue "73"
   @bundled_filename "onix-issue-73.xml"
 
+  # How far `table_issue/1` reads looking for the first `<CodeList>` (the
+  # bundled snapshot's header is about 12 KB).
+  @header_scan_bytes 1_048_576
+
   # ── Bundled Thema fixture (Task barkpark-ufw) ───────────────────────────
   #
   # `seed_thema/1` reads the checked-in EDItEUR Thema JSON snapshot at
@@ -128,6 +132,9 @@ defmodule Barkpark.Codelists.EDItEUR do
             |> SweetXml.stream_tags(:CodeList, discard: [:CodeList])
             |> Enum.flat_map(fn {:CodeList, element} -> parse_list(element, plugin) end)
 
+          issue = table_issue(path)
+          lists = Enum.map(lists, &%{&1 | issue: issue})
+
           {:ok, lists}
         rescue
           e -> {:error, {:parse_failed, Exception.message(e)}}
@@ -149,25 +156,30 @@ defmodule Barkpark.Codelists.EDItEUR do
   ## Options
 
     * `:plugin` — plugin discriminator. Defaults to `"onixedit"`.
-    * `:issue` — overrides the per-list `issue` field. When the parser
-      could not extract `issue` from the XML (older EDItEUR exports omit
-      a Version attribute), the caller must pass this.
+    * `:issue` — the issue to file the lists under. Used when the parser
+      found no `<IssueNumber>` in the snapshot; when it did, the two must
+      agree or seeding returns `{:error, {:issue_mismatch, file_issue, given}}`
+      and registers nothing.
   """
   @spec seed([parsed_list()], keyword()) :: {:ok, [String.t()]} | {:error, term()}
   def seed(parsed, opts \\ []) when is_list(parsed) do
     plugin = Keyword.get(opts, :plugin, @plugin_default)
-    fallback_issue = Keyword.get(opts, :issue)
+    given_issue = opts |> Keyword.get(:issue) |> issue_string()
 
     Enum.reduce_while(parsed, {:ok, []}, fn list, {:ok, acc} ->
-      issue = list.issue || fallback_issue
+      file_issue = issue_string(list.issue)
+      issue = file_issue || given_issue
 
       cond do
+        file_issue && given_issue && file_issue != given_issue ->
+          {:halt, {:error, {:issue_mismatch, file_issue, given_issue}}}
+
         is_nil(issue) ->
           {:halt, {:error, {:missing_issue, list.list_id}}}
 
         true ->
           attrs = %{
-            issue: to_string(issue),
+            issue: issue,
             name: list.name,
             values: list.values
           }
@@ -495,7 +507,6 @@ defmodule Barkpark.Codelists.EDItEUR do
       []
     else
       list_name = element |> xpath(~x"./CodeListDescription/text()"s) |> trim_or_nil()
-      issue = element |> xpath(~x"./@IssueNumber"s) |> trim_or_nil()
 
       flat =
         element
@@ -508,13 +519,43 @@ defmodule Barkpark.Codelists.EDItEUR do
         %{
           list_id: list_id_for(list_number),
           list_number: list_number,
-          issue: issue,
+          issue: nil,
           name: list_name,
           values: build_tree(flat)
         }
       ]
     end
   end
+
+  # A real EDItEUR snapshot states its issue once, as the first child of
+  # `<ONIXCodeTable>` (`<IssueNumber>73</IssueNumber>`). Every `<CodeList>`
+  # and `<Code>` carries its own `<IssueNumber>` too — the issue that
+  # introduced it — so only the header before the first `<CodeList>` is read.
+  # Same operator-supplied, already-checked path as `parse_xml/2`.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp table_issue(path) do
+    header =
+      path
+      |> File.stream!([], 64 * 1024)
+      |> Enum.reduce_while("", fn chunk, acc ->
+        acc = acc <> chunk
+
+        case :binary.split(acc, "<CodeList") do
+          [head, _] -> {:halt, head}
+          [_] when byte_size(acc) > @header_scan_bytes -> {:halt, acc}
+          [_] -> {:cont, acc}
+        end
+      end)
+      |> then(&Regex.replace(~r/<!--.*?-->/s, &1, ""))
+
+    case Regex.run(~r{<IssueNumber>\s*([^<\s]+)\s*</IssueNumber>}, header) do
+      [_, issue] -> issue
+      nil -> nil
+    end
+  end
+
+  defp issue_string(nil), do: nil
+  defp issue_string(issue), do: issue |> to_string() |> trim_or_nil()
 
   defp parse_code(code_el, position) do
     value = code_el |> xpath(~x"./CodeValue/text()"s) |> trim_or_nil()
