@@ -11,13 +11,15 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   write-capable socket keeps the raw read, because an editor's form must
   hold every field it will save back.
 
-  Three forms are drawn this way:
+  Four views are drawn this way:
 
     * the Studio's editor (`Shared.rebuild_panes/1`, `editor/2`);
     * the desk's published view (`Desk.PublishedView`, `doc/3`);
-    * an old revision on the desk (`Desk.RevisionView`, `doc/3`).
+    * an old revision on the desk (`Desk.RevisionView`, `doc/3`);
+    * the desk's Review changes diff (`Desk.ReviewChanges`, `docs/3`): the
+      draft, the published version and old revisions (task-a22c68296c66f720).
 
-  The two desk views are read-only, but a viewer who reaches them (a seat
+  The desk views are read-only, but a viewer who reaches them (a seat
   cut to read-only while the desk is open) must not read more there than
   the editor shows it (task-1c01f91f5bf0c446).
   """
@@ -47,6 +49,16 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   """
   def doc(%{} = doc, schema, socket) do
     if Paper.write_denied?(socket), do: redact(doc, schema, socket), else: doc
+  end
+
+  @doc """
+  `doc/3` over several stored versions with one viewer check; a `nil`
+  (no published version) stays `nil`.
+  """
+  def docs(docs, schema, socket) when is_list(docs) do
+    if Paper.write_denied?(socket),
+      do: Enum.map(docs, &(&1 && redact(&1, schema, socket))),
+      else: docs
   end
 
   defp redact(doc, schema, socket) do
