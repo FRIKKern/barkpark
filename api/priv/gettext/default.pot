@@ -16341,3 +16341,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "Are you sure you want to discard all changes since last published?"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} was published"
+msgstr ""
