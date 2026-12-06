@@ -555,7 +555,9 @@ export const LAYER_CASES = [
     layers: true,
     plant: skipsFrom,
     css: [
-      '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); }',
+      // An item is a knit box, whose cut lays out its own background layers (base.css); the plant names its own size and
+      // place so it covers the item whatever those are.
+      '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); background-size: 100% 100%; background-position: 0 0; }',
       `#menu-page-archive { background-image: ${BLACK}; background-size: 100% 100%; }`,
       `${MENU_BOX} { opacity: 0.9; }`,
       FAINT('menu-page-duplicate'),
