@@ -1562,9 +1562,7 @@
         if (a && (!a.isConnected || !a.getAttribute("data-tip"))) hook._hideTip();
         else if (a && line && line.firstChild.nodeValue !== a.getAttribute("data-tip")) drawTip(root.ownerDocument, a, hook._tip.y);
       });
-      hook._tipUrl = function () {
-        if (hook._tip.anchor && hook._tip.path !== window.location.pathname) hook._hideTip();
-      };
+      hook._tipUrl = function () { if (hook._tip.anchor && hook._tip.path !== window.location.pathname) hook._hideTip(); };
       root.addEventListener("pointerover", hook._showTip);
       root.addEventListener("focusin", hook._showTip);
       root.addEventListener("pointerout", hook._leaveTip);
