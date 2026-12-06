@@ -127,7 +127,7 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert has_element?(view, @panel)
   end
 
-  # axe's aria-valid-attr-value (panes-list.spec.ts:22, F13): aria-controls
+  # axe's aria-valid-attr-value (J01 J02 in panes-list.spec, F13): aria-controls
   # names the sidebar only while it is in the page.
   test "the Tasks button names the sidebar in aria-controls only while it is drawn", c do
     {:ok, view, _html} = live(c.conn, c.base)
