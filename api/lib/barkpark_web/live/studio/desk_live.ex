@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
@@ -579,6 +580,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # A field's comment composer's send (`FieldComments`).
   def handle_event("desk-comment-post" = event, params, socket),
     do: FieldComments.handle_event(event, params, socket)
+
+  # The Comments inspector: its Open / Resolved, the field a count opened
+  # it at, and a thread's Resolve and Re-open (`CommentsPanel`).
+  def handle_event("desk-comments-" <> _ = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
+
+  def handle_event("desk-comment-state" = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
 
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),

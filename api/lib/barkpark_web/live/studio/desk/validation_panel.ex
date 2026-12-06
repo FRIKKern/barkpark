@@ -378,7 +378,7 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
             class="problem"
             data-level={problem.level}
             data-desk-problem={problem.path}
-            phx-click={pick(problem, assigns)}
+            phx-click={goto(problem, assigns)}
           >
             <span class="error-icon" data-level={problem.level} aria-hidden="true"><.glyph level={problem.level} /></span>
             <span>
@@ -392,11 +392,15 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     """
   end
 
-  # Picking a problem, as the TanStack Studio's `goTo`: the field's own group
-  # when a group is chosen and it is another one (All fields for a field in
-  # none), the field's path in the URL, and the jump itself in the browser
-  # once the field is drawn.
-  defp pick(problem, assigns) do
+  @doc """
+  The jump to a field, as the TanStack Studio's `goTo`: the field's own
+  group when a group is chosen and it is another one (All fields for a field
+  in none), the field's path in the URL, and the jump itself in the browser
+  once the field is drawn. `assigns` carries the pane's `chain`, `index`,
+  `base`, `perspective` and chosen `group`. Picking a problem here, and a
+  comment's field in `CommentsPanel`.
+  """
+  def goto(problem, assigns) do
     to =
       patch(
         assigns.chain,

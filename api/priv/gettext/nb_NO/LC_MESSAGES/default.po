@@ -16373,3 +16373,74 @@ msgstr "Send kommentar"
 #, elixir-autogen, elixir-format
 msgid "Failed to send."
 msgstr "Klarte ikke å sende."
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Comments"
+msgstr "Kommentarer"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Close comments"
+msgstr "Lukk kommentarer"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgctxt "comment status"
+msgid "Open"
+msgstr "Åpen"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Resolved"
+msgstr "Løst"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Resolved comments"
+msgstr "Løste kommentarer"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "No open comments yet"
+msgstr "Ingen åpne kommentarer ennå"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "No resolved comments yet"
+msgstr "Ingen løste kommentarer ennå"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Open comments on this document will be shown here."
+msgstr "Åpne kommentarer på dette dokumentet vil bli vist her."
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Resolved comments on this document will be shown here."
+msgstr "Løste kommentarer på dette dokumentet vil bli vist her."
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Go to %{field} field"
+msgstr "Gå til %{field}-feltet"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Re-open"
+msgstr "Gjenåpne"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Mark comment as resolved"
+msgstr "Merk kommentar som løst"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Mark as resolved"
+msgstr "Merk som løst"
+
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Could not update the comment"
+msgstr "Kunne ikke oppdatere kommentaren"

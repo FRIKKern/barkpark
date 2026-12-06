@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   require Logger
 
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
@@ -681,12 +682,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # What the URL asks for that the pane does not draw (`PaneComponent`). The
   # Incoming references and Validation inspectors are drawn, so their
   # `inspect` is not left out.
-  # So are History and the revision it shows (`HistoryPanel`, `RevisionView`).
+  # So are History and the revision it shows (`HistoryPanel`, `RevisionView`),
+  # and Comments where the dataset has the comment schema (`CommentsPanel`).
   defp left_out(pane, assigns) do
     pane =
-      if IncomingRefs.open?(pane) or ValidationPanel.open?(pane) or HistoryPanel.open?(pane),
-        do: Map.delete(pane, :inspect),
-        else: pane
+      if IncomingRefs.open?(pane) or ValidationPanel.open?(pane) or HistoryPanel.open?(pane) or
+           (CommentsPanel.open?(pane) and CommentsPanel.on?(assigns)),
+         do: Map.delete(pane, :inspect),
+         else: pane
 
     pane =
       if RevisionView.shown?(assigns) or RevisionView.missing?(assigns),
@@ -830,6 +833,16 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <ValidationPanel.button
           id={"#{@view.id}-validation-button"}
           problems={@desk_problems}
+          pane={@view.pane}
+          chain={@chain}
+          index={@view.index}
+          base={@base}
+          perspective={Panes.perspective(assigns[:desk_uri])}
+        />
+        <%!-- Sanity's Comments, where TanStack has it: after Validation. --%>
+        <CommentsPanel.button
+          :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc]) and CommentsPanel.on?(assigns)}
+          id={"#{@view.id}-comments-button"}
           pane={@view.pane}
           chain={@chain}
           index={@view.index}
@@ -1071,6 +1084,18 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           schema={assigns[:editor_schema]}
           nav_group={assigns[:nav_group]}
           form={assigns[:editor_form]}
+        />
+        <%!-- The Comments inspector (`CommentsPanel`), in the same place. --%>
+        <CommentsPanel.holder
+          :if={!@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc]) and CommentsPanel.on?(assigns)}
+          id={"#{@view.id}-comments"}
+          button={"#{@view.id}-comments-button"}
+          parent={assigns}
+          pane={@view.pane}
+          chain={@chain}
+          index={@view.index}
+          base={@base}
+          perspective={Panes.perspective(assigns[:desk_uri])}
         />
         <%!-- The desk's own dialogs for the Studio's document actions
               (`DocDialog`): the Studio's handlers open and close them. The

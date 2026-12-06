@@ -183,6 +183,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-toggle-edit bulk-clear shares-close item-share-close
     airdrop-close airdrop-suggest
     access-open access-close desk-schedule-close
+    desk-comments-status desk-comments-focus
   )
 
   # Held-capability share flows — the handler + Access.mint/2 re-check
@@ -243,7 +244,7 @@ defmodule BarkparkWeb.Studio.Caps do
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add
     paper-insert-master paper-detach-master paper-pin-master
-    desk-comment-post
+    desk-comment-post desk-comment-state
   )
 
   @doc """

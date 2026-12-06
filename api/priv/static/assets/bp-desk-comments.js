@@ -10,7 +10,9 @@
 // SEND. Enter sends, Shift+Enter is a new line, as TanStack's composer. An
 // empty text sends nothing. The server answers `desk:comment-posted` with
 // the field: the composer closes and empties, and the focus goes to the
-// field's button, which is now the count of its open threads.
+// field's button, which is now the count of its open threads. The server
+// opens the Comments inspector (`CommentsPanel`) at the field; its threads
+// are scrolled into view once drawn, as they are after a count's click.
 //
 // A document-level listener, no phx-hook. bp-desk-field-actions.js loads it
 // (the address is on the desk's root, `data-desk-comments`).
@@ -64,6 +66,18 @@
     if (text.value.trim() && text.form) text.form.requestSubmit();
   });
 
+  // The Comments inspector shows the field's threads: scrolled to once drawn.
+  function reveal(name, tries) {
+    var group = doc.querySelector("[data-desk-comments-panel] .dk-comment-group[data-field='" + (window.CSS && CSS.escape ? CSS.escape(name) : name) + "']");
+    if (group) return group.scrollIntoView({ block: "nearest" });
+    if (tries > 0) window.setTimeout(function () { reveal(name, tries - 1); }, 50);
+  }
+
+  doc.addEventListener("click", function (event) {
+    var count = event.target.closest ? event.target.closest(".field-comments > .comment-count[data-desk-comment-field]") : null;
+    if (count) reveal(count.getAttribute("data-desk-comment-field"), 20);
+  });
+
   window.addEventListener("phx:desk:comment-posted", function (event) {
     var box = composer();
     var name = event.detail && event.detail.field;
@@ -75,6 +89,7 @@
     window.requestAnimationFrame(function () {
       var button = doc.getElementById("field-comments-" + name + "-button");
       if (button) button.focus();
+      reveal(name, 20);
     });
   });
 })();

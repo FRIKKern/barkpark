@@ -74,7 +74,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         class="comment-count"
         aria-label={gettext("Open comments")}
         title={ngettext("View comment", "View comments", @count)}
-        phx-click={@href && JS.patch(@href)}
+        phx-click={@href && "desk-comments-focus" |> JS.push(value: %{field: @name}) |> JS.patch(@href)}
         data-desk-comment-field={@name}
       ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
       <button
@@ -155,6 +155,13 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
   defp href(_assigns), do: nil
 
+  defp open_panel(socket) do
+    case href(socket.assigns) do
+      nil -> socket
+      to -> Phoenix.LiveView.push_patch(socket, to: to)
+    end
+  end
+
   # ── Threads ────────────────────────────────────────────────────────────────
 
   @doc """
@@ -168,16 +175,21 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
     case socket.assigns[:desk_comments] do
       %{key: ^key} -> socket
-      _ -> assign(socket, :desk_comments, read(socket, key))
+      %{key: {^doc, _}} -> assign(socket, :desk_comments, read(socket, key))
+      _ -> socket |> assign(:desk_comments, read(socket, key)) |> forget()
     end
   end
 
-  def follow(socket), do: assign(socket, :desk_comments, nil)
+  def follow(socket), do: socket |> assign(:desk_comments, nil) |> forget()
+
+  # Another document: the inspector starts on Open, at no field, as
+  # TanStack's panel does when it mounts for a document.
+  defp forget(socket), do: assign(socket, desk_comment_field: nil, desk_comments_status: "open")
 
   defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
   defp schema?(_assigns), do: false
 
-  defp read(_socket, {_doc, false} = key), do: %{key: key, on: false, open: %{}}
+  defp read(_socket, {_doc, false} = key), do: %{key: key, on: false, open: %{}, threads: []}
 
   defp read(socket, {{dataset, type, id}, true} = key) do
     opts =
@@ -185,26 +197,71 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         [
           perspective: :drafts,
           limit: @limit,
+          order: :created_at_asc,
           filter_map: %{"documentId" => DraftId.published_id(id)}
         ]
 
-    open = @type_name |> Content.list_documents(dataset, opts) |> open_counts(type)
-    %{key: key, on: true, open: open}
+    threads = @type_name |> Content.list_documents(dataset, opts) |> threads_of(type)
+
+    open =
+      threads
+      |> Enum.filter(&(&1.state == "open"))
+      |> Enum.frequencies_by(& &1.field)
+
+    %{key: key, on: true, open: open, threads: threads}
   end
 
-  # Per field, its open threads: the roots (no `parentCommentId`) on this
-  # document type, whose state is open (none is open, as TanStack reads it).
-  defp open_counts(docs, type) do
-    docs
-    |> Enum.map(&(&1.content || %{}))
-    |> Enum.filter(fn c ->
-      c["documentType"] == type and blank?(c["parentCommentId"]) and
-        (c["state"] || "open") == "open" and is_binary(c["fieldPath"])
-    end)
-    |> Enum.frequencies_by(& &1["fieldPath"])
+  @doc "The threads read again, after a write of this socket's own."
+  def refresh(%{assigns: %{desk_comments: %{key: key}}} = socket),
+    do: assign(socket, :desk_comments, read(socket, key))
+
+  def refresh(socket), do: follow(socket)
+
+  # The document's threads, oldest first, as TanStack's `threadsOf`: each
+  # root (no `parentCommentId`) on this document type with its replies. A
+  # root's state is open unless it says resolved.
+  defp threads_of(docs, type) do
+    comments =
+      for doc <- docs,
+          c = doc.content || %{},
+          c["documentType"] == type,
+          do: comment_of(doc.doc_id, c)
+
+    replies = comments |> Enum.reject(&blank?(&1.parent)) |> Enum.group_by(& &1.parent)
+
+    for c <- comments, blank?(c.parent), is_binary(c.field) do
+      c
+      |> Map.put(:state, if(c.state == "resolved", do: "resolved", else: "open"))
+      |> Map.put(:replies, Map.get(replies, c.id, []))
+    end
+  end
+
+  defp comment_of(doc_id, c) do
+    %{
+      id: DraftId.published_id(to_string(doc_id)),
+      field: c["fieldPath"],
+      parent: c["parentCommentId"],
+      state: c["state"],
+      message: to_string(c["message"] || ""),
+      author: c["authorEmail"],
+      created_at: c["createdAt"]
+    }
   end
 
   defp blank?(value), do: value in [nil, ""]
+
+  @doc "A top-level field's title in the open document's form, by its name."
+  def field_title(%{editor_schema: %{fields: fields}}, name) do
+    case Enum.find(List.wrap(fields), &(is_map(&1) and &1["name"] == name)) do
+      %{"title" => title} when is_binary(title) and title != "" -> title
+      _ -> fallback_title(name)
+    end
+  end
+
+  def field_title(_assigns, name), do: fallback_title(name)
+
+  defp fallback_title("title"), do: gettext("Title")
+  defp fallback_title(name), do: name
 
   # ── The post ───────────────────────────────────────────────────────────────
 
@@ -230,11 +287,14 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       batch = [%{"create" => doc}, %{"publish" => %{"id" => comment_id, "type" => @type_name}}]
 
       case Content.apply_mutations(batch, dataset, Shared.hook_opts(socket)) do
+        # Sanity's: the composer closes, and the Comments inspector shows
+        # the new thread at its field (`CommentsPanel`).
         {:ok, _} ->
           {:noreply,
            socket
-           |> assign(:desk_comments, nil)
-           |> follow()
+           |> refresh()
+           |> assign(:desk_comment_field, name)
+           |> open_panel()
            |> push_event(@posted, %{field: name})}
 
         _ ->
