@@ -415,6 +415,22 @@ test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
     assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
   }
   assert.equal(screenCommand("command -v setsid").ok, true);
+  // stale round-5 review: remote hops, curl abbreviations, go tool-flag writes, tree 1.x
+  for (const cmd of [
+    "systemctl -H deploy@host.example status x",
+    "docker -H tcp://host.example:2375 ps",
+    "docker --context ctx info",
+    "journalctl -H host.example",
+    "curl -s -o /dev/null --dump-he /tmp/MARK https://example.com/",
+    "curl --req POST https://example.com/",
+    "curl --data-b x https://example.com/",
+    "curl --engine /tmp/x.so https://example.com/",
+    "go test . -args -test.testlogfile=/tmp/MARK",
+    "go test -gcflags=-cpuprofile=/tmp/MARK .",
+    "tree -Lo 1 /tmp/MARK",
+  ]) {
+    assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
+  }
   for (const cmd of ["npm ls --depth 0", "npm ls --json", "pnpm ls --depth=1", "grep -c '$x' a.txt", "git log --grep=\"publish flow\""]) {
     assert.equal(screenCommand(cmd).ok, true, `must stay admitted: ${cmd} → ${screenCommand(cmd).reason}`);
   }
@@ -1272,10 +1288,7 @@ test("the pnpm/docker collision fix does NOT over-refuse legitimate value-global
   const admitted = [
     "pnpm ls",
     "docker ps",
-    "docker -H tcp://myhost:2375 ps",
-    "docker --host tcp://myhost:2375 images",
     "docker --config /home/me/.docker version",
-    "docker --context myctx info",
   ];
   for (const cmd of admitted) {
     const r = screenCommand(cmd);

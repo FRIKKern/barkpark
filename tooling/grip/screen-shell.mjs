@@ -229,7 +229,10 @@ export function goExtraReason(verb, argv) {
     if (verb === "env" && (name === "w" || name === "u")) return "go env -w/-u REWRITES the persistent go environment file";
     if (name === "mod" && !["readonly", "vendor"].includes(value)) return "go -mod=mod can REWRITE go.mod";
     if (name === "modfile") return "go -modfile points the build at another go.mod";
-    if (/^(ldflags|gcflags|asmflags)$/.test(name) && /extld|linkmode|toolexec/.test(value)) return `go -${name} ${value} swaps the external linker — the flag spelling of CC=`;
+    // A tool-flag VALUE is read fail-closed: only plain build switches pass.
+    if (/^(ldflags|gcflags|asmflags)$/.test(name) && !/^[A-Za-z0-9 =,.+\/-]*$/.test(value)) return `go -${name} has a value the screen cannot bound`;
+    if (/^(ldflags|gcflags|asmflags)$/.test(name) && /extld|linkmode|toolexec|profile|asmhdr|(^|\s)-o\b|-buildid|-dump/.test(value)) return `go -${name} ${value} swaps the linker or writes a file`;
+    if (name === "args") return "go -args hands the rest to the test binary unread";
     if (verb === "doc" && name === "http") return "go doc -http serves documentation and opens a browser";
   }
   return null;
@@ -256,7 +259,10 @@ export function curlProtocolReason(argv, i) {
 
 /** `tree -R` re-runs tree in every directory writing `00Tree.html`. */
 export function treeRecursiveReason(argv) {
-  return argv.slice(1).some((t) => /^-[A-Za-z]*R/.test(t)) ? "tree -R WRITES 00Tree.html into every directory" : null;
+  if (argv.slice(1).some((t) => /^-[A-Za-z]*R/.test(t))) return "tree -R WRITES 00Tree.html into every directory";
+  // tree 1.x takes a value from the NEXT word, not the cluster tail: `-Lo 1 F` writes F.
+  if (argv.slice(1).some((t) => /^-[A-Za-z]*[LPIHTo][A-Za-z]/.test(t))) return "tree option cluster with a value letter before its end";
+  return null;
 }
 
 /**
@@ -285,7 +291,35 @@ const NPM_OPTIONS = {
   pnpm: { long: ["--json", "--long", "--recursive", "--dev", "--prod", "--global", "--depth", "--version"], short: "rDPgv" },
 };
 
+// Remote hops: these flags make the tool start ssh (or a daemon socket) to an
+// arbitrary host — past the host bound, which only reads the masked string.
+const REMOTE_HOP = {
+  docker: { long: ["--host", "--context"], short: "Hc" },
+  systemctl: { long: ["--host", "--machine"], short: "HM" },
+  journalctl: { long: ["--host", "--machine"], short: "HM" },
+  loginctl: { long: ["--host", "--machine"], short: "HM" },
+};
+
+// Abbreviated curl long options that name a write, a body, a method or a route.
+const CURL_SENSITIVE = ["--output", "--dump-header", "--cookie-jar", "--trace", "--trace-ascii", "--stderr", "--request", "--data", "--data-binary", "--data-raw", "--data-urlencode", "--data-ascii", "--json", "--form", "--upload-file", "--config", "--connect-to", "--resolve", "--proxy", "--remote-name", "--write-out", "--libcurl", "--etag-save", "--hsts", "--alt-svc", "--engine", "--output-dir", "--create-dirs"];
+
 export function leadingArgReason(head, argv) {
+  const hop = REMOTE_HOP[head];
+  if (hop) {
+    for (const t of argv.slice(1)) {
+      const name = t.split("=")[0];
+      if (hop.long.includes(name) || (/^-[A-Za-z]+/.test(t) && !t.startsWith("--") && [...t.slice(1)].some((c) => hop.short.includes(c)))) {
+        return `${head} ${t} reaches another host — the screen does not follow a second hop`;
+      }
+    }
+  }
+  if (head === "curl") {
+    for (const t of argv.slice(1)) {
+      const name = t.split("=")[0];
+      if (name === "--engine") return "curl --engine loads a shared object";
+      if (/^--[^-]/.test(name) && CURL_SENSITIVE.some((f) => f !== name && f.startsWith(name))) return `curl ${t} abbreviates a write, body, method or route option`;
+    }
+  }
   const spec = NPM_OPTIONS[head];
   if (!spec) return null;
   for (const t of argv.slice(1)) {

@@ -935,6 +935,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       String.contains?(bools, letter) ->
         walk_cluster(more, rest, spec, key, word)
 
+      String.contains?(values, letter) and more != [] and key == "tree" ->
+        unknown_option(key, word)
+
       String.contains?(values, letter) and more == [] ->
         walk_options(Enum.drop(rest, 1), spec, key)
 
@@ -1142,6 +1145,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   # uniq [OPTION]... [INPUT [OUTPUT]]; -f/-s/-w take a value.
   defp uniq_operands([flag, _value | rest]) when flag in ~w(-f -s -w), do: uniq_operands(rest)
+  defp uniq_operands(["-" | rest]), do: ["-" | uniq_operands(rest)]
   defp uniq_operands(["-" <> _ | rest]), do: uniq_operands(rest)
   defp uniq_operands([operand | rest]), do: [operand | uniq_operands(rest)]
   defp uniq_operands([]), do: []
@@ -1993,7 +1997,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     {name, inline} = split_long(flag)
 
     cond do
-      name in @fetch_route_long or String.starts_with?(name, "--expand-") ->
+      String.starts_with?(name, "--expand-") or
+          Enum.any?(@fetch_route_long, &String.starts_with?(&1, name)) ->
         :remote
 
       name == "--url" ->

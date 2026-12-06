@@ -285,6 +285,12 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
              ) == "L1"
     end
 
+    test "an abbreviated curl route option still rates the fetch remote" do
+      assert Rerun.derive_level(
+               "curl -s --connect-t localhost:80:example.com:80 http://localhost/"
+             ) == "L1"
+    end
+
     test "any go list -m module-proxy query is L1" do
       assert Rerun.derive_level("go list -m golang.org/x/text@latest") == "L1"
       assert Rerun.derive_level("go list -m --versions golang.org/x/text") == "L1"
@@ -499,6 +505,11 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "curl -w '%output{/tmp/MARK}x' https://example.com/",
       "curl -d a=b https://example.com/",
       "curl -X POST https://example.com/",
+      "cat /dev/null | uniq - /tmp/MARK",
+      "tree -Lo 1 /tmp/MARK",
+      "go test . -args -test.testlogfile=/tmp/MARK",
+      "go test -gcflags=-cpuprofile=/tmp/MARK .",
+      "ssh root@example.com 'systemctl -H other status x'",
       "curl -Zo/tmp/MARK http://localhost/",
       "curl -Z -o /tmp/MARK http://localhost/",
       "curl --expand-output /tmp/MARK http://localhost/",

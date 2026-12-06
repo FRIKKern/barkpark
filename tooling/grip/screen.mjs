@@ -1126,7 +1126,7 @@ const ghRule = {
 //
 // REACH COST, MEASURED: 0 of the 651 frozen corpus commands use any of the three.
 const GO_WRITE_FLAGS = new Set([
-  "c", "o", "exec", "toolexec", "vettool", "testlog",
+  "c", "o", "exec", "toolexec", "vettool", "testlog", "testlogfile",
   "coverprofile", "cpuprofile", "memprofile", "blockprofile", "mutexprofile", "trace", "outputdir", "gocoverdir", "fuzzcachedir",
 ]);
 
@@ -2752,14 +2752,12 @@ export const NEVER_CRY_WOLF_SET = [
   // The value-eating-global fix must not refuse the HONEST use of the global
   // it now normalises — `-H`/`-R` pointed at a real host/repo, followed by a
   // real allowlisted read verb/noun+subverb.
-  "systemctl -H example.com status barkpark.service",
   "gh -R owner/repo pr view 1",
   "gh --repo owner/repo issue list",
   // …and the mirror for the fourth wave: the newly-normalised globals pointed at
   // a REAL value, followed by a real read verb, must all stay admitted. The
   // backstop must not fire on a read whose arguments merely LOOK flag-shaped.
   "docker -D ps",
-  "docker -c myctx ps",
   "docker --log-level debug images",
   "docker --tlscacert /home/me/ca.pem version",
   // (npm/pnpm rows with a leading global left this set: an npm/pnpm option
