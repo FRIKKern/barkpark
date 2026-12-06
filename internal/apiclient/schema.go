@@ -60,6 +60,9 @@ type Field struct {
 	// Type folds several kinds into one editor widget; Kind keeps the checks
 	// that differ between them (integer refuses 2.5, date wants YYYY-MM-DD).
 	Kind string
+	// SlugSource is the content field a slug is generated from: options.source
+	// (or a flat source), "title" when neither names one, as the desk reads it.
+	SlugSource string
 }
 
 // PreviewSpec names one content field a document-list row surfaces, with an
@@ -168,6 +171,7 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 				// single misdeclared field can never fail the whole fetch
 				// (same philosophy as Validation below).
 				Options json.RawMessage `json:"options,omitempty"`
+				Source  json.RawMessage `json:"source,omitempty"`
 				RefType string          `json:"refType,omitempty"`
 				Rows    int             `json:"rows,omitempty"`
 				Group   string          `json:"group,omitempty"`
@@ -199,16 +203,17 @@ func (c *Client) LoadSchemasFor(workspace, project, dataset string) ([]Schema, e
 		}
 		for _, af := range as.Fields {
 			s.Fields = append(s.Fields, Field{
-				Name:     af.Name,
-				Title:    af.Title,
-				Type:     parseFieldType(af.Type),
-				Options:  parseOptions(af.Options),
-				RefType:  af.RefType,
-				Required: rawBool(af.Validation["required"]),
-				Pattern:  rawString(af.Validation["pattern"]),
-				Group:    af.Group,
-				Rows:     af.Rows,
-				Kind:     af.Type,
+				Name:       af.Name,
+				Title:      af.Title,
+				Type:       parseFieldType(af.Type),
+				Options:    parseOptions(af.Options),
+				RefType:    af.RefType,
+				Required:   rawBool(af.Validation["required"]),
+				Pattern:    rawString(af.Validation["pattern"]),
+				Group:      af.Group,
+				Rows:       af.Rows,
+				Kind:       af.Type,
+				SlugSource: parseSlugSource(af.Options, af.Source),
 			})
 		}
 		schemas = append(schemas, s)
@@ -360,6 +365,24 @@ func parseOptions(raw json.RawMessage) []string {
 		return obj.List
 	}
 	return nil
+}
+
+// parseSlugSource names the field a slug is generated from, as the desk's
+// slug_source_of does: options.source when set, else a flat source; only a
+// non-empty string counts, anything else is "title".
+func parseSlugSource(options, flat json.RawMessage) string {
+	var obj struct {
+		Source json.RawMessage `json:"source"`
+	}
+	src := flat
+	if len(options) > 0 && json.Unmarshal(options, &obj) == nil &&
+		len(obj.Source) > 0 && string(obj.Source) != "null" {
+		src = obj.Source
+	}
+	if s := rawString(src); s != "" {
+		return s
+	}
+	return "title"
 }
 
 // rawBool / rawString decode a tolerant scalar from a raw validation value —
