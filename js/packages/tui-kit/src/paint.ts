@@ -6,6 +6,7 @@
 // its words, a half-row cap, so its corners have room to step (decision 0009). The ring on a knit box
 // is drawn inside it (0006, 0009); every other part takes the same band, drawn in the cells around it.
 import { type Frame, type Rect, rowText, type StyleInput, text, truncate, widthOf } from 'tui'
+import { KNIT, type KnitRow } from './data/knit.ts'
 import type { Corner, Palette } from './theme.ts'
 import { blend } from './theme.ts'
 
@@ -128,55 +129,28 @@ export interface BoxLook {
 
 type Cell = [glyph: string, fg: string, bg: string]
 
-/** The filled silhouette of a box `w` cells wide, three rows: caps and its sides, per corner style. */
-function filledRows(w: number, corner: Corner): [string, string, string][] {
-  const inner = Math.max(0, w - 2)
-  const run = (ch: string, n: number) => ch.repeat(Math.max(0, n))
-  switch (corner) {
-    case 'square':
-      return [
-        ['▗', run('▄', inner), '▖'],
-        ['▐', '', '▌'],
-        ['▝', run('▀', inner), '▘'],
-      ]
-    case 'stitch':
-      return [
-        [' ', run('▄', inner), ' '],
-        ['▐', '', '▌'],
-        [' ', run('▀', inner), ' '],
-      ]
-    case 'soft':
-      return [
-        [' ', `▗${run('▄', inner - 2)}▖`, ' '],
-        [' ', '', ' '],
-        [' ', `▝${run('▀', inner - 2)}▘`, ' '],
-      ]
-    case 'round':
-      return [
-        [' ', ` ${run('▄', inner - 2)} `, ' '],
-        [' ', '', ' '],
-        [' ', ` ${run('▀', inner - 2)} `, ' '],
-      ]
-  }
+/** A knit row ([lead, run, tail], from design/barkui-tui.json) at width `w`. */
+function knitRow(t: KnitRow, w: number, heavy = false) {
+  const h = (s: string) => (heavy ? [...s].map((c) => HEAVY[c] ?? c).join('') : s)
+  return h(t[0]) + h(t[1]).repeat(Math.max(0, w - t[0].length - t[2].length)) + h(t[2])
 }
 
 /**
- * The thin edge of a box with its own 1px edge: lines along it, sides in its first and last column.
- * A cell cannot step a 1px line, so the knit is marked, not drawn: stitch and round put one stitch
- * (a dot) at the corner, round one cell in for its longer arms; soft and square keep plain corners.
- * Only a filled box steps its corners (filledRows).
+ * The column a shape's side sits in: the first, in both kits (internal/barkui puts Side[0] there too).
+ * A notch (soft, stitch) leaves its corner cell empty above it.
  */
-function edgeRows(w: number, corner: Corner): string[] {
-  const n = (k: number) => Math.max(0, w - k)
-  switch (corner) {
-    case 'square':
-    case 'soft':
-      return [`┌${'─'.repeat(n(2))}┐`, '││', `└${'─'.repeat(n(2))}┘`]
-    case 'stitch':
-      return [`·${'─'.repeat(n(2))}·`, '││', `·${'─'.repeat(n(2))}·`]
-    case 'round':
-      return [` ·${'─'.repeat(n(4))}· `, '││', ` ·${'─'.repeat(n(4))}· `]
-  }
+function sideColumn(_t: KnitRow) {
+  return 0
+}
+
+/** Focus draws the edge's own silhouette, solid: the same corners, with heavy lines for runs and sides. */
+export const HEAVY: Record<string, string> = {
+  '─': '━',
+  '│': '┃',
+  '┌': '┏',
+  '┐': '┓',
+  '└': '┗',
+  '┘': '┛',
 }
 
 /** Where a box's words may go: from this column in, on each side. */
@@ -255,74 +229,67 @@ function boxRows(r: Rect, look: BoxLook, corner: Corner) {
     return y
   }
   const y = r.y + Math.floor((r.rows - 3) / 2)
-  const shape = filledRows(w, corner)
-  const knitSide = corner === 'soft' || corner === 'round'
-  if (look.focus && !(edged && isDanger(look.edge))) {
-    // The ring inside the cut: caps and sides in the ring's edge, a gap column in the ground, the fill.
-    for (const row of [0, 2]) {
-      const [a, mid, b] = shape[row]
-      setCells(r.x, y + row, [
-        [a, ring, ground],
-        ...[...mid].map((g) => [g, ring, ground] as Cell),
-        [b, ring, ground],
-      ])
-    }
-    const cells: Cell[] = []
-    for (let i = 0; i < w; i++) {
-      if (knitSide) {
-        if (i === 0 || i === w - 1) cells.push([' ', ground, ground])
-        else if (i === 1) cells.push(['▌', ring, gap])
-        else if (i === w - 2) cells.push(['▐', ring, gap])
-        else cells.push([' ', F, F])
-      } else if (i === 0) cells.push(['▐', ring, ground])
-      else if (i === w - 1) cells.push(['▌', ring, ground])
-      else if (i === 1) cells.push(F === gap ? [' ', F, F] : ['▐', F, gap])
-      else if (i === w - 2) cells.push(F === gap ? [' ', F, F] : ['▌', F, gap])
-      else cells.push([' ', F, F])
-    }
-    setCells(r.x, y + 1, cells)
-    return y + 1
-  }
+  const E = edged ? (look.edge as string) : F
   if (edged) {
-    // The 1px edge as thin lines along the silhouette; the fill on the words' row inside it.
-    const E = look.edge as string
-    const rows = edgeRows(w, corner)
-    put(r.x, y, rows[0], { fg: E, bg: ground })
-    put(r.x, y + 2, rows[2], { fg: E, bg: ground })
+    // A thin edge along the edged silhouette; the fill on the words' row inside it.
+    const t = KNIT.edged[corner]
+    put(r.x, y, knitRow(t.top, w), { fg: E, bg: ground })
+    put(r.x, y + 2, knitRow(t.bottom, w), { fg: E, bg: ground })
+    const sc = sideColumn(t.top)
     const cells: Cell[] = []
     for (let i = 0; i < w; i++) {
-      if (i === 0) cells.push([rows[1][0], E, ground])
-      else if (i === w - 1) cells.push([rows[1][1], E, ground])
+      if (i < sc || i > w - 1 - sc) cells.push([' ', ground, ground])
+      else if (i === sc) cells.push([t.side[0], E, t.side[0] === '│' ? ground : F])
+      else if (i === w - 1 - sc) cells.push([t.side[1], E, t.side[1] === '│' ? ground : F])
       else cells.push([' ', F, F])
     }
-    // Focus on a box whose own edge must keep its colour (an invalid box stays red): the ring's
-    // edge stands inside it, as two side stitches, since the caps hold the red edge.
-    if (look.focus) {
-      const a = 1
-      const b = w - 2
-      cells[a] = ['▌', ring, F]
-      cells[b] = ['▐', ring, F]
+    // An invalid or destructive box keeps its red edge while it has focus (0009): the ring's edge stands
+    // inside it, one stitch at each side of the words.
+    if (look.focus && isDanger(look.edge)) {
+      cells[sc + 1] = ['▌', ring, F]
+      cells[w - 2 - sc] = ['▐', ring, F]
     }
     setCells(r.x, y + 1, cells)
-    return y + 1
+  } else if (look.fill !== null || look.focus) {
+    // A box of fill: half-row caps stepped at the corners, its sides half cells.
+    const t = KNIT.filled[corner]
+    const F2 = look.fill ?? ground
+    for (const [row, k] of [
+      [0, t.top],
+      [2, t.bottom],
+    ] as const) {
+      const line = knitRow(k, w)
+      setCells(
+        r.x,
+        y + row,
+        [...line].map((g) => (g === ' ' ? [' ', ground, ground] : [g, F2, ground]) as Cell),
+      )
+    }
+    const cells: Cell[] = []
+    for (let i = 0; i < w; i++) {
+      if (i === 0) cells.push(t.side[0] === ' ' ? [' ', ground, ground] : [t.side[0], F2, ground])
+      else if (i === w - 1)
+        cells.push(t.side[1] === ' ' ? [' ', ground, ground] : [t.side[1], F2, ground])
+      else cells.push([' ', F2, F2])
+    }
+    if (look.fill !== null) setCells(r.x, y + 1, cells)
   }
-  if (look.fill === null) return y + 1
-  for (const row of [0, 2]) {
-    const [a, mid, b] = shape[row]
-    setCells(r.x, y + row, [
-      [a, F, ground],
-      ...[...mid].map((g) => [g, F, ground] as Cell),
-      [b, F, ground],
-    ])
+  if (look.focus && !(edged && isDanger(look.edge))) {
+    // Focus takes the box's own silhouette (the owner's rule): the edged shape of this corner style,
+    // solid, in --ui-ring-border, over the box. Over a fill, the half-row between the line and the
+    // words is the ground: the 2px gap of 0006.
+    const t = KNIT.edged[corner]
+    put(r.x, y, knitRow(t.top, w, true), { fg: ring, bg: ground })
+    put(r.x, y + 2, knitRow(t.bottom, w, true), { fg: ring, bg: ground })
+    const sc = sideColumn(t.top)
+    for (const [i, g] of [
+      [sc, t.side[0]],
+      [w - 1 - sc, t.side[1]],
+    ] as const) {
+      const heavy = HEAVY[g] ?? g
+      put(r.x + i, y + 1, heavy, { fg: ring, bg: heavy === '┃' ? ground : (look.fill ?? ground) })
+    }
   }
-  const [a, , b] = shape[1]
-  const cells: Cell[] = []
-  for (let i = 0; i < w; i++) {
-    if (i === 0) cells.push(a === ' ' ? [' ', ground, ground] : [a, F, ground])
-    else if (i === w - 1) cells.push(b === ' ' ? [' ', ground, ground] : [b, F, ground])
-    else cells.push([' ', F, F])
-  }
-  setCells(r.x, y + 1, cells)
   return y + 1
 }
 
@@ -351,24 +318,21 @@ export function boxText(
 
 /** The ring around a part that is not a knit box, in the cells around `r`. */
 export function ringAround(r: Rect) {
-  // One focus mark on every part: the knit box's ring (a half-cell band in --ui-ring-border, its
-  // corners a quadrant), drawn here in the cells around a part that is not a knit box. The web's
-  // pale halo would fill whole cells and is left out, as it is inside a knit box.
+  // One focus mark on every part: the edged knit silhouette of the corner style, solid, in
+  // --ui-ring-border, drawn in the cells around a part that is not a knit box. Its lead's blank cells
+  // are dropped, so the ring hugs the part; the web's pale halo is left out, as on a knit box.
   const p = K.p
+  const t = KNIT.edged[K.corner]
+  // A lead with a glyph loses its blank cells, so the ring hugs the part; a notch keeps its empty corner.
+  const hug = (k: KnitRow): KnitRow =>
+    k[0].trim() === '' ? k : [k[0].trimStart(), k[1], k[2].trimEnd()]
+  const w = r.columns + 2
   const s = { fg: p.ringBorder, bg: p.background }
-  const right = r.x + r.columns
-  const bottom = r.y + r.rows
-  put(r.x - 1, r.y - 1, '▗', s)
-  put(right, r.y - 1, '▖', s)
-  put(r.x - 1, bottom, '▝', s)
-  put(right, bottom, '▘', s)
-  for (let x = r.x; x < right; x++) {
-    put(x, r.y - 1, '▄', s)
-    put(x, bottom, '▀', s)
-  }
-  for (let y = r.y; y < bottom; y++) {
-    put(r.x - 1, y, '▐', s)
-    put(right, y, '▌', s)
+  put(r.x - 1, r.y - 1, knitRow(hug(t.top), w, true), s)
+  put(r.x - 1, r.y + r.rows, knitRow(hug(t.bottom), w, true), s)
+  for (let y = r.y; y < r.y + r.rows; y++) {
+    put(r.x - 1, y, HEAVY[t.side[0]] ?? t.side[0], s)
+    put(r.x + r.columns, y, HEAVY[t.side[1]] ?? t.side[1], s)
   }
 }
 

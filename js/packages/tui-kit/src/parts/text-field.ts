@@ -9,6 +9,7 @@ import {
   type PrimitiveContext,
   type Rect,
   truncate,
+  widthOf,
 } from 'tui'
 import { type Common, isClick, K, liveState, type Size } from '../common.ts'
 import {
@@ -18,6 +19,7 @@ import {
   fieldError,
   fieldLabel,
   fieldWidth,
+  indexAtColumn,
   inputLook,
   type Line,
 } from '../field.ts'
@@ -136,6 +138,8 @@ export function textFieldSize(props: TextFieldProps): Size {
 
 interface TextState {
   cursor: number
+  /** The first column the line was last drawn from: a click is placed through it. */
+  start: number
 }
 
 /** Edits a controlled line by one key; read-only takes the cursor keys but no edit. True when it took the key. */
@@ -160,6 +164,7 @@ export const TextField = definePrimitive({
   name: 'text-field',
   state: (context: PrimitiveContext<TextFieldProps>): TextState => ({
     cursor: context.props().value.length,
+    start: 0,
   }),
   api: () => ({}),
   agent: (root) => ({
@@ -219,6 +224,7 @@ export const TextField = definePrimitive({
           bg,
           focused: part.focused,
           pad: 3,
+          drawn: (start) => (part.state.start = start),
         },
       )
       y += 3
@@ -230,7 +236,22 @@ export const TextField = definePrimitive({
     const Control = slot('control', {
       focusable: true,
       keys: (key, part) => tfEdit(part.props, part.state, key),
-      mouse: (key) => isClick(key),
+      // A click focuses the field (tui gives the focus first) and, on the words row, puts the cursor
+      // at the clicked cell, as a browser does; the same scroll the line is drawn with is undone.
+      mouse: (key, part) => {
+        if (!isClick(key) || !key.mouse) return false
+        const props = part.props
+        const top = part.rect.y + (props.label && !props.boxOnly ? 1 : 0)
+        if (key.mouse.y !== top + 1) return true
+        // The line on screen was drawn from part.state.start (0 while unfocused). tui hands the focus
+        // over before this runs, so part.focused cannot say how it was drawn.
+        const pad = 3
+        part.state.cursor = indexAtColumn(
+          props.value,
+          part.state.start + key.mouse.x - (part.rect.x + pad),
+        )
+        return true
+      },
       draw,
     })
     const Still = slot('still', { draw })

@@ -46,6 +46,19 @@ export function fieldError(x: number, y: number, words: string, width: number) {
 
 const editing = createTextEditing()
 
+/** The index in `text` at display column `column` (clamped to the text): where a click puts the cursor. */
+export function indexAtColumn(text: string, column: number) {
+  let at = 0
+  let index = 0
+  for (const ch of text) {
+    const w = widthOf(ch)
+    if (at + w > column) return index
+    at += w
+    index += ch.length
+  }
+  return text.length
+}
+
 export interface Line {
   value: string
   cursor: number
@@ -80,6 +93,8 @@ export function drawLine(
     mask?: boolean
     pad?: number
     right?: number
+    /** Told the first column the line is drawn from, so a click can be placed through it. */
+    drawn?: (start: number) => void
   },
 ) {
   const p = K.p
@@ -98,6 +113,7 @@ export function drawLine(
     : widthOf(line.value.slice(0, line.cursor))
   // Unfocused, a line shows from its start; focused, it scrolls so the cursor shows.
   const start = o.focused ? Math.max(0, before - room + 1) : 0
+  o.drawn?.(start)
   const visible = [...shown].slice(start).join('')
   put(x, row, truncate(visible, room, ''), { fg: o.fg, bg: o.bg })
   if (o.focused) setCursor(x + before - start, row)
