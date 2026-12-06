@@ -60,8 +60,12 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
         {dataset, type, id, doc.doc_id, doc.rev, doc.updated_at, assigns[:editor_has_published]}
 
       case assigns[:desk_published_view] do
-        %{key: ^key} -> socket
-        _ -> assign(socket, :desk_published_view, socket |> read(key, doc) |> paper_html(socket))
+        %{key: ^key} ->
+          socket
+
+        _ ->
+          {view, stored} = read(socket, key, doc)
+          assign(socket, :desk_published_view, PublishedCanvas.with_html(view, stored, socket))
       end
     else
       assign(socket, :desk_published_view, nil)
@@ -80,37 +84,37 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
 
   def on_info(_message, socket), do: socket
 
+  # The view, and the stored published row (`nil` when there is none). The
+  # row is never clamped: a paper's HTML is drawn from it (`PublishedCanvas`).
   defp read(%{assigns: assigns} = socket, {dataset, type, id, _, _, _, _} = key, doc) do
     opts = ScopeHelpers.scope_opts(socket)
     schema = assigns[:editor_schema]
 
     case Content.get_document(Content.published_id(id), type, dataset, opts) do
-      {:ok, %{status: "published"} = pub} ->
+      {:ok, %{status: "published"} = stored} ->
         # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
-        pub = ViewerClamp.doc(pub, schema, socket)
+        pub = ViewerClamp.doc(stored, schema, socket)
 
-        %{
-          key: key,
-          doc: pub,
-          form: Content.doc_to_form(pub, schema),
-          published?: true,
-          unpublished_at: nil
-        }
+        {%{
+           key: key,
+           doc: pub,
+           form: Content.doc_to_form(pub, schema),
+           published?: true,
+           unpublished_at: nil
+         }, stored}
 
       _ ->
         stub = %{doc | title: nil, content: %{}}
 
-        %{
-          key: key,
-          doc: stub,
-          form: Content.doc_to_form(stub, schema),
-          published?: false,
-          unpublished_at: unpublished_at(id, type, dataset, opts)
-        }
+        {%{
+           key: key,
+           doc: stub,
+           form: Content.doc_to_form(stub, schema),
+           published?: false,
+           unpublished_at: unpublished_at(id, type, dataset, opts)
+         }, nil}
     end
   end
-
-  defp paper_html(view, socket), do: PublishedCanvas.with_html(view, socket)
 
   # When the last publish-or-unpublish in the history was an unpublish.
   defp unpublished_at(id, type, dataset, opts) do

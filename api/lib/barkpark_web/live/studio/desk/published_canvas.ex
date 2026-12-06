@@ -40,11 +40,23 @@ defmodule BarkparkWeb.Studio.Desk.PublishedCanvas do
   @doc """
   The published view's read (`PublishedView`) with what a paper draws: its
   reader HTML, rendered once per read. Other kinds pass through.
+
+  The HTML is drawn from `stored`, the published row as stored, never from
+  the view's `doc`: a viewer's `doc` is redacted (`ViewerClamp`), and
+  `reader_html/3` can write the row's cache back (task-4b46da22ae81bc7e), so
+  a redacted doc would be stored without its private fields. The reader
+  applies its own visibility to what it draws.
   """
-  def with_html(%{published?: true, doc: pub} = view, %{assigns: %{editor_view: :paper}} = socket) do
+  def with_html(view, stored, socket)
+
+  def with_html(
+        %{published?: true} = view,
+        %{} = stored,
+        %{assigns: %{editor_view: :paper}} = socket
+      ) do
     html =
       case Content.Papers.reader_html(
-             pub,
+             stored,
              socket.assigns.dataset,
              ScopeHelpers.scope_opts(socket)
            ) do
@@ -55,7 +67,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedCanvas do
     Map.put(view, :html, html)
   end
 
-  def with_html(view, _socket), do: view
+  def with_html(view, _stored, _socket), do: view
 
   attr :view, :map, required: true, doc: "`desk_published_view`"
   attr :kind, :atom, required: true, doc: "`:paper` or `:sheet`"
