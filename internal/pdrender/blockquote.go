@@ -24,11 +24,11 @@ func (br blockquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 
 	styled := ctx.Theme.Pullquote.Render(body)
 	if inner < MinWidth {
-		lines := wrapLines(styled, ctx.Width)
-		if cite != "" {
-			lines = append(lines, ctx.Theme.Dim.Render("— "+cite))
+		var lines []string
+		if body != "" {
+			lines = wrapLines(styled, ctx.Width)
 		}
-		return lines
+		return append(lines, blockquoteCiteLines(cite, ctx.Width, ctx)...)
 	}
 
 	bar := ctx.Theme.PullquoteBar.Render("▌")
@@ -38,10 +38,23 @@ func (br blockquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 			out = append(out, bar+" "+line)
 		}
 	}
-	if cite != "" {
-		out = append(out, bar+" "+ctx.Theme.Dim.Render("— "+cite))
+	for _, line := range blockquoteCiteLines(cite, inner, ctx) {
+		out = append(out, bar+" "+line)
 	}
 	return out
+}
+
+// blockquoteCiteLines wraps the dim `— Name` attribution to width, so a long
+// cite stays inside the terminal. An empty cite gives no lines.
+func blockquoteCiteLines(cite string, width int, ctx RenderCtx) []string {
+	if cite == "" {
+		return nil
+	}
+	lines := wrapLines("— "+cite, width)
+	for i, line := range lines {
+		lines[i] = ctx.Theme.Dim.Render(line)
+	}
+	return lines
 }
 
 // blockquoteNodes picks the quote body: a `content` inline-node array when

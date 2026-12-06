@@ -134,3 +134,44 @@ func TestBlockquoteCiteMatchesCompose(t *testing.T) {
 		}
 	}
 }
+
+// TestBlockquoteLongCiteWraps pins the attribution inside the terminal width:
+// a long cite wraps under the quote bar on the wide path, and a cite-only
+// quote on the narrow path starts with the dash cite, not a blank line.
+func TestBlockquoteLongCiteWraps(t *testing.T) {
+	reg := testRegistry()
+	cite := strings.TrimSpace(strings.Repeat("Ada Lovelace ", 10)[:120])
+	b := Block{Type: "blockquote", Attrs: map[string]any{"text": "Short quote.", "cite": cite}}
+	lines := reg.Render(b, RenderCtx{Width: 40, Theme: DarkTheme(), Profile: NoColor})
+	citeLines := 0
+	inCite := false
+	for _, raw := range lines {
+		line := ansi.Strip(raw)
+		if wd := ansi.StringWidth(line); wd > 40 {
+			t.Fatalf("line wider than 40 (%d): %q", wd, line)
+		}
+		if strings.Contains(line, "—") {
+			inCite = true
+		}
+		if inCite {
+			citeLines++
+			if !strings.HasPrefix(line, "▌ ") {
+				t.Fatalf("cite line lost the quote bar: %q", line)
+			}
+		}
+	}
+	if citeLines < 2 {
+		t.Fatalf("want the 120-char cite wrapped over several lines, got %d: %q", citeLines, lines)
+	}
+
+	only := Block{Type: "blockquote", Attrs: map[string]any{"cite": "Alan Kay"}}
+	narrow := reg.Render(only, RenderCtx{Width: 15, Theme: DarkTheme(), Profile: NoColor})
+	if len(narrow) == 0 || !strings.HasPrefix(ansi.Strip(narrow[0]), "— Alan") {
+		t.Fatalf("cite-only quote at width 15 should start with the dash cite, got %q", narrow)
+	}
+	for _, raw := range narrow {
+		if wd := ansi.StringWidth(ansi.Strip(raw)); wd > 15 {
+			t.Fatalf("narrow line wider than 15 (%d): %q", wd, raw)
+		}
+	}
+}
