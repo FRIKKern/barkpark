@@ -321,6 +321,23 @@ defmodule Barkpark.Plugins.Sheets.CsvTest do
       end
     end
 
+    # Review finding: a reader drops a BOM at the start of a file, so a cell
+    # in A1 that begins with U+FEFF would put its `=` first. Zero-width
+    # characters, spaces, NBSP and a line feed are looked through the same way.
+    test "a trigger hidden behind a BOM, zero-width char or whitespace is still prefixed" do
+      leads = ["﻿", "​", "⁠", " ", " ", "\n", "﻿ "]
+
+      for lead <- leads, sep <- [",", ";", "\t"] do
+        value = lead <> "=HYPERLINK(1)"
+        content = %{"tabs" => [%{"name" => "B", "cells" => %{"A1" => %{"v" => value}}}]}
+        assert {:ok, csv} = Csv.export(content, 0, sep)
+        assert {:ok, [["'" <> ^value]]} = Csv.parse(csv, sep)
+
+        assert {:ok, reimported} = Csv.import_content(csv, sep)
+        assert [%{"cells" => %{"A1" => %{"v" => ^value}}}] = reimported["tabs"]
+      end
+    end
+
     test "a negative NUMBER is not prefixed; minus-led text is" do
       content = %{
         "tabs" => [
@@ -330,13 +347,14 @@ defmodule Barkpark.Plugins.Sheets.CsvTest do
               "A1" => %{"v" => -5},
               "B1" => %{"v" => -2.5},
               "C1" => %{"v" => "-7"},
-              "D1" => %{"v" => "-x"}
+              "D1" => %{"v" => "-x"},
+              "E1" => %{"v" => "-150 kr"}
             }
           }
         ]
       }
 
-      assert {:ok, "-5,-2.5,-7,'-x\r\n"} = Csv.export(content, 0, ",")
+      assert {:ok, "-5,-2.5,-7,'-x,-150 kr\r\n"} = Csv.export(content, 0, ",")
     end
 
     test "a field holding another dialect's separator is quoted (no locale split)" do

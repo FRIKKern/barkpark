@@ -388,7 +388,14 @@ defmodule Barkpark.Plugins.Sheets.Csv do
     # positive number never serializes with a leading `+`. A NEGATIVE number
     # does start with `-`, so `-` fires only when the cell is not a plain
     # negative number (`plain_negative?/1`): `-5`, `-2.5`, `-1,234.50`,
-    # `-25.00%` stay raw; `-1+1`, `-cmd|…`, `-x` get the apostrophe.
+    # `-25.00%`, `-150 kr` stay raw; `-1+1`, `-cmd|…`, `-x` get the
+    # apostrophe (as does minus-led prose such as `- item`: the OWASP
+    # trade-off, a visible `'` in some readers over a live formula).
+    #
+    # Characters a reader may drop or trim before deciding (a BOM, which
+    # Excel/LibreOffice/Sheets strip at the start of a file, zero-width
+    # characters, spaces, NBSP, a line feed) do not hide a trigger:
+    # `formula_like?/1` looks through them.
     #
     # The guard ALSO fires when apostrophes already precede the trigger
     # (`'=x` → `''=x`): the extra marker keeps Excel's text semantics AND
@@ -409,21 +416,35 @@ defmodule Barkpark.Plugins.Sheets.Csv do
 
   # A plain negative number as the snapshot displays it — digits with
   # grouping/decimal marks, spaces, a currency sign or a percent, an optional
-  # exponent. No letter, operator, paren, quote, `|` or `!`, so it cannot form
-  # a call or a DDE link; anything else after a leading `-` is a trigger.
+  # exponent, and the ` kr` suffix `Fmt` gives NOK/SEK/DKK. No operator,
+  # paren, quote, `|` or `!`, so it cannot form a call or a DDE link;
+  # anything else after a leading `-` is a trigger.
   @number_marks "[0-9.,%$€£¥ \\x{00A0}\\x{202F}]"
 
   defp plain_negative?(field) do
-    Regex.match?(~r/\A-#{@number_marks}*[0-9]#{@number_marks}*(?:[eE][+-]?[0-9]+)?\z/u, field)
+    Regex.match?(
+      ~r/\A-#{@number_marks}*[0-9]#{@number_marks}*(?:[eE][+-]?[0-9]+)?(?: ?kr)?\z/u,
+      field
+    )
   end
+
+  # Leading characters a reader may strip or trim before it looks for a
+  # formula: BOM, zero-width space/non-joiner/joiner, word joiner, space,
+  # NBSP, line feed.
+  @transparent_lead [0xFEFF, 0x200B, 0x200C, 0x200D, 0x2060, ?\s, 0xA0, ?\n]
 
   # True when a leading run of text-marker apostrophes (possibly empty) is
   # followed by an OWASP formula trigger (`=` `+` `-` `@` tab CR; `-` only
-  # when not a plain negative number) — the export guard's fire condition and
+  # when not a plain negative number), looking through `@transparent_lead`
+  # characters — the export guard's fire condition and
   # the import strip's precondition, so the two stay inverses.
   defp formula_like?(<<trigger, _::binary>>) when trigger in [?=, ?@, ?+, ?\t, ?\r], do: true
   defp formula_like?(<<?-, _::binary>> = field), do: not plain_negative?(field)
   defp formula_like?(<<?', rest::binary>>), do: formula_like?(rest)
+
+  defp formula_like?(<<c::utf8, rest::binary>>) when c in @transparent_lead,
+    do: formula_like?(rest)
+
   defp formula_like?(_), do: false
 
   # Import-side inverse of the CSV injection guard (Excel text-marker
