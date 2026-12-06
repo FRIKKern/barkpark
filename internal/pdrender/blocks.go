@@ -80,17 +80,24 @@ func headingLevel(m map[string]any) int {
 type paragraphRenderer struct{ ir InlineRenderer }
 
 func (p paragraphRenderer) Render(b Block, ctx RenderCtx) []string {
-	content := attrSlice(b.Attrs, "content")
-	if len(content) == 0 {
-		if text, ok := b.Attrs["text"].(string); ok {
-			content = []any{text}
-		}
-	}
-	inline := p.ir.Inline(content, ctx)
+	inline := p.ir.Inline(proseContent(b.Attrs), ctx)
 	if inline == "" {
 		return nil
 	}
 	return wrapLines(inline, ctx.Width)
+}
+
+// proseContent is the inline body paragraph, ingress and pullquote share,
+// as the web's paragraph_inline does: a non-empty `content` array first, else a
+// non-blank string `text` as one run, else nothing.
+func proseContent(attrs map[string]any) []any {
+	if content := attrSlice(attrs, "content"); len(content) > 0 {
+		return content
+	}
+	if text, ok := attrs["text"].(string); ok && text != "" {
+		return []any{text}
+	}
+	return nil
 }
 
 // ── list ──────────────────────────────────────────────────────────────────────

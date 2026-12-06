@@ -560,11 +560,12 @@ func (masterRefRenderer) Render(_ Block, ctx RenderCtx) []string {
 
 // ── pullquote ──────────────────────────────────────────────────────────────
 // Mirrors compose_block(pullquote): italic + muted + a left terracotta bar (▌),
-// indented. Body is inline `content` wrapped to width-2 (bar + space).
+// indented. Body is inline `content` (or a flat `text`, as paragraph reads it)
+// wrapped to width-2 (bar + space).
 type pullquoteRenderer struct{ ir InlineRenderer }
 
 func (pr pullquoteRenderer) Render(b Block, ctx RenderCtx) []string {
-	inline := pr.ir.Inline(attrSlice(b.Attrs, "content"), ctx)
+	inline := pr.ir.Inline(proseContent(b.Attrs), ctx)
 	styled := ctx.Theme.Pullquote.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -589,7 +590,7 @@ func (pr pullquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 type ingressRenderer struct{ ir InlineRenderer }
 
 func (inr ingressRenderer) Render(b Block, ctx RenderCtx) []string {
-	inline := inr.ir.Inline(attrSlice(b.Attrs, "content"), ctx)
+	inline := inr.ir.Inline(proseContent(b.Attrs), ctx)
 	styled := ctx.Theme.Ingress.Render(inline)
 
 	const chrome = 2 // "▌ "
