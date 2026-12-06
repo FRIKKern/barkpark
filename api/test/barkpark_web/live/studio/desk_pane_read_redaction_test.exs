@@ -173,6 +173,33 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     refute fields(view) =~ @secret
   end
 
+  # A hover's read is taken for the viewer at the hover. The seat is cut
+  # after it, and the document then opens as a pane before another: the pane
+  # must not take the hover's raw read (rev-29492, #35937 round 1, P4).
+  test "a writer's hover read is not drawn once the seat is cut", c do
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{c.type}")
+
+    assert eventually(
+             fn -> has_element?(view, ~s([data-pane-index="1"] a[data-desk-row])) end,
+             100
+           )
+
+    view
+    |> element("#desk-panes")
+    |> render_hook("warm", %{"href" => "#{c.base}/#{c.type};#{c.id}"})
+
+    render_async(view, 5_000)
+    assert inspect(:sys.get_state(view.pid).socket.assigns.warm) =~ @secret
+
+    demote!(c)
+    render_patch(view, c.path)
+    render_async(view, 5_000)
+
+    html = fields(view)
+    assert html =~ "Story bio"
+    refute html =~ @secret
+  end
+
   test "CONTROL: an admin's document pane draws the private value", c do
     {:ok, view, _} = live(c.conn, "#{c.base}/#{c.type}")
     render_patch(view, c.path)

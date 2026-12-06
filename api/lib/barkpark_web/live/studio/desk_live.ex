@@ -373,12 +373,15 @@ defmodule BarkparkWeb.Studio.DeskLive do
         true ->
           # The desk's key now: the click takes the document only under the same.
           build = EditorBuild.key(dataset, scope, socket.assigns)
-          # Asked now: a read-ahead is redacted for who hovers (`ViewerClamp`).
-          scope = PaneComponent.with_viewer(scope, ViewerClamp.viewer(socket))
+          # Asked now: a read-ahead is redacted for who hovers (`ViewerClamp`),
+          # and a pane takes it only for that viewer (`HoverRead.pane_data/3`).
+          viewer = ViewerClamp.viewer(socket)
+          scope = PaneComponent.with_viewer(scope, viewer)
 
           read =
             PaneComponent.in_locale(fn ->
-              {build, PaneComponent.read_pane(pane, node, dataset, scope, :warm)}
+              data = PaneComponent.read_pane(pane, node, dataset, scope, :warm)
+              {build, Map.put(data, :viewer, viewer)}
             end)
 
           {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
@@ -932,7 +935,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         follows={view.follows}
         hint={view.title}
         hold={view.index == length(@desk_panes) - 1 and @pending != nil}
-        warm={HoverRead.pane_data(@warm, view.key)}
+        warm={HoverRead.pane_data(@warm, view.key, @desk_viewer)}
         panes={@chain}
         base={@base}
         dataset={@dataset}
