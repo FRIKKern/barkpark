@@ -227,6 +227,55 @@ export function doubleQuoteExpansionReason(command) {
   return null;
 }
 
+// ─────────────────────────────────────────────────────────────────────────────
+// TWO MORE WAYS A MASK CAN DISAGREE WITH sh — `$'…'` and `#`
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `maskQuotedSpans` models POSIX single and double quotes. bash (and the
+// /bin/sh it provides on macOS) also has ANSI-C quoting, in which a backslash
+// escapes the closing quote: `$'\''` is ONE quoted `'`. The mask instead
+// closes the span at the escaped quote and opens a NEW one at the real close,
+// so in
+//
+//     grep x $'\'' ; touch /tmp/MARK ; echo \'
+//
+// every layer below saw one quoted argument while sh saw two commands in the
+// clear. And an unquoted `#` starts a COMMENT, which sh ends at the newline:
+//
+//     grep -n x f #'<newline>touch /tmp/MARK<newline>#'
+//
+// masks as one grep with a quoted argument (the newline is inside the "span"),
+// while sh comments out the quote and runs the middle line. Both are refused
+// here, on the raw string, before anything trusts the mask. `$'…'` has no
+// honest use in a recipe that a plain quote cannot serve, and a trailing
+// comment is prose, not part of the command.
+
+/** @returns {string|null} why the raw command's quoting cannot be masked soundly, or null */
+export function quotingHazardReason(command) {
+  const cmd = String(command ?? "");
+  let quote = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\" && i + 1 < cmd.length) i++;
+      else if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "\\" && i + 1 < cmd.length) i++;
+    else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "$" && (cmd[i + 1] === "'" || cmd[i + 1] === '"')) {
+      return "ANSI-C or locale quoting $'…' / $\"…\" — its escapes can close a span the mask keeps open";
+    } else if (ch === "#" && (i === 0 || /[\s;&|()<>]/.test(cmd[i - 1]))) {
+      return "a # comment — sh ends it at a newline the mask may have hidden inside a quote";
+    }
+  }
+  return null;
+}
+
 export function maskQuotedSpans(command) {
   const cmd = String(command ?? "");
   let out = "";
@@ -327,6 +376,12 @@ export function tokenize(segment) {
       has = true;
     } else if (ch === "'" || ch === '"') {
       quote = ch;
+      has = true;
+    } else if (ch === "\\" && i + 1 < s.length) {
+      // An unquoted backslash quotes the next byte — `\'` is a literal quote,
+      // not the start of a span. Reading it as a quote let the tokenizer and
+      // the mask disagree about where words end.
+      cur += s[++i];
       has = true;
     } else if (/\s/.test(ch)) {
       if (has) out.push(cur);
@@ -717,7 +772,7 @@ const gitRule = {
     // otherwise admits — `git log --output=/tmp/x` and `git log --output /tmp/x`
     // both create real files. Both spellings, because comparing tokens exactly is
     // how `--server=` walked past the loopback bound one rule down.
-    const out = argv.find((t, i) => i > 0 && (t === "--output" || /^--output=/.test(t)));
+    const out = argv.find((t, i) => i > 0 && abbreviatedLongFlag(t, ["--output"]));
     if (out) return `git ${out} WRITES git's output to a file rather than stdout`;
     // `git grep -O <cmd>` RUNS <cmd>, and `grep` is on the read allowlist.
     //
@@ -741,7 +796,7 @@ const gitRule = {
     //
     // REACH COST, MEASURED: 0 of the 651 frozen corpus commands use either.
     if (verb === "grep") {
-      const pager = argv.find((t, i) => i > 0 && (/^-[A-Za-z]*O/.test(t) || /^--open-files-in-pager\b/.test(t)));
+      const pager = argv.find((t, i) => i > 0 && (/^-[A-Za-z]*O/.test(t) || abbreviatedLongFlag(t, ["--open-files-in-pager"])));
       if (pager) return `git grep ${pager} runs an arbitrary COMMAND as the pager over every matching file (proven: it executed a planted script with the match list as argv)`;
     }
     const guard = GIT_SUBVERB_GUARDS.get(verb);
@@ -1351,11 +1406,22 @@ const killRule = {
 // `ag`, `ack`, `curl -K`, `--compress-program`, `--pre` or `--pager` at all.
 
 /** @param {string} head @param {Map<string,string>} flags flag → why it is refused */
+// GNU getopt_long and git's parse-options both accept ANY UNAMBIGUOUS PREFIX of
+// a long option: `sort --compress-prog=sh`, `ag --pag=sh` and `git grep
+// --open=sh` all run `sh`. Comparing names exactly let every abbreviation past.
+/** @returns {string|null} the dangerous long flag `token` abbreviates, or null */
+export function abbreviatedLongFlag(token, flags) {
+  const name = String(token ?? "").split("=")[0];
+  if (!/^--[^-]/.test(name)) return null;
+  for (const flag of flags) if (flag.startsWith(name)) return flag;
+  return null;
+}
+
 const indirectionRule = (head, flags) => ({
   check(argv) {
     for (let i = 1; i < argv.length; i++) {
-      const name = argv[i].split("=")[0];
-      if (flags.has(name)) return `${head} ${name} ${flags.get(name)}`;
+      const name = abbreviatedLongFlag(argv[i], flags.keys());
+      if (name) return `${head} ${name} ${flags.get(name)}`;
     }
     return null;
   },
@@ -1434,8 +1500,8 @@ const outputFlagRule = (head, valueLetters, indirection = new Map()) => ({
     const argv = normaliseArgv(rawArgv, valueLetters);
     for (let i = 1; i < argv.length; i++) {
       const t = argv[i];
-      const why = indirection.get(t);
-      if (why) return `${head} ${t} ${why}`;
+      const long = abbreviatedLongFlag(t, indirection.keys());
+      if (long) return `${head} ${long} ${indirection.get(long)}`;
       if (t === "-o" || t === "--output") {
         const dest = arg(argv, i + 1);
         return `${head} ${t} WRITES its output to a file (${dest ?? "missing target"}) — \`${head} ${t} <path>\` overwrites that path with different content, exactly like \`cp\`. Drop the flag and read ${head}'s output on stdout.`;
@@ -2410,6 +2476,8 @@ export function screenCommand(cmd) {
   // ran through `censusOne` and wrote the marker.
   const expands = doubleQuoteExpansionReason(raw);
   if (expands) return refuse(`shell metacharacter: ${expands}`);
+  const hazard = quotingHazardReason(raw);
+  if (hazard) return refuse(`shell metacharacter: ${hazard}`);
 
   const masked = maskQuotedSpans(raw);
   if (masked === null) return refuse("unparsable: unterminated quote — a command the screen cannot parse is a command it cannot bound");
