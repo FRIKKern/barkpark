@@ -84,6 +84,27 @@ func TestSummaryAndRender(t *testing.T) {
 	}
 }
 
+// A changed or added value keeps <, > and & as typed, not as \u003c escapes.
+func TestRenderKeepsHTMLCharacters(t *testing.T) {
+	changes := Diff(
+		mustDecode(t, `{"code":"a"}`),
+		mustDecode(t, `{"code":"<b>&","html":"<b>&"}`),
+	)
+	var lines []string
+	for _, r := range Render(changes) {
+		lines = append(lines, r.Format())
+	}
+	out := strings.Join(lines, "\n")
+	for _, want := range []string{`+     "<b>&"`, `+ html  "<b>&"`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("render missing %q in:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, `\u00`) {
+		t.Errorf("render escapes HTML characters:\n%s", out)
+	}
+}
+
 // A long text with one changed line shows that line, not its unchanged
 // neighbours. A text where too much differs to compare says so and marks no
 // line as removed.
