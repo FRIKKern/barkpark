@@ -2861,7 +2861,12 @@ ACK_EX=(--expect-unrendered "Dispatch (changed-path sets)"
         # so no sampled head renders its two job names; their .exclusions rows
         # landed with the workflow.
         --expect-unrendered "GROQ bench (Barkpark vs Sanity)"
-        --expect-unrendered "GROQ bench summary (committed runs)")
+        --expect-unrendered "GROQ bench summary (committed runs)"
+        # ── 2026-12-06 (task-aef42614661fd65e): next-sanity-site.yml runs on a
+        # path-filtered main push and workflow_dispatch only, so no PR head and
+        # no frozen pair renders its job name; its .exclusions row landed with
+        # the workflow.
+        --expect-unrendered "next-sanity site builds and serves against Barkpark")
 ACK=(--expect-unrendered "Elixir gate" --expect-unrendered "PR references an active task"
      "${ACK_EX[@]}")
 
