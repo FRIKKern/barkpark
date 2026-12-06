@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # unaccounted-workflow-ratchet.sh — the population the partial-accounting clause
 # deliberately cannot see, bounded so it can only shrink.
 #

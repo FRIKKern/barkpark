@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import sys; print("PLANTED FAILURE (ci-fold proof)", file=sys.stderr); sys.exit(1)
 """Fetch the task ledger for the re-land advisory — loudly, or not at all.
 
 The CI half of task-obsession used to fetch the ledger with a bare

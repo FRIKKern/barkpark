@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # workflow-run-block-length-check.sh — the cap that takes the WHOLE workflow
 # down, measured on every PR instead of discovered in CI after the merge.
 #

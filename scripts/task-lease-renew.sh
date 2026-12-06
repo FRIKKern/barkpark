@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 #
 # task-lease-renew.sh — buy a claimed ledger row grace while an OPEN pull
 # request names it in a `Task:` trailer, and hand the grace back when that PR

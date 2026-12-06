@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # Hermetic test for scripts/pr-task-gate.sh — serves canned ledger responses
 # from a local http.server so no guerrilla / network access is needed. Proves
 # every exit-code path in the gate's contract.

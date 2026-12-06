@@ -625,7 +625,6 @@ jobs:
         run: |
           set -euo pipefail
           base="$BASE_SHA"
-          echo "PLANTED FAILURE (ci-fold proof)" >&2; exit 1
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             echo "base sha $base is not resolvable locally — REFUSING to guess; the spec gate below runs" >&2
             exit 1
@@ -656,7 +655,6 @@ jobs:
         run: |
           set -euo pipefail
           base="$BASE_SHA"
-          echo "PLANTED FAILURE (ci-fold proof)" >&2; exit 1
           if ! files="$(git diff --name-only "$base"...HEAD)" || [ -z "$files" ]; then
             echo "RCD_SHAPE=true" >> "$GITHUB_ENV"; echo "diff unreadable or empty — the shape lints run"; exit 0
           fi

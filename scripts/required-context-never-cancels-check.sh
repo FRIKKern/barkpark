@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-echo "PLANTED FAILURE (ci-fold proof, reverted next commit)" >&2; exit 1
 # required-context-never-cancels-check.sh — a REQUIRED context must never be
 # able to conclude `cancelled`.
 #
