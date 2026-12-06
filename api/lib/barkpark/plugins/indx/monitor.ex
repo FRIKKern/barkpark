@@ -25,7 +25,10 @@ defmodule Barkpark.Plugins.Indx.Monitor do
   dataset slug + a digest of workspace and project), never the bare dataset
   string. Co-tenants that both own a dataset called `production` search
   different physical indexes, so their counters and last errors are kept
-  apart; the key carries no raw tenant id.
+  apart; the key carries no raw tenant id. The telemetry event's
+  `metadata.scope` is that same key (it used to be the dataset name); the
+  dataset slug is its prefix, and `metadata.dataset` names the physical
+  Indx dataset searched.
 
   The counter table is a single public ETS table keyed by `{scope, kind}`
   with atomic `:ets.update_counter/4` increments — so the retriever

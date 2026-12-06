@@ -62,7 +62,8 @@ defmodule Barkpark.Plugins.Indx.Retriever do
     # the raw dataset string: co-tenants share the string `production`, so
     # reading the pointer by scope alone handed workspace B whatever index
     # workspace A last swapped in (`Indexer` moduledoc, "Index identity").
-    dataset = Indexer.current_dataset(Indexer.index_key(scope, opts))
+    index_key = Indexer.index_key(scope, opts)
+    dataset = Indexer.current_dataset(index_key)
 
     # An empty `text` is NOT short-circuited: Indx's empty-query mode is the
     # browse listing (the finder's landing), which still returns records. Only a
@@ -72,7 +73,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         {[], 0, %{}}
 
       true ->
-        do_search(scope, dataset, text, parsed, config, opts)
+        do_search(scope, index_key, dataset, text, parsed, opts)
     end
   end
 
@@ -85,7 +86,12 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   # AFTERWARDS. 200 is the engine's max page and covers the demo corpus whole.
   @candidate_pool 200
 
-  defp do_search(scope, dataset, text, parsed, _config, opts) do
+  # Outcome counters are kept under `index_key`, the TENANT-PARTITIONED key
+  # the live pointer was just read by: co-tenants sharing a dataset name
+  # search different indexes, so one tenant's fallbacks and last error must
+  # not pool with (or be readable as) another's. The key carries a digest,
+  # never a tenant id (`Indexer.index_key/2`).
+  defp do_search(scope, index_key, dataset, text, parsed, opts) do
     client = Keyword.get(opts, :client, Client)
     display_limit = Keyword.get(opts, :limit, 50)
     pool = display_limit |> max(@candidate_pool) |> min(@candidate_pool)
@@ -113,7 +119,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         |> Enum.take(display_limit)
         |> hydrate_documents(scope, opts)
 
-      Monitor.record_success(monitor_key(scope, opts), %{dataset: dataset})
+      Monitor.record_success(index_key, %{dataset: dataset})
 
       {hits, total_for(ranked, scope, opts), %{}}
     else
@@ -122,7 +128,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         # Monitor counts the outcome + remembers the last error per scope;
         # a telemetry event lets a handler surface this to logs/Datadog.
         Logger.warning("Indx.Retriever: search failed for #{dataset}: #{inspect(err)}")
-        Monitor.record_fallback(monitor_key(scope, opts), err, %{dataset: dataset})
+        Monitor.record_fallback(index_key, err, %{dataset: dataset})
         {[], 0, %{}}
     end
   end
@@ -535,11 +541,4 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   defp query_text(_), do: ""
 
   defp client_opts(opts), do: Keyword.take(opts, [:base_url, :timeout])
-
-  # Outcome counters are kept per TENANT-PARTITIONED index key, the same key
-  # the live pointer is read by: co-tenants sharing a dataset name search
-  # different indexes, so one tenant's fallbacks and last error must not pool
-  # with (or be readable as) another's. The key carries a digest, never a
-  # tenant id (`Indexer.index_key/2`).
-  defp monitor_key(scope, opts), do: Indexer.index_key(scope, opts)
 end

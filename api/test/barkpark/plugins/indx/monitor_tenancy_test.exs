@@ -39,7 +39,7 @@ defmodule Barkpark.Plugins.Indx.MonitorTenancyTest do
     :persistent_term.put(@pointer_term, table)
     on_exit(fn -> :persistent_term.put(@pointer_term, prior) end)
 
-    %{dataset: dataset, ws_a: ws_a, key_a: key_a, key_b: key_b}
+    %{dataset: dataset, ws_a: ws_a, ws_b: ws_b, key_a: key_a, key_b: key_b}
   end
 
   test "a workspace's fallback counts under its own index key only", ctx do
@@ -54,6 +54,12 @@ defmodule Barkpark.Plugins.Indx.MonitorTenancyTest do
     b = Monitor.snapshot(ctx.key_b)
     assert b.fallback == 0
     assert b.last_error_reason == nil
+
+    # Both tenants write: each count stays with its own key.
+    opts_b = [workspace_id: ctx.ws_b, client: DownClient]
+    for _ <- 1..2, do: Retriever.search(ctx.dataset, %{terms: ["x"]}, %{}, opts_b)
+    assert Monitor.snapshot(ctx.key_a).fallback == 1
+    assert Monitor.snapshot(ctx.key_b).fallback == 2
 
     # And nothing is pooled under the bare dataset string any more.
     assert Monitor.snapshot(ctx.dataset).total == 0
