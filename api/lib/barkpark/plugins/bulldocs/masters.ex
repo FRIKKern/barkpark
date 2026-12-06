@@ -71,7 +71,8 @@ defmodule Barkpark.Plugins.Bulldocs.Masters do
   save creates, it never overwrites); `:authorize`, a `fun(type, doc_id) ->
   boolean`, is asked about the NEW master document before anything is written
   (a grant-derived caller's grant must admit it, not only the paper), and a
-  `false` is `{:error, :outside_grant}`.
+  `false` is `{:error, :outside_grant}`. Absent, no grant question is asked:
+  every door that can carry a grant-derived caller (Studio, HTTP) passes one.
   The master is PUBLISHED by the save (0010 §5a), so a linked instance on a
   published paper renders it for the public reader.
   Returns `{:ok, %Document{}}` (the published row) or `{:error, reason}` —

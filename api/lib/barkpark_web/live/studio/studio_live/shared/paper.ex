@@ -651,9 +651,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
   end
 
   @doc """
-  Insert a DETACHED copy of master `master_id` after block `after_id` (or at the end)
-  through `paper_ops/5`. Same return shape; a refusal is `{:error, socket}` with
-  `last_paper_save_result.rejected` naming it (`master_not_found`, `master_unpublished`).
+  Insert a DETACHED copy of master `master_id` after `after_id` (or at the end) via `paper_ops/5`;
+  a refusal is `{:error, socket}`, `last_paper_save_result.rejected` naming the reason.
   """
   def paper_insert_master(
         socket,
@@ -739,7 +738,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
     end
   end
 
-  # The refusal whose remedy differs by action: each takes the published version.
   defp linked_flash(:detach, :master_unpublished),
     do:
       "Publish the master before detaching: a detached copy takes the published version readers see, and there is none."
@@ -799,6 +797,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared.Paper do
 
   defp master_refusal_flash(:master_not_found), do: "That master is not available in this paper."
   defp master_refusal_flash(:masters_unavailable), do: "Masters are not available here."
+  defp master_refusal_flash(:outside_grant), do: "Your grant does not cover a new master here."
 
   defp master_refusal_flash(:master_unpublished),
     do:
