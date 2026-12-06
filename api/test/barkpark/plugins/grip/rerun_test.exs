@@ -249,6 +249,24 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
              ) == "L3"
     end
 
+    test "a quoted or escaped head levels as the program it runs" do
+      assert Rerun.derive_level(~s(cat notes.md | "curl" https://example.com/)) == "L1"
+      assert Rerun.derive_level("\\ssh me@h uptime") == "L1"
+    end
+
+    test "a loopback URL in a gh/bp argument is not a loopback server" do
+      assert Rerun.derive_level("gh issue list --search http://localhost") == "L2"
+      assert Rerun.derive_level("bp -s http://localhost:4000 task get x") == "L3"
+    end
+
+    test "an ssh mention under a non-reader head is not L1" do
+      assert Rerun.derive_level("git log --grep=ssh --author=dev@example.com") == "L3"
+    end
+
+    test "git show of a remote ref after a global flag is still L2" do
+      assert Rerun.derive_level("git -C . show origin/main:api/mix.exs") == "L2"
+    end
+
     test "an ssh invocation is L1 with or without user@" do
       assert Rerun.derive_level("ssh prod uptime") == "L1"
       assert Rerun.derive_level("ssh -l root prod uptime") == "L1"
@@ -332,6 +350,7 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "sed -i 's/a/b/' a.txt",
       "sed -f /tmp/script.sed a.txt",
       "go test -exec 'rm -rf b' ./...",
+      "go test -test.cpuprofile=/tmp/MARK .",
       "go vet -vettool=/tmp/x ./...",
       "bp cmux dispatch --command 'rm -rf b'",
       "bp scaffy apply x.scaffy",
@@ -406,6 +425,9 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "mix cmd rm -rf b",
       "go run x@latest",
       "go test -mod=mod ./...",
+      "go vet -mod mod ./...",
+      "go env --w GOPRIVATE=x",
+      "go doc -http :0",
       "CC=/tmp/MARK go test ./...",
       "gh pr merge 1",
       "gh repo delete o/r --yes",

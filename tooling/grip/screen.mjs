@@ -132,8 +132,9 @@ import { fileURLToPath } from "node:url";
 import { emitProvenance } from "./provenance.mjs";
 // Shell-syntax and option-parser checks live in screen-shell.mjs (re-exported).
 import {
-  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateSetsClock,
-  skipSedBracket, gitRefWriteReason, unquotedExpansionReason,
+  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason,
+  skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason,
+  curlProtocolReason, treeRecursiveReason, envValueShapeReason,
 } from "./screen-shell.mjs";
 export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag };
 
@@ -273,7 +274,7 @@ export function tokenize(segment) {
     const ch = s[i];
     if (quote) {
       if (ch === quote) quote = null;
-      else if (quote === '"' && ch === "\\" && i + 1 < s.length) cur += s[++i];
+      else if (quote === '"' && ch === "\\" && /[$`"\\\n]/.test(s[i + 1] ?? "")) cur += s[++i];
       else cur += ch;
       has = true;
     } else if (ch === "'" || ch === '"') {
@@ -813,9 +814,9 @@ const curlRule = {
     const argv = normaliseCurlArgv(rawArgv);
     for (let i = 1; i < argv.length; i++) {
       const t = argv[i];
-      // GET/HEAD bounds only http(s); gopher:// and dict:// carry raw bytes.
-      const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(t);
-      if (scheme && !["http", "https"].includes(scheme[1].toLowerCase())) return `curl ${scheme[1]}:// is not an http(s) read`;
+      // GET/HEAD bounds only http(s): a scheme, --proto-default or a guessed one.
+      const proto = curlProtocolReason(argv, i);
+      if (proto) return proto;
       if (t === "-X" || t === "--request") {
         const method = (arg(argv, i + 1) || "").toUpperCase();
         if (method !== "GET" && method !== "HEAD") return `curl -X ${method || "(missing)"} is a write method`;
@@ -1039,7 +1040,6 @@ const GH_READ_NOUNS = new Map([
   ["search", null],
   ["auth", new Set(["status"])],
   ["label", new Set(["list"])],
-  ["browse", null],
   ["status", null],
   ["version", null],
 ]);
@@ -1144,12 +1144,11 @@ const goRule = {
     if (verb === null) return "go without a sub-verb";
     if (!allowed.has(verb)) return `go sub-verb "${verb}" is not on the read-only allowlist (${[...allowed].sort().join(", ")})`;
     if (verb === "fmt" && !hasFlag(argv, "-n", "-l")) return "go fmt REWRITES files unless run with -n/-l";
-    // `go env -w` / `-u` rewrite the persistent go env file for every later build.
-    if (verb === "env" && hasFlag(argv, "-w", "-u")) return "go env -w/-u REWRITES the persistent go environment file";
-    // `-mod=mod` lets the build REWRITE go.mod/go.sum; `-modfile` points it at another one.
-    if (argv.some((t) => /^--?mod(=|$)/.test(t) && !/^--?mod=(readonly|vendor)$/.test(t)) || argv.some((t) => goFlagName(t) === "modfile")) return "go -mod=mod / -modfile can REWRITE go.mod";
+    // env -w/-u, -mod=mod, -modfile, -ldflags -extld, doc -http: screen-shell.mjs.
+    const extra = goExtraReason(verb, argv);
+    if (extra) return extra;
     for (let i = 1; i < argv.length; i++) {
-      const name = goFlagName(argv[i]);
+      const name = goFlagName(argv[i])?.replace(/^test\./, "");
       if (name && GO_WRITE_FLAGS.has(name)) return `go -${name} writes a file or runs an arbitrary binary`;
     }
     return null;
@@ -1811,7 +1810,7 @@ export const ALLOWED_HEADS = new Map([
   ["realpath", plainRule()],
   ["readlink", plainRule()],
   ["find", findRule],
-  ["tree", outputFlagRule("tree", TREE_VALUE_LETTERS)],
+  ["tree", { check: (argv) => treeRecursiveReason(argv) ?? outputFlagRule("tree", TREE_VALUE_LETTERS).check(argv) }],
   // searching + shaping text (none of these can execute a string)
   ["grep", plainRule()],
   ["egrep", plainRule()],
@@ -1855,7 +1854,7 @@ export const ALLOWED_HEADS = new Map([
   ["uname", plainRule()],
   // `date -s`/`--set` SETS the system clock. A census that re-runs history must
   // never be able to move the clock the ledger's own now-bound compares against.
-  ["date", { check: (argv) => (argv.slice(1).some((t) => dateSetsClock(t)) ? "date -s SETS the system clock" : null) }],
+  ["date", { check: (argv) => dateRuleReason(argv) }],
   // `hostname` was a bare `plainRule()` with zero argument check, so
   // `hostname evil-name` was admitted — and a positional is not an option to
   // hostname, it is the NEW HOSTNAME. Bare `hostname` (and its read flags
@@ -1886,7 +1885,7 @@ export const ALLOWED_HEADS = new Map([
       // `--update-catalog` was absent from this list and WRITES
       // /var/lib/systemd/catalog/database — the same one-flag-short shape as
       // findRule's missing `-fprint0` above, on the same sweep.
-      const bad = argv.find((t) => abbreviatedLongFlag(t, ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--setup-keys", "--update-catalog"]));
+      const bad = argv.find((t) => abbreviatedLongFlag(t, ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file"]));
       return bad ? `journalctl ${bad} mutates or deletes the journal` : null;
     },
   }],
@@ -2032,6 +2031,8 @@ export function envAssignmentReason(name, value) {
     return `environment assignment "${name}=" is not on the inert allowlist (${[...ENV_INERT_NAMES].sort().join(", ")}) — a prefix like GIT_EXTERNAL_DIFF=, GIT_PAGER=, PAGER=, NODE_OPTIONS= or PATH= changes WHICH PROGRAM the allowlisted head runs, which voids the head allowlist entirely`;
   }
   if (/[$`]/.test(value)) return `environment value "${name}=${value}" expands at run time — the screen cannot bound what it becomes`;
+  const shape = envValueShapeReason(name, value);
+  if (shape) return shape;
   // A value the author QUOTED is the same value. `CC="/usr/bin/clang"` is the
   // identical assignment as `CC=/usr/bin/clang`, and refusing the first was a
   // false refusal of the exact class D63 exists to close — the quotes are

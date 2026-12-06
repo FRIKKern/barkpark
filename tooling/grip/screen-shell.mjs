@@ -199,3 +199,65 @@ export function skipSedBracket(s, from, delim) {
   }
   return -1;
 }
+
+/** `date` that SETS the clock: `-s`/`--set` (clustered, abbreviated) or a bare time operand. */
+export function dateRuleReason(argv) {
+  const valueFlags = new Set(["-d", "--date", "-r", "--reference", "-f", "--file"]);
+  for (let i = 1; i < argv.length; i++) {
+    const t = argv[i];
+    if (dateSetsClock(t)) return "date -s SETS the system clock";
+    if (valueFlags.has(t)) i++;
+    else if (!t.startsWith("-") && !t.startsWith("+")) return `date ${t} is a time operand — it SETS the system clock`;
+  }
+  return null;
+}
+
+const goName = (t) => (/^--?[^-]/.test(t) ? t.replace(/^-+/, "").split("=")[0] : null);
+
+/** go flags that rewrite go.mod or the go env, swap the linker, or serve and open a browser. */
+export function goExtraReason(verb, argv) {
+  for (let i = 1; i < argv.length; i++) {
+    const name = goName(argv[i]);
+    if (!name) continue;
+    const inline = argv[i].includes("=") ? argv[i].slice(argv[i].indexOf("=") + 1) : null;
+    const value = inline ?? argv[i + 1] ?? "";
+    if (verb === "env" && (name === "w" || name === "u")) return "go env -w/-u REWRITES the persistent go environment file";
+    if (name === "mod" && !["readonly", "vendor"].includes(value)) return "go -mod=mod can REWRITE go.mod";
+    if (name === "modfile") return "go -modfile points the build at another go.mod";
+    if (/^(ldflags|gcflags|asmflags)$/.test(name) && /extld|linkmode|toolexec/.test(value)) return `go -${name} ${value} swaps the external linker — the flag spelling of CC=`;
+    if (verb === "doc" && name === "http") return "go doc -http serves documentation and opens a browser";
+  }
+  return null;
+}
+
+// curl guesses a scheme from a host prefix when none is given (`dict.x.org`).
+const CURL_GUESSED = /^(dict|gopher|ftp|ftps|ldap|ldaps|imap|imaps|smtp|smtps|pop3|pop3s|tftp|telnet|mqtt|rtsp|smb|smbs)\./i;
+
+/** curl token at i that selects a non-http(s) protocol, or null. */
+export function curlProtocolReason(argv, i) {
+  const t = argv[i];
+  const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(t);
+  if (scheme && !["http", "https"].includes(scheme[1].toLowerCase())) return `curl ${scheme[1]}:// is not an http(s) read`;
+  if (abbreviatedLongFlag(t, ["--proto-default"])) {
+    const value = t.includes("=") ? t.slice(t.indexOf("=") + 1) : argv[i + 1] ?? "";
+    if (!["http", "https"].includes(value.toLowerCase())) return `curl --proto-default ${value} is not an http(s) read`;
+  }
+  if (!scheme && CURL_GUESSED.test(t)) return `curl ${t} has no scheme and curl GUESSES a non-http one from its host`;
+  return null;
+}
+
+/** `tree -R` re-runs tree in every directory writing `00Tree.html`. */
+export function treeRecursiveReason(argv) {
+  return argv.slice(1).some((t) => /^-[A-Za-z]*R/.test(t)) ? "tree -R WRITES 00Tree.html into every directory" : null;
+}
+
+/**
+ * The prefix regex reads a value as `\S*` on the RAW string, so a quoted or
+ * escaped space ends it early: `MIX_ENV="x cat " id` screens `cat …` while sh
+ * runs `id`. A value is admitted only when it is one plain word, optionally
+ * wrapped whole in quotes.
+ */
+export function envValueShapeReason(name, value) {
+  if (/^(["'])[^"'\s\\]*\1$/.test(value) || /^[^"'\s\\]*$/.test(value)) return null;
+  return `environment value "${name}=${value}" carries a quote or backslash the prefix scan cannot bound`;
+}

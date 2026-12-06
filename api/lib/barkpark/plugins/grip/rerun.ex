@@ -200,13 +200,10 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   # ─── shapes ─────────────────────────────────────────────────────────────
 
-  # ssh: ALLOW FLAGS between `ssh` and the `user@host` — an adjacency regex
-  # false-demoted a genuine `ssh -o BatchMode=yes … root@…` read (charter D2).
-  @ssh_read ~r/\bssh\b[^\n]*@/
 
   # `git show` against a REMOTE ref is an L2 read of what the remote holds.
   # `git show HEAD:…` or a local branch reads the local object store — L3.
-  @git_show_remote ~r{\bgit\s+show\s+(?:['"]?)(?:refs/remotes/|origin/|upstream/)\S*:}
+  @git_show_remote ~r{\bgit\s+(?:(?:-C\s+\S+|--no-pager|-P)\s+)*show\s+(?:['"]?)(?:refs/remotes/|origin/|upstream/)\S*:}
   @gh_api ~r/\bgh\s+api\b/
 
   # Loopback hosts a curl can hit without leaving the laptop. A loopback curl
@@ -636,7 +633,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   @docker_verbs ~w(ps logs inspect images version info)
   @journalctl_writes ~w(
     --vacuum-size --vacuum-time --vacuum-files --rotate --flush
-    --relinquish-var --setup-keys --update-catalog
+    --relinquish-var --setup-keys --update-catalog --sync --cursor-file
   )
 
   defp head_rule("file", args, _where) do
@@ -923,11 +920,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     exec_flag = Enum.find(args, &(go_flag_name(&1) in @go_exec_flags))
 
     cond do
-      Enum.any?(args, &(&1 in ~w(-mod=mod --mod=mod) or go_flag_name(&1) == "modfile")) ->
-        not_allowlisted("go -mod=mod / -modfile rewrites go.mod")
-
-      verb == "env" and Enum.any?(args, &(&1 in ~w(-w -u))) ->
-        not_allowlisted("go env -w/-u rewrites the persistent go environment")
+      why = go_extra_reason(verb, args) ->
+        not_allowlisted(why)
 
       exec_flag ->
         exec_shaped("go #{exec_flag} runs an arbitrary binary or writes a file")
@@ -939,8 +933,46 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   defp go_rule(args), do: verb_rule("go", args, @go_verbs)
 
+  # Flags read with their value, in either spelling (`-mod mod`, `--mod=mod`).
+  defp go_extra_reason(verb, args) do
+    args
+    |> Enum.with_index()
+    |> Enum.find_value(fn {word, i} ->
+      name = go_flag_name(word)
+      value = go_flag_value(word, Enum.at(args, i + 1))
+      go_flag_reason(verb, name, value)
+    end)
+  end
+
+  defp go_flag_value(word, next) do
+    case String.split(word, "=", parts: 2) do
+      [_, value] -> value
+      [_] -> next || ""
+    end
+  end
+
+  defp go_flag_reason("env", name, _) when name in ["w", "u"],
+    do: "go env -w/-u rewrites the persistent go environment"
+
+  defp go_flag_reason(_, "mod", value) when value not in ["readonly", "vendor"],
+    do: "go -mod=mod rewrites go.mod"
+
+  defp go_flag_reason(_, "modfile", _), do: "go -modfile points the build at another go.mod"
+  defp go_flag_reason("doc", "http", _), do: "go doc -http serves docs and opens a browser"
+
+  defp go_flag_reason(_, name, value) when name in ["ldflags", "gcflags", "asmflags"] do
+    if value =~ ~r/extld|linkmode|toolexec/, do: "go -#{name} swaps the external linker"
+  end
+
+  defp go_flag_reason(_, _, _), do: nil
+
+  # `-test.cpuprofile=` is `-cpuprofile=` to the test binary.
   defp go_flag_name("-" <> _ = word) do
-    word |> String.trim_leading("-") |> String.split("=", parts: 2) |> hd()
+    word
+    |> String.trim_leading("-")
+    |> String.split("=", parts: 2)
+    |> hd()
+    |> String.replace_prefix("test.", "")
   end
 
   defp go_flag_name(_), do: nil
@@ -1215,9 +1247,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       head == "ssh" ->
         "L1"
 
-      not mention_only? and Regex.match?(@ssh_read, probe.("ssh")) ->
-        "L1"
-
       head in ["curl", "wget"] ->
         # The URL is read from the ORIGINAL segment, quotes and all. The head
         # gate is what keeps a MENTIONED url — `grep -n 'https://…' src.ts` —
@@ -1235,7 +1264,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
       head in @remote_api_heads ->
         cond do
-          loopback_only?(command) -> "L3"
+          loopback_server?(head, command) -> "L3"
           head == "bp" and local_scaffy_invocation?(command) -> "L3"
           true -> "L2"
         end
@@ -1344,7 +1373,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # remote by construction.
   @fetch_route_long ~w(
     --connect-to --resolve --proxy --preproxy --socks4 --socks4a --socks5
-    --socks5-hostname --proxy1.0 --doh-url --execute
+    --socks5-hostname --proxy1.0 --doh-url --execute --config --input-file
   )
   @fetch_value_long ~w(
     --header --data --data-raw --data-binary --data-urlencode --data-ascii --json
@@ -1359,7 +1388,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t),
     "wget" => ~w(O o a t T w U P i B)
   }
-  @fetch_route_letters %{"curl" => ~w(x), "wget" => ~w(e)}
+  @fetch_route_letters %{"curl" => ~w(x K), "wget" => ~w(e i)}
 
   defp fetch_reaches_remote?(head, command) do
     command
@@ -1444,11 +1473,35 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     end
   end
 
-  defp loopback_only?(command) do
-    case url_hosts(command) do
+  # bp and gh talk to their configured server. Only a server FLAG naming a
+  # loopback host makes the call local — a loopback URL elsewhere in the
+  # arguments (`gh issue list --search http://localhost`) is a search term.
+  @server_flags %{"bp" => ~w(-s --server), "gh" => ~w(--hostname)}
+
+  defp loopback_server?(head, command) do
+    flags = Map.fetch!(@server_flags, head)
+
+    command
+    |> shell_words()
+    |> server_values(flags)
+    |> case do
       [] -> false
-      hosts -> Enum.all?(hosts, &Regex.match?(@loopback_host, &1))
+      hosts -> Enum.all?(hosts, &Regex.match?(@loopback_host, target_host(&1)))
     end
+  end
+
+  defp server_values(words, flags) do
+    words
+    |> Enum.chunk_every(2, 1, [nil])
+    |> Enum.flat_map(fn [word, next] -> server_value(word, next, flags) end)
+  end
+
+  defp server_value(word, next, flags) do
+    case String.split(word, "=", parts: 2) do
+      [flag, value] -> if flag in flags, do: [value], else: []
+      [flag] -> if flag in flags and next != nil, do: [next], else: []
+    end
+  end
   end
 
   # ─── the parseability floor ─────────────────────────────────────────────
@@ -1664,10 +1717,12 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # segment keywords and harmless prefix wrappers. `head` is the basename (so
   # `/usr/bin/grep` heads as `grep`); `raw_head` keeps the written form,
   # because `./run.sh` levels on its shape, not its name.
+  # Words after the shell's quote removal: `"curl" https://x` and `\ssh h`
+  # run curl and ssh, so they must level as curl and ssh.
   defp head_token(command) do
     command
     |> String.trim()
-    |> String.split(~r/\s+/, trim: true)
+    |> shell_words()
     |> walk_head()
   end
 

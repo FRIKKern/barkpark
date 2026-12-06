@@ -327,6 +327,20 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
     "journalctl --rot",
     "go test -mod=mod ./...",
     "file -C -m MARK",
+    // second review round
+    `MIX_ENV="x cat " id`,
+    "MIX_ENV=a\\ cat id",
+    "go test -ldflags='-linkmode=external -extld=./mark.sh' .",
+    "go test -test.cpuprofile=/tmp/MARK .",
+    "go env --w GOPRIVATE=x",
+    "go vet -mod mod ./...",
+    "go doc -http :0",
+    "curl --proto-default gopher example.com/",
+    "curl dict.example.org",
+    "tree -R -H . -L 1",
+    "journalctl --cursor-file=/tmp/MARK -n1",
+    "date 120612002026",
+    "gh browse",
   ];
   for (const cmd of refused) {
     const r = screenCommand(cmd);
