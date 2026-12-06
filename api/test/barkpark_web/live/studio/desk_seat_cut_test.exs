@@ -127,7 +127,7 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end
 
     {:ok, _} = Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "admin")
-    conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
     view = open(%{c | conn: conn})
     {:ok, _} = Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "reader")
 
