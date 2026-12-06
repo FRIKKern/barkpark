@@ -341,6 +341,19 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
     "journalctl --cursor-file=/tmp/MARK -n1",
     "date 120612002026",
     "gh browse",
+    // third review round
+    "grep -n \"${(e):-\\$(touch /tmp/MARK)}\" README.md",
+    "grep -n \"${x:=\\$(touch /tmp/MARK)}${x@P}\" README.md",
+    "npm --editor ls isntall left-pad",
+    "pnpm --store-dir ls install-test",
+    "curl -Zo/tmp/MARK http://localhost/",
+    "curl --expand-output /tmp/MARK http://localhost/",
+    "git stash -m list",
+    "go test -cover -test.gocoverdir=/tmp/x ./...",
+    "journalctl --smart-relinquish-var",
+    "gh pr view 1 --web",
+    "CC=/bin/sh go test ./...",
+    "grep -n x !$",
   ];
   for (const cmd of refused) {
     const r = screenCommand(cmd);
@@ -356,6 +369,8 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
     "go test ./...",
     "date -u +%Y",
     "grep -c x a.txt 2>&1",
+    "git stash list",
+    "npm ls",
   ]) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, true, `must stay admitted: ${cmd} → ${r.reason}`);

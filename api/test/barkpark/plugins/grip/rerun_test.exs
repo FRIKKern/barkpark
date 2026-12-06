@@ -277,6 +277,19 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       assert Rerun.derive_level("go list -m -versions example.com/x") == "L1"
     end
 
+    test "curl -Z takes no value and --expand-* reroutes like the plain flag" do
+      assert Rerun.derive_level("curl -Z https://example.com/ http://localhost/") == "L1"
+
+      assert Rerun.derive_level(
+               "curl --expand-connect-to localhost:80:example.com:80 http://localhost/"
+             ) == "L1"
+    end
+
+    test "any go list -m module-proxy query is L1" do
+      assert Rerun.derive_level("go list -m golang.org/x/text@latest") == "L1"
+      assert Rerun.derive_level("go list -m --versions golang.org/x/text") == "L1"
+    end
+
     test "an ssh invocation is L1 with or without user@" do
       assert Rerun.derive_level("ssh prod uptime") == "L1"
       assert Rerun.derive_level("ssh -l root prod uptime") == "L1"
@@ -375,6 +388,9 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "ssh -S /tmp/MARK root@example.com uptime",
       "ssh -L /tmp/MARK:localhost:22 root@example.com uptime",
       "cat $[1]",
+      "go test -cover -test.gocoverdir=/tmp/x ./...",
+      "grep -n x !$",
+      ~s|grep -n "${x@P}" a.txt|,
       "ssh root@example.com 'uptime; rm -rf b'",
       "ssh root@example.com uptime\;rm -rf b",
       "ssh root@example.com 'uptime & rm -rf b'",
@@ -444,6 +460,11 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "go doc -http :0",
       "CC=/tmp/MARK go test ./...",
       "CC=touch go test ./...",
+      "CC=/bin/sh go test ./...",
+      "gh pr view 1 --web",
+      "gh pr view 1 -w",
+      "npm --editor ls install left-pad",
+      "ssh root@example.com 'journalctl --smart-relinquish-var'",
       "gh pr merge 1",
       "gh repo delete o/r --yes",
       "gh api -XDELETE repos/o/r/git/refs/heads/x",
@@ -479,7 +500,14 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "curl --trace /tmp/MARK https://example.com/",
       "curl -w '%output{/tmp/MARK}x' https://example.com/",
       "curl -d a=b https://example.com/",
-      "curl -X POST https://example.com/"
+      "curl -X POST https://example.com/",
+      "curl -Zo/tmp/MARK http://localhost/",
+      "curl -Z -o /tmp/MARK http://localhost/",
+      "curl --expand-output /tmp/MARK http://localhost/",
+      "curl --hsts /tmp/MARK https://example.com/",
+      "curl gopher://127.0.0.1:6379/_x",
+      "curl dict.example.org",
+      "curl --proto-default gopher example.com/"
     ]
 
     for command <- @write_shaped do

@@ -193,7 +193,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # path, never a script beside the checkout.
   @env_inert_names ~w(MIX_ENV MIX_TARGET MIX_TEST_PARTITION CC CXX)
   @env_program_names ~w(CC CXX)
-  @env_program_value ~r{^(/(s?bin|usr/s?bin|usr/local/bin|opt/homebrew/bin)/[\w.+-]+|(clang|gcc|cc)(\+\+)?|[gc]\+\+)$}
+  @env_program_value ~r{^(/(s?bin|usr/s?bin|usr/local/bin|opt/homebrew/bin)/)?((clang|gcc|cc)(\+\+)?|[gc]\+\+)$}
   @env_plain_value ~r/^[\w.:-]*$/
 
   # ─── shapes ─────────────────────────────────────────────────────────────
@@ -485,6 +485,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     {~r/[<>]\(/, "a process substitution (<( ) or >( ))"},
     {~r/\$\{/, "a braced parameter expansion (${…} — bash runs `${ cmd; }`)"},
     {~r/\$\[/, "an arithmetic expansion ($[…] can index into a command)"},
+    {~r/!/, "an unquoted ! (history expansion rewrites the line in an interactive shell)"},
     {~r/\$[A-Za-z_0-9@*#?$!-]/, "a parameter expansion ($NAME expands to text never screened)"},
     {~r/\$['"]/, "$'…' or $\"…\" quoting (its escapes can spell any byte)"},
     {~r/;/, "a `;` command separator"},
@@ -633,6 +634,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   @journalctl_writes ~w(
     --vacuum-size --vacuum-time --vacuum-files --rotate --flush
     --relinquish-var --setup-keys --update-catalog --sync --cursor-file
+    --smart-relinquish-var
   )
 
   defp head_rule("file", args, _where) do
@@ -754,12 +756,17 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     --output --remote-name --remote-name-all --remote-header-name --create-dirs
     --output-dir --dump-header --cookie-jar --trace --trace-ascii --libcurl
     --stderr --etag-save --data --data-raw --data-binary --data-urlencode
-    --data-ascii --json --form --form-string --upload-file
+    --data-ascii --json --form --form-string --upload-file --hsts --alt-svc
   )
   @curl_null_ok ~w(--output --dump-header --cookie-jar --trace --trace-ascii --stderr)
-  @curl_value_letters ~w(o T d F X w H b c K E u A e D Y y m Z U Q P r C t z x)
+  # Not Z: `-Z` is --parallel and takes no value; reading one hid `-Zo FILE`.
+  @curl_value_letters ~w(o T d F X w H b c K E u A e D Y y m U Q P r C t z x)
 
   defp curl_write_reason([]), do: nil
+
+  defp curl_write_reason(["--expand-" <> _ = flag | _]) do
+    write_shaped("curl #{flag} is an option spelling the screen cannot bound")
+  end
 
   defp curl_write_reason(["--" <> _ = flag | rest]) do
     {name, inline} = split_long(flag)
@@ -768,6 +775,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     cond do
       long_flag?(name, ~w(--request)) ->
         curl_method(value) || curl_write_reason(after_value)
+
+      long_flag?(name, ~w(--proto-default)) ->
+        curl_scheme("#{value}://") || curl_write_reason(after_value)
 
       long_flag?(name, ~w(--write-out)) ->
         curl_format(value) || curl_write_reason(after_value)
@@ -787,7 +797,24 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     curl_cluster(String.graphemes(letters), rest)
   end
 
-  defp curl_write_reason([_ | rest]), do: curl_write_reason(rest)
+  defp curl_write_reason([target | rest]), do: curl_scheme(target) || curl_write_reason(rest)
+
+  # GET/HEAD bounds a request only over http(s): `gopher://` and `dict://`
+  # carry raw bytes to the target, and curl GUESSES such a scheme from a
+  # scheme-less host (`dict.example.org`).
+  @curl_guessed ~r/^(dict|gopher|ftps?|ldaps?|imaps?|smtps?|pop3s?|tftp|telnet|mqtt|rtsp|smbs?)\./i
+
+  defp curl_scheme(target) do
+    case Regex.run(~r{^([A-Za-z][A-Za-z0-9+.-]*)://}, target) do
+      [_, scheme] ->
+        if String.downcase(scheme) not in ["http", "https"],
+          do: write_shaped("curl #{scheme}:// is not an http(s) read")
+
+      nil ->
+        if Regex.match?(@curl_guessed, target),
+          do: write_shaped("curl #{target} has no scheme and curl guesses a non-http one")
+    end
+  end
 
   defp curl_cluster([], rest), do: curl_write_reason(rest)
   defp curl_cluster(["O" | _], _rest), do: write_shaped("curl -O writes the response to a file")
@@ -910,6 +937,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       long_flag?(name, ~w(--field --raw-field --input)) ->
         not_allowlisted("gh #{name} sends a request body (a write)")
 
+      long_flag?(name, ~w(--web)) ->
+        not_allowlisted("gh --web launches a browser")
+
       long_flag?(name, ~w(--method)) ->
         {method, rest} = if inline, do: {inline, rest}, else: take_value(rest)
         gh_method(method) || gh_write_reason(rest)
@@ -926,6 +956,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp gh_write_reason([_ | rest]), do: gh_write_reason(rest)
 
   defp gh_cluster([], rest), do: gh_write_reason(rest)
+
+  defp gh_cluster(["w" | _], _rest), do: not_allowlisted("gh -w launches a browser")
 
   defp gh_cluster([letter | more], rest) when letter in @gh_value_letters do
     {value, rest} = if more == [], do: take_value(rest), else: {Enum.join(more), rest}
@@ -1037,7 +1069,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   @go_verbs ~w(test vet list version env doc)
   @go_exec_flags ~w(
     c o exec toolexec vettool testlog coverprofile cpuprofile memprofile
-    blockprofile mutexprofile trace outputdir
+    blockprofile mutexprofile trace outputdir gocoverdir fuzzcachedir
   )
 
   defp go_rule([verb | args] = all) when verb in @go_verbs do
@@ -1420,8 +1452,13 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp registry_read?("npm", [verb | _]) when verb in ~w(view info show v outdated), do: true
   defp registry_read?("pnpm", [verb | _]) when verb in ~w(view info outdated), do: true
 
-  defp registry_read?("go", ["list" | args]),
-    do: "-m" in args and Enum.any?(args, &(&1 in ~w(-versions -u -retracted)))
+  defp registry_read?("go", ["list" | args]) do
+    names = Enum.map(args, &go_flag_name/1)
+
+    "m" in names and
+      ("versions" in names or "u" in names or "retracted" in names or
+         Enum.any?(args, &String.contains?(&1, "@")))
+  end
 
   defp registry_read?(_, _), do: false
 
@@ -1522,7 +1559,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     --output-file --append-output --tries --timeout --wait --directory-prefix
   )
   @fetch_value_letters %{
-    "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t U Q P Z),
+    "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t U Q P),
     "wget" => ~w(O o a t T w U P i B)
   }
   @fetch_route_letters %{"curl" => ~w(x K), "wget" => ~w(e i)}
@@ -1562,7 +1599,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     {name, inline} = split_long(flag)
 
     cond do
-      name in @fetch_route_long ->
+      name in @fetch_route_long or String.starts_with?(name, "--expand-") ->
         :remote
 
       name == "--url" ->

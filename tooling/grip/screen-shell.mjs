@@ -51,7 +51,10 @@ export function doubleQuoteExpansionReason(command) {
         continue;
       }
       if (ch === '"') quote = null;
-      else if (ch === "$" && cmd[i + 1] === "(") {
+      else if (ch === "$" && (cmd[i + 1] === "{" || cmd[i + 1] === "[")) {
+        // zsh's ${(e)…} and bash's ${x@P} re-expand an ESCAPED \$(…) here.
+        return "a ${…} or $[…] expansion inside a DOUBLE-quoted span — zsh (e) and bash @P run what it holds";
+      } else if (ch === "$" && cmd[i + 1] === "(") {
         return "command substitution $( ) inside a DOUBLE-quoted span — sh expands it there (only single quotes are inert)";
       } else if (ch === "`") {
         return "command substitution with backticks inside a DOUBLE-quoted span — sh expands it there (only single quotes are inert)";
@@ -170,10 +173,12 @@ export function unquotedExpansionReason(m) {
   // `find . $IFS-exec …` hands find a separate `-exec` no rule ever saw. Inside
   // double quotes an expansion stays one word, which is why only the unquoted
   // form is refused here.
-  if (/\$[A-Za-z_{0-9@*#?$!-]/.test(m)) return "unquoted parameter expansion (it word-splits into arguments the screen never read)";
+  if (/\$[A-Za-z_{[0-9@*#?$!-]/.test(m)) return "unquoted parameter expansion (it word-splits into arguments the screen never read)";
   // Brace expansion: `{-exec,}` becomes `-exec` in bash. `{}` alone (find's
   // placeholder) is not an expansion and stays admitted.
   if (/\{[^{}\s]*(,|\.\.)[^{}\s]*\}/.test(m)) return "brace expansion (it becomes arguments the screen never read)";
+  // History expansion (`!!`, `!$`, `!-1`) rewrites the line in an interactive shell.
+  if (/!/.test(m)) return "an unquoted ! (history expansion in an interactive shell)";
   return null;
 }
 
@@ -236,6 +241,9 @@ const CURL_GUESSED = /^(dict|gopher|ftp|ftps|ldap|ldaps|imap|imaps|smtp|smtps|po
 /** curl token at i that selects a non-http(s) protocol, or null. */
 export function curlProtocolReason(argv, i) {
   const t = argv[i];
+  // `--expand-<opt>` (curl 8.3+) is <opt> with variables expanded: every rule
+  // keyed on the plain name misses it, so the whole family is refused.
+  if (/^--expand-/.test(t)) return `curl ${t} is an option spelling the screen cannot bound`;
   const scheme = /^([A-Za-z][A-Za-z0-9+.-]*):\/\//.exec(t);
   if (scheme && !["http", "https"].includes(scheme[1].toLowerCase())) return `curl ${scheme[1]}:// is not an http(s) read`;
   if (abbreviatedLongFlag(t, ["--proto-default"])) {
@@ -258,6 +266,19 @@ export function treeRecursiveReason(argv) {
  * wrapped whole in quotes.
  */
 export function envValueShapeReason(name, value) {
+  // cgo runs CC/CXX: a compiler name, bare or under a system bin directory.
+  const bare = value.replace(/^(["'])(.*)\1$/, "$2");
+  if ((name === "CC" || name === "CXX") && !/^(\/(s?bin|usr\/s?bin|usr\/local\/bin|opt\/homebrew\/bin)\/)?((clang|gcc|cc)(\+\+)?|[gc]\+\+)$/.test(bare)) {
+    return `${name}=${value} is not a known C compiler`;
+  }
   if (/^(["'])[^"'\s\\]*\1$/.test(value) || /^[^"'\s\\]*$/.test(value)) return null;
   return `environment value "${name}=${value}" carries a quote or backslash the prefix scan cannot bound`;
+}
+
+/** npm/pnpm: the verb must be the first word — a leading option can eat it as a value. */
+export function leadingArgReason(head, argv) {
+  if ((head === "npm" || head === "pnpm") && argv.length > 1 && argv[1].startsWith("-") && !["--version", "-v"].includes(argv[1])) {
+    return `${head} ${argv[1]} before the verb may take the next word as its value`;
+  }
+  return null;
 }

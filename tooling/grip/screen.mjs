@@ -132,7 +132,7 @@ import { fileURLToPath } from "node:url";
 import { emitProvenance } from "./provenance.mjs";
 // Shell-syntax and option-parser checks live in screen-shell.mjs (re-exported).
 import {
-  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason,
+  doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
   skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason,
   curlProtocolReason, treeRecursiveReason, envValueShapeReason,
 } from "./screen-shell.mjs";
@@ -515,7 +515,8 @@ const GIT_SUBVERB_GUARDS = new Map([
     return `git remote sub-verb "${sub}" is not read-only (only \`git remote -v\` / \`git remote show\`)`;
   }],
   ["config", (argv) => (hasFlag(argv, "--get", "--get-all", "--get-regexp", "--list", "-l") ? null : "git config may only be used with --get/--get-all/--get-regexp/--list")],
-  ["stash", (argv) => (firstNonFlag(argv, 2) === "list" ? null : "git stash may only be used as `git stash list`")],
+  // `list` must FOLLOW `stash` directly: `git stash -m list` is `stash push`.
+  ["stash", (argv) => (argv[argv.indexOf("stash") + 1] === "list" ? null : "git stash may only be used as `git stash list`")],
   ["tag", (argv) => (firstNonFlag(argv, 2) === null || hasFlag(argv, "-l", "--list") ? null : "git tag may only LIST (`git tag -l`); creating or deleting a tag is a write")],
 ]);
 
@@ -771,7 +772,7 @@ function normaliseArgv(argv, valueLetters) {
   return out;
 }
 
-const CURL_VALUE_LETTERS = new Set(["o", "T", "d", "F", "X", "w", "H", "b", "c", "K", "E", "u", "A", "e", "D", "Y", "y", "m", "Z"]);
+const CURL_VALUE_LETTERS = new Set(["o", "T", "d", "F", "X", "w", "H", "b", "c", "K", "E", "u", "A", "e", "D", "Y", "y", "m"]); // not Z: -Z is --parallel and takes no value
 const CURL_WRITE_LETTERS = new Map([
   ["O", "-O writes a file named after the remote resource"],
   ["J", "-J writes a file named by the server's Content-Disposition"],
@@ -1089,6 +1090,7 @@ const ghRule = {
       }
       if (t === "-f" || t === "-F" || abbreviatedLongFlag(t, ["--field", "--raw-field", "--input"])) return `gh ${t} sends a request body (a write)`;
       if (GH_WRITE_VERBS.has(t)) return `gh write verb "${t}"`;
+      if (t === "-w" || abbreviatedLongFlag(t, ["--web"])) return `gh ${t} launches a browser`;
     }
     return null;
   },
@@ -1125,7 +1127,7 @@ const ghRule = {
 // REACH COST, MEASURED: 0 of the 651 frozen corpus commands use any of the three.
 const GO_WRITE_FLAGS = new Set([
   "c", "o", "exec", "toolexec", "vettool", "testlog",
-  "coverprofile", "cpuprofile", "memprofile", "blockprofile", "mutexprofile", "trace", "outputdir",
+  "coverprofile", "cpuprofile", "memprofile", "blockprofile", "mutexprofile", "trace", "outputdir", "gocoverdir", "fuzzcachedir",
 ]);
 
 /** `-coverprofile=/tmp/x` → "coverprofile"; `./...` → null. */
@@ -1885,7 +1887,7 @@ export const ALLOWED_HEADS = new Map([
       // `--update-catalog` was absent from this list and WRITES
       // /var/lib/systemd/catalog/database — the same one-flag-short shape as
       // findRule's missing `-fprint0` above, on the same sweep.
-      const bad = argv.find((t) => abbreviatedLongFlag(t, ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file"]));
+      const bad = argv.find((t) => abbreviatedLongFlag(t, ["--vacuum-size", "--vacuum-time", "--vacuum-files", "--rotate", "--flush", "--sync", "--relinquish-var", "--setup-keys", "--update-catalog", "--cursor-file", "--smart-relinquish-var"]));
       return bad ? `journalctl ${bad} mutates or deletes the journal` : null;
     },
   }],
@@ -2246,6 +2248,8 @@ export function screenSegment(segment) {
   if (refused) return `not allowlisted: ${refused}`;
 
   const rule = ALLOWED_HEADS.get(head);
+  const lead = leadingArgReason(head, argv);
+  if (lead) return `not allowlisted: ${lead}`;
   if (!rule) return `not allowlisted: unknown command head "${head}" — the screen fails CLOSED`;
 
   // For a head whose argument IS a target, a quoted host is still the target.
