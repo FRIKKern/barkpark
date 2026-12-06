@@ -111,14 +111,17 @@ defmodule Barkpark.Plugins.Sheets.MarkdownHtmlTest do
       assert md =~ ~S"| \`&lt;b&gt;\` |"
     end
 
-    # Review finding: a `$…$` math span shows entities undecoded, and
-    # emphasis / strikethrough / highlight / comment marks restyle or hide
-    # text. Every one is backslash-escaped, so the cell reads as typed.
-    test "math, emphasis, strikethrough, highlight and comment marks are escaped" do
-      cells = %{"A1" => %{"v" => "$a<b$ *x* _y_ ~~z~~ ==h== %%c%% #"}}
-      md = Markdown.export(%{"tabs" => [%{"cells" => cells}]})
+    # Displayed values keep their Markdown punctuation verbatim (the export's
+    # values contract); only HTML, link, image and code-span syntax is escaped.
+    test "percent, currency and error values stay verbatim" do
+      cells = %{
+        "A1" => %{"v" => "25.00%"},
+        "B1" => %{"v" => "$1,234.50"},
+        "C1" => %{"v" => "#DIV/0!"}
+      }
 
-      assert md =~ ~S"| \$a&lt;b\$ \*x\* \_y\_ \~\~z\~\~ \=\=h\=\= \%\%c\%\% \# |"
+      md = Markdown.export(%{"tabs" => [%{"cells" => cells}]})
+      assert md =~ "| 25.00% | $1,234.50 | #DIV/0! |"
     end
 
     test "an encoded entity is not decoded twice" do
