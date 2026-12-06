@@ -2,7 +2,7 @@
 // against the demo fixture, plus a hit-test that every visible control has a mouse target.
 // node walk.ts  -> one line per walk with its step count; exit 1 on any failure. Writes walk.json.
 import { createTestApp } from 'tui'
-import { options, resetState, state } from './studio.ts'
+import { options, resetApp, state } from './studio.ts'
 
 type App = ReturnType<typeof createTestApp>
 interface Walk {
@@ -76,6 +76,14 @@ function findNth(app: App, label: string, nth: number) {
 }
 
 const doc = () => state.docs.find((d) => d.id === state.open)
+/** Published for real: this title, no draft left over it, and a publish time from this run. */
+const published = (title: string) =>
+  doc()?.title === title &&
+  !!doc()?.published &&
+  !doc()?.changed &&
+  doc()?.publishedAt !== undefined
+/** Back in the list from post 10: the keys in the list, post 10 still open beside it, focus shown. */
+const backFrom10 = (a: App) => a.frame.focused === 'list/list' && state.open === 'post-10'
 
 export const WALKS: Walk[] = [
   // 1. Open post 10 (start with nothing open, the cursor on the first post).
@@ -131,7 +139,7 @@ export const WALKS: Walk[] = [
     job: 'publish',
     mode: 'keyboard',
     run: (s) => ((s.type('post 10'), s.press('enter')), s.type('!'), s.press('ctrl+alt+p')),
-    done: () => !!doc()?.published && !doc()?.changed,
+    done: () => published('Fixture post 10!'),
   },
   {
     job: 'publish',
@@ -139,18 +147,18 @@ export const WALKS: Walk[] = [
     run: (s) => (
       s.wheel('History fixture', 'down', 7),
       s.click('Fixture post 10'),
-      s.click('Fixture post 10', 2),
+      s.clickEnd('Fixture post 10', 2),
       s.type('!'),
       s.click('⇪ Publish')
     ),
-    done: () => !!doc()?.published && !doc()?.changed,
+    done: () => published('Fixture post 10!'),
   },
   // 5. Back to the list from the document.
   {
     job: 'back to list',
     mode: 'keyboard',
     run: (s) => ((s.type('post 10'), s.press('enter')), s.press('escape')),
-    done: (a) => a.frame.focused === 'list/list',
+    done: (a) => backFrom10(a),
   },
   {
     job: 'back to list',
@@ -160,7 +168,7 @@ export const WALKS: Walk[] = [
       s.click('Fixture post 10'),
       s.click(' Post ')
     ),
-    done: (a) => a.frame.focused === 'list/list',
+    done: (a) => backFrom10(a),
   },
   // 6. Search a post.
   {
@@ -233,7 +241,7 @@ function plusOf(app: App): [number, number] {
 }
 
 export function start(columns: number, rows: number) {
-  resetState({ open: null, cursor: 0, focusNext: 'list/list' })
+  resetApp({ open: null, cursor: 0, focusNext: 'list/list' })
   state.quit = () => {
     throw new Error('quit')
   }

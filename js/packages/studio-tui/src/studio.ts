@@ -8,14 +8,24 @@
 import { type AppOptions, type Frame, type Key, matchesShortcut, runApp, widthOf } from 'tui'
 import { type Scheme, withKit } from '@barkpark/tui-kit'
 import { fill, K } from '@barkpark/tui-kit/internal'
-import { documentPane } from './document.ts'
-import { C, paneOf, w } from './look.ts'
-import { newPost, publish, state, visible } from './model.ts'
+import { documentPane, resetDocument } from './document.ts'
+import { resetFields } from './fields.ts'
+import { C, clip, paneOf, w } from './look.ts'
+import { newPost, publish, resetState, state, visible } from './model.ts'
 import { navbar } from './navbar.ts'
 import { drawOverlay, focusMemo, footer, openOverlay, tryQuit } from './overlays.ts'
 import { contentPane, layout, listPane } from './panes.ts'
 
 export { resetState, state } from './model.ts'
+
+/** Everything the app keeps between frames, back to its start: the state and each module's own. */
+export function resetApp(over: Parameters<typeof resetState>[0] = {}) {
+  resetState(over)
+  resetDocument()
+  resetFields()
+  clip.rows = null
+  focusMemo.last = 'list/list'
+}
 
 function view(frame: Frame) {
   const { columns, rows } = frame.rect

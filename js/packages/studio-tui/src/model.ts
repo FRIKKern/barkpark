@@ -16,7 +16,23 @@ export interface Doc {
   rating: number
   published: boolean // a published version exists
   publishedAt?: number // frame time of the last publish
+  /** The published version's values, which Discard changes goes back to. */
+  live?: Pick<Doc, 'title' | 'slug' | 'excerpt' | 'author' | 'body' | 'featured' | 'rating'>
   changed: boolean // the draft differs from it
+}
+export function snapshot(d: Doc) {
+  const { title, slug, excerpt, author, body, featured, rating } = d
+  return { title, slug, excerpt, author, body, featured, rating }
+}
+/** Discard changes: the draft goes back to the published version (a never-published draft stays). */
+export function discard(d: Doc) {
+  if (d.live) Object.assign(d, d.live)
+  d.changed = !d.published
+}
+let copies = 0
+export function nextCopyId(id: string) {
+  copies++
+  return `${id}-copy-${copies}`
 }
 export function seed(): Doc[] {
   const history: Doc = {
@@ -31,7 +47,7 @@ export function seed(): Doc[] {
     published: true,
     changed: false,
   }
-  return [
+  const docs = [
     history,
     ...ORDER.map((n) => {
       const nn = String(n).padStart(2, '0')
@@ -49,6 +65,8 @@ export function seed(): Doc[] {
       }
     }),
   ]
+  for (const d of docs) d.live = snapshot(d)
+  return docs
 }
 export const STRUCTURE = [
   'Post',
@@ -162,6 +180,7 @@ export function publish() {
   d.published = true
   d.changed = false
   d.publishedAt = state.now
+  d.live = snapshot(d)
   toast(`Published “${d.title || 'Untitled'}”`)
   // The button goes quiet once published; the keys stay in the document, on the title.
   state.focusNext = firstFieldFocus()
