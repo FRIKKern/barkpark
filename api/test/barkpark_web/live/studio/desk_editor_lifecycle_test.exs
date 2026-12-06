@@ -140,7 +140,7 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
       assert offered?(view, "Publish")
     end
 
-    test "Discard draft opens its dialog inside the desk, and Cancel closes it", ctx do
+    test "Discard changes opens its dialog inside the desk, and Cancel closes it", ctx do
       {:ok, _} =
         Content.upsert_document(
           ctx.type,
@@ -153,9 +153,9 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
       assert offered?(view, "Discard draft")
 
       BarkparkWeb.EditorPost.press(view, "discard-draft", %{})
-      assert has_element?(view, ~s([data-test-id="discard-draft-modal"]))
+      assert has_element?(view, ~s([data-desk-dialog="discard"]))
       render_click(view, "close-discard", %{})
-      refute has_element?(view, ~s([data-test-id="discard-draft-modal"]))
+      refute has_element?(view, ~s([data-desk-dialog="discard"]))
       assert title_shown?(view, "Life draft")
     end
 

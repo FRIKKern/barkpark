@@ -15729,6 +15729,11 @@ msgstr "Gå til forrige oppgave"
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
+msgid "Change status"
+msgstr "Endre status"
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
 msgid "Go to next task"
 msgstr "Gå til neste oppgave"
 
@@ -16326,3 +16331,18 @@ msgstr "Publisert %{ago}"
 #, elixir-autogen, elixir-format
 msgid "No unpublished changes"
 msgstr "Ingen upubliserte endringer"
+
+#: lib/barkpark_web/live/studio/desk/doc_menu.ex lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes"
+msgstr "Forkast endringer"
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes?"
+msgstr "Forkaste endringer?"
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Are you sure you want to discard all changes since last published?"
+msgstr "Er du sikker på at du vil forkaste alle endringer siden forrige gang dette dokumentet ble publisert?"

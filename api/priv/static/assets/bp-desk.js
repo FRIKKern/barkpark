@@ -787,8 +787,8 @@
       deskScript("data-desk-locked-value", window.BarkparkDeskLockedValue);
       // A field moved into a revision's disabled fields hands the focus on (bp-desk-revision-focus.js).
       deskScript("data-desk-revision-focus", window.BarkparkDeskRevisionFocus);
-      // The navbar Create new's type search (bp-desk-new-doc.js).
-      deskScript("data-desk-new-doc", window.BarkparkDeskNewDoc);
+      deskScript("data-desk-new-doc", window.BarkparkDeskNewDoc); // the navbar Create new's type search
+      deskScript("data-desk-presence", window.BarkparkDeskPresence); // the field each person is in, sent and focused
       // Vision's query, result tree and Save (bp-desk-vision.js), on its page only.
       if (root.querySelector("[data-desk-vision]")) deskScript("data-desk-vision-js", window.BarkparkDeskVision);
       hook._onFieldAction = function (e) {
@@ -1198,7 +1198,7 @@
         var to = Math.min(rows.length - 1, Math.max(0, rows.indexOf(row) + step));
         e.preventDefault();
         if (step !== 1 || !hook._owed || hook._owed.row !== row) hook._forgive();
-        if (Math.abs(step) === Infinity && window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.edge(row, step > 0)) return; // a long list's own ends
+        if (window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.key(row, step, rows[to] === row)) return; // a long list's ends, rows not drawn
         // J41: past the last row of a list that is reading more (its
         // `.dk-list-more` room is there), the steps are owed and taken once
         // the rows land, as on a loaded list.

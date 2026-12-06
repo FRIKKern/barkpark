@@ -29,6 +29,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   require Logger
 
   alias BarkparkWeb.Studio.Desk.DeleteDialog
+  alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
   alias BarkparkWeb.Studio.Desk.DocDialog
   alias BarkparkWeb.Studio.Desk.DocClip
@@ -755,6 +756,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-testid="document-pane"
       data-pane={"doc:#{@view.pane.id}"}
       data-pane-editing
+      data-desk-path={@view.pane[:path]}
       data-desk-focused={assigns[:desk_focus] == @view.index}
       data-desk-document={document_node?(@view.pane)}
       data-desk-save={BarkparkWeb.Studio.StudioLive.RefusedSave.token(assigns)}
@@ -767,6 +769,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-desk-held-doc={BarkparkWeb.Studio.Desk.LeaveGuard.doc(assigns)}
       aria-label={@page_title}
     >
+      <%!-- `data-desk-path`: the field the URL names (`,path=`), which
+            `bp-desk-presence.js` focuses once per document and path. --%>
       <%!-- `data-desk-save`: the save token (`SaveStatus`), not its words;
             `bp-desk.js` asks before the tab closes over "Save failed".
             `data-desk-conflict`: another user saved over edits not saved
@@ -1024,7 +1028,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             <% true -> %>
               {shell(
                 assigns
-                |> assign(show_delete: false, show_unpublish_guard: false)
+                |> assign(show_delete: false, show_unpublish_guard: false, show_discard: false)
                 |> HistoryPanel.waiting()
               )}
           <% end %>
@@ -1101,6 +1105,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             title={@page_title}
             error={@desk_schedule.error}
             zone={assigns[:time_zone]}
+          />
+          <DiscardDialog.dialog
+            :if={assigns[:show_discard] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-discard-dialog"}
+            return_to={"#{@view.id}-actions-button"}
           />
         </div>
       </div>

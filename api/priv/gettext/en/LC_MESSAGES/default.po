@@ -15727,6 +15727,11 @@ msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
+msgid "Change status"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
 msgid "Go to next task"
 msgstr ""
 
@@ -16323,4 +16328,19 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex
 #, elixir-autogen, elixir-format
 msgid "No unpublished changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_menu.ex lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Are you sure you want to discard all changes since last published?"
 msgstr ""
