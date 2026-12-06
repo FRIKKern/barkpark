@@ -445,12 +445,15 @@ defmodule Barkpark.Plugins.Tickets.Thread do
   end
 
   # Every page of tickets matching `scope` (dataset + tenancy + any filter),
-  # newest-touched first. An offset walk can meet a row twice when a ticket is
-  # touched mid-walk, so rows dedupe by id. The walk's own bound (about 100k
-  # rows) is logged when hit, never silent.
+  # newest-touched first. The walk is an OFFSET walk and best-effort under
+  # concurrent writes: a ticket touched mid-walk jumps to page one, so it can
+  # be met twice (rows dedupe by id) or missed until the next read. The
+  # walk's own bound (about 100k rows) is logged when hit, never silent. A
+  # caller's `:page_size`/`:max_pages` are dropped so only this function
+  # sets the walk's shape.
   defp collect_tickets(dataset, scope, page_size) do
-    {docs, truncated} =
-      Content.collect_all_documents(@type_name, dataset, scope ++ [page_size: page_size])
+    opts = Keyword.drop(scope, [:page_size, :max_pages]) ++ [page_size: page_size]
+    {docs, truncated} = Content.collect_all_documents(@type_name, dataset, opts)
 
     if truncated == :cap do
       Logger.warning("ticket list hit the paging bound; returning the first #{length(docs)} rows")
