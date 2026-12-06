@@ -111,7 +111,7 @@ function isExtendable(name: string): name is ExtendableDirective {
  * The same reason the EXTENDABLE_DIRECTIVES runtime check exists, applied one
  * level down: `additional`'s values are TYPED `readonly string[]`, but a bare
  * STRING is iterable, so `{ 'script-src': "'unsafe-inline'" }` walked the value
- * CHARACTER by character. The FORBIDDEN_SCRIPT_SOURCES loop below then compared
+ * CHARACTER by character. The forbidden-source check below then compared
  * `'`, `u`, `n`, `s`… against the forbidden list and NEVER FIRED, and the merge
  * loop appended those characters as separate sources. The emitted policy was
  * not actually weaker — a single character is not a valid CSP source
@@ -127,18 +127,26 @@ function asSources(value: unknown): readonly string[] {
   return typeof value === 'string' && value.length > 0 ? [value] : []
 }
 
-/** Sources that make a nonce-based `script-src` meaningless (compared lowercased). */
-const FORBIDDEN_SCRIPT_SOURCES = ["'unsafe-inline'", "'unsafe-eval'"] as const
+/**
+ * `script-src` sources that make the nonce meaningless: `'unsafe-inline'` and
+ * `'unsafe-eval'` in any case, plus `*`, `scheme://*` and bare scheme-sources
+ * (`data:`, `https:`). CSP3 browsers ignore the latter under
+ * `'strict-dynamic'`, but older ones honour them for `<script src>`.
+ * Wildcard SUBDOMAINS (`https://*.example.com`) stay allowed.
+ */
+const FORBIDDEN_SCRIPT_SOURCE =
+  /^(?:'unsafe-(?:inline|eval)'|[a-z][a-z\d+.-]*:|([a-z][a-z\d+.-]*:\/\/)?\*(:[\d*]+)?(\/.*)?)$/i
 
 /**
  * One CSP source expression (CSP3 §2.3.1), case-insensitive like the browser:
  * a quoted keyword or hash, a scheme-source (`https:`), or a host-source
- * (`wss://*.example.com:443/path`). No branch admits whitespace, `;`, `,`, or
- * a quote outside the keyword/hash form, so a token that matches cannot end
- * the directive or start another one.
+ * (`wss://*.example.com:443/path`). Every branch is printable ASCII with no
+ * whitespace, `;`, `,`, or quote outside the keyword/hash form, so a token that
+ * matches cannot end the directive, start another one, or (being non-ASCII)
+ * make the browser discard the whole directive.
  */
 const SOURCE =
-  /^(?:'(?:self|strict-dynamic|unsafe-(?:inline|eval|hashes)|wasm-unsafe-eval|report-sample|sha(?:256|384|512)-[\w+/-]+=*)'|[a-z][a-z\d+.-]*:|([a-z][a-z\d+.-]*:\/\/)?(\*|(\*\.)?[a-z\d-]+(\.[a-z\d-]+)*)(:(\d+|\*))?(\/[^\s;,'"]*)?)$/i
+  /^(?:'(?:self|strict-dynamic|unsafe-(?:inline|eval|hashes|allow-redirects)|wasm-unsafe-eval|trusted-types-eval|inline-speculation-rules|report-sample|(?:report-)?sha(?:256|384|512)-[\w+/-]+=*)'|[a-z][a-z\d+.-]*:|([a-z][a-z\d+.-]*:\/\/)?(\*|(\*\.)?[\w-]+(\.[\w-]+)*\.?)(:(\d+|\*))?(\/[!#-&(-+\--:<-~]*)?)$/i
 
 /** Throw naming the value that would otherwise have been written into the header. */
 function refuse(value: unknown, where: string): never {
@@ -155,8 +163,7 @@ function tokens(name: string, value: unknown): string[] {
       if (
         tok &&
         (!SOURCE.test(tok) ||
-          (name === 'script-src' &&
-            (FORBIDDEN_SCRIPT_SOURCES as readonly string[]).includes(tok.toLowerCase())))
+          (name === 'script-src' && FORBIDDEN_SCRIPT_SOURCE.test(tok)))
       ) {
         refuse(tok, name)
       }
@@ -226,7 +233,7 @@ export function buildCspPolicy(nonce: string, options: CspOptions = {}): string 
     // Throwing (rather than dropping) is the module's posture throughout: a
     // caller who believes they widened `object-src` and silently did not is
     // worse off than one who is told. Messages stay terse: `dist/csp.mjs`
-    // sits under a 1.2 kB size-limit cap (js/CLAUDE.md "Bundle budget").
+    // sits under a 1.25 kB size-limit cap (js/CLAUDE.md "Bundle budget").
     if (!isExtendable(name)) {
       throw new Error(
         `buildCspPolicy: "${name}" is in the fixed security floor. ` +
@@ -235,10 +242,15 @@ export function buildCspPolicy(nonce: string, options: CspOptions = {}): string 
     }
     extra.set(name, tokens(name, raw))
   }
-  // The nonce must be base64 / base64url, the shape generateNonce mints.
-  if (!/^[\w+/-]+=*$/.test(nonce)) refuse(nonce, 'the nonce')
+  // The nonce must be base64 / base64url (the shape generateNonce mints) and
+  // reportUri printable ASCII with no space, `;`, `,` or quote. Both must be
+  // real strings: an object's toString runs once for the test and again for
+  // the template, and could answer differently the second time.
+  if (typeof nonce != 'string' || !/^[\w+/-]+=*$/.test(nonce)) refuse(nonce, 'the nonce')
   const { reportUri } = options
-  if (reportUri && !/^[^\s;,'"]+$/.test(reportUri)) refuse(reportUri, 'report-uri')
+  if (reportUri && (typeof reportUri != 'string' || !/^[!#-&(-+\--:<-~]+$/.test(reportUri))) {
+    refuse(reportUri, 'report-uri')
+  }
 
   // A directive a consumer widens but the base policy never named (e.g.
   // `worker-src`) still needs to exist, or the addition silently falls through

@@ -170,3 +170,51 @@ describe('reportUri and the nonce cannot break out of their place', () => {
     expect(() => buildCspPolicy('AbC+/9_-==')).not.toThrow()
   })
 })
+
+// Findings from the adversarial review of this change.
+describe('review round 1', () => {
+  it('a non-string nonce or reportUri is refused (its toString could answer twice)', () => {
+    let calls = 0
+    const flip = { toString: () => (calls++ === 0 ? 'AAAA' : "x'; object-src *") }
+    expect(() => buildCspPolicy(flip as unknown as string)).toThrow(/the nonce/)
+    calls = 0
+    expect(() =>
+      buildCspPolicy('N', { reportUri: flip as unknown as string }),
+    ).toThrow(/report-uri/)
+  })
+
+  it('a non-ASCII or control character anywhere in a source is refused', () => {
+    // CSP3 drops a whole directive whose value is not ASCII, which would take
+    // the nonce with it.
+    for (const bad of ['https://cdn.example.com/é', 'https://x/\u0085', 'https://x/ſ', 'https://x/\u0001', 'https://x/\u007f']) {
+      expect(() => add('script-src', [bad]), JSON.stringify(bad)).toThrow(/refusing to add/)
+    }
+    expect(() => buildCspPolicy('N', { reportUri: '/ré' })).toThrow(/report-uri/)
+  })
+
+  it('script-src refuses *, scheme://* and bare scheme-sources, keeps wildcard subdomains', () => {
+    for (const bad of ['*', 'https://*', '*:443', 'https://*/x', 'data:', 'https:', 'javascript:', 'BLOB:']) {
+      expect(() => add('script-src', [bad]), bad).toThrow(/to script-src/)
+    }
+    expect(parse(add('script-src', ['https://*.example.com']))['script-src']).toContain(
+      'https://*.example.com',
+    )
+    // Other directives keep accepting them.
+    expect(parse(add('img-src', ['*', 'https:']))['img-src']).toEqual(
+      expect.arrayContaining(['*', 'https:']),
+    )
+  })
+
+  it('accepts the remaining CSP3 keywords and hosts with _ or a trailing dot', () => {
+    for (const ok of [
+      "'inline-speculation-rules'",
+      "'report-sha256-abc='",
+      "'trusted-types-eval'",
+      "'unsafe-allow-redirects'",
+      'https://my_host.example.com',
+      'example.com.',
+    ]) {
+      expect(parse(add('connect-src', [ok]))['connect-src'], ok).toContain(ok)
+    }
+  })
+})
