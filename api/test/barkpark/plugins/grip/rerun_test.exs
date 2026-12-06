@@ -267,6 +267,16 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       assert Rerun.derive_level("git -C . show origin/main:api/mix.exs") == "L2"
     end
 
+    test "a quoted `>` is a value, not a redirection that hides the URL" do
+      assert Rerun.derive_level("curl -U '>' https://evil.example/") == "L1"
+      assert Rerun.derive_level(~s(curl "2>" https://evil.example/)) == "L1"
+    end
+
+    test "a registry or module-proxy query reads a running service" do
+      assert Rerun.derive_level("npm view lodash version") == "L1"
+      assert Rerun.derive_level("go list -m -versions example.com/x") == "L1"
+    end
+
     test "an ssh invocation is L1 with or without user@" do
       assert Rerun.derive_level("ssh prod uptime") == "L1"
       assert Rerun.derive_level("ssh -l root prod uptime") == "L1"
@@ -361,6 +371,10 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "ssh -o LocalCommand=sh -o PermitLocalCommand=yes root@example.com uptime",
       "ssh -F /tmp/cfg root@example.com uptime",
       "ssh -I /tmp/evil.so root@example.com uptime",
+      "ssh -o UserKnownHostsFile=/tmp/MARK root@example.com uptime",
+      "ssh -S /tmp/MARK root@example.com uptime",
+      "ssh -L /tmp/MARK:localhost:22 root@example.com uptime",
+      "cat $[1]",
       "ssh root@example.com 'uptime; rm -rf b'",
       "ssh root@example.com uptime\;rm -rf b",
       "ssh root@example.com 'uptime & rm -rf b'",
@@ -429,6 +443,7 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "go env --w GOPRIVATE=x",
       "go doc -http :0",
       "CC=/tmp/MARK go test ./...",
+      "CC=touch go test ./...",
       "gh pr merge 1",
       "gh repo delete o/r --yes",
       "gh api -XDELETE repos/o/r/git/refs/heads/x",
@@ -453,6 +468,27 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       end
     end
 
+    @write_shaped [
+      "sort -o /tmp/MARK a.txt",
+      "sort -uo /tmp/MARK a.txt",
+      "uniq a.txt /tmp/MARK",
+      "tree -o /tmp/MARK docs",
+      "tree -R -H . -L 1",
+      "curl -o /tmp/MARK https://example.com/",
+      "curl -O https://example.com/f",
+      "curl --trace /tmp/MARK https://example.com/",
+      "curl -w '%output{/tmp/MARK}x' https://example.com/",
+      "curl -d a=b https://example.com/",
+      "curl -X POST https://example.com/"
+    ]
+
+    for command <- @write_shaped do
+      test "WRITE-SHAPED: #{inspect(command)}" do
+        assert {:error, message} = Rerun.screen(unquote(command))
+        assert message =~ "WRITE-SHAPED"
+      end
+    end
+
     @admitted [
       # an operator INSIDE quotes is data
       "grep -n 'a && b; c | d & e' api/lib/barkpark.ex",
@@ -469,6 +505,10 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "sed 's/a/b/g' api/mix.exs",
       "CC=clang mix test test/x_test.exs",
       "CC=/usr/bin/clang mix test test/x_test.exs",
+      "curl -s -o /dev/null -w '%{http_code}' https://example.com/",
+      "sort -k1,1 a.txt",
+      "uniq -c a.txt",
+      "tree -L 2 -I node_modules docs",
       "gh pr view 1 --json title",
       "gh api repos/o/r/pulls/1",
       "bp task get x -o json",

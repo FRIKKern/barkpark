@@ -83,12 +83,10 @@ defmodule Barkpark.Plugins.Grip.Rerun do
 
   Known divergences and bounds, stated rather than discovered later:
 
-    * The screen does not reproduce every one of `screen.mjs`'s per-flag
-      WRITE checks (`curl -o`, `sort -o`, `tree -o`, `uniq in out`), so a
-      write-shaped invocation of an admitted head can be admitted here. A
-      write is not a hidden command; it is caught in the Node layer before
-      anything re-executes it. Exec-shaped flags are NOT in this gap, and
-      the `gh` and `bp` write verbs are refused here too.
+    * WRITE flags are refused as well as exec ones (`sort -o`, `uniq IN OUT`,
+      `tree -o`/`-R`, curl's `-o`/`-O`/`--trace`/`-w %output{}` and request
+      bodies), because what the ledger stores is copied out by readers the
+      Node layer never sees.
     * Filesystem STATE is out of reach of any string screen: `cd repo && git
       status` runs whatever `core.fsmonitor` that repository's config names.
       The screen bounds what the command says, not what is already on disk.
@@ -195,7 +193,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # path, never a script beside the checkout.
   @env_inert_names ~w(MIX_ENV MIX_TARGET MIX_TEST_PARTITION CC CXX)
   @env_program_names ~w(CC CXX)
-  @env_program_value ~r{^(/(s?bin|usr/s?bin|usr/local/bin|opt/homebrew/bin)/)?[\w.+-]+$}
+  @env_program_value ~r{^(/(s?bin|usr/s?bin|usr/local/bin|opt/homebrew/bin)/[\w.+-]+|(clang|gcc|cc)(\+\+)?|[gc]\+\+)$}
   @env_plain_value ~r/^[\w.:-]*$/
 
   # ─── shapes ─────────────────────────────────────────────────────────────
@@ -486,6 +484,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     {~r/\$\(|`/, "a command substitution ($( ) or backticks)"},
     {~r/[<>]\(/, "a process substitution (<( ) or >( ))"},
     {~r/\$\{/, "a braced parameter expansion (${…} — bash runs `${ cmd; }`)"},
+    {~r/\$\[/, "an arithmetic expansion ($[…] can index into a command)"},
     {~r/\$[A-Za-z_0-9@*#?$!-]/, "a parameter expansion ($NAME expands to text never screened)"},
     {~r/\$['"]/, "$'…' or $\"…\" quoting (its escapes can spell any byte)"},
     {~r/;/, "a `;` command separator"},
@@ -662,14 +661,33 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   end
 
   defp head_rule("sort", args, _where) do
-    if flag = any_long_flag?(args, ~w(--compress-program)) do
-      exec_shaped("sort #{flag} runs an arbitrary program on every spill")
+    cond do
+      flag = any_long_flag?(args, ~w(--compress-program)) ->
+        exec_shaped("sort #{flag} runs an arbitrary program on every spill")
+
+      Enum.any?(args, &(long_flag?(&1, ~w(--output)) or leading_letter?(&1, "o", ~w(k t S T)))) ->
+        write_shaped("sort -o writes its output to a file")
+
+      true ->
+        nil
     end
+  end
+
+  defp head_rule("tree", args, _where) do
+    if Enum.any?(args, &(long_flag?(&1, ~w(--output)) or tree_write_cluster?(&1))) do
+      write_shaped("tree -o / -R writes files")
+    end
+  end
+
+  defp head_rule("uniq", args, _where) do
+    if length(uniq_operands(args)) > 1, do: write_shaped("uniq's 2nd operand is an OUTPUT file")
   end
 
   defp head_rule("curl", args, _where) do
     if Enum.any?(args, &(long_flag?(&1, @curl_exec) or short_cluster?(&1, ["K"]))) do
       exec_shaped("curl -K/--config/--engine reads options or loads code unseen")
+    else
+      curl_write_reason(args)
     end
   end
 
@@ -696,6 +714,112 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   end
 
   defp head_rule(_head, _args, _where), do: nil
+
+  # ─── writes (mirrored from screen.mjs) ──────────────────────────────────
+
+  defp write_shaped(why) do
+    {:error, "WRITE-SHAPED: #{why} — a rerun command re-derives a fact, it does not produce one"}
+  end
+
+  # `letter` appears in a short cluster BEFORE any value-taking letter
+  # (whose value is the rest of the cluster): `-uo f` writes, `-k1o` does not.
+  defp leading_letter?(word, letter, value_letters) do
+    case Regex.run(~r/^-([A-Za-z][^\s]*)$/, word) do
+      [_, cluster] ->
+        cluster
+        |> String.graphemes()
+        |> Enum.reduce_while(false, fn c, _ ->
+          cond do
+            c == letter -> {:halt, true}
+            c in value_letters -> {:halt, false}
+            true -> {:cont, false}
+          end
+        end)
+
+      _ ->
+        false
+    end
+  end
+
+  defp tree_write_cluster?(word),
+    do: leading_letter?(word, "o", ~w(L P I H T)) or leading_letter?(word, "R", ~w(L P I H T))
+
+  # uniq [OPTION]... [INPUT [OUTPUT]]; -f/-s/-w take a value.
+  defp uniq_operands([flag, _value | rest]) when flag in ~w(-f -s -w), do: uniq_operands(rest)
+  defp uniq_operands(["-" <> _ | rest]), do: uniq_operands(rest)
+  defp uniq_operands([operand | rest]), do: [operand | uniq_operands(rest)]
+  defp uniq_operands([]), do: []
+
+  @curl_write_long ~w(
+    --output --remote-name --remote-name-all --remote-header-name --create-dirs
+    --output-dir --dump-header --cookie-jar --trace --trace-ascii --libcurl
+    --stderr --etag-save --data --data-raw --data-binary --data-urlencode
+    --data-ascii --json --form --form-string --upload-file
+  )
+  @curl_null_ok ~w(--output --dump-header --cookie-jar --trace --trace-ascii --stderr)
+  @curl_value_letters ~w(o T d F X w H b c K E u A e D Y y m Z U Q P r C t z x)
+
+  defp curl_write_reason([]), do: nil
+
+  defp curl_write_reason(["--" <> _ = flag | rest]) do
+    {name, inline} = split_long(flag)
+    {value, after_value} = if inline, do: {inline, rest}, else: take_value(rest)
+
+    cond do
+      long_flag?(name, ~w(--request)) ->
+        curl_method(value) || curl_write_reason(after_value)
+
+      long_flag?(name, ~w(--write-out)) ->
+        curl_format(value) || curl_write_reason(after_value)
+
+      name in @curl_null_ok and value == "/dev/null" ->
+        curl_write_reason(after_value)
+
+      long_flag?(name, @curl_write_long) ->
+        write_shaped("curl #{name} writes a file or sends a body")
+
+      true ->
+        curl_write_reason(rest)
+    end
+  end
+
+  defp curl_write_reason(["-" <> letters | rest]) when letters != "" do
+    curl_cluster(String.graphemes(letters), rest)
+  end
+
+  defp curl_write_reason([_ | rest]), do: curl_write_reason(rest)
+
+  defp curl_cluster([], rest), do: curl_write_reason(rest)
+  defp curl_cluster(["O" | _], _rest), do: write_shaped("curl -O writes the response to a file")
+
+  defp curl_cluster([letter | more], rest) do
+    if letter in @curl_value_letters do
+      {value, rest} = if more == [], do: take_value(rest), else: {Enum.join(more), rest}
+      curl_letter(letter, value) || curl_write_reason(rest)
+    else
+      curl_cluster(more, rest)
+    end
+  end
+
+  defp curl_letter(letter, value) when letter in ~w(o D c) and value != "/dev/null",
+    do: write_shaped("curl -#{letter} writes a file")
+
+  defp curl_letter(letter, _) when letter in ~w(T d F),
+    do: write_shaped("curl -#{letter} sends a request body")
+
+  defp curl_letter("X", value), do: curl_method(value)
+  defp curl_letter("w", value), do: curl_format(value)
+  defp curl_letter(_, _), do: nil
+
+  defp curl_method(method) do
+    if String.upcase(method || "") not in ["GET", "HEAD"],
+      do: write_shaped("curl -X #{method} is a write method")
+  end
+
+  defp curl_format(format) do
+    if String.contains?(format || "", "%output{") or String.starts_with?(format || "", "@"),
+      do: write_shaped("curl -w %output{…} / @file writes or reads an unseen format")
+  end
 
   # The FIRST word must be a listed verb: a leading flag could eat the next
   # word as its value and smuggle a different verb past the check.
@@ -1126,13 +1250,14 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # is a command string the remote shell parses again — so it is rebuilt from
   # argv exactly as ssh does (words joined by spaces) and screened as a
   # command of its own, one hop deep.
-  @ssh_value_letters ~c"BbcDeiLlmpRSW"
+  # Forwarding letters (-L -R -D -W -S) are absent on purpose: each can name a
+  # socket path the command creates, and a read needs none of them.
+  @ssh_value_letters ~c"Bbceilmp"
   @ssh_bool_letters ~c"46AaCfgKkMnqTtvXxY"
   @ssh_inert_options ~w(
-    batchmode connecttimeout stricthostkeychecking userknownhostsfile
-    serveraliveinterval serveralivecountmax loglevel identitiesonly
-    identityfile port user connectionattempts compression controlmaster
-    controlpath controlpersist hostkeyalias addressfamily
+    batchmode connecttimeout stricthostkeychecking serveraliveinterval
+    serveralivecountmax loglevel identitiesonly identityfile port user
+    connectionattempts compression hostkeyalias addressfamily
   )
 
   defp ssh_rule(_args, :remote), do: exec_shaped("an ssh inside an ssh is a hop not followed")
@@ -1247,6 +1372,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       head == "ssh" ->
         "L1"
 
+      registry_read?(head, rest) ->
+        "L1"
+
       head in ["curl", "wget"] ->
         # The URL is read from the ORIGINAL segment, quotes and all. The head
         # gate is what keeps a MENTIONED url — `grep -n 'https://…' src.ts` —
@@ -1287,6 +1415,15 @@ defmodule Barkpark.Plugins.Grip.Rerun do
         nil
     end
   end
+
+  # A package-registry or module-proxy query reads a RUNNING remote service.
+  defp registry_read?("npm", [verb | _]) when verb in ~w(view info show v outdated), do: true
+  defp registry_read?("pnpm", [verb | _]) when verb in ~w(view info outdated), do: true
+
+  defp registry_read?("go", ["list" | args]),
+    do: "-m" in args and Enum.any?(args, &(&1 in ~w(-versions -u -retracted)))
+
+  defp registry_read?(_, _), do: false
 
   defp generated_artifact_path?(token) do
     Enum.any?(@generated_artifact_patterns, &Regex.match?(&1, token))
@@ -1385,22 +1522,37 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     --output-file --append-output --tries --timeout --wait --directory-prefix
   )
   @fetch_value_letters %{
-    "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t),
+    "curl" => ~w(H d o w X A u b c m r e T F K D E Y y z C t U Q P Z),
     "wget" => ~w(O o a t T w U P i B)
   }
   @fetch_route_letters %{"curl" => ~w(x K), "wget" => ~w(e i)}
 
   defp fetch_reaches_remote?(head, command) do
     command
-    |> String.replace(@fd_dup_any, "")
+    |> blank_redirections()
     |> shell_words()
     |> Enum.drop_while(&(&1 != head and not String.ends_with?(&1, "/" <> head)))
     |> Enum.drop(1)
     |> fetch_targets(head, [])
     |> case do
       :remote -> true
+      [] -> true
       hosts -> Enum.any?(hosts, &(not Regex.match?(@loopback_host, &1)))
     end
+  end
+
+  # Redirections are found on the MASK, so a quoted `'>'` (a value such as a
+  # proxy user) stays a word and cannot swallow the URL after it. A fetch
+  # that names no target at all is rated remote: it fails closed.
+  defp blank_redirections(command) do
+    %{mask: mask} = lex(command)
+
+    ~r/(?<![^\s])\d*(?:>>?|<)(?:&\S*|\s*[^\s|&;]+)/
+    |> Regex.scan(mask, return: :index)
+    |> Enum.reduce(command, fn [{at, len}], acc ->
+      binary_part(acc, 0, at) <> String.duplicate(" ", len) <>
+        binary_part(acc, at + len, byte_size(acc) - at - len)
+    end)
   end
 
   defp fetch_targets([], _head, hosts), do: hosts
@@ -1429,14 +1581,8 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     fetch_cluster(String.graphemes(letters), rest, head, hosts)
   end
 
-  # A redirection is not a target: `2>/dev/null`, or `>` and its file.
-  defp fetch_targets([word | rest], head, hosts) do
-    cond do
-      Regex.match?(~r/^\d*(>>?|<)$/, word) -> fetch_targets(Enum.drop(rest, 1), head, hosts)
-      Regex.match?(~r/^\d*[<>]/, word) -> fetch_targets(rest, head, hosts)
-      true -> fetch_targets(rest, head, [target_host(word) | hosts])
-    end
-  end
+  defp fetch_targets([word | rest], head, hosts),
+    do: fetch_targets(rest, head, [target_host(word) | hosts])
 
   defp fetch_cluster([], rest, head, hosts), do: fetch_targets(rest, head, hosts)
 
@@ -1501,7 +1647,6 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       [flag, value] -> if flag in flags, do: [value], else: []
       [flag] -> if flag in flags and next != nil, do: [next], else: []
     end
-  end
   end
 
   # ─── the parseability floor ─────────────────────────────────────────────
