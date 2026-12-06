@@ -28,7 +28,7 @@ defmodule BarkparkWeb.StudioRedirectController do
   """
   use BarkparkWeb, :controller
 
-  alias BarkparkWeb.Studio.ScopeResolver
+  alias BarkparkWeb.Studio.{DeskDefault, ScopeResolver}
 
   def studio(conn, params) do
     dataset = params["dataset"]
@@ -71,9 +71,10 @@ defmodule BarkparkWeb.StudioRedirectController do
     case ScopeResolver.resolve_project(ws) do
       %{slug: proj_slug} = project ->
         ds = ScopeResolver.resolve_dataset(project, nil)
+        root = "/w/#{ws_slug}/p/#{proj_slug}/d/#{ds}/studio"
 
         redirect(conn,
-          to: with_query("/w/#{ws_slug}/p/#{proj_slug}/d/#{ds}/studio", conn.query_string)
+          to: with_query(DeskDefault.landing(root, ws, conn.assigns), conn.query_string)
         )
 
       nil ->
@@ -88,6 +89,10 @@ defmodule BarkparkWeb.StudioRedirectController do
   Resolve the scoped Studio target for this conn's token. Shared with
   `PageController.redirect_to_studio` (bare `/` + `/studio`, dataset nil)
   and `LegacyRedirectController` (retargeted deep links).
+
+  With no path the target is the Studio root, so it is a landing: a caller
+  `DeskDefault.desk?/2` picks lands on the desk under it. A path keeps its
+  target.
   """
   def scoped_studio_target(conn, dataset, path_segments \\ []) do
     # The principal is derived by `ScopeResolver.principal/1`, never read off a
@@ -98,7 +103,12 @@ defmodule BarkparkWeb.StudioRedirectController do
       {:ok, ws, project} ->
         ds = ScopeResolver.resolve_dataset(project, dataset)
 
-        {:ok, "/w/#{ws.slug}/p/#{project.slug}/d/#{ds}/studio#{path_tail(path_segments)}"}
+        root = "/w/#{ws.slug}/p/#{project.slug}/d/#{ds}/studio"
+
+        case path_tail(path_segments) do
+          "" -> {:ok, DeskDefault.landing(root, ws, conn.assigns)}
+          tail -> {:ok, root <> tail}
+        end
 
       :error ->
         :error
