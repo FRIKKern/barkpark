@@ -130,12 +130,14 @@ function asSources(value: unknown): readonly string[] {
 /**
  * `script-src` sources that make the nonce meaningless: `'unsafe-inline'` and
  * `'unsafe-eval'` in any case, plus `*`, `scheme://*` and bare scheme-sources
- * (`data:`, `https:`). CSP3 browsers ignore the latter under
- * `'strict-dynamic'`, but older ones honour them for `<script src>`.
- * Wildcard SUBDOMAINS (`https://*.example.com`) stay allowed.
+ * (`data:`, `https:` — so the `https:` fallback some strict-CSP guides add is
+ * refused too), and a wildcard over a single label (`*.com`, `*.app`).
+ * CSP3 browsers ignore these under `'strict-dynamic'`, but older ones honour
+ * them for `<script src>`. Wildcard SUBDOMAINS of a real domain
+ * (`https://*.example.com`) stay allowed.
  */
 const FORBIDDEN_SCRIPT_SOURCE =
-  /^(?:'unsafe-(?:inline|eval)'|[a-z][a-z\d+.-]*:|([a-z][a-z\d+.-]*:\/\/)?\*(:[\d*]+)?(\/.*)?)$/i
+  /^(?:'unsafe-(?:inline|eval)'|[a-z][a-z\d+.-]*:|([a-z][a-z\d+.-]*:\/\/)?\*(\.[\w-]+\.?)?(:[\d*]+)?(\/.*)?)$/i
 
 /**
  * One CSP source expression (CSP3 §2.3.1), case-insensitive like the browser:
@@ -233,7 +235,7 @@ export function buildCspPolicy(nonce: string, options: CspOptions = {}): string 
     // Throwing (rather than dropping) is the module's posture throughout: a
     // caller who believes they widened `object-src` and silently did not is
     // worse off than one who is told. Messages stay terse: `dist/csp.mjs`
-    // sits under a 1.25 kB size-limit cap (js/CLAUDE.md "Bundle budget").
+    // sits under a 1.2 kB size-limit cap (js/CLAUDE.md "Bundle budget").
     if (!isExtendable(name)) {
       throw new Error(
         `buildCspPolicy: "${name}" is in the fixed security floor. ` +

@@ -193,7 +193,7 @@ describe('review round 1', () => {
   })
 
   it('script-src refuses *, scheme://* and bare scheme-sources, keeps wildcard subdomains', () => {
-    for (const bad of ['*', 'https://*', '*:443', 'https://*/x', 'data:', 'https:', 'javascript:', 'BLOB:']) {
+    for (const bad of ['*', 'https://*', '*:443', 'https://*/x', 'data:', 'https:', 'javascript:', 'BLOB:', '*.com', '*.com.', 'https://*.app', '*.app:443/x']) {
       expect(() => add('script-src', [bad]), bad).toThrow(/to script-src/)
     }
     expect(parse(add('script-src', ['https://*.example.com']))['script-src']).toContain(
