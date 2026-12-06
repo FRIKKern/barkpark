@@ -590,3 +590,37 @@ func TestNoteReaderSanitizesSlotAndContentCarriers(t *testing.T) {
 		})
 	}
 }
+
+// A card title heading at level 4..6 draws as level 2, like the web card's
+// card_title_level (components.ex). TrueColor, because the heading styles
+// differ only by color. A level 3 title keeps the L3 style; a body heading at
+// level 4 keeps the L3 style; the source slot map is never written.
+func TestCardTitleLevelFourToSixDrawsAsLevelTwo(t *testing.T) {
+	old := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
+	reg := testRegistry()
+	card := func(slot string, level any) string {
+		b := Block{Type: "card", Attrs: map[string]any{"slots": map[string]any{
+			slot: map[string]any{"type": "heading", "level": level, "text": "Card heading"},
+		}}}
+		return strings.Join(reg.Render(b, RenderCtx{Width: 60, Theme: DarkTheme(), Profile: TrueColor}), "\n")
+	}
+	l2, l3 := card("title", 2), card("title", 3)
+	if l2 == l3 {
+		t.Fatalf("level 2 and level 3 titles render the same bytes; the test cannot tell them apart: %q", l2)
+	}
+	for _, level := range []any{4, "5", 6, float64(4)} {
+		if got := card("title", level); got != l2 {
+			t.Errorf("title level %#v: want the level 2 bytes %q, got %q", level, l2, got)
+		}
+	}
+	if got := card("body", 4); got != card("body", 3) {
+		t.Errorf("body heading at level 4 must keep the level 3 style, got %q", got)
+	}
+	title := map[string]any{"type": "heading", "level": 4, "text": "Card heading"}
+	reg.Render(Block{Type: "card", Attrs: map[string]any{"slots": map[string]any{"title": title}}}, RenderCtx{Width: 60, Theme: DarkTheme(), Profile: TrueColor})
+	if title["level"] != 4 {
+		t.Errorf("rendering must not write the slot map, level is now %#v", title["level"])
+	}
+}
