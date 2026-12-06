@@ -73,26 +73,9 @@ defmodule BarkparkWeb.SheetsReaderLive do
           )
         end
 
-        # Preview manifest for the social-share head (preview-contract pc-w2) —
-        # the SAME shared emitter the papers reader uses. Computed in mount so
-        # the DEAD render already carries the og/twitter head (unfurlers run no
-        # JS). A sheet's raw type maps to og:type=website (D8).
-        preview =
-          BarkparkWeb.ShareMeta.manifest(
-            doc.content || %{},
-            "/sheets/#{slug}",
-            "sheet",
-            doc.title || slug
-          )
-
-        {:ok,
-         assign(socket,
-           slug: slug,
-           doc: doc,
-           dataset: @dataset,
-           preview: preview,
-           page_title: doc.title || slug
-         ), layout: false}
+        # `assign_doc/2` also builds the social-share preview manifest here, so
+        # the DEAD render already carries the og/twitter head.
+        {:ok, socket |> assign(slug: slug, dataset: @dataset) |> assign_doc(doc), layout: false}
     end
   end
 
@@ -100,11 +83,15 @@ defmodule BarkparkWeb.SheetsReaderLive do
   # the PUBLISHED perspective and refresh the grid — never trust the payload
   # (a draft persist broadcasts here too), always fetch published content, so
   # the reader stays published-only by construction (fail closed).
+  #
+  # No published row any more (unpublished or deleted): reload the URL so the
+  # open tab gets the same 404 a fresh visit gets, instead of keeping cells
+  # that are no longer public (the paper reader's fix for the same leak).
   @impl true
   def handle_info({:doc_updated, _msg}, socket) do
     case Content.get_public_document("sheet", socket.assigns.slug, socket.assigns.dataset) do
       nil ->
-        {:noreply, socket}
+        {:noreply, redirect(socket, to: "/sheets/#{socket.assigns.slug}")}
 
       doc ->
         # Same fail-closed seal as mount — the refresh must never forward a
@@ -116,11 +103,30 @@ defmodule BarkparkWeb.SheetsReaderLive do
           published_content: doc.content || %{}
         )
 
-        {:noreply, assign(socket, doc: doc)}
+        {:noreply, assign_doc(socket, doc)}
     end
   end
 
   def handle_info(_other, socket), do: {:noreply, socket}
+
+  # The doc and everything derived from it, so a published rename moves the
+  # tab title and the share head along with the header.
+  #
+  # Preview manifest for the social-share head (preview-contract pc-w2) —
+  # the SAME shared emitter the papers reader uses. Assigned in mount so the
+  # DEAD render already carries the og/twitter head (unfurlers run no JS).
+  # A sheet's raw type maps to og:type=website (D8).
+  defp assign_doc(socket, doc) do
+    slug = socket.assigns.slug
+    title = doc.title || slug
+
+    assign(socket,
+      doc: doc,
+      preview:
+        BarkparkWeb.ShareMeta.manifest(doc.content || %{}, "/sheets/#{slug}", "sheet", title),
+      page_title: title
+    )
+  end
 
   # Redact a published sheet's `content` through the canonical Envelope
   # field-visibility chokepoint under the ANONYMOUS caller — the public reader

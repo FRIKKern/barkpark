@@ -276,6 +276,47 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
     end)
   end
 
+  # Through the mutate door (`Content.apply_mutations/3`), not a direct
+  # `Content` call: under the SQL sandbox a direct write only QUEUES its
+  # broadcast, so an open reader would never hear it, bug or no bug.
+  defp mutate!(op, slug, workspace_id) do
+    assert {:ok, _} =
+             Content.apply_mutations(
+               [%{op => %{"id" => slug, "type" => "sheet"}}],
+               @dataset,
+               source: :api,
+               workspace_id: workspace_id
+             )
+  end
+
+  test "unpublishing sends an open reader to the 404 instead of keeping its cells",
+       %{conn: conn} do
+    doc = create_draft!("rdr-unpub", one_tab(%{"A1" => %{"v" => "public"}}))
+    publish!("rdr-unpub")
+
+    {:ok, view, html} = live(conn, "/sheets/rdr-unpub")
+    assert html =~ ~s(data-v="public")
+
+    mutate!("unpublish", "rdr-unpub", doc.workspace_id)
+
+    assert_redirect(view, "/sheets/rdr-unpub")
+  end
+
+  test "a published rename moves the open reader's page title", %{conn: conn} do
+    doc =
+      create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "Old Name"})
+
+    publish!("rdr-rename")
+
+    {:ok, view, _html} = live(conn, "/sheets/rdr-rename")
+    assert page_title(view) == "Old Name · Barkpark"
+
+    create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "New Name"})
+    mutate!("publish", "rdr-rename", doc.workspace_id)
+
+    eventually(fn -> assert page_title(view) == "New Name · Barkpark" end)
+  end
+
   # ── read-only affordances ───────────────────────────────────────────────────
 
   test "every editing affordance is absent; the tab switcher remains", %{conn: conn} do
