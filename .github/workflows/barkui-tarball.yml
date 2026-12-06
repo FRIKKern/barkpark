@@ -80,6 +80,7 @@ jobs:
 
   release:
     needs: pack
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -97,9 +98,12 @@ jobs:
           SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
+          [[ "$VERSION" =~ ^0\.0\.[0-9]+$ ]] || { echo "::error::version $VERSION is not 0.0.N"; exit 1; }
+          test "$(awk '{print $2}' SHA256SUMS)" = "$TARBALL" || { echo "::error::SHA256SUMS does not name $TARBALL"; exit 1; }
           sha256sum --check SHA256SUMS
           tag="barkui-v$VERSION"
-          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then echo "::error::$tag exists; releases are never replaced"; exit 1; fi
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then echo "::error::release $tag exists; releases are never replaced"; exit 1; fi
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then echo "::error::tag $tag exists; it is never reused"; exit 1; fi
           gh release create "$tag" "$TARBALL" SHA256SUMS -R "$REPO" --target "$SHA" --prerelease \
             --title "BarkUI tarball $VERSION" \
             --notes "BarkUI parts CSS and tokens as an npm-pack tarball, built from $SHA. Pin it by URL and the sha256 in SHA256SUMS. Not published to npm."
