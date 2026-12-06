@@ -27,8 +27,7 @@ name: next-sanity-site
 
 on:
   push:
-    # TEMPORARY proof arm, removed before merge: workflow_dispatch needs the file on main first.
-    branches: [main, lead/next-sanity-harness]
+    branches: [main]
     paths:
       - "api/lib/barkpark_web/controllers/groq*"
       - "api/lib/barkpark_web/controllers/live_events*"
