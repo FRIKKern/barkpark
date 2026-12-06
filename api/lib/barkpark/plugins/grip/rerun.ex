@@ -892,12 +892,15 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   end
 
   defp bp_noun_rule(args) do
-    case skip_bp_globals(args) do
+    words = skip_bp_globals(args)
+    pair = words |> Enum.take(2) |> Enum.join(":")
+
+    case words do
       [noun | _] when noun in @bp_exec_nouns ->
         exec_shaped("bp #{noun} is a built-in that can run local programs")
 
-      [noun, verb | _] when "#{noun}:#{verb}" in @bp_write_commands ->
-        not_allowlisted("bp #{noun} #{verb} is declared writing by bp's own manifest")
+      _ when pair in @bp_write_commands ->
+        not_allowlisted("bp #{pair} is declared writing by bp's own manifest")
 
       ["scaffy", verb | _] when verb in @bp_scaffy_verbs ->
         nil
@@ -1106,9 +1109,11 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp ssh_flags(["--", dest | remote]), do: ssh_remote(dest, remote)
   defp ssh_flags(["-o", opt | rest]), do: ssh_option(opt, rest)
   defp ssh_flags(["-o" <> opt | rest]) when opt != "", do: ssh_option(opt, rest)
+
   defp ssh_flags(["-" <> flags | rest]) when flags != "" do
     ssh_cluster(String.to_charlist(flags), rest)
   end
+
   defp ssh_flags([dest | remote]), do: ssh_remote(dest, remote)
   defp ssh_flags([]), do: not_allowlisted("ssh without a destination")
 
@@ -1560,10 +1565,13 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   # double quotes: `$` expansions and backticks stay live
   defp step([?\\, _ | _], _, :double, f, b), do: {2, [?x, ?x], :double, f, b}
   defp step([?" | _], _, :double, f, b), do: {1, [?"], :plain, f, b}
+
   defp step([?$, ?( | _], pos, :double, f, b),
     do: {2, [?$, ?(], :plain, paren(f, :double, pos), b}
+
   defp step([?$, c | _], _, :double, f, b) when c in @expansion_start,
     do: {2, [?$, c], :double, f, b}
+
   defp step([?` | _], pos, :double, f, b), do: {1, [?`], :plain, tick(f, :double, pos), b}
   defp step(_, _, :double, f, b), do: {1, [?x], :double, f, b}
 
@@ -1573,13 +1581,18 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   defp step([?" | _], _, :plain, f, b), do: {1, [?"], :double, f, b}
   defp step([?$, ?' | _], _, :plain, f, b), do: {2, [?$, ?'], :ansi, f, b}
   defp step([?$, ?" | _], _, :plain, f, b), do: {2, [?$, ?"], :double, f, b}
+
   defp step([c, ?( | _], pos, :plain, f, b) when c in ~c"$<>",
     do: {2, [c, ?(], :plain, paren(f, :plain, pos), b}
+
   defp step([?( | _], _, :plain, [{:paren, d, r, s} | f], b),
     do: {1, [?(], :plain, [{:paren, d + 1, r, s} | f], b}
+
   defp step([?) | _], p, :plain, [{:paren, 1, r, s} | f], b), do: {1, [?)], r, f, body(b, s, p)}
+
   defp step([?) | _], _, :plain, [{:paren, d, r, s} | f], b),
     do: {1, [?)], :plain, [{:paren, d - 1, r, s} | f], b}
+
   defp step([?` | _], pos, :plain, [{:tick, r, s} | f], b), do: {1, [?`], r, f, body(b, s, pos)}
   defp step([?` | _], pos, :plain, f, b), do: {1, [?`], :plain, tick(f, :plain, pos), b}
   defp step([c | _], _, :plain, f, b), do: {1, [c], :plain, f, b}
