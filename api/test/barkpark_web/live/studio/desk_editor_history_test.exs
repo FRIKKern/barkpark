@@ -366,6 +366,35 @@ defmodule BarkparkWeb.Studio.DeskEditorHistoryTest do
                ~s([data-pane-editing] .dk-edit-body > aside[aria-label="History"])
              )
     end
+
+    # Discard as well: it opened the old Studio's modal, inside the form
+    # that rule hides, so at 390 px with History open it was never drawn
+    # (task-c7f0bb516d58a020). The desk's own Discard dialog sits in the
+    # holder the rule keeps.
+    test "with History open, Discard changes asks in the holder History keeps", ctx do
+      {:ok, view, _} = live(ctx.conn, at(ctx, @history))
+      settle(view)
+
+      BarkparkWeb.EditorPost.press_on(
+        view,
+        element(
+          view,
+          ~s([data-pane-editing] [role="menu"][id$="-editor-actions"] [data-desk-doc-action="discard-draft"])
+        )
+      )
+
+      assert has_element?(
+               view,
+               ~s([data-pane-editing] .dk-edit-body > div[id$="-dialogs"][data-desk-dialogs] [role="dialog"][data-desk-dialog="discard"])
+             )
+
+      assert has_element?(
+               view,
+               ~s([data-pane-editing] .dk-edit-body > aside[aria-label="History"])
+             )
+
+      refute has_element?(view, "#discard-modal-dialog")
+    end
   end
 
   describe "J16 history dialog (the Studio's own, outside the desk's menu)" do
