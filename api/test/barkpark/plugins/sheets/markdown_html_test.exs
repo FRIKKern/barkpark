@@ -48,6 +48,30 @@ defmodule Barkpark.Plugins.Sheets.MarkdownHtmlTest do
       assert Markdown.export(content()) =~ ~s(Alice\\|Bob)
     end
 
+    test "a backslash before a pipe stays in its cell; the row keeps the header's width" do
+      md =
+        Markdown.export(%{
+          "tabs" => [
+            %{
+              "frozen_rows" => 1,
+              "cells" => %{
+                "A1" => %{"v" => "Path"},
+                "B1" => %{"v" => "Note"},
+                "A2" => %{"v" => "C:\\|x"},
+                "B2" => %{"v" => "ok"}
+              }
+            }
+          ]
+        })
+
+      assert md =~ ~S(| C:\\\|x | ok |)
+
+      # a pipe after an even run of backslashes is a column break
+      separators = fn line -> length(Regex.scan(~r/(?<!\\)(?:\\\\)*\|/, line)) end
+      [header, _divider, row] = md |> String.split("\n", trim: true) |> Enum.take(3)
+      assert separators.(row) == separators.(header)
+    end
+
     test "without a frozen row the header synthesizes column letters" do
       md = Markdown.export(%{"tabs" => [%{"cells" => %{"B2" => %{"v" => "x"}}}]})
       assert md =~ "| A | B |"

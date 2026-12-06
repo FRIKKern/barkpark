@@ -8,9 +8,9 @@ defmodule Barkpark.Plugins.Sheets.Markdown do
   The grid is the same dense projection every other read surface uses
   (`Barkpark.Plugins.Sheets.Core.snapshot_for/2`): a frozen first row becomes the table
   header; without one the header is synthesized column letters (A, B, …) —
-  a GitHub table requires a header row. Pipes escape as `\\|`; embedded
-  line breaks flatten to spaces. Tab headings (`## name`) appear when a tab
-  is named or when the document has several tabs.
+  a GitHub table requires a header row. Backslashes escape as `\\\\` and
+  pipes as `\\|`; embedded line breaks flatten to spaces. Tab headings
+  (`## name`) appear when a tab is named or when the document has several tabs.
   """
 
   alias Barkpark.Plugins.Sheets.Core, as: Core
@@ -76,6 +76,7 @@ defmodule Barkpark.Plugins.Sheets.Markdown do
 
   defp escape(value) do
     value
+    |> String.replace("\\", "\\\\")
     |> String.replace("|", "\\|")
     |> String.replace(["\r\n", "\n", "\r"], " ")
   end
