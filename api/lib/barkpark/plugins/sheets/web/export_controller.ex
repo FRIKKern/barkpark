@@ -208,8 +208,11 @@ defmodule Barkpark.Plugins.Sheets.Web.ExportController do
     end
   end
 
+  # The slug comes from the request path; keep only filename-safe characters
+  # so a quote or `;` cannot end the quoted filename parameter early.
   defp attachment(conn, filename) do
-    put_resp_header(conn, "content-disposition", ~s(attachment; filename="#{filename}"))
+    safe = String.replace(filename, ~r/[^A-Za-z0-9._-]/, "_")
+    put_resp_header(conn, "content-disposition", ~s(attachment; filename="#{safe}"))
   end
 
   # The 503 carries the machine-readable retry hint (the session's debounce
