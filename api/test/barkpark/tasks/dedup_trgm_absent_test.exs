@@ -148,6 +148,14 @@ defmodule Barkpark.Tasks.DedupTrgmAbsentTest do
       """)
 
     Repo.query!("CREATE TEMP VIEW documents AS SELECT #{cols} FROM public.documents")
+
+    # A new relation that shadows another does NOT invalidate a statement this
+    # connection already prepared: the dedup query, prepared by an earlier test
+    # on the same pooled connection, kept reading `public.documents` and passed
+    # (main run 47589636113, `right: :ok`). `hide_pg_trgm!/0` is immune because
+    # changing `search_path` forces a re-parse; this seam changes nothing in
+    # the path, so it drops the cached plans instead.
+    Repo.query!("DISCARD PLANS")
   end
 
   describe "what a box without pg_trgm actually reports" do
