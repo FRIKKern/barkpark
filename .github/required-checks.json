@@ -318,7 +318,7 @@
     },
     {
       "context": "Re-land advisory (already-landed overlap)",
-      "reason": "S2 ADVISORY: reland-check.yml job 'reland-check' carries continue-on-error:true — it reports that a PR's diff overlaps work already landed on main, which is information for a reviewer and not a verdict on the diff. This is one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration; it is restored here with a written ground rather than as a re-derivation."
+      "reason": "S2 ADVISORY BY INTENT: since 2026-12-06 (task-71872f03e2739f61) the re-land advisory runs as steps of pr-meta.yml job 'pr-meta' (check-run name `PR meta gates`) and reland-check.yml is deleted, so no workflow publishes THIS name any more; the row stays until no sampled head can render it. While it was its own job, reland-check.yml job 'reland-check' carried continue-on-error:true — it reports that a PR's diff overlaps work already landed on main, which is information for a reviewer and not a verdict on the diff. This is one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration; it is restored here with a written ground rather than as a re-derivation."
     },
     {
       "context": "Boundary gate",
