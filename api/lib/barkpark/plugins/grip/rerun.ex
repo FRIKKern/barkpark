@@ -1174,6 +1174,9 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       long_flag?(name, ~w(--request)) ->
         curl_method(value) || curl_write_reason(after_value)
 
+      long_flag?(name, ~w(--url)) ->
+        curl_scheme(value || "") || curl_write_reason(after_value)
+
       long_flag?(name, ~w(--proto-default)) ->
         curl_scheme("#{value}://") || curl_write_reason(after_value)
 
@@ -1805,6 +1808,10 @@ defmodule Barkpark.Plugins.Grip.Rerun do
       registry_read?(head, rest) ->
         "L1"
 
+      # `gh api https://host/…` sends a full URL as-is: a curl to that host.
+      head == "gh" and Enum.any?(rest, &String.contains?(&1, "://")) ->
+        "L1"
+
       head in ["curl", "wget"] ->
         # The URL is read from the ORIGINAL segment, quotes and all. The head
         # gate is what keeps a MENTIONED url — `grep -n 'https://…' src.ts` —
@@ -2207,6 +2214,7 @@ defmodule Barkpark.Plugins.Grip.Rerun do
     do: {2, [?$, c], :double, f, b}
 
   defp step([?$ | _], _, :double, f, b), do: {1, [?$], :double, f, b}
+  defp step([?! | _], _, :double, f, b), do: {1, [?!], :double, f, b}
 
   defp step([?` | _], pos, :double, f, b), do: {1, [?`], :plain, tick(f, :double, pos), b}
   defp step(_, _, :double, f, b), do: {1, [?x], :double, f, b}

@@ -428,6 +428,9 @@ test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
     "go test . -args -test.testlogfile=/tmp/MARK",
     "go test -gcflags=-cpuprofile=/tmp/MARK .",
     "tree -Lo 1 /tmp/MARK",
+    'grep -n "a!#b" a.txt',
+    "go fmt -n -n=false ./...",
+    "curl --ssl-sessions /tmp/MARK https://example.com/",
   ]) {
     assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
   }

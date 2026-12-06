@@ -291,6 +291,10 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
              ) == "L1"
     end
 
+    test "gh api with a full URL is a remote read" do
+      assert Rerun.derive_level("gh api https://example.com/x") == "L1"
+    end
+
     test "any go list -m module-proxy query is L1" do
       assert Rerun.derive_level("go list -m golang.org/x/text@latest") == "L1"
       assert Rerun.derive_level("go list -m --versions golang.org/x/text") == "L1"
@@ -506,6 +510,8 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "curl -d a=b https://example.com/",
       "curl -X POST https://example.com/",
       "cat /dev/null | uniq - /tmp/MARK",
+      ~s|grep -n "a!#b" a.txt|,
+      "curl --url=gopher://127.0.0.1:6379/_x",
       "tree -Lo 1 /tmp/MARK",
       "go test . -args -test.testlogfile=/tmp/MARK",
       "go test -gcflags=-cpuprofile=/tmp/MARK .",

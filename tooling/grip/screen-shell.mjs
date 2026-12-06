@@ -234,6 +234,8 @@ export function goExtraReason(verb, argv) {
     if (/^(ldflags|gcflags|asmflags)$/.test(name) && /extld|linkmode|toolexec|profile|asmhdr|(^|\s)-o\b|-buildid|-dump/.test(value)) return `go -${name} ${value} swaps the linker or writes a file`;
     if (name === "args") return "go -args hands the rest to the test binary unread";
     if (verb === "doc" && name === "http") return "go doc -http serves documentation and opens a browser";
+    // go's flag parser lets a later `-n=false` undo `-n`, so fmt rewrites files.
+    if (verb === "fmt" && (name === "n" || name === "l") && inline !== null && inline !== "true") return `go fmt -${name}=${inline} lets fmt REWRITE files`;
   }
   return null;
 }
@@ -317,6 +319,7 @@ export function leadingArgReason(head, argv) {
     for (const t of argv.slice(1)) {
       const name = t.split("=")[0];
       if (name === "--engine") return "curl --engine loads a shared object";
+      if (["--ssl-sessions", "--hsts", "--alt-svc", "--etag-save", "--libcurl"].includes(name)) return `curl ${name} writes a file`;
       if (/^--[^-]/.test(name) && CURL_SENSITIVE.some((f) => f !== name && f.startsWith(name))) return `curl ${t} abbreviates a write, body, method or route option`;
     }
   }
@@ -361,7 +364,7 @@ export function failClosedReason(command) {
       if (ch === quote) {
         quote = null;
         if (next && !WORD_END.test(next)) return "a quote that closes mid-word";
-      } else if (quote === '"' && (ch === "$" || ch === "`" || ch === "\\")) {
+      } else if (quote === '"' && (ch === "$" || ch === "`" || ch === "\\" || ch === "!")) {
         return `a ${ch === "\\" ? "backslash" : ch} inside double quotes`;
       }
       masked += "Q";
@@ -375,6 +378,7 @@ export function failClosedReason(command) {
       continue;
     }
     if (ch === "$") return "a $ outside single quotes";
+    if (ch === "!") return "a ! outside single quotes (history expansion when pasted into a terminal)";
     if (ch === "`") return "a backtick";
     if (ch === "\\") return "a backslash escape";
     if ((ch === "<" || ch === ">") && next === "(") return `process substitution ${ch}(`;
