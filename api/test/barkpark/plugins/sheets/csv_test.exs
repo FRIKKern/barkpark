@@ -6,7 +6,7 @@ defmodule Barkpark.Plugins.Sheets.CsvTest do
   """
   use ExUnit.Case, async: true
 
-  alias Barkpark.Plugins.Sheets.Csv
+  alias Barkpark.Plugins.Sheets.{Core, Csv}
 
   # ── parse/2 ─────────────────────────────────────────────────────────────────
 
