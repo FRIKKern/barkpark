@@ -1023,6 +1023,14 @@
     {
       "context": "GROQ bench summary (committed runs)",
       "reason": "S7 EXCLUDED BY DECISION, and S4 in effect. TOPOLOGY: .github/workflows/groq-bench.yml job `summarize` has NO `pull_request:`, `push:` or `schedule:` arm; its only trigger is workflow_dispatch (mode `summarize`), so on a PR head this name is ABSENT, and a required absent context reports 'expected' forever (D18). A dispatched run still attaches a check run to the dispatched head, which is why it needs a row here. THE DECISION GROUND: it is a benchmark against an outside service (Sanity's public API), run on request and read by the person who asked; its numbers are not a pass/fail contract and must never gate a merge. ADDED BY HAND 2026-12-02 (task-feb33889f4c33ce3) with the workflow itself, so NO head has rendered it yet: the string is the job's static `name:` literal. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
+    },
+    {
+      "context": "Studio TUI plan (does this change touch it)",
+      "reason": "S2 ADVISORY: studio-tui.yml job `plan`, the dispatcher that decides at job level (no `on: … paths:` key) whether the Studio TUI, the tui kit, the BarkUI tokens or the lockfile changed. It renders on every pull request and main push and gates nothing; the walks it dispatches are advisory too. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
+    },
+    {
+      "context": "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)",
+      "reason": "S2 ADVISORY: studio-tui.yml job `walks`, the Studio TUI usability walks (js/packages/studio-tui/test/walk.test.ts): eight user jobs by keyboard and by mouse at 120x40 and 80x24 and a hit-test, about a minute. Skipped by its job-level `if:` when the plan says nothing it reads changed, and a skip reads as green, so it is a signal a person reads, never a gate. js-tests runs the same tests through turbo. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
     }
   ]
 }

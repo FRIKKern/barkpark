@@ -65,10 +65,10 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 9
-      - name: Setup Node 24 (tui and the kit need it)
+      - name: Setup Node from .tool-versions (tui and the kit need 24 or later)
         uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version-file: .tool-versions
           cache: pnpm
           cache-dependency-path: js/pnpm-lock.yaml
       - name: Install the Studio TUI and the kit only
