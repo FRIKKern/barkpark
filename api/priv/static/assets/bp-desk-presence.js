@@ -7,7 +7,8 @@
 // `meta.label`, and a row of an array is named by its key, so
 // `doc[meta].rows[0].rt` is `meta.rows[_key=="r1"].rt`. A field drawn as
 // something other than its input (a rich text, a widget) is named by the
-// nearest form input around it. When the focus leaves the form, the path is
+// nearest form input around it, or a canvas by its `data-field`, never by
+// an input outside its own field (`.editor-field`). When the focus leaves the form, the path is
 // nil. One send at most per 250 ms, the last focus kept, and only when the
 // path changed. The send names the document, and the server drops one
 // for a document no longer open. A move to another document tracks a fresh
@@ -20,6 +21,17 @@
 // (`BarkparkDeskValidation.goTo`, which opens the folds around it and waits
 // for it to be drawn). A path the panel's own jump just took
 // (`desk:goto-field`) is not jumped to again.
+//
+// DRAWN. The editing pane's `data-desk-others` (`Desk.PresenceOthers`) lists
+// the other people in this document and the field each is in. Each shows
+// in the pane's `[data-desk-presence-layer]`, as the TanStack Studio's:
+// - an avatar stack at the right of the field's label (`FieldPresence`);
+// - for a field scrolled out of view, a `.presence-hint.above` or `.below`
+//   pill at that edge, which scrolls to it (`PresenceHints`).
+// A path is shown on the field whose id, `data-field` or input names it.
+// A block of a rich text (`body[_key=="b1"]`) or a field not drawn falls
+// back to the place of the path around it (`placeOf`). The stack is one
+// avatar per person, at most 3, with a counter of the rest first.
 (function () {
   "use strict";
   if (window.BarkparkDeskPresence) return;
@@ -42,13 +54,18 @@
     return name.indexOf("doc:") === 0 ? name.slice(4) : null;
   }
 
-  // The form input that names `el`'s field: `el` itself, else the nearest
-  // one around it, inside the editing pane.
-  function inputOf(el, pane) {
+  // The path of the field `el` is in: its own input, else the nearest input
+  // around it, else a canvas's `data-field` (the body's canvas has no
+  // input). Never past `el`'s field (`.editor-field`): a field with none of
+  // these is no path, not the form's first input.
+  function pathOf(el, pane) {
     for (var node = el; node && node !== pane; node = node.parentElement) {
-      if (node.matches && node.matches(FIELD)) return node;
+      if (node.matches && node.matches(FIELD)) return toPath(node.getAttribute("name"), pane);
       var inside = node.querySelector && node.querySelector(FIELD);
-      if (inside) return inside;
+      if (inside) return toPath(inside.getAttribute("name"), pane);
+      var host = node.getAttribute && node.getAttribute("data-field");
+      if (host) return host;
+      if (node.classList && node.classList.contains("editor-field")) return null;
     }
     return null;
   }
@@ -90,8 +107,7 @@
     var doc = docOf(pane);
     if (!doc) return null;
     var active = document.activeElement;
-    var input = active && pane.contains(active) ? inputOf(active, pane) : null;
-    return {doc: doc, path: input ? toPath(input.getAttribute("name"), pane) : null};
+    return {doc: doc, path: active && pane.contains(active) ? pathOf(active, pane) : null};
   }
 
   function flush() {
@@ -140,7 +156,9 @@
   }
 
   var queued = false;
+  // A redraw of what `draw` itself wrote finds nothing changed (`drawn`).
   new MutationObserver(function () {
+    redraw();
     if (queued) return;
     queued = true;
     setTimeout(function () {
@@ -151,7 +169,7 @@
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["data-desk-path", "data-pane"],
+    attributeFilter: ["data-desk-path", "data-pane", "data-desk-others"],
   });
 
   document.addEventListener("focusin", soon);
@@ -164,6 +182,156 @@
     picked = {path: (e.detail && e.detail.path) || null, at: Date.now()};
   });
 
+  // ── DRAWN ──────────────────────────────────────────────────────────
+
+  function others(pane) {
+    try {
+      var list = JSON.parse(pane.getAttribute("data-desk-others") || "[]");
+      return Array.isArray(list) ? list : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  function named(pane, path) {
+    var byId = document.getElementById(path);
+    if (byId && pane.contains(byId)) return byId;
+    var hosts = pane.querySelectorAll("[data-field]");
+    for (var i = 0; i < hosts.length; i++) if (hosts[i].getAttribute("data-field") === path) return hosts[i];
+    if (path.indexOf("[") < 0) return null;
+    var inputs = pane.querySelectorAll(FIELD);
+    for (var j = 0; j < inputs.length; j++) if (toPath(inputs[j].getAttribute("name"), pane) === path) return inputs[j];
+    return null;
+  }
+
+  // The field `path` is shown on; past a place not drawn, the one around it.
+  function placeOf(pane, path) {
+    while (path) {
+      var el = named(pane, path);
+      if (el) return el.closest(".editor-field") || el;
+      var cut = Math.max(path.lastIndexOf("."), path.lastIndexOf("["));
+      path = cut > 0 ? path.slice(0, cut) : "";
+    }
+    return null;
+  }
+
+  function scrollerOf(el, pane) {
+    for (var node = el.parentElement; node && node !== pane; node = node.parentElement) {
+      if (/(auto|scroll)/.test(window.getComputedStyle(node).overflowY)) return node;
+    }
+    return null;
+  }
+
+  // One avatar per person, at most `max`; past that a counter of the rest first.
+  function stack(people) {
+    var seen = {};
+    var all = people.filter(function (p) {
+      return seen[p.k] ? false : (seen[p.k] = true);
+    });
+    var wrap = document.createElement("span");
+    wrap.className = "p-avatars";
+    wrap.setAttribute("role", "img");
+    wrap.setAttribute("aria-label", all.map(function (p) { return p.n; }).join(", "));
+    var hidden = all.length > 3 ? all.length - 2 : 0;
+    if (hidden) {
+      var more = document.createElement("span");
+      more.className = "p-avatar more";
+      more.textContent = String(hidden);
+      more.title = all.slice(0, hidden).map(function (p) { return p.n; }).join(", ");
+      wrap.appendChild(more);
+    }
+    all.slice(hidden).forEach(function (p) {
+      var a = document.createElement("span");
+      a.className = "p-avatar";
+      a.style.background = p.c;
+      a.title = p.n;
+      a.textContent = p.i;
+      wrap.appendChild(a);
+    });
+    return wrap;
+  }
+
+  var drawn = null; // what the layer shows, to skip a redraw that changes nothing
+
+  function draw() {
+    var pane = editing();
+    var layer = pane && pane.querySelector("[data-desk-presence-layer]");
+    if (!layer) return;
+    // Nobody else in a field: no layout read (a redraw follows every patch and scroll).
+    var list = others(pane);
+    if (!list.length) {
+      if (layer.firstChild) layer.textContent = "";
+      drawn = null;
+      return;
+    }
+    var o = layer.getBoundingClientRect();
+    var spots = []; // {kind, el, box, people}
+    list.forEach(function (p) {
+      var el = p && typeof p.f === "string" ? placeOf(pane, p.f) : null;
+      if (!el) return;
+      var box = scrollerOf(el, pane);
+      var r = el.getBoundingClientRect();
+      var b = box && box.getBoundingClientRect();
+      var kind = b && r.bottom < b.top ? "above" : b && r.top > b.bottom ? "below" : "field";
+      var spot = spots.filter(function (s) {
+        return s.kind === kind && (kind === "field" ? s.el === el : true);
+      })[0];
+      if (spot) spot.people.push(p);
+      else spots.push({kind: kind, el: el, box: box, people: [p]});
+    });
+    var parts = spots.map(function (s) {
+      var r = s.el.getBoundingClientRect();
+      var b = s.box ? s.box.getBoundingClientRect() : r;
+      var actions = s.el.querySelector && s.el.querySelector("[data-desk-field-actions]");
+      var x = s.kind === "field" ? (actions ? actions.getBoundingClientRect().left - 4 : r.right) : (b.left + b.right) / 2;
+      var y = s.kind === "field" ? r.top : s.kind === "above" ? b.top + 8 : b.bottom - 8;
+      return {s: s, left: Math.round(x - o.left), top: Math.round(y - o.top)};
+    });
+    var sig = JSON.stringify(parts.map(function (q) {
+      return [q.s.kind, q.left, q.top, q.s.people.map(function (p) { return [p.k, p.n, p.c, p.i]; })];
+    }));
+    if (sig === drawn && layer.childNodes.length === parts.length) return;
+    drawn = sig;
+    layer.textContent = "";
+    parts.forEach(function (q) {
+      var s = q.s;
+      var node = stack(s.people);
+      if (s.kind !== "field") {
+        var hint = document.createElement("button");
+        hint.type = "button";
+        hint.className = "presence-hint " + s.kind;
+        hint.appendChild(document.createTextNode(s.kind === "above" ? "\u2191 " : "\u2193 "));
+        hint.appendChild(node);
+        hint.addEventListener("click", function () {
+          s.el.scrollIntoView({block: "center"});
+        });
+        if (s.kind === "below") hint.style.transform = "translate(-50%, -100%)";
+        node = hint;
+      } else {
+        node.style.transform = "translateX(-100%)";
+      }
+      node.style.left = q.left + "px";
+      node.style.top = q.top + "px";
+      layer.appendChild(node);
+    });
+  }
+
+  var drawing = false;
+  function redraw() {
+    if (drawing) return;
+    drawing = true;
+    var go = function () {
+      drawing = false;
+      draw();
+    };
+    if (window.requestAnimationFrame) window.requestAnimationFrame(go);
+    else setTimeout(go, 16);
+  }
+
+  document.addEventListener("scroll", redraw, true);
+  window.addEventListener("resize", redraw);
+
   aim();
-  window.BarkparkDeskPresence = {toPath: toPath, current: current};
+  draw();
+  window.BarkparkDeskPresence = {toPath: toPath, current: current, placeOf: placeOf, draw: draw};
 })();
