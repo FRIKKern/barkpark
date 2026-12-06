@@ -42,7 +42,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
   defp text(value, _field) when is_binary(value) and value == "", do: ""
   defp text(true, _field), do: pgettext("boolean", "Yes")
   defp text(false, _field), do: pgettext("boolean", "No")
-  defp text(value, _field) when is_number(value), do: to_string(value)
+  defp text(value, _field) when is_number(value), do: number_text(value)
 
   defp text(value, %{"type" => type}) when is_binary(value) and type in ["date", "datetime"],
     do: day(value)
@@ -120,6 +120,16 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
           _ -> value
         end
     end
+  end
+
+  # A whole float under 1e15 as an integer (1500.0 as 1500, not 1.5e3),
+  # else the short form, as the form shows it.
+  defp number_text(n) when is_integer(n), do: Integer.to_string(n)
+
+  defp number_text(n) when is_float(n) do
+    if n == Float.floor(n) and abs(n) < 1.0e15,
+      do: n |> trunc() |> Integer.to_string(),
+      else: :erlang.float_to_binary(n, [:short])
   end
 
   defp cut(text) do

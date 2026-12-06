@@ -60,6 +60,13 @@ defmodule BarkparkWeb.Studio.Desk.FieldTextTest do
       assert FieldText.show(3) == "3"
     end
 
+    test "a whole-number float prints as an integer, in a comma list too" do
+      assert FieldText.show(1500.0) == "1500"
+      assert FieldText.show(100.0) == "100"
+      assert FieldText.show(1.25) == "1.25"
+      assert FieldText.show([1.0, 2.5]) == "1, 2.5"
+    end
+
     # Feel walk 2: Tags read `[ "fixture", "t2" ]`, SEO its JSON, a slug
     # `{ "current": … }`, Featured "false". TanStack's read-only form shows values.
     test "a slug is its text, a yes/no is Yes or No" do
