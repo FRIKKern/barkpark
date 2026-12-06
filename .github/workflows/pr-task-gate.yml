@@ -188,23 +188,14 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The gate's own predicate, proven on every PR (charter D26). This job lives
-  # HERE and not in shell-harnesses.yml on purpose: that workflow is
-  # workflow-level `on: paths:` filtered, and a paths-filtered workflow emits no
-  # check run at all on a PR it skips — which a required-status list reads as a
-  # permanent deadlock (D18), so it can never carry a required name. This
-  # workflow has no paths filter, so the harness runs on every PR, including the
-  # ones that edit the gate. It is deliberately NOT a `needs:` of the gate job:
-  # a red harness must not turn the gate itself into a `skipped` conclusion,
-  # because GitHub counts `skipped` as SATISFYING a required context (D19).
-  pr-task-gate-selftest:
-    name: PR task gate self-test
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Hermetic fixtures for the gate predicate and its step bodies
-        run: bash scripts/pr-task-gate.test.sh
-
+  # The gate's own predicate is still proven on every PR (charter D26), by
+  # `bash scripts/pr-task-gate.test.sh` — since 2026-12-06 as the `PR task gate
+  # self-test:` step of pr-meta.yml's `PR meta gates` job instead of a second
+  # job here (task-71872f03e2739f61: one runner boot per PR event saved). It
+  # was never a `needs:` of the job below and must never become one: a red
+  # harness must not turn this context into a `skipped` conclusion, because
+  # GitHub counts `skipped` as SATISFYING a required context (D19). Living in a
+  # different workflow makes that structural.
   pr-task-gate:
     name: PR references an active task
     runs-on: ubuntu-latest
