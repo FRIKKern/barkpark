@@ -1,0 +1,38 @@
+▣ Studio  [Structure]  Content > Posts                                            ⌗ default/default/production  s switch
+ Content                    │ Posts 4                    │ ●  Welcome to the park  [published]                         │
+────────────────────────────│────────────────────────────│───────────────────────────────────────────────────────────  │
+   Posts                  › │ ● Welcome to the park      │  Post  |  2 fields                                          │
+   Authors                › │     just now               │                                                             │
+  ────────────────────────  │ ○ Trail notes              │  TITLE                                                      │
+                            │     just now               │  ╭───────────────────────────────────────────────────╮      │
+                            │ ● Leash rules              │  │ Welcome to the park                               │      │
+                            │     just now               │  ╰───────────────────────────────────────────────────╯      │
+                            │ ○ Winter hours             │                                                             │
+                            │     just now               │  BODY                                                       │
+                            │                            │  ╭───────────────────────────────────────────────────╮      │
+                            │                            │  │ First walk of the season.                         │      │
+                            │                            │  │                                                   │      │
+                            │                            │  │                                                   │      │
+                            │                            │  ╰───────────────────────────────────────────────────╯      │
+                            │                            │                                                             │
+                            │                            │ ─────────────────────────────────────────────────────────   │
+                            │                            │  Edited just now               published ✓ · U unpublish    │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+ j/k navigate  space mark  n new  y dup  R discard  D delete  / search  enter select  s scope  ? keys  esc back  q quit
