@@ -1,7 +1,9 @@
 defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
   @moduledoc """
   `<CollateralDetail>` writes a book's prizes as `<Prize>`, after every
-  `<SupportingResource>`, and the importer reads them back.
+  `<SupportingResource>`, and its cited content (reviews, bestseller lists)
+  as `<CitedContent>`, between `<TextContent>` and `<SupportingResource>`;
+  the importer reads both back.
 
   Pure unit tests; the XSD gate needs `xmllint` (CI installs libxml2-utils).
   """
@@ -117,6 +119,49 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
     end
   end
 
+  @cited %{
+    "citedContentType" => "01",
+    "contentAudience" => "00",
+    "sourceType" => "01",
+    "sourceTitle" => "Aftenposten",
+    "resourceLink" => "https://example.com/anmeldelse",
+    "citedDate" => %{"contentDateRole" => "01", "date" => "2026-03-01"}
+  }
+
+  describe "CitedContent" do
+    test "a cited review is written after TextContent and before SupportingResource, children in XSD order" do
+      out = xml(book(Map.put(with_resource_and_prize(), "citedContents", [@cited])))
+
+      assert out =~
+               ~r|</TextContent>\s*<CitedContent>\s*<CitedContentType>01</CitedContentType>\s*<ContentAudience>00</ContentAudience>\s*<SourceType>01</SourceType>\s*<SourceTitle>Aftenposten</SourceTitle>\s*<ResourceLink>https://example.com/anmeldelse</ResourceLink>\s*<ContentDate>\s*<ContentDateRole>01</ContentDateRole>\s*<Date>20260301</Date>\s*</ContentDate>\s*</CitedContent>\s*<SupportingResource>|
+    end
+
+    test "ContentAudience defaults to 00" do
+      out = xml(book(%{"citedContents" => [Map.delete(@cited, "contentAudience")]}))
+
+      assert out =~
+               ~r|<CitedContentType>01</CitedContentType>\s*<ContentAudience>00</ContentAudience>|
+    end
+
+    test "an entry with no type is dropped, and with nothing else so is CollateralDetail" do
+      no_type = Map.delete(@cited, "citedContentType")
+      assert CollateralDetail.build(book(%{"citedContents" => [no_type]})) == nil
+
+      refute xml(book(%{"citedContents" => [%{@cited | "citedContentType" => " "}]})) =~
+               "<CitedContent>"
+    end
+
+    test "an entry with no source title is dropped" do
+      no_title = Map.delete(@cited, "sourceTitle")
+      assert CollateralDetail.build(book(%{"citedContents" => [no_title]})) == nil
+    end
+
+    test "the importer reads the cited content back" do
+      {:ok, [imported | _]} = Importer.parse(xml(book(%{"citedContents" => [@cited]})))
+      assert get_in(imported, ["collateralDetail", "citedContents"]) == [@cited]
+    end
+  end
+
   describe "Prize — real XSD gate" do
     setup do
       if System.find_executable("xmllint") do
@@ -139,6 +184,12 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
     @tag :validator
     test "a review with a source title passes the XSD" do
       assert {:ok, _iodata} = Export.to_iodata(book(%{"textContents" => [@reviewed]}))
+    end
+
+    @tag :validator
+    test "a book with a cited review between TextContent and SupportingResource passes the XSD" do
+      collateral = Map.put(with_resource_and_prize(), "citedContents", [@cited])
+      assert {:ok, _iodata} = Export.to_iodata(book(collateral))
     end
   end
 end

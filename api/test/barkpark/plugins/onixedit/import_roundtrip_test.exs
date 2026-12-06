@@ -94,6 +94,38 @@ defmodule Barkpark.Plugins.OnixEdit.ImportRoundtripTest do
     assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
   end
 
+  test "cited content survives export, import and re-export" do
+    cited = [
+      %{
+        "citedContentType" => "01",
+        "contentAudience" => "00",
+        "sourceType" => "01",
+        "sourceTitle" => "Aftenposten",
+        "resourceLink" => "https://example.com/anmeldelse",
+        "citedDate" => %{"contentDateRole" => "01", "date" => "2026-03-01"}
+      },
+      %{
+        "citedContentType" => "02",
+        "contentAudience" => "00",
+        "sourceTitle" => "Bestselgerlisten"
+      }
+    ]
+
+    book =
+      @fixture_path
+      |> File.read!()
+      |> Jason.decode!()
+      |> put_in(["collateralDetail", "citedContents"], cited)
+
+    {:ok, xml1} = Export.to_string(book, sent_at: @pinned_sent_at)
+    {:ok, [product]} = Importer.parse(xml1)
+
+    assert get_in(product, ["collateralDetail", "citedContents"]) == cited
+
+    {:ok, xml2} = Export.to_string(product, sent_at: @pinned_sent_at)
+    assert xml1 == xml2, "round-trip drift:\n#{first_diff_hint(xml1, xml2)}"
+  end
+
   test "a contributor's name type and ISNI survive export, import and re-export" do
     ids = [
       %{"nameIdType" => "16", "idValue" => "0000000121032683"},
