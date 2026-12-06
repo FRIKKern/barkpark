@@ -96,7 +96,8 @@ func attrSlice(m map[string]any, key string) []any {
 
 // toStr coerces an arbitrary decoded JSON scalar to a display string, matching
 // Elixir's `to_string/1` tolerance (strings pass through, numbers stringify,
-// bools → "true"/"false", nil → "").
+// bools → "true"/"false", nil → ""). Maps, lists and other non-scalars read as
+// "", as the web's stringish does, never as Go's map[...] or [...] dump.
 func toStr(v any) string {
 	switch x := v.(type) {
 	case nil:
@@ -120,10 +121,12 @@ func toStr(v any) string {
 		return strconv.Itoa(x)
 	case int64:
 		return strconv.FormatInt(x, 10)
+	case float32:
+		return strconv.FormatFloat(float64(x), 'g', -1, 32)
 	case fmt.Stringer:
 		return x.String()
 	default:
-		return fmt.Sprintf("%v", x)
+		return ""
 	}
 }
 
