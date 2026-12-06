@@ -52,17 +52,18 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   require Logger
 
   alias Barkpark.Content
-  alias Barkpark.Plugins.Indx.{Client, Indexer}
+  alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
 
   @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
-  def search(scope, parsed, config, opts) when is_binary(scope) do
+  def search(scope, parsed, _config, opts) when is_binary(scope) do
     text = query_text(parsed)
     # The live dataset is addressed by the TENANT-PARTITIONED index key, not by
     # the raw dataset string: co-tenants share the string `production`, so
     # reading the pointer by scope alone handed workspace B whatever index
     # workspace A last swapped in (`Indexer` moduledoc, "Index identity").
-    dataset = Indexer.current_dataset(Indexer.index_key(scope, opts))
+    index_key = Indexer.index_key(scope, opts)
+    dataset = Indexer.current_dataset(index_key)
 
     # An empty `text` is NOT short-circuited: Indx's empty-query mode is the
     # browse listing (the finder's landing), which still returns records. Only a
@@ -72,7 +73,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         {[], 0, %{}}
 
       true ->
-        do_search(scope, dataset, text, parsed, config, opts)
+        do_search(scope, index_key, dataset, text, parsed, opts)
     end
   end
 
@@ -85,7 +86,12 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   # AFTERWARDS. 200 is the engine's max page and covers the demo corpus whole.
   @candidate_pool 200
 
-  defp do_search(scope, dataset, text, parsed, _config, opts) do
+  # Outcome counters are kept under `index_key`, the TENANT-PARTITIONED key
+  # the live pointer was just read by: co-tenants sharing a dataset name
+  # search different indexes, so one tenant's fallbacks and last error must
+  # not pool with (or be readable as) another's. The key carries a digest,
+  # never a tenant id (`Indexer.index_key/2`).
+  defp do_search(scope, index_key, dataset, text, parsed, opts) do
     client = Keyword.get(opts, :client, Client)
     display_limit = Keyword.get(opts, :limit, 50)
     pool = display_limit |> max(@candidate_pool) |> min(@candidate_pool)
@@ -113,7 +119,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         |> Enum.take(display_limit)
         |> hydrate_documents(scope, opts)
 
-      Barkpark.Plugins.Indx.Monitor.record_success(scope, %{dataset: dataset})
+      Monitor.record_success(index_key, %{dataset: dataset})
 
       {hits, total_for(ranked, scope, opts), %{}}
     else
@@ -122,7 +128,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         # Monitor counts the outcome + remembers the last error per scope;
         # a telemetry event lets a handler surface this to logs/Datadog.
         Logger.warning("Indx.Retriever: search failed for #{dataset}: #{inspect(err)}")
-        Barkpark.Plugins.Indx.Monitor.record_fallback(scope, err, %{dataset: dataset})
+        Monitor.record_fallback(index_key, err, %{dataset: dataset})
         {[], 0, %{}}
     end
   end
