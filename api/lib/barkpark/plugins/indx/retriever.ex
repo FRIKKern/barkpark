@@ -56,7 +56,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
 
   @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
-  def search(scope, parsed, config, opts) when is_binary(scope) do
+  def search(scope, parsed, _config, opts) when is_binary(scope) do
     text = query_text(parsed)
     # The live dataset is addressed by the TENANT-PARTITIONED index key, not by
     # the raw dataset string: co-tenants share the string `production`, so
