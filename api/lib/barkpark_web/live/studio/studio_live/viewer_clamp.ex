@@ -15,7 +15,9 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
 
     * the Studio's editor (`Shared.rebuild_panes/1`, `editor/2`);
     * the desk's published view (`Desk.PublishedView`, `doc/3`);
-    * an old revision on the desk (`Desk.RevisionView`, `doc/3`).
+    * an old revision on the desk (`Desk.RevisionView`, `doc/3`);
+    * another writer's save taken into the open editor
+      (`Handlers.Lifecycle.doc_updated/2`, `doc/3`).
 
   The two desk views are read-only, but a viewer who reaches them (a seat
   cut to read-only while the desk is open) must not read more there than
@@ -49,15 +51,17 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     if Paper.write_denied?(socket), do: redact(doc, schema, socket), else: doc
   end
 
+  def doc(doc, _schema, _socket), do: doc
+
   defp redact(doc, schema, socket) do
     content =
       Content.Envelope.redact(
-        doc.content || %{},
+        Map.get(doc, :content) || %{},
         schema,
         Content.CallerContext.from_conn(socket),
         Map.get(doc, :owner_id)
       )
 
-    %{doc | content: content}
+    Map.put(doc, :content, content)
   end
 end

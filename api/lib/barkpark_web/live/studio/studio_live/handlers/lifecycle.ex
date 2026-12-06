@@ -12,6 +12,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   alias Barkpark.Content
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   alias BarkparkWeb.Studio.StudioLive.{
     LeaveScope,
@@ -157,7 +158,14 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # content in the open form.
   def doc_updated(%{sender: sender, doc: frame} = msg, socket) do
     frame = frame |> with_rev(msg) |> with_event(msg)
-    doc_data = fresher(frame, socket.assigns[:editor_doc])
+
+    # A viewer's form takes the save as the clamp drew it: redacted
+    # (`ViewerClamp`, task-53b6f8062ec07543), so no form, push or merge
+    # below sees a field kept from it.
+    doc_data =
+      frame
+      |> fresher(socket.assigns[:editor_doc])
+      |> ViewerClamp.doc(socket.assigns[:editor_schema], socket)
 
     cond do
       sender == self() or is_nil(socket.assigns[:editor_doc]) ->
