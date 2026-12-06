@@ -52,6 +52,16 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 LIBDIR="${COOKIE_SCOPE_LIBDIR:-$ROOT/api/lib}"
 JSDIRS="${COOKIE_SCOPE_JSDIRS:-$ROOT/api/assets:$ROOT/api/priv/static/assets}"
 JS_EXCEPTION="priv/static/assets/phoenix_live_view.js"
+# Rule 4d: the exception is THIS file, byte for byte. The lead's conditions
+# (a-c below) were reviewed against these bytes; a LiveView upgrade changes
+# the hash and reds this check until someone re-checks the conditions on the
+# new client and bumps the pin in the same PR.
+LV_SHA256="${COOKIE_SCOPE_LV_SHA256:-4186093b9f38b6287923a385f528592793ea33fd341c602c6cb8e208e298e423}"
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
+  else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
 ENDPOINT_REL="barkpark_web/endpoint.ex"
 
 # Print `path:line:text` for every executable hit of $2 under $1, skipping
@@ -157,6 +167,9 @@ check() {
     case "$dir" in *priv/static/assets) ;; *) continue ;; esac
     [ -f "$ex" ] || continue
     local names writers
+    if [ "$(sha256_of "$ex")" != "$LV_SHA256" ]; then
+      echo "cookie-scope-check: the vendored LiveView client changed (sha256 $(sha256_of "$ex")); re-check the exception's conditions on it, then bump LV_SHA256 (rule 4d)." >&2; bad=1
+    fi
     names="$(grep -oE '__phoenix_[a-z_]+__' "$ex" | sort -u | tr '\n' ' ')"
     if [ "$names" != "__phoenix_flash__ __phoenix_reload_status__ " ]; then
       echo "cookie-scope-check: the LiveView exception names other cookies: $names (rule 4a)." >&2; bad=1
@@ -205,10 +218,20 @@ PROSE
   printf '%s\n' 'setCookie(s,e,t){document.cookie=`${s}=${e}; path=/`} setCookie("__phoenix_flash__",e,60) var D="__phoenix_reload_status__"' \
     >"$tmp/js/priv/static/assets/phoenix_live_view.js"
 
+  COOKIE_SCOPE_LV_SHA256="$(sha256_of "$tmp/js/priv/static/assets/phoenix_live_view.js")"
+  export COOKIE_SCOPE_LV_SHA256
   set +e
   COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?
   set -e
   [ "$rc" -eq 0 ] || { echo "cookie-scope-check --selftest FAILED: a clean tree exited $rc." >&2; exit 1; }
+  # 4d: any change to the exception file, here the reviewer's three plants.
+  cp "$tmp/js/priv/static/assets/phoenix_live_view.js" "$tmp/lv.orig"
+  for extra in 'setCookie("bp_track",1,99999);' 'document.cookie = "evil=1; domain=.barkpark.cloud; SameSite=None";' 'cookieStore.set({name:"x",value:"1",domain:"barkpark.cloud"});'; do
+    { cat "$tmp/lv.orig"; printf '%s\n' "$extra"; } >"$tmp/js/priv/static/assets/phoenix_live_view.js"
+    set +e; COOKIE_SCOPE_LIBDIR="$tmp/lib" COOKIE_SCOPE_JSDIRS="$tmp/js:$tmp/js/priv/static/assets" bash "$0" >/dev/null 2>&1; rc=$?; set -e
+    [ "$rc" -eq 1 ] || { echo "cookie-scope-check --selftest FAILED: the LiveView file with $extra exited $rc." >&2; exit 1; }
+  done
+  cp "$tmp/lv.orig" "$tmp/js/priv/static/assets/phoenix_live_view.js"
 
   plant() { # $1 file, $2 content; expect exit 1, then remove
     local f="$1"
@@ -287,7 +310,7 @@ end' "api/lib reading the flash cookie"
   set -e
   [ "$rc" -ne 0 ] || { echo "cookie-scope-check --selftest FAILED: missing script roots exited 0." >&2; exit 1; }
 
-  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 12 planted wider cookies and 2 broken exception conditions fail; an empty tree and missing script roots refuse)"
+  echo "cookie-scope-check --selftest: OK (clean tree and the named LiveView exception pass; 12 planted wider cookies and 5 broken exception conditions fail; an empty tree and missing script roots refuse)"
 }
 
 if [ "${1:-}" = "--selftest" ]; then
