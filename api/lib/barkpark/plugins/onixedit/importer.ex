@@ -27,6 +27,13 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   """
 
   import SweetXml
+  require Record
+
+  Record.defrecordp(:xmlElement, Record.extract(:xmlElement, from_lib: "xmerl/include/xmerl.hrl"))
+  Record.defrecordp(:xmlText, Record.extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl"))
+
+  # XHTML elements inside `<Text>` (ONIX textformat 05) that start a new line.
+  @text_block_elements ~w(p div li ul ol dl dt dd blockquote h1 h2 h3 h4 h5 h6 tr)
 
   # `<Language>` / `<Extent>` children, in XSD order (see put_composites/4).
   @language_children ~w(LanguageRole LanguageCode CountryCode RegionCode ScriptCode)
@@ -603,7 +610,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp parse_text_content(node) do
-    text_value = text_at(node, ~x"./Text/text()"s)
+    text_value = text_value(xpath(node, ~x"./Text"o))
     text_lang = text_at(node, ~x"./Text/@language"s)
 
     text_map =
@@ -1029,6 +1036,47 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       cast_to: :string,
       namespaces: []
     }
+  end
+
+  # The whole string value of `<Text>`. Plain text keeps its exact bytes; a
+  # `<Text>` holding XHTML or inline markup (`<p>`, `<em>`, `<br/>`) keeps
+  # every word, with block elements on their own lines.
+  defp text_value(nil), do: ""
+
+  defp text_value(xmlElement(content: content)) do
+    if Enum.any?(content, &Record.is_record(&1, :xmlElement)) do
+      content
+      |> Enum.map_join(&markup_text/1)
+      |> String.split("\n")
+      |> Enum.map(&String.trim/1)
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join("\n")
+    else
+      content
+      |> Enum.filter(&Record.is_record(&1, :xmlText))
+      |> Enum.map_join(&to_string(xmlText(&1, :value)))
+    end
+  end
+
+  defp markup_text(xmlText(value: value)) do
+    String.replace(to_string(value), ~r/\s+/u, " ")
+  end
+
+  defp markup_text(xmlElement(name: name, content: content)) do
+    inner = Enum.map_join(content, &markup_text/1)
+
+    case local_name(name) do
+      "br" -> "\n"
+      tag when tag in @text_block_elements -> "\n" <> inner <> "\n"
+      _ -> inner
+    end
+  end
+
+  defp markup_text(_other), do: ""
+
+  # `xhtml:p` and `p` are the same element here.
+  defp local_name(name) do
+    name |> to_string() |> String.split(":") |> List.last() |> String.downcase()
   end
 
   defp text_at(node, xpath_spec) do
