@@ -16,9 +16,9 @@ defmodule BarkparkWeb.Studio.Desk.PresenceOthers do
 
   alias Barkpark.Content
   alias BarkparkWeb.Studio.Desk.DocStatus
+  alias BarkparkWeb.Studio.PresenceState
 
   @color ~r/\A#[0-9A-Fa-f]{3,8}\z/
-  @fallback_color "#556bfc"
 
   @doc "The others as `data-desk-others`' JSON, or nil when nobody else is in a field here."
   @spec encode(map()) :: String.t() | nil
@@ -56,7 +56,13 @@ defmodule BarkparkWeb.Studio.Desk.PresenceOthers do
       "k" => Integer.to_string(:erlang.phash2(Map.get(p, :user_id) || p)),
       "n" => name,
       "i" => DocStatus.initials(name),
-      "c" => if(is_binary(color) and color =~ @color, do: color, else: @fallback_color),
+      # The colour comes from the browser (`user_color`): one that is no hex
+      # colour is the person's own from the presence palette.
+      "c" =>
+        if(is_binary(color) and color =~ @color,
+          do: color,
+          else: PresenceState.pick_color(to_string(Map.get(p, :user_id)))
+        ),
       "f" => field
     }
   end

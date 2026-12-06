@@ -387,7 +387,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
          TanStack's above/below hints. The layer is the origin the script places them from. */
       .dk .dk-presence-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 5; }
       .dk .dk-presence-layer .p-avatars { position: absolute; display: inline-flex; align-items: center; }
-      .dk .dk-presence-layer .presence-hint { position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border: 0; border-radius: 12px; background: var(--dk-bg); box-shadow: 0 0 0 1px var(--dk-border), 0 2px 6px rgb(0 0 0 / 15%); font: inherit; font-size: 12px; color: var(--dk-muted); cursor: pointer; white-space: nowrap; }
+      .dk .dk-presence-layer .presence-hint { position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border: 0; border-radius: 12px; background: var(--dk-bg); box-shadow: var(--dk-popover-shadow); font: inherit; font-size: 12px; color: var(--dk-muted); cursor: pointer; white-space: nowrap; }
       .dk .dk-presence-layer .presence-hint .p-avatars { position: static; }
       .dk .dk-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 10px; border-radius: 999px; font-size: 13px; line-height: 19px; font-weight: 500; white-space: nowrap; color: var(--dk-head-fg); box-shadow: inset 0 0 0 1px var(--dk-chip-ring); }
       .dk .dk-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
