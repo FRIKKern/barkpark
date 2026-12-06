@@ -4013,7 +4013,7 @@ defmodule Barkpark.Content.Query do
           main_tag_match:
             fragment("lower(COALESCE(?->>'main_tag', '')) = lower(?)", d.content, ^tag)
         })
-        |> Repo.all()
+        |> Barkpark.Content.TagDocsWindow.all(opts)
 
       _ ->
         base
