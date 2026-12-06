@@ -593,7 +593,7 @@ func TestInlineDepthKeepsTheWordAndWritesTheNoticeAfterIt(t *testing.T) {
 	after := "leaf " + nestedTooDeep
 	strong := func(n any) any { return map[string]any{"type": "strong", "children": []any{n}} }
 	list := func(n any) any { return []any{n} }
-	unknown := func(n any) any { return map[string]any{"type": "highlight", "children": []any{n}} }
+	unknown := func(n any) any { return map[string]any{"type": "no-such-inline-type", "children": []any{n}} }
 	for name, wrap := range map[string]func(any) any{"strong": strong, "bare list": list, "unknown": unknown} {
 		for _, at := range []int{maxNestDepth - 1, maxNestDepth} {
 			if got := draw(nest(at, wrap)); got != "leaf" {
