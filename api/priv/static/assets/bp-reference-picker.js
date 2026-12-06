@@ -42,6 +42,10 @@ const BP_REF_ICONS = {
     BP_REF_SVG +
     '<path d="M13.5 4.5H12.5C8.08 4.5 4.5 8.08 4.5 12.5C4.5 15.66 6.34 18.4 9 19.7M11.5 20.5H12.5C16.92 20.5 20.5 16.92 20.5 12.5C20.5 9.34 18.66 6.6 16 5.3" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>' +
     '<path d="M14 17.56L11.5 20.5L14.5 23.06M11 7.44L13.5 4.5L10.5 1.94" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  // TanStack's HelpCircle: the unavailable card's "why" icon.
+  help:
+    BP_REF_SVG +
+    '<path d="M12.5 13C12.5 11 14 11.5 14 10C14 9.34375 13.5 8.5 12.5 8.5C11.5 8.5 11 9 10.5 9.5M12.5 16V14.5M20.5 12.5C20.5 16.9183 16.9183 20.5 12.5 20.5C8.08172 20.5 4.5 16.9183 4.5 12.5C4.5 8.08172 8.08172 4.5 12.5 4.5C16.9183 4.5 20.5 8.08172 20.5 12.5Z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
 };
 
 function bpRefEsc(s) {
@@ -68,6 +72,8 @@ class BpReferencePicker extends HTMLElement {
     this._suggestNohits = [];
     this._searchIntel = { clientId: null, parentEventId: null };
     this._lastSearchMatches = [];
+    // The id the desk said no document holds (`missing` in desk:ref-targets).
+    this._missing = null;
     // Per-instance dropdown id — an editor can hold SEVERAL reference
     // fields (the task schema has design_doc + parent_id); a shared
     // hardcoded id duplicates DOM ids and breaks LiveView DOM patching.
@@ -79,6 +85,7 @@ class BpReferencePicker extends HTMLElement {
     if (this._mounted) {
       // Moved in the page: listen again (disconnectedCallback stopped).
       if (this._onTargets) window.addEventListener("phx:desk:ref-targets", this._onTargets);
+      if (this._onEscape) window.addEventListener("keydown", this._onEscape);
       return;
     }
     this._mounted = true;
@@ -118,6 +125,13 @@ class BpReferencePicker extends HTMLElement {
     if (this._box) {
       this._onTargets = (e) => this._followTargets((e.detail && e.detail.refs) || []);
       window.addEventListener("phx:desk:ref-targets", this._onTargets);
+      // Escape hides an unavailable card's tip until the pointer or the focus
+      // comes back to its icon (TanStack's `Unavailable`).
+      this._onEscape = (e) => {
+        if (e.key !== "Escape") return;
+        for (const help of this.querySelectorAll(".unavailable .help")) help.setAttribute("data-dismissed", "");
+      };
+      window.addEventListener("keydown", this._onEscape);
     }
   }
 
@@ -127,8 +141,16 @@ class BpReferencePicker extends HTMLElement {
   _followTargets(refs) {
     const field = this.getAttribute("data-input-id");
     const held = this._value || (this._prior && this._prior.value);
-    const ref = refs.find((r) => r && r.path === field && r.id === held && typeof r.title === "string");
+    const ref = refs.find((r) => r && r.path === field && r.id === held && (r.missing === true || typeof r.title === "string"));
     if (!field || !held || !ref) return;
+    // No document holds the id: the card says so (odd-refs.spec.ts J27). A
+    // later answer with a title (the document came back) draws it again.
+    if (ref.missing === true) {
+      this._missing = held;
+      if (this._value === held) this._render();
+      return;
+    }
+    if (this._missing === held) this._missing = null;
     this._served = held;
     if (this._prior && !this._value) {
       this._prior.title = ref.title;
@@ -153,6 +175,7 @@ class BpReferencePicker extends HTMLElement {
 
   disconnectedCallback() {
     if (this._onTargets) window.removeEventListener("phx:desk:ref-targets", this._onTargets);
+    if (this._onEscape) window.removeEventListener("keydown", this._onEscape);
     if (this._debounceTimer) clearTimeout(this._debounceTimer);
     this._debounceTimer = null;
   }
@@ -222,8 +245,10 @@ class BpReferencePicker extends HTMLElement {
     box.tabIndex = -1;
 
     // The preview opens the document in the next pane, as TanStack's
-    // (DocPreview in RefInput.tsx): a link LiveView patches to.
-    const href = this._openHref();
+    // (DocPreview in RefInput.tsx): a link LiveView patches to. A target no
+    // document holds has no pane to open: its card says so instead.
+    const unavailable = this._missing === this._value;
+    const href = unavailable ? null : this._openHref();
     const preview = document.createElement(href ? "a" : "div");
     preview.className = "ref-preview preview";
     if (href) {
@@ -251,6 +276,7 @@ class BpReferencePicker extends HTMLElement {
     type.textContent = this._typeLabel();
     text.append(title, type);
     preview.append(media, text);
+    const shown = unavailable ? this._unavailablePreview() : preview;
 
     const wrap = document.createElement("div");
     wrap.className = "menu-wrap";
@@ -336,10 +362,52 @@ class BpReferencePicker extends HTMLElement {
     });
     wrap.append(button, menu);
 
-    box.append(preview, wrap);
+    box.append(shown, wrap);
     this.appendChild(box);
     this._changeButton = button;
     this._openLink = href ? preview : null;
+  }
+
+  // TanStack's card for a reference no document holds (RefInput.tsx
+  // `Unavailable`): "Document unavailable", and a help icon whose tip says
+  // why on hover or focus. The id sits in a <code> inside the sentence.
+  _unavailablePreview() {
+    const box = document.createElement("div");
+    box.className = "preview unavailable";
+    const text = document.createElement("span");
+    text.className = "text";
+    text.textContent = this._t("unavailable", "Document unavailable");
+    const help = document.createElement("span");
+    help.className = "help";
+    help.tabIndex = 0;
+    help.setAttribute("role", "img");
+    const notFound = this._t("not_found", "Not found");
+    help.setAttribute("aria-label", notFound);
+    const tipId = this._listId + "-tip";
+    help.setAttribute("aria-describedby", tipId);
+    help.innerHTML = BP_REF_ICONS.help;
+    const tip = document.createElement("span");
+    tip.className = "tip";
+    tip.setAttribute("role", "tooltip");
+    tip.id = tipId;
+    const head = document.createElement("b");
+    head.textContent = notFound;
+    const sentence = this._t(
+      "unavailable_why",
+      "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
+    );
+    const at = sentence.indexOf("%{id}");
+    const code = document.createElement("code");
+    code.textContent = this._value;
+    tip.append(head);
+    if (at < 0) tip.append(sentence);
+    else tip.append(sentence.slice(0, at), code, sentence.slice(at + "%{id}".length));
+    help.appendChild(tip);
+    const show = () => help.removeAttribute("data-dismissed");
+    help.addEventListener("mouseenter", show);
+    help.addEventListener("focus", show);
+    box.append(text, help);
+    return box;
   }
 
   // The path that opens the picked document in the pane after this one, in
@@ -425,6 +493,11 @@ class BpReferencePicker extends HTMLElement {
   // the Change button a keyboard user may already be on, dropping focus to
   // the page just as the title arrives.
   _paintSelected() {
+    // The card changes shape when its target goes missing or comes back.
+    if (this._box && !!this.querySelector(".preview.unavailable") !== (this._missing === this._value)) {
+      this._render();
+      return;
+    }
     const title = this.querySelector(".ref-selected-title");
     const type = this.querySelector(".ref-selected-type");
     if (!title || !type) {

@@ -317,9 +317,39 @@ has "$(cat "$SUBJECT")" "pr-task-gate.sh" "25b. …it shells out to pr-task-gate
 if [ -f "$WORKFLOW" ]; then
   WF="$(cat "$WORKFLOW")"
   has "$WF" "bash scripts/task-lease-renew.sh" "26. the workflow runs THIS script (so the harness and CI share code)"
-  for t in opened synchronize reopened ready_for_review closed; do
-    case "$WF" in *"$t"*) ok "26.$t the workflow fires on $t" ;; *) bad "26.$t the workflow does not fire on $t" ;; esac
+  # SPLIT 2026-12-06 (task-71872f03e2739f61): the per-push arms (opened,
+  # synchronize, reopened) run as a step of pr-meta.yml's `PR meta gates` job,
+  # which fires on exactly those — its pull_request trigger carries no
+  # `types:` key, so GitHub's default set applies. This file keeps the two
+  # actions pr-meta does not fire on. Read off the TRIGGER LINES, not the
+  # prose: both files mention every action name in comments.
+  TYPES_LINE="$(grep -E '^[[:space:]]+types:[[:space:]]*\[' "$WORKFLOW" | head -1)"
+  for t in ready_for_review closed; do
+    case "$TYPES_LINE" in *"$t"*) ok "26.$t the workflow fires on $t" ;; *) bad "26.$t the workflow's types: line does not list $t: $TYPES_LINE" ;; esac
   done
+  PRMETA="$ROOT/.github/workflows/pr-meta.yml"
+  if [ ! -f "$PRMETA" ]; then
+    bad "26.pr-meta .github/workflows/pr-meta.yml is missing — nothing renews the lease on opened/synchronize/reopened"
+  else
+    # The `on:` block of pr-meta.yml, top-level key to the next top-level key.
+    PM_ON="$(awk '/^on:/{inblock=1;next} /^[^[:space:]#]/{inblock=0} inblock' "$PRMETA")"
+    case "$PM_ON" in
+      *"pull_request:"*) ok "26.pr-meta pr-meta.yml triggers on pull_request" ;;
+      *) bad "26.pr-meta pr-meta.yml no longer triggers on pull_request — the per-push renew never runs" ;;
+    esac
+    if grep -qE '^[[:space:]]+types:' <<<"$PM_ON"; then
+      bad "26.pr-meta pr-meta.yml's trigger narrowed its types: — opened/synchronize/reopened (the renew heartbeat) may no longer all fire"
+    else
+      for t in opened synchronize reopened; do ok "26.$t pr-meta.yml fires on $t (default pull_request types)"; done
+    fi
+    # The renew step itself: from its `- name:` to the next step.
+    RENEW="$(awk '/^      - name: Renew \(or clear\) the lease this PR bought/{on=1;print;next} on && /^      - /{exit} on' "$PRMETA")"
+    has "$RENEW" "bash scripts/task-lease-renew.sh" "26.pr-meta the pr-meta renew step runs THIS script"
+    has "$RENEW" "secrets.BARKPARK_TASK_TOKEN" "27.pr-meta …and reads the same secret"
+    has "$RENEW" "github.event_name == 'pull_request'" "27.pr-meta …only on a pull_request event (pr-meta also runs on push and schedule)"
+    RCIE="$(grep -E '^[[:space:]]*continue-on-error:' <<<"$RENEW" | wc -l | tr -d '[:space:]')"
+    check "28.pr-meta …with no continue-on-error KEY on the renew step" "$RCIE" "0"
+  fi
   has "$WF" "secrets.BARKPARK_TASK_TOKEN" "27. …and reads the write-tier secret by the documented name"
   # A KEY, not the word: the file's own prose explains why the key is absent,
   # and a substring match on prose would red on the explanation. Anchor on a

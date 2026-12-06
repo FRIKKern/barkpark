@@ -124,6 +124,19 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  # main-collapse: harness-ok - offline harnesses, deploys nothing, watches nothing
+  # (2026-12-06: the Actions queue held about 215 queued runs). It publishes no
+  # context in .github/required-checks.json's required set. Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. A
+  # pull_request run is superseded by a newer push to the same PR. A schedule
+  # or workflow_dispatch run gets its own group (run_id), so a merge never
+  # evicts a nightly or a hand-started run. The long form is in
+  # scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
+  group: deploy-harnesses-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   offline-deploy-harnesses:
     runs-on: ubuntu-latest

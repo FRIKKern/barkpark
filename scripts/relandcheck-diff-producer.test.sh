@@ -40,7 +40,9 @@
 set -uo pipefail
 
 REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-WF="$REPO_ROOT/.github/workflows/reland-check.yml"
+# The step lives in pr-meta.yml's `pr-meta` job since 2026-12-06 (it was
+# reland-check.yml); extraction is by step NAME across every job, exactly once.
+WF="$REPO_ROOT/.github/workflows/pr-meta.yml"
 STEP_NAME="Compute changed files"
 
 PASS=0
@@ -148,7 +150,7 @@ has_exact() {
   return 1
 }
 
-echo "reland-check.yml — 'Compute changed files' producer, driven against real git"
+echo "pr-meta.yml re-land advisory — 'Compute changed files' producer, driven against real git"
 echo
 
 STEP="$TMPROOT/step-live.sh"
@@ -254,4 +256,4 @@ fi
 echo
 echo "passed: $PASS   failed: $FAIL"
 [ "$FAIL" -eq 0 ] || exit 1
-echo "OK — reland-check.yml's changed-file producer keeps quote-bearing paths and rename sources."
+echo "OK — the re-land advisory's changed-file producer keeps quote-bearing paths and rename sources."

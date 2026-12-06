@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/FRIKKern/barkpark/internal/barkui"
 	"github.com/FRIKKern/barkpark/internal/semrole"
 	"github.com/charmbracelet/lipgloss"
 )
@@ -21,9 +22,24 @@ func roleColor(role string) lipgloss.AdaptiveColor {
 	return c
 }
 
+// desk is the terminal desk's palette: BarkUI's default skin (neutral, ink on
+// paper) on the base surface, read from the same BarkUI sheet and terminal
+// spec (design/barkui-tui.json) as the TypeScript terminal kit. Every chrome
+// colour below is one of its roles; only data and state (the status dots, the
+// save/fail line) keep their semrole colour.
+var desk = barkui.Default()
+
 var (
-	highlight = semrole.GenChromeAccent // chrome-accent
-	dimText   = semrole.GenChromeDim    // chrome-dim
+	ink       = desk.Color(barkui.Ink)   // words
+	quiet     = desk.Color(barkui.Quiet) // muted words, 4.5:1 on the ground
+	lineColor = desk.Color(barkui.Line)  // dividers and resting pane edges
+	rowFill   = desk.Color(barkui.Row)   // a highlighted row: a quiet fill, never an edge bar
+	focusEdge = desk.Color(barkui.Focus) // the focused pane's edge and a focused field
+
+	// highlight was the evergreen accent; neutral has no accent, so the marks
+	// that used it (the logo, the bulk ✓, a chosen option) draw in ink.
+	highlight = ink
+	dimText   = quiet
 
 	// Status dots resolve through semrole off the generated status tones — no
 	// inline hex. greenDot=ok / amberDot=warn / blueDot=info (design/tokens.json).
@@ -33,23 +49,24 @@ var (
 
 	paneBorder = lipgloss.NewStyle().
 			Border(lipgloss.NormalBorder(), false, true, false, false).
-			BorderForeground(semrole.GenChromeBorder) // chrome-border
+			BorderForeground(lineColor)
 
 	activePaneBorder = lipgloss.NewStyle().
 				Border(lipgloss.NormalBorder(), false, true, false, false).
-				BorderForeground(semrole.GenChromeBorderActive) // chrome-border-active (reuse-of-info)
+				BorderForeground(focusEdge)
 
 	headerStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(semrole.GenChromeInk). // chrome-ink
+			Foreground(ink).
 			Padding(0, 1)
 
 	selectedItemStyle = lipgloss.NewStyle().
-				Background(semrole.GenChromeSelectionBg). // chrome-selection-bg
-				Foreground(semrole.GenChromeSelectionFg)  // chrome-selection-fg
+				Bold(true).
+				Background(rowFill).
+				Foreground(ink)
 
 	normalItemStyle = lipgloss.NewStyle().
-			Foreground(semrole.GenChromeTextSecondary) // chrome-text-secondary
+			Foreground(ink)
 
 	dimStyle = lipgloss.NewStyle().
 			Foreground(dimText)
@@ -59,53 +76,61 @@ var (
 	statusActive    = lipgloss.NewStyle().Foreground(blueDot)
 
 	dividerStyle = lipgloss.NewStyle().
-			Foreground(semrole.GenChromeBorder) // chrome-border (divider)
+			Foreground(lineColor)
 
 	editorLabelStyle = lipgloss.NewStyle().
-				Foreground(semrole.GenChromeLabel). // chrome-label (reuse-of-muted-text)
+				Foreground(quiet).
 				Bold(true)
 
 	editorFieldStyle = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
-				BorderForeground(semrole.GenChromeFieldBorder). // chrome-field-border
+				BorderForeground(desk.Color(barkui.Edge)). // the 3:1 edge of a thing you operate
 				Padding(0, 1)
 
+	// A knit card's edge: the 3:1 edge colour, as the BarkUI terminal kit
+	// draws an edged box (the divider grey would vanish on a dark ground).
+	cardEdgeStyle = lipgloss.NewStyle().
+			Foreground(desk.Color(barkui.Edge))
+
+	// The top and bottom bars sit on the ground, as the BarkUI terminal kit's do.
 	toolbarStyle = lipgloss.NewStyle().
-			Background(semrole.GenChromeToolbarBg).    // chrome-toolbar-bg
-			Foreground(semrole.GenChromeTextSecondary) // chrome-text-secondary
+			Foreground(quiet)
 
 	breadcrumbStyle = lipgloss.NewStyle().
 			Foreground(dimText)
 
 	breadcrumbActiveStyle = lipgloss.NewStyle().
-				Foreground(semrole.GenChromeInk) // chrome-ink (Q1 fold: dark #d4d4d8→#e4e4e7)
+				Foreground(ink)
 
-	// Styles extracted from inline NewStyle() calls
 	logoStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(highlight)
+			Foreground(ink)
 
+	// The chosen view: ink and underlined, as BarkUI's chosen switch value.
 	activeTabStyle = lipgloss.NewStyle().
 			Bold(true).
-			Foreground(semrole.GenChromeInk) // chrome-ink (active-tab)
+			Underline(true).
+			Foreground(ink)
 
 	publishBtnStyle = lipgloss.NewStyle().
-			Background(semrole.GenChromePrimaryCta). // chrome-primary-cta (evergreen recolor)
-			Foreground(semrole.GenChromeOnPrimary).  // chrome-on-primary
+			Background(desk.Color(barkui.Action)).
+			Foreground(desk.Color(barkui.OnAction)).
 			Bold(true).
 			Padding(0, 2)
 
 	selectActiveStyle = lipgloss.NewStyle().
 				Bold(true).
-				Foreground(highlight)
+				Foreground(ink)
 
+	// The row a pane remembers while another pane has the keys: the same quiet
+	// fill, in muted words, so only the focused pane's row reads as ink.
 	inactiveCursorStyle = lipgloss.NewStyle().
-				Foreground(semrole.GenChromeTextSecondary). // chrome-text-secondary (cursor fg)
-				Background(semrole.GenChromeCursorBg)       // chrome-cursor-bg
+				Foreground(quiet).
+				Background(rowFill)
 
 	focusedFieldStyle = lipgloss.NewStyle().
 				Border(lipgloss.RoundedBorder()).
-				BorderForeground(highlight).
+				BorderForeground(focusEdge).
 				Padding(0, 1)
 )
 

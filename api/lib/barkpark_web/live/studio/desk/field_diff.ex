@@ -368,7 +368,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldDiff do
   def tag(%{"type" => t}) when t in ~w(blockquote pullquote), do: "blockquote"
   def tag(_block), do: "p"
 
-  @doc "A block's words: its spans, its inline content, or its items."
+  @doc "A block's words: its spans, its inline content, its items or its nested blocks."
   def block_text(%{"children" => children}) when is_list(children),
     do: Enum.map_join(children, &inline_text/1)
 
@@ -377,6 +377,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldDiff do
 
   def block_text(%{"items" => items}) when is_list(items),
     do: Enum.map_join(items, "\n", &block_text/1)
+
+  def block_text(%{"blocks" => blocks}) when is_list(blocks),
+    do: Enum.map_join(blocks, "\n", &block_text/1)
 
   def block_text(%{"text" => text}) when is_binary(text), do: text
   def block_text(_block), do: ""
