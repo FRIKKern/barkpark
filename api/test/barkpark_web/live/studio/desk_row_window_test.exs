@@ -213,7 +213,7 @@ defmodule BarkparkWeb.Studio.DeskRowWindowTest do
   # task-e7623dd22ff3f5a6: the rows are keyed (`ListRow`), so a window that
   # moves 40 rows sends the rows new to it. Tracked by their place in the
   # loop, every row drawn was sent again: about 135 rows, 85 KB, a frame
-  # dropped on a scroll (big-list.spec.ts:47's F11).
+  # dropped on a scroll (big-list.spec.ts's F11 frame time).
   test "a window's move sends only the rows new to it", %{view: view} do
     view |> tap(&scroll_to_bottom/1) |> grown()
     in_view(view, %{"first" => 200, "last" => 215})
