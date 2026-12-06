@@ -878,17 +878,17 @@ defmodule Barkpark.Plugins.Grip.Rerun do
   )
 
   defp bp_rule(args) do
+    bp_noun_rule(args) || bp_write_rule(args)
+  end
+
+  defp bp_write_rule(args) do
     write =
       Enum.find(args, fn word ->
         String.trim_leading(word, "-") in @bp_write_verbs or
           Regex.match?(~r/^--(file|out|output)(=|$)/, word)
       end)
 
-    if write do
-      not_allowlisted("bp #{write} mutates the ledger or writes a file")
-    else
-      bp_noun_rule(args)
-    end
+    if write, do: not_allowlisted("bp #{write} mutates the ledger or writes a file")
   end
 
   defp bp_noun_rule(args) do

@@ -1,0 +1,201 @@
+// screen-shell.mjs — shell-syntax and option-parser checks used by screen.mjs.
+//
+// Each closes a place where the screen's model of a command disagreed with how
+// sh, or a tool's own option parser, reads the same string. They live here so
+// screen.mjs does not grow; screen.mjs imports them and re-exports the two the
+// tests name.
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE DOUBLE-QUOTE HOLE — masking is only sound for spans sh cannot expand
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `maskQuotedSpans` blanked double-quoted spans IDENTICALLY to single-quoted
+// ones. For single quotes that is correct — a single-quoted span is inert in
+// every POSIX shell. For double quotes it is FALSE, and the falsehood was an
+// arbitrary-execution primitive on the census's own supposedly fail-closed path:
+//
+//     grep -n "$(id > /tmp/DQ_MARK)" .
+//
+// went through `censusOne` returning screened:true AND executed:true, and wrote
+// /tmp/DQ_MARK carrying live `id` output. Every layer below saw `grep -n QQQQ .`
+// — an ordinary read. sh saw a command substitution and ran it.
+//
+// The fix is NOT to refuse quoting. `grep -n "func handle" x.go` is the single
+// most ordinary read shape there is, and blanket-refusing double quotes would
+// cost most of the census's reach to close a hole with three characters in it.
+// The fix is to scan double-quoted spans for the constructs sh EXPANDS there —
+// `$(…)` and backticks — and refuse only those. Single-quoted `$( )` stays
+// ADMITTED, because it genuinely cannot run.
+//
+// BOUND, stated honestly: this refuses EXECUTION inside double quotes, not
+// EXPANSION. `"$HOME"` and `"${X}"` are still admitted, exactly as bare `$HOME`
+// is admitted outside quotes today — `metacharacterReason` has never caught a
+// plain parameter expansion either. A variable expands to DATA; a substitution
+// expands to the OUTPUT OF A COMMAND THAT RAN. Only the second is this layer's
+// business, and the asymmetry is deliberate rather than an oversight.
+
+/** @returns {string|null} why a double-quoted span would execute, or null */
+export function doubleQuoteExpansionReason(command) {
+  const cmd = String(command ?? "");
+  let quote = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      // Inside double quotes, a backslash escapes `$`, `` ` ``, `"` and `\`.
+      if (ch === "\\" && i + 1 < cmd.length) {
+        i++;
+        continue;
+      }
+      if (ch === '"') quote = null;
+      else if (ch === "$" && cmd[i + 1] === "(") {
+        return "command substitution $( ) inside a DOUBLE-quoted span — sh expands it there (only single quotes are inert)";
+      } else if (ch === "`") {
+        return "command substitution with backticks inside a DOUBLE-quoted span — sh expands it there (only single quotes are inert)";
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "\\" && i + 1 < cmd.length) i++;
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TWO MORE WAYS A MASK CAN DISAGREE WITH sh — `$'…'` and `#`
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// `maskQuotedSpans` models POSIX single and double quotes. bash (and the
+// /bin/sh it provides on macOS) also has ANSI-C quoting, in which a backslash
+// escapes the closing quote: `$'\''` is ONE quoted `'`. The mask instead
+// closes the span at the escaped quote and opens a NEW one at the real close,
+// so in
+//
+//     grep x $'\'' ; touch /tmp/MARK ; echo \'
+//
+// every layer below saw one quoted argument while sh saw two commands in the
+// clear. And an unquoted `#` starts a COMMENT, which sh ends at the newline:
+//
+//     grep -n x f #'<newline>touch /tmp/MARK<newline>#'
+//
+// masks as one grep with a quoted argument (the newline is inside the "span"),
+// while sh comments out the quote and runs the middle line. Both are refused
+// here, on the raw string, before anything trusts the mask. `$'…'` has no
+// honest use in a recipe that a plain quote cannot serve, and a trailing
+// comment is prose, not part of the command.
+
+/** @returns {string|null} why the raw command's quoting cannot be masked soundly, or null */
+export function quotingHazardReason(command) {
+  const cmd = String(command ?? "");
+  let quote = null;
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      continue;
+    }
+    if (quote === '"') {
+      if (ch === "\\" && /[\n\r]/.test(cmd[i + 1] ?? "")) {
+        return "a backslash-newline line continuation inside double quotes — sh deletes it";
+      }
+      if (ch === "\\" && i + 1 < cmd.length) i++;
+      else if (ch === '"') quote = null;
+      continue;
+    }
+    if (ch === "\\" && /[\n\r]/.test(cmd[i + 1] ?? "")) {
+      return "a backslash-newline line continuation — sh deletes it, the mask and tokenizer keep it";
+    } else if (ch === "\\" && i + 1 < cmd.length) i++;
+    else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "$" && (cmd[i + 1] === "'" || cmd[i + 1] === '"')) {
+      return "ANSI-C or locale quoting $'…' / $\"…\" — its escapes can close a span the mask keeps open";
+    } else if (ch === "#" && (i === 0 || /[\s;&|()<>]/.test(cmd[i - 1]))) {
+      return "a # comment — sh ends it at a newline the mask may have hidden inside a quote";
+    }
+  }
+  return null;
+}
+
+// GNU getopt_long and git's parse-options both accept ANY UNAMBIGUOUS PREFIX of
+// a long option: `sort --compress-prog=sh`, `ag --pag=sh` and `git grep
+// --open=sh` all run `sh`. Comparing names exactly let every abbreviation past.
+/** @returns {string|null} the dangerous long flag `token` abbreviates, or null */
+export function abbreviatedLongFlag(token, flags) {
+  const name = String(token ?? "").split("=")[0];
+  if (!/^--[^-]/.test(name)) return null;
+  for (const flag of flags) if (flag.startsWith(name)) return flag;
+  return null;
+}
+
+/** `date` token that sets the clock: `-s`, a cluster carrying `s`, or `--set` abbreviated. */
+export function dateSetsClock(t) {
+  if (abbreviatedLongFlag(t, ["--set"])) return true;
+  const m = /^-([A-Za-z]+)/.exec(t);
+  if (!m) return false;
+  for (const c of m[1]) {
+    if (c === "s") return true;
+    if ("dfrI".includes(c)) return false;
+  }
+  return false;
+}
+
+const GIT_BRANCH_WRITE_LONG = [
+  "--delete", "--move", "--copy", "--edit-description", "--set-upstream-to", "--unset-upstream",
+  "--force", "--create-reflog", "--track", "--annotate", "--sign", "--message", "--file", "--local-user",
+];
+
+/** `git branch|tag` writes in every spelling, or null. */
+export function gitRefWriteReason(verb, argv) {
+  // The exact GIT_WRITE_FLAGS list missed `--del x` (an abbreviation), `-rd x`
+  // (a cluster) and the plainest write of all, `git branch NAME`. A branch/tag
+  // READ lists, so a positional is admitted only as a `--list`/`-l` pattern.
+  if (verb !== "branch" && verb !== "tag") return null;
+  const rest = argv.slice(argv.indexOf(verb) + 1);
+  const longWrite = rest.find((t) => abbreviatedLongFlag(t, GIT_BRANCH_WRITE_LONG));
+  if (longWrite) return `git ${verb} ${longWrite} is a write`;
+  const readCluster = (t) => (verb === "branch" ? /^-[avr]+$/ : /^-n\d*$/).test(t);
+  const cluster = rest.find((t) => /^-[A-Za-z]+$/.test(t) && /[dDmMcCfuasn]/.test(t.slice(1)) && !readCluster(t));
+  if (cluster) return `git ${verb} ${cluster} may delete, move, copy, force or annotate`;
+  const listing = rest.some((t) => t === "--list" || /^-[A-Za-z]*l/.test(t));
+  const positional = rest.find((t) => !t.startsWith("-"));
+  if (positional && !listing) return `git ${verb} ${positional} CREATES a ref — only a --list pattern is a read`;
+  return null;
+}
+
+/** Unquoted parameter or brace expansion in a MASKED command, or null. */
+export function unquotedExpansionReason(m) {
+  // An UNQUOTED expansion is split into words AFTER the screen has read them:
+  // `find . $IFS-exec …` hands find a separate `-exec` no rule ever saw. Inside
+  // double quotes an expansion stays one word, which is why only the unquoted
+  // form is refused here.
+  if (/\$[A-Za-z_{0-9@*#?$!-]/.test(m)) return "unquoted parameter expansion (it word-splits into arguments the screen never read)";
+  // Brace expansion: `{-exec,}` becomes `-exec` in bash. `{}` alone (find's
+  // placeholder) is not an expansion and stays admitted.
+  if (/\{[^{}\s]*(,|\.\.)[^{}\s]*\}/.test(m)) return "brace expansion (it becomes arguments the screen never read)";
+  return null;
+}
+
+// A BRACKET EXPRESSION in a regex is skipped whole. One that holds the
+// delimiter is AMBIGUOUS: POSIX/BSD sed read `[/]` as a literal `/`, other
+// seds end the regex there, so `s/[/]/g;s|a|/w FILE|` is two harmless
+// commands to this scanner and a file write to the sed that disagrees.
+// Returns the index after `]`, or -1 (refuse).
+export function skipSedBracket(s, from, delim) {
+  let j = from + 1;
+  if (s[j] === "^") j++;
+  if (s[j] === "]") j++;
+  while (j < s.length) {
+    if (s[j] === "[" && /[:.=]/.test(s[j + 1] ?? "")) {
+      const close = s.indexOf(`${s[j + 1]}]`, j + 2);
+      if (close < 0) return -1;
+      j = close + 2;
+      continue;
+    }
+    if (s[j] === "]") return j + 1;
+    if (s[j] === delim) return -1;
+    j++;
+  }
+  return -1;
+}

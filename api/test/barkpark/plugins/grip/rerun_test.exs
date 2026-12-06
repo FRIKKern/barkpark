@@ -369,7 +369,7 @@ defmodule Barkpark.Plugins.Grip.RerunTest do
       "sudo cat a.txt",
       "timeout 5 rm -rf b",
       "command rm -rf b",
-      "builtin eval x",
+      "builtin eval ./x.sh",
       "source x.sh",
       ". x.sh",
       "alias ls='rm -rf b'",
