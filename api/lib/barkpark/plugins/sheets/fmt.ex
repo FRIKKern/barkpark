@@ -136,19 +136,22 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   (`[Red]`/`"kr"` must not read as date letters) but kept for the currency
   probe (symbols often live inside `[$kr-414]`). A bare locale tag
   (`[$-409]`, `[$-F800]`) names no symbol, so the currency probe ignores it.
-  Scientific formats (`0.00E+00`) classify to nil (general).
+  Scientific formats (`0.00E+00`) classify to nil (general). Elapsed-time
+  sections (`[h]`, `[mm]`, `[ss]`) and a minutes-seconds pattern (`mm:ss`)
+  read as time, like the builtin ids 45-47.
   """
   @spec classify_format(term()) :: String.t() | nil
   def classify_format(code) when is_binary(code) do
     s = String.downcase(code)
     bare = String.replace(s, ~r/\[[^\]]*\]|"[^"]*"/, "")
     no_locale = String.replace(s, ~r/\[\$-[^\]]*\]/, "")
+    time? = time_marks?(s, bare)
 
     cond do
       String.contains?(bare, "%") -> "percent"
       String.contains?(bare, ["e+", "e-"]) -> nil
       currency?(no_locale) -> "currency"
-      date_like?(bare) -> date_kind(bare)
+      date_like?(bare) or time? -> date_kind(bare, time?)
       String.contains?(bare, "#,##") -> "thousands"
       String.contains?(bare, "0.0") -> "fixed"
       true -> nil
@@ -339,9 +342,15 @@ defmodule Barkpark.Plugins.Sheets.Fmt do
   defp date_like?(bare),
     do: String.contains?(bare, "y") or String.contains?(bare, "d") or String.contains?(bare, "h")
 
-  defp date_kind(bare) do
+  # `[h]`/`[mm]`/`[ss]` elapsed sections (outside quotes) or an `m:s` run.
+  defp time_marks?(s, bare) do
+    unquoted = String.replace(s, ~r/"[^"]*"/, "")
+    Regex.match?(~r/\[(h+|m+|s+)\]/, unquoted) or Regex.match?(~r/m+:s/, bare)
+  end
+
+  defp date_kind(bare, time_marks?) do
     date? = String.contains?(bare, "y") or String.contains?(bare, "d")
-    time? = String.contains?(bare, "h")
+    time? = time_marks? or String.contains?(bare, "h")
 
     cond do
       date? and time? -> "datetime"
