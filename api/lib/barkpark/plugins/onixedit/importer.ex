@@ -509,8 +509,26 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     %{}
     |> put_scalar(node, "SequenceNumber", "sequenceNumber")
     |> put_scalar(node, "ContributorRole", "contributorRole")
+    |> put_scalar(node, "NameType", "nameType")
+    |> maybe_put("nameIdentifiers", name_identifiers(node))
     |> maybe_put("personName", if(empty_map?(person_name), do: nil, else: person_name))
     |> maybe_put("corporateName", if(empty_map?(corporate_name), do: nil, else: corporate_name))
+  end
+
+  defp name_identifiers(node) do
+    node
+    |> xpath(~x"./NameIdentifier"l)
+    |> Enum.map(fn id ->
+      %{}
+      |> put_scalar(id, "NameIDType", "nameIdType")
+      |> put_scalar(id, "IDTypeName", "idTypeName")
+      |> put_scalar(id, "IDValue", "idValue")
+    end)
+    |> Enum.reject(&empty_map?/1)
+    |> case do
+      [] -> nil
+      ids -> ids
+    end
   end
 
   # `<Language>` / `<Extent>`: each child element becomes its camelCase key
