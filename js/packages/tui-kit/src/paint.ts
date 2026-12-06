@@ -4,7 +4,7 @@
 // A cell is 2x2 quadrants, so a corner can step in half a cell across and half a row down: the knit's
 // 2px stitch becomes one quadrant. A box a person presses or types in is three rows: a half-row cap,
 // its words, a half-row cap, so its corners have room to step (decision 0009). The ring on a knit box
-// is drawn inside it (0006, 0009); every other part's ring is drawn outside, edge plus pale halo.
+// is drawn inside it (0006, 0009); every other part takes the same band, drawn in the cells around it.
 import { type Frame, type Rect, rowText, type StyleInput, text, truncate, widthOf } from 'tui'
 import type { Corner, Palette } from './theme.ts'
 import { blend } from './theme.ts'
@@ -349,10 +349,7 @@ export function boxText(
 // ---------------------------------------------------------------------------------------------
 // Rings and panels.
 
-/**
- * The ring outside a part that is not a knit box: the 2px edge in --ui-ring-border hugging it and the
- * pale --ui-ring halo beyond, drawn in the cells around `r`. Its corners meet at a point, so they close.
- */
+/** The ring around a part that is not a knit box, in the cells around `r`. */
 export function ringAround(r: Rect) {
   // One focus mark on every part: the knit box's ring (a half-cell band in --ui-ring-border, its
   // corners a quadrant), drawn here in the cells around a part that is not a knit box. The web's

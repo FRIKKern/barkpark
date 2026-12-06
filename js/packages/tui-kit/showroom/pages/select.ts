@@ -1,5 +1,5 @@
 // select's stage, row for row as parts/select/example.html.
-import * as B from '../../src/index.ts'
+import * as B from '../../src/internal.ts'
 import type { DemoRow, Item } from '../layout.ts'
 import { get, set } from '../store.ts'
 

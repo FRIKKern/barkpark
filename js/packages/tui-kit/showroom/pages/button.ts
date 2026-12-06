@@ -1,7 +1,7 @@
 // button's stage, row for row as parts/button/example.html.
 import type { Frame, Rect } from 'tui'
 import { RING_MARGIN, type Size } from '../../src/common.ts'
-import * as B from '../../src/index.ts'
+import * as B from '../../src/internal.ts'
 import type { DemoRow, Item } from '../layout.ts'
 import { get, set } from '../store.ts'
 

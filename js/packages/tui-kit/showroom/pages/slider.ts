@@ -1,6 +1,6 @@
 // slider's stage, row for row as parts/slider/example.html.
 import { RING_MARGIN } from '../../src/common.ts'
-import * as B from '../../src/index.ts'
+import * as B from '../../src/internal.ts'
 import type { DemoRow, Item } from '../layout.ts'
 import { get, set } from '../store.ts'
 

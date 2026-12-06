@@ -1,5 +1,5 @@
 // tooltip's stage, row for row as parts/tooltip/example.html.
-import * as B from '../../src/index.ts'
+import * as B from '../../src/internal.ts'
 import type { DemoRow, Item } from '../layout.ts'
 
 const tip = (props: B.TooltipProps): Item => ({

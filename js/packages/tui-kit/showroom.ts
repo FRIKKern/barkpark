@@ -30,7 +30,7 @@ import {
   type Scheme,
   SURFACES,
   type Surface,
-} from './src/index.ts'
+} from './src/internal.ts'
 import { PARTS, UI_SDK } from './src/data/parts.ts'
 import { layRows } from './showroom/layout.ts'
 import { PAGES, resetStore } from './showroom/pages.ts'

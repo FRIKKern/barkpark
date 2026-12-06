@@ -1,6 +1,5 @@
 // The showroom's check, run with no terminal (tui's createTestApp): every part at 80x24, 120x40 and
-// 200x60, scrolled top to bottom and tabbed through, with no line over the width and no box cut in
-// half at an edge; every part in 6 skins, light and dark, on 4 surfaces; the contrast rules BarkUI's
+// 200x60, scrolled top to bottom and tabbed through, with no knit box or panel cut in half at an edge; every part in 6 skins, light and dark, on 4 surfaces; the contrast rules BarkUI's
 // own check holds; and each part pressed by real keys. It writes proof.json, which lights the
 // showroom's proof lights, on only for what this run proved.
 //
@@ -28,14 +27,14 @@ function lines(app: App) {
   return Array.isArray(raw) ? (raw as string[]) : String(raw).split('\n')
 }
 
-/** No line wider than the screen, and no box drawn cut by an edge in this frame. */
-function frameFaults(app: App, columns: number, where: string) {
-  const faults: string[] = []
-  lines(app).forEach((l, y) => {
-    if ([...l].length > columns) faults.push(`${where}: line ${y} is ${[...l].length} wide`)
-  })
-  for (const p of K.partials) faults.push(`${where}: half a box on screen: ${p}`)
-  return faults
+/**
+ * No knit box or panel drawn cut by an edge in this frame (paint.ts guards box() and panel(); a ring,
+ * a line of words or a fill is clipped, never measured here). tui's screen is a fixed grid, so a line
+ * "over the width" cannot happen and is not claimed.
+ */
+function frameFaults(app: App, _columns: number, where: string) {
+  app.screen()
+  return K.partials.map((p) => `${where}: half a box on screen: ${p}`)
 }
 
 export function sizes(part: string) {
@@ -117,27 +116,31 @@ const paletteFaults: string[] = (() => {
 
 export function contrastOf(part: string) {
   const faults = [...paletteFaults]
-  for (const scheme of ['light', 'dark'] as const) {
-    reset({ scheme }, part)
-    const app = createTestApp({ ...options, columns: 200, rows: 60 })
-    app.screen()
-    const p = palette('neutral', scheme, 'base')
-    for (let y = 0; y < 60; y++)
-      for (let x = 0; x < 200; x++) {
-        const c = app.cell(x, y)
-        if (
-          c.fg === p.ringBorder &&
-          typeof c.bg === 'string' &&
-          c.bg.startsWith('#') &&
-          c.text.trim() &&
-          c.bg !== p.ringBorder
-        ) {
-          const r = contrast(c.fg, c.bg)
-          if (r < 3 && c.bg !== p.primary)
-            faults.push(`${scheme}: ring cell ${x},${y} at ${r.toFixed(2)}:1 on ${c.bg}`)
+  // Every ring cell on screen, in all 6 skins, light and dark, on the base surface.
+  for (const skin of SKINS_LIST)
+    for (const scheme of ['light', 'dark'] as const) {
+      reset({ skin, scheme }, part)
+      const app = createTestApp({ ...options, columns: 200, rows: 60 })
+      app.screen()
+      const p = palette(skin, scheme, 'base')
+      for (let y = 0; y < 60; y++)
+        for (let x = 0; x < 200; x++) {
+          const c = app.cell(x, y)
+          if (
+            c.fg === p.ringBorder &&
+            typeof c.bg === 'string' &&
+            c.bg.startsWith('#') &&
+            c.text.trim() &&
+            c.bg !== p.ringBorder
+          ) {
+            const r = contrast(c.fg, c.bg)
+            // A ring cell on the primary fill is the ring inside a primary button: there the gap column
+            // (the ground) stands between them, as BarkUI's 2px gap does, so the 3:1 is held to the gap.
+            if (r < 3 && c.bg !== p.primary)
+              faults.push(`${skin} ${scheme}: ring cell ${x},${y} at ${r.toFixed(2)}:1 on ${c.bg}`)
+          }
         }
-      }
-  }
+    }
   return faults
 }
 

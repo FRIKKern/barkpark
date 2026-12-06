@@ -1,6 +1,6 @@
 // textarea's stage, row for row as parts/textarea/example.html.
 import type { DemoRow, Item } from '../layout.ts'
-import * as B from '../../src/index.ts'
+import * as B from '../../src/internal.ts'
 import { get, set } from '../store.ts'
 
 function ta(props: Omit<B.TextareaProps, 'value'> & { value?: string }): Item {

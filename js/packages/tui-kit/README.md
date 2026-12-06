@@ -12,7 +12,7 @@ From `js/` after `pnpm install`:
 
 ```sh
 pnpm --filter @barkpark/tui-kit showroom   # the showroom: the kit's live docs
-pnpm --filter @barkpark/tui-kit test       # vitest: every part, three sizes, all skins, contrast, keys
+pnpm --filter @barkpark/tui-kit test       # vitest: every part, three sizes, all skins, contrast, keys, token drift
 pnpm --filter @barkpark/tui-kit typecheck
 pnpm --filter @barkpark/tui-kit check      # the same proofs as a CLI; writes proof.json, which lights the showroom
 pnpm --filter @barkpark/tui-kit gen        # re-read skins and part words after BarkUI changes
@@ -23,14 +23,17 @@ In this folder, `node showroom.ts --part select --skin fjord --scheme dark --cor
 ## Use it
 
 ```ts
-import { button, K, palette } from '@barkpark/tui-kit'
-// Inside a tui view: set the theme, then draw parts into rects.
-K.frame = frame
-K.p = palette('neutral', 'dark', 'base')
-button(frame, { x: 2, y: 1, columns: 14, rows: 3 }, { id: 'save', label: 'Save', variant: 'primary', onPress: save })
+import { button, withKit } from '@barkpark/tui-kit'
+
+runApp({
+  view: (frame) =>
+    withKit(frame, { skin: 'neutral', scheme: 'dark', corner: 'soft' }, () => {
+      button(frame, { x: 2, y: 1, columns: 14, rows: 3 }, { id: 'save', label: 'Save', variant: 'primary', onPress: save })
+    }),
+})
 ```
 
-That's today's surface. API.md describes the provider (`Kit.Root`), with controlled and uncontrolled state, that replaces setting `K` by hand.
+`withKit` is today's provider: it sets the theme for the parts in its body, then draws the overlays they open. API.md describes `Kit.Root`, which replaces it, with controlled and uncontrolled state. The package entry exports only the public names; `src/internal.ts` holds the rest, for the showroom and the tests.
 
 ## Keys in the showroom
 

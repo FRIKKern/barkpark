@@ -1,17 +1,18 @@
 # @barkpark/tui-kit: the API
 
-The kit draws Barkpark's look in a terminal. It follows tui's own contract (`definePrimitive`), so a kit part reads like tui's `Listbox` or `Dialog`. It holds no app-specific code: no Barkpark data, no network calls, no app state.
+The kit draws Barkpark's look in a terminal. It follows tui's own contract (`definePrimitive`), so a kit part reads like tui's `Listbox` or `Dialog`. It holds no app-specific code: no Barkpark data, no network calls, no app state. **Status** marks what exists today, and **planned** marks what the next PRs build.
 
 ## 1. One provider: `Kit`
 
 ```ts
-Kit.Root(frame, { skin: "neutral", scheme: "dark", surface: "base", corner: "soft", density: "desktop" }, () => view())
-Kit.Surface(frame, { surface: "raised", rect }, () => panel())   // a nested surface: paints its ground, re-resolves tokens
+runApp({ theme: kitTheme('fjord', 'dark'), view })                      // tui's Theme, set once per app
+Kit.Root(frame, { skin: 'fjord', scheme: 'dark', surface: 'base', corner: 'soft' }, () => view())
+Kit.Surface(frame, { surface: 'raised', rect }, () => panel())          // a nested surface: paints its ground
 ```
-- `skin` is one of neutral, evergreen, charple, ember, fjord, iris; `scheme` is light, dark or system; `surface` is base, raised, sunken or inverse; `corner` is soft, stitch, round or square. Each prop is a plain value, and the app owns it. The kit keeps no hidden global.
-- `useKit(frame)` returns the resolved `Theme`: the palette, as `--ui-*` and `--bark-*` names in camelCase and `#rrggbb`, plus the corner and the density.
-- `Kit.Root` also runs overlays: a part can open a layer (a list, a dialog, a toast), and the layer is drawn after the view, on top.
-- Inside a `Kit.Root`, tui's own components (`Input`, `Table`, …) take the kit's colours. `Kit.Root` hands tui a derived `Theme`.
+- `skin` is one of neutral, evergreen, charple, ember, fjord, iris; `scheme` is light or dark; `surface` is base, raised, sunken or inverse; `corner` is soft, stitch, round or square. The app owns each value and passes it each frame. A `system` scheme is the app's call (planned helper: `systemScheme()`).
+- **tui's own components:** tui sets its `Theme` once per app (`runApp({ theme })`), and a tui `Theme` has no ground or surface. So the app passes `kitTheme(skin, scheme)` to `runApp`, and `Kit.Root` checks that it matches. A switch of skin or scheme re-creates the theme. tui components inside a `Kit.Surface` take the kit's colours but do not paint that surface's ground.
+- `useKit(frame)` returns the `KitTheme`: the palette as `--ui-*` and `--bark-*` names in camelCase as `#rrggbb`, plus the corner. It is named apart from tui's `Theme`.
+- **Status:** `withKit(frame, view, body)` is today's provider (src/kit.ts). It scopes the theme to its body and draws the overlays after it. `Kit.Root` is planned to take its place. The module state `K` behind it is internal and not exported.
 
 ## 2. A part is a primitive
 
@@ -23,9 +24,9 @@ button(frame, rect, props)      // the same, one call
 measureButton(props): Size      // the cells it wants, for layout
 ```
 - **Names** are BarkUI's (ADR 0001): `Button`, `Checkbox`, `Select`, `TextField`, … all 22. Slots carry UI SDK's names (`Trigger`, `Content`, `Item`, `Control`).
-- **Props** are typed per part. Shared props: `id` (needed when two of a part sit in one frame), `label` (for agents), `disabled`, `invalid`, `readOnly`, `required`.
-- **State** is tui's `controllable`. Each value has `value` / `defaultValue` / `onValueChange(value, details)`, and the same for `checked`, `open` and `highlighted`. Leave the controlled prop out and the part keeps its own state. `details` is tui's `ChangeDetails`: `reason`, `source` (keyboard, mouse, paste, agent), `key`, `cancel()`.
-- **Pinned states** are for docs and tests only: `pin: { hover?, active?, focus? }` draws a state without input, as the web showroom's `data-pin` does. A pinned part is never focusable.
+- **Props** are typed per part. Shared props: `id`, `label` (for agents), `disabled`, `invalid`, `readOnly`, `required`. Today `id` is required on every part. Planned: it becomes optional, needed only when two of a part sit in one frame, as in tui.
+- **State** (planned; today the parts take callbacks, and their caller keeps the value) is tui's `controllable`. Each value has `value` / `defaultValue` / `onValueChange(value, details)`, and the same for `checked`, `open` and `highlighted`. Leave the controlled prop out and the part keeps its own state. `details` is tui's `ChangeDetails`: `reason`, `source` (keyboard, mouse, paste, agent), `key`, `cancel()`.
+- **Pinned states** are for docs and tests only. Today it is `pin: "hover active focus-visible"` (space-separated, the web's `data-pin` words) with `inert: true`, which makes the part unfocusable. Planned: `pin: { hover?, active?, focus? }`, which always implies inert.
 - **Agents:** every part gives tui/agent a description (state, items, actions).
 
 ## 3. Focus and keys
@@ -57,12 +58,17 @@ Parts draw into a `Rect` the app gives them; the kit never measures the screen i
 
 ## 6. Tokens
 
-- `src/tokens.gen.ts` is generated by `gen.mjs` from `api/priv/barkui/tokens.css` (the skins), `design/tokens.json`, and `design/barkui-tui.json` (the cell spec, once #35830 lands). Nothing in it is typed by hand.
-- A drift test fails when regenerating would change the committed file.
-- The contrast rules are tested on every skin, scheme and surface: the ring edge at 3:1 or more, input edges at 3:1, words at 4.5:1.
+- **Today:** `gen.mjs` reads `api/priv/barkui/tokens.css` (the 6 skins × 4 surfaces × light/dark) and `js/packages/barkui/parts/*/part.json` (the parts' words). It writes `src/data/tokens.json` and `src/data/parts.json`; `src/data/tokens.ts` and `parts.ts` are the typed doors. Nothing in the data is typed by hand.
+- **Planned:** it will also read `design/tokens.json` and the cell spec `design/barkui-tui.json` (#35830). Skin names will become a literal union.
+- **Drift:** `gen.mjs --check` fails when regenerating would change a committed file. js-tests runs it uncached, and changes to `api/priv/barkui/**` trigger the job.
+- **Contrast** is held on every skin, scheme and surface at the palette level: the ring edge at 3:1 or more, input edges at 3:1, words at 4.5:1. Every ring cell drawn on screen is checked at 3:1 in all 6 skins, light and dark.
 
 ## 7. Quality contract
 
-- Every part is tested with tui's `createTestApp` at 80x24, 120x40 and 200x60. The tests cover its states, its keys (real `press` and `type`) and a mouse click, check that no box is drawn cut by an edge, and check that no line runs over the width.
-- The showroom (`showroom.ts`) is built only on the public API, and it is the kit's live docs.
-- The kit depends only on `tui` (exact version). It is private and not published, and it needs Node 24 or later, as tui does.
+- **Today:** every part is tested with tui's `createTestApp`, through the showroom:
+  - at 80x24, 120x40 and 200x60, scrolled and tabbed, with no knit box or panel drawn cut by an edge;
+  - in every skin, scheme and surface;
+  - for contrast;
+  - with its keys, pressed with real `press` and `type`.
+- **Planned:** a mouse click per part, and tests against the public API without the showroom. The proofs will also become exported helpers (`expectWhole(app)`, `contrastFaults(app, theme)`), so apps can check their own screens.
+- **Versioning:** `tui` is pinned exactly. Its `definePrimitive`, `controllable` and `Theme` are `@experimental`, so a tui bump goes in a PR of its own that runs the kit's tests. Consumers use `workspace:*`. `exports` points at `.ts` source, which needs Node 24 or a bundler; the kit needs Node 24, as tui does.
