@@ -122,10 +122,12 @@ func (tr tableRenderer) Render(b Block, ctx RenderCtx) []string {
 	for _, c := range head {
 		headCells = append(headCells, strings.ToUpper(ansi.Strip(tr.cellString(c, ctx))))
 	}
-	var bodyRows [][]string
+	headAligns := cellAligns(head)
+	var bodyRows, bodyAligns [][]string
 	for _, r := range rows {
 		if cells := tr.rowCells(r, colTypes, ctx); len(cells) > 0 {
 			bodyRows = append(bodyRows, cells)
+			bodyAligns = append(bodyAligns, cellAligns(r))
 		}
 	}
 	keep := tableColumnsDrawn(headCells, bodyRows, ctx.Width)
@@ -154,17 +156,27 @@ func (tr tableRenderer) Render(b Block, ctx RenderCtx) []string {
 		// num/delta columns right-align so digits/deltas line up on their ones
 		// place — the header rides right too so the label sits over its column.
 		// colRightAlign is false for every column when `cols` is absent, so this
-		// path stays byte-identical to the legacy render.
+		// path stays byte-identical to the legacy render. A cell's own `align`
+		// (center | right) wins over its column type, as compose.ex
+		// table_cell_align does for the web table; no align changes nothing.
 		if row == ltable.HeaderRow {
 			hs := headerStyle.Padding(0, 1)
 			if colRightAlign(colTypes, col) {
 				hs = hs.Align(lipgloss.Right)
+			}
+			if pos, ok := cellAlignAt(headAligns, col); ok {
+				hs = hs.Align(pos)
 			}
 			return hs
 		}
 		bs := bodyStyle.Padding(0, 1)
 		if colRightAlign(colTypes, col) {
 			bs = bs.Align(lipgloss.Right)
+		}
+		if row >= 0 && row < len(bodyAligns) {
+			if pos, ok := cellAlignAt(bodyAligns[row], col); ok {
+				bs = bs.Align(pos)
+			}
 		}
 		return bs
 	})
@@ -284,6 +296,42 @@ func colType(types []string, i int) string {
 		return types[i]
 	}
 	return "text"
+}
+
+// cellAligns reads each cell's `align` in a head or body row (a cell array or a
+// {cells} row): "center" or "right", "" where a cell has none or another value —
+// the same set compose.ex table_cell_align carries to the web table.
+func cellAligns(row any) []string {
+	if wrapped, ok := row.(map[string]any); ok {
+		if cells, ok := wrapped["cells"].([]any); ok {
+			row = cells
+		}
+	}
+	cells, _ := row.([]any)
+	out := make([]string, len(cells))
+	for i, c := range cells {
+		if m, ok := c.(map[string]any); ok {
+			if a := attrStr(m, "align"); a == "center" || a == "right" {
+				out[i] = a
+			}
+		}
+	}
+	return out
+}
+
+// cellAlignAt maps column col's align in aligns to a lipgloss position; false
+// when the cell has none, so the column-type alignment stands.
+func cellAlignAt(aligns []string, col int) (lipgloss.Position, bool) {
+	if col < 0 || col >= len(aligns) {
+		return 0, false
+	}
+	switch aligns[col] {
+	case "right":
+		return lipgloss.Right, true
+	case "center":
+		return lipgloss.Center, true
+	}
+	return 0, false
 }
 
 // colRightAlign reports whether column col right-aligns (num + delta). Always
