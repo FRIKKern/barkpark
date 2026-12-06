@@ -6,6 +6,7 @@ defmodule Barkpark.Codelists.EDItEURTest do
   alias Barkpark.Content.Codelists.{Codelist, Translation, Value}
 
   @fixture Path.expand("../../fixtures/codelists/synthetic.xml", __DIR__)
+  @real_shape Path.expand("../../fixtures/codelists/real-shape-issue-74.xml", __DIR__)
 
   describe "parse_xml/2" do
     test "parses every CodeList in the fixture" do
@@ -19,10 +20,16 @@ defmodule Barkpark.Codelists.EDItEURTest do
                "onixedit:list_7"
              ]
 
-      # Synthetic IssueNumber is on the root element only (matching the real
-      # EDItEUR shape), so per-list issue is nil and the caller must supply
-      # one via `--issue` / `seed/2` opts.
+      # The synthetic fixture carries IssueNumber as a root attribute, not
+      # the real `<IssueNumber>` element, so the issue is nil and the caller
+      # must supply one via `--issue` / `seed/2` opts.
       assert Enum.all?(lists, &is_nil(&1.issue))
+    end
+
+    test "reads the issue from the real-shape table-level <IssueNumber>" do
+      assert {:ok, [list]} = EDItEUR.parse_xml(@real_shape)
+      assert list.list_id == "onixedit:list_1"
+      assert list.issue == "74"
     end
 
     test "extracts multi-language Description elements when present" do
@@ -138,6 +145,20 @@ defmodule Barkpark.Codelists.EDItEURTest do
         |> Enum.sort()
 
       assert issues == ["73", "74"]
+    end
+
+    test "without :issue, a real-shape file registers the issue written in it" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+      assert {:ok, ["onixedit:list_1"]} = EDItEUR.seed(parsed)
+      assert registry_counts("onixedit", "74").codelists == 1
+    end
+
+    test "an :issue that contradicts the file is refused and writes nothing" do
+      {:ok, parsed} = EDItEUR.parse_xml(@real_shape)
+      assert {:error, {:issue_mismatch, "74", "73"}} = EDItEUR.seed(parsed, issue: "73")
+      assert registry_counts("onixedit", "74").codelists == 0
+      assert {:ok, _} = EDItEUR.seed(parsed, issue: "74")
+      assert registry_counts("onixedit", "74").codelists == 1
     end
   end
 

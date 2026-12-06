@@ -128,7 +128,8 @@ defmodule Barkpark.Codelists.EDItEUR do
             |> SweetXml.stream_tags(:CodeList, discard: [:CodeList])
             |> Enum.flat_map(fn {:CodeList, element} -> parse_list(element, plugin) end)
 
-          {:ok, lists}
+          table_issue = table_issue(path)
+          {:ok, Enum.map(lists, fn list -> %{list | issue: list.issue || table_issue} end)}
         rescue
           e -> {:error, {:parse_failed, Exception.message(e)}}
         catch
@@ -149,21 +150,26 @@ defmodule Barkpark.Codelists.EDItEUR do
   ## Options
 
     * `:plugin` — plugin discriminator. Defaults to `"onixedit"`.
-    * `:issue` — overrides the per-list `issue` field. When the parser
-      could not extract `issue` from the XML (older EDItEUR exports omit
-      a Version attribute), the caller must pass this.
+    * `:issue` — the issue to file the lists under. Used when the parser
+      found no issue in the XML; when the XML names one and `:issue`
+      differs, seeding stops with `{:error, {:issue_mismatch, file, given}}`
+      so a snapshot is never filed under the wrong issue.
   """
   @spec seed([parsed_list()], keyword()) :: {:ok, [String.t()]} | {:error, term()}
   def seed(parsed, opts \\ []) when is_list(parsed) do
     plugin = Keyword.get(opts, :plugin, @plugin_default)
-    fallback_issue = Keyword.get(opts, :issue)
+    given_issue = Keyword.get(opts, :issue)
 
     Enum.reduce_while(parsed, {:ok, []}, fn list, {:ok, acc} ->
-      issue = list.issue || fallback_issue
+      issue = list.issue || given_issue
+      mismatch? = list.issue && given_issue && to_string(list.issue) != to_string(given_issue)
 
       cond do
         is_nil(issue) ->
           {:halt, {:error, {:missing_issue, list.list_id}}}
+
+        mismatch? ->
+          {:halt, {:error, {:issue_mismatch, list.issue, given_issue}}}
 
         true ->
           attrs = %{
@@ -513,6 +519,36 @@ defmodule Barkpark.Codelists.EDItEUR do
           values: build_tree(flat)
         }
       ]
+    end
+  end
+
+  # Real EDItEUR snapshots carry the issue once, as an `<IssueNumber>`
+  # element directly under `<ONIXCodeTable>`, before the first `<CodeList>`
+  # (each list and code carries its own, older IssueNumber). Read only that
+  # head, at most 1 MB, with comments removed. `path` is the same
+  # operator-supplied file `parse_xml/2` already checked.
+  # sobelow_skip ["Traversal.FileModule"]
+  defp table_issue(path) do
+    head =
+      path
+      |> File.stream!([], 64 * 1024)
+      |> Enum.reduce_while("", fn chunk, acc ->
+        head = acc <> chunk
+
+        case :binary.match(head, "<CodeList") do
+          {pos, _} -> {:halt, binary_part(head, 0, pos)}
+          :nomatch when byte_size(head) > 1_048_576 -> {:halt, head}
+          :nomatch -> {:cont, head}
+        end
+      end)
+
+    head = Regex.replace(~r/<!--.*?-->/s, head, "")
+
+    issue_re = ~r{<IssueNumber>\s*([^<\s]+)\s*</IssueNumber>}
+
+    case Regex.run(issue_re, head, capture: :all_but_first) do
+      [issue] -> issue
+      _ -> nil
     end
   end
 

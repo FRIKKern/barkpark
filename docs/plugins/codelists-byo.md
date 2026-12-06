@@ -21,11 +21,10 @@ The seeder resolves the XML path by this fixed precedence:
 cd api
 mix barkpark.codelists.seed \
     --plugin onixedit \
-    --issue  73 \
     --source /var/lib/barkpark/codelists/onix-issue-73.xml
 ```
 
-Re-running with the same `--issue` is **idempotent** (upserts). A different `--issue` (e.g. 74) inserts alongside the prior issue — `Codelists.lookup/3` resolves to the latest issue by default.
+The issue is the file's `<IssueNumber>`; a contradicting `--issue` fails. Re-seeding is **idempotent**; a new issue (e.g. 74) inserts alongside — `Codelists.lookup/3` resolves to the latest issue by default.
 
 ## Thema hierarchy caveat
 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Real-shape ONIX codelist fixture: the issue sits once, as an
+  <IssueNumber> element under <ONIXCodeTable>, and each list and code
+  carries its own older IssueNumber, the way EDItEUR snapshots do.
+  Not a real EDItEUR snapshot; do not derive production codes from it.
+-->
+<ONIXCodeTable>
+  <IssueNumber>74</IssueNumber>
+  <CodeList>
+    <CodeListNumber>1</CodeListNumber>
+    <CodeListDescription>Notification or update type</CodeListDescription>
+    <IssueNumber>0</IssueNumber>
+    <Code>
+      <CodeValue>01</CodeValue>
+      <CodeDescription>Early notification</CodeDescription>
+      <IssueNumber>0</IssueNumber>
+    </Code>
+  </CodeList>
+</ONIXCodeTable>
