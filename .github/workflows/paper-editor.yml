@@ -154,10 +154,18 @@ jobs:
       - name: Install (pinned via lockfile)
         run: npm ci
 
+      # MAIN, NOT PR (owner rule 2026-12-02: a PR gates on fast,
+      # crucial checks; slow suites run on main and are fixed forward). These
+      # two steps are ~17 of this job's ~17.5 min and neither is a required
+      # context. On a PR they run only with the `full-ci` label (add it, then
+      # push). The bundle-freshness, conformance and pack steps below stay on
+      # every PR, and every push to main still runs all of it.
       - name: Smoke + unit suites
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         run: npm test
 
       - name: Barkpark host-only editor assertions
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         run: |
           node ../paper-editor-host-tests/__array_focus.test.mjs
           node ../paper-editor-host-tests/__form_remote_values.test.mjs
