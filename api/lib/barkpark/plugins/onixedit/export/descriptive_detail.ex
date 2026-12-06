@@ -217,11 +217,12 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
 
     name_elements = build_name_block(contributor)
 
+    # ONIX order: ContributorRole, NameType, NameIdentifier*, then the name.
+    name_type = maybe_element(:NameType, Map.get(contributor, "nameType"))
+    identity = [name_type | name_identifiers(contributor)]
+
     children =
-      [
-        XmlBuilder.element(:SequenceNumber, seq),
-        role_element | name_elements
-      ]
+      [XmlBuilder.element(:SequenceNumber, seq), role_element | identity ++ name_elements]
       |> Enum.reject(&is_nil/1)
 
     # A contributor with neither role nor any name block is meaningless — skip.
@@ -233,6 +234,26 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetail do
   end
 
   defp build_contributor(_, _), do: nil
+
+  # An identifier the XSD would refuse (no type or no value) is skipped.
+  defp name_identifiers(contributor) do
+    contributor
+    |> list_of_maps("nameIdentifiers")
+    |> Enum.filter(&(present?(&1["nameIdType"]) and present?(&1["idValue"])))
+    |> Enum.map(fn id ->
+      XmlBuilder.element(
+        :NameIdentifier,
+        Enum.reject(
+          [
+            maybe_element(:NameIDType, id["nameIdType"]),
+            maybe_element(:IDTypeName, id["idTypeName"]),
+            maybe_element(:IDValue, id["idValue"])
+          ],
+          &is_nil/1
+        )
+      )
+    end)
+  end
 
   defp build_name_block(contributor) do
     person_name = Map.get(contributor, "personName")

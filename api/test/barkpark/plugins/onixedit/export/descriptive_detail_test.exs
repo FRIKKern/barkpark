@@ -501,4 +501,45 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
       end
     end
   end
+
+  describe "contributor name identifiers" do
+    @isni_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "an ISNI writes NameType and NameIdentifier after ContributorRole, before PersonName, and passes the XSD" do
+      book = @isni_book_path |> File.read!() |> Jason.decode!()
+      [first | rest] = book["contributors"]
+
+      first =
+        Map.merge(first, %{
+          "nameType" => "00",
+          "nameIdentifiers" => [%{"nameIdType" => "16", "idValue" => "0000000121032683"}]
+        })
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(Map.put(book, "contributors", [first | rest]))
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<ContributorRole>A01</ContributorRole><NameType>00</NameType>" <>
+                 "<NameIdentifier><NameIDType>16</NameIDType>" <>
+                 "<IDValue>0000000121032683</IDValue></NameIdentifier>" <>
+                 "<PersonName>Knut Hamsun</PersonName>"
+    end
+
+    test "an identifier without a type or a value is skipped" do
+      [contributor] = minimal_book()["contributors"]
+
+      contributor =
+        Map.put(contributor, "nameIdentifiers", [
+          %{"nameIdType" => "16"},
+          %{"idValue" => "0000000121032683"}
+        ])
+
+      bin = descriptive_detail_xml(Map.put(minimal_book(), "contributors", [contributor]))
+
+      refute bin =~ "<NameIdentifier>"
+      refute bin =~ "<NameType>"
+    end
+  end
 end
