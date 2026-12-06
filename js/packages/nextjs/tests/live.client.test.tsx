@@ -623,6 +623,115 @@ describe('onError', () => {
 })
 
 // ---------------------------------------------------------------------------
+// type / filter / listenOptions scope the stream
+// ---------------------------------------------------------------------------
+
+describe('type, filter and listenOptions', () => {
+  it('startLiveSubscription passes exactly those arguments to client.listen', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    const filter = [{ field: 'slug', op: 'eq' as const, value: 'hello' }]
+    const listenOptions = { query: '_type == "post"', includeResult: false }
+    const teardown = startLiveSubscription({
+      client,
+      refresh: () => {},
+      devWarnMs: 0,
+      type: 'post',
+      filter,
+      listenOptions,
+    })
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', filter, listenOptions)
+    teardown()
+  })
+
+  it('without them, client.listen gets no type, filter or options', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    const teardown = startLiveSubscription({ client, refresh: () => {}, devWarnMs: 0 })
+    expect(client.listen).toHaveBeenCalledWith(undefined, undefined, undefined)
+    teardown()
+  })
+
+  it('<BarkparkLive type="post" /> opens the listen stream for post only', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    mount(<BarkparkLive client={client} devWarnMs={0} type="post" />)
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledWith('post', undefined, undefined)
+  })
+
+  it('<BarkparkLiveProvider> passes type, filter and listenOptions through', () => {
+    const client = makeFakeClient(makeFakeListenHandle())
+    const filter = [{ field: 'lang', op: 'in' as const, value: ['nb', 'en'] }]
+    mount(
+      <BarkparkLiveProvider
+        client={client}
+        devWarnMs={0}
+        type="page"
+        filter={filter}
+        listenOptions={{ ids: ['home'] }}
+      />,
+    )
+    expect(client.listen).toHaveBeenCalledWith('page', filter, { ids: ['home'] })
+  })
+
+  it('a prop change reopens the stream; an equal inline filter does not', () => {
+    const first = makeFakeListenHandle()
+    const second = makeFakeListenHandle()
+    const client = makeFakeClient(first)
+    ;(client.listen as ReturnType<typeof vi.fn>)
+      .mockImplementationOnce(() => first)
+      .mockImplementationOnce(() => second)
+    mount(
+      <BarkparkLive
+        client={client}
+        devWarnMs={0}
+        type="post"
+        filter={[{ field: 'slug', op: 'eq', value: 'a' }]}
+      />,
+    )
+    expect(client.listen).toHaveBeenCalledOnce()
+
+    // A new array with the same value: same stream.
+    act(() => {
+      root!.render(
+        <BarkparkLive
+          client={client}
+          devWarnMs={0}
+          type="post"
+          filter={[{ field: 'slug', op: 'eq', value: 'a' }]}
+        />,
+      )
+    })
+    expect(client.listen).toHaveBeenCalledOnce()
+    expect(first.unsubscribe).not.toHaveBeenCalled()
+
+    act(() => {
+      root!.render(
+        <BarkparkLive
+          client={client}
+          devWarnMs={0}
+          type="post"
+          filter={[{ field: 'slug', op: 'eq', value: 'b' }]}
+        />,
+      )
+    })
+    expect(first.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledTimes(2)
+    expect(client.listen).toHaveBeenLastCalledWith(
+      'post',
+      [{ field: 'slug', op: 'eq', value: 'b' }],
+      undefined,
+    )
+
+    act(() => {
+      root!.render(<BarkparkLive client={client} devWarnMs={0} type="author" />)
+    })
+    expect(second.unsubscribe).toHaveBeenCalledOnce()
+    expect(client.listen).toHaveBeenCalledTimes(3)
+    expect(client.listen).toHaveBeenLastCalledWith('author', undefined, undefined)
+  })
+})
+
+// ---------------------------------------------------------------------------
 // HMR dispose teardown
 // ---------------------------------------------------------------------------
 
