@@ -82,7 +82,10 @@ const draw = (W, H, c, s) => {
   })
   const got = []
   const want = []
-  const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H && inPoly(x + 0.5, y + 0.5)
+  // The polygon read once per pixel into a grid; every lookup after that is the grid's.
+  const grid = new Uint8Array(W * H)
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) grid[y * W + x] = inPoly(x + 0.5, y + 0.5) ? 1 : 0
+  const inside = (x, y) => x >= 0 && y >= 0 && x < W && y < H && grid[y * W + x] === 1
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {
       if (!inside(x, y)) continue
