@@ -393,6 +393,11 @@ jobs:
           node ../paper-editor-host-tests/__paper_anchor.test.mjs
           node ../paper-editor-host-tests/__paper_hooks_strings.test.mjs
           node ../paper-editor-host-tests/__picker_reference_strings.test.mjs
+          node src/canvas/__wikilink_live_title_mounted.test.mjs
+          node src/canvas/__html_table_paste.test.mjs
+          node src/canvas/__interaction_plane_boundary.test.mjs
+          node src/canvas/__canvas_endstate_boundary.test.mjs
+          node ../paper-editor-host-tests/__asset_explorer_filmstrip_names.test.mjs
       - name: PortableDoc conformance (editor canvas vs the golden pack)
         run: node ../paper-editor-host-tests/__conformance.mjs
 
