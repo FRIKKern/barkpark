@@ -1,0 +1,109 @@
+name: BarkUI tarball
+
+# A hashed npm-pack tarball of BarkUI attached to a GitHub release (barkui-v0.0.N), so apps outside this monorepo
+# (agility-editor first) can pin it by URL and sha256 until @barkpark/barkui is published on npm. Run by hand from
+# main only. It never publishes to npm. The tarball carries the parts' CSS and part.json files, css/, the
+# generated token sheet (api/priv/barkui/tokens.css, copied in as tokens.css), README and LICENSE.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Tarball version, 0.0.N (the release tag is barkui-v<version>)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: barkui-tarball
+  cancel-in-progress: false
+
+jobs:
+  pack:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      tarball: ${{ steps.pack.outputs.tarball }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22.22.0'
+      - name: Check the version
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          [[ "$VERSION" =~ ^0\.0\.[0-9]+$ ]] || { echo "::error::version $VERSION is not 0.0.N"; exit 1; }
+      - name: Stage and pack
+        id: pack
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          src=js/packages/barkui
+          out="$RUNNER_TEMP/barkui"
+          mkdir -p "$out/stage"
+          cd "$src"
+          find parts -type f \( -name 'part.css' -o -name 'part.json' \) -print0 | xargs -0 -I{} install -D -m 0644 {} "$out/stage/{}"
+          cp -R css "$out/stage/css"
+          cp README.md "$out/stage/README.md"
+          cd "$GITHUB_WORKSPACE"
+          cp api/priv/barkui/tokens.css "$out/stage/tokens.css"
+          cp LICENSE "$out/stage/LICENSE"
+          node -e '
+            const fs = require("fs");
+            const p = JSON.parse(fs.readFileSync("js/packages/barkui/package.json", "utf8"));
+            const out = { name: p.name, version: process.env.VERSION, type: p.type, license: p.license,
+              description: "BarkUI parts CSS and tokens, as a hashed release tarball (not on npm yet).",
+              dependencies: p.dependencies, files: ["parts", "css", "tokens.css", "README.md", "LICENSE"] };
+            fs.writeFileSync(process.argv[1], JSON.stringify(out, null, 2) + "\n");
+          ' "$out/stage/package.json"
+          test -s "$out/stage/tokens.css"
+          test "$(find "$out/stage/parts" -name part.css | wc -l)" -ge 20
+          cd "$out"
+          tarball=$(npm pack ./stage --pack-destination . --silent | tail -1)
+          sha256sum "$tarball" > SHA256SUMS
+          cat SHA256SUMS
+          echo "tarball=$tarball" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: barkui-tarball
+          path: |
+            ${{ runner.temp }}/barkui/*.tgz
+            ${{ runner.temp }}/barkui/SHA256SUMS
+          if-no-files-found: error
+
+  release:
+    needs: pack
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: barkui-tarball
+      - name: Create the release (refuses an existing tag)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+          TARBALL: ${{ needs.pack.outputs.tarball }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^0\.0\.[0-9]+$ ]] || { echo "::error::version $VERSION is not 0.0.N"; exit 1; }
+          test "$(awk '{print $2}' SHA256SUMS)" = "$TARBALL" || { echo "::error::SHA256SUMS does not name $TARBALL"; exit 1; }
+          sha256sum --check SHA256SUMS
+          tag="barkui-v$VERSION"
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then echo "::error::release $tag exists; releases are never replaced"; exit 1; fi
+          if gh api "repos/$REPO/git/ref/tags/$tag" >/dev/null 2>&1; then echo "::error::tag $tag exists; it is never reused"; exit 1; fi
+          gh release create "$tag" "$TARBALL" SHA256SUMS -R "$REPO" --target "$SHA" --prerelease \
+            --title "BarkUI tarball $VERSION" \
+            --notes "BarkUI parts CSS and tokens as an npm-pack tarball, built from $SHA. Pin it by URL and the sha256 in SHA256SUMS. Not published to npm."
