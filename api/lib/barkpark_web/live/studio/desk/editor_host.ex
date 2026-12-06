@@ -45,6 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.NewDoc
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
@@ -993,6 +994,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             <% @edit_failed or gone?(assigns) -> %>
             <% RevisionView.shown?(assigns) -> %>
               {shell(RevisionView.shell_assigns(assigns))}
+            <% PublishedCanvas.shown?(assigns) -> %>
+              <PublishedCanvas.view
+                view={@desk_published_view}
+                kind={@editor_view}
+                dataset={@dataset}
+                user_id={assigns[:user_id]}
+              />
             <% PublishedView.shown?(assigns) -> %>
               {shell(PublishedView.shell_assigns(assigns))}
             <% RevisionView.missing?(assigns) -> %>

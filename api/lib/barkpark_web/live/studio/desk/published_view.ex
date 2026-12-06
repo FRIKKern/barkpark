@@ -22,8 +22,9 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   - An old revision (`rev`) the URL names is drawn in this view's place, as
     TanStack's (`RevisionView`).
   - A sheet's grid and a paper's canvas are their own editors
-    (LiveComponents, whose events never pass the page's guard): for those
-    the view is not drawn, as an old revision is not.
+    (LiveComponents, whose events never pass the page's guard): for those the
+    published version is drawn in their place, read-only, and the live
+    editors are not mounted (`PublishedCanvas`).
 
   `EditorHost` owns the `desk_published_view` assign: `nil` outside the
   perspective, else `%{key, doc, form, published?, unpublished_at}`, read
@@ -37,6 +38,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   alias BarkparkWeb.Studio.Desk.DocFooter
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.RevisionView
 
   @doc """
@@ -47,16 +49,16 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   def follow(
         %{assigns: %{editing: {dataset, type, id}, editor_doc: %{} = doc} = assigns} = socket
       ) do
-    form? = assigns[:editor_view] in [nil, :form]
+    drawn? = assigns[:editor_view] in [nil, :form | PublishedCanvas.kinds()]
 
-    if form? and Panes.perspective(assigns[:desk_uri]) == :published do
+    if drawn? and Panes.perspective(assigns[:desk_uri]) == :published do
       # An unpublish keeps the draft as it is: the editor's flag says it.
       key =
         {dataset, type, id, doc.doc_id, doc.rev, doc.updated_at, assigns[:editor_has_published]}
 
       case assigns[:desk_published_view] do
         %{key: ^key} -> socket
-        _ -> assign(socket, :desk_published_view, read(socket, key, doc))
+        _ -> assign(socket, :desk_published_view, socket |> read(key, doc) |> paper_html(socket))
       end
     else
       assign(socket, :desk_published_view, nil)
@@ -101,6 +103,8 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
         }
     end
   end
+
+  defp paper_html(view, socket), do: PublishedCanvas.with_html(view, socket)
 
   # When the last publish-or-unpublish in the history was an unpublish.
   defp unpublished_at(id, type, dataset, opts) do
