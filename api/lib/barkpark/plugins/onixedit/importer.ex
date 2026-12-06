@@ -619,6 +619,12 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           |> Enum.map(&parse_text_content/1)
           |> Enum.reject(&empty_map?/1)
 
+        cited_contents =
+          cd
+          |> xpath(~x"./CitedContent"l)
+          |> Enum.map(&parse_cited_content/1)
+          |> Enum.reject(&empty_map?/1)
+
         supporting_resources =
           cd
           |> xpath(~x"./SupportingResource"l)
@@ -634,6 +640,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
         block =
           %{}
           |> maybe_put("textContents", if(text_contents == [], do: nil, else: text_contents))
+          |> maybe_put("citedContents", if(cited_contents == [], do: nil, else: cited_contents))
           |> maybe_put(
             "supportingResources",
             if(supporting_resources == [], do: nil, else: supporting_resources)
@@ -726,6 +733,27 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> put_scalar(node, "ContentAudience", "contentAudience")
     |> put_scalar(node, "ResourceMode", "resourceMode")
     |> maybe_put("resourceVersions", if(versions == [], do: nil, else: versions))
+  end
+
+  defp parse_cited_content(node) do
+    cited_date =
+      case xpath(node, ~x"./ContentDate"o) do
+        nil ->
+          nil
+
+        date_node ->
+          %{}
+          |> put_scalar(date_node, "ContentDateRole", "contentDateRole")
+          |> maybe_put("date", presence(compact_to_iso(text_at(date_node, ~x"./Date/text()"s))))
+      end
+
+    %{}
+    |> put_scalar(node, "CitedContentType", "citedContentType")
+    |> put_scalar(node, "ContentAudience", "contentAudience")
+    |> put_scalar(node, "SourceType", "sourceType")
+    |> put_scalar(node, "SourceTitle", "sourceTitle")
+    |> put_scalar(node, "ResourceLink", "resourceLink")
+    |> maybe_put("citedDate", if(empty_map?(cited_date), do: nil, else: cited_date))
   end
 
   defp parse_prize(node) do
