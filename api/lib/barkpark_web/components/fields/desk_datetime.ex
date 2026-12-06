@@ -41,7 +41,7 @@ defmodule BarkparkWeb.Components.Fields.DeskDatetime do
       )
 
     ~H"""
-    <div id={"bp-dt-wrap-#{@n}"} phx-hook="BarkparkDatetimeField" class="bp-datetime-field datetime" data-value={@v} data-doc={@doc} data-locale={@locale} data-strings={@strings}>
+    <div id={"bp-dt-wrap-#{@n}"} phx-hook="BarkparkDatetimeField" class="bp-datetime-field datetime" data-value={@v} data-doc={@doc} data-locale={@locale} data-strings={@strings} data-picker-js={BarkparkWeb.StaticAssets.path("bp-desk-datepicker.js")}>
       <input type="hidden" name={"doc[#{@n}]"} value={@v} data-datetime-value phx-debounce="300" />
       <div id={"bp-dt-pick-#{@n}"} phx-update="ignore" class="bp-datetime-picker">
         <div class="datetime-box">

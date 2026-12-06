@@ -767,8 +767,6 @@
       deskScript("data-desk-tags", window.BarkparkDeskTags);
       // A tree codelist's keys (bp-desk-codelist.js).
       deskScript("data-desk-codelist", window.BarkparkDeskCodelist);
-      // A date-time's calendar (bp-desk-datepicker.js).
-      deskScript("data-desk-datepicker", window.BarkparkDatePicker);
       // A localized text's language tabs (bp-desk-lang-tabs.js).
       deskScript("data-desk-lang-tabs", window.BarkparkDeskLangTabs);
       root.bpPush = function (event, payload, reply, to) { to ? hook.pushEventTo(to, event, payload, reply) : hook.pushEvent(event, payload, reply); };

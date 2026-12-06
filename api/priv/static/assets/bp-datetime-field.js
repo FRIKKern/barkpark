@@ -106,6 +106,24 @@
     }
   }
 
+  // The calendar (bp-desk-datepicker.js), loaded once from the address the
+  // desk's date-time gives, as bp-desk.js loads its other parts. A click on
+  // "Open calendar" before it has arrived does nothing; a failed load is
+  // tried again by the next field that mounts.
+  var loadPicker = function (el) {
+    var src = el.getAttribute("data-picker-js");
+    var doc = el.ownerDocument;
+    if (!src || root.BarkparkDatePicker || doc.querySelector("script[data-desk-datepicker]")) return;
+    var script = doc.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.setAttribute("data-desk-datepicker", "");
+    script.addEventListener("error", function () {
+      script.remove();
+    });
+    doc.head.appendChild(script);
+  };
+
   var Hook = {
     mounted: function () {
       var self = this;
@@ -155,6 +173,7 @@
     _mountText: function () {
       var self = this;
       var text = this._text();
+      loadPicker(this.el);
       var button = this.el.querySelector("button[data-datetime-open]");
       var error = this.el.querySelector("[data-datetime-error]");
       var strings = stringsOf(this.el);

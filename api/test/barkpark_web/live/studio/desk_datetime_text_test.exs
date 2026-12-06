@@ -127,7 +127,7 @@ defmodule BarkparkWeb.Studio.DeskDatetimeTextTest do
              ~s(#{wrap} [phx-update="ignore"] button[data-datetime-open][aria-label="Open calendar"][aria-expanded="false"])
            )
 
-    assert has_element?(view, ~s([data-desk-datepicker$="/bp-desk-datepicker.js"]))
+    assert has_element?(view, ~s(#{wrap}[data-picker-js$="/bp-desk-datepicker.js"]))
 
     hook_post(view, form, "publishedAt", "2026-09-07T09:00:00.000Z")
     assert stored(c, id)["publishedAt"] == "2026-09-07T09:00:00.000Z"
