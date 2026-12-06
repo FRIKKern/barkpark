@@ -377,6 +377,43 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
   }
 });
 
+test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
+  const classes = [
+    ["$ outside single quotes", "grep -n x $HOME/a.txt"],
+    ["$ inside double quotes", 'grep -n "cost $5" a.txt'],
+    ["a backtick", "grep -n `id` a.txt"],
+    ["${", "grep -n ${x} a.txt"],
+    ["<(", "diff <(cat a) b"],
+    [">(", "cat a >(cat)"],
+    ["a backslash escape", "grep -n a\\;b a.txt"],
+    ["a quote opening mid-word", "fi''nd . -name x"],
+    ["a quote closing mid-word", "grep 'a'b a.txt"],
+    ["a glob in the command position", "ca? a.txt"],
+    ["an env prefix", "MIX_ENV=test mix test"],
+    ["an env prefix after &&", "cd api && MIX_ENV=test mix test"],
+    ["eval", "eval cat a.txt"],
+    ["source", "source x.sh"],
+    [".", ". x.sh"],
+    ["exec", "exec cat a.txt"],
+    ["xargs", "cat list | xargs cat"],
+    ["env", "env cat a.txt"],
+    ["a quoted wrapper", "'env' cat a.txt"],
+  ];
+  for (const [cls, cmd] of classes) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `${cls} must refuse: ${cmd}`);
+    assert.match(r.reason, /^fail-closed:/, `${cls} is refused by the pre-filter: ${cmd} → ${r.reason}`);
+  }
+  // npm/pnpm: an unknown option is refused, never evaluated (yarn and npx are refused heads).
+  for (const cmd of ["npm ls --editor vi", "npm view x --registry=https://example.com", "pnpm ls --filter x", "npm ls -x"]) {
+    assert.equal(screenCommand(cmd).ok, false, `unknown npm/pnpm option must refuse: ${cmd}`);
+  }
+  for (const cmd of ["yarn list", "npx cowsay hi"]) assert.equal(screenCommand(cmd).ok, false, cmd);
+  for (const cmd of ["npm ls --depth 0", "npm ls --json", "pnpm ls --depth=1", "grep -c '$x' a.txt", "git log --grep=\"publish flow\""]) {
+    assert.equal(screenCommand(cmd).ok, true, `must stay admitted: ${cmd} → ${screenCommand(cmd).reason}`);
+  }
+});
+
 test("the two DISCARDING redirections are admitted; every other redirection is not", () => {
   assert.equal(screenCommand("grep -c x a.txt 2>/dev/null").ok, true);
   assert.equal(screenCommand("mix test 2>&1").ok, true);
@@ -410,15 +447,13 @@ test("a pipeline is only as admissible as its LEAST admissible member", () => {
   assert.match(r2.reason, /bash/);
 });
 
-test("an environment-assignment prefix is stripped so the real head is screened", () => {
-  // Without stripping, `MIX_ENV=test mix ecto.drop` presents `MIX_ENV=test` as
-  // its head and never reaches the mix rule at all.
-  assert.equal(screenCommand("MIX_ENV=test mix test").ok, true);
-  assert.equal(screenCommand("CC=clang MIX_ENV=test mix test test/foo_test.exs").ok, true);
-  const r = screenCommand("MIX_ENV=test mix ecto.drop");
-  assert.equal(r.ok, false);
-  assert.match(r.reason, /ecto\.drop/);
-  assert.equal(screenCommand("FOO=bar").ok, false);
+test("an environment-assignment prefix is refused outright by the fail-closed pre-filter", () => {
+  // Every prefix changes what the head runs; none is evaluated any more.
+  for (const cmd of ["MIX_ENV=test mix test", "CC=clang MIX_ENV=test mix test test/foo_test.exs", "MIX_ENV=test mix ecto.drop", "FOO=bar"]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${cmd}`);
+    assert.match(r.reason, /fail-closed: an environment prefix/);
+  }
 });
 
 test("sub-verb rules refuse the mutating half of an allowlisted head", () => {
@@ -1158,9 +1193,9 @@ test("the collision fix does NOT over-refuse legitimate value-global reads", () 
     "git -c core.pager=cat log",
     "git -C /some/dir diff --cached -- api/lib/x.ex",
     "git -C /some/dir rev-parse HEAD origin/main",
-    "npm --prefix /tmp/proj ls",
-    "npm -C /tmp/proj outdated",
   ];
+  // npm with a leading global is now refused (unknown options are not evaluated).
+  for (const cmd of ["npm --prefix /tmp/proj ls", "npm -C /tmp/proj outdated"]) assert.equal(screenCommand(cmd).ok, false, cmd);
   for (const cmd of admitted) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, true, `MUST ADMIT the honest read: ${cmd} → ${r.reason}`);
@@ -1230,9 +1265,6 @@ test("pnpm/docker value-taking-global collision is REFUSED — a global's eaten 
 test("the pnpm/docker collision fix does NOT over-refuse legitimate value-global reads", () => {
   const admitted = [
     "pnpm ls",
-    "pnpm -C /some/dir ls",
-    "pnpm -C /some/dir view foo",
-    "pnpm --prefix /some/dir outdated",
     "docker ps",
     "docker -H tcp://myhost:2375 ps",
     "docker --host tcp://myhost:2375 images",
@@ -1750,7 +1782,7 @@ test("environment-assignment prefixes are SCREENED, not stripped and discarded",
   assert.equal(screenCommand("CC=./evil.sh go test ./...").ok, false, "CC must not name a relative script");
 });
 
-test("CONTROL: the benign environment prefixes the corpus actually uses stay ADMITTED", () => {
+test("CONTROL: even the benign corpus environment prefixes are now REFUSED (fail-closed)", () => {
   for (const cmd of [
     "MIX_ENV=test mix test",
     "CC=/usr/bin/clang go vet ./...",
@@ -1762,16 +1794,15 @@ test("CONTROL: the benign environment prefixes the corpus actually uses stay ADM
     'CC="/usr/bin/clang" mix test --seed 111',
     "CC='clang' go vet ./...",
   ]) {
-    assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT: ${cmd} — ${screenCommand(cmd).reason}`);
+    assert.equal(screenCommand(cmd).ok, false, `MUST REFUSE (pre-filter): ${cmd}`);
   }
   // HONEST BOUND, stated rather than hidden: `CC=clang go build ./...` is named
   // in this slice's brief as a control, and it is REFUSED — but not by this fix.
   // `go build` has never been on goRule's read-only sub-verb list (it compiles,
   // and with cgo it invokes CC), and it was already refused on origin/main for
   // that reason. The env fix neither caused nor changed that.
-  const build = screenCommand("CC=clang go build ./...");
-  assert.equal(build.ok, false);
-  assert.match(build.reason, /go sub-verb "build"/, "refused by the go rule, NOT by the environment allowlist");
+  assert.equal(screenCommand("CC=clang go build ./...").ok, false);
+  assert.match(screenCommand("go build ./...").reason, /go sub-verb "build"/, "refused by the go rule");
 });
 
 test("envAssignmentReason is tested directly, both directions", () => {
@@ -2670,12 +2701,14 @@ test("tgw12-s2 #2 — the ENV spelling of a program path inherits headPathReason
   for (const cmd of ["CC=/tmp/evil.sh go test ./...", "CC=/tmp/evil go test ./...", "CXX=/opt/evil/g++ go test ./...", "CC=/usr/bin/../../tmp/evil go test ./..."]) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE an absolute program path outside the trusted bin dirs: ${cmd}`);
-    assert.match(r.reason, /names a PROGRAM the toolchain executes/, `and name why — got: ${r.reason}`);
+    const [name, value] = cmd.split(" ")[0].split("=");
+    assert.match(envAssignmentReason(name, value) ?? "", /names a PROGRAM the toolchain executes/, `and the env rule names why`);
   }
   // THE MIRROR, and it is the entire reach cost of this fix: the corpus carries
   // 100 `CC=` rows and every one is one of these two spellings.
+  // The pre-filter now refuses every prefix; the env rule itself still admits these.
   for (const cmd of ["CC=clang go test ./...", "CC=/usr/bin/clang go test ./...", 'CC="/usr/bin/clang" go test ./...', "CC=/usr/bin/clang MIX_ENV=test mix test --seed 111"]) {
-    assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT the corpus spelling: ${cmd} → ${screenCommand(cmd).reason}`);
+    assert.equal(screenCommand(cmd).ok, false, `refused by the pre-filter: ${cmd}`);
   }
   // The relative-script refusal that already stood must still stand.
   assert.equal(screenCommand("CC=./evil.sh go test ./...").ok, false);

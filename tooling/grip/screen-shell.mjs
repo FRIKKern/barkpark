@@ -275,10 +275,89 @@ export function envValueShapeReason(name, value) {
   return `environment value "${name}=${value}" carries a quote or backslash the prefix scan cannot bound`;
 }
 
-/** npm/pnpm: the verb must be the first word — a leading option can eat it as a value. */
+/**
+ * npm/pnpm: every option must be on a short READ list — an option the screen
+ * does not know may take the next word as its value and swallow the real verb
+ * (`npm --editor ls install pkg` ran an install). Unknown means refused.
+ */
+const NPM_OPTIONS = {
+  npm: { long: ["--json", "--all", "--depth", "--long", "--parseable", "--global", "--omit", "--include", "--no-color", "--version"], short: "aglpv" },
+  pnpm: { long: ["--json", "--long", "--recursive", "--dev", "--prod", "--global", "--depth", "--version"], short: "rDPgv" },
+};
+
 export function leadingArgReason(head, argv) {
-  if ((head === "npm" || head === "pnpm") && argv.length > 1 && argv[1].startsWith("-") && !["--version", "-v"].includes(argv[1])) {
+  const spec = NPM_OPTIONS[head];
+  if (!spec) return null;
+  for (const t of argv.slice(1)) {
+    if (t === "--") break;
+    if (t.startsWith("--") && !spec.long.includes(t.split("=")[0])) return `${head} option ${t} is not on its read list — unknown options are refused`;
+    if (/^-[^-]/.test(t) && ![...t.slice(1)].every((c) => spec.short.includes(c))) return `${head} option ${t} is not on its read list — unknown options are refused`;
+  }
+  if (argv.length > 1 && argv[1].startsWith("-") && !["--version", "-v"].includes(argv[1])) {
     return `${head} ${argv[1]} before the verb may take the next word as its value`;
+  }
+  return null;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// THE FAIL-CLOSED PRE-FILTER — runs before any parse, and evaluates nothing
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Four review rounds each found a high by teaching the screen one more way a
+// shell string can mean something else. So these shapes are refused outright,
+// without asking what they would expand to: a `$` or backtick outside single
+// quotes, a backslash escape, `<(`/`>(`, a quote that opens or closes
+// mid-word, an environment prefix, a glob in the command position, and the
+// builtins and wrappers that run another command. The tokenizer behind this
+// only has to be right for the plain case.
+
+const RUNS_ANOTHER = new Set(["eval", "source", ".", "exec", "xargs", "env", "builtin", "nohup", "sudo", "doas", "timeout", "time", "nice", "setsid", "chroot", "su", "npx", "yarn"]);
+const WORD_END = /[\s|&;)]/;
+
+/** @returns {string|null} why the raw command is refused before any parse, or null */
+export function failClosedReason(command) {
+  const cmd = String(command ?? "");
+  let quote = null;
+  let prev = " ";
+  let masked = "";
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    const next = cmd[i + 1] ?? "";
+    if (quote) {
+      if (ch === quote) {
+        quote = null;
+        if (next && !WORD_END.test(next)) return "a quote that closes mid-word";
+      } else if (quote === '"' && (ch === "$" || ch === "`" || ch === "\\")) {
+        return `a ${ch === "\\" ? "backslash" : ch} inside double quotes`;
+      }
+      masked += "Q";
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      if (!/[\s=|&;(]/.test(prev)) return "a quote that opens mid-word";
+      quote = ch;
+      masked += "Q";
+      prev = ch;
+      continue;
+    }
+    if (ch === "$") return "a $ outside single quotes";
+    if (ch === "`") return "a backtick";
+    if (ch === "\\") return "a backslash escape";
+    if ((ch === "<" || ch === ">") && next === "(") return `process substitution ${ch}(`;
+    masked += ch;
+    prev = ch;
+  }
+  if (quote) return null; // unterminated: the existing parse refuses it
+  let at = 0;
+  for (const seg of masked.split(/[|&;\n]/)) {
+    const lead = /^[\s(!{]*/.exec(seg)[0].length;
+    const word = /^\S*/.exec(seg.slice(lead))[0];
+    const rawWord = cmd.slice(at + lead, at + lead + word.length).replace(/['"]/g, "");
+    at += seg.length + 1;
+    if (!word) continue;
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rawWord)) return `an environment prefix (${rawWord})`;
+    if (/[*?[]/.test(word)) return "a glob in the command position";
+    if (RUNS_ANOTHER.has(rawWord.split("/").pop())) return `\`${rawWord}\` runs a command the screen does not read`;
   }
   return null;
 }

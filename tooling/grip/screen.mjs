@@ -133,10 +133,10 @@ import { emitProvenance } from "./provenance.mjs";
 // Shell-syntax and option-parser checks live in screen-shell.mjs (re-exported).
 import {
   doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, dateRuleReason, leadingArgReason,
-  skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason,
+  skipSedBracket, gitRefWriteReason, unquotedExpansionReason, goExtraReason, failClosedReason,
   curlProtocolReason, treeRecursiveReason, envValueShapeReason,
 } from "./screen-shell.mjs";
-export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag };
+export { doubleQuoteExpansionReason, quotingHazardReason, abbreviatedLongFlag, failClosedReason };
 
 export const HOST_BOUND = [
   [/\bssh\b/i, "names ssh (remote execution)"],
@@ -2396,6 +2396,9 @@ const refuse = (reason) => ({ ok: false, reason });
 export function screenCommand(cmd) {
   const raw = String(cmd ?? "").trim();
   if (!raw) return refuse("empty command");
+  // FAIL-CLOSED PRE-FILTER (screen-shell.mjs): shapes refused before any parse.
+  const closed = failClosedReason(raw);
+  if (closed) return refuse(`fail-closed: ${closed}`);
 
   // QUOTE MASKING, and the guard that makes it SOUND. Every layer below reads
   // the masked string, so masking must not be able to hide a command: a
@@ -2742,7 +2745,8 @@ export const NEVER_CRY_WOLF_SET = [
   "mix test test/barkpark/sites/deploy_runner_test.exs:583",
   "hostname",
   "hostname -f",
-  "CC=/usr/bin/clang MIX_ENV=test mix test --seed 111",
+  // (Environment-prefixed rows left this set when the fail-closed pre-filter
+  // made every prefix a refusal; see screen-shell.mjs.)
   // The value-eating-global fix must not refuse the HONEST use of the global
   // it now normalises — `-H`/`-R` pointed at a real host/repo, followed by a
   // real allowlisted read verb/noun+subverb.
@@ -2756,11 +2760,8 @@ export const NEVER_CRY_WOLF_SET = [
   "docker -c myctx ps",
   "docker --log-level debug images",
   "docker --tlscacert /home/me/ca.pem version",
-  "pnpm --dir /some/dir ls",
-  "pnpm --filter @barkpark/core list",
-  "pnpm --loglevel silent outdated",
-  "npm --tag latest view express",
-  "npm --registry https://registry.npmjs.org ls",
+  // (npm/pnpm rows with a leading global left this set: an npm/pnpm option
+  // not on the short read list is now refused, never evaluated.)
   "systemctl --no-pager status barkpark.service",
   "systemctl -p ActiveState show barkpark.service",
   "launchctl list",
