@@ -566,6 +566,9 @@ type pullquoteRenderer struct{ ir InlineRenderer }
 
 func (pr pullquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 	inline := pr.ir.Inline(proseContent(b.Attrs), ctx)
+	if blankInline(inline) {
+		return nil
+	}
 	styled := ctx.Theme.Pullquote.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -591,6 +594,9 @@ type ingressRenderer struct{ ir InlineRenderer }
 
 func (inr ingressRenderer) Render(b Block, ctx RenderCtx) []string {
 	inline := inr.ir.Inline(proseContent(b.Attrs), ctx)
+	if blankInline(inline) {
+		return nil
+	}
 	styled := ctx.Theme.Ingress.Render(inline)
 
 	const chrome = 2 // "▌ "
@@ -622,6 +628,9 @@ func (eyebrowRenderer) Render(b Block, ctx RenderCtx) []string {
 		raw = attrStr(b.Attrs, "text")
 	}
 	text := strings.ToUpper(sanitizeText(raw))
+	if blankInline(text) {
+		return nil
+	}
 	spaced := letterSpace(text)
 	if lipgloss.Width(spaced) > ctx.Width {
 		spaced = text
@@ -649,11 +658,14 @@ func letterSpace(s string) string {
 
 // ── byline ─────────────────────────────────────────────────────────────────
 // Mirrors compose_block(byline): `items` joined " · " (else `text`), muted, with
-// a thin bottom rule beneath.
+// a thin bottom rule beneath. A blank byline draws nothing, not a lone rule.
 type bylineRenderer struct{}
 
 func (bylineRenderer) Render(b Block, ctx RenderCtx) []string {
 	text := sanitizeText(bylineText(b.Attrs))
+	if blankInline(text) {
+		return nil
+	}
 	styled := ctx.Theme.Byline.Render(text)
 	lines := wrapLines(styled, ctx.Width)
 
@@ -669,10 +681,11 @@ func (bylineRenderer) Render(b Block, ctx RenderCtx) []string {
 	return append(lines, rule)
 }
 
-// bylineText resolves the byline string: `items` (joined " · ") wins; else the
-// plain `text` field — mirroring compose_block(byline)'s case.
+// bylineText resolves the byline string: an `items` list (joined " · ") wins,
+// even an empty one; else the plain `text` field — mirroring
+// compose_block(byline)'s `items when is_list(items)` case.
 func bylineText(m map[string]any) string {
-	if items := attrSlice(m, "items"); len(items) > 0 {
+	if items, ok := m["items"].([]any); ok {
 		parts := make([]string, 0, len(items))
 		for _, it := range items {
 			parts = append(parts, toStr(it))
