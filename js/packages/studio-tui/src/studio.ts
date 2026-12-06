@@ -220,6 +220,15 @@ function newPost() {
   state.focusNext = 'title/control'
   toast('New post: give it a title')
 }
+/** Choosing another type closes the panes to its right, as in the Studio: the open document goes. */
+function chooseType(i: number) {
+  if (i === state.type) return
+  state.type = i
+  state.filter = ''
+  state.cursor = 0
+  state.open = null
+  state.scroll = 0
+}
 function openAt(i: number) {
   const d = visible()[i]
   if (!d) return
@@ -402,13 +411,9 @@ function contentPane(frame: Frame, r: Rect, focused: boolean) {
       label: 'Content',
       count: STRUCTURE.length,
       cursor: state.type,
-      onMove: (i) => {
-        state.type = i
-        state.filter = ''
-        state.cursor = 0
-      },
+      onMove: (i) => chooseType(i),
       onOpen: (i) => {
-        state.type = i
+        chooseType(i)
         state.focusNext = 'list/list'
       },
     },
@@ -448,7 +453,23 @@ function contentPane(frame: Frame, r: Rect, focused: boolean) {
 function listPane(frame: Frame, r: Rect, focused: boolean) {
   const c = C()
   const docs = visible()
-  paneTitle(frame, r, STRUCTURE[state.type], focused, 'title-list', 'list/list')
+  if (r.x === 0) {
+    // Narrow: Content is folded away, so the title leads with "‹ Content", which goes back to it.
+    const back = { x: r.x + 1, y: r.y + 1, columns: 11, rows: 1 }
+    w(frame, r.x + 2, r.y + 1, '‹ Content', {
+      fg: c.quiet,
+      bg: over(frame, back) ? c.hover : c.ground,
+    })
+    hit(frame, back, 'back-content', () => (state.focusNext = 'content/list'))
+    paneTitle(
+      frame,
+      { ...r, x: r.x + 12, columns: r.columns - 12 },
+      `/ ${STRUCTURE[state.type]}`,
+      focused,
+      'title-list',
+      'list/list',
+    )
+  } else paneTitle(frame, r, STRUCTURE[state.type], focused, 'title-list', 'list/list')
   // Header actions: + new, ⋯ sort.
   const plus = { x: r.x + r.columns - 7, y: r.y + 1, columns: 3, rows: 1 }
   w(frame, plus.x + 1, plus.y, '+', { fg: c.quiet, bg: over(frame, plus) ? c.hover : c.ground })

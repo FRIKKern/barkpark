@@ -36,6 +36,16 @@ export class Steps {
     this.n++
     this.onStep(`click “${label.trim()}”`)
   }
+  /** Clicks just after a text, where a click puts the cursor at its end. */
+  clickEnd(label: string, nth = 0) {
+    const at = findNth(this.app, label, nth)
+    if (!at) throw new Error(`no "${label}" on screen`)
+    const end = { x: at.x + [...label].length, y: at.y }
+    this.onStep(`click after “${label}”`, end)
+    this.app.click(end.x, end.y)
+    this.n++
+    this.onStep(`click after “${label}”`)
+  }
   clickAt(x: number, y: number) {
     this.onStep('click +', { x, y })
     this.app.click(x, y)
@@ -95,7 +105,7 @@ export const WALKS: Walk[] = [
     run: (s) => (
       s.wheel('History fixture', 'down', 7),
       s.click('Fixture post 10'),
-      s.click('Fixture post 10', 2),
+      s.clickEnd('Fixture post 10', 2),
       s.type(' (edited)')
     ),
     done: () => doc()?.title === 'Fixture post 10 (edited)',
@@ -178,6 +188,28 @@ export const WALKS: Walk[] = [
     mode: 'mouse',
     run: (s) => (s.clickAt(...plusOf(s.app)), s.type('Hello park')),
     done: () => state.docs[0].title === 'Hello park' && state.open === state.docs[0].id,
+  },
+  // 9. Choosing another type closes the open document (the Studio closes the panes to its right).
+  {
+    job: 'other type closes doc',
+    mode: 'keyboard',
+    run: (s) => (s.type('post 10'), s.press('enter', 'escape', 'escape', 'escape', 'down')),
+    done: (a) =>
+      state.type === 1 &&
+      state.open === null &&
+      !a.screen().some((l) => l.includes('Fixture post 10')),
+  },
+  {
+    job: 'other type closes doc',
+    mode: 'mouse',
+    run: (s) => (
+      s.wheel('History fixture', 'down', 7),
+      s.click('Fixture post 10'),
+      s.app.find('Field types') ? null : s.click('‹ Content'),
+      s.click('Field types')
+    ),
+    done: (a) =>
+      state.type === 4 && state.open === null && !a.screen().some((l) => l.includes('JSON')),
   },
   // 8. Switch workspace (dataset).
   {
