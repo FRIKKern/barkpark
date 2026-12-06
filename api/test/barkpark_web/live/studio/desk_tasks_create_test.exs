@@ -109,7 +109,99 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
 
     view |> element(@form) |> render_submit(filled("Short description #{c.n}", "Too short"))
     assert has_element?(view, ~s(#{@form} [role=alert]), "at least 20 characters")
+    # Neither a published task nor a draft: a draft alone is a task no board
+    # or `bp task ready` lists.
     assert tasks() == []
+  end
+
+  test "an unregistered tag is refused by the wall and leaves no draft", c do
+    view = open_sidebar(c)
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+    params = put_in(filled("Unregistered tag #{c.n}"), ["task", "tags", "0", "tag"], "nope")
+    view |> element(@form) |> render_submit(params)
+
+    assert has_element?(view, ~s(#{@form} [role=alert]))
+    assert tasks() == []
+  end
+
+  # QuotaGate is a parent hook too: a suspended or full workspace refuses the
+  # create as the desk's own events are refused (`TaskWriteGate`).
+  test "a workspace suspended under the open desk files no task", c do
+    view = open_sidebar(c)
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+    {:ok, _} = Barkpark.Tenancy.Quota.suspend(Tenancy.get_default_workspace(), "probe")
+
+    view |> element(@form) |> render_submit(filled("Suspended #{c.n}"))
+
+    assert has_element?(view, ~s(#{@form} [role=alert]), "suspended")
+    assert tasks() == []
+  end
+
+  test "a workspace at its document quota files no task", c do
+    view = open_sidebar(c)
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+    Repo.update_all(
+      from(w in Barkpark.Tenancy.Workspace, where: w.id == ^c.ws_id),
+      set: [quota: 0]
+    )
+
+    view |> element(@form) |> render_submit(filled("Full #{c.n}"))
+
+    assert has_element?(view, ~s(#{@form} [role=alert]), "document quota")
+    assert tasks() == []
+  end
+
+  test "a forged create cannot name another scope or id; the task lands in the desk's", c do
+    {:ok, view, _html} = live(c.conn, c.base)
+    view |> element(@bar) |> render_click()
+    p2 = Barkpark.TenancyFixtures.create_project!(Tenancy.get_default_workspace())
+    forged = "forged-#{c.n}"
+
+    smuggled = %{
+      "_id" => "drafts." <> forged,
+      "workspace_id" => Ecto.UUID.generate(),
+      "project_id" => p2.id,
+      "dataset" => "other",
+      "type" => "post"
+    }
+
+    params = filled("Forged #{c.n}")
+    params = Map.merge(%{params | "task" => Map.merge(params["task"], smuggled)}, smuggled)
+    render_click(with_target(view, "#dk-tasks"), "create", params)
+
+    assert [row] = Enum.reject(tasks(), &String.starts_with?(&1.doc_id, "drafts."))
+    assert {row.workspace_id, row.project_id, row.dataset} == {c.ws_id, c.proj_id, @dataset}
+    assert row.type == "task"
+    refute row.doc_id =~ "forged"
+    refute Repo.exists?(from(d in Document, where: like(d.doc_id, ^"%#{forged}%")))
+    refute Repo.exists?(from(d in Document, where: d.project_id == ^p2.id))
+  end
+
+  # As DeskChromeCreateFreshTokenTest: a token cut to read, revoked or expired
+  # while the desk is open files nothing (task-6dd234b8f84baaf5's rule).
+  for {label, change} <- [
+        {"cut to read", %{permissions: ["read"]}},
+        {"revoked", %{revoked_at: ~U[2026-01-01 00:00:00Z]}},
+        {"expired", %{expires_at: ~U[2026-01-01 00:00:00Z]}}
+      ] do
+    test "a token #{label} under the open desk files no task", c do
+      view = open_sidebar(c)
+      view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+      hash = Barkpark.Auth.ApiToken.hash_token(c.conn.private.plug_session["api_token"])
+
+      {:ok, _} =
+        Barkpark.Auth.ApiToken
+        |> Repo.get_by!(token_hash: hash)
+        |> Ecto.Changeset.change(unquote(Macro.escape(change)))
+        |> Repo.update()
+
+      view |> element(@form) |> render_submit(filled("Cut token #{c.n}"))
+      assert tasks() == []
+      assert has_element?(view, ~s(#{@form} [role=alert]))
+    end
   end
 
   test "Discard goes back to the list and files nothing", c do
