@@ -338,7 +338,13 @@ func TestHelpBarMultilineHints(t *testing.T) {
 func TestStripHTMLTags(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"<span>Hello</span>", "Hello"},
-		{"<p>a</p><p>b</p>", "ab"},
+		{"<p>a</p><p>b</p>", "a\nb"},
+		{"<h2>T</h2><p>x</p>", "T\nx"},
+		{"<ul><li>1</li><li>2</li></ul>", "1\n2"},
+		{"a<br>b", "a\nb"},
+		{"a<br/>b<BR />c", "a\nb\nc"},
+		{"<p>a</p>\n\n<p>b</p>", "a\nb"},
+		{"<p><strong>bold</strong>er</p>", "bolder"},
 		{"no tags", "no tags"},
 		{"a &amp; b &lt;c&gt;", "a & b <c>"},
 		{"", ""},
