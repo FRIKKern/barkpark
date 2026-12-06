@@ -41,7 +41,6 @@ defmodule Barkpark.Content.Papers do
 
   alias Barkpark.Content.Papers.{BlockOps, CacheRefresh, Hollow}
   alias Barkpark.PortableDoc.{BodyWalk, HtmlSanitizer, Projection, Render, Synthesis}
-  alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   @paper_type "paper"
