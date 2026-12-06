@@ -7,7 +7,8 @@
 // `meta.label`, and a row of an array is named by its key, so
 // `doc[meta].rows[0].rt` is `meta.rows[_key=="r1"].rt`. A field drawn as
 // something other than its input (a rich text, a widget) is named by the
-// nearest form input around it. When the focus leaves the form, the path is
+// nearest form input around it, or a canvas by its `data-field`, never by
+// an input outside its own field (`.editor-field`). When the focus leaves the form, the path is
 // nil. One send at most per 250 ms, the last focus kept, and only when the
 // path changed. The send names the document, and the server drops one
 // for a document no longer open. A move to another document tracks a fresh
@@ -42,13 +43,18 @@
     return name.indexOf("doc:") === 0 ? name.slice(4) : null;
   }
 
-  // The form input that names `el`'s field: `el` itself, else the nearest
-  // one around it, inside the editing pane.
-  function inputOf(el, pane) {
+  // The path of the field `el` is in: its own input, else the nearest input
+  // around it, else a canvas's `data-field` (the body's canvas has no
+  // input). Never past `el`'s field (`.editor-field`): a field with none of
+  // these is no path, not the form's first input.
+  function pathOf(el, pane) {
     for (var node = el; node && node !== pane; node = node.parentElement) {
-      if (node.matches && node.matches(FIELD)) return node;
+      if (node.matches && node.matches(FIELD)) return toPath(node.getAttribute("name"), pane);
       var inside = node.querySelector && node.querySelector(FIELD);
-      if (inside) return inside;
+      if (inside) return toPath(inside.getAttribute("name"), pane);
+      var host = node.getAttribute && node.getAttribute("data-field");
+      if (host) return host;
+      if (node.classList && node.classList.contains("editor-field")) return null;
     }
     return null;
   }
@@ -90,8 +96,7 @@
     var doc = docOf(pane);
     if (!doc) return null;
     var active = document.activeElement;
-    var input = active && pane.contains(active) ? inputOf(active, pane) : null;
-    return {doc: doc, path: input ? toPath(input.getAttribute("name"), pane) : null};
+    return {doc: doc, path: active && pane.contains(active) ? pathOf(active, pane) : null};
   }
 
   function flush() {
