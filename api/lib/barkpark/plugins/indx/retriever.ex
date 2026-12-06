@@ -52,7 +52,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   require Logger
 
   alias Barkpark.Content
-  alias Barkpark.Plugins.Indx.{Client, Indexer}
+  alias Barkpark.Plugins.Indx.{Client, Indexer, Monitor}
 
   @impl Barkpark.Search.Retriever
   @spec search(String.t(), map(), map(), keyword()) :: {[struct()], non_neg_integer(), map()}
@@ -113,7 +113,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         |> Enum.take(display_limit)
         |> hydrate_documents(scope, opts)
 
-      Barkpark.Plugins.Indx.Monitor.record_success(scope, %{dataset: dataset})
+      Monitor.record_success(monitor_key(scope, opts), %{dataset: dataset})
 
       {hits, total_for(ranked, scope, opts), %{}}
     else
@@ -122,7 +122,7 @@ defmodule Barkpark.Plugins.Indx.Retriever do
         # Monitor counts the outcome + remembers the last error per scope;
         # a telemetry event lets a handler surface this to logs/Datadog.
         Logger.warning("Indx.Retriever: search failed for #{dataset}: #{inspect(err)}")
-        Barkpark.Plugins.Indx.Monitor.record_fallback(scope, err, %{dataset: dataset})
+        Monitor.record_fallback(monitor_key(scope, opts), err, %{dataset: dataset})
         {[], 0, %{}}
     end
   end
@@ -535,4 +535,11 @@ defmodule Barkpark.Plugins.Indx.Retriever do
   defp query_text(_), do: ""
 
   defp client_opts(opts), do: Keyword.take(opts, [:base_url, :timeout])
+
+  # Outcome counters are kept per TENANT-PARTITIONED index key, the same key
+  # the live pointer is read by: co-tenants sharing a dataset name search
+  # different indexes, so one tenant's fallbacks and last error must not pool
+  # with (or be readable as) another's. The key carries a digest, never a
+  # tenant id (`Indexer.index_key/2`).
+  defp monitor_key(scope, opts), do: Indexer.index_key(scope, opts)
 end

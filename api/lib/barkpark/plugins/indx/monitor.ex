@@ -19,6 +19,14 @@ defmodule Barkpark.Plugins.Indx.Monitor do
       operator can attach a handler to (Logger, Datadog, etc.) without
       patching the retriever.
 
+  ## Scope
+
+  `scope` is the TENANT-PARTITIONED index key (`Indexer.index_key/2`:
+  dataset slug + a digest of workspace and project), never the bare dataset
+  string. Co-tenants that both own a dataset called `production` search
+  different physical indexes, so their counters and last errors are kept
+  apart; the key carries no raw tenant id.
+
   The counter table is a single public ETS table keyed by `{scope, kind}`
   with atomic `:ets.update_counter/4` increments — so the retriever
   records an outcome with one ETS op and no GenServer round trip. The
