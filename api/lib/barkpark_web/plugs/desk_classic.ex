@@ -26,8 +26,16 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
 
     case conn.query_params["classic"] do
       "1" -> put_session(conn, DeskDefault.classic_key(), true)
-      "0" -> delete_session(conn, DeskDefault.classic_key())
+      "0" -> clear(conn)
       _ -> conn
     end
+  end
+
+  # Only a session that holds the choice is written: `?classic=0` on any
+  # other request leaves the session cookie as it is.
+  defp clear(conn) do
+    if get_session(conn, DeskDefault.classic_key()) == nil,
+      do: conn,
+      else: delete_session(conn, DeskDefault.classic_key())
   end
 end
