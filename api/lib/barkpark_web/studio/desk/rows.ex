@@ -95,8 +95,9 @@ defmodule BarkparkWeb.Studio.Desk.Rows do
         %{path: path} = query,
         dataset,
         scope,
-        %{type: :document_type_list, type_name: type, id: id} = node
-      ) do
+        %{type: kind, type_name: type, id: id} = node
+      )
+      when kind in [:document_type_list, :plugin_document_list] do
     if List.last(path) == id do
       opts = opts(type, query, scope)
 
