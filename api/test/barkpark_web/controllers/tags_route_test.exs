@@ -261,6 +261,77 @@ defmodule BarkparkWeb.TagsRouteTest do
 
       assert body["result"]["documents"] == []
       assert body["result"]["count"] == 0
+      assert body["result"]["hasMore"] == false
+    end
+
+    test "?limit and ?offset page the ranking with an exact hasMore", %{conn: conn} do
+      page1 =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2")
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      assert Enum.map(page1["documents"], & &1["doc_id"]) == ["tg-strong", "tg-weak"]
+      assert page1["count"] == 2
+      assert page1["limit"] == 2
+      assert page1["offset"] == 0
+      assert page1["hasMore"] == true
+      assert page1["nextOffset"] == 2
+
+      page2 =
+        build_conn()
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=2&offset=2")
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      # The weakest carrier: the legacy flat tag, NULL strength, ranked last.
+      assert Enum.map(page2["documents"], & &1["doc_id"]) == ["tg-legacy"]
+      assert page2["hasMore"] == false
+      refute Map.has_key?(page2, "nextOffset")
+    end
+
+    test "the default page is 100 and an exact fit says hasMore false", %{conn: conn} do
+      result =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=3")
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      assert result["count"] == 3
+      assert result["hasMore"] == false
+      refute Map.has_key?(result, "nextOffset")
+
+      default =
+        build_conn()
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus")
+        |> json_response(200)
+        |> Map.fetch!("result")
+
+      assert default["limit"] == 100
+      assert default["offset"] == 0
+    end
+
+    test "a non-integer ?limit or ?offset is a 400; anon still 404s first", %{conn: conn} do
+      body =
+        conn
+        |> authed()
+        |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+        |> json_response(400)
+
+      assert body["error"]["details"]["parameter"] == "limit"
+
+      build_conn()
+      |> authed()
+      |> get("/v1/data/tags/#{@dataset}/focus?offset=1.5")
+      |> json_response(400)
+
+      build_conn()
+      |> get("/v1/data/tags/#{@dataset}/focus?limit=abc")
+      |> json_response(404)
     end
   end
 
