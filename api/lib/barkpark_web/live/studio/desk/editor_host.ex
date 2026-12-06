@@ -230,17 +230,29 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     with %{editor_schema: %{} = schema, dataset: dataset, scope: scope} <- assigns,
          ids = Refs.ids(doc, schema),
          true <- ids != assigns.desk_ref_ids do
+      resolved = Refs.resolve(doc, schema, dataset, scope)
+
       refs =
-        for {field, targets} <- Refs.resolve(doc, schema, dataset, scope),
+        for {field, targets} <- resolved,
             %{type: ref_type} = ref when is_binary(ref_type) <- targets,
             do: Map.put(ref, :path, field)
+
+      # A single reference whose target cannot be read (deleted, never
+      # there, or outside this scope): its card says "Document unavailable",
+      # as TanStack's (RefInput.tsx `Unavailable`, odd-refs.spec.ts J27).
+      single = for {name, :one} <- Refs.fields(schema), do: name
+
+      missing =
+        for {field, [%{type: nil, id: id}]} <- resolved,
+            field in single,
+            do: %{path: field, id: id, missing: true}
 
       # The reference cards in the form are drawn in the browser
       # (`bp-reference-picker.js`): they follow these same targets.
       socket
       |> assign(active_refs: refs, desk_ref_ids: ids)
       |> Phoenix.LiveView.push_event("desk:ref-targets", %{
-        refs: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type]))
+        refs: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type])) ++ missing
       })
     else
       _ -> socket
@@ -1056,7 +1068,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <%!-- The desk's own dialogs for the Studio's document actions
               (`DocDialog`): the Studio's handlers open and close them. The
               holder is always here, as the notes' is. --%>
-        <div id={"#{@view.id}-dialogs"}>
+        <div id={"#{@view.id}-dialogs"} data-desk-dialogs>
           <DeleteDialog.dialog
             :if={assigns[:show_delete] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
             id={"#{@view.id}-delete-dialog"}

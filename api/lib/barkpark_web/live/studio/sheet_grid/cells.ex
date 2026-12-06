@@ -99,6 +99,12 @@ defmodule BarkparkWeb.Studio.SheetGrid.Cells do
   def display(%{"v" => true}), do: "TRUE"
   def display(%{"v" => false}), do: "FALSE"
 
+  # A near-ceiling float overflows Fmt's percent/fixed/thousands/currency
+  # multiply and raises, which would crash the grid LiveView. Same guard as
+  # `Core.display_value/1`: paint it with the overflow-safe General formatter.
+  def display(%{"v" => v}) when is_float(v) and abs(v) >= 1.0e300,
+    do: Barkpark.Plugins.Sheets.Core.number_to_display(v)
+
   def display(%{"v" => v} = cell) when is_number(v),
     do: Barkpark.Plugins.Sheets.Fmt.display(v, cell["fmt"], cell["cur"])
 

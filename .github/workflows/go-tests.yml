@@ -85,6 +85,11 @@ on:
       # run the Go suite on THIS PR so the guard catches un-synced drift (the
       # #963→#969 class). Mirrors vendored-assets.yml.
       - "templates/**"
+      # internal/barkui/barkui_test.go regenerates tokens_gen.go from these two
+      # files (the BarkUI sheet and the terminal spec) and fails on drift; an
+      # edit to either with no .go change must dispatch the Go leg.
+      - "api/priv/barkui/tokens.css"
+      - "design/barkui-tui.json"
       # Cross-surface paper-component golden fixtures (internal/pdrender/testdata/
       # *.golden.json). component_golden_test.go asserts the TUI renderer realizes
       # the committed projection; a fixture REGEN (emitter/manifest edit) can change

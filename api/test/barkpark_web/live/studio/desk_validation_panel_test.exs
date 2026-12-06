@@ -334,7 +334,7 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     # A closed array row is opened, and nothing hidden is asked to focus.
     assert js =~ "details.bp-array-item"
     assert js =~ "getClientRects"
-    # Under 600 px the panel covers the form (see the next test).
+    # Under 600 px the panel hides the form (see the next test).
     assert js =~ "(max-width: 599px)"
   end
 
@@ -357,6 +357,34 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     assert js =~ "active !== document.body && shown(active)"
     # The pick no longer clicks the panel's close.
     refute js =~ ~s|panel().querySelector("[data-desk-validation-close]")|
+  end
+
+  # Under 600 px the open panel hides the form, as TanStack's column rule
+  # does (task-e100a1a76df6b399): the desk's panel was an opaque layer over
+  # a form still drawn, so Tab and Shift+Tab reached fields the user could
+  # not see. The document's dialogs and the Inspect layer stay. The rule is
+  # a stylesheet the page draws with the panel; the real-Chrome run at
+  # 390 px is in the PR.
+  test "under 600 px the open panel hides the form, never the document's dialogs", c do
+    view = open(c, draft(c, "narrow-form", %{"rating" => 9}), ",#{@inspect_param}")
+    html = render(view)
+
+    # Inside the panel's own narrow block, right after its full-width rule.
+    hide =
+      ".dk .dk-edit-body:has(> .dk-inspector.validation) > " <>
+        ":not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }"
+
+    assert html =~
+             ~r/@media \(max-width: 599px\) \{\s+[^}]+\}\s+\.dk \.dk-edit-body > \.dk-inspector\.validation \{ left: 0;[^}]+\}\s+#{Regex.escape(hide)}/
+
+    # The holder that rule keeps: the delete, unpublish and discard dialogs.
+    assert has_element?(view, ~s(#{@pane} .dk-edit-body > div[id$="-dialogs"][data-desk-dialogs]))
+    # The form it hides is the edit body's own child.
+    assert has_element?(view, ~s(#{@pane} .dk-edit-body > fieldset #editor-form))
+
+    # Closed, the panel's rules are gone with it, and the form shows.
+    shut = open(c, draft(c, "narrow-shut", %{"rating" => 9}))
+    refute render(shut) =~ "dk-inspector.validation) > :not("
   end
 
   test "a screen reader hears the errors: how many, the first, that Publish is blocked", c do
