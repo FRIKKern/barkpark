@@ -112,10 +112,13 @@ func blankInline(s string) bool {
 // Mirrors the email-branch list compose: per item a literal prefix ("N. " when
 // ordered, "• " otherwise) + the inline-rendered item, with a HANGING INDENT so
 // wrapped continuation lines align under the item text rather than the bullet.
+// A checklist (`task: true`) draws "☑ " or "☐ " instead, never a number, and a
+// done item's text dim and struck through, as walk.ex's task list_item does.
 type listRenderer struct{ ir InlineRenderer }
 
 func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 	ordered := attrBool(b.Attrs, "ordered") || b.Type == "ordered-list" || b.Type == "numbered_list"
+	task := attrBool(b.Attrs, "task")
 	items := attrSlice(b.Attrs, "items")
 	start := listStart(b.Attrs)
 	var out []string
@@ -124,12 +127,20 @@ func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 		if ordered {
 			prefix = itoa(start+i) + ". "
 		}
+		ir := lr.ir
+		if task {
+			prefix = "☐ "
+			if record, ok := item.(map[string]any); ok && attrBool(record, "checked") {
+				prefix = "☑ "
+				ir.theme.Body = ir.theme.Dim.Strikethrough(true)
+			}
+		}
 		indent := lipgloss.Width(prefix)
 		// Wrap the item body to the width left after the prefix, then hang.
 		bodyWidth := clampWidth(ctx.Width - indent)
 		// An item is an array of inline nodes (or a bare scalar — tolerated by
 		// the inline node coercion).
-		styled := lr.ir.Inline(itemNodes(item), ctx)
+		styled := ir.Inline(itemNodes(item), ctx)
 		wrapped := wrapLines(styled, bodyWidth)
 		for j, line := range wrapped {
 			if j == 0 {
