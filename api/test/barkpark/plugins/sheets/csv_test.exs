@@ -291,6 +291,64 @@ defmodule Barkpark.Plugins.Sheets.CsvTest do
       refute csv =~ "+5"
     end
 
+    # OWASP CSV injection: a cell beginning with = + - @ tab (0x09) or carriage
+    # return (0x0D) can start a formula in Excel, LibreOffice or Sheets. Every
+    # trigger gets the single-quote prefix, in every dialect.
+    test "every OWASP trigger (= + - @ tab CR) gets the single-quote prefix" do
+      triggers = [
+        "=1+1",
+        "+1+1",
+        "-1+1",
+        "@SUM(1)",
+        "\t=1+1",
+        "\r=1+1",
+        "-",
+        "-cmd|' /C calc'!A0"
+      ]
+
+      cells =
+        triggers
+        |> Enum.with_index(1)
+        |> Map.new(fn {v, c} -> {Core.format_ref({c, 1}), %{"v" => v}} end)
+
+      content = %{"tabs" => [%{"name" => "T", "cells" => cells}]}
+
+      for sep <- [",", ";", "\t"] do
+        assert {:ok, csv} = Csv.export(content, 0, sep)
+        assert {:ok, [row]} = Csv.parse(csv, sep)
+        expected = Enum.map(triggers, &("'" <> &1))
+        assert row == expected, "dialect #{inspect(sep)}: #{inspect(csv)}"
+      end
+    end
+
+    test "a negative NUMBER is not prefixed; minus-led text is" do
+      content = %{
+        "tabs" => [
+          %{
+            "name" => "N",
+            "cells" => %{
+              "A1" => %{"v" => -5},
+              "B1" => %{"v" => -2.5},
+              "C1" => %{"v" => "-7"},
+              "D1" => %{"v" => "-x"}
+            }
+          }
+        ]
+      }
+
+      assert {:ok, "-5,-2.5,-7,'-x\r\n"} = Csv.export(content, 0, ",")
+    end
+
+    test "a field holding another dialect's separator is quoted (no locale split)" do
+      cells = %{"A1" => %{"v" => "a;=1+1"}, "B1" => %{"v" => "b\t=1+1"}}
+      assert {:ok, csv} = Csv.export(%{"tabs" => [%{"name" => "L", "cells" => cells}]}, 0, ",")
+      assert csv == ~s("a;=1+1","b\t=1+1"\r\n)
+
+      tab = %{"name" => "L", "cells" => %{"A1" => %{"v" => "a,=1+1"}}}
+      assert {:ok, tsv} = Csv.export(%{"tabs" => [tab]}, 0, "\t")
+      assert tsv == ~s("a,=1+1"\r\n)
+    end
+
     test "a sparse-extremes sheet exports within the snapshot row bound" do
       content = %{
         "tabs" => [
@@ -344,6 +402,15 @@ defmodule Barkpark.Plugins.Sheets.CsvTest do
 
       assert {:ok, reimported} = Csv.import_content(csv)
       assert [%{"cells" => %{"A1" => %{"v" => "'=already-escaped"}}}] = reimported["tabs"]
+    end
+
+    test "minus, tab and CR guarded text round-trips export -> import unchanged" do
+      values = %{"A1" => "-x", "B1" => "\tx", "C1" => "\rx", "D1" => "'-y"}
+      cells = Map.new(values, fn {k, v} -> {k, %{"v" => v}} end)
+
+      assert {:ok, csv} = Csv.export(%{"tabs" => [%{"name" => "R", "cells" => cells}]}, 0, ",")
+      assert {:ok, reimported} = Csv.import_content(csv)
+      assert [%{"cells" => ^cells}] = reimported["tabs"]
     end
 
     test "text starting with an apostrophe NOT followed by a trigger is untouched" do
