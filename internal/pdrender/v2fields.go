@@ -128,7 +128,13 @@ func (arrayOfRenderer) Render(b Block, ctx RenderCtx) []string {
 		return v2JSONDump(label, b.Attrs["value"], ctx)
 	}
 
+	// Like the web's List.wrap: a lone non-list value is item 1; nil stays empty.
 	elements := attrSlice(b.Attrs, "value")
+	if v := b.Attrs["value"]; elements == nil && v != nil {
+		if _, isList := v.([]any); !isList {
+			elements = []any{v}
+		}
+	}
 	rows := make([]string, 0, len(elements))
 	for i, el := range elements {
 		rows = append(rows, itoa(i+1)+". "+compositeScalar(el))

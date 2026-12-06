@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.FieldText
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.ListMenu
+  alias BarkparkWeb.Studio.Desk.ListRow
   alias BarkparkWeb.Studio.Desk.ListSearch
   alias BarkparkWeb.Studio.Desk.NewDocMenu
   alias BarkparkWeb.Studio.Desk.Panes
@@ -156,10 +157,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  @doc "What a pane's data depends on: two panes with one key show one read."
+  @doc """
+  What a pane's data depends on: two panes with one key show one read. A
+  list read published (`Panes.with_perspective/2`) is another read.
+  """
   @spec data_key(Panes.pane(), String.t(), struct() | nil) :: term()
-  def data_key(pane, dataset, node),
-    do: {Panes.pane_key(pane), pane[:type], dataset, node && node.filter}
+  def data_key(pane, dataset, node) do
+    name = Panes.pane_key(pane)
+    name = if pane[:perspective] == :published, do: {name, :published}, else: name
+    {name, pane[:type], dataset, node && node.filter}
+  end
 
   @doc """
   One pane's read, as the pane itself runs it. `DeskLive` runs it ahead of a
@@ -450,94 +457,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
               style={elem(RowWindow.spacers(@rw), 0)}
             >
             </div>
-            <%= for {entry, pos, row} <- rows(assigns) do %>
-              <div :if={entry == :divider} class="pane-divider"></div>
-              <%!-- A titled divider, as the TanStack root's "Settings": no row,
-                   so no Tab or arrow stop. --%>
-              <div :if={match?({:divider, _}, entry)} class="desk-divider">{elem(entry, 1)}</div>
-              <div
-                :if={is_map(entry)}
-                id={row.id}
-                class={["dk-row", row.lit && "dk-lit", row.tick && "bulk-row"]}
-                data-lit={row.lit}
-                data-picked={row.tick && Bulk.picked?(@bulk, entry.next.id)}
-                role={@pane.kind == :list && "listitem"}
-                aria-posinset={@pane.kind == :list && pos}
-                aria-setsize={@rw && @rw.n}
-              >
-                <div :if={is_nil(entry.next)} class="pane-item">
-                  <span class="pane-item-label">{entry.title}</span>
-                </div>
-                <BulkBar.tick
-                  :if={row.tick}
-                  id={entry.next.id}
-                  title={entry.title}
-                  checked={Bulk.picked?(@bulk, entry.next.id)}
-                  active={Bulk.active?(@bulk)}
-                  target={@myself}
-                  dom_id={row.id && row.id <> "-tick"}
-                />
-                <%!-- The link and the tick have ids of their row's: without
-                     one, LiveView keys a node by its place in the loop, and a
-                     window's move hands row 400's link to row 440. --%>
-                <.link
-                  :if={entry.next}
-                  id={row.id && row.id <> "-open"}
-                  patch={Panes.open_after(@panes, @index, entry.next, @base)}
-                  class={["pane-item", selected?(@panes, @index, entry.next) && "selected"]}
-                  aria-current={selected?(@panes, @index, entry.next) && "true"}
-                  data-selected={selected?(@panes, @index, entry.next)}
-                  data-desk-row
-                  data-desk-title={entry[:header]}
-              data-desk-opens={entry.next.kind}
-              data-desk-type={framed?(entry.next, @frames) && entry.next.type}
-              data-testid={@pane.kind == :list && entry.next.kind == :doc && "pane-item"}
-            >
-              <%!-- The title is an element of its own, as the TanStack row's
-                   `.t`: a spec finds a row by its title alone. --%>
-              <%!-- A document row's tile and status marks, as the TanStack
-                   preview's media and its ring (draft) and dot (published). --%>
-              <span :if={entry[:icon]} class="dk-media" aria-hidden="true">
-                <img :if={entry[:media]} src={entry.media} alt="" loading="lazy" />
-                <BarkparkWeb.Icons.desk_icon :if={!entry[:media]} name={entry.icon} size={21} />
-              </span>
-              <span class="pane-item-label">
-                <span class="dk-row-title">{row.title}</span>
-                <%!-- A date-time in it is a marker: `PreviewDay` prints the day
-                     in the workspace's zone and format (06.09.2026). --%>
-                <span :if={entry[:sub]} class="dk-row-sub"><PreviewDay.text text={entry.sub} /></span>
-              </span>
-              <%!-- The marks are named, not worded: the row's text is its
-                   title (and subtitle) alone, as the TanStack row's, which a
-                   spec reads to tell one row from the next. --%>
-              <span :if={entry[:draft] || entry[:published]} class="dk-status">
-                <span
-                  :if={entry[:draft]}
-                  class="dk-ring dk-draft"
-                  role="img"
-                  aria-label={gettext("Draft")}
-                  title={gettext("Draft")}
-                ></span>
-                <span
-                  :if={entry[:published]}
-                  class="dk-dot"
-                  role="img"
-                  aria-label={gettext("Published")}
-                  title={gettext("Published")}
-                ></span>
-              </span>
-              <%!-- A singleton on the root opens its document as a pane, so it
-                   has the chevron too, as the TanStack root's. --%>
-              <span
-                :if={entry.next.kind != :doc or @pane.kind == :types}
-                class="pane-item-chevron"
-                aria-hidden="true"
-              >
-                <BarkparkWeb.Studio.Desk.Glyph.glyph name="chevron-right" />
-              </span>
-                </.link>
-              </div>
-            <% end %>
+            <%!-- Keyed by row (`ListRow`): a window's move or a live insert
+                 sends the rows new to it, not every row again. --%>
+            <ListRow.row
+              :for={{entry, pos, row, key} <- rows(assigns)}
+              :key={key}
+              entry={entry}
+              pos={pos}
+              row={row}
+              target={@myself}
+            />
             <div :if={@rw} data-rw-after role="none" style={elem(RowWindow.spacers(@rw), 1)}></div>
           </div>
           <%!-- Room below the last row while there are more. LiveView's scroll
@@ -700,6 +629,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp selected?(panes, index, next), do: same?(Enum.at(panes, index + 1), next)
 
+  # A row opens its pane in the page's perspective (`Panes.with_perspective/2`).
+  defp row_href(panes, index, next, base) do
+    perspective = if match?(%{perspective: :published}, Enum.at(panes, index)), do: :published
+    panes |> Panes.open_after(index, next, base) |> Panes.keep_perspective(perspective)
+  end
+
   # Whether the list's "Create new" is offered: its read is in and allows it.
   defp creatable?(%{data: data}), do: data.ok? and data.result[:creatable] == true
 
@@ -753,24 +688,64 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # only when one of them changed: a held title's keystroke re-sends the open
   # row alone, not every row of the list (task-dfd5b9df60547682).
   # A long list draws only its window's rows (`RowWindow`).
+  # Each row also has its `:key`: the dataset its rows were read from
+  # (`shown_key`), its id (the document's) and a hash of its entry, a divider
+  # its place. Never two alike: a key LiveView sees twice raises. The dataset
+  # and the hash are in it so a row whose document changed (a switch, a
+  # publish, an unpublish that also re-sorts the list) is drawn as a new row,
+  # not as a row moved and changed: LiveView 1.1's test client cannot merge
+  # that (fixed in 1.2.12, `resolve_templates` skipped a moved row;
+  # task-9222db2c96b7c828), though the browser's can. A held title's
+  # keystroke is not in the entry, so it is still a small diff.
   defp rows(assigns) do
-    placed = placed(assigns.data.result.entries)
+    placed = assigns.data.result.entries |> placed() |> Enum.with_index()
 
     placed =
       if rw = assigns[:rw], do: Enum.slice(placed, rw.first..(rw.stop - 1)//1), else: placed
 
-    for {entry, pos} <- placed do
-      row =
-        is_map(entry) &&
-          %{
-            id: assigns.pane.kind == :list && ListSearch.item_id(assigns.id, entry, pos - 1),
-            title: row_title(entry, assigns.held),
-            lit: ListSearch.lit?(assigns, pos - 1),
-            tick: tick?(assigns, entry)
-          }
+    {rows, _seen} =
+      Enum.map_reduce(placed, MapSet.new(), fn {{entry, pos}, i}, seen ->
+        key = row_key(assigns, entry, pos, i)
+        key = if MapSet.member?(seen, key), do: "#{key}@#{i}", else: key
+        {{entry, pos, is_map(entry) && row(assigns, entry, pos), key}, MapSet.put(seen, key)}
+      end)
 
-      {entry, pos, row}
-    end
+    rows
+  end
+
+  defp row_key(assigns, entry, pos, _i) when is_map(entry),
+    do:
+      shown_dataset(assigns) <>
+        "/" <>
+        ListSearch.item_id(assigns.id, entry, pos - 1) <>
+        "#" <> Integer.to_string(:erlang.phash2(entry))
+
+  defp row_key(_assigns, _divider, _pos, i), do: "divider-#{i}"
+
+  defp shown_dataset(%{shown_key: {_pane, _type, dataset, _filter}}) when is_binary(dataset),
+    do: dataset
+
+  defp shown_dataset(_assigns), do: ""
+
+  defp row(%{pane: pane, bulk: bulk, rw: rw} = assigns, entry, pos) do
+    list? = pane.kind == :list
+    next = entry.next
+    tick = tick?(assigns, entry)
+
+    %{
+      id: list? && ListSearch.item_id(assigns.id, entry, pos - 1),
+      list?: list?,
+      setsize: rw && rw.n,
+      title: row_title(entry, assigns.held),
+      lit: ListSearch.lit?(assigns, pos - 1),
+      tick: tick,
+      picked: tick && Bulk.picked?(bulk, next.id),
+      active: Bulk.active?(bulk),
+      patch: next && row_href(assigns.panes, assigns.index, next, assigns.base),
+      selected: next && selected?(assigns.panes, assigns.index, next),
+      framed_type: next && framed?(next, assigns.frames) && next.type,
+      chevron: next && (next.kind != :doc or pane.kind == :types)
+    }
   end
 
   defp placed(entries) do

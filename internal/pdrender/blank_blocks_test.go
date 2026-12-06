@@ -195,3 +195,80 @@ func TestBlankBlocksSkipDoesNotBreakTheWalker(t *testing.T) {
 		t.Fatalf("five blank blocks changed the document render.\n--- without ---\n%s\n--- with ---\n%s", before, after)
 	}
 }
+
+// TestBlankRoleParagraphsRenderNothing pins the web's blank role paragraph
+// rule (walk.ex blank_paragraph_children?/1: children that trim to "" draw no
+// element) for the four role blocks: a blank eyebrow, byline, ingress or
+// pullquote draws no blank row, lone rule or lone bar. A byline's `items`
+// list wins over `text` even when empty, as compose_block(byline) reads it.
+func TestBlankRoleParagraphsRenderNothing(t *testing.T) {
+	reg := testRegistry()
+	ctx := RenderCtx{Width: 60, Theme: DarkTheme(), Profile: NoColor}
+
+	const uniWS = "  　 "
+	run := func(s string) map[string]any {
+		return map[string]any{"content": []any{map[string]any{"type": "text", "value": s}}}
+	}
+
+	for _, typ := range []string{"eyebrow", "byline", "ingress", "pullquote"} {
+		blank := map[string]map[string]any{
+			"no attrs":              nil,
+			"empty text":            {"text": ""},
+			"ascii whitespace text": {"text": " \t\n "},
+			"unicode whitespace":    {"text": uniWS},
+			"empty content":         {"content": []any{}},
+			"whitespace content":    run("   "),
+			"unicode content":       run(uniWS),
+		}
+		if typ == "byline" {
+			blank = map[string]map[string]any{
+				"no attrs":           nil,
+				"empty text":         {"text": ""},
+				"whitespace text":    {"text": " \t "},
+				"unicode whitespace": {"text": uniWS},
+				"empty items":        {"items": []any{}},
+				"empty items win":    {"items": []any{}, "text": "By Ada"},
+				"blank item":         {"items": []any{uniWS}},
+			}
+		}
+		for name, attrs := range blank {
+			t.Run(typ+"/blank/"+name, func(t *testing.T) {
+				if lines := reg.Render(Block{Type: typ, Attrs: attrs}, ctx); len(lines) != 0 {
+					t.Fatalf("blank %s rendered %d line(s), want 0: %q", typ, len(lines), lines)
+				}
+			})
+		}
+
+		words := map[string]map[string]any{
+			"text":    {"text": "Real words"},
+			"content": run("Real words"),
+		}
+		if typ == "byline" {
+			words = map[string]map[string]any{
+				"text":  {"text": "By Ada"},
+				"items": {"items": []any{"By Ada", "2026"}},
+			}
+		}
+		for name, attrs := range words {
+			t.Run(typ+"/words/"+name, func(t *testing.T) {
+				if lines := reg.Render(Block{Type: typ, Attrs: attrs}, ctx); len(lines) == 0 {
+					t.Fatalf("%s with words rendered nothing — the guard is too wide", typ)
+				}
+			})
+		}
+	}
+
+	// A document render: the blank role blocks add no bar, rule or blank row.
+	para := Block{Type: "paragraph", Attrs: run("Body.")}
+	before := reg.RenderDoc([]Block{para}, ctx)
+	after := reg.RenderDoc([]Block{
+		{Type: "eyebrow", Attrs: map[string]any{"text": " "}},
+		{Type: "byline", Attrs: map[string]any{"items": []any{}}},
+		{Type: "ingress", Attrs: map[string]any{"text": uniWS}},
+		{Type: "pullquote", Attrs: run("  ")},
+		para,
+	}, ctx)
+	if before != after {
+		t.Fatalf("blank role blocks changed the document render.\n--- without ---\n%s\n--- with ---\n%s", before, after)
+	}
+}

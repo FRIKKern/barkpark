@@ -32,13 +32,14 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Saturday 5 December.** Two pull requests touched BarkUI's paths, one of them the News for 4 December. Buttons, text boxes and chips now step in at each corner in 2px stitches, set by one corner token and one switch, with soft as the default. The focus ring on those boxes is drawn inside them, because the clip that cuts the corner would cut an outside ring away, and the check holds that ring at 3:1 against its gap and its ground; no planted fault proves those new rules go red yet. [The full day](../../../docs/news/2026-12-05.md)
+- **Knit corner:** buttons, text fields, selects, comboboxes and chips step in at the corners; data-corner picks square, stitch, soft or round; the showroom has a Corner control ([#35489](https://github.com/FRIKKern/barkpark/pull/35489))
+- **News:** the News for 4 December ([#35285](https://github.com/FRIKKern/barkpark/pull/35285))
+
 **Friday 4 December.** Eight pull requests touched BarkUI's paths, two of them the News for 2 and 3 December. BarkUI got a neutral skin, pure ink on paper, and made it the default; later the same day the other five skins took their own colour back for the main action, the focus ring and a highlighted row. A highlighted row lost its edge bar, the slider became a solid disc on a solid rail, and Studio draws its main action and selected rows in ink. The check now fails by name a Tab stop whose ground, the colour behind it, cannot be read. [The full day](../../../docs/news/2026-12-04.md)
 - **Skins:** neutral is the default skin; evergreen, charple, ember, fjord and iris colour the main action, the ring and the highlighted row again; Studio draws in ink ([#34192](https://github.com/FRIKKern/barkpark/pull/34192), [#34743](https://github.com/FRIKKern/barkpark/pull/34743), [#34132](https://github.com/FRIKKern/barkpark/pull/34132))
 - **Look:** a highlighted row is its quiet fill alone, with no edge bar; the slider is a solid thumb on a solid rail in every state ([#34742](https://github.com/FRIKKern/barkpark/pull/34742), [#34744](https://github.com/FRIKKern/barkpark/pull/34744))
 - **Check and News:** a Tab stop whose ground cannot be read is red by name, where it was neither measured nor failed; the News for 2 and 3 December refreshed the board numbers ([#34182](https://github.com/FRIKKern/barkpark/pull/34182), [#34506](https://github.com/FRIKKern/barkpark/pull/34506), [#34507](https://github.com/FRIKKern/barkpark/pull/34507))
-
-**Thursday 3 December.** One BarkUI pull request merged. The check now fails by name a control or highlighted row whose ground, the colour behind it, could not be read; before, such a row passed in silence. A selftest row that could not fail on one half now goes red under a planted break, and decision 0006 says the focus ring is held on the base surface. All 22 parts read in under 240 s. [The full day](../../../docs/news/2026-12-03.md)
-- **Check:** an unread ground under a highlighted row or a control is red by name; the wrong-skip row can fail on both halves; 0006 says what the check reads ([#34114](https://github.com/FRIKKern/barkpark/pull/34114))
 <!-- news:end -->
 
 ## Where things stand

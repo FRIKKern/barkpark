@@ -1,0 +1,38 @@
+▣ Studio  [Structure]  Content > Posts                                            ⌗ default/default/production  s switch
+ Content                    │ Posts 4                    │ ○  Trail notes  [draft]                                     │
+────────────────────────────│────────────────────────────│───────────────────────────────────────────────────────────  │
+   Posts                  › │ ● Welcome to the park      │  Post  |  2 fields                                          │
+   Authors                › │     just now               │                                                             │
+  ────────────────────────  │ ○ Trail notes              │  TITLE                                                      │
+                            │     just now               │  ╭───────────────────────────────────────────────────╮      │
+                            │ ● Leash rules              │  │ Trail notes                                       │      │
+                            │     just now               │  ╰───────────────────────────────────────────────────╯      │
+                            │ ○ Winter hours             │                                                             │
+                            │     just now               │  BODY                                                       │
+                            │                            │  ╭───────────────────────────────────────────────────╮      │
+                            │                            │  │ Three loops, one creek.                           │      │
+                            │                            │  │                                                   │      │
+                            │                            │  │                                                   │      │
+                            │                            │  ╰───────────────────────────────────────────────────╯      │
+                            │                            │                                                             │
+                            │                            │ ─────────────────────────────────────────────────────────   │
+                            │                            │  Edited just now                        Ctrl+P publish      │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+                            │                            │                                                             │
+ j/k navigate  space mark  n new  y dup  R discard  D delete  / search  enter select  s scope  ? keys  esc back  q quit

@@ -100,6 +100,14 @@ func proseContent(attrs map[string]any) []any {
 	return nil
 }
 
+// blankInline reports whether rendered inline output shows no visible text:
+// empty or only Unicode White_Space once the styling escapes are gone. It is
+// the terminal twin of walk.ex's blank_paragraph_children?/1, which drops a
+// role paragraph (eyebrow, byline, ingress, pullquote) whose text trims to "".
+func blankInline(s string) bool {
+	return strings.TrimSpace(ansi.Strip(s)) == ""
+}
+
 // ── list ──────────────────────────────────────────────────────────────────────
 // Mirrors the email-branch list compose: per item a literal prefix ("N. " when
 // ordered, "• " otherwise) + the inline-rendered item, with a HANGING INDENT so

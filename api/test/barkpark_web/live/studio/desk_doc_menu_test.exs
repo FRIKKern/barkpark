@@ -175,7 +175,7 @@ defmodule BarkparkWeb.Studio.DeskDocMenuTest do
   # Sanity's "Discard changes": a draft over a published document can be
   # thrown away from the menu. The desk offered Publish, History, Duplicate
   # and Delete, and no way back to the published version but Delete.
-  describe "Discard draft" do
+  describe "Discard changes" do
     setup c do
       {:ok, _} = Content.publish_document(c.id, c.type, @dataset)
 
@@ -189,14 +189,17 @@ defmodule BarkparkWeb.Studio.DeskDocMenuTest do
       :ok
     end
 
-    test "a draft over a published document: the menus offer Discard draft", c do
+    test "a draft over a published document: the menus offer Discard changes, in Sanity's words",
+         c do
       view = open(c, c.type, c.id)
 
-      assert "Discard draft" in items(view), inspect(items(view))
-      assert "Discard draft" in items(view, @footer_menu), inspect(items(view, @footer_menu))
+      assert "Discard changes" in items(view), inspect(items(view))
+      assert "Discard changes" in items(view, @footer_menu), inspect(items(view, @footer_menu))
+      refute "Discard draft" in items(view)
     end
 
-    test "Discard draft asks first, then the published version is back", c do
+    test "Discard changes asks first in the desk's own dialog, then the published version is back",
+         c do
       view = open(c, c.type, c.id)
 
       BarkparkWeb.EditorPost.press_on(
@@ -204,13 +207,22 @@ defmodule BarkparkWeb.Studio.DeskDocMenuTest do
         element(view, ~s(#{@menu} [data-desk-doc-action="discard-draft"]))
       )
 
-      assert has_element?(view, "#discard-modal-dialog[role=dialog]")
+      # The TanStack Studio's `ConfirmDialog` (DocumentPane.tsx), the spec's
+      # (lifecycle.spec.ts J04) names: never the old Studio's modal.
+      dialog = ~s([data-pane-editing] [role=dialog][aria-modal=true][data-desk-dialog="discard"])
+      assert view |> element("#{dialog} h2") |> render() =~ "Discard changes?"
+
+      assert view |> element("#{dialog} .dk-dialog-body") |> render() =~
+               "Are you sure you want to discard all changes since last published?"
+
+      assert has_element?(view, ~s(#{dialog} button[data-modal-focus]), "Cancel")
+      refute has_element?(view, "#discard-modal-dialog")
       # Asked, not done.
       assert {:ok, %{}} = Content.get_document("drafts." <> c.id, c.type, @dataset)
 
       BarkparkWeb.EditorPost.press_on(
         view,
-        element(view, "#discard-modal-dialog [data-test-id=confirm-discard]")
+        element(view, ~s(#{dialog} button[data-desk-confirm="discard"]), "Discard changes")
       )
 
       assert poll(view, fn ->
@@ -221,29 +233,29 @@ defmodule BarkparkWeb.Studio.DeskDocMenuTest do
       assert {:ok, %{title: "Here"}} = Content.get_document(c.id, c.type, @dataset)
       # Still the desk, on the same document, now the published version.
       render_async(view, 5_000)
-      refute has_element?(view, "#discard-modal-dialog")
+      refute has_element?(view, dialog)
 
       title = ~s([data-pane-editing] #editor-form input[name="doc[title]"][value="Here"])
       assert poll(view, fn -> has_element?(view, title) end), "the form kept the discarded draft"
 
-      refute "Discard draft" in items(view)
+      refute "Discard changes" in items(view)
     end
 
-    test "a draft made by typing in the open document: Discard draft is offered", c do
+    test "a draft made by typing in the open document: Discard changes is offered", c do
       {:ok, _} = Content.discard_draft(c.id, c.type, @dataset)
       view = open(c, c.type, c.id)
-      refute "Discard draft" in items(view)
+      refute "Discard changes" in items(view)
 
       view |> element("#editor-form") |> render_change(%{"doc" => %{"title" => "Typed"}})
       render_async(view, 5_000)
 
-      assert poll(view, fn -> "Discard draft" in items(view) end), inspect(items(view))
+      assert poll(view, fn -> "Discard changes" in items(view) end), inspect(items(view))
     end
   end
 
-  test "control: a document never published has no Discard draft", c do
+  test "control: a document never published has no Discard changes", c do
     view = open(c, c.type, c.id)
-    refute "Discard draft" in items(view)
+    refute "Discard changes" in items(view)
     refute has_element?(view, ~s([data-desk-doc-action="discard-draft"]))
   end
 

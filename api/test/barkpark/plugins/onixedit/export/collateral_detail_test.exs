@@ -3,7 +3,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
   `<CollateralDetail>` writes a book's prizes as `<Prize>`, after every
   `<SupportingResource>`, and its cited content (reviews, bestseller lists)
   as `<CitedContent>`, between `<TextContent>` and `<SupportingResource>`;
-  the importer reads both back.
+  a resource version carries its features and date. The importer reads all
+  of it back.
 
   Pure unit tests; the XSD gate needs `xmllint` (CI installs libxml2-utils).
   """
@@ -162,6 +163,44 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
     end
   end
 
+  @cover_version %{
+    "resourceForm" => "02",
+    "resourceVersionFeatures" => [
+      %{"resourceVersionFeatureType" => "02", "featureValue" => "1600"},
+      %{"resourceVersionFeatureType" => "03", "featureValue" => "2400"}
+    ],
+    "resourceLink" => "https://api.barkpark.cloud/c.jpg",
+    "contentDate" => %{"contentDateRole" => "17", "date" => "2026-02-14"}
+  }
+
+  defp versions_path, do: ["supportingResources", Access.at(0), "resourceVersions"]
+
+  defp with_cover_version, do: with_version(@cover_version)
+
+  defp with_version(version), do: put_in(with_resource_and_prize(), versions_path(), [version])
+
+  describe "ResourceVersion features and date" do
+    test "a cover's pixel size and last-updated date are written in XSD order" do
+      out = xml(book(with_cover_version()))
+
+      assert out =~
+               ~r|<ResourceVersion>\s*<ResourceForm>02</ResourceForm>\s*<ResourceVersionFeature>\s*<ResourceVersionFeatureType>02</ResourceVersionFeatureType>\s*<FeatureValue>1600</FeatureValue>\s*</ResourceVersionFeature>\s*<ResourceVersionFeature>\s*<ResourceVersionFeatureType>03</ResourceVersionFeatureType>\s*<FeatureValue>2400</FeatureValue>\s*</ResourceVersionFeature>\s*<ResourceLink>https://api.barkpark.cloud/c.jpg</ResourceLink>\s*<ContentDate>\s*<ContentDateRole>17</ContentDateRole>\s*<Date>20260214</Date>\s*</ContentDate>\s*</ResourceVersion>|
+    end
+
+    test "a feature with no type is dropped" do
+      version = %{@cover_version | "resourceVersionFeatures" => [%{"featureValue" => "1600"}]}
+      out = xml(book(with_version(version)))
+      refute out =~ "<ResourceVersionFeature>"
+      assert out =~ "<ResourceLink>https://api.barkpark.cloud/c.jpg</ResourceLink>"
+    end
+
+    test "the importer reads the features and the date back" do
+      {:ok, [imported | _]} = Importer.parse(xml(book(with_cover_version())))
+
+      assert get_in(imported, ["collateralDetail" | versions_path()]) == [@cover_version]
+    end
+  end
+
   describe "Prize — real XSD gate" do
     setup do
       if System.find_executable("xmllint") do
@@ -190,6 +229,11 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetailTest do
     test "a book with a cited review between TextContent and SupportingResource passes the XSD" do
       collateral = Map.put(with_resource_and_prize(), "citedContents", [@cited])
       assert {:ok, _iodata} = Export.to_iodata(book(collateral))
+    end
+
+    @tag :validator
+    test "a cover with pixel-size features and a last-updated date passes the XSD" do
+      assert {:ok, _iodata} = Export.to_iodata(book(with_cover_version()))
     end
   end
 end

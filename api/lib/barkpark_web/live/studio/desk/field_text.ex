@@ -62,13 +62,14 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
 
   # A list of plain values: a comma list. A list of objects: a line each.
   defp plain(list, field) when is_list(list) do
-    of = item_field(field)
-
     if Enum.all?(list, &(not is_map(&1) and not is_list(&1))) do
+      of = item_field(field, nil)
       list |> Enum.map(&text(&1, of)) |> Enum.reject(&(&1 == "")) |> Enum.join(", ")
     else
       list
-      |> Enum.map(fn item -> item |> text(of) |> String.replace("\n", ", ") end)
+      |> Enum.map(fn item ->
+        item |> text(item_field(field, item)) |> String.replace("\n", ", ")
+      end)
       |> Enum.reject(&(&1 == ""))
       |> Enum.join("\n")
     end
@@ -94,9 +95,19 @@ defmodule BarkparkWeb.Studio.Desk.FieldText do
 
   defp plain(value, _field), do: Jason.encode!(value, pretty: true)
 
-  defp item_field(%{"of" => [%{} = of | _]}), do: of
-  defp item_field(%{"of" => %{} = of}), do: of
-  defp item_field(_field), do: %{}
+  # An item's own member type: the one whose name or type is the item's
+  # `_type`, else the first.
+  defp item_field(%{"of" => [%{} = first | _] = of}, item) do
+    Enum.find(of, first, &member?(&1, item))
+  end
+
+  defp item_field(%{"of" => %{} = of}, _item), do: of
+  defp item_field(_field, _item), do: %{}
+
+  defp member?(%{} = member, %{"_type" => type}) when is_binary(type),
+    do: member["name"] == type or member["type"] == type
+
+  defp member?(_member, _item), do: false
 
   # "metaTitle" or "meta_title" as "Meta title".
   defp label(name) do
