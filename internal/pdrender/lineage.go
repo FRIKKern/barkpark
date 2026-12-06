@@ -46,7 +46,7 @@ func (lineageRenderer) Render(b Block, ctx RenderCtx) []string {
 			if unit := sanitizeText(strings.TrimSpace(attrStr(n, "unit"))); unit != "" {
 				line += ctx.Theme.Dim.Render(" " + unit)
 			}
-			out = append(out, line)
+			out = append(out, wrapLines(line, w)...)
 		}
 		if body := sanitizeText(strings.TrimSpace(attrStr(n, "body"))); body != "" {
 			out = append(out, wrapLines(ctx.Theme.Body.Render(body), w)...)

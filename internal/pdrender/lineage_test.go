@@ -102,3 +102,28 @@ func TestLineageRendererInvalidRefRendersNothing(t *testing.T) {
 		t.Fatalf("invalid source ref must render no kilde, got:\n%s", got)
 	}
 }
+
+// TestLineageRendererWrapsLongValue pins the width law on the value line: a
+// value and unit wider than the terminal wrap inside it (as the overline,
+// title and body do) and lose no words.
+func TestLineageRendererWrapsLongValue(t *testing.T) {
+	const width = 30
+	reg := testRegistry()
+	b := Block{Type: "lineage", Attrs: map[string]any{
+		"nodes": []any{map[string]any{
+			"title": "Scaffy",
+			"value": "1 234 567",
+			"unit":  "commits merged across every repository in the fleet",
+		}},
+	}}
+	lines := reg.Render(b, RenderCtx{Width: width, Theme: DarkTheme(), Profile: NoColor})
+	for i, line := range lines {
+		if wd := ansi.StringWidth(line); wd > width {
+			t.Fatalf("line %d is %d cells wide, over width %d: %q", i, wd, width, ansi.Strip(line))
+		}
+	}
+	got := strings.Join(strings.Fields(ansi.Strip(strings.Join(lines, " "))), " ")
+	if !strings.Contains(got, "1 234 567 commits merged across every repository in the fleet") {
+		t.Fatalf("wrapped value lost text, got:\n%s", got)
+	}
+}
