@@ -299,6 +299,22 @@ defmodule Barkpark.Plugins.Tickets.ThreadTest do
       assert length(mine) == 2
       assert Enum.all?(mine, &(&1.content["key_id"] == key.id))
     end
+
+    # More tickets than one page: a key's OLDER tickets must still list (the
+    # key filter runs in the query, not over the workspace's newest page), and
+    # every page is read. `limit:` lowers the page size so the fixture stays
+    # small; production pages at 1,000.
+    test "list_for_key finds a key's older tickets past one page", %{ws: ws, key: key} do
+      for n <- 1..3, do: {:ok, _} = Thread.create(key, %{subject: "mine #{n}", body: "x"})
+
+      other = mk_key(ws, "Busy")
+      for n <- 1..4, do: {:ok, _} = Thread.create(other, %{subject: "theirs #{n}", body: "x"})
+
+      mine = Thread.list_for_key(key, limit: 2)
+      subjects = mine |> Enum.map(& &1.content["subject"]) |> Enum.sort()
+      assert subjects == ["mine 1", "mine 2", "mine 3"]
+      assert Enum.all?(mine, &(&1.content["key_id"] == key.id))
+    end
   end
 
   # ── Operator listing: the project-null seam ──────────────────────────────
@@ -334,6 +350,24 @@ defmodule Barkpark.Plugins.Tickets.ThreadTest do
       # must resolve too, not 404.
       id = Content.published_id(doc.doc_id)
       assert {:ok, %Document{}} = Thread.get_for_operator(id, @dataset, project_scoped)
+    end
+  end
+
+  describe "operator listing pages past the first page" do
+    test "list_for_operator reads every page and stays in its workspace", %{ws: ws, key: key} do
+      for n <- 1..5, do: {:ok, _} = Thread.create(key, %{subject: "t#{n}", body: "x"})
+
+      foreign_ws = TenancyFixtures.create_workspace!()
+      foreign = mk_key(foreign_ws, "Elsewhere")
+      {:ok, _} = Thread.create(foreign, %{subject: "foreign", body: "x"})
+
+      subjects =
+        @dataset
+        |> Thread.list_for_operator(workspace_id: ws.id, limit: 2)
+        |> Enum.map(& &1.content["subject"])
+        |> Enum.sort()
+
+      assert subjects == ["t1", "t2", "t3", "t4", "t5"]
     end
   end
 

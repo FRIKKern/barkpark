@@ -16324,3 +16324,18 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "No unpublished changes"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_menu.ex lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Are you sure you want to discard all changes since last published?"
+msgstr ""

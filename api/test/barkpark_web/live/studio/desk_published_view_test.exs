@@ -145,6 +145,16 @@ defmodule BarkparkWeb.Studio.DeskPublishedViewTest do
     assert title_value(view) == "Draft title"
   end
 
+  # task-9001d119a500e035: a split URL holds a raw `|`, which `URI.new/1`
+  # refused, so the page read the perspective as drafts.
+  test "a split pane at ?perspective=published shows the published version", c do
+    id = doc!(c, %{"title" => "Pub title", "summary" => "Pub sum"}, %{"title" => "Draft title"})
+
+    view = open(c, "#{c.type};#{id}|,?perspective=published")
+    assert has_element?(view, @form)
+    assert title_value(view, @form) == "Pub title"
+  end
+
   test "Unpublish keeps the form, empty and read-only, says Unpublished just now, and keeps the draft as stored",
        c do
     id =

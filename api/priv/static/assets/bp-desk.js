@@ -1198,7 +1198,7 @@
         var to = Math.min(rows.length - 1, Math.max(0, rows.indexOf(row) + step));
         e.preventDefault();
         if (step !== 1 || !hook._owed || hook._owed.row !== row) hook._forgive();
-        if (Math.abs(step) === Infinity && window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.edge(row, step > 0)) return; // a long list's own ends
+        if (window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.key(row, step, rows[to] === row)) return; // a long list's ends, rows not drawn
         // J41: past the last row of a list that is reading more (its
         // `.dk-list-more` room is there), the steps are owed and taken once
         // the rows land, as on a loaded list.
@@ -1638,7 +1638,8 @@
           doc.removeEventListener("pointerdown", interrupt, true);
         };
         var isGone = function (row) {
-          var id = decodeURIComponent(row.getAttribute("href") || "").split(/[;|]/).pop().split(",")[0];
+          // The href may keep the page's ?perspective=published.
+          var id = decodeURIComponent((row.getAttribute("href") || "").split("?")[0]).split(/[;|]/).pop().split(",")[0];
           return id === gone || id === "drafts." + gone;
         };
         doc.addEventListener("keydown", interrupt, true);

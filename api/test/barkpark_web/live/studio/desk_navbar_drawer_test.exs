@@ -149,6 +149,11 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
                "/_desk"
 
       assert PerspectivePicker.href(nil, :drafts) == nil
+
+      # A split pane's raw `|`, which `URI.new/1` refuses (task-9001d119a500e035).
+      split = "http://x.test/_desk/post;a|,?perspective=published"
+      assert PerspectivePicker.href(split, :drafts) == "/_desk/post;a|,"
+      assert PerspectivePicker.href(split, :published) == "/_desk/post;a|,?perspective=published"
     end
   end
 

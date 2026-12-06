@@ -13,8 +13,8 @@ name: ci
 #              and therefore deliberately NOT judged), and `Decide`.
 #              These were five jobs until the CI fold (task-71872f03e2739f61);
 #              see the job's own header for why and what did not change.
-#   golden-rule-8-guard — selftest for the LOCAL post-checkout observer of
-#              Golden Rule 8. Unfiltered; not in the required set.
+#   (moved) the Golden Rule 8 observer selftest runs as steps of pr-meta.yml's
+#              `PR meta gates` job since 2026-12-06, on every PR and every main push.
 #
 # ── THE SKIP SHIM (transplanted from cloud.yml / console-harness.yml) ────────
 #
@@ -687,38 +687,3 @@ jobs:
             echo "::notice title=Web gate: green — nothing ran::NOTHING WEB RAN on this head.%0AWeb gate is green because this diff touched none of its declared path sets, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0AGreen here means NOT APPLICABLE to this diff. Read it as 'no web job executed', never as 'the web suite passed'."
           fi
           echo "Web gate: every upstream step either succeeded or was legitimately not dispatched."
-
-  golden-rule-8-guard:
-    # DELIBERATELY UNFILTERED, like path-escape above. The subject is a LOCAL
-    # git hook: CI can never observe the violation it watches for (a branch
-    # switch in someone's working copy produces no ref on origin), so the only
-    # thing CI can honestly assert is that the observer still works. That is
-    # exactly the selftest — and a harness nobody runs is not a ratchet.
-    #
-    # NOT in the required set (.github/required-checks.json names only Cloud
-    # gate / Console gate / Elixir gate / PR references an active task), so this
-    # reds its own check run and cannot block a merge.
-    name: Golden Rule 8 observer (selftest)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      # 12 arms in one temp repo: 5 that must FIRE on a branch switch in a
-      # primary checkout (switch / checkout / -b / detached / `git -C`), and 7
-      # that must stay QUIET (worktree add, switches inside a linked worktree,
-      # file checkouts, a re-checkout of main, an unrelated clone). The quiet
-      # arms are the load-bearing ones: a guard that shouts at legitimate work
-      # gets deleted by the next agent, and then it guards nothing.
-      - name: The observer must be able to fire, and must stay quiet otherwise
-        run: bash scripts/main-checkout-branch-guard.sh --selftest
-
-      # The shim must actually reach the guard. A hook that silently exits 0
-      # because it cannot find its script is the quietest possible failure.
-      - name: The .githooks/post-checkout shim resolves to the guard
-        run: |
-          set -euo pipefail
-          test -x .githooks/post-checkout
-          test -x scripts/main-checkout-branch-guard.sh
-          grep -q 'main-checkout-branch-guard.sh' .githooks/post-checkout
-          echo "shim -> guard: OK"
-
