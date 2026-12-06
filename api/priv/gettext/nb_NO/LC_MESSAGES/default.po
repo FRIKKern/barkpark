@@ -16326,3 +16326,58 @@ msgstr "Publisert %{ago}"
 #, elixir-autogen, elixir-format
 msgid "No unpublished changes"
 msgstr "Ingen upubliserte endringer"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries"
+msgstr "Lagrede spørringer"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Save query"
+msgstr "Lagre spørring"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Search queries"
+msgstr "Søk i spørringer"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries are kept for a signed-in editor."
+msgstr "Lagrede spørringer tas vare på for en innlogget redaktør."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query actions"
+msgstr "Spørringshandlinger"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Load query %{title}"
+msgstr "Last spørring %{title}"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Personal"
+msgstr "Personlig"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Update"
+msgstr "Oppdater"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query saved"
+msgstr "Spørringen er lagret"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query already saved"
+msgstr "Spørringen er allerede lagret"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Error saving query"
+msgstr "Feil ved lagring av spørring"

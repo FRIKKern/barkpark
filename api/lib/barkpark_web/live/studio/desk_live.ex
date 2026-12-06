@@ -68,6 +68,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.Vision
   alias BarkparkWeb.Studio.Desk.VisionListen
+  alias BarkparkWeb.Studio.Desk.VisionSaved
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
   alias BarkparkWeb.Studio.StudioLive.LeaveAsk
@@ -210,7 +211,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
            desk_tool: :vision,
            page_title: gettext("Vision"),
            vision_datasets: Vision.datasets(socket.assigns)
-         )}
+         )
+         |> then(&assign(&1, vision_saved: VisionSaved.mount(&1)))}
 
       true ->
         follow(params, uri, socket)
@@ -283,6 +285,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         desk_uri: uri,
         desk_tool: nil,
         vision_datasets: [],
+        vision_saved: nil,
         titles: titles,
         page_title: titles[last.id] || kept_title(socket.assigns, last) || last.title
       )
@@ -606,6 +609,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("vision-listen-" <> _ = event, params, socket),
     do: VisionListen.handle_event(event, params, socket)
 
+  # Vision's saved queries (`VisionSaved`).
+  def handle_event("vision-saved-" <> _ = event, params, socket),
+    do: VisionSaved.handle_event(event, params, socket)
+
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).
   def handle_event(event, params, socket),
@@ -923,6 +930,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         datasets={@vision_datasets}
         scope_prefix={@scope_prefix}
       />
+      <VisionSaved.panel :if={@desk_tool == :vision and @vision_saved} saved={@vision_saved} />
       <%!-- One loop, so the panes are in the page in chain order: the layout
             and the keys read that order. --%>
       <%= for view <- @desk_panes, @desk_tool != :vision do %>
