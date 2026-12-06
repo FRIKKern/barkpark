@@ -87,6 +87,14 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
 
   defp one_tab(cells), do: [%{"name" => "Data", "cells" => cells}]
 
+  defp mutate!(mutations, doc) do
+    assert {:ok, _} =
+             Content.apply_mutations(mutations, @dataset,
+               source: :api,
+               workspace_id: doc.workspace_id
+             )
+  end
+
   # Presence-free async re-renders — retry briefly instead of sleeping.
   defp eventually(fun, tries \\ 100)
   defp eventually(fun, 0), do: fun.()
@@ -613,6 +621,37 @@ defmodule BarkparkWeb.SheetsReaderLiveTest do
 
       {:ok, view, _html} = live(conn, "/sheets/rdr-untitled")
       assert page_title(view) == "rdr-untitled · Barkpark"
+    end
+
+    # Both writes go through `Content.apply_mutations/3` (the /v1/data/mutate
+    # door): a direct Content call queues its broadcast under the SQL sandbox
+    # and never delivers it, so the open reader would never hear of it.
+    test "an open reader leaves a sheet once it is unpublished", %{conn: conn} do
+      create_draft!("rdr-unpub", one_tab(%{"A1" => %{"v" => "was public"}}))
+      doc = publish!("rdr-unpub")
+
+      {:ok, view, html} = live(conn, "/sheets/rdr-unpub")
+      assert html =~ ~s(data-v="was public")
+
+      mutate!([%{"unpublish" => %{"id" => "rdr-unpub", "type" => "sheet"}}], doc)
+
+      assert_redirect(view, "/sheets/rdr-unpub", 1_000)
+    end
+
+    test "a published rename moves the open reader's page title", %{conn: conn} do
+      create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "Old Name"})
+      doc = publish!("rdr-rename")
+
+      {:ok, view, _html} = live(conn, "/sheets/rdr-rename")
+      assert page_title(view) == "Old Name · Barkpark"
+
+      create_draft!("rdr-rename", one_tab(%{"A1" => %{"v" => "x"}}), %{"title" => "New Name"})
+      mutate!([%{"publish" => %{"id" => "rdr-rename", "type" => "sheet"}}], doc)
+
+      eventually(fn ->
+        assert render(view) =~ "New Name"
+        assert page_title(view) == "New Name · Barkpark"
+      end)
     end
 
     test "the reader layout ships the print + mobile stylesheets and styles every emitted sheet-* class",
