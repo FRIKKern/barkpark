@@ -42,6 +42,43 @@ defmodule Barkpark.Plugins.Registry.PluginCallbacks do
   `:skip` and the chain continues. The host never crashes because a
   preview renderer exploded mid-edit.
   """
+  @doc """
+  First-wins resolver for the sandbox host (`BarkparkWeb.Plugs.SandboxHost`).
+  Walks the registered plugins in load order and returns the first module a
+  plugin's `sandbox_host_handler/0` names, when that module is loaded and
+  exports `serve/2`. `nil` when none does: the plug then answers 404, so a
+  sandbox host with no handler still never reaches Studio.
+
+  Defensive like the other first-wins resolvers: a raising callback counts as
+  `nil` and the walk goes on.
+  """
+  @spec collect_sandbox_host_handler() :: module() | nil
+  def collect_sandbox_host_handler do
+    Enum.find_value(ResolverChain.load_ordered_plugins(), fn entry ->
+      safe_sandbox_host_handler(entry.module)
+    end)
+  end
+
+  defp safe_sandbox_host_handler(module) do
+    with true <- Code.ensure_loaded?(module),
+         true <- function_exported?(module, :sandbox_host_handler, 0),
+         handler when is_atom(handler) and not is_nil(handler) <- module.sandbox_host_handler(),
+         true <- Code.ensure_loaded?(handler),
+         true <- function_exported?(handler, :serve, 2) do
+      handler
+    else
+      _ -> nil
+    end
+  rescue
+    e ->
+      Logger.warning(
+        "[Plugins.Registry] #{inspect(module)}.sandbox_host_handler/0 raised: " <>
+          Exception.message(e)
+      )
+
+      nil
+  end
+
   @spec collect_content_renderer(String.t(), map(), map()) :: {:ok, iodata()} | :none
   def collect_content_renderer(doc_type, content, ctx \\ %{})
       when is_binary(doc_type) and is_map(content) and is_map(ctx) do

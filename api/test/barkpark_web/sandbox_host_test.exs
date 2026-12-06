@@ -1,0 +1,56 @@
+defmodule BarkparkWeb.SandboxHostTest do
+  @moduledoc "The sandbox host family matcher (`BarkparkWeb.SandboxHost`)."
+  use ExUnit.Case, async: true
+
+  alias BarkparkWeb.SandboxHost
+
+  @suffix "media.guerrilla.barkpark.cloud"
+
+  test "the suffix comes from a `{label}.` template and refuses a bare TLD" do
+    assert SandboxHost.suffix("{label}.media.guerrilla.barkpark.cloud") == @suffix
+    assert SandboxHost.suffix("{label}.barkpark.media") == "barkpark.media"
+    assert SandboxHost.suffix("{label}.Media.Example.COM.") == "media.example.com"
+    assert SandboxHost.suffix("{label}.com") == nil
+    assert SandboxHost.suffix("media.{label}.example.com") == nil
+    assert SandboxHost.suffix("{label}.bad_label.example.com") == nil
+    assert SandboxHost.suffix(nil) == nil
+  end
+
+  test "one DNS label under the suffix is a page" do
+    assert SandboxHost.match("k3x9abc.media.guerrilla.barkpark.cloud", @suffix) ==
+             {:page, "k3x9abc"}
+
+    assert SandboxHost.match("K3X9ABC.Media.Guerrilla.Barkpark.Cloud.", @suffix) ==
+             {:page, "k3x9abc"}
+
+    assert SandboxHost.match("a-b.media.guerrilla.barkpark.cloud", @suffix) == {:page, "a-b"}
+  end
+
+  test "the parent and any deeper or malformed name are part of the family, never Studio" do
+    assert SandboxHost.match(@suffix, @suffix) == :parent
+    assert SandboxHost.match("a.b.media.guerrilla.barkpark.cloud", @suffix) == :other
+    assert SandboxHost.match("-a.media.guerrilla.barkpark.cloud", @suffix) == :other
+    assert SandboxHost.match("a_b.media.guerrilla.barkpark.cloud", @suffix) == :other
+    assert SandboxHost.match(".media.guerrilla.barkpark.cloud", @suffix) == :other
+  end
+
+  test "Studio and look-alikes do not match" do
+    assert SandboxHost.match("guerrilla.barkpark.cloud", @suffix) == :nomatch
+    assert SandboxHost.match("evilmedia.guerrilla.barkpark.cloud", @suffix) == :nomatch
+    assert SandboxHost.match("media.guerrilla.barkpark.cloud.evil.com", @suffix) == :nomatch
+    assert SandboxHost.match("localhost", @suffix) == :nomatch
+    assert SandboxHost.match(nil, @suffix) == :nomatch
+    assert SandboxHost.match("anything", nil) == :nomatch
+  end
+
+  test "the configured family (test env: {label}.media.localhost)" do
+    assert SandboxHost.match("abc.media.localhost") == {:page, "abc"}
+    assert SandboxHost.match("localhost") == :nomatch
+    assert SandboxHost.host_for("abc") == "abc.media.localhost"
+    assert SandboxHost.host_for("a.b") == nil
+    assert SandboxHost.origin?("https://abc.media.localhost")
+    assert SandboxHost.origin?("http://abc.media.localhost:4000")
+    refute SandboxHost.origin?("http://localhost:4000")
+    refute SandboxHost.origin?("null")
+  end
+end

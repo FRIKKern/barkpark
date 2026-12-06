@@ -1,0 +1,91 @@
+defmodule BarkparkWeb.Plugs.SandboxHostTest do
+  @moduledoc """
+  A request for the sandbox host family never reaches Studio, the API, the
+  static files or the session, and never gets a cookie.
+  """
+  use BarkparkWeb.ConnCase, async: true
+
+  alias BarkparkWeb.Plugs.SandboxHost
+
+  defmodule CookieHandler do
+    @moduledoc false
+    import Plug.Conn
+
+    def serve(conn, label) do
+      conn
+      |> put_resp_cookie("leak", "x", domain: ".localhost")
+      |> put_resp_header("set-cookie", "raw=1; Domain=.localhost")
+      |> put_resp_header("content-security-policy", "sandbox allow-scripts; default-src 'none'")
+      |> send_resp(200, "page " <> label)
+    end
+  end
+
+  defmodule SilentHandler do
+    @moduledoc false
+    def serve(conn, _label), do: conn
+  end
+
+  defp frame(path, host \\ "abc.media.localhost") do
+    %{scoped_conn() | host: host} |> get(path)
+  end
+
+  test "Studio, login, the API, static assets and the root all 404 on a page host" do
+    for path <- ["/", "/studio", "/login", "/v1/capabilities", "/assets/app.js", "/favicon.ico"] do
+      conn = frame(path)
+      assert conn.status == 404, "#{path} answered #{conn.status} on the sandbox host"
+      assert conn.resp_body == "Not found."
+      assert get_resp_header(conn, "set-cookie") == [], "#{path} set a cookie"
+      assert get_resp_header(conn, "content-security-policy") == [SandboxHost.floor_csp()]
+      assert get_resp_header(conn, "x-content-type-options") == ["nosniff"]
+    end
+  end
+
+  test "the parent media host and deeper names 404 too" do
+    for host <- ["media.localhost", "a.b.media.localhost", "a_b.media.localhost"] do
+      conn = frame("/studio", host)
+      assert conn.status == 404, "#{host} answered #{conn.status}"
+      assert get_resp_header(conn, "set-cookie") == []
+    end
+  end
+
+  test "Studio on its own host is untouched" do
+    conn = %{scoped_conn() | host: "localhost"} |> get("/login")
+    refute conn.status == 404
+  end
+
+  test "a handler's cookies are stripped and its own CSP is kept" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/t/x/v/1/index.html")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: CookieHandler)
+
+    assert conn.halted
+    assert conn.status == 200
+    assert conn.resp_body == "page abc"
+    assert get_resp_header(conn, "set-cookie") == []
+
+    assert get_resp_header(conn, "content-security-policy") == [
+             "sandbox allow-scripts; default-src 'none'"
+           ]
+  end
+
+  test "a handler that sends nothing still 404s and halts" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/x")
+      |> Map.put(:host, "abc.media.localhost")
+      |> SandboxHost.call(handler: SilentHandler)
+
+    assert conn.halted
+    assert conn.status == 404
+  end
+
+  test "a non-sandbox host passes through without a halt" do
+    conn =
+      Phoenix.ConnTest.build_conn(:get, "/studio")
+      |> Map.put(:host, "localhost")
+      |> SandboxHost.call(handler: CookieHandler)
+
+    refute conn.halted
+    assert conn.state == :unset
+  end
+end

@@ -2022,6 +2022,22 @@ defmodule BarkparkWeb.Router do
     plugin_routes(scope: :public_root)
   end
 
+  # ── Plugin-contributed routes — top-level browser session (`auth: :browser_root`) ─
+  # CONTROLLER routes at the host's top level on the plain `:browser` pipeline:
+  # the session (so the controller can see who is signed in), CSRF, the
+  # Strict-cookie bounce and the Studio CSP. The controller owns its auth check
+  # and REPLACES the CSP it needs (the Barkifact shell at `/a/:page` adds a
+  # `frame-src` for the sandbox host, `BarkparkWeb.SandboxHost`). Unlike
+  # `:public_root` there is no reader CSP, and unlike `:admin` there is no
+  # Studio live_session or admin gate. Expands to nothing until a plugin
+  # declares a `:browser_root` route. Same no-alias rationale as the other
+  # plugin scopes.
+  scope "/" do
+    pipe_through(:browser)
+
+    plugin_routes(scope: :browser_root)
+  end
+
   # A public page with no workspace speaks the browser's language (the finder;
   # lead ruling, run 8). See BarkparkWeb.AcceptLanguage.
   pipeline :accept_locale do

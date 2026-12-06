@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Router.Plugins do
   | `:public_root` | `:public_root`        | `pipe_through :browser`; macro emits a per-route `live_session` with the spec's `root_layout:` |
   | `:public_api` | `:public_api`          | `pipe_through :public_api` (JSON, NO auth, `PublicCors`; controller routes), under `/v1/plugins` |
   | `:github_webhook` | `:github_webhook`  | `pipe_through :github_webhook` (JSON + `GithubWebhookSignature` HMAC gate; controller routes), under `/v1/plugins` |
+  | `:browser_root` | `:browser_root`    | `pipe_through :browser` (session, CSRF, bounce, Studio CSP), mounted at the host top level (controller routes only; the controller replaces the CSP it needs) |
 
   The `:ingest` bucket gates controller routes with the shared-secret ingest
   token (`RequireIngestToken`) instead of an `api_tokens` bearer — for ingest
@@ -180,6 +181,8 @@ defmodule BarkparkWeb.Router.Plugins do
                            (carry a `root_layout:` opt; each is wrapped in its
                            own live_session applying that layout)
     * `:github_webhook`  — routes that opted in to `auth: :github_webhook`
+    * `:browser_root`    — routes that opted in to `auth: :browser_root`
+                           (top-level browser session, controller routes)
                            (HMAC-gated inbound GitHub webhook, under `/v1/plugins`)
 
   Reads `Barkpark.Plugins.Registry.collect_routes/1` at compile time
@@ -202,10 +205,11 @@ defmodule BarkparkWeb.Router.Plugins do
              :ingest,
              :public_root,
              :public_api,
-             :github_webhook
+             :github_webhook,
+             :browser_root
            ] do
       raise ArgumentError,
-            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook, got #{inspect(scope)}"
+            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook | :browser_root, got #{inspect(scope)}"
     end
 
     ctx = %{scope: scope, phase: :compile}

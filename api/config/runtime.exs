@@ -1608,6 +1608,12 @@ if config_env() == :prod do
   # genuinely HTTP-only (PHX_SCHEME=http) this stays false and the cookie is sent
   # as today; the moment TLS is fronted (PHX_SCHEME=https) it tightens.
   config :barkpark, :session_secure, scheme == "https"
+
+  # The sandbox host family (BarkparkWeb.SandboxHost): `<label>.media.<host>`,
+  # where Barkifact pages run, one origin per page. Derived from PHX_HOST so
+  # every box reserves it; BARKPARK_SANDBOX_HOST (end of this file) overrides,
+  # e.g. `{label}.barkpark.media` once that domain exists.
+  config :barkpark, :sandbox_host, "{label}.media.#{host}"
   config :barkpark, :capabilities_base_url, "#{scheme}://#{host}"
 
   config :barkpark, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
@@ -2085,6 +2091,23 @@ end
 case System.get_env("BARKPARK_MAX_DOCUMENT_BYTES") do
   value when is_binary(value) and value != "" ->
     config :barkpark, :max_document_bytes, String.to_integer(String.trim(value))
+
+  _ ->
+    :ok
+end
+
+# THE SANDBOX HOST FAMILY (BarkparkWeb.SandboxHost, Barkifact decision
+# 2026-12-06). A host template with one `{label}` as its first label; requests
+# for those hosts never reach Studio. Prod derives `{label}.media.<PHX_HOST>`
+# above; this wins in every env. `off` turns the family off.
+#
+#   BARKPARK_SANDBOX_HOST={label}.media.ws.localhost
+case System.get_env("BARKPARK_SANDBOX_HOST") do
+  "off" ->
+    config :barkpark, :sandbox_host, nil
+
+  value when is_binary(value) and value != "" ->
+    config :barkpark, :sandbox_host, String.trim(value)
 
   _ ->
     :ok

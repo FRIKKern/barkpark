@@ -103,7 +103,8 @@ defmodule BarkparkWeb.Plugs.PluginRouteGuard do
     :ingest,
     :public_root,
     :public_api,
-    :github_webhook
+    :github_webhook,
+    :browser_root
   ]
 
   @private_key :barkpark_plugin_route

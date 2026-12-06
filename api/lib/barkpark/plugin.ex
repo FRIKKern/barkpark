@@ -577,7 +577,7 @@ defmodule Barkpark.Plugin do
 
   `opts` is a keyword list. Recognised keys:
 
-    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :public_root` —
+    * `auth: :admin | :ops | :public | :none | :api | :token | :token_root | :ticket_key | :ingest | :public_root | :browser_root` —
       auth gate (defaults to `:admin`). Buckets the route into the matching
       `plugin_routes/1` scope: `:admin` under `/studio`, `:ops` under `/admin`,
       `:public`/`:none` under `/studio` with no gate, `:api` under
@@ -590,7 +590,10 @@ defmodule Barkpark.Plugin do
       RequireTicketKey (the low-trust ticket-key tier),
       `:ingest` under `/v1/plugins` with the RequireIngestToken pipeline,
       `:public_root` at the host's top-level scope with the spec's own
-      `root_layout:`.
+      `root_layout:`, `:browser_root` at the host's top-level scope on the
+      `:browser` pipeline (session, CSRF, the Studio CSP) for CONTROLLER
+      routes that own their response headers (the Barkifact shell at
+      `/a/:page`).
     * `root_layout: {module, atom}` — REQUIRED for `:public_root` routes; the
       full-document root layout applied via a per-route live_session.
     * `as: atom()` — Phoenix route name (`Routes.<as>_path/2`).
@@ -1166,6 +1169,24 @@ defmodule Barkpark.Plugin do
   """
   @callback owned_schema_types() :: [String.t()]
 
+  @doc """
+  The module that serves the sandbox host for this plugin, or `nil` (the
+  default).
+
+  The sandbox host is a hostname family that serves untrusted bytes and never
+  Studio: `<label>.media.<host>` by default (`BarkparkWeb.SandboxHost`).
+  `BarkparkWeb.Plugs.SandboxHost` answers every request for it before the
+  session, the static files or the router run, and calls the FIRST handler a
+  plugin declares here as `handler.serve(conn, label)`. The handler must send
+  a response; it never sees a session, and any `set-cookie` it adds is
+  stripped. With no handler the host answers 404.
+
+  The handler owns its own checks (enablement per workspace, capability
+  tokens, headers). It runs before `Plug.Parsers`, so it reads only the path,
+  the query and the headers.
+  """
+  @callback sandbox_host_handler() :: module() | nil
+
   @optional_callbacks register_routes: 1,
                       register_workers: 1,
                       oban_crontab: 0,
@@ -1202,7 +1223,8 @@ defmodule Barkpark.Plugin do
                       cli_commands: 0,
                       resolve_cli_commands: 2,
                       content_renderer: 3,
-                      test_connection: 1
+                      test_connection: 1,
+                      sandbox_host_handler: 0
 
   defmacro __using__(opts) do
     caller_dir = Path.dirname(__CALLER__.file)
@@ -1451,6 +1473,11 @@ defmodule Barkpark.Plugin do
       @impl Barkpark.Plugin
       def test_connection(_settings), do: {:error, :not_implemented}
 
+      # Default sandbox_host_handler: none. A plugin that serves the sandbox
+      # host (Barkifact) names its handler module here.
+      @impl Barkpark.Plugin
+      def sandbox_host_handler, do: nil
+
       defoverridable manifest: 0,
                      register_routes: 1,
                      register_workers: 1,
@@ -1488,7 +1515,8 @@ defmodule Barkpark.Plugin do
                      cli_commands: 0,
                      resolve_cli_commands: 2,
                      content_renderer: 3,
-                     test_connection: 1
+                     test_connection: 1,
+                     sandbox_host_handler: 0
     end
   end
 end
