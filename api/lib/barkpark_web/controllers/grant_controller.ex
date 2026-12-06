@@ -40,6 +40,7 @@ defmodule BarkparkWeb.GrantController do
 
   alias Barkpark.Access
   alias Barkpark.Access.ClaimFlow
+  alias BarkparkWeb.Studio.DeskDefault
 
   @default_return_to "/studio"
 
@@ -74,7 +75,7 @@ defmodule BarkparkWeb.GrantController do
       {:ok, claimed} ->
         conn
         |> put_flash(:info, "Access granted — you're all set.")
-        |> redirect(to: scoped_studio_target(claimed))
+        |> redirect(to: scoped_studio_target(conn, claimed))
 
       :invalid ->
         invalid_grant(conn)
@@ -94,14 +95,20 @@ defmodule BarkparkWeb.GrantController do
   # resolved from the grant's scope ladder (reusing the shared
   # `Tenancy.resolve_scope_slugs/2`), the grant's dataset when it pins one, else
   # the instance default. The canonical `/w/:ws/p/:proj/d/:ds/studio` form —
-  # LiveScope re-authorizes on mount.
-  defp scoped_studio_target(%Access.Grant{} = grant) do
+  # LiveScope re-authorizes on mount. A grant never makes anyone an admin, but
+  # a claimant who already holds an admin seat there lands on the desk when the
+  # workspace's `desk_default` is on (`DeskDefault`).
+  defp scoped_studio_target(conn, %Access.Grant{} = grant) do
     {ws_slug, project_slug} =
       Barkpark.Tenancy.resolve_scope_slugs(grant.workspace_id, grant.project_id)
 
     dataset = grant.dataset || Barkpark.Content.default_dataset()
 
-    "/w/#{ws_slug}/p/#{project_slug}/d/#{dataset}/studio"
+    DeskDefault.landing(
+      "/w/#{ws_slug}/p/#{project_slug}/d/#{dataset}/studio",
+      Barkpark.Tenancy.get_workspace_by_id(grant.workspace_id),
+      conn.assigns
+    )
   end
 
   # Never cache/store a claim response, and don't leak the token URL onward as a

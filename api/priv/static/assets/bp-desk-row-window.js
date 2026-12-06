@@ -19,9 +19,10 @@
 //     keeps has LiveView's morphdom move each kept row, and a moved row loses
 //     the focus to the page; once the patch is in (`phx:update`, in the same
 //     task, so no key is lost) it goes back to that row, without a scroll;
-//   - Home and End go to the list's own first and last row, drawn or not
-//     (`edge`, from bp-desk.js's row keys): a row not drawn is asked for and
-//     takes the focus once the answer has drawn it, as TanStack's `GO_END`.
+//   - Home and End go to the list's own first and last row, drawn or not,
+//     and an arrow past the rows drawn is owed, not lost (`key`, from
+//     bp-desk.js's row keys): the row is asked for and takes the focus once
+//     an answer has drawn it.
 //
 // Loaded by bp-desk.js from the address the page gives (`data-desk-row-window`).
 (function () {
@@ -88,29 +89,61 @@
     push("rows-window", { first: at.first, last: at.last, pitch: at.pitch }, schedule, rows);
   }
 
-  // Home (`last` false) or End from `row`: true when this takes the key, a
-  // row past the window. False when the walk's own step does: the list is
-  // not windowed, or its first or last row is drawn.
-  function edge(row, last) {
+  // The list's row `at` (0-based), drawn or not: asked for alone, it takes
+  // the focus once an answer has drawn it. Not if the focus went elsewhere
+  // meanwhile (a click away, the editor): only from the page or the list.
+  var going = null;
+  function go(rows, at) {
+    var push = pusher(rows);
+    if (!push) return;
+    going = { rows: rows, at: at };
+    push("rows-window", { first: at, last: at }, land, rows);
+  }
+  function land() {
+    var g = going;
+    var to = g && g.rows.querySelector(':scope > [aria-posinset="' + (g.at + 1) + '"] a[data-desk-row]');
+    if (!to) return schedule();
+    going = null;
+    var active = doc.activeElement;
+    if (active && active !== doc.body && !g.rows.contains(active)) return;
+    to.focus({ preventScroll: true });
+    if (to.scrollIntoView) to.scrollIntoView({ block: "nearest" });
+  }
+
+  // A row key from bp-desk.js (`step` 1 or -1 for the arrows, +-Infinity for
+  // End and Home) on `row`; `stuck` when no drawn row is that way. True when
+  // this takes the key; false leaves it to the walk's own step.
+  //   - Home and End: the list's own first and last row, not the window's,
+  //     as TanStack's `GO_END`.
+  //   - An arrow past the rows drawn: the step is owed, as TanStack's
+  //     `data-pending`, and taken once the row is drawn. More presses before
+  //     that add up, to at most 50, as bp-desk.js's own owed steps ("a held
+  //     key owes at most 50 steps, however long it is held"). They count from
+  //     the row the walk was on by its place, not its element: a window's
+  //     move re-inserts the elements.
+  var OWED_MAX = 50;
+  function key(row, step, stuck) {
     var rows = row.closest(LIST);
-    var push = rows && pusher(rows);
-    if (!push) return false;
-    var at = last ? Number(rows.getAttribute("data-row-window")) - 1 : 0;
-    var link = function () {
-      return rows.querySelector(':scope > [aria-posinset="' + (at + 1) + '"] a[data-desk-row]');
-    };
-    if (link()) return false;
-    push(
-      "rows-window",
-      { first: at, last: at },
-      function () {
-        var to = link();
-        if (!to) return schedule();
-        to.focus({ preventScroll: true });
-        if (to.scrollIntoView) to.scrollIntoView({ block: "nearest" });
-      },
-      rows
-    );
+    var item = row.closest('[role="listitem"]');
+    if (!rows || !item || !pusher(rows)) return false;
+    var n = Number(rows.getAttribute("data-row-window"));
+    var at = Number(item.getAttribute("aria-posinset")) - 1;
+    if (Math.abs(step) === Infinity) {
+      var end = step > 0 ? n - 1 : 0;
+      if (rows.querySelector(':scope > [aria-posinset="' + (end + 1) + '"]')) return false;
+      go(rows, end);
+      return true;
+    }
+    if (!stuck) return false;
+    var o = going && going.rows === rows && going.from === at && going.step === step ? going : null;
+    var steps = o ? Math.min(OWED_MAX, o.steps + 1) : 1;
+    var to = Math.min(n - 1, Math.max(0, at + step * steps));
+    if (to === at) return false;
+    if (o && to === o.at) return true; // the list's end: owed, nothing new to ask
+    go(rows, to);
+    going.from = at;
+    going.step = step;
+    going.steps = steps;
     return true;
   }
 
@@ -155,6 +188,7 @@
   doc.addEventListener("pointerdown", function (e) {
     var item = held && doc.getElementById(held.id);
     if (!item || !item.contains(e.target)) held = null;
+    going = null;
   }, true);
   doc.addEventListener("phx:update", function () {
     var active = doc.activeElement;
@@ -164,6 +198,6 @@
     if (to) to.focus({ preventScroll: true });
   });
 
-  window.BarkparkDeskRowWindow = { inView: inView, near: near, place: place, edge: edge };
+  window.BarkparkDeskRowWindow = { inView: inView, near: near, place: place, key: key };
   schedule();
 })();

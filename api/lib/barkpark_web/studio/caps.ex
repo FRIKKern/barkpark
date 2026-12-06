@@ -600,12 +600,21 @@ defmodule BarkparkWeb.Studio.Caps do
   `caps_authorization_parity_test.exs`).
   """
   @spec admin?(Phoenix.LiveView.Socket.t()) :: boolean
-  def admin?(socket) do
-    ws = socket.assigns[:current_workspace]
+  def admin?(socket), do: admin_seat?(socket.assigns)
+
+  @doc """
+  `admin?/1` for an assigns map that is not on a socket: a conn's assigns
+  with `:current_workspace` set to the workspace in question. The landing
+  redirects use it to ask "would the desk admit this caller?" with the same
+  answer the desk's mount gate gives (`BarkparkWeb.Studio.DeskDefault`).
+  """
+  @spec admin_seat?(map()) :: boolean
+  def admin_seat?(assigns) when is_map(assigns) do
+    ws = assigns[:current_workspace]
     ws_id = ws && Map.get(ws, :id)
 
-    token_admin_seat?(socket.assigns[:api_token], ws_id) or
-      account_admin_seat?(socket.assigns[:current_user], ws_id)
+    token_admin_seat?(assigns[:api_token], ws_id) or
+      account_admin_seat?(assigns[:current_user], ws_id)
   end
 
   # The token arm of `admin?/1`. Unlike `derive/1` this one holds no loaded row,

@@ -8,9 +8,12 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   A field's shape is a shorthand `Spec` expands: `:string`, `:integer`,
   `:number`, `:boolean`, `:object`, `:array`, `:any`, `:scalar` (string or
   number), `:inline` (inline nodes), `:block`, `:blocks`, `{:array, shape}`,
-  `{:object, %{field => shape}}`, `{:any_of, [shape]}`, `{:integer, min, max}`,
-  `{:enum, [value]}`, and `{:typeless, type}` (that type's fields on a map with
-  no `"type"`, which the reader fills in).
+  `{:object, %{field => shape}}`, `{:object, %{field => shape}, [required]}`,
+  `{:any_of, [shape]}`, `{:integer, min, max}`, `{:enum, [value]}`,
+  `{:if_const, field, value, shape}` (an object that must also match `shape`
+  when its `field` is `value`; any other object passes), and
+  `{:typeless, type}` (that type's fields on a map with no `"type"`, which the
+  reader fills in).
 
   Keys the server injects before rendering (`_render_opts`, `_paper_links`,
   `_code_label`, `_ref_title`) and the read-time `unavailable` marker are not
@@ -21,6 +24,17 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
   `aliases/0` maps each spelling the reader rewrites to `{type, set}`: the
   canonical type and the fields the rewrite forces, overriding what is stored.
   """
+
+  # One frame of a `layout.mode: "place"` section. Its `places` are keyed by
+  # child block id, which the schema cannot type: Validate.PlaceLayout checks
+  # them, and that exactly one frame has `ref: true`.
+  @place_frame {:object,
+                %{
+                  "cols" => {:integer, 1, 48},
+                  "pin" => {:object, %{"by" => :string, "reason" => :string}},
+                  "places" => :object,
+                  "ref" => :boolean
+                }, ["cols"]}
 
   @fields %{
     "action" => %{"href" => :string, "label" => :string, "priority" => :string},
@@ -225,7 +239,22 @@ defmodule Barkpark.PortableDoc.Spec.Fields do
     },
     "section" => %{
       "blocks" => :blocks,
-      "layout" => :object,
+      "layout" =>
+        {:if_const, "mode", "place",
+         {:object,
+          %{
+            "frames" => {:object, %{"compact" => @place_frame, "wide" => @place_frame}},
+            "grid" => {:object, %{"gap" => :string, "row" => :string}},
+            "relations" =>
+              {:array,
+               {:object,
+                %{
+                  "block" => :string,
+                  "blocks" => {:array, :string},
+                  "edge" => {:enum, ~w(top bottom left right)},
+                  "rel" => {:enum, ~w(lead align)}
+                }, ["rel"]}}
+          }, ["frames"]}},
       "title" => :string,
       "variant" => :string
     },
