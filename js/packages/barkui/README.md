@@ -55,8 +55,8 @@ The showroom is the one home for which parts exist and what is proven for each: 
 | Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and package.json; last changed on 2026-12-04.
-<!-- stamp: 549154cd89ac853f -->
+Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
+<!-- stamp: d05d222d110025ad -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |
@@ -92,6 +92,7 @@ check/       the browser check, its selftest, the surfaces shot
 css/         base styles: the page ground, type and the one focus ring
 fonts/       the faces, self-hosted with their licences: Geist, Geist Mono, Source Serif 4
 parts/       one folder per part; the build, the check and the tests find parts here
+sdk/         the four behavior families and the UI SDK asset readers
 tests/       the fast tests
 docs/        roadmap, the part folder and the check, decisions, pictures
 ```
@@ -109,12 +110,12 @@ pnpm run check             # press every part in headless Chromium and light the
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
 gh workflow run barkui-readme-capture.yml --ref <branch>   # the same on a hosted runner; commit its artifact
-node build/status.mjs      # refresh the block above from the sheet and package.json
+node build/status.mjs      # refresh the block above from the sheet and workspace pin
 node build/board.mjs <goal-task-id>   # refresh the roadmap's block from the board (needs bp)
 node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
 ```
 
-Up to 40 parts, a new part is its folder and a changeset. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
+Up to 40 parts, a new part is its folder and a changeset when it uses a registered behavior. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
 
 ## React
 

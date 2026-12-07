@@ -9,6 +9,7 @@
 // edited by hand or changed shape, never because the tree moved.
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readUiSdkPin, UI_SDK_PACKAGES } from '../sdk/pin.mjs'
 import { readStamped, replaceBlock, stamp } from './stamped.mjs'
 
 export const root = join(import.meta.dirname, '..')
@@ -19,28 +20,19 @@ const sheetPath = join(root, '..', '..', '..', 'api', 'priv', 'barkui', 'tokens.
 
 export const HEADER = ['| What | Read from the files |', '|---|---|']
 export const LABELS = ['Skins in the sheet', 'Surfaces a part can sit on', 'Colour names in the sheet', 'UI SDK']
-const READ = /^Read from the sheet and package\.json; last changed on \d{4}-\d{2}-\d{2}\.$/
+const READ = /^Read from the sheet and pnpm-workspace\.yaml\. Last changed on \d{4}-\d{2}-\d{2}\.$/
 
 const unique = (text, re) => [...new Set([...text.matchAll(re)].map((m) => m[1]))]
 
 /** The facts, read from the files that hold them. */
-export function readFacts({ sheet = readFileSync(sheetPath, 'utf8'), pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) } = {}) {
+export function readFacts({ sheet = readFileSync(sheetPath, 'utf8'), sdk = readUiSdkPin() } = {}) {
   return {
     skins: unique(sheet, /\[data-skin="([\w-]+)"\]/g),
     surfaces: unique(sheet, /\[data-surface="([\w-]+)"\]/g),
     ui: unique(sheet, /(--ui-[\w-]+)\s*:/g).length,
     bark: unique(sheet, /(--bark-[\w-]+)\s*:/g).length,
-    core: pkg.dependencies['@ui-sdk/core'],
-    web: pkg.dependencies['@ui-sdk/web'],
+    sdk,
   }
-}
-
-const exact = (v) => /^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(v ?? '')
-
-/** What the pin says, read from package.json: pinned only when both are one exact version. */
-export function pinText({ core, web }) {
-  if (core === web && exact(web)) return `\`@ui-sdk/core\` and \`@ui-sdk/web\` ${web}, pinned to that exact version`
-  return `\`@ui-sdk/core\` ${core}, \`@ui-sdk/web\` ${web}${exact(core) && exact(web) ? ', two different exact versions' : ', not pinned to one exact version'}`
 }
 
 const list = (names) => `${names.length}: ${names.join(', ')}`
@@ -51,12 +43,12 @@ export function renderRows(f) {
     `| ${LABELS[0]} | ${list(f.skins)} |`,
     `| ${LABELS[1]} | ${list(f.surfaces)} |`,
     `| ${LABELS[2]} | ${f.ui} \`--ui-*\` (UI SDK's), ${f.bark} \`--bark-*\` (BarkUI's own) |`,
-    `| ${LABELS[3]} | ${pinText(f)} |`,
+    `| ${LABELS[3]} | ${UI_SDK_PACKAGES.map((name) => `\`${name}\``).join(' and ')} ${f.sdk}, pinned to that exact version |`,
   ]
 }
 
 export function renderStatus(f, day) {
-  return stamp([...HEADER, ...renderRows(f), '', `Read from the sheet and package.json; last changed on ${day}.`])
+  return stamp([...HEADER, ...renderRows(f), '', `Read from the sheet and pnpm-workspace.yaml. Last changed on ${day}.`])
 }
 
 /** The block's rows, or a reason it cannot be trusted. */
