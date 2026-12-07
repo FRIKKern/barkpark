@@ -212,7 +212,7 @@ defmodule BarkparkWeb.Endpoint do
   plug :parse_body
 
   plug Plug.MethodOverride
-  plug Plug.Head
+  plug BarkparkWeb.Plugs.Head
   # LOW-15: the session cookie is marked `Secure` when the endpoint is served
   # over HTTPS (driven by PHX_SCHEME at runtime via :barkpark, :session_secure),
   # so it is never sent back over plaintext HTTP. We deliberately do NOT

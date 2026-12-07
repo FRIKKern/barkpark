@@ -135,7 +135,7 @@ defmodule BarkparkWeb.StudioChrome do
   # room for an older, longer dataset string. The desk's own cap is the same.
   @dataset_max 255
 
-  def on_mount(:default, params, _session, socket) do
+  def on_mount(:default, params, session, socket) do
     # A dataset longer than any name can be names no dataset: a 404 on every
     # Studio page, as on the desk. The tabs compile the page's path, dataset
     # and all, into a pattern (Regex.CompileError at 100,000 bytes), and the
@@ -211,6 +211,16 @@ defmodule BarkparkWeb.StudioChrome do
       |> assign_new(:current_path, fn -> nil end)
       |> assign_new(:create_open, fn -> nil end)
       |> assign_new(:scope_menu, fn -> nil end)
+      |> then(fn s ->
+        classic_workspaces = DeskDefault.classic_workspaces(session)
+
+        s
+        |> assign(:desk_classic_workspaces, classic_workspaces)
+        |> assign(
+          :desk_classic?,
+          desk_classic?(classic_workspaces, s.assigns[:current_workspace], params)
+        )
+      end)
       # scope_subpath (ssp-w3, charter D16): the path a scope switch appends
       # to the target's `studio_root`. "" lands on the desk (the default for
       # every desk surface); a scoped chrome surface OVERRIDES it in its own
@@ -260,11 +270,40 @@ defmodule BarkparkWeb.StudioChrome do
   # Normalized: `URI.parse/1` already drops query + fragment; we strip a
   # trailing slash (except bare root) so `active_when` boundary matches
   # ("/studio/media" vs "/studio/media/") stay deterministic.
-  defp chrome_path(_params, uri, socket) when is_binary(uri) do
-    {:cont, assign(socket, :current_path, normalize_path(URI.parse(uri).path))}
+  defp chrome_path(params, uri, socket) when is_binary(uri) do
+    {:cont,
+     socket
+     |> assign(:current_path, normalize_path(URI.parse(uri).path))
+     |> assign(
+       :desk_classic?,
+       desk_classic?(
+         socket.assigns[:desk_classic_workspaces],
+         socket.assigns[:current_workspace],
+         params
+       )
+     )}
   end
 
-  defp chrome_path(_params, _uri, socket), do: {:cont, socket}
+  defp chrome_path(params, _uri, socket) do
+    {:cont,
+     assign(
+       socket,
+       :desk_classic?,
+       desk_classic?(
+         socket.assigns[:desk_classic_workspaces],
+         socket.assigns[:current_workspace],
+         params
+       )
+     )}
+  end
+
+  defp desk_classic?(classic_workspaces, workspace, params) do
+    case params do
+      %{"classic" => "1"} -> true
+      %{"classic" => "0"} -> false
+      _ -> DeskDefault.classic_for?(classic_workspaces, workspace)
+    end
+  end
 
   defp normalize_path(nil), do: nil
   defp normalize_path("/"), do: "/"

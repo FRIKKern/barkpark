@@ -142,7 +142,7 @@
         admin?={assigns[:shares_admin?] == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
-        desk?={BarkparkWeb.Studio.DeskDefault.on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
+        desk?={BarkparkWeb.Studio.DeskDefault.on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != "" and assigns[:desk_classic?] != true}
       />
     </:tabs>
     <:actions>
@@ -163,7 +163,7 @@
               admins the desk admits (`DeskLive`'s gate). --%>
         <a
           :if={!is_binary(assigns[:desk_base]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
-          href={BarkparkWeb.Studio.StudioLive.Paths.studio_path(@scope_prefix, ["_desk"], @dataset)}
+          href={BarkparkWeb.Studio.StudioLive.Paths.studio_path(@scope_prefix, ["_desk"], @dataset) <> "?classic=0"}
           class="btn btn-ghost btn-sm bar-focusable nav-desk"
           data-test-id="try-desk"
         >{gettext("Try the new desk")}</a>
@@ -216,7 +216,7 @@
               the user). --%>
         <BarkparkWeb.Studio.Desk.HelpMenu.menu
           :if={is_binary(assigns[:desk_base])}
-          classic={BarkparkWeb.Studio.StudioLive.Paths.studio_path(assigns[:scope_prefix], [], @dataset)}
+          classic={BarkparkWeb.Studio.StudioLive.Paths.studio_path(assigns[:scope_prefix], [], @dataset) <> "?classic=1"}
         />
         <BarkparkWeb.Studio.Desk.UserMenu.menu
           :if={is_binary(assigns[:desk_base])}
