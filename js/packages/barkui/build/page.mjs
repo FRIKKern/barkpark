@@ -96,6 +96,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
     : proof
     ? `Proof lights from the check run at <time datetime="${esc(proof.ranAt)}">${esc(proof.ranAt.replace('T', ' ').slice(0, 16))} UTC</time> in ${esc(proof.browser)}.`
     : 'No check run yet, so every proof light is off. Run <code>pnpm run check</code>.'
+  // Wait for the DOM and hold the first paint so UI SDK writes its initial sheets during startup.
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -105,7 +106,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
 <link rel="stylesheet" href="barkui.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="showroom.css">
-<script src="showroom.js" defer></script>
+<script src="showroom.js" defer blocking="render"></script>
 </head>
 <body>
 <header class="sr-top">
