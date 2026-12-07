@@ -2,7 +2,7 @@
   "name": "segmented-control",
   "family": "form",
   "element": "ui-segmented-control",
-  "imports": ["@ui-sdk/web/segmented-control", "@ui-sdk/web/field"],
+  "imports": ["segmented-control", "field"],
   "summary": "Picks one of a few options from a row of items, named by its field, the checked one marked by UI SDK's sliding indicator, which slides to the item chosen: the arrow keys move the choice and pass a disabled item, with read-only and disabled.",
   "textOnly": ["[data-slot=\"segmented-control-item\"]"],
   "notCovered": [

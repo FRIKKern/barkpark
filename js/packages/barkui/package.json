@@ -7,15 +7,15 @@
   "license": "Apache-2.0",
   "scripts": {
     "build": "node build/showroom.mjs",
-    "test": "vitest run",
+    "test": "node check/sdk-imports.mjs && vitest run",
     "test:counts": "node tests/counts.mjs",
     "check": "node --import ./check/load-wall.mjs check/run.mjs",
     "shots": "node --import ./check/load-wall.mjs check/shots.mjs",
     "check:selftest": "node --import ./check/load-wall.mjs check/selftest.mjs"
   },
   "dependencies": {
-    "@ui-sdk/core": "0.1.0-beta.10",
-    "@ui-sdk/web": "0.1.0-beta.10"
+    "@ui-sdk/core": "catalog:",
+    "@ui-sdk/web": "catalog:"
   },
   "devDependencies": {
     "esbuild": "0.28.1",
