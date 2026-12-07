@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge do
   """
 
   alias BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
 
   @doc """
   Merges pending readable edits from `old_map` (diffed against `old_base_map`)
@@ -31,7 +32,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge do
       sub_path = path ++ [key]
 
       cond do
-        old_val == old_base_val ->
+        old_val == old_base_val and not RowTags.has_pending_provenance?(row_tags, sub_path) ->
           acc
 
         is_map(fresh_val) and is_map(old_val) ->
@@ -88,19 +89,27 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge do
   defp keyed_list?(fresh_list, old_list, old_base_list) do
     lists = [fresh_list, old_list, old_base_list]
     keyed? = fn item -> match?(%{"_key" => k} when is_binary(k), item) end
-    Enum.any?(lists, &Enum.any?(&1, keyed?)) and Enum.all?(lists, &Enum.all?(&1, keyed?))
+
+    Enum.any?(lists, &Enum.any?(&1, keyed?)) and
+      Enum.all?(lists, &Enum.all?(&1, keyed?)) and
+      Enum.all?(lists, &unique_keys?/1)
+  end
+
+  defp unique_keys?(list) do
+    keys = Enum.map(list, & &1["_key"])
+    length(keys) == MapSet.size(MapSet.new(keys))
   end
 
   defp merge_keyed_list(fresh_list, clamped_fresh_list, old_list, old_base_list, path, row_tags) do
-    fresh_tagged = tag_occurrences(fresh_list)
-    old_tagged = tag_occurrences(old_list)
-    base_tagged = tag_occurrences(old_base_list)
+    fresh_tagged = Enum.map(fresh_list, &{&1["_key"], &1})
+    old_tagged = Enum.map(old_list, &{&1["_key"], &1})
+    base_tagged = Enum.map(old_base_list, &{&1["_key"], &1})
 
     fresh_by_id = Map.new(fresh_tagged)
 
     clamped_by_id =
       if is_list(clamped_fresh_list),
-        do: Map.new(tag_occurrences(clamped_fresh_list)),
+        do: Map.new(clamped_fresh_list, &{&1["_key"], &1}),
         else: fresh_by_id
 
     old_by_id = Map.new(old_tagged)
@@ -123,7 +132,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge do
                   clamped_item,
                   old_item,
                   Map.get(base_by_id, id, %{}),
-                  path,
+                  path ++ [{:key, id}],
                   row_tags
                 )
 
@@ -154,7 +163,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge do
                   clamped_item,
                   old_by_id[id],
                   Map.get(base_by_id, id, %{}),
-                  path,
+                  path ++ [{:key, id}],
                   row_tags
                 )
 
@@ -170,16 +179,6 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge do
 
       merged_fresh ++ trailing
     end
-  end
-
-  defp tag_occurrences(list) do
-    {tagged, _counts} =
-      Enum.map_reduce(list, %{}, fn %{"_key" => k} = item, counts ->
-        occ = Map.get(counts, k, 0)
-        {{{k, occ}, item}, Map.put(counts, k, occ + 1)}
-      end)
-
-    tagged
   end
 
   defp anchor_local_only(old_tagged, fresh_by_id, base_by_id) do

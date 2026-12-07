@@ -142,7 +142,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
   defp maybe_refresh_cached_views(socket) do
     socket =
       if is_map(socket.assigns[:desk_history]),
-        do: HistoryPanel.load(socket),
+        do: socket |> assign(desk_history: nil) |> HistoryPanel.load(),
         else: socket
 
     socket =

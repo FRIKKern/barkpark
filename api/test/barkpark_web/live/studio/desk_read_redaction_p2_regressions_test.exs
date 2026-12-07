@@ -2402,4 +2402,517 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     refute inspect(pub_assigns.desk_published_view.doc.content) =~ rev_secret
     refute inspect(pub_assigns.desk_published_view.form) =~ rev_secret
   end
+
+  test "P2 #14: duplicate-_key deletion, identical-after-redaction unkeyed reorder, and nested unkeyed rows inside keyed groups preserve exact restricted values",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_nested_#{n}"
+    doc_id = "dhr-p2-nested-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Nested Merge #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "dup_rows",
+              "title" => "Duplicate Key Rows",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "type" => "string"},
+                    %{"name" => "secret", "type" => "string", "private" => true}
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "same_rows",
+              "title" => "Identical Visible Rows",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{"name" => "secret", "type" => "string", "private" => true}
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "groups",
+              "title" => "Keyed Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "group",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "heading", "type" => "string"},
+                            %{"name" => "body", "type" => "string"},
+                            %{"name" => "marker", "type" => "string"},
+                            %{"name" => "note", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    base_content = %{
+      "dup_rows" => [
+        %{"_key" => "x", "_type" => "row", "label" => "Alpha", "secret" => "Secret Alpha"},
+        %{"_key" => "x", "_type" => "row", "label" => "Beta", "secret" => "Secret Beta"}
+      ],
+      "same_rows" => [
+        %{"public" => "Same", "secret" => "Secret One"},
+        %{"public" => "Same", "secret" => "Secret Two"}
+      ],
+      "groups" => [
+        %{
+          "_key" => "g1",
+          "_type" => "group",
+          "name" => "Group 1",
+          "entries" => [
+            %{
+              "heading" => "H1",
+              "body" => "B1",
+              "marker" => "mA",
+              "note" => "nA",
+              "secret" => "Secret A"
+            },
+            %{
+              "heading" => "H2",
+              "body" => "B2",
+              "marker" => "mB",
+              "note" => "nB",
+              "secret" => "Secret B"
+            }
+          ]
+        }
+      ]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{"doc_id" => doc_id, "title" => "Nested Merge", "content" => base_content},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Nested Merge",
+          "content" => base_content
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    # Pending local edits before demotion:
+    # - P2-1 (`dup_rows`): delete 1st duplicate `_key: "x"` row (`Alpha`), keep `Beta`
+    # - P2-3 (`same_rows`): reorder two unkeyed rows that look identical after redaction
+    # - P2-4 (`groups[0].entries`): edit nested `B`'s note (`nB` -> `nB-local`)
+    :sys.replace_state(view.pid, fn state ->
+      updated_form =
+        state.socket.assigns.editor_form
+        |> Map.put("dup_rows", [
+          %{"_key" => "x", "_type" => "row", "label" => "Beta", "secret" => "Secret Beta"}
+        ])
+        |> Map.put("same_rows", [
+          %{"public" => "Same", "secret" => "Secret Two"},
+          %{"public" => "Same", "secret" => "Secret One"}
+        ])
+        |> Map.put("groups", [
+          %{
+            "_key" => "g1",
+            "_type" => "group",
+            "name" => "Group 1",
+            "entries" => [
+              %{
+                "heading" => "H1",
+                "body" => "B1",
+                "marker" => "mA",
+                "note" => "nA",
+                "secret" => "Secret A"
+              },
+              %{
+                "heading" => "H2",
+                "body" => "B2",
+                "marker" => "mB",
+                "note" => "nB-local",
+                "secret" => "Secret B"
+              }
+            ]
+          }
+        ])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: updated_form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["dup_rows", "same_rows", "groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+
+    # Remote session updates stored draft while demoted:
+    # - P2-1 (`dup_rows`): updates `Beta`'s secret to `"Updated Secret Beta"`
+    # - P2-3 (`same_rows`): unchanged remotely
+    # - P2-4 (`groups[0].entries`): deletes `A`, mutates `B` heading/body to `H1`/`B1`
+    {:ok, stored_draft} =
+      Content.get_document(Content.draft_id(doc_id), type, @dataset, c.scope)
+
+    stored_draft
+    |> Ecto.Changeset.change(
+      content: %{
+        "dup_rows" => [
+          %{"_key" => "x", "_type" => "row", "label" => "Alpha", "secret" => "Secret Alpha"},
+          %{"_key" => "x", "_type" => "row", "label" => "Beta", "secret" => "Updated Secret Beta"}
+        ],
+        "same_rows" => base_content["same_rows"],
+        "groups" => [
+          %{
+            "_key" => "g1",
+            "_type" => "group",
+            "name" => "Group 1",
+            "entries" => [
+              %{
+                "heading" => "H1",
+                "body" => "B1",
+                "marker" => "mB",
+                "note" => "nB",
+                "secret" => "Secret B"
+              }
+            ]
+          }
+        ]
+      }
+    )
+    |> Repo.update!()
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    # P2-1: Survivor `Beta` gets `Beta`'s updated restricted value, NEVER `Alpha`'s.
+    assert restored.editor_form["dup_rows"] == [
+             %{
+               "_key" => "x",
+               "_type" => "row",
+               "label" => "Beta",
+               "secret" => "Updated Secret Beta"
+             }
+           ]
+
+    # P2-3: Pending reorder of identical-after-redaction unkeyed rows is preserved!
+    assert restored.editor_form["same_rows"] == [
+             %{"public" => "Same", "secret" => "Secret Two"},
+             %{"public" => "Same", "secret" => "Secret One"}
+           ]
+
+    # P2-4: Nested unkeyed `entries` inside keyed group merges into 1 row with `Secret B`.
+    assert restored.editor_form["groups"] == [
+             %{
+               "_key" => "g1",
+               "_type" => "group",
+               "name" => "Group 1",
+               "entries" => [
+                 %{
+                   "heading" => "H1",
+                   "body" => "B1",
+                   "marker" => "mB",
+                   "note" => "nB-local",
+                   "secret" => "Secret B"
+                 }
+               ]
+             }
+           ]
+
+    # Nested `array_op` provenance canonicalizes keyed parent index to `{:key, "g1"}`.
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
+
+    nested_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        editor_form: base_content,
+        desk_row_tags: nil
+      }
+    }
+
+    nested_tracked =
+      RowTags.track_array_op(
+        nested_socket,
+        ["groups", 0, "entries"],
+        "remove_row",
+        0,
+        %{},
+        base_content["groups"] |> hd() |> Map.fetch!("entries")
+      )
+
+    assert nested_tracked.assigns.desk_row_tags.local_base_indices[
+             ["groups", {:key, "g1"}, "entries"]
+           ] == [1]
+  end
+
+  test "P2 #15: saving an unkeyed reorder via array-op clears provenance so demote/promote does not swap private values",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_saved_reorder_#{n}"
+    doc_id = "dhr-p2-saved-reorder-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Saved Reorder #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "order_rows",
+              "title" => "Order Rows",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{"name" => "secret", "type" => "string", "private" => true}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    initial_rows = [
+      %{"public" => "Alpha", "secret" => "Secret Alpha"},
+      %{"public" => "Beta", "secret" => "Secret Beta"}
+    ]
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Saved Reorder",
+          "content" => %{"order_rows" => initial_rows}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    # Reorder `[Alpha, Beta]` -> `[Beta, Alpha]` via real LiveView `array_op`, which saves to DB.
+    render_click(view, "array_op", %{
+      "action" => "move_down",
+      "path" => "order_rows",
+      "index" => "0",
+      "_bp_doc" => BarkparkWeb.Studio.StudioLive.PostIdentity.value(@dataset, type, doc_id)
+    })
+
+    after_save = :sys.get_state(view.pid).socket.assigns
+
+    assert after_save.editor_doc.content["order_rows"] == [
+             %{"public" => "Beta", "secret" => "Secret Beta"},
+             %{"public" => "Alpha", "secret" => "Secret Alpha"}
+           ]
+
+    # Provenance must be cleared when save advances `editor_doc`.
+    assert after_save[:desk_row_tags] == nil
+
+    # Demote and re-promote: private values must stay attached to their own rows, never swapped.
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+    assert %CallerContext{is_admin: false} = :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    assert restored.editor_form["order_rows"] == [
+             %{"public" => "Beta", "secret" => "Secret Beta"},
+             %{"public" => "Alpha", "secret" => "Secret Alpha"}
+           ]
+  end
+
+  test "P2 #16: demoting clamps desk_history entries as well as revisions, and promoting an unchanged published doc reloads history so Review changes restores private-field diffs",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_hist_#{n}"
+    doc_id = "dhr-p2-hist-#{n}"
+    secret_v1 = "HIST_SECRET_V1_#{n}"
+    secret_v2 = "HIST_SECRET_V2_#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "History Clamp #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "secret_note",
+              "title" => "Secret Note",
+              "type" => "string",
+              "private" => true
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Same Title",
+          "content" => %{"secret_note" => secret_v1}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Same Title",
+          "content" => %{"secret_note" => secret_v2}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    # Open the unchanged published document directly on the Review changes tab as writer.
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id},inspect=review")
+
+    assert eventually(fn ->
+             assigns = :sys.get_state(view.pid).socket.assigns
+             is_map(assigns[:desk_history]) and is_map(assigns[:desk_review])
+           end)
+
+    writer_html = render(view)
+    assert writer_html =~ secret_v1
+    assert writer_html =~ secret_v2
+
+    # Demote writer and trigger an event before refresh (`desk-doc-copy`).
+    demote!(c)
+    render_hook(view, "desk-doc-copy", %{})
+    assert_push_event(view, "desk:doc-copied", _copied)
+
+    demoted_html = render(view)
+    refute demoted_html =~ secret_v1
+    refute demoted_html =~ secret_v2
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    # Neither `revisions` NOR `entries` inside `desk_history` may retain private values.
+    refute inspect(demoted.desk_history.revisions) =~ secret_v1
+    refute inspect(demoted.desk_history.revisions) =~ secret_v2
+    refute inspect(demoted.desk_history.entries) =~ secret_v1
+    refute inspect(demoted.desk_history.entries) =~ secret_v2
+    refute inspect(demoted.desk_review) =~ secret_v1
+    refute inspect(demoted.desk_review) =~ secret_v2
+
+    # Re-promote without modifying the published document (doc_id / rev / updated_at unchanged).
+    promote!(c)
+    send(view.pid, :desk_refresh)
+    promoted_html = render(view)
+
+    promoted = :sys.get_state(view.pid).socket.assigns
+    assert promoted.desk_viewer == nil
+    assert inspect(promoted.desk_history.revisions) =~ secret_v2
+    assert inspect(promoted.desk_history.entries) =~ secret_v2
+    assert promoted_html =~ secret_v1
+    assert promoted_html =~ secret_v2
+  end
 end

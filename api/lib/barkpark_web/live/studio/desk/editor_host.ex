@@ -215,7 +215,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
          active: length(panes) - 1,
          editing: target,
          pending: nil,
-         edit_failed: false
+         edit_failed: false,
+         desk_row_tags: nil
        )
        |> load_inspectors()
        |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
@@ -388,7 +389,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     desk_published_view =
       PublishedView.clamp_for_viewer(assigns[:desk_published_view], schema, viewer)
 
-    desk_history = clamp_history(assigns[:desk_history], schema, viewer)
+    desk_history = HistoryPanel.clamp_for_viewer(assigns[:desk_history], schema, viewer)
 
     socket
     |> assign(
@@ -488,12 +489,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   defp clamp_maybe_doc(%{} = doc, schema, viewer), do: ViewerClamp.for_viewer(doc, schema, viewer)
   defp clamp_maybe_doc(other, _schema, _viewer), do: other
-
-  defp clamp_history(%{revisions: revisions} = history, schema, viewer) when is_list(revisions) do
-    %{history | revisions: Enum.map(revisions, &ViewerClamp.for_viewer(&1, schema, viewer))}
-  end
-
-  defp clamp_history(other, _schema, _viewer), do: other
 
   defp clamp_editor_blocks(
          %{assigns: %{editor_blocks: [_ | _], editor_type: type, dataset: dataset}} = socket,
@@ -752,7 +747,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     desk_published_view =
       PublishedView.clamp_for_viewer(assigns[:desk_published_view], schema, viewer)
 
-    desk_history = clamp_history(assigns[:desk_history], schema, viewer)
+    desk_history = HistoryPanel.clamp_for_viewer(assigns[:desk_history], schema, viewer)
 
     projected =
       assign(assigns,
@@ -855,6 +850,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
           event
           |> StudioLive.handle_event(params, written(socket, event))
+          |> clear_stale_row_tags(before)
           |> ours()
           |> after_restore(event, before)
           |> LeaveGuard.done(event)
@@ -936,9 +932,17 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # Someone else discarded the open draft: the frame carries the dead draft,
   # which the Studio would put in the form (`Discarded`).
   def handle_info({:doc_updated, msg} = message, socket) do
-    if Discarded.frame?(msg, socket.assigns),
-      do: ours({:noreply, Discarded.reload(socket)}),
-      else: message |> StudioLive.handle_info(socket) |> quiet_remote() |> ours()
+    before = socket.assigns[:editor_doc]
+
+    if Discarded.frame?(msg, socket.assigns) do
+      {:noreply, Discarded.reload(socket)} |> clear_stale_row_tags(before) |> ours()
+    else
+      message
+      |> StudioLive.handle_info(socket)
+      |> quiet_remote()
+      |> clear_stale_row_tags(before)
+      |> ours()
+    end
   end
 
   # A tree codelist's pick: the press went to its component
@@ -950,14 +954,43 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   def handle_info({:desk_saved_over, row}, socket), do: {:noreply, JustSaved.over(socket, row)}
 
   def handle_info({:tree_codelist_pick, _msg} = message, socket) do
+    before = socket.assigns[:editor_doc]
+
     cond do
-      shut?(socket.assigns) -> {:noreply, socket}
-      Discarded.drop?(socket.assigns) -> {:noreply, Discarded.drop(socket)}
-      true -> message |> StudioLive.handle_info(socket) |> ours()
+      shut?(socket.assigns) ->
+        {:noreply, socket}
+
+      Discarded.drop?(socket.assigns) ->
+        {:noreply, Discarded.drop(socket)}
+
+      true ->
+        message
+        |> StudioLive.handle_info(socket)
+        |> clear_stale_row_tags(before)
+        |> ours()
     end
   end
 
-  def handle_info(message, socket), do: message |> StudioLive.handle_info(socket) |> ours()
+  def handle_info(message, socket) do
+    before = socket.assigns[:editor_doc]
+    message |> StudioLive.handle_info(socket) |> clear_stale_row_tags(before) |> ours()
+  end
+
+  defp clear_stale_row_tags({:noreply, socket}, before),
+    do: {:noreply, clear_stale_row_tags_socket(socket, before)}
+
+  defp clear_stale_row_tags({:reply, reply, socket}, before),
+    do: {:reply, reply, clear_stale_row_tags_socket(socket, before)}
+
+  defp clear_stale_row_tags(other, _before), do: other
+
+  defp clear_stale_row_tags_socket(%{assigns: %{desk_viewer: nil} = assigns} = socket, before) do
+    if assigns[:editor_doc] != before and not is_nil(assigns[:desk_row_tags]),
+      do: assign(socket, :desk_row_tags, nil),
+      else: socket
+  end
+
+  defp clear_stale_row_tags_socket(socket, _before), do: socket
 
   # The Studio's panes are not drawn here; its editor is.
   defp ours(result, how \\ :reload)
@@ -1557,6 +1590,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           menu_button={"#{@view.id}-actions-button"}
           perspective={Panes.perspective(assigns[:desk_uri])}
           review={assigns[:desk_review]}
+          schema={assigns[:editor_schema]}
+          viewer={assigns[:desk_viewer]}
         />
         <%!-- The Validation inspector, in the same place beside the form
               (`ValidationPanel`): one `inspect` in the URL, so one of the

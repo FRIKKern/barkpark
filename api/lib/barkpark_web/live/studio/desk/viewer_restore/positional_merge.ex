@@ -233,7 +233,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
                     Enum.at(clamped, fi),
                     old_item,
                     Enum.at(old_base_list, bi),
-                    path,
+                    path ++ [{:idx, bi}],
                     tags
                   )
 
@@ -271,7 +271,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
                     Enum.at(clamped, fi),
                     Enum.at(old_list, li),
                     Enum.at(old_base_list, bi),
-                    path,
+                    path ++ [{:idx, bi}],
                     tags
                   )
 
@@ -335,7 +335,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
 
   defp merge_element(fresh, clamped, old, base, path, tags) do
     cond do
-      old == base ->
+      old == base and not RowTags.has_pending_provenance?(tags, path) ->
         fresh
 
       is_map(fresh) and is_map(old) ->

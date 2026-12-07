@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   alias BarkparkWeb.Studio.Desk.DocStatus
   alias BarkparkWeb.Studio.Desk.IncomingRefs
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   # The most revisions read (TanStack's first page).
@@ -95,7 +96,9 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
 
   defp read(socket) do
     %{editing: {dataset, type, id}, editor_doc: doc} = socket.assigns
-    key = {doc.doc_id, Map.get(doc, :updated_at), Map.get(doc, :rev)}
+    schema = socket.assigns[:editor_schema]
+    viewer = ViewerClamp.viewer(socket)
+    key = {doc.doc_id, Map.get(doc, :updated_at), Map.get(doc, :rev), viewer}
 
     case socket.assigns[:desk_history] do
       %{key: ^key} ->
@@ -112,6 +115,7 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
           # Each actor by name, as the REST history names them: a user's row
           # stores the id alone.
           |> Barkpark.Accounts.Privacy.redact_actor_labels()
+          |> Enum.map(&ViewerClamp.for_viewer(&1, schema, viewer))
 
         Phoenix.Component.assign(socket, :desk_history, %{
           entries: timeline(revisions),
@@ -120,6 +124,61 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
         })
     end
   end
+
+  @doc """
+  Re-clamps cached `desk_history` revisions and timeline `entries` (recursively)
+  through `viewer`, stamping `viewer` into the cache key so a later promotion
+  reloads unredacted history from the store.
+  """
+  def clamp_for_viewer(
+        %{} = history,
+        schema,
+        %Barkpark.Content.CallerContext{} = viewer
+      ) do
+    revisions =
+      case history[:revisions] do
+        list when is_list(list) -> Enum.map(list, &ViewerClamp.for_viewer(&1, schema, viewer))
+        other -> other
+      end
+
+    entries =
+      case history[:entries] do
+        list when is_list(list) -> Enum.map(list, &clamp_entry(&1, schema, viewer))
+        other -> other
+      end
+
+    key =
+      case history[:key] do
+        {doc_id, updated_at, rev, _old_viewer} -> {doc_id, updated_at, rev, viewer}
+        {doc_id, updated_at, rev} -> {doc_id, updated_at, rev, viewer}
+        other -> other
+      end
+
+    history
+    |> Map.put(:revisions, revisions)
+    |> Map.put(:entries, entries)
+    |> Map.put(:key, key)
+  end
+
+  def clamp_for_viewer(history, _schema, _viewer), do: history
+
+  defp clamp_entry(%{} = entry, schema, viewer) do
+    entry =
+      case entry[:revision] do
+        %{} = rev -> Map.put(entry, :revision, ViewerClamp.for_viewer(rev, schema, viewer))
+        _ -> entry
+      end
+
+    case entry[:children] do
+      children when is_list(children) ->
+        Map.put(entry, :children, Enum.map(children, &clamp_entry(&1, schema, viewer)))
+
+      _ ->
+        entry
+    end
+  end
+
+  defp clamp_entry(other, _schema, _viewer), do: other
 
   @doc "Sanity's words for what a revision did."
   @spec label(map()) :: String.t()
@@ -198,6 +257,8 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   attr :menu_button, :string, required: true, doc: "the \"…\" button the close gives the focus to"
   attr :perspective, :atom, default: :drafts
   attr :review, :map, default: nil, doc: "`desk_review`: what Review changes shows"
+  attr :schema, :any, default: nil
+  attr :viewer, :any, default: nil
 
   @doc """
   The inspector, beside the form. The holder is always in the page (hidden
@@ -205,13 +266,15 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   """
   def holder(assigns) do
     %{chain: chain, index: index, base: base, perspective: perspective} = assigns
+    panel = clamp_for_viewer(assigns.panel, assigns.schema, assigns.viewer)
     to = &path(chain, index, base, perspective, &1)
 
     assigns =
       assign(assigns,
-        open: is_map(assigns.panel),
+        panel: panel,
+        open: is_map(panel),
         tab: tab(assigns.pane),
-        entries: (assigns.panel && assigns.panel.entries) || [],
+        entries: (panel && panel.entries) || [],
         selected: assigns.pane[:rev],
         to: to,
         close:
