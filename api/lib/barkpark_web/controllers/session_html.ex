@@ -36,22 +36,14 @@ defmodule BarkparkWeb.SessionHTML do
   end
 
   @doc """
-  Auth-page styles, scoped under `.bp-auth`. The brand overrides (evergreen
-  primary + matching focus ring, per-theme button fills) are emitted from
-  design/tokens.json (color.primary/ring/authButton) into the page-scoped
-  BEGIN/END GENERATED block below — regenerate with `node design/emit.mjs
-  --write`, never hand-edit. Everything else rides the root-layout tokens
-  (--bg-card, --border, --fg…) so both themes keep working.
+  Auth-page styles, scoped under `.bp-auth`. Primary, focus ring and button
+  fills come from the generated theme blocks. Neutral buttons use Studio's
+  ink, ground and hover. Regenerate with `node design/emit.mjs --write`.
+  The card, borders and other shared styles use root-layout tokens.
   """
   def auth_styles(assigns) do
     ~H"""
     <style>
-      /* Auth-page brand override: evergreen --primary/--ring (the exact emitted
-         primary/ring tokens) + the decoupled auth button fills (color.authButton
-         — deep-green fill, light text, per the Cloud dashboard). De-literalized
-         onto design/tokens.json via the page-scoped block below; light on
-         .bp-auth, dark keyed on html[data-theme="dark"] .bp-auth. The layout +
-         component rules that follow stay hand-authored. */
       /* BEGIN GENERATED: tokens (design/tokens.json — regenerate: node design/emit.mjs --write; do not hand-edit) */
       .bp-auth {
         --primary: hsl(151.96 71.81% 29.22%);
@@ -75,6 +67,24 @@ defmodule BarkparkWeb.SessionHTML do
         --btn-bg-hover: hsl(163 45% 26%);
       }
       /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+      html[data-bp-theme="neutral"] .bp-auth {
+        --primary: hsl(0 0% 3.9%);
+        --primary-fg: hsl(0 0% 100%);
+        --ring: hsl(0 0% 11.9%);
+        --ring-soft: hsl(0 0% 11.9% / 0.15);
+        --btn-bg: var(--primary);
+        --btn-fg: var(--primary-fg);
+        --btn-bg-hover: hsl(0 0% 9.8%);
+      }
+      html[data-bp-theme="neutral"][data-theme="dark"] .bp-auth {
+        --primary: hsl(0 0% 95%);
+        --primary-fg: hsl(0 0% 3.9%);
+        --ring: hsl(0 0% 95%);
+        --ring-soft: hsl(0 0% 95% / 0.2);
+        --btn-bg: var(--primary);
+        --btn-fg: var(--primary-fg);
+        --btn-bg-hover: hsl(0 0% 89.8%);
+      }
       html[data-bp-theme="evergreen"] .bp-auth {
         --primary: hsl(151.96 71.81% 29.22%);
         --primary-fg: hsl(0 0% 100%);

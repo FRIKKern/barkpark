@@ -213,6 +213,24 @@
 .bp-inst--decommissioned { color: var(--danger); }
 .bp-inst--adopted { color: var(--info); }
 /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
+html[data-bp-theme="neutral"] {
+  --primary: hsl(0 0% 3.9%);
+  --primary-fg: hsl(0 0% 100%);
+  --ring: hsl(0 0% 11.9%);
+  --primary-hsl: 0 0% 3.9%;
+  --ring-hsl: 0 0% 11.9%;
+  --ring-soft: hsl(var(--ring-hsl) / 0.15);
+  --primary-soft: hsl(var(--primary-hsl) / 0.15);
+}
+html[data-bp-theme="neutral"][data-theme="dark"] {
+  --primary: hsl(0 0% 95%);
+  --primary-fg: hsl(0 0% 8%);
+  --ring: hsl(0 0% 95%);
+  --primary-hsl: 0 0% 95%;
+  --ring-hsl: 0 0% 95%;
+  --ring-soft: hsl(var(--ring-hsl) / 0.2);
+  --primary-soft: hsl(var(--primary-hsl) / 0.2);
+}
 html[data-bp-theme="evergreen"] {
   --primary: hsl(151.96 71.81% 29.22%);
   --primary-fg: hsl(0 0% 100%);

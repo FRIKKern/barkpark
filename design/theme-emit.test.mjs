@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { ARTIFACTS, themePalette, loadThemes, TEMPLATE_TOKENS_MARKER_BEGIN } from "./emit.mjs";
 import { BARKUI_DEFAULT_SKIN, barkuiSkins } from "./emit/barkui.mjs";
-import { DEFAULT_THEME } from "./emit/source.mjs";
+import { BASE_THEME, baseFirst, DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
@@ -280,11 +280,10 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 // api/priv/barkui/tokens.css is one more whole generated file. It must carry
 // every BarkUI skin x {light, dark} under BarkUI's names, and each value must be
 // the same string the Studio region writes for the slot it comes from, so the two
-// can never drift. BarkUI's skins (barkuiSkins) are its own skins in
-// design/barkui-skins/, neutral first as the default, then Barkpark's themes.
-// A skin of BarkUI's own has no Studio region on disk, so these tests build
-// Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
-// read from the module, so a rename on either side reds this test.
+// can never drift. BarkUI uses Barkpark's themes, with Neutral first, and
+// can add skins from design/barkui-skins/. The tests build a Studio region
+// from the same palette for any BarkUI-only skin. The variable names and
+// their Studio sources are listed here so a rename on either side fails.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
 const BARKUI_SOURCES = {
   "--ui-background": "--bg",
@@ -1000,31 +999,62 @@ test("BarkUI sheet: one rule per skin, Barkpark's themes under both namings, and
   assert.equal(ruleFor(rules, '[data-skin="__no_such_theme__"]'), undefined);
 });
 
-// The default. BarkUI's default skin is neutral, ink on paper, and it is the
-// sheet's first skin, the one :root carries. Barkpark's own theme list and its
-// default theme stay as they were: neutral is BarkUI's alone.
-test("BarkUI skins: neutral is the default and the sheet's first skin; Barkpark's themes and default theme are unchanged", () => {
+// The default. Neutral, ink on paper, is Barkpark's default theme and BarkUI's
+// default skin: the sheet's first skin, the one :root carries, and the first of
+// Barkpark's own theme list. Evergreen stays the BASE: the bare declarations of
+// every other surface, which a page with no data-bp-theme attribute draws.
+test("neutral is Barkpark's default theme and BarkUI's first skin; evergreen stays the base", () => {
   assert.equal(BARKUI_DEFAULT_SKIN, "neutral");
   const skins = barkuiSkins().map((t) => t.name);
-  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's five themes");
+  assert.deepEqual(skins, ["neutral", "evergreen", "charple", "ember", "fjord", "iris"], "BarkUI's skins are not neutral and then Barkpark's other five themes");
   const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());
   const named = rules.flatMap((r) => r.selectors.filter((x) => /^\[data-skin="[\w-]+"\]$/.test(x)).map((x) => ({ name: x.slice(12, -2), r })));
   assert.deepEqual(named.map((n) => n.name), skins, "the sheet's skin rules are not BarkUI's skins, in order");
   const root = named.filter((n) => n.r.selectors.includes(":root"));
   assert.deepEqual(root.map((n) => n.name), ["neutral"], ":root does not carry neutral alone");
-  // Barkpark's own: the same five themes in the same order, and the same default.
-  assert.deepEqual(loadThemes().map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris"]);
-  assert.equal(DEFAULT_THEME, "evergreen");
-  // No generated file outside the BarkUI sheet names neutral as a theme.
-  for (const a of ARTIFACTS) {
-    const text = readFileSync(join(here, "..", a.path), "utf8");
-    assert.ok(!/data-bp-theme="neutral"/.test(text), `${a.path} names neutral as a Barkpark theme`);
-  }
+  // Barkpark's own: neutral first, then the five earlier themes in the order they always had.
+  assert.deepEqual(loadThemes().map((t) => t.name), ["neutral", "evergreen", "charple", "ember", "fjord", "iris"]);
+  assert.equal(DEFAULT_THEME, "neutral");
+  assert.equal(BASE_THEME, "evergreen");
+  // The Go packages keep the base first (their DefaultTheme), then every other theme by name.
+  assert.deepEqual(baseFirst(loadThemes()).map((t) => t.name), ["evergreen", "charple", "ember", "fjord", "iris", "neutral"]);
+  // BarkUI's sheet names neutral by both attributes, now that it is a Barkpark theme.
+  const neutral = rules.find((r) => r.selectors.includes('[data-skin="neutral"]'));
+  assert.ok(neutral.selectors.includes('[data-bp-theme="neutral"]'), "the neutral skin rule does not answer to data-bp-theme");
 });
 
 // A colour the sheet writes is a true grey when it is hsl(0 0% L%), at any alpha:
 // no hue and no saturation, so zero chroma.
 const GREY = /^hsl\(0 0% [\d.]+%(?: \/ [\d.]+)?\)$/;
+
+test("Neutral auth buttons use Studio's ink and hover with AA contrast in both modes", () => {
+  const themes = loadThemes();
+  const auth = cssRules(build("controllers/session_html.ex", themes));
+  const studio = cssRules(build("layouts/root.html.heex", themes));
+  const light = 'html[data-bp-theme="neutral"]';
+  for (const selector of [light, `${light}[data-theme="dark"]`]) {
+    const { vars } = ruleFor(auth, `${selector} .bp-auth`);
+    const studioVars = ruleFor(studio, selector).vars;
+    const rest = resolveStudio(vars, "--btn-bg");
+    const hover = resolveStudio(vars, "--btn-bg-hover");
+    const fg = resolveStudio(vars, "--btn-fg");
+    assert.equal(rest, resolveStudio(studioVars, "--primary"));
+    assert.equal(hover, resolveStudio(studioVars, "--primary-hover"));
+    assert.equal(fg, resolveStudio(studioVars, "--primary-fg"));
+    assert.notEqual(rest, hover, `${selector}: hover must change the fill`);
+    for (const value of [rest, hover, fg]) assert.match(value, GREY);
+    assert.ok(contrast(fg, rest) >= 4.5, `${selector}: rest contrast is below AA`);
+    assert.ok(contrast(fg, hover) >= 4.5, `${selector}: hover contrast is below AA`);
+  }
+});
+
+test("Neutral source primary hover stays in range and dark on-accent ink has zero saturation", () => {
+  const { color } = themePalette(read("themes/neutral.json"));
+  assert.equal(color["primary-hover"].light, "0 0% 0%");
+  assert.equal(color["primary-hover"].dark, "0 0% 100%");
+  assert.equal(color["primary-fg"].dark, "0 0% 8%");
+});
+
 // Neutral's own values, as { "--bark-<surface>-<role>": { light, dark } }.
 function neutralVars() {
   const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());

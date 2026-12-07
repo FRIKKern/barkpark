@@ -2,7 +2,7 @@
 // Part of design/emit.mjs, the W1.2 emitter, moved here with no change in behaviour.
 // design/emit.mjs imports this module and re-exports its public names.
 
-import { DEFAULT_THEME, loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
+import { BASE_THEME, loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
 import { baseVars, hsl, inkPalette, LIFE_ORDER, motionVars, primaryVars, statusVars, TYPE_STEPS } from "./vocab.mjs";
 import { skinSurfaces } from "./barkui.mjs";
 import { ringFor } from "./barkui-states.mjs";
@@ -127,9 +127,9 @@ const studioThemeBlock = (name, skin, surfaces) => {
 
 function studioBlock(themes = loadThemes()) {
   const ind = "    ";
-  // The bare :root and dark blocks are the default skin's; each skin block
+  // The bare :root and dark blocks are the base skin's (evergreen); each skin block
   // below takes its own surfaces.
-  const def = loadThemes().find((th) => th.name === DEFAULT_THEME);
+  const def = loadThemes().find((th) => th.name === BASE_THEME);
   const rootSurfaces = skinSurfaces(def.name, def.spec);
   const ink = studioPalette(tokens, rootSurfaces);
   const lines = [

@@ -4,7 +4,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
 
   Ingests a published paper carrying prose, a toned callout and a pinned task
   snapshot, then asserts the email route serves a COMPLETE standalone document
-  (doctype + centered card), inline-styled in the evergreen email palette,
+  (doctype + centered card), inline-styled in the Neutral email palette,
   with the paper's content rendered through the `:email` style. Unknown slug
   is a plain 404 (same visibility contract as the reader).
   """
@@ -96,7 +96,7 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
     |> json_response(200)
   end
 
-  test "serves the evergreen email document for a published paper", %{conn: conn} do
+  test "serves a Neutral email for a workspace with no theme", %{conn: conn} do
     ingest!(conn, "email-view-fixture")
 
     conn = get(build_conn(), "/papers/email-view-fixture/email")
@@ -107,16 +107,16 @@ defmodule BarkparkWeb.BulldocsEmailControllerTest do
     assert String.starts_with?(html, "<!doctype html>")
     assert html =~ ~s(max-width:600px)
 
-    # The evergreen profile, inline (email clients strip <style>).
-    assert html =~ "#eaf1ee"
-    assert html =~ "#1e5347" or html =~ "#15211d"
+    # Email clients strip <style>, so the palette is carried inline.
+    assert html =~ "background:#f0eee6"
+    assert html =~ "color:#242015"
     refute html =~ "<style"
     refute html =~ "#4f46e5"
 
     # Content + the success callout (a quiet card since 2026-10-05: hairline frame,
     # the tone in a dot) + the pinned snapshot.
     assert html =~ "The full deck, mailed"
-    assert html =~ "border:1px solid #e2e6e5;border-radius:12px"
+    assert html =~ "border:1px solid #e8e6e2;border-radius:12px"
     assert html =~ "ship the email view"
 
     # Canonical PortableDoc lists retain semantic structure in the actual email

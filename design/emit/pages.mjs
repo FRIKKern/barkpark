@@ -3,7 +3,7 @@
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
-import { alpha, hsl, motionVarLines, softAlpha } from "./vocab.mjs";
+import { alpha, hsl, inkPalette, motionVarLines, softAlpha } from "./vocab.mjs";
 
 // ── page-scoped surfaces (self-contained Studio pages) ───────────────────────
 // The login / error / status / sheets pages each carry their OWN scoped <style>
@@ -16,39 +16,36 @@ import { alpha, hsl, motionVarLines, softAlpha } from "./vocab.mjs";
 const pageVal = (v) => (v.startsWith("var(") || v.startsWith("#") ? v : hsl(v));
 
 // ── surface: login (api/lib/barkpark_web/controllers/session_html.ex) ────────
-// The auth pages' brand override — evergreen --primary/--ring (the exact emitted
-// primary/ring tokens) + the decoupled auth button fills (color.authButton),
-// scoped under .bp-auth. Light on the scoped selector; dark keyed on
-// html[data-theme="dark"] .bp-auth (Studio themes via the data-theme attribute).
-// Indented 6 spaces to sit inside the ~H <style>. The ring-soft alpha reuses the
-// shared softAlpha convention (0.15 light / 0.2 dark).
-// The auth brand-override rows for one mode, from a palette `t`. primary/primary-
-// fg/ring are theme-varying; the --btn-* auth-button fills are theme-invariant
-// passthrough (color.authButton), but they are NOT positionally counted by
-// check.mjs, so they are safely re-declared in the per-theme block (D25 only bans
-// --life-*/--provider-*/.bp-lg--/.bp-inst--).
-const authRows = (theme, t = tokens) => {
+// The auth pages scope their primary, focus ring and button fills to .bp-auth.
+// The fallback and themes declaring authButton passthrough use color.authButton.
+// Other themes use Studio's ink, ground and hover for their auth buttons.
+const authRows = (mode, t = tokens, useInk = false) => {
   const c = t.color;
   const ab = c.authButton;
+  const [bg, fg, hover] = useInk
+    ? ["var(--primary)", "var(--primary-fg)", c["primary-hover"][mode]]
+    : [ab.bg[mode], ab.fg[mode], ab.bgHover[mode]];
   return [
-    `--primary: ${hsl(c.primary[theme])};`,
-    `--primary-fg: ${hsl(c["primary-fg"][theme])};`,
-    `--ring: ${hsl(c.ring[theme])};`,
-    `--ring-soft: hsl(${c.ring[theme]} / ${alpha(softAlpha[theme])});`,
-    `--btn-bg: ${pageVal(ab.bg[theme])};`,
-    `--btn-fg: ${pageVal(ab.fg[theme])};`,
-    `--btn-bg-hover: ${pageVal(ab.bgHover[theme])};`,
+    `--primary: ${hsl(c.primary[mode])};`,
+    `--primary-fg: ${hsl(c["primary-fg"][mode])};`,
+    `--ring: ${hsl(c.ring[mode])};`,
+    `--ring-soft: hsl(${c.ring[mode]} / ${alpha(softAlpha[mode])});`,
+    `--btn-bg: ${pageVal(bg)};`,
+    `--btn-fg: ${pageVal(fg)};`,
+    `--btn-bg-hover: ${pageVal(hover)};`,
   ];
 };
 
-const sessionAuthThemeBlock = (name, t) => {
+const sessionAuthThemeBlock = (name, palette, spec) => {
   const ind = "      ";
+  const useInk = !spec.passthrough?.includes("authButton");
+  const t = useInk ? inkPalette(palette) : palette;
   return [
     ind + `html[data-bp-theme="${name}"] .bp-auth {`,
-    ...authRows("light", t).map((l) => ind + "  " + l),
+    ...authRows("light", t, useInk).map((l) => ind + "  " + l),
     ind + "}",
     ind + `html[data-bp-theme="${name}"][data-theme="dark"] .bp-auth {`,
-    ...authRows("dark", t).map((l) => ind + "  " + l),
+    ...authRows("dark", t, useInk).map((l) => ind + "  " + l),
     ind + "}",
   ].join("\n");
 };

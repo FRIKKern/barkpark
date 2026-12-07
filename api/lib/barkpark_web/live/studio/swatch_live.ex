@@ -92,7 +92,7 @@ defmodule BarkparkWeb.Studio.SwatchLive do
     {:ok,
      socket
      # Force the theme identity so the root layout stamps data-bp-theme (nil for
-     # the default → the bare :root evergreen fallback). Overrides the workspace
+     # the base theme → the bare :root evergreen fallback). Overrides the workspace
      # theme StudioChrome resolved — this cell previews the REQUESTED theme.
      |> assign(:bp_theme, theme)
      |> assign(

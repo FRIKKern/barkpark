@@ -59,15 +59,7 @@ export async function readOnPages({ views, pages, what, open, start, read, end }
   const errors = []
   let stopAt = Infinity
   const endAt = (i) => (stopAt = Math.min(stopAt, i))
-  const onPage = async (j) => {
-    let page
-    try {
-      page = await open()
-    } catch (e) {
-      errors.push({ i: -1, e: new Error(`${what} could not open its page ${j + 1} of ${shares.length}: ${String(e.message).split('\n')[0]}`) })
-      return endAt(-1)
-    }
-    opened[j] = page
+  const onPage = async (page, j) => {
     tellOnce(page, j)
     let i = -1
     try {
@@ -86,7 +78,16 @@ export async function readOnPages({ views, pages, what, open, start, read, end }
     }
   }
   try {
-    await Promise.all(shares.map((_, j) => onPage(j)))
+    // Opening a view can wait for UI SDK's idle stylesheet write. Finish opening
+    // both pages before either starts the browser work of measuring its views.
+    for (let j = 0; j < shares.length; j++) {
+      try {
+        opened.push(await open())
+      } catch (e) {
+        throw new Error(`${what} could not open its page ${j + 1} of ${shares.length}: ${String(e.message).split('\n')[0]}`)
+      }
+    }
+    await Promise.all(opened.map(onPage))
     if (errors.length) throw errors.reduce((a, b) => (b.i < a.i ? b : a)).e
     for (const [i, k] of kept.entries()) if (i <= stopAt) for (const f of k) f()
   } finally {

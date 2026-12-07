@@ -20,7 +20,7 @@ defmodule Barkpark.Tenancy.WorkspaceThemeTest do
       ws = workspace!()
       assert ws.settings == %{}
       assert Tenancy.workspace_theme(ws) == Tenancy.default_theme()
-      assert Tenancy.workspace_theme(ws) == "evergreen"
+      assert Tenancy.workspace_theme(ws) == "neutral"
     end
 
     test "a stored KNOWN theme is returned verbatim" do

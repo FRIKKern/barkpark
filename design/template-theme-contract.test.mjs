@@ -224,13 +224,10 @@ for (const t of enrolled) {
 }
 
 // ── THE DOCUMENTED HALF ─────────────────────────────────────────────────────
-// "Documented" is only true while the prose names the palettes that actually
-// ship. Four surfaces enumerated `evergreen | ember | fjord | charple` after
-// `iris` landed in design/themes/, so a deploy could pin a palette no document
-// admitted existed. Compared as a SET against the directory, so the sixth
-// palette reds these the day it lands.
+// The search starters' environment override accepts every shipped palette.
+// Compare each enumeration as a set against design/themes/. The deploy
+// descriptor has its own enum and is checked separately below.
 const PALETTE_PROSE = [
-  "templates/MANIFEST.md",
   "templates/search-starter/.env.example",
   "templates/astro-search-starter/.env.example",
   "templates/search-starter/next.config.mjs",
@@ -298,6 +295,14 @@ const SCHEMA_THEME_ENUM = (() => {
   );
   return [...(schema.properties?.theme?.enum ?? [])].sort();
 })();
+
+test("templates/MANIFEST.md documents both the descriptor and search environment palettes", () => {
+  const src = readIfFile(path.join(TEMPLATES, "MANIFEST.md"));
+  assert.ok(src, "templates/MANIFEST.md is missing");
+  const palettes = (ids) => "`" + ids.join(" | ") + "`";
+  assert.ok(src.includes(palettes(SCHEMA_THEME_ENUM)), "missing the descriptor theme enum");
+  assert.ok(src.includes(palettes(SHIPPED_THEMES)), "missing the search environment theme roster");
+});
 
 function manifestOf(slug) {
   const raw = readIfFile(path.join(TEMPLATES, slug, "barkpark.template.json"));

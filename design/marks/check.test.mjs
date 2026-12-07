@@ -29,8 +29,8 @@ const samplePng = readFileSync(join(here, 'out', 'barkpark', 'icon-32.png'))
 function withTempMarks(fn) {
   const root = mkdtempSync(join(tmpdir(), 'marks-gate-'))
   try {
-    mkdirSync(join(root, 'barkui-skins'), { recursive: true })
-    cpSync(join(designDir, 'barkui-skins', 'neutral.json'), join(root, 'barkui-skins', 'neutral.json'))
+    mkdirSync(join(root, 'themes'), { recursive: true })
+    cpSync(join(designDir, 'themes', 'neutral.json'), join(root, 'themes', 'neutral.json'))
     cpSync(here, join(root, 'marks'), { recursive: true })
     return fn(join(root, 'marks'))
   } finally {

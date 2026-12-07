@@ -43,9 +43,13 @@
     }
   },
   "themes": {
+    "neutral": {
+      "pinnable": false,
+      "reason": "Barkpark uses Neutral when no theme is picked. The deployed-site descriptor does not offer it as a manifest choice."
+    },
     "evergreen": {
       "pinnable": true,
-      "reason": "The default palette and the one both flagship editions pin. A preview of a previewable template is a preview of this palette unless the manifest says otherwise."
+      "reason": "Both flagship editions pin this palette. A preview uses the template’s own palette unless the manifest says otherwise."
     },
     "ember": {
       "pinnable": true,

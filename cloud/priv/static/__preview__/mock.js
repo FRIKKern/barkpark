@@ -8,7 +8,7 @@
 // The scenario is chosen by the URL:  ?scen=<name>  (default: empty)
 // The theme is pre-seeded by:          ?theme=dark|light  (writes localStorage
 //   before app.js's initTheme reads it — mirrors index.html's pre-paint key).
-// The accent identity is pre-seeded by: ?accent=evergreen|ember|fjord|charple|iris
+// The accent identity is pre-seeded by: ?accent=neutral|evergreen|charple|ember|fjord|iris
 //   (writes localStorage `bp_theme` + sets data-bp-theme before first paint —
 //   mirrors index.html's identity pre-paint; theme MODE and accent IDENTITY are
 //   two orthogonal switches). Unlocks non-evergreen headless accent shots (GR30).
@@ -26,7 +26,11 @@
   // Accent IDENTITY key — mirrors app.js's `var BP_THEME = "bp_theme"` and
   // index.html's identity pre-paint. Orthogonal to THEME_KEY (light/dark mode).
   var BP_THEME_KEY = "bp_theme";
-  var BP_THEMES = ["evergreen", "ember", "fjord", "charple", "iris"];
+  var BP_THEMES = [
+    /* BEGIN GENERATED: bp-theme ids (design/themes/*.json via design/emit.mjs — node design/emit.mjs --write; do not hand-edit) */
+    "neutral", "evergreen", "charple", "ember", "fjord", "iris"
+    /* END GENERATED: bp-theme ids */
+  ];
   var SCENARIOS_URL = "/__preview__/scenarios.mjs";
 
   var params = new URLSearchParams(window.location.search || "");
@@ -65,7 +69,7 @@
 
   // 2b) Pre-seed the accent IDENTITY so [data-bp-theme] reflects ?accent= before
   //     first paint (app.js's initBpTheme reads bp_theme; the picker mirrors it).
-  //     A bad id is ignored — evergreen is the bare-declaration fallback in CSS.
+  //     A bad id leaves the existing identity in place.
   try {
     if (accent && BP_THEMES.indexOf(accent) !== -1) {
       window.localStorage.setItem(BP_THEME_KEY, accent);
@@ -80,7 +84,7 @@
   //     that a PERSISTED identity survives; the accent axis in 2b writes the
   //     SHOT's identity into that same key. Applied before 2b, the scenario is
   //     silently overwritten and identity-iris renders whatever ?accent= said —
-  //     byte-identical to shell-root at all five accents, which is how the
+  //     byte-identical to shell-root at every accent, which is how the
   //     matrix built to prove GR12 came to disprove nothing. Applied AFTER, the
   //     scenario beats the axis. Do not reorder these two blocks, and do not
   //     move the accent write below this one "for symmetry": identity-seed.test.mjs
@@ -619,7 +623,7 @@
   // handleLiveEvent invalidation exactly as a real SSE tick would).
   window.__preview = {
     scenario: scen,
-    accent: accent || "evergreen",
+    accent: document.documentElement.getAttribute("data-bp-theme") || BP_THEMES[0],
     push: function (type) {
       var payload = JSON.stringify({ type: type });
       streams.forEach(function (s) {
