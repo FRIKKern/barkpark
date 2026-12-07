@@ -126,13 +126,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   #     fields stay uniquely identifiable.
   #   * `shallow_tags`'s `own_tag` hashes all own non-child-array fields of the
   #     original unredacted row and is viewer-invariant — keep it intact across
-  #     stricter re-clamps, preserving `restricted_tag` when the row's own
-  #     shallow fields did not narrow further (or taking the newly computed
-  #     `restricted_tag` if none was previously hidden).
-  #   * `base_tags` keeps a row's prior full digest if that row was untouched,
-  #     takes the fresh digest if the row had no prior hidden fields, and
-  #     clears only doubly-redacted rows to `nil` (retaining list length so
-  #     `PositionalMerge.align_remote/7` still runs `raw_tags` / `shallow_tags`).
+  #     stricter re-clamps, preserving or XOR-combining `restricted_tag` when
+  #     additional own shallow fields become hidden.
+  #   * `base_tags` keeps a row's prior full digest if untouched, takes the
+  #     fresh digest if no prior fields were hidden, and XOR-combines sequential
+  #     disjoint restricted-diff digests (`RowDigest.combine_restricted_tags/2`)
+  #     so the resulting digest stays orthogonal to mutable public fields.
   defp merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags, raw_tags) do
     prev_base = existing[:base_tags] || %{}
     prev_shallow = existing[:shallow_tags] || %{}
@@ -199,6 +198,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
           cond do
             raw_item == clamped_item -> pb
             is_nil(pb) -> nb
+            is_binary(pb) and is_binary(nb) -> RowDigest.combine_restricted_tags(pb, nb)
             true -> nil
           end
         end
@@ -263,6 +263,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
 
         is_nil(prev_rest) ->
           new_rest
+
+        is_binary(prev_rest) and is_binary(new_rest) ->
+          RowDigest.combine_restricted_tags(prev_rest, new_rest)
 
         true ->
           nil

@@ -29,20 +29,27 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   def tag_list(_raw_list, _clamped_list, _salt), do: nil
 
   @doc """
-  Computes a single row's full-row restricted-diff HMAC, or `nil` when `raw_item`
-  and `clamped_item` have no restricted diff.
+  Computes a single row's full-row restricted-diff HMAC (compositional XOR of
+  per-leaf hidden-field HMACs so sequential stricter redaction passes combine
+  into the exact direct-pass digest, orthogonal to visible public fields), or
+  `nil` when `raw_item` and `clamped_item` have no restricted diff.
   """
   def tag_item(raw_item, clamped_item, salt) when is_map(raw_item) and is_map(clamped_item) do
-    diff = restricted_diff(raw_item, clamped_item)
-
-    if map_size(diff) == 0 do
-      nil
-    else
-      :crypto.mac(:hmac, :sha256, salt, :erlang.term_to_binary(diff))
-    end
+    restricted_leaf_digest(raw_item, clamped_item, salt, false)
   end
 
   def tag_item(_raw_item, _clamped_item, _salt), do: nil
+
+  @doc """
+  Combines two disjoint restricted-diff HMACs produced across sequential
+  stricter redaction passes into the equivalent direct-pass digest.
+  """
+  def combine_restricted_tags(<<_::binary-size(32)>> = prev, <<_::binary-size(32)>> = next),
+    do: :crypto.exor(prev, next)
+
+  def combine_restricted_tags(nil, next), do: next
+  def combine_restricted_tags(prev, nil), do: prev
+  def combine_restricted_tags(_prev, _next), do: nil
 
   @doc """
   Computes viewer-invariant full-row HMACs over each unredacted map row in
@@ -86,15 +93,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
       when is_map(raw_item) and is_map(clamped_item) do
     own_payload = {:shallow_own, shallow_own_fields(raw_item)}
     own_tag = :crypto.mac(:hmac, :sha256, salt, :erlang.term_to_binary(own_payload))
-    diff = shallow_restricted_diff(raw_item, clamped_item)
-
-    restricted_tag =
-      if map_size(diff) == 0 do
-        nil
-      else
-        :crypto.mac(:hmac, :sha256, salt, :erlang.term_to_binary({:shallow_restricted, diff}))
-      end
-
+    restricted_tag = restricted_leaf_digest(raw_item, clamped_item, salt, true)
     {own_tag, restricted_tag}
   end
 
@@ -369,32 +368,128 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
       (t_tag != nil and Map.get(t_counts, t_tag, 0) > 1)
   end
 
-  defp restricted_diff(raw_map, clamped_map, skip_children? \\ false)
+  defp restricted_leaf_digest(raw_map, clamped_map, salt, skip_children?)
        when is_map(raw_map) and is_map(clamped_map) do
-    Enum.reduce(raw_map, %{}, fn {k, raw_v}, acc ->
+    domain = if skip_children?, do: :shallow_hidden_leaf, else: :hidden_leaf
+
+    case collect_restricted_leaves(raw_map, clamped_map, [], salt, domain, skip_children?, []) do
+      [] -> nil
+      [only] -> only
+      [first | rest] -> Enum.reduce(rest, first, &:crypto.exor(&2, &1))
+    end
+  end
+
+  defp collect_restricted_leaves(raw_map, clamped_map, path, salt, domain, skip_children?, acc)
+       when is_map(raw_map) and is_map(clamped_map) do
+    Enum.reduce(raw_map, acc, fn {k, raw_v}, leaves ->
       if skip_children? and child_array?(raw_v) do
-        acc
+        leaves
       else
+        sub_path = path ++ [k]
+
         case Map.fetch(clamped_map, k) do
           :error ->
-            Map.put(acc, k, raw_v)
+            collect_stripped_value_leaves(raw_v, sub_path, salt, domain, skip_children?, leaves)
 
           {:ok, clamped_v} when raw_v == clamped_v ->
-            acc
+            leaves
 
           {:ok, clamped_v} when is_map(raw_v) and is_map(clamped_v) ->
-            sub = restricted_diff(raw_v, clamped_v, skip_children?)
-            if map_size(sub) == 0, do: acc, else: Map.put(acc, k, sub)
+            collect_restricted_leaves(
+              raw_v,
+              clamped_v,
+              sub_path,
+              salt,
+              domain,
+              skip_children?,
+              leaves
+            )
+
+          {:ok, clamped_v}
+          when is_list(raw_v) and is_list(clamped_v) and length(raw_v) == length(clamped_v) ->
+            collect_list_restricted_leaves(
+              raw_v,
+              clamped_v,
+              sub_path,
+              salt,
+              domain,
+              skip_children?,
+              leaves
+            )
 
           {:ok, _clamped_v} ->
-            Map.put(acc, k, raw_v)
+            [leaf_hmac(salt, domain, sub_path, raw_v) | leaves]
         end
       end
     end)
   end
 
-  defp shallow_restricted_diff(raw_map, clamped_map),
-    do: restricted_diff(raw_map, clamped_map, true)
+  defp collect_list_restricted_leaves(raw_l, clamped_l, path, salt, domain, skip_children?, acc) do
+    raw_l
+    |> Enum.zip(clamped_l)
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {{r_item, c_item}, idx}, leaves ->
+      sub_path = path ++ [{:idx, idx}]
+
+      cond do
+        r_item == c_item ->
+          leaves
+
+        is_map(r_item) and is_map(c_item) ->
+          collect_restricted_leaves(
+            r_item,
+            c_item,
+            sub_path,
+            salt,
+            domain,
+            skip_children?,
+            leaves
+          )
+
+        is_list(r_item) and is_list(c_item) and length(r_item) == length(c_item) ->
+          collect_list_restricted_leaves(
+            r_item,
+            c_item,
+            sub_path,
+            salt,
+            domain,
+            skip_children?,
+            leaves
+          )
+
+        true ->
+          [leaf_hmac(salt, domain, sub_path, r_item) | leaves]
+      end
+    end)
+  end
+
+  defp collect_stripped_value_leaves(raw_v, path, salt, domain, skip_children?, acc) do
+    cond do
+      is_map(raw_v) and map_size(raw_v) > 0 ->
+        collect_restricted_leaves(raw_v, %{}, path, salt, domain, skip_children?, acc)
+
+      is_list(raw_v) and raw_v != [] ->
+        raw_v
+        |> Enum.with_index()
+        |> Enum.reduce(acc, fn {item, idx}, leaves ->
+          collect_stripped_value_leaves(
+            item,
+            path ++ [{:idx, idx}],
+            salt,
+            domain,
+            skip_children?,
+            leaves
+          )
+        end)
+
+      true ->
+        [leaf_hmac(salt, domain, path, raw_v) | acc]
+    end
+  end
+
+  defp leaf_hmac(salt, domain, path, value) do
+    :crypto.mac(:hmac, :sha256, salt, :erlang.term_to_binary({domain, path, value}))
+  end
 
   defp child_array?([]), do: true
   defp child_array?(list) when is_list(list), do: Enum.all?(list, &is_map/1)

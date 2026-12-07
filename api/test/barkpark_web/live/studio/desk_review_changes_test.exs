@@ -453,11 +453,14 @@ defmodule BarkparkWeb.Studio.DeskReviewChangesTest do
       view = open(c, @review)
       edit = fn title -> EditorPost.change(view, %{"doc" => %{"title" => title}}) end
 
+      _ = render(view)
       quiet(view)
 
       {_, many} =
         Barkpark.QueryCounter.census(fn ->
           Barkpark.QueryCounter.own(view.pid) && edit.("Edit one")
+          _ = render(view)
+          quiet(view)
         end)
 
       for name <- ~w(slug excerpt count flag choice reviewer cover cta tags links body),
@@ -465,11 +468,14 @@ defmodule BarkparkWeb.Studio.DeskReviewChangesTest do
 
       assert [_] = :sys.get_state(view.pid).socket.assigns.desk_review.changes
 
+      _ = render(view)
       quiet(view)
 
       {_, one} =
         Barkpark.QueryCounter.census(fn ->
           Barkpark.QueryCounter.own(view.pid) && edit.("Edit two")
+          _ = render(view)
+          quiet(view)
         end)
 
       assert many == one, "with 12 changes: #{inspect(many)}; with 1: #{inspect(one)}"

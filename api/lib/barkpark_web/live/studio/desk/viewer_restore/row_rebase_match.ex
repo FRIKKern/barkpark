@@ -117,6 +117,11 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         restricted_tags = {old_full, new_full, old_rest, new_rest}
         ctx = {old_l, new_l, raw_l, old_prefix, tags}
 
+        {id_old, id_new} =
+          if is_list(old_raw) and is_list(new_raw),
+            do: {old_raw, new_raw},
+            else: {old_full, new_full}
+
         {%{}, MapSet.new(), MapSet.new()}
         |> match_unique_tag_lists(old_raw, new_raw)
         |> match_unique_tag_lists(old_full, new_full)
@@ -126,13 +131,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         )
         |> match_unique_tag_lists(old_rest, new_rest)
         |> match_child_subset_ties(ctx, old_shallow, new_shallow)
-        |> match_raw_identical(
-          old_l,
-          new_l,
-          old_raw || old_full,
-          new_raw || new_full,
-          prefer_old
-        )
+        |> match_raw_identical(old_l, new_l, id_old, id_new, prefer_old)
         |> match_rebased_unique(old_l, new_l, &row_key/1, nil)
         |> match_rebased_unique(old_l, new_l, &{:val, &1}, restricted_tags)
         |> maybe_match_shallow_visible(old_l, new_l, old_shallow, new_shallow, restricted_tags)
