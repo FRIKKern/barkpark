@@ -1,8 +1,10 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { END, pinText, readFacts, readmePath, readStatus, renderRows, renderStatus, START } from '../build/status.mjs'
+import { END, readFacts, readmePath, readStatus, renderRows, renderStatus, START } from '../build/status.mjs'
+import { UI_SDK_PACKAGES } from '../sdk/pin.mjs'
 
-const facts = { skins: ['a', 'b'], surfaces: ['base'], ui: 3, bark: 4, core: '1.0.0', web: '1.0.0' }
+const [core, web] = UI_SDK_PACKAGES
+const facts = { skins: ['a', 'b'], surfaces: ['base'], ui: 3, bark: 4, sdk: '1.0.0' }
 const page = (block) => `x\n${START}\n${block}\n${END}\n`
 
 describe('status block', () => {
@@ -18,10 +20,10 @@ describe('status block', () => {
         '| Skins in the sheet | 2: a, b |',
         '| Surfaces a part can sit on | 1: base |',
         '| Colour names in the sheet | 3 `--ui-*` (UI SDK\'s), 4 `--bark-*` (BarkUI\'s own) |',
-        '| UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 1.0.0, pinned to that exact version |',
+        `| UI SDK | \`${core}\` and \`${web}\` 1.0.0, pinned to that exact version |`,
         '',
-        'Read from the sheet and package.json; last changed on 2026-01-02.',
-        '<!-- stamp: 0153accd1779acc4 -->',
+        'Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-01-02.',
+        '<!-- stamp: 9df4847bb78a603b -->',
       ].join('\n'),
     )
   })
@@ -35,12 +37,6 @@ describe('status block', () => {
   })
 
   it('never counts parts, so adding a part folder changes no other file', () => {
-    expect(Object.keys(readFacts()).sort()).toEqual(['bark', 'core', 'skins', 'surfaces', 'ui', 'web'])
-  })
-
-  it('says pinned only when package.json holds one exact version for both packages', () => {
-    expect(pinText({ core: '0.1.0-beta.10', web: '0.1.0-beta.10' })).toMatch(/pinned to that exact version/)
-    expect(pinText({ core: '^0.1.0', web: '^0.1.0' })).toMatch(/not pinned/)
-    expect(pinText({ core: '0.1.0', web: '0.2.0' })).toMatch(/two different exact versions/)
+    expect(Object.keys(readFacts()).sort()).toEqual(['bark', 'sdk', 'skins', 'surfaces', 'ui'])
   })
 })

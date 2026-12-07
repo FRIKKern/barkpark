@@ -13,7 +13,8 @@
         "$TURBO_ROOT$/../api/priv/barkui/**",
         "$TURBO_ROOT$/../design/barkui-tui.json",
         "$TURBO_ROOT$/packages/barkui/parts/**",
-        "$TURBO_ROOT$/packages/barkui/package.json"
+        "$TURBO_ROOT$/packages/barkui/sdk/pin.mjs",
+        "$TURBO_ROOT$/pnpm-workspace.yaml"
       ]
     },
     "typecheck": {

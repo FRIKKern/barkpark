@@ -6,6 +6,8 @@ import * as react from '@barkpark/barkui/react'
 import { componentForTag } from '../react/components.mjs'
 import { discoverParts } from '../build/parts.mjs'
 import { LIGHTS, renderPage } from '../build/page.mjs'
+import { registrationFiles, registrationPaths } from '../sdk/registrations.mjs'
+import { fileURLToPath } from 'node:url'
 
 const cases = [
   ['button', 'ui-button',
@@ -54,7 +56,9 @@ describe('BarkUI React', () => {
     const faces = parts.filter((p) => p.json.react)
     const expected = new Map(cases.map(([name, tag]) => [name, tag]))
     const imports = new Set([...readFileSync(new URL('../react/index.mjs', import.meta.url), 'utf8')
-      .matchAll(/^import '(@ui-sdk\/web\/[^']+)'$/gm)].map(([, path]) => path))
+      .matchAll(/^import '\.\.\/sdk\/([^']+)'$/gm)].map(([, path]) => path))
+    for (const file of imports) expect(registrationFiles).toContain(file)
+    const registered = [...imports].map((file) => fileURLToPath(new URL(`../sdk/${file}`, import.meta.url)))
 
     // The part-count walk keeps the button and copies under synthetic names.
     // Every real part present must opt in exactly where the React API has a face.
@@ -67,7 +71,7 @@ describe('BarkUI React', () => {
       }
       if (!part.json.react) continue
       expect(componentForTag(part.json.element), part.name).toBeDefined()
-      for (const dependency of part.json.imports) expect(imports.has(dependency), part.name).toBe(true)
+      for (const path of registrationPaths([part])) expect(registered, part.name).toContain(path)
       for (const [, element] of part.example.matchAll(/<(ui-[\w-]+)/g))
         expect(componentForTag(element), part.name).toBeDefined()
     }

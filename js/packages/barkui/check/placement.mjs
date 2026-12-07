@@ -159,7 +159,7 @@ export const SLOTS = [
   // The step buttons UI SDK binds a press and hold on (bindButton, components/number-input/number-input-api.js), with
   // the delay repeat.js gives it, 400 ms. hold.js also writes -webkit-touch-callout: none, which the browser the check
   // runs drops, so it never reaches the log and is not here. UI SDK writes on one button in each piece, the first it
-  // finds (`target: (el) => el.querySelector("button")` in @ui-sdk/web's number-input.js): `first` holds the slot to
+  // finds (`target: (el) => el.querySelector("button")` in UI SDK's number-input.js): `first` holds the slot to
   // the element that is the first of its kind in its parent, the piece, so a second button there carries nothing.
   {
     slot: 'the first button in ui-number-input-increment or ui-number-input-decrement',
