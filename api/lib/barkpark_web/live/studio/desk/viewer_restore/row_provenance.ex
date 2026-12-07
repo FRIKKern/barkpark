@@ -10,6 +10,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
   import Phoenix.Component, only: [assign: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
@@ -99,16 +100,17 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
       filter_unsaved? = match?(%MapSet{}, unsaved_keys) and MapSet.size(unsaved_keys) > 0
       roots = {old_form, new_form, raw_form, local}
 
-      {next_local, next_remote, next_base_tags} =
+      {next_local, next_remote, next_base_tags, next_shallow_tags} =
         rebase_all(tags, roots, unsaved_keys, filter_unsaved?)
 
       if map_size(next_local) == 0 and map_size(next_base_tags) == 0 and
-           map_size(next_remote) == 0 do
+           map_size(next_shallow_tags) == 0 and map_size(next_remote) == 0 do
         nil
       else
         tags
         |> Map.put(:doc_stamp, new_stamp)
         |> Map.put(:base_tags, next_base_tags)
+        |> Map.put(:shallow_tags, next_shallow_tags)
         |> Map.put(:local_base_indices, next_local)
         |> Map.put(:remote_base_indices, next_remote)
       end
@@ -119,14 +121,16 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
     local_map = tags[:local_base_indices] || %{}
     remote_map = tags[:remote_base_indices] || %{}
     base_map = tags[:base_tags] || %{}
+    shallow_map = tags[:shallow_tags] || %{}
 
     paths =
-      (Map.keys(local_map) ++ Map.keys(remote_map) ++ Map.keys(base_map))
+      (Map.keys(local_map) ++
+         Map.keys(remote_map) ++ Map.keys(base_map) ++ Map.keys(shallow_map))
       |> Enum.flat_map(&[&1 | list_prefixes(&1)])
       |> Enum.uniq()
       |> Enum.sort_by(&length/1)
 
-    Enum.reduce(paths, {%{}, %{}, %{}}, fn path, {acc_l, acc_r, acc_b} ->
+    Enum.reduce(paths, {%{}, %{}, %{}, %{}}, fn path, {acc_l, acc_r, acc_b, acc_s} ->
       with true <- top_ok?(path, unsaved_keys, filter_unsaved?),
            {:ok, new_p, {old_v, new_v, raw_v, _local_v} = vals} <-
              rebase_path(path, roots, tags, [], []) do
@@ -143,18 +147,21 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
             {acc_l, acc_r}
           )
 
-        acc_b =
-          case Map.fetch(base_map, path) do
-            {:ok, val} ->
-              rebase_base_tag_entry(new_p, val, old_v, new_v, raw_v, tags[:salt], acc_b)
+        {acc_b, acc_s} =
+          RowDigest.rebase_tag_entries(
+            path,
+            new_p,
+            old_v,
+            new_v,
+            raw_v,
+            tags[:salt],
+            {base_map, shallow_map},
+            {acc_b, acc_s}
+          )
 
-            :error ->
-              acc_b
-          end
-
-        {acc_l, acc_r, acc_b}
+        {acc_l, acc_r, acc_b, acc_s}
       else
-        _ -> {acc_l, acc_r, acc_b}
+        _ -> {acc_l, acc_r, acc_b, acc_s}
       end
     end)
   end
@@ -185,21 +192,6 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
         {acc_l, acc_r}
     end
   end
-
-  defp rebase_base_tag_entry(new_p, val, old_v, new_v, _raw_v, _salt, acc_b) when old_v == new_v,
-    do: Map.put(acc_b, new_p, val)
-
-  defp rebase_base_tag_entry(new_p, _val, _old_v, new_v, raw_v, salt, acc_b)
-       when is_list(new_v) and is_list(raw_v) and length(new_v) == length(raw_v) and
-              is_binary(salt) do
-    retagged = RowTags.tag_list(raw_v, new_v, salt)
-
-    if is_list(retagged) and Enum.any?(retagged, &(not is_nil(&1))),
-      do: Map.put(acc_b, new_p, retagged),
-      else: acc_b
-  end
-
-  defp rebase_base_tag_entry(_new_p, _val, _old_v, _new_v, _raw_v, _salt, acc_b), do: acc_b
 
   defp top_ok?(path, unsaved_keys, filter_unsaved?) do
     match?([top | _] when is_binary(top), path) and
@@ -245,7 +237,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
     with {:ok, {old_bi, old_item, k}} <- resolve_old_step(step, old_l),
          {:ok, new_item, new_bi} <-
            RowMatcher.match_rebased_item(
-             {old_l, new_l, raw_l},
+             {old_l, new_l, raw_l, local_l},
              {old_bi, old_item, k},
              rest,
              old_prefix,
@@ -341,6 +333,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
       salt: :crypto.strong_rand_bytes(32),
       doc_stamp: stamp,
       base_tags: %{},
+      shallow_tags: %{},
       local_base_indices: %{},
       remote_base_indices: %{}
     }

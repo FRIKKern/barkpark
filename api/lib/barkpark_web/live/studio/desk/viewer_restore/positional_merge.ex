@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
   """
 
   alias BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
 
@@ -29,7 +30,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
 
     row_meta = RowTags.for_path(row_tags, path)
 
-    local_align = align_local(old_base_list, old_list, row_meta)
+    {local_align, local_tied_base} = align_local(old_base_list, old_list, row_meta)
     base_to_local = Map.new(local_align)
 
     edited_base =
@@ -39,6 +40,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
           do: bi
 
     remote_align = align_remote(old_base_list, clamped, fresh_list, row_meta, edited_base)
+    protected_base = MapSet.union(remote_base_indices(row_meta), local_tied_base)
 
     emit_merged(
       fresh_list,
@@ -49,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
       remote_align,
       base_to_local,
       row_meta,
+      protected_base,
       path,
       row_tags
     )
@@ -75,129 +78,82 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
           state
       end)
 
-    rem_pairs = align_remaining(base_list, old_list, used_b, used_l, nil, nil, MapSet.new())
-    Enum.sort(Enum.reverse(locked) ++ rem_pairs)
+    {rem_pairs, tied_base} =
+      RowMatcher.align_remaining(
+        base_list,
+        old_list,
+        used_b,
+        used_l,
+        nil,
+        nil,
+        {nil, nil},
+        MapSet.new(),
+        true
+      )
+
+    {Enum.sort(Enum.reverse(locked) ++ rem_pairs), tied_base}
   end
 
   defp align_local(base_list, old_list, meta) do
-    align_remaining(
+    RowMatcher.align_remaining(
       base_list,
       old_list,
       remote_base_indices(meta),
       MapSet.new(),
       nil,
       nil,
-      MapSet.new()
+      {nil, nil},
+      MapSet.new(),
+      false
     )
   end
 
   defp remote_base_indices(%{remote_base_indices: %MapSet{} = set}), do: set
   defp remote_base_indices(_meta), do: MapSet.new()
 
-  defp align_remote(base_list, clamped, fresh_list, %{salt: salt, base_tags: b_tags}, edited_base)
+  defp align_remote(
+         base_list,
+         clamped,
+         fresh_list,
+         %{salt: salt, base_tags: b_tags} = meta,
+         edited_base
+       )
        when is_binary(salt) and is_list(b_tags) and length(b_tags) == length(base_list) do
-    f_tags = RowTags.tag_list(fresh_list, clamped, salt)
-    align_remaining(base_list, clamped, MapSet.new(), MapSet.new(), b_tags, f_tags, edited_base)
+    f_tags = RowDigest.tag_list(fresh_list, clamped, salt)
+    b_shallow = meta[:shallow_tags]
+    f_shallow = RowDigest.shallow_tag_list(fresh_list, clamped, salt)
+
+    {pairs, _tied} =
+      RowMatcher.align_remaining(
+        base_list,
+        clamped,
+        MapSet.new(),
+        MapSet.new(),
+        b_tags,
+        f_tags,
+        {b_shallow, f_shallow},
+        edited_base,
+        true
+      )
+
+    pairs
   end
 
   defp align_remote(base_list, clamped, _fresh_list, _meta, edited_base) do
-    align_remaining(base_list, clamped, MapSet.new(), MapSet.new(), nil, nil, edited_base)
-  end
-
-  defp align_remaining(base_list, target_list, used_b, used_t, b_tags, t_tags, prefer_base) do
-    m = length(base_list)
-    n = length(target_list)
-
-    # 1. Unique 1-to-1 authoritative HMAC tag matches.
-    {tag_pairs, used_b, used_t} = lock_unique_tags(b_tags, t_tags, used_b, used_t)
-
-    # 2. Exact visible content matches (closest index first; allows crossing pairs / reorders).
-    {exact_pairs, used_b, used_t} = lock_exact_matches(base_list, target_list, used_b, used_t)
-
-    # 3. Remaining unmatched indices: tie-safe maximum-weight 1-to-1 matching.
-    rem_b = for bi <- 0..(m - 1)//1, not MapSet.member?(used_b, bi), do: bi
-    rem_t = for ti <- 0..(n - 1)//1, not MapSet.member?(used_t, ti), do: ti
-
-    sim_pairs =
-      RowMatcher.match_remaining(
-        rem_b,
-        rem_t,
+    {pairs, _tied} =
+      RowMatcher.align_remaining(
         base_list,
-        target_list,
-        b_tags,
-        t_tags,
-        prefer_base,
-        m,
-        n
+        clamped,
+        MapSet.new(),
+        MapSet.new(),
+        nil,
+        nil,
+        {nil, nil},
+        edited_base,
+        true
       )
 
-    Enum.sort(tag_pairs ++ exact_pairs ++ sim_pairs)
-  end
-
-  defp lock_unique_tags(b_tags, t_tags, used_b, used_t)
-       when is_list(b_tags) and is_list(t_tags) do
-    b_counts = count_non_nil(b_tags, used_b)
-    t_counts = count_non_nil(t_tags, used_t)
-
-    t_by_tag =
-      for {t, ti} <- Enum.with_index(t_tags),
-          not is_nil(t) and not MapSet.member?(used_t, ti),
-          into: %{},
-          do: {t, ti}
-
-    {pairs, ub, ut} =
-      b_tags
-      |> Enum.with_index()
-      |> Enum.reduce({[], used_b, used_t}, fn {bt, bi}, {acc, ub, ut} ->
-        if not is_nil(bt) and not MapSet.member?(ub, bi) and
-             Map.get(b_counts, bt) == 1 and Map.get(t_counts, bt) == 1 do
-          ti = Map.fetch!(t_by_tag, bt)
-          {[{bi, ti} | acc], MapSet.put(ub, bi), MapSet.put(ut, ti)}
-        else
-          {acc, ub, ut}
-        end
-      end)
-
-    {Enum.reverse(pairs), ub, ut}
-  end
-
-  defp lock_unique_tags(_b_tags, _t_tags, used_b, used_t), do: {[], used_b, used_t}
-
-  defp count_non_nil(tags, used) do
-    tags
-    |> Enum.with_index()
-    |> Enum.reduce(%{}, fn
-      {nil, _i}, acc ->
-        acc
-
-      {tag, i}, acc ->
-        if MapSet.member?(used, i), do: acc, else: Map.update(acc, tag, 1, &(&1 + 1))
-    end)
-  end
-
-  defp lock_exact_matches(base_list, target_list, used_b, used_t) do
-    t_indexed = Enum.with_index(target_list)
-
-    {pairs, ub, ut} =
-      base_list
-      |> Enum.with_index()
-      |> Enum.reduce({[], used_b, used_t}, fn {b_item, bi}, {acc, ub, ut} ->
-        if MapSet.member?(ub, bi) do
-          {acc, ub, ut}
-        else
-          candidates =
-            for {t_item, ti} <- t_indexed,
-                t_item == b_item and not MapSet.member?(ut, ti),
-                do: ti
-
-          case Enum.min_by(candidates, &abs(&1 - bi), fn -> nil end) do
-            nil -> {acc, ub, ut}
-            ti -> {[{bi, ti} | acc], MapSet.put(ub, bi), MapSet.put(ut, ti)}
-          end
-        end
-      end)
-
-    {Enum.reverse(pairs), ub, ut}
+    pairs
   end
 
   # ── Emission (normal order vs local reorder) ─────────────────────────────
@@ -211,6 +167,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
          r_align,
          b2l,
          row_meta,
+         protected_base,
          path,
          tags
        ) do
@@ -235,6 +192,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
         l2b,
         r2b,
         row_meta,
+        protected_base,
         path,
         tags
       )
@@ -248,6 +206,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
         l2b,
         r2b,
         row_meta,
+        protected_base,
         path,
         tags
       )
@@ -264,12 +223,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
          l2b,
          r2b,
          row_meta,
+         protected_base,
          path,
          tags
        ) do
     prov = is_map(row_meta) && row_meta[:local_base_indices]
-    remote_inserted = remote_base_indices(row_meta)
-    {before_anchor, trailing} = anchor_unmatched_remote(fresh_list, r2b, b2l, remote_inserted)
+    {before_anchor, trailing} = anchor_unmatched_remote(fresh_list, r2b, b2l, protected_base)
 
     merged_local =
       old_list
@@ -314,12 +273,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
          l2b,
          r2b,
          row_meta,
+         protected_base,
          path,
          tags
        ) do
     b2r = Map.new(r2b, fn {fi, bi} -> {bi, fi} end)
     prov = is_map(row_meta) && row_meta[:local_base_indices]
-    remote_inserted = remote_base_indices(row_meta)
     {before_anchor, trailing} = anchor_unmatched_local(old_list, old_base_list, l2b, b2r, prov)
 
     merged_remote =
@@ -345,7 +304,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
                 prefix ++ [merged]
 
               :error ->
-                if MapSet.member?(remote_inserted, bi),
+                if MapSet.member?(protected_base, bi),
                   do: prefix ++ [fresh_item],
                   else: prefix
             end

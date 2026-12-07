@@ -5,273 +5,65 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   Allows crossing pairs (so local reorders preserve restricted data) while
   refusing to guess across exact content-similarity ties on shortened lists
-  unless a preference uniquely disambiguates the tie.
+  unless a preference uniquely disambiguates the tie, and reports tied base
+  indices so promotion never drops unmapped stored rows on a tie.
   """
 
-  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance
-  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch
+
+  defdelegate rebase_list_provenance(vals, path, old_prov, old_rem, tags), to: RowRebaseMatch
+  defdelegate match_rebased_item(lists, item_info, rest, old_prefix, tags), to: RowRebaseMatch
+  defdelegate map_rebased_indices(old_l, new_l, raw_l, old_prefix, tags), to: RowRebaseMatch
+
+  defdelegate map_rebased_indices(old_l, new_l, raw_l, old_prefix, tags, prefer_old),
+    to: RowRebaseMatch
 
   @doc """
-  Rebases a single list's local provenance and unseen remote-inserted base
-  indices across a remote `:doc_updated` frame. Returns `{:ok, new_prov, new_rem}`
-  or `:skip` when no positional provenance is needed.
+  Aligns remaining unmatched indices between `base_list` and `target_list`
+  using unique full-row and shallow HMAC tags, exact visible matches, and
+  tie-safe maximum-weight bipartite matching. Returns `{pairs, tied_base}`.
   """
-  def rebase_list_provenance(
-        {old_v, new_v, raw_v, local_v},
-        path,
-        old_prov,
-        old_rem,
-        tags
+  def align_remaining(
+        base_list,
+        target_list,
+        used_b,
+        used_t,
+        b_tags,
+        t_tags,
+        {b_shallow, t_shallow} = shallow_pair,
+        prefer_base,
+        has_prov?
       ) do
-    needs_prov? =
-      RowTags.trackable_map_list?(new_v) or is_list(old_prov) or MapSet.size(old_rem) > 0
+    m = length(base_list)
+    n = length(target_list)
 
-    cond do
-      is_list(local_v) and local_v == new_v ->
-        :skip
+    {full_pairs, used_b, used_t} = lock_unique_tags(b_tags, t_tags, used_b, used_t)
 
-      not needs_prov? ->
-        :skip
+    {own_pairs, used_b, used_t} =
+      lock_unique_tags(
+        RowDigest.extract_own_tags(b_shallow),
+        RowDigest.extract_own_tags(t_shallow),
+        used_b,
+        used_t
+      )
 
-      true ->
-        prov = resolve_old_prov(old_prov, old_v, local_v)
-        old_to_new = map_rebased_indices(old_v, new_v, raw_v, path, tags)
+    {rest_pairs, used_b, used_t} =
+      lock_unique_tags(
+        RowDigest.extract_restricted_tags(b_shallow),
+        RowDigest.extract_restricted_tags(t_shallow),
+        used_b,
+        used_t
+      )
 
-        if is_list(prov) and (map_size(old_to_new) > 0 or old_v == [] or new_v == []) do
-          {:ok, remap_prov(prov, old_to_new, old_v, local_v),
-           compute_remote_inserted(old_to_new, old_rem, length(new_v))}
-        else
-          :skip
-        end
-    end
-  end
+    tag_pairs = full_pairs ++ own_pairs ++ rest_pairs
+    {exact_pairs, used_b, used_t} = lock_exact_matches(base_list, target_list, used_b, used_t)
 
-  @doc """
-  Matches a single row `old_bi` from `old_l` into `new_l` across a remote
-  `:doc_updated` rebase, preferring exact equality, unique `"_key"`, unique
-  HMAC tags, and finally unique content or target-subpath equality.
-  """
-  def match_rebased_item({old_l, new_l, raw_l}, {old_bi, old_item, key}, rest, old_prefix, tags) do
-    cond do
-      old_l == new_l ->
-        {:ok, Enum.at(new_l, old_bi), old_bi}
+    rem_b = for bi <- 0..(m - 1)//1, not MapSet.member?(used_b, bi), do: bi
+    rem_t = for ti <- 0..(n - 1)//1, not MapSet.member?(used_t, ti), do: ti
 
-      is_binary(key) and RowTags.unique_keyed_map_list?(new_l) ->
-        case Enum.find_index(new_l, &match?(%{"_key" => ^key}, &1)) do
-          nil -> :error
-          bi -> {:ok, Enum.at(new_l, bi), bi}
-        end
-
-      true ->
-        {hmac_map, _uo, _un} = match_rebased_hmac(old_l, new_l, raw_l, old_prefix, tags)
-
-        case Map.fetch(hmac_map, old_bi) do
-          {:ok, new_bi} -> {:ok, Enum.at(new_l, new_bi), new_bi}
-          :error -> match_rebased_by_content(new_l, old_item, key, rest)
-        end
-    end
-  end
-
-  @doc """
-  Computes a one-to-one mapping `%{old_index => new_index}` between `old_l` and
-  `new_l` across a remote `:doc_updated` rebase, preferring authoritative unique
-  HMAC tags, then unique `"_key"` matches, then unique exact visible matches.
-  """
-  def map_rebased_indices(old_l, new_l, raw_l, old_prefix, tags)
-      when is_list(old_l) and is_list(new_l) do
-    cond do
-      old_l == new_l ->
-        for i <- 0..(length(old_l) - 1)//1, into: %{}, do: {i, i}
-
-      RowTags.unique_keyed_map_list?(old_l) and RowTags.unique_keyed_map_list?(new_l) ->
-        new_by_k = for {%{"_key" => k}, ni} <- Enum.with_index(new_l), into: %{}, do: {k, ni}
-
-        for {%{"_key" => k}, oi} <- Enum.with_index(old_l),
-            ni = Map.get(new_by_k, k),
-            is_integer(ni),
-            into: %{},
-            do: {oi, ni}
-
-      true ->
-        {m1, uo, un} = match_rebased_hmac(old_l, new_l, raw_l, old_prefix, tags)
-        {m2, uo, un} = match_rebased_unique(old_l, new_l, m1, uo, un, &row_key/1)
-        {m3, _uo, _un} = match_rebased_unique(old_l, new_l, m2, uo, un, &{:val, &1})
-        m3
-    end
-  end
-
-  defp resolve_old_prov(prov, _old_v, local_v)
-       when is_list(prov) and (is_nil(local_v) or length(prov) == length(local_v)),
-       do: prov
-
-  defp resolve_old_prov(_prov, old_v, nil), do: Enum.to_list(0..(length(old_v) - 1)//1)
-
-  defp resolve_old_prov(_prov, old_v, local_v) when is_list(local_v) do
-    cond do
-      RowTags.unique_keyed_map_list?(old_v) ->
-        by_k = for {%{"_key" => k}, bi} <- Enum.with_index(old_v), into: %{}, do: {k, bi}
-
-        {prov, _used} =
-          Enum.map_reduce(local_v, MapSet.new(), fn item, used ->
-            k = if is_map(item), do: Map.get(item, "_key")
-            bi = if is_binary(k), do: Map.get(by_k, k)
-
-            if is_integer(bi) and not MapSet.member?(used, bi),
-              do: {bi, MapSet.put(used, bi)},
-              else: {:new, used}
-          end)
-
-        prov
-
-      length(local_v) == length(old_v) ->
-        Enum.to_list(0..(length(old_v) - 1)//1)
-
-      true ->
-        nil
-    end
-  end
-
-  defp remap_prov(prov, old_to_new, old_v, local_v) do
-    prov
-    |> Enum.with_index()
-    |> Enum.map(fn
-      {bi, li} when is_integer(bi) ->
-        case Map.fetch(old_to_new, bi) do
-          {:ok, new_bi} ->
-            new_bi
-
-          :error ->
-            if is_list(local_v) and Enum.at(local_v, li) == Enum.at(old_v, bi),
-              do: :dropped,
-              else: :new
-        end
-
-      {other, _li} ->
-        other
-    end)
-  end
-
-  defp compute_remote_inserted(old_to_new, old_rem, new_len) do
-    matched_new = old_to_new |> Map.values() |> MapSet.new()
-
-    carried =
-      for old_bi <- old_rem,
-          new_bi = Map.get(old_to_new, old_bi),
-          is_integer(new_bi),
-          into: MapSet.new(),
-          do: new_bi
-
-    newly =
-      for new_bi <- 0..(new_len - 1)//1,
-          not MapSet.member?(matched_new, new_bi),
-          into: MapSet.new(),
-          do: new_bi
-
-    MapSet.union(carried, newly)
-  end
-
-  defp match_rebased_by_content(new_list, old_item, key, rest) do
-    indexed = Enum.with_index(new_list)
-
-    pool =
-      if is_binary(key),
-        do: Enum.filter(indexed, fn {item, _} -> match?(%{"_key" => ^key}, item) end),
-        else: indexed
-
-    case Enum.filter(pool, fn {item, _} -> item == old_item end) do
-      [{new_item, new_bi}] ->
-        {:ok, new_item, new_bi}
-
-      [] when rest != [] ->
-        target_old = RowProvenance.value_at_canon_path(old_item, rest)
-
-        if is_nil(target_old) do
-          :error
-        else
-          case Enum.filter(pool, fn {item, _} ->
-                 RowProvenance.value_at_canon_path(item, rest) == target_old
-               end) do
-            [{new_item, new_bi}] -> {:ok, new_item, new_bi}
-            _ -> :error
-          end
-        end
-
-      _ ->
-        :error
-    end
-  end
-
-  defp match_rebased_hmac(old_l, new_l, raw_l, old_prefix, tags) do
-    salt = tags[:salt]
-    b_tags = get_in(tags, [:base_tags, old_prefix])
-
-    with true <- is_binary(salt) and is_list(b_tags) and length(b_tags) == length(old_l),
-         true <- is_list(raw_l) and length(raw_l) == length(new_l),
-         new_tags when is_list(new_tags) <- RowTags.tag_list(raw_l, new_l, salt) do
-      b_counts = RowTags.tag_counts(b_tags)
-      n_counts = RowTags.tag_counts(new_tags)
-      n_by_tag = for {t, ni} <- Enum.with_index(new_tags), is_binary(t), into: %{}, do: {t, ni}
-
-      b_tags
-      |> Enum.with_index()
-      |> Enum.reduce({%{}, MapSet.new(), MapSet.new()}, fn {bt, oi}, {m, uo, un} ->
-        if is_binary(bt) and Map.get(b_counts, bt) == 1 and Map.get(n_counts, bt) == 1 do
-          ni = Map.fetch!(n_by_tag, bt)
-          {Map.put(m, oi, ni), MapSet.put(uo, oi), MapSet.put(un, ni)}
-        else
-          {m, uo, un}
-        end
-      end)
-    else
-      _ -> {%{}, MapSet.new(), MapSet.new()}
-    end
-  end
-
-  defp row_key(%{"_key" => k}) when is_binary(k), do: {:key, k}
-  defp row_key(_), do: nil
-
-  defp match_rebased_unique(old_l, new_l, acc, used_o, used_n, key_fn) do
-    old_by_k = group_unused_by(old_l, used_o, key_fn)
-    new_by_k = group_unused_by(new_l, used_n, key_fn)
-
-    Enum.reduce(old_by_k, {acc, used_o, used_n}, fn
-      {k, [oi]}, {m, uo, un} ->
-        case Map.get(new_by_k, k) do
-          [ni] -> {Map.put(m, oi, ni), MapSet.put(uo, oi), MapSet.put(un, ni)}
-          _ -> {m, uo, un}
-        end
-
-      _, state ->
-        state
-    end)
-  end
-
-  defp group_unused_by(list, used, key_fn) do
-    list
-    |> Enum.with_index()
-    |> Enum.reduce(%{}, fn {item, idx}, acc ->
-      with false <- MapSet.member?(used, idx),
-           k when not is_nil(k) <- key_fn.(item) do
-        Map.update(acc, k, [idx], &[idx | &1])
-      else
-        _ -> acc
-      end
-    end)
-  end
-
-  @doc """
-  Matches remaining unmatched indices `rem_b` (into `base_list`) and `rem_t`
-  (into `target_list`), returning a list of `{base_idx, target_idx}` pairs.
-  """
-  def match_remaining([], _rem_t, _b, _t, _bt, _tt, _pref, _m, _n), do: []
-  def match_remaining(_rem_b, [], _b, _t, _bt, _tt, _pref, _m, _n), do: []
-
-  def match_remaining(rem_b, rem_t, base_list, target_list, b_tags, t_tags, prefer_base, m, n) do
-    shortened? = length(rem_b) > length(rem_t)
-    same_len? = length(rem_b) == length(rem_t)
-
-    edges =
-      build_edges(
+    {sim_pairs, tied_base} =
+      match_remaining_with_ties(
         rem_b,
         rem_t,
         base_list,
@@ -281,22 +73,166 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
         prefer_base,
         m,
         n,
+        shallow_pair
+      )
+
+    tied_base =
+      if length(rem_b) > length(rem_t) and rem_t != [] and not has_prov? and
+           Enum.any?(rem_t, fn ti -> not Enum.any?(sim_pairs, &(elem(&1, 1) == ti)) end) do
+        matched_b = MapSet.new(sim_pairs, &elem(&1, 0))
+        extra = rem_b |> Enum.reject(&MapSet.member?(matched_b, &1)) |> MapSet.new()
+        MapSet.union(tied_base, extra)
+      else
+        tied_base
+      end
+
+    {Enum.sort(tag_pairs ++ exact_pairs ++ sim_pairs), tied_base}
+  end
+
+  defp lock_unique_tags(b_tags, t_tags, used_b, used_t)
+       when is_list(b_tags) and is_list(t_tags) do
+    b_counts = RowDigest.tag_counts(b_tags, used_b)
+    t_counts = RowDigest.tag_counts(t_tags, used_t)
+
+    t_by_tag =
+      for {t, ti} <- Enum.with_index(t_tags),
+          not is_nil(t) and not MapSet.member?(used_t, ti),
+          into: %{},
+          do: {t, ti}
+
+    {pairs, ub, ut} =
+      b_tags
+      |> Enum.with_index()
+      |> Enum.reduce({[], used_b, used_t}, fn {bt, bi}, {acc, ub, ut} ->
+        if not is_nil(bt) and not MapSet.member?(ub, bi) and
+             Map.get(b_counts, bt) == 1 and Map.get(t_counts, bt) == 1 do
+          ti = Map.fetch!(t_by_tag, bt)
+          {[{bi, ti} | acc], MapSet.put(ub, bi), MapSet.put(ut, ti)}
+        else
+          {acc, ub, ut}
+        end
+      end)
+
+    {Enum.reverse(pairs), ub, ut}
+  end
+
+  defp lock_unique_tags(_b_tags, _t_tags, used_b, used_t), do: {[], used_b, used_t}
+
+  defp lock_exact_matches(base_list, target_list, used_b, used_t) do
+    t_indexed = Enum.with_index(target_list)
+
+    {pairs, ub, ut} =
+      base_list
+      |> Enum.with_index()
+      |> Enum.reduce({[], used_b, used_t}, fn {b_item, bi}, {acc, ub, ut} ->
+        if MapSet.member?(ub, bi) do
+          {acc, ub, ut}
+        else
+          candidates =
+            for {t_item, ti} <- t_indexed,
+                t_item == b_item and not MapSet.member?(ut, ti),
+                do: ti
+
+          case Enum.min_by(candidates, &abs(&1 - bi), fn -> nil end) do
+            nil -> {acc, ub, ut}
+            ti -> {[{bi, ti} | acc], MapSet.put(ub, bi), MapSet.put(ut, ti)}
+          end
+        end
+      end)
+
+    {Enum.reverse(pairs), ub, ut}
+  end
+
+  @doc """
+  Matches remaining unmatched indices `rem_b` (into `base_list`) and `rem_t`
+  (into `target_list`), returning a list of `{base_idx, target_idx}` pairs.
+  """
+  def match_remaining(rem_b, rem_t, base_list, target_list, b_tags, t_tags, prefer_base, m, n) do
+    {pairs, _tied} =
+      match_remaining_with_ties(
+        rem_b,
+        rem_t,
+        base_list,
+        target_list,
+        b_tags,
+        t_tags,
+        prefer_base,
+        m,
+        n
+      )
+
+    pairs
+  end
+
+  @doc """
+  Like `match_remaining/9`, returning `{pairs, tied_base}` where `tied_base` is
+  the `MapSet` of base indices involved in any refused shortened-list tie.
+  """
+  def match_remaining_with_ties(
+        rem_b,
+        rem_t,
+        base_list,
+        target_list,
+        b_tags,
+        t_tags,
+        prefer_base,
+        m,
+        n,
+        shallow_tags \\ {nil, nil}
+      )
+
+  def match_remaining_with_ties([], _rem_t, _b, _t, _bt, _tt, _pref, _m, _n, _sh),
+    do: {[], MapSet.new()}
+
+  def match_remaining_with_ties(_rem_b, [], _b, _t, _bt, _tt, _pref, _m, _n, _sh),
+    do: {[], MapSet.new()}
+
+  def match_remaining_with_ties(
+        rem_b,
+        rem_t,
+        base_list,
+        target_list,
+        b_tags,
+        t_tags,
+        prefer_base,
+        m,
+        n,
+        shallow_tags
+      ) do
+    shortened? = length(rem_b) > length(rem_t)
+    same_len? = length(rem_b) == length(rem_t)
+
+    {edges, tied_base} =
+      build_edges(
+        rem_b,
+        rem_t,
+        base_list,
+        target_list,
+        b_tags,
+        t_tags,
+        shallow_tags,
+        prefer_base,
+        m,
+        n,
         shortened?
       )
 
-    cond do
-      edges == [] and same_len? and m == n ->
-        Enum.zip(rem_b, rem_t)
+    pairs =
+      cond do
+        edges == [] and same_len? and m == n ->
+          Enum.zip(rem_b, rem_t)
 
-      edges == [] ->
-        []
+        edges == [] ->
+          []
 
-      length(rem_b) <= 10 and length(rem_t) <= 10 ->
-        exact_max_weight_matching(rem_b, rem_t, edges)
+        length(rem_b) <= 10 and length(rem_t) <= 10 ->
+          exact_max_weight_matching(rem_b, rem_t, edges)
 
-      true ->
-        greedy_max_weight_matching(edges)
-    end
+        true ->
+          greedy_max_weight_matching(edges)
+      end
+
+    {pairs, tied_base}
   end
 
   defp build_edges(
@@ -306,6 +242,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
          target_list,
          b_tags,
          t_tags,
+         {b_shallow, t_shallow},
          prefer_base,
          m,
          n,
@@ -315,12 +252,14 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
       for ti <- rem_t, into: %{} do
         t_item = Enum.at(target_list, ti)
         tt = is_list(t_tags) && Enum.at(t_tags, ti)
+        ts = is_list(t_shallow) && Enum.at(t_shallow, ti)
 
         scored =
           for bi <- rem_b,
               b_item = Enum.at(base_list, bi),
               bt = is_list(b_tags) && Enum.at(b_tags, bi),
-              tag_bonus = if(is_binary(bt) and bt == tt, do: 5000.0, else: 0.0),
+              bs = is_list(b_shallow) && Enum.at(b_shallow, bi),
+              tag_bonus = tag_match_bonus(bt, tt, bs, ts),
               sim = content_similarity(b_item, t_item) + tag_bonus,
               sim > 0.0,
               do: {bi, sim}
@@ -328,36 +267,58 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
         {ti, scored}
       end
 
-    Enum.flat_map(raw_by_t, fn {ti, scored} ->
-      if shortened? and ambiguous_tie?(scored, prefer_base) do
-        []
-      else
-        for {bi, sim} <- scored do
-          pref_bonus = if MapSet.member?(prefer_base, bi), do: 0.01, else: 0.0
+    Enum.reduce(raw_by_t, {[], MapSet.new()}, fn {ti, scored}, {edges_acc, tied_acc} ->
+      case shortened_tie_indices(shortened?, scored, prefer_base) do
+        {:tie, tied_bis} ->
+          {edges_acc, MapSet.union(tied_acc, tied_bis)}
 
-          prox_bonus =
-            if shortened?, do: 0.0, else: 0.001 * (1.0 - abs(bi - ti) / max(max(m, n), 1))
+        :ok ->
+          new_edges =
+            for {bi, sim} <- scored do
+              pref_bonus = if MapSet.member?(prefer_base, bi), do: 0.01, else: 0.0
 
-          {bi, ti, sim + pref_bonus + prox_bonus}
-        end
+              prox_bonus =
+                if shortened?, do: 0.0, else: 0.001 * (1.0 - abs(bi - ti) / max(max(m, n), 1))
+
+              {bi, ti, sim + pref_bonus + prox_bonus}
+            end
+
+          {edges_acc ++ new_edges, tied_acc}
       end
     end)
   end
 
+  defp tag_match_bonus(bt, tt, _bs, _ts) when is_binary(bt) and bt == tt, do: 5000.0
+
+  defp tag_match_bonus(_bt, _tt, {bo, br}, {to, tr}) do
+    cond do
+      is_binary(bo) and bo == to -> 2500.0
+      is_binary(br) and br == tr -> 2000.0
+      true -> 0.0
+    end
+  end
+
+  defp tag_match_bonus(_bt, _tt, _bs, _ts), do: 0.0
+
   # When a list was shortened (deletion occurred), NEVER break an exact content-similarity
   # tie between multiple base rows via index bias unless a preference (locally edited base row
-  # on remote deletion) uniquely disambiguates it.
-  defp ambiguous_tie?([], _prefer_base), do: false
+  # on remote deletion) uniquely disambiguates it. Report the tied base indices so callers
+  # never drop them as local deletions.
+  defp shortened_tie_indices(false, _scored, _prefer_base), do: :ok
+  defp shortened_tie_indices(true, [], _prefer_base), do: :ok
 
-  defp ambiguous_tie?(scored, prefer_base) do
+  defp shortened_tie_indices(true, scored, prefer_base) do
     max_sim = scored |> Enum.map(&elem(&1, 1)) |> Enum.max()
     top = Enum.filter(scored, fn {_bi, s} -> abs(s - max_sim) < 1.0e-9 end)
 
     if length(top) > 1 do
       preferred = Enum.filter(top, fn {bi, _s} -> MapSet.member?(prefer_base, bi) end)
-      length(preferred) != 1
+
+      if length(preferred) != 1,
+        do: {:tie, MapSet.new(top, &elem(&1, 0))},
+        else: :ok
     else
-      false
+      :ok
     end
   end
 
