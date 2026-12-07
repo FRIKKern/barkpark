@@ -521,7 +521,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # Opened from the keys: its first field takes the focus, as the
       # TanStack Studio's (`bp-desk.js` waits for the editor).
       %{} = hit ->
-        to = Search.href(socket.assigns.base, socket.assigns.desk.root, hit)
+        to =
+          socket.assigns.base
+          |> Search.href(socket.assigns.desk.root, hit)
+          |> Panes.in_perspective(socket.assigns.chain)
 
         if LeaveGuard.ask?(socket) and not LeaveGuard.keeps_path?(socket, to),
           do: {:noreply, LeaveGuard.ask(socket, {:event, "desk-search-open", params})},
@@ -854,6 +857,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
+      perspective={Panes.perspective(@desk_uri)}
       actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
     />
@@ -872,6 +876,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         drawn={@desk_search_drawn}
         root={@desk.root}
         base={@base}
+        perspective={Panes.perspective(@desk_uri)}
       />
     </dialog>
     <%!-- In a box of its own: drawn among the desk's own children, the
