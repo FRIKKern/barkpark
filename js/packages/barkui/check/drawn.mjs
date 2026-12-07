@@ -5,11 +5,12 @@
 //
 // References are drawn in a tab of their own (the same browser context, so the
 // same pixel ratio and fonts): laying them out in the page under test can change
-// how the browser rasterises it. The check captures the stage three times: as drawn, with every glyph
+// how the browser rasterises it. The check captures the stage as drawn, with every glyph
 // unpainted (decorations stay), and with every graphic (svg, img, a
-// pseudo-element with a box) unpainted; each toggle is an !important sheet in
-// the earliest cascade layer, put there from the isolated world. The last is
-// read for graphics alone, so a reading with none does not take it.
+// pseudo-element with a box) unpainted. A checkbox tick or dash and a radio
+// dot share a graphic with their box, so a fourth capture removes just the
+// mark to compare its ink with the fill. Each toggle is an !important sheet
+// in the earliest cascade layer, put there from the isolated world.
 //
 // A label (each line of a text node) is read by match.mjs: its picture against
 // the same string drawn alone by the check, in its own font, colours and ground
@@ -79,6 +80,14 @@ export function installDrawn() {
     return look.join('; ')
   }
 
+  // A switch thumb or an SVG is already its own graphic. These marks share a reading with their box, so
+  // unpaint only the tick, dash or dot to keep the box's edge and the fill underneath the mark.
+  const MARKS = [
+    ['[data-slot="checkbox"]:is([data-checked], [data-indeterminate])', '::after', 'opacity: 0 !important'],
+    ['[data-slot="radio"][data-checked]', '::before', 'background-image: none !important'],
+  ]
+  const marked = MARKS.map(([selector]) => selector).join(', ')
+
   // The things of the current view, kept here so their elements never cross to the page or to Node.
   let items = []
   const keyed = new Map()
@@ -102,6 +111,9 @@ export function installDrawn() {
     const painting = new Map()
     for (const el of h.shown(root)) {
       if (!el.checkVisibility()) continue
+      if (el.matches(marked)) {
+        items.push({ kind: 'graphic', mark: true, el, at: h.describe(el), quiet: quiet(el), rects: [box(el.getBoundingClientRect())] })
+      }
       const ground = h.effectiveBg(el)
       for (const [p, ps, text] of h.pseudos(el)) {
         const look = p === '::before' || p === '::after' ? boxOf(ps, ground) : null
@@ -149,7 +161,12 @@ export function installDrawn() {
     }
     // While a named top-layer box is open, what it covers or blocks is read with it closed instead (layers.mjs).
     items = items.filter((t) => !h.behind?.(t.el))
-    return { count: items.length, graphics: items.filter((t) => t.kind === 'graphic').length, missing: [...new Set(items.filter((t) => t.key && !keyed.has(t.key)).map((t) => t.key))] }
+    return {
+      count: items.length,
+      graphics: items.filter((t) => t.kind === 'graphic' && !t.mark).length,
+      marks: items.some((t) => t.mark),
+      missing: [...new Set(items.filter((t) => t.key && !keyed.has(t.key)).map((t) => t.key))],
+    }
   }
 
   const PAINT = ['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'fill-rule', 'clip-rule', 'display', 'object-fit', 'object-position']
@@ -296,9 +313,10 @@ export function installDrawn() {
     glyphs: `*, *::before, *::after, *::marker, *::placeholder, *::first-letter, *::first-line { -webkit-text-fill-color: transparent !important;
       -webkit-text-stroke-color: transparent !important; text-shadow: none !important; transition: none !important; }`,
     graphics: 'svg, img, *::before, *::after { opacity: 0 !important; transition: none !important; }',
+    marks: MARKS.map(([selector, pseudo, hide]) => `${selector}${pseudo} { ${hide}; transition: none !important; }`).join(' '),
   }
   let toggle = null
-  /** Unpaint the glyphs or the graphics, or paint everything again (null). The sheet goes first in the document,
+  /** Unpaint the glyphs, graphics or marks, or paint everything again (null). The sheet goes first in the document,
       so its layer is the earliest and its !important declarations win over any the page's own sheets make. */
   const unpaint = (what) =>
     h.restyle('glyphs or graphics unpainted or painted again', () => {
@@ -347,16 +365,17 @@ export function installDrawn() {
     const i = pairs.findIndex(([text, under]) => same(fill, h.rgba(h.resolve(text, t.el)), 4) && same(ground, h.rgba(h.resolve(under, t.el)), 3))
     return i < 0 ? undefined : i
   }
-  /** Read every thing of the view from the three captures: does it draw, as itself, and how strongly. Also every
+  /** Read every thing of the view from the captures: does it draw, as itself, and how strongly. Also every
       control that shows nothing, and every text-only control with no drawn label (see boundaries). `pairs` are
       the token pairs of this view's waits on the sheet; a text drawn in one carries its index as `fits`. */
-  const judge = async (drawnPng, noGlyphsPng, noGraphicsPng, clip, scale, root, pairs = []) => {
-    // A reading with no graphic takes no capture with every graphic unpainted (reading.mjs): `noGraphicsPng` is null.
-    const [a, b, c] = await Promise.all([pixels(drawnPng), pixels(noGlyphsPng), noGraphicsPng ? pixels(noGraphicsPng) : null])
+  const judge = async (drawnPng, noGlyphsPng, noGraphicsPng, noMarksPng, clip, scale, root, pairs = []) => {
+    const [a, glyphs, graphics, marks] = await Promise.all(
+      [drawnPng, noGlyphsPng, noGraphicsPng, noMarksPng].map((png) => png ? pixels(png) : null)
+    )
     const runs = items.filter((t) => t.run)
     const read = items.map((t) => {
-      const without = t.kind === 'text' ? b : c
-      if (!without) throw new Error(`the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ${t.at}`)
+      const without = t.kind === 'text' ? glyphs : t.mark ? marks : graphics
+      if (!without) throw new Error(`the check took no capture without the ${t.mark ? 'mark' : t.kind} it reads at ${t.at}`)
       const r = { t, ...ink(a, without, clip, scale, t.rects, t.holes) }
       if (t.run) r.match = h.match(a, h.rgba(t.draw.ground), clip, scale, t.line, keyed.get(t.key), runs.filter((x) => x !== t).map((x) => x.line))
       if (t.kind === 'text' && pairs.length) r.fits = fitsOf(t, pairs)
@@ -371,7 +390,7 @@ export function installDrawn() {
     const empty = h.controls(root).filter((el) => !el.matches(h.FIELDS) && !shows(el)).map((el) => h.describe(el))
     const unlabelled = (h.state.bare ?? []).filter((el) => !shows(el, 'text')).map((el) => h.describe(el))
     return {
-      things: read.map(({ t, amount, count, ratio, match, fits }) => ({ kind: t.kind, at: t.at, quiet: t.quiet, draws: count >= 4, ratio, fits, ...(t.run ? { match } : { share: t.key && keyed.get(t.key) ? amount / keyed.get(t.key) : null }) })),
+      things: read.map(({ t, amount, count, ratio, match, fits }) => ({ kind: t.kind, mark: t.mark, at: t.at, quiet: t.quiet, draws: count >= 4, ratio, fits, ...(t.run ? { match } : { share: t.key && keyed.get(t.key) ? amount / keyed.get(t.key) : null }) })),
       empty,
       unlabelled,
       grown,

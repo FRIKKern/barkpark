@@ -92,7 +92,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
   const bounds = await world(([s, t]) => window.__barkCheck.boundaries(document.querySelector(s), t), [sel, part.json.textOnly ?? []])
   // The things of the view and, for any not yet drawn alone, their references, drawn and measured in the
   // reference tab (see drawn.mjs) so the page under test is never laid out differently.
-  const { missing, graphics } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
+  const { missing, graphics, marks } = await world((s) => window.__barkCheck.things(document.querySelector(s)), sel)
   if (missing.length) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
@@ -116,10 +116,12 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
       await window.__barkCheck.frame()
     })
     drawn = await shoot(clip)
-    // The capture with every graphic unpainted is read for the reading's graphics alone (judge, drawn.mjs): a
-    // reading with none takes no such capture.
+    // Only take a capture with graphics or marks unpainted when the reading uses it (judge, drawn.mjs).
     if (!graphics) skipped.graphics++
-    for (const what of graphics ? ['glyphs', 'graphics'] : ['glyphs']) {
+    const captures = ['glyphs']
+    if (graphics) captures.push('graphics')
+    if (marks) captures.push('marks')
+    for (const what of captures) {
       await world(async (w) => (window.__barkCheck.unpaint(w), await window.__barkCheck.frame()), what)
       without[what] = await shoot(clip)
     }
@@ -132,7 +134,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     })
   }
   const pairs = waits.map((w) => [w.text, w.ground])
-  const seen = await world(([a, b, c, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics ?? null, clip, scale, sel, pairs])
+  const seen = await world(([a, b, c, m, cl, k, s, p]) => window.__barkCheck.judge(a, b, c, m, cl, k, document.querySelector(s), p), [drawn, without.glyphs, without.graphics ?? null, without.marks ?? null, clip, scale, sel, pairs])
   return { ...seen, bounds }
 }
 
@@ -154,7 +156,7 @@ export function verdict(view, where = '', waits = []) {
       const label = t.match !== undefined
       if (t.draws && label && t.match < weakest.label.match) weakest.label = { match: t.match, at: t.at }
       if (t.draws && !label && t.share !== null) weakest.share = Math.min(weakest.share, t.share)
-      if (!t.draws) fails.push(`${where}${kind} does not draw at ${t.at}`)
+      if (!t.draws) fails.push(`${where}${t.mark ? 'mark' : kind} does not draw at ${t.at}`)
       else if (label && t.match < MATCH_MIN) fails.push(`${where}label is not drawn as itself: ${fmt(t.match)} of it matches its own words drawn alone, needs ${MATCH_MIN}, at ${t.at}`)
       else if (!label && t.share !== null && t.share < 0.9) fails.push(`${where}${kind === 'text' ? 'label' : 'graphic'} is cut: ${Math.round(t.share * 100)}% of it draws at ${t.at}`)
       else if (!t.quiet) {
@@ -165,7 +167,10 @@ export function verdict(view, where = '', waits = []) {
         }
         if (t.ratio < weakest[kind].ratio) weakest[kind] = { ratio: t.ratio, at: t.at }
         if (w) fails.push(`${where}drawn text ${fmt(t.ratio)}:1 at ${t.at}, under the ${w.measured}:1 its wait on the sheet records`)
-        else if (t.ratio < NEEDS[kind]) fails.push(`${where}drawn ${kind} ${fmt(t.ratio)}:1 at ${t.at}`)
+        else if (t.ratio < NEEDS[kind]) {
+          if (t.mark) fails.push(`${where}drawn mark ${fmt(t.ratio)}:1 against its fill at ${t.at}, needs ${NEEDS.graphic}:1`)
+          else fails.push(`${where}drawn ${kind} ${fmt(t.ratio)}:1 at ${t.at}`)
+        }
       }
     }
   }

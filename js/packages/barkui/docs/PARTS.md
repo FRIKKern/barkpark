@@ -160,6 +160,10 @@ matches; a rule or a pair nobody judges fails the part by name.
     draw", and a control whose text and graphics add up to nothing fails as "control has nothing to
     show". Disabled things must draw in full but are not held to contrast. The computed-colour reading
     stays as a fast first pass; a light goes on only from the drawn one.
+  - A mark inside a filled control must stand at 3:1 against the fill. A switch thumb is already its
+    own graphic. For a checkbox tick or dash and a radio dot, the check takes another capture with just
+    the mark unpainted. The box's edge and fill stay, so their contrast against the page cannot carry
+    the mark. Each skin, scheme and surface holds the comparison.
 - A control's boundary is measured whatever token draws it. Every interactive element in the stage
   (button, input, select, textarea, summary, a link, anything with a control role or a tabindex) must
   mark where it is at 3:1 or more against the ground next to it: the best of its fill and its drawn
