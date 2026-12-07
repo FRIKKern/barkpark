@@ -149,12 +149,48 @@ describe('useWorkspaceLocale', () => {
     expect(await mount(client)).toBe('nb-NO')
   })
 
+  test.each([
+    { name: 'a missing locale', body: {} },
+    { name: 'an empty locale', body: { locale: '' } },
+    { name: 'a whitespace-only locale', body: { locale: '   ' } },
+    { name: 'a non-string locale', body: { locale: 123 } },
+    { name: 'a null body', body: null },
+    { name: 'an undefined body', body: undefined },
+  ])('a 200 with $name is read again on the next mount', async ({ body }) => {
+    const fetchRaw = jest
+      .fn()
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => body })
+      .mockResolvedValue(nb)
+    const client = { fetchRaw } as unknown as Client
+    expect(await mount(client)).toBe('en')
+    expect(fetchRaw).toHaveBeenCalledTimes(1)
+    expect(await mount(client)).toBe('nb-NO')
+    expect(fetchRaw).toHaveBeenCalledTimes(2)
+  })
+
   test('a successful read is fetched once for two mounts', async () => {
     const fetchRaw = jest.fn().mockResolvedValue(nb)
     const client = { fetchRaw } as unknown as Client
     expect(await mount(client)).toBe('nb-NO')
     expect(await mount(client)).toBe('nb-NO')
     expect(fetchRaw).toHaveBeenCalledTimes(1)
+  })
+
+  test('two concurrent mounts share a pending locale read', async () => {
+    const fetchRaw = jest.fn().mockResolvedValue(nb)
+    const client = { fetchRaw } as unknown as Client
+    let tree: ReactTestRenderer | undefined
+    await act(async () => {
+      tree = create(
+        <>
+          <Probe client={client} />
+          <Probe client={client} />
+        </>,
+      )
+    })
+    expect(seen).toBe('nb-NO')
+    expect(fetchRaw).toHaveBeenCalledTimes(1)
+    await act(async () => tree!.unmount())
   })
 
   test('a 404 (unscoped connection) stays English without a second read', async () => {

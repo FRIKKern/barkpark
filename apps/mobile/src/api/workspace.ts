@@ -20,10 +20,9 @@ async function readWorkspaceLocale(client: BarkparkClient): Promise<LocaleRead> 
   try {
     const response = await client.fetchRaw<Response>('/v1/workspace/locale')
     if (!response.ok) return { locale: DEFAULT_LOCALE, keep: response.status === 404 }
-    const body = (await response.json()) as { locale?: unknown }
-    const locale =
-      typeof body.locale === 'string' && body.locale !== '' ? body.locale : DEFAULT_LOCALE
-    return { locale, keep: true }
+    const body = (await response.json()) as { locale?: unknown } | null | undefined
+    const locale = typeof body?.locale === 'string' ? body.locale.trim() : ''
+    return locale !== '' ? { locale, keep: true } : { locale: DEFAULT_LOCALE, keep: false }
   } catch {
     return { locale: DEFAULT_LOCALE, keep: false }
   }
