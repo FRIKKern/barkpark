@@ -123,13 +123,15 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           do: {id, pane}
 
     # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
+    # The page's render hands it to the panes, before the refreshes below run
+    # (they are queued); a refresh carries no viewer, so one queued before a
+    # seat cut cannot put the old one back after a patch drew the pane anew.
     viewer =
       if Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)),
         do: ViewerClamp.viewer(socket),
         else: socket.assigns[:desk_viewer]
 
-    for {id, _pane} <- panes,
-        do: send_update(PaneComponent, id: id, refresh: true, viewer: viewer)
+    for {id, _pane} <- panes, do: send_update(PaneComponent, id: id, refresh: true)
 
     socket
     |> assign(:desk_viewer, viewer)
@@ -398,8 +400,10 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   #
   # Both are the page's to notice, so they ride one `:handle_info` hook,
   # attached with the first subscription (a connected page only). It owns
-  # `{:desk_pane_failed, id}` (a pane's read failed: the pane sends it) and
-  # `{:desk_pane_retry, id}` (this module's own timer); it looks at, and passes
+  # `{:desk_pane_failed, id}` (a pane's read failed: the pane sends it),
+  # `{:desk_pane_retry, id}` (this module's own timer) and
+  # `{:desk_pane_retry_click, id}` (a document pane's Retry button, so its
+  # read takes a viewer asked afresh); it looks at, and passes
   # on, `{:desk_pane_title, id, _}` (a pane's read landed) and
   # `{:document_changed, msg}`. Assigns: `desk_retries` and `desk_gone`.
 
@@ -421,7 +425,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp listen(socket), do: socket
 
   defp on_info({:desk_pane_failed, id}, socket), do: {:halt, failed(socket, id)}
-  defp on_info({:desk_pane_retry, id}, socket), do: {:halt, retry(socket, id)}
+  defp on_info({:desk_pane_retry, id}, socket), do: {:halt, retry(socket, id, true)}
+
+  defp on_info({:desk_pane_retry_click, id}, socket), do: {:halt, retry(socket, id, :retry)}
   defp on_info({:desk_pane_title, id, _title}, socket), do: {:cont, landed(socket, id)}
 
   defp on_info({:document_changed, %{type: _, doc_id: _} = msg}, socket),
@@ -442,21 +448,23 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     end
   end
 
-  # The pane may have closed meanwhile, or become the editor's.
-  defp retry(socket, id) do
+  # The pane may have closed meanwhile, or become the editor's. `how` is the
+  # pane's `refresh:` (`PaneComponent.update/2`): `:retry` for its button.
+  defp retry(socket, id, how) do
     case Enum.find(
            socket.assigns.desk_panes,
            &(&1.id == id and &1.index != socket.assigns.active)
          ) do
       %{pane: %{kind: :doc}} ->
         # Asked fresh (`ViewerClamp.viewer/1`): the seat may have been cut
-        # while the failed read waited to retry.
-        viewer = ViewerClamp.viewer(socket)
-        send_update(PaneComponent, id: id, refresh: true, viewer: viewer)
-        assign(socket, :desk_viewer, viewer)
+        # while the failed read waited to retry. The page's render hands it
+        # to the pane before the queued refresh runs; a change drops the
+        # pane's old data and reads for the new viewer.
+        send_update(PaneComponent, id: id, refresh: how)
+        assign(socket, :desk_viewer, ViewerClamp.viewer(socket))
 
       %{} ->
-        send_update(PaneComponent, id: id, refresh: true, viewer: socket.assigns[:desk_viewer])
+        send_update(PaneComponent, id: id, refresh: how)
         socket
 
       nil ->

@@ -376,4 +376,103 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     assert html =~ "Story bio"
     refute html =~ @secret
   end
+
+  # A refresh is queued (`send_update`): one asked while the seat was a
+  # writer's can run after a patch drew the pane for the viewer it is now.
+  # It must neither put the writer back as the pane's viewer nor start a raw
+  # read (#35937 round 2, P2).
+  test "a refresh queued before a seat cut runs after the patch: the pane reads for the viewer",
+       c do
+    test_pid = self()
+    doc_id = c.id
+
+    {:ok, view, _} = live(c.conn, c.path)
+    # CONTROL: the writer's pane carries the private value.
+    assert fields(view) =~ @secret
+    pane_id = pane_id(view)
+
+    on_exit(fn -> Application.delete_env(:barkpark, PaneComponent) end)
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn
+        %{kind: :doc, id: ^doc_id} = pane, node, dataset, scope, title ->
+          tag = if Keyword.get(scope, :viewer), do: :viewer_read, else: :writer_read
+          send(test_pid, {tag, self()})
+          PaneComponent.read(pane, node, dataset, scope, title)
+
+        pane, node, dataset, scope, title ->
+          PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    demote!(c)
+    # The patch draws the pane for the viewer: its read is redacted.
+    render_patch(view, c.path)
+    assert_receive {:viewer_read, _}, 5_000
+    render_async(view, 5_000)
+
+    # The refresh the page queued while the seat was a writer's (`viewer:
+    # nil`, as `LiveRefresh` asked it then) lands only now.
+    Phoenix.LiveView.send_update(view.pid, PaneComponent, id: pane_id, refresh: true, viewer: nil)
+    render(view)
+    render_async(view, 5_000)
+
+    refute_received {:writer_read, _}
+    assert eventually(fn -> fields(view) =~ "Story bio" end, 100)
+    refute fields(view) =~ @secret
+    refute render(view) =~ @secret
+    refute_received {:writer_read, _}
+  end
+
+  # The Retry button of a failed document pane, clicked after the seat was
+  # cut and the store came back: the read takes a viewer asked afresh, not
+  # the writer's the pane was drawn with (#35937 round 2, P2).
+  test "the Retry button after a seat cut recomputes the viewer and redacts the document pane",
+       c do
+    doc_id = c.id
+    down = :counters.new(1, [])
+    :counters.put(down, 1, 1)
+
+    # No automatic retry: only the button reads again.
+    Application.put_env(:barkpark, LiveRefresh, retry_waits_ms: [])
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn
+        %{kind: :doc, id: ^doc_id} = pane, node, dataset, scope, title ->
+          if :counters.get(down, 1) == 1 do
+            raise RuntimeError, "transient outage"
+          else
+            PaneComponent.read(pane, node, dataset, scope, title)
+          end
+
+        pane, node, dataset, scope, title ->
+          PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    on_exit(fn ->
+      Application.delete_env(:barkpark, LiveRefresh)
+      Application.delete_env(:barkpark, PaneComponent)
+    end)
+
+    # Mounted as a writer: the document pane's read fails and keeps its Retry.
+    {:ok, view, _} = live(c.conn, c.path)
+    assert eventually(fn -> has_element?(view, "#{@pane} [role='alert']") end, 100)
+
+    demote!(c)
+    :counters.put(down, 1, 0)
+
+    view |> element("#{@pane} [role='alert'] button", "Retry") |> render_click()
+    render_async(view, 5_000)
+
+    assert eventually(fn -> has_element?(view, "#{@pane} dl.dk-fields") end, 150)
+    html = fields(view)
+    assert html =~ "Story bio"
+    refute html =~ @secret
+  end
+
+  defp pane_id(view) do
+    [_, id] = Regex.run(~r/\bid="([^"]+)"/, view |> element(@pane) |> render())
+    id
+  end
 end

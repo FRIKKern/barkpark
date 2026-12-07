@@ -48,28 +48,25 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # again, keeping what is on screen until the new read lands. A read still
   # out is let land (a storm of saves would otherwise restart it for ever,
   # and the pane would never fill); one more read follows it.
+  #
+  # The read is for the pane's own `:viewer`, which only the page's render
+  # writes (`update/2` below): a refresh is queued, so one asked before a
+  # seat cut may run after the page drew this pane for the viewer it is now,
+  # and it must not put the old viewer back (#35937 round 2). The page asks
+  # the viewer afresh and draws the panes with it before its refresh runs
+  # (`LiveRefresh.refresh/1`); a viewer change there drops the read for the
+  # old one and reads for the new.
+  #
+  # `refresh: :retry` is the Retry button of a document pane, routed through
+  # the page so the viewer is asked afresh (`LiveRefresh`): a read already
+  # under way was started by that render, for that viewer, and answers it.
   @impl true
-  def update(%{refresh: _} = refresh, socket) do
-    before = read_viewer(socket.assigns)
-    socket = assign(socket, :viewer, Map.get(refresh, :viewer, socket.assigns[:viewer]))
-    changed? = read_viewer(socket.assigns) != before
-    socket = if changed?, do: clear_data(socket), else: socket
-
+  def update(%{refresh: how}, socket) do
     cond do
-      changed? ->
-        # A read started for another viewer cannot stay visible or land after
-        # a seat change: drop it and read fresh for the current viewer.
-        {:ok,
-         socket
-         |> cancel_async(:load)
-         |> assign(in_flight: false, again: false)
-         |> load()}
-
-      socket.assigns[:in_flight] ->
-        {:ok, assign(socket, :again, true)}
-
-      true ->
-        {:ok, load(socket)}
+      socket.assigns[:in_flight] and how == :retry -> {:ok, socket}
+      socket.assigns[:in_flight] -> {:ok, assign(socket, :again, true)}
+      how == :retry -> {:ok, read_async(socket)}
+      true -> {:ok, load(socket)}
     end
   end
 
@@ -218,6 +215,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   end
 
   @impl true
+  # A document pane's read redacts for its viewer, which the page asks afresh
+  # (the seat may have been cut since the read failed) and hands back with a
+  # `refresh: :retry` (`LiveRefresh`). Any other pane reads at once.
+  def handle_event("retry", _params, %{assigns: %{pane: %{kind: :doc}}} = socket) do
+    send(self(), {:desk_pane_retry_click, socket.assigns.id})
+    {:noreply, socket}
+  end
+
   def handle_event("retry", _params, socket), do: {:noreply, read_async(socket)}
 
   # A list's own controls. They are this pane's state, not the URL's.
