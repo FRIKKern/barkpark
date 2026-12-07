@@ -142,7 +142,7 @@
         admin?={assigns[:shares_admin?] == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
-        desk?={BarkparkWeb.Studio.DeskDefault.on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
+        desk?={BarkparkWeb.Studio.DeskDefault.on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != "" and assigns[:desk_classic?] != true}
       />
     </:tabs>
     <:actions>

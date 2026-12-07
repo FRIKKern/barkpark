@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.DeskDefault do
 
   @doc_hook :desk_default_doc
   @classic_key "desk_classic"
+  @max_classic_workspaces 16
 
   @desk "/_desk"
 
@@ -94,21 +95,126 @@ defmodule BarkparkWeb.Studio.DeskDefault do
         %{view: BarkparkWeb.Studio.StudioLive, assigns: assigns} = socket,
         session
       ) do
-    if page_desk?(assigns) and not classic?(session),
+    if page_desk?(assigns) and not classic?(session, assigns[:current_workspace]),
       do: attach_hook(socket, @doc_hook, :handle_params, &doc_redirect/3),
       else: socket
   end
 
   def attach_doc_redirect(socket, _session), do: socket
 
-  @doc "The session key that holds the Classic Studio choice."
+  @doc "The session key that holds the per-workspace Classic Studio choices."
   @spec classic_key() :: String.t()
   def classic_key, do: @classic_key
 
-  @doc "True when the browser chose the old Studio (`?classic=1`)."
-  @spec classic?(map() | nil) :: boolean()
-  def classic?(%{@classic_key => true}), do: true
-  def classic?(_session), do: false
+  @doc "Maximum number of workspace IDs stored in the Classic Studio session list."
+  @spec max_classic_workspaces() :: pos_integer()
+  def max_classic_workspaces, do: @max_classic_workspaces
+
+  @doc """
+  True when the browser chose the old Studio (`?classic=1`) for `workspace`.
+
+  Accepts a `%Workspace{}` (or map with `:id`) or a workspace ID string. Any
+  legacy unscoped scalar stored under `#{@classic_key}` is ignored cleanly so it
+  cannot leak across workspaces.
+  """
+  @spec classic?(map() | nil, Workspace.t() | map() | String.t() | nil) :: boolean()
+  def classic?(session, workspace) when is_map(session),
+    do: classic_for?(classic_workspaces(session), workspace)
+
+  def classic?(_session, _workspace), do: false
+
+  @doc "Normalized, bounded list of workspace IDs with Classic Studio enabled in `session`."
+  @spec classic_workspaces(map() | nil) :: [String.t()]
+  def classic_workspaces(%{@classic_key => list}) when is_list(list),
+    do: normalize_classic_list(list)
+
+  def classic_workspaces(_session), do: []
+
+  @doc "True when `workspace` is in the normalized `workspaces` Classic list."
+  @spec classic_for?([String.t()] | nil, Workspace.t() | map() | String.t() | nil) :: boolean()
+  def classic_for?(workspaces, workspace) when is_list(workspaces) do
+    case workspace_id(workspace) do
+      id when is_binary(id) -> id in workspaces
+      nil -> false
+    end
+  end
+
+  def classic_for?(_workspaces, _workspace), do: false
+
+  @doc """
+  Adds `workspace`'s ID to the front of the bounded Classic list (MRU order,
+  deduplicated, capped at `#{@max_classic_workspaces}`), migrating any legacy
+  scalar cleanly. Returns `{:ok, list}` or `:error` if `workspace` has no ID.
+  """
+  @spec put_classic(term(), Workspace.t() | map() | String.t() | nil) ::
+          {:ok, [String.t()]} | :error
+  def put_classic(session_value, workspace) do
+    case workspace_id(workspace) do
+      id when is_binary(id) ->
+        existing = normalize_classic_list(session_value)
+        {:ok, [id | List.delete(existing, id)] |> Enum.take(@max_classic_workspaces)}
+
+      nil ->
+        :error
+    end
+  end
+
+  @doc """
+  Removes `workspace`'s ID from the Classic session value, returning
+  `{:ok, :unchanged}` (leave session untouched), `{:ok, :delete}` (remove the
+  session key), `{:ok, {:put, list}}` (update the session list), or `:error` if
+  `workspace` has no ID. Any legacy scalar is cleaned up with `{:ok, :delete}`.
+  """
+  @spec drop_classic(term(), Workspace.t() | map() | String.t() | nil) ::
+          {:ok, :unchanged | :delete | {:put, [String.t()]}} | :error
+  def drop_classic(session_value, workspace) do
+    case workspace_id(workspace) do
+      nil ->
+        :error
+
+      id ->
+        case session_value do
+          nil ->
+            {:ok, :unchanged}
+
+          list when is_list(list) ->
+            normalized = normalize_classic_list(list)
+            updated = List.delete(normalized, id)
+
+            cond do
+              updated == [] and normalized == [] and list == [] -> {:ok, :delete}
+              updated == normalized and updated == list -> {:ok, :unchanged}
+              updated == [] -> {:ok, :delete}
+              true -> {:ok, {:put, updated}}
+            end
+
+          _legacy_scalar ->
+            {:ok, :delete}
+        end
+    end
+  end
+
+  @doc """
+  Strips any `classic` query parameter from a raw query string while preserving
+  all other parameters, encodings, duplicates, and ordering byte-for-byte.
+  """
+  @spec strip_classic_query(String.t() | nil) :: String.t() | nil
+  def strip_classic_query(query) when query in [nil, ""], do: nil
+
+  def strip_classic_query(query) when is_binary(query) do
+    case query
+         |> String.split("&")
+         |> Enum.reject(&classic_param?/1)
+         |> Enum.join("&") do
+      "" -> nil
+      stripped -> stripped
+    end
+  end
+
+  @doc false
+  @spec with_query(String.t(), String.t() | nil) :: String.t()
+  def with_query(path, query) when query in [nil, ""], do: path
+  def with_query(path, query), do: path <> "?" <> query
 
   defp doc_redirect(params, uri, socket) do
     socket = detach_hook(socket, @doc_hook, :handle_params)
@@ -123,7 +229,8 @@ defmodule BarkparkWeb.Studio.DeskDefault do
              dataset,
              &type?(&1, dataset, socket)
            ) do
-      {:halt, push_navigate(socket, to: with_query(to, URI.parse(uri).query))}
+      query = strip_classic_query(URI.parse(uri).query)
+      {:halt, push_navigate(socket, to: with_query(to, query))}
     else
       _ -> {:cont, socket}
     end
@@ -137,6 +244,30 @@ defmodule BarkparkWeb.Studio.DeskDefault do
     )
   end
 
-  defp with_query(path, query) when query in [nil, ""], do: path
-  defp with_query(path, query), do: path <> "?" <> query
+  defp normalize_classic_list(list) when is_list(list) do
+    list
+    |> Enum.filter(&(is_binary(&1) and &1 != ""))
+    |> Enum.uniq()
+    |> Enum.take(@max_classic_workspaces)
+  end
+
+  defp normalize_classic_list(_), do: []
+
+  defp workspace_id(%{id: id}) when is_binary(id) and id != "", do: id
+  defp workspace_id(id) when is_binary(id) and id != "", do: id
+  defp workspace_id(_), do: nil
+
+  defp classic_param?(segment) do
+    raw_key =
+      case :binary.split(segment, "=") do
+        [key, _] -> key
+        [key] -> key
+      end
+
+    try do
+      URI.decode_www_form(raw_key) == "classic"
+    rescue
+      ArgumentError -> false
+    end
+  end
 end
