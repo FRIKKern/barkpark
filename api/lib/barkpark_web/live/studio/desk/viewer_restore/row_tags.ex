@@ -42,54 +42,103 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
       end
 
     raw_stamp = doc_stamp(raw_doc)
-
-    existing_local =
-      case existing do
-        %{local_base_indices: %{} = local, doc_stamp: ^raw_stamp} -> local
-        %{local_base_indices: %{} = local} when not is_map_key(existing, :doc_stamp) -> local
-        _ -> %{}
-      end
-
-    existing_remote =
-      case existing do
-        %{remote_base_indices: %{} = remote, doc_stamp: ^raw_stamp} -> remote
-        %{remote_base_indices: %{} = remote} when not is_map_key(existing, :doc_stamp) -> remote
-        _ -> %{}
-      end
-
+    clamped_stamp = doc_stamp(clamped_doc)
     raw_base = Content.doc_to_form(raw_doc, schema)
     clamped_base = Content.doc_to_form(clamped_doc, schema)
-    old_form = if is_map(old_form), do: old_form, else: %{}
-    owner_id = Map.get(raw_doc, :owner_id)
 
-    redacted_old =
-      old_form
-      |> Map.drop(["title", "status"])
-      |> Envelope.redact(schema, viewer, owner_id)
+    already_tagged? =
+      match?(%{doc_stamp: ^raw_stamp}, existing) and
+        (map_size(existing[:base_tags] || %{}) > 0 or
+           map_size(existing[:shallow_tags] || %{}) > 0)
 
-    {base_tags, shallow_tags, local_indices} =
-      collect_map(
-        raw_base,
-        clamped_base,
-        old_form,
-        redacted_old,
-        [],
-        salt,
-        existing_local,
-        {%{}, %{}, %{}}
-      )
+    if already_tagged? and clamped_stamp == raw_stamp and raw_base == clamped_base do
+      existing
+    else
+      existing_local =
+        case existing do
+          %{local_base_indices: %{} = local, doc_stamp: ^raw_stamp} -> local
+          %{local_base_indices: %{} = local} when not is_map_key(existing, :doc_stamp) -> local
+          _ -> %{}
+        end
 
-    %{
-      salt: salt,
-      doc_stamp: doc_stamp(clamped_doc),
-      base_tags: base_tags,
-      shallow_tags: shallow_tags,
-      local_base_indices: local_indices,
-      remote_base_indices: existing_remote
-    }
+      existing_remote =
+        case existing do
+          %{remote_base_indices: %{} = remote, doc_stamp: ^raw_stamp} -> remote
+          %{remote_base_indices: %{} = remote} when not is_map_key(existing, :doc_stamp) -> remote
+          _ -> %{}
+        end
+
+      old_form = if is_map(old_form), do: old_form, else: %{}
+      owner_id = Map.get(raw_doc, :owner_id)
+
+      redacted_old =
+        old_form
+        |> Map.drop(["title", "status"])
+        |> Envelope.redact(schema, viewer, owner_id)
+
+      {base_tags, shallow_tags, local_indices} =
+        collect_map(
+          raw_base,
+          clamped_base,
+          old_form,
+          redacted_old,
+          [],
+          salt,
+          existing_local,
+          {%{}, %{}, %{}}
+        )
+
+      {base_tags, shallow_tags} =
+        if already_tagged? do
+          merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags)
+        else
+          {base_tags, shallow_tags}
+        end
+
+      %{
+        salt: salt,
+        doc_stamp: clamped_stamp,
+        base_tags: base_tags,
+        shallow_tags: shallow_tags,
+        local_base_indices: local_indices,
+        remote_base_indices: existing_remote
+      }
+    end
   end
 
   def capture(_raw_doc, _clamped_doc, _old_form, _schema, _viewer, _existing), do: nil
+
+  # When re-clamping an already-clamped baseline under a stricter restricted
+  # viewer, paths that already carried authoritative HMAC tags from the
+  # unredacted baseline either kept the same visible list (preserve existing
+  # tags) or lost additional fields (drop stale/partial tags rather than
+  # storing incomplete digests that would sabotage alignment on promotion).
+  defp merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags) do
+    prev_base = existing[:base_tags] || %{}
+    prev_shallow = existing[:shallow_tags] || %{}
+    prev_paths = MapSet.union(MapSet.new(Map.keys(prev_base)), MapSet.new(Map.keys(prev_shallow)))
+
+    Enum.reduce(prev_paths, {base_tags, shallow_tags}, fn path, {b_acc, s_acc} ->
+      if RowProvenance.value_at_canon_path(raw_base, path) ==
+           RowProvenance.value_at_canon_path(clamped_base, path) do
+        b_acc =
+          case Map.fetch(prev_base, path) do
+            {:ok, val} -> Map.put(b_acc, path, val)
+            :error -> b_acc
+          end
+
+        s_acc =
+          case Map.fetch(prev_shallow, path) do
+            {:ok, val} -> Map.put(s_acc, path, val)
+            :error -> s_acc
+          end
+
+        {b_acc, s_acc}
+      else
+        {Map.delete(b_acc, path), Map.delete(s_acc, path)}
+      end
+    end)
+  end
 
   @doc """
   Recomputes opaque HMAC tags for a freshly reloaded list against its clamped

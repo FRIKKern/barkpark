@@ -119,6 +119,10 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   the same rule (`EditorHost.refs_changed/1`).
   """
   def refresh(socket) do
+    if is_reference(socket.assigns[:refresh_timer]) do
+      Process.cancel_timer(socket.assigns.refresh_timer, async: false, info: false)
+    end
+
     stale = socket.assigns.stale
     types = MapSet.new(stale, &elem(&1, 0))
 

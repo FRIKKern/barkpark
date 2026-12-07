@@ -8443,4 +8443,250 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              &(&1["public"] == "Edited B" and &1["entries"] == group_c["entries"])
            )
   end
+
+  test "P2 #38: restricted-to-restricted viewer re-clamp preserves row HMAC tags, refresh cancels pending timer, and ViewerClamp reads membership once",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_reclamp_#{n}"
+    doc_id = "dhr-p2-reclamp-#{n}"
+
+    {:ok, auditor_role} =
+      Repo.insert(Role.changeset(%Role{}, %{name: "auditor", workspace_id: c.ws.id}))
+
+    {:ok, _} =
+      Repo.insert(
+        RolePermission.changeset(%RolePermission{}, %{role_id: auditor_role.id, action: "read"})
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Reclamp #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "group",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{"name" => "secret_parent", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    entry_one = %{"public" => "Same", "secret" => "Secret One"}
+    entry_two = %{"public" => "Same", "secret" => "Secret Two"}
+    entry_three = %{"public" => "Same", "secret" => "Secret Three"}
+
+    base_group = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret Orig",
+      "entries" => [entry_one, entry_two, entry_three]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Reclamp Test",
+          "content" => %{"groups" => [base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Reclamp Test",
+          "content" => %{"groups" => [base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    :sys.replace_state(view.pid, fn state ->
+      edited_group =
+        base_group
+        |> Map.put("name", "Group 1 Renamed")
+        |> Map.put("entries", [entry_three, entry_one, entry_two])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [edited_group]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    # Capturing the pending timer before forcing an early :desk_refresh proves
+    # LiveRefresh.refresh/1 cancels the scheduled timer rather than leaving an
+    # orphaned :desk_refresh in flight.
+    _ = render(view)
+    pending_timer = :sys.get_state(view.pid).socket.assigns.refresh_timer
+    assert is_reference(pending_timer)
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+    assert Process.read_timer(pending_timer) == false
+
+    # ViewerClamp.viewer/1 must resolve capabilities and CallerContext from a
+    # single membership lookup (no second memberships query / TOCTOU window).
+    demoted_socket = :sys.get_state(view.pid).socket
+    counter = :counters.new(1, [])
+    handler_id = "viewer-clamp-single-read-#{n}"
+
+    :telemetry.attach(
+      handler_id,
+      [:barkpark, :repo, :query],
+      fn _event, _meas, %{query: query}, _cfg ->
+        if is_binary(query) and String.contains?(query, "memberships"),
+          do: :counters.add(counter, 1, 1)
+      end,
+      nil
+    )
+
+    try do
+      assert %CallerContext{roles: ["reader"], is_admin: false} =
+               BarkparkWeb.Studio.StudioLive.ViewerClamp.viewer(demoted_socket)
+
+      assert :counters.get(counter, 1) == 1
+    after
+      :telemetry.detach(handler_id)
+    end
+
+    dup_group = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret Dup",
+      "entries" => [
+        %{"public" => "Same", "secret" => "Dup Child 1"},
+        %{"public" => "Same", "secret" => "Dup Child 2"},
+        %{"public" => "Same", "secret" => "Dup Child 3"}
+      ]
+    }
+
+    orig_after_del = Map.put(base_group, "entries", [entry_one, entry_three])
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Reclamp Test",
+          "content" => %{"groups" => [dup_group, orig_after_del]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    tags_before_reclamp = :sys.get_state(view.pid).socket.assigns.desk_row_tags
+    assert Enum.all?(tags_before_reclamp.base_tags[["groups"]], &is_binary/1)
+
+    # Transition from one restricted role ("reader") to another ("auditor"),
+    # triggering EditorHost.clamp_for_viewer/2 on already-clamped assigns.
+    {:ok, _} =
+      Membership
+      |> Repo.get!(c.seat.id)
+      |> Ecto.Changeset.change(role: "auditor")
+      |> Repo.update()
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    after_reclamp = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{roles: ["auditor"], is_admin: false} = after_reclamp.desk_viewer
+    assert after_reclamp.desk_row_tags == tags_before_reclamp
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    assert restored.editor_form["groups"] == [
+             dup_group,
+             %{
+               "_key" => "g1",
+               "_type" => "group",
+               "name" => "Group 1 Renamed",
+               "secret_parent" => "Parent Secret Orig",
+               "entries" => [entry_three, entry_one]
+             }
+           ]
+  end
 end
