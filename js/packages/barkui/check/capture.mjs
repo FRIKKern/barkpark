@@ -107,6 +107,24 @@ export async function capture(page, world, clip) {
   }
 }
 
+// Read the ink against the control's ground, inside a square centred on the control.
+export async function captureInk(page, part, { selector, size }) {
+  const world = page.barkCheck
+  const reading = await world(([name, sel, side]) => {
+    const el = document.querySelector(`[data-part="${name}"]`)?.querySelector(sel)
+    if (!el?.checkVisibility()) return null
+    const r = el.getBoundingClientRect()
+    if (r.width < side || r.height < side) return null
+    const x = Math.round(r.left + scrollX + (r.width - side) / 2)
+    const y = Math.round(r.top + scrollY + (r.height - side) / 2)
+    return { clip: { x, y, w: side, h: side }, ground: window.__barkCheck.effectiveBg(el).slice(0, 3) }
+  }, [part, selector, size])
+  if (!reading) throw new Error(`${selector} has no visible ${size}px square to read`)
+  const { w, h, bpp, px } = readPng(await capture(page, world, reading.clip))
+  // The drawn reading also uses a difference of more than 16 in a channel to count a pixel as ink.
+  return Array.from({ length: w * h }, (_, i) => reading.ground.some((channel, c) => Math.abs(px[i * bpp + c] - channel) > 16))
+}
+
 /** One try at `clip` in pieces of the view, the page at `at` (its scroll, at rest) when it starts and again, at rest,
     when it ends, whatever comes of it. The clip is cut along the view's edges and then every view's height (and
     width) from them, so each piece fits in the view: the pieces inside the view are shot first, where the page is;
