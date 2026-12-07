@@ -1,8 +1,10 @@
 defmodule BarkparkWeb.SanityCompat.NextBlogReadsTest do
   @moduledoc """
   A Next.js site written for Sanity reads its published pages unchanged:
-  `SanitySiteFixture`'s blog, read with the template's five queries as
-  `@sanity/client` sends them under next-sanity (the post by `$slug` as POST).
+  `SanitySiteFixture`'s blog (including a draft-only post and an unpublished
+  draft revision of `post-hello`), read with the template's five queries as
+  `@sanity/client` 7.28.0 sends them under next-sanity (all five over GET,
+  with `$slug` JSON-encoded in the query string).
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -68,21 +70,18 @@ defmodule BarkparkWeb.SanityCompat.NextBlogReadsTest do
   defp path(site),
     do: "/w/#{site.workspace}/p/#{site.project}/v2025-02-19/data/query/#{site.dataset}"
 
-  defp get_read(site, query) do
-    scoped_conn()
-    |> put_req_header("authorization", "Bearer " <> site.token)
-    |> get(path(site), Map.put(@client_options, "query", query))
-    |> checked(site)
-  end
+  defp get_read(site, query, params \\ %{}, options \\ @client_options) do
+    encoded_params = Map.new(params, fn {k, v} -> {"$" <> k, Jason.encode!(v)} end)
 
-  defp post_read(site, query, params) do
+    query_string =
+      options
+      |> Map.put("query", query)
+      |> Map.merge(encoded_params)
+      |> URI.encode_query(:rfc3986)
+
     scoped_conn()
     |> put_req_header("authorization", "Bearer " <> site.token)
-    |> put_req_header("content-type", "application/json")
-    |> post(
-      path(site) <> "?" <> URI.encode_query(@client_options),
-      Jason.encode!(%{"query" => query, "params" => params})
-    )
+    |> get(path(site) <> "?" <> query_string)
     |> checked(site)
   end
 
@@ -114,7 +113,7 @@ defmodule BarkparkWeb.SanityCompat.NextBlogReadsTest do
     assert {settings["title"], settings["description"]} == {"Barkpark Blog", "A blog on Barkpark"}
   end
 
-  test "the post list: newest first, status, slug, date and the author's name", %{site: site} do
+  test "the post list: newest first, published only, draft revision excluded", %{site: site} do
     posts = get_read(site, @all_posts_query)
     keys = ~w(_id status title slug excerpt date coverImage)
 
@@ -126,16 +125,24 @@ defmodule BarkparkWeb.SanityCompat.NextBlogReadsTest do
     assert Enum.map(posts, & &1["author"]) == List.duplicate(@author, 2)
   end
 
-  test "one post by $slug, sent as POST: its links read the page's and the post's slug",
+  test "one post by $slug, sent as GET: published version wins and drafts are excluded",
        %{site: site} do
-    post = post_read(site, @post_query, %{"slug" => "hello-world"})
+    post = get_read(site, @post_query, %{"slug" => "hello-world"})
 
-    assert Map.take(post, ~w(_id status slug)) ==
-             %{"_id" => "post-hello", "status" => "published", "slug" => "hello-world"}
+    assert Map.take(post, ~w(_id status title slug excerpt date)) ==
+             %{
+               "_id" => "post-hello",
+               "status" => "published",
+               "title" => "Hello world",
+               "slug" => "hello-world",
+               "excerpt" => "Hello world in short",
+               "date" => "2026-11-02T10:00:00Z"
+             }
 
     assert post["author"] == @author
-    assert [%{"_type" => "block"} = first, second] = post["content"]
+    assert [%{"_type" => "block"} = first, %{"_type" => "block"} = second] = post["content"]
     assert [%{"text" => "Read about us.", "marks" => ["l1"]}] = first["children"]
+    assert [%{"text" => "Read the second post.", "marks" => ["l2"]}] = second["children"]
     # The projection replaces each link's reference with the target's slug.
     assert [%{"_key" => "l1", "_type" => "link", "page" => "about"} = page_link] =
              first["markDefs"]
@@ -144,7 +151,23 @@ defmodule BarkparkWeb.SanityCompat.NextBlogReadsTest do
              second["markDefs"]
 
     assert {page_link["post"], post_link["page"]} == {nil, nil}
-    assert post_read(site, @post_query, %{"slug" => "no-such-post"}) == nil
+    assert get_read(site, @post_query, %{"slug" => "unpublished-draft"}) == nil
+    assert get_read(site, @post_query, %{"slug" => "no-such-post"}) == nil
+
+    # Non-vacuity: both seeded drafts exist when reading with perspective=drafts.
+    draft_opts = Map.put(@client_options, "perspective", "drafts")
+
+    assert %{
+             "status" => "draft",
+             "title" => "Hello world (draft edit)",
+             "content" => [%{"children" => [%{"text" => "Unpublished draft body."}]}]
+           } = get_read(site, @post_query, %{"slug" => "hello-world"}, draft_opts)
+
+    assert %{
+             "status" => "draft",
+             "title" => "Unpublished draft",
+             "slug" => "unpublished-draft"
+           } = get_read(site, @post_query, %{"slug" => "unpublished-draft"}, draft_opts)
   end
 
   test "generateStaticParams: every post slug", %{site: site} do

@@ -1,7 +1,8 @@
 defmodule BarkparkWeb.SanitySiteFixture do
   @moduledoc """
-  A next-sanity blog (settings, author, page, two posts whose Portable Text
-  links the page and the other post), its schemas declared and its documents
+  A next-sanity blog (settings, author, page, two published posts whose Portable
+  Text links the page and the other post, a draft-only post, and an unpublished
+  draft revision of `post-hello`), its schemas declared and its documents
   written as an imported site writes them: `@sanity/client` mutations to
   `POST /w/<ws>/p/<proj>/v2025-02-19/data/mutate/<dataset>`.
   """
@@ -108,6 +109,22 @@ defmodule BarkparkWeb.SanitySiteFixture do
           block("b1", "Read about us.", [link("l1", "page", "page-about")]),
           block("b2", "Read the second post.", [link("l2", "post", "post-second")])
         ])
+      ],
+      [
+        post(
+          "drafts.post-unpublished",
+          "Unpublished draft",
+          "unpublished-draft",
+          "2026-11-03T10:00:00Z",
+          [block("b1", "Never published.", [])]
+        ),
+        post(
+          "drafts.post-hello",
+          "Hello world (draft edit)",
+          "hello-world",
+          "2026-11-04T10:00:00Z",
+          [block("b1", "Unpublished draft body.", [])]
+        )
       ]
     ]
   end
