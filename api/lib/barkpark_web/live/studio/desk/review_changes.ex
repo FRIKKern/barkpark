@@ -81,7 +81,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   def on_info(:desk_refresh, %{assigns: %{desk_review: %{}}} = socket) do
     follow(socket)
   rescue
-    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("desk: review changes was not read again: #{Exception.message(error)}")
       socket
   end

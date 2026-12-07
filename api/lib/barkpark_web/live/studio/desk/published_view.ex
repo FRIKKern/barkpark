@@ -89,7 +89,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   rescue
     # The database is out: the published view keeps what it drew, the page
     # stays up, and the next tick reads again.
-    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("desk: published view was not read again: #{Exception.message(error)}")
       socket
   end

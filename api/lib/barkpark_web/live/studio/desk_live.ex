@@ -350,12 +350,16 @@ defmodule BarkparkWeb.Studio.DeskLive do
     socket =
       cond do
         viewer_changed? and viewer_restricted? ->
-          EditorHost.clamp_for_viewer(socket, viewer)
+          socket
+          |> assign(:viewer_recheck_pending, false)
+          |> EditorHost.clamp_for_viewer(viewer)
 
         viewer_changed? and reads_doc?(panes) and not is_nil(previous_viewer) and
             EditorHost.target(panes, dataset) == socket.assigns.editing ->
           case EditorHost.restore_for_writer(socket, previous_viewer) do
             {:ok, restored} ->
+              restored = assign(restored, :viewer_recheck_pending, false)
+
               restored_title =
                 case restored.assigns do
                   %{editor_doc: %{} = doc, editor_schema: schema} ->
@@ -370,8 +374,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
                 else: restored
 
             :error ->
-              assign(socket, :desk_viewer, previous_viewer)
+              assign(socket, desk_viewer: previous_viewer, viewer_recheck_pending: true)
           end
+
+        viewer_rechecked? ->
+          assign(socket, :viewer_recheck_pending, false)
 
         true ->
           socket

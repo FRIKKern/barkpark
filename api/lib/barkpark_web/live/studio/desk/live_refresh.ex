@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     assign(socket,
       topics: [],
       stale: MapSet.new(),
+      viewer_recheck_pending: false,
       refresh_timer: nil,
       refresh_gap: @refresh_after_ms,
       last_read_ms: nil
@@ -147,15 +148,18 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     viewer_changed? =
       match?({:ok, _}, viewer_state) and socket.assigns[:desk_viewer] != before_viewer
 
-    socket
-    |> then(
-      &if(viewer_changed? or editor_refers?(&1.assigns, types),
-        do: refresh_editor_refs(&1, viewer_state),
-        else: &1
-      )
-    )
-    |> assign(
-      stale: MapSet.new(),
+    socket =
+      if viewer_changed? or editor_refers?(socket.assigns, types),
+        do: refresh_editor_refs(socket, viewer_state),
+        else: socket
+
+    next_stale =
+      if viewer_state == :error or socket.assigns[:viewer_recheck_pending] == true,
+        do: stale,
+        else: MapSet.new()
+
+    assign(socket,
+      stale: next_stale,
       refresh_timer: nil,
       last_read_ms: System.monotonic_time(:millisecond)
     )
@@ -165,13 +169,21 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     if active_due? or Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
       case fresh_viewer(socket, "desk refresh") do
         {:ok, viewer} ->
-          {panes, {:ok, viewer}, assign_viewer(socket, viewer)}
+          updated = assign_viewer(socket, viewer)
+
+          if updated.assigns[:desk_viewer] == viewer do
+            {panes, {:ok, viewer}, assign(updated, :viewer_recheck_pending, false)}
+          else
+            {panes, :error, assign(updated, :viewer_recheck_pending, true)}
+          end
 
         # The store cannot say who the viewer is (it is down). Skip document
         # pane refreshes so no read runs for a viewer not asked; non-doc panes
-        # still refresh, and the desk stays mounted.
+        # still refresh, and the desk stays mounted. Preserve the pending
+        # viewer recheck so the next `:desk_refresh` retries cleanly.
         :error ->
-          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), :error, socket}
+          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), :error,
+           assign(socket, :viewer_recheck_pending, true)}
       end
     else
       {panes, :unasked, socket}
@@ -192,6 +204,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         end)
 
     active_pane? or
+      assigns[:viewer_recheck_pending] == true or
       is_map(assigns[:desk_published_view]) or
       is_map(assigns[:desk_revision]) or
       is_map(assigns[:desk_review])
@@ -202,12 +215,18 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp refresh_editor_refs(socket, :unasked) do
     case fresh_viewer(socket, "desk refresh") do
       {:ok, viewer} ->
-        socket
-        |> assign_viewer(viewer)
-        |> refresh_editor_refs({:ok, viewer})
+        updated = assign_viewer(socket, viewer)
+
+        if updated.assigns[:desk_viewer] == viewer do
+          updated
+          |> assign(:viewer_recheck_pending, false)
+          |> refresh_editor_refs({:ok, viewer})
+        else
+          assign(updated, :viewer_recheck_pending, true)
+        end
 
       :error ->
-        socket
+        assign(socket, :viewer_recheck_pending, true)
     end
   end
 

@@ -94,7 +94,7 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
   rescue
     # The database is out: the panel keeps its list, the page stays up, and
     # the next tick reads again.
-    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("desk: incoming references were not read again: #{Exception.message(error)}")
       {:cont, socket}
   end

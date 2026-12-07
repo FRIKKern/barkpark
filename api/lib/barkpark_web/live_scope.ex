@@ -40,6 +40,8 @@ defmodule BarkparkWeb.LiveScope do
   import Phoenix.LiveView,
     only: [attach_hook: 4, redirect: 2, put_flash: 3, get_connect_info: 2]
 
+  require Logger
+
   alias Barkpark.Access
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
@@ -120,6 +122,13 @@ defmodule BarkparkWeb.LiveScope do
           {:halt, socket}
       end
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "live scope: patch reauthorization skipped, the store failed: #{Exception.message(error)}"
+      )
+
+      {:halt, socket}
   end
 
   # task-37f642733136b783: a same-scope patch re-checks a seat too. The seats
