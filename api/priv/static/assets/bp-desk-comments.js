@@ -23,6 +23,7 @@
   var doc = window.document;
   var drafts = Object.create(null);
   var activeKey = null;
+  var activeText = null;
 
   function composer() {
     return doc.querySelector("[data-desk-comment-composer]");
@@ -40,6 +41,16 @@
 
   function draftKey(box, field) {
     return docKey(box) + "\0" + field;
+  }
+
+  function boundToActive(box, text) {
+    return (
+      Boolean(activeKey) &&
+      text === activeText &&
+      box.matches(":popover-open") &&
+      currentField(box) !== "" &&
+      draftKey(box, currentField(box)) === activeKey
+    );
   }
 
   function saveDraft(key, value) {
@@ -67,9 +78,10 @@
       var text = box.querySelector("textarea");
       var name = button.getAttribute("data-desk-comment-field");
       var nextKey = draftKey(box, name);
-      if (activeKey) saveDraft(activeKey, text.value);
+      if (boundToActive(box, text)) saveDraft(activeKey, text.value);
       if (box.matches(":popover-open") && activeKey !== nextKey) box.hidePopover();
       activeKey = nextKey;
+      activeText = text;
       var saved = drafts[nextKey] || "";
       if (text.value !== saved) text.value = saved;
       input.setAttribute("value", name);
@@ -87,7 +99,11 @@
     if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
     var box = composer();
     if (!box) return;
-    var key = activeKey || (currentField(box) ? draftKey(box, currentField(box)) : null);
+    var field = currentField(box);
+    var key = field ? draftKey(box, field) : null;
+    if (!key) return;
+    activeKey = key;
+    activeText = text;
     saveDraft(key, text.value);
   });
 
@@ -101,19 +117,33 @@
 
   window.addEventListener("phx:desk:comment-posted", function (event) {
     var box = composer();
-    var name = event.detail && event.detail.field;
-    if (!box) return;
-    var postedKey = name ? draftKey(box, name) : null;
+    var detail = event.detail || {};
+    var name = detail.field;
+    var postedDoc = typeof detail.identity === "string" ? detail.identity : box ? docKey(box) : "";
+    var postedKey = name ? postedDoc + "\0" + name : null;
     if (postedKey) delete drafts[postedKey];
+    if (!box) return;
+    var sameDoc = typeof detail.identity !== "string" || docKey(box) === detail.identity;
+    var sameField = sameDoc && (!name || currentField(box) === name);
+    if (!sameField) return;
     var text = box.querySelector("textarea");
-    if (text && (!name || currentField(box) === name)) text.value = "";
-    if (postedKey && activeKey === postedKey) activeKey = null;
-    if (box.matches(":popover-open")) box.hidePopover();
+    if (text) text.value = "";
+    if (postedKey && activeKey === postedKey) {
+      activeKey = null;
+      activeText = null;
+    }
+    var wasOpen = box.matches(":popover-open");
+    if (wasOpen) box.hidePopover();
     anchorOn(null);
     // After the patch that drew the count in the button's place.
-    window.requestAnimationFrame(function () {
-      var button = doc.getElementById("field-comments-" + name + "-button");
-      if (button) button.focus();
-    });
+    if (wasOpen && name) {
+      window.requestAnimationFrame(function () {
+        var liveBox = composer();
+        if (!liveBox || liveBox.matches(":popover-open")) return;
+        if (typeof detail.identity === "string" && docKey(liveBox) !== detail.identity) return;
+        var button = doc.getElementById("field-comments-" + name + "-button");
+        if (button) button.focus();
+      });
+    }
   });
 })();

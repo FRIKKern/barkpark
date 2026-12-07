@@ -234,7 +234,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
            socket
            |> assign(:desk_comments, nil)
            |> follow()
-           |> push_event(@posted, %{field: name})}
+           |> push_event(@posted, %{field: name, identity: PostIdentity.of(socket)})}
 
         _ ->
           {:noreply,

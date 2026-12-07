@@ -46,6 +46,19 @@ const flushRaf = () => {
 
 await import("../../priv/static/assets/bp-desk-comments.js");
 
+function composerMarkup(identity) {
+  return (
+    `<div id="field-comment-composer" popover class="dk-comment-popover" data-desk-comment-composer>` +
+    `<form phx-submit="desk-comment-post" class="dk-composer" data-desk-label="Add comment to %{field}">` +
+    `<input type="hidden" name="_bp_doc" value="${identity}" data-desk-comment-identity />` +
+    `<input type="hidden" name="field" value="" data-desk-comment-for />` +
+    `<textarea name="message" rows="1" aria-label="Add comment"></textarea>` +
+    `<button type="submit" class="icon-btn" aria-label="Send comment"></button>` +
+    `</form>` +
+    `</div>`
+  );
+}
+
 document.body.innerHTML =
   `<div class="field"><div class="field-comments">` +
   `<button type="button" id="field-comments-title-button" class="icon-btn comment-add" popovertarget="field-comment-composer" data-desk-comment-field="title" data-desk-comment-title="Title"><svg></svg></button>` +
@@ -56,22 +69,26 @@ document.body.innerHTML =
   `<div class="field"><div class="field-comments" data-has>` +
   `<button type="button" id="field-comments-body-button" class="comment-count" popovertarget="field-comment-composer" data-desk-comment-field="body" data-desk-comment-title="Body"><svg></svg>2</button>` +
   `</div></div>` +
-  `<div id="field-comment-composer" popover class="dk-comment-popover" data-desk-comment-composer>` +
-  `<form phx-submit="desk-comment-post" class="dk-composer" data-desk-label="Add comment to %{field}">` +
-  `<input type="hidden" name="_bp_doc" value="doc-a" data-desk-comment-identity />` +
-  `<input type="hidden" name="field" value="" data-desk-comment-for />` +
-  `<textarea name="message" rows="1" aria-label="Add comment"></textarea>` +
-  `<button type="submit" class="icon-btn" aria-label="Send comment"></button>` +
-  `</form>` +
-  `</div>`;
+  composerMarkup("doc-a");
 
-const composer = document.getElementById("field-comment-composer");
-const identityInput = composer.querySelector("[data-desk-comment-identity]");
-const fieldInput = composer.querySelector("[data-desk-comment-for]");
-const textarea = composer.querySelector("textarea");
+let composer = document.getElementById("field-comment-composer");
+let identityInput = composer.querySelector("[data-desk-comment-identity]");
+let fieldInput = composer.querySelector("[data-desk-comment-for]");
+let textarea = composer.querySelector("textarea");
 const titleBtn = document.getElementById("field-comments-title-button");
 const excerptBtn = document.getElementById("field-comments-excerpt-button");
 const bodyBtn = document.getElementById("field-comments-body-button");
+
+function replaceComposer(identity) {
+  const tpl = document.createElement("template");
+  tpl.innerHTML = composerMarkup(identity);
+  const fresh = tpl.content.firstElementChild;
+  composer.replaceWith(fresh);
+  composer = fresh;
+  identityInput = composer.querySelector("[data-desk-comment-identity]");
+  fieldInput = composer.querySelector("[data-desk-comment-for]");
+  textarea = composer.querySelector("textarea");
+}
 
 // Simulates clicking a popovertarget button: dispatch click (capture listener
 // runs), then execute the browser's default popover toggle action.
@@ -194,5 +211,145 @@ clickButton(excerptBtn);
 clickButton(bodyBtn);
 assert.equal(textarea.value, "Second comment draft", "draft preserved on comment-count field");
 
-console.log("desk comments: ok (per-field drafts across dismiss & direct switch, posted clears only posted field, document-scoped isolation, cleared drafts stay cleared, comment-count[popovertarget] opens & anchors)");
+// 7. P2: Replacing #field-comment-composer DOM on document switch preserves Doc A and Doc B drafts.
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Draft on Title", "Doc A title draft is present before DOM replacement");
+dismissComposer();
+
+replaceComposer("doc-b");
+assert.equal(fieldInput.value, "", "fresh composer starts with empty field");
+assert.equal(textarea.value, "", "fresh composer starts with empty textarea");
+clickButton(titleBtn);
+assert.equal(textarea.value, "", "Doc B title starts empty after DOM replacement");
+typeDraft("Doc B Title Draft");
+dismissComposer();
+
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Draft on Title", "Doc A title draft survives composer DOM replacement");
+dismissComposer();
+
+replaceComposer("doc-b");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Doc B Title Draft", "Doc B title draft survives composer DOM replacement");
+
+// 8. P2: In-place identity morph that resets textarea.value = "" preserves both documents' drafts.
+dismissComposer();
+identityInput.setAttribute("value", "doc-a");
+identityInput.value = "doc-a";
+textarea.value = "";
+clickButton(titleBtn);
+assert.equal(textarea.value, "Draft on Title", "Doc A title draft survives in-place morph with textarea reset");
+
+dismissComposer();
+identityInput.setAttribute("value", "doc-b");
+identityInput.value = "doc-b";
+textarea.value = "";
+clickButton(titleBtn);
+assert.equal(textarea.value, "Doc B Title Draft", "Doc B title draft survives in-place morph with textarea reset");
+
+// Also when LiveView morphs identity and clears textarea while the popover is still open:
+identityInput.setAttribute("value", "doc-a");
+identityInput.value = "doc-a";
+textarea.value = "";
+clickButton(titleBtn);
+assert.equal(composer.matches(":popover-open"), true, "title click opens composer on Doc A after open-popover morph");
+assert.equal(textarea.value, "Draft on Title", "Doc A title draft loaded cleanly after open-popover morph");
+dismissComposer();
+replaceComposer("doc-b");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Doc B Title Draft", "Doc B title draft was not erased by open-popover morph");
+
+// 9. P3: Delayed phx:desk:comment-posted for Title does not disturb an open Excerpt composer.
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Draft on Title");
+clickButton(excerptBtn);
+typeDraft("Draft on Excerpt");
+textarea.focus();
+assert.equal(composer.matches(":popover-open"), true);
+assert.equal(excerptBtn.style.getPropertyValue("anchor-name"), "--dk-comment");
+assert.equal(document.activeElement, textarea);
+
+window.dispatchEvent(
+  new window.CustomEvent("phx:desk:comment-posted", { detail: { field: "title", identity: "doc-a" } })
+);
+flushRaf();
+assert.equal(composer.matches(":popover-open"), true, "delayed posted for Title keeps Excerpt popover open");
+assert.equal(fieldInput.value, "excerpt", "delayed posted for Title keeps Excerpt field active");
+assert.equal(textarea.value, "Draft on Excerpt", "delayed posted for Title preserves Excerpt textarea");
+assert.equal(excerptBtn.style.getPropertyValue("anchor-name"), "--dk-comment", "delayed posted for Title keeps Excerpt anchor");
+assert.equal(document.activeElement, textarea, "delayed posted for Title does not steal focus from Excerpt");
+
+clickButton(titleBtn);
+assert.equal(textarea.value, "", "reopening Title shows Title draft was cleared by delayed posted event");
+clickButton(excerptBtn);
+assert.equal(textarea.value, "Draft on Excerpt", "Excerpt draft remains intact after delayed Title post");
+
+// 10. P3: Delayed phx:desk:comment-posted for Doc A Title does not disturb Doc B Title composer.
+clickButton(titleBtn);
+typeDraft("Doc A Pending Title");
+dismissComposer();
+
+replaceComposer("doc-b");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Doc B Title Draft");
+textarea.focus();
+assert.equal(document.activeElement, textarea);
+
+window.dispatchEvent(
+  new window.CustomEvent("phx:desk:comment-posted", { detail: { field: "title", identity: "doc-a" } })
+);
+flushRaf();
+assert.equal(composer.matches(":popover-open"), true, "delayed posted for Doc A keeps Doc B popover open");
+assert.equal(textarea.value, "Doc B Title Draft", "delayed posted for Doc A leaves Doc B draft untouched");
+assert.equal(titleBtn.style.getPropertyValue("anchor-name"), "--dk-comment", "delayed posted for Doc A keeps Doc B anchor");
+assert.equal(document.activeElement, textarea, "delayed posted for Doc A does not steal focus on Doc B");
+
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "", "switching back to Doc A shows Doc A Title draft cleared");
+dismissComposer();
+replaceComposer("doc-b");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Doc B Title Draft", "Doc B Title draft stays intact");
+
+// 11. P3: Delayed phx:desk:comment-posted after dismiss + focus elsewhere clears draft without stealing focus.
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+typeDraft("Dismissed Title Draft");
+dismissComposer();
+excerptBtn.focus();
+assert.equal(document.activeElement, excerptBtn);
+
+window.dispatchEvent(
+  new window.CustomEvent("phx:desk:comment-posted", { detail: { field: "title", identity: "doc-a" } })
+);
+flushRaf();
+assert.equal(composer.matches(":popover-open"), false, "composer stays closed when already dismissed");
+assert.equal(document.activeElement, excerptBtn, "delayed posted after dismiss does not steal focus");
+
+clickButton(titleBtn);
+assert.equal(textarea.value, "", "draft cleared even when composer was dismissed before posted arrived");
+
+// Also if user opens another field before rAF fires after a matching posted event, rAF does not steal focus.
+typeDraft("Quick post");
+window.dispatchEvent(
+  new window.CustomEvent("phx:desk:comment-posted", { detail: { field: "title", identity: "doc-a" } })
+);
+assert.equal(composer.matches(":popover-open"), false, "matching posted closes open popover");
+clickButton(excerptBtn);
+textarea.focus();
+flushRaf();
+assert.equal(composer.matches(":popover-open"), true, "newly opened Excerpt stays open across rAF");
+assert.equal(document.activeElement, textarea, "rAF does not steal focus when another field was opened");
+
+console.log(
+  "desk comments: ok (per-field drafts across dismiss, direct switch, DOM replacement & morph; delayed posted scoped by doc & field without stealing focus; comment-count[popovertarget] opens & anchors)"
+);
 process.exit(0);

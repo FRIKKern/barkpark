@@ -152,8 +152,11 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     comment_schema!()
     view = desk(c)
 
+    [identity] =
+      attrs(render(view), "#{@composer} input[type=hidden][data-desk-comment-identity]", "value")
+
     send_comment(view, "excerpt", "  Look here, @ada@example.com.  ")
-    assert_push_event(view, "desk:comment-posted", %{field: "excerpt"})
+    assert_push_event(view, "desk:comment-posted", %{field: "excerpt", identity: ^identity})
 
     assert [stored] = comments(c)
     assert "comment-" <> _ = stored.doc_id
@@ -193,7 +196,7 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
 
     # Posting a second comment on the same field increments the count cleanly.
     send_comment(view, "excerpt", "Second comment on excerpt.")
-    assert_push_event(view, "desk:comment-posted", %{field: "excerpt"})
+    assert_push_event(view, "desk:comment-posted", %{field: "excerpt", identity: ^identity})
     assert length(comments(c)) == 2
 
     assert has_element?(
