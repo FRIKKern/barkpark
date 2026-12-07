@@ -15,6 +15,7 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
       conn
       |> put_resp_cookie("leak", "x", domain: ".localhost")
       |> put_resp_header("set-cookie", "raw=1; Domain=.localhost")
+      |> Map.update!(:resp_headers, &[{"Set-Cookie", "mixed=2; Domain=.localhost"} | &1])
       |> put_resp_header("content-security-policy", "sandbox allow-scripts; default-src 'none'")
       |> send_resp(200, "page " <> label)
     end
@@ -131,6 +132,7 @@ defmodule BarkparkWeb.Plugs.SandboxHostTest do
     assert conn.status == 200
     assert conn.resp_body == "page abc"
     assert get_resp_header(conn, "set-cookie") == []
+    refute Enum.any?(conn.resp_headers, fn {k, _} -> String.downcase(k) == "set-cookie" end)
 
     assert get_resp_header(conn, "content-security-policy") == [
              "sandbox allow-scripts; default-src 'none'"

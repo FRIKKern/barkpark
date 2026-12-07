@@ -77,17 +77,26 @@ defmodule BarkparkWeb.Plugs.SandboxHost do
     register_before_send(conn, fn conn ->
       csp = sandboxed_csp(conn)
 
-      %{conn | resp_cookies: %{}, resp_headers: drop_headers(conn.resp_headers)}
+      %{conn | resp_cookies: %{}, resp_headers: normalize_and_drop_headers(conn.resp_headers)}
+      |> delete_all_set_cookies()
       |> put_resp_header("x-content-type-options", "nosniff")
       |> put_resp_header("referrer-policy", "no-referrer")
       |> put_resp_header("content-security-policy", csp)
     end)
   end
 
-  @dropped ~w(set-cookie content-security-policy x-content-type-options referrer-policy)
+  @dropped ~w(content-security-policy x-content-type-options referrer-policy)
 
-  defp drop_headers(headers),
-    do: Enum.reject(headers, fn {k, _} -> String.downcase(k) in @dropped end)
+  defp normalize_and_drop_headers(headers) do
+    for {k, v} <- headers, down = String.downcase(k), down not in @dropped, do: {down, v}
+  end
+
+  defp delete_all_set_cookies(conn) do
+    case get_resp_header(conn, "set-cookie") do
+      [] -> conn
+      _ -> conn |> delete_resp_header("set-cookie") |> delete_all_set_cookies()
+    end
+  end
 
   @doc false
   # The handler's CSP with a `sandbox` directive guaranteed and FIRST, and no
