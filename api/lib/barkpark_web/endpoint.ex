@@ -14,13 +14,35 @@ defmodule BarkparkWeb.Endpoint do
   # fails to decrypt and reads as an empty session, so each user signs in once
   # more after the deploy. Making logout revoke the credential itself is the
   # follow-up the ruling names (revocable session token).
-  @session_options [
+  #
+  # The cookie is HOST-ONLY and SameSite=Strict (Barkifact decision, 2026-12-06).
+  # Barkifact frames run user-written pages on `<page>.media.<host>`, a
+  # subdomain of the Studio host and so the SAME SITE. Two rules follow:
+  #
+  #   * `__Host-` prefix (on HTTPS): the browser refuses the cookie unless it
+  #     is `Secure`, `Path=/` and carries no `Domain`, and nothing on a sibling
+  #     or parent host can set or shadow a `__Host-` cookie. A page that tosses
+  #     a `bp_session` cookie onto `.barkpark.cloud` is never read as ours.
+  #   * `SameSite=Strict`: the cookie never rides a cross-site request. A
+  #     cross-site top-level landing (a Studio link in mail, an SSO callback)
+  #     is bounced once to a same-origin reload by
+  #     `BarkparkWeb.Plugs.StrictCookieBounce`, which then carries the cookie.
+  #
+  # The name changed from `_barkpark_key`, so every browser signs in once more
+  # after the deploy (the same one-time cost as ruling #16). Plain-HTTP dev
+  # boxes get the unprefixed `bp_session`: browsers drop a `__Host-` cookie
+  # that is not `Secure`. `scripts/cookie-scope-check.sh` and
+  # `test/barkpark_web/studio_cookie_scope_test.exs` fail on any wider cookie.
+  @session_base [
     store: :cookie,
-    key: "_barkpark_key",
     signing_salt: "czq4X2DQ",
     encryption_salt: "Qm7vR2pLx9Tc",
-    same_site: "Lax"
+    same_site: "Strict",
+    path: "/"
   ]
+
+  @session_key_secure "__Host-bp_session"
+  @session_key_plain "bp_session"
 
   # `:peer_data` + `:x_headers` are what make an IP-keyed budget on a LiveView
   # mount real. `BarkparkWeb.QuizHostLive` is an ANONYMOUS door that STARTS a
@@ -45,11 +67,13 @@ defmodule BarkparkWeb.Endpoint do
   # context for its lifetime.
   socket "/live", Phoenix.LiveView.Socket,
     websocket: [
-      connect_info: [:peer_data, :x_headers, session: @session_options],
+      connect_info: [:peer_data, :x_headers, session: {__MODULE__, :session_options, []}],
       max_frame_size: 10_000_000,
       compress: true
     ],
-    longpoll: [connect_info: [:peer_data, :x_headers, session: @session_options]]
+    longpoll: [
+      connect_info: [:peer_data, :x_headers, session: {__MODULE__, :session_options, []}]
+    ]
 
   # Public realtime socket — carries SearchChannel for per-keystroke live search
   # (browser → API direct, one persistent connection, no per-keystroke TLS/Vercel
@@ -187,9 +211,15 @@ defmodule BarkparkWeb.Endpoint do
   # so it is never sent back over plaintext HTTP. We deliberately do NOT
   # force_ssl (Golden Rule #5 — it causes 301 redirect loops on prod-HTTP); we
   # only flip the cookie flag. Resolved at request time so config/runtime.exs
-  # wins without a recompile. The LiveView socket keeps the base @session_options
-  # (the Secure flag is irrelevant to reading a presented cookie).
+  # wins without a recompile. The LiveView socket reads the session through the
+  # same `session_options/0` (an MFA), because the cookie NAME depends on it too:
+  # a socket reading `bp_session` while the page wrote `__Host-bp_session`
+  # would see every signed-in browser as signed out.
   plug :secure_session
+  # A cross-site page load carries no SameSite=Strict session cookie: reload
+  # it once from this origin so it does (BarkparkWeb.Plugs.StrictCookieBounce).
+  # Here rather than in each browser pipeline: router.ex may not grow.
+  plug BarkparkWeb.Plugs.StrictCookieBounce
   plug BarkparkWeb.Plugs.DatasetCors
 
   # @sanity/client reads an error's message from fields Barkpark's envelope
@@ -210,17 +240,25 @@ defmodule BarkparkWeb.Endpoint do
   end
 
   @doc """
-  The runtime session options: the base `@session_options` plus `secure: true`
-  when `:barkpark, :session_secure` is set (PHX_SCHEME=https in prod). Public so
-  it can be asserted in tests.
+  The runtime session options: the base options, the cookie name from
+  `session_key/0`, and `secure: true` when `:barkpark, :session_secure` is set
+  (PHX_SCHEME=https in prod). Public so it can be asserted in tests.
   """
   def session_options do
-    if Application.get_env(:barkpark, :session_secure, false) do
-      Keyword.put(@session_options, :secure, true)
+    if session_secure?() do
+      @session_base |> Keyword.put(:key, @session_key_secure) |> Keyword.put(:secure, true)
     else
-      @session_options
+      Keyword.put(@session_base, :key, @session_key_plain)
     end
   end
+
+  @doc """
+  The session cookie's name: `__Host-bp_session` over HTTPS, `bp_session` on a
+  plain-HTTP box (a browser drops a `__Host-` cookie that is not `Secure`).
+  """
+  def session_key, do: if(session_secure?(), do: @session_key_secure, else: @session_key_plain)
+
+  defp session_secure?, do: Application.get_env(:barkpark, :session_secure, false) == true
 
   # ── Low-trust doors cap the body AT THE PARSER (Run-4 Lane B) ─────────────
   #
