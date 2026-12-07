@@ -589,22 +589,114 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   defp merge_pending_map(fresh, _old, _old_base), do: fresh
 
   defp merge_pending_list(fresh_list, old_list, old_base_list) do
+    old_base_list = if is_list(old_base_list), do: old_base_list, else: []
+
+    if keyed_list?(fresh_list, old_list, old_base_list) do
+      merge_keyed_list(fresh_list, old_list, old_base_list)
+    else
+      merge_positional_list(fresh_list, old_list, old_base_list)
+    end
+  end
+
+  defp keyed_list?(fresh_list, old_list, old_base_list) do
+    lists = [fresh_list, old_list, old_base_list]
+    keyed? = fn item -> match?(%{"_key" => k} when is_binary(k), item) end
+    Enum.any?(lists, &Enum.any?(&1, keyed?)) and Enum.all?(lists, &Enum.all?(&1, keyed?))
+  end
+
+  defp merge_keyed_list(fresh_list, old_list, old_base_list) do
     fresh_by_key = keyed_items(fresh_list)
-    base_by_key = if is_list(old_base_list), do: keyed_items(old_base_list), else: %{}
+    old_by_key = keyed_items(old_list)
+    base_by_key = keyed_items(old_base_list)
 
-    Enum.map(old_list, fn
-      %{"_key" => k} = old_item when is_binary(k) ->
-        case Map.fetch(fresh_by_key, k) do
-          {:ok, fresh_item} ->
-            merge_pending_map(fresh_item, old_item, Map.get(base_by_key, k, %{}))
+    if locally_reordered?(old_list, old_base_list) do
+      merged_old =
+        Enum.flat_map(old_list, fn %{"_key" => k} = old_item ->
+          case Map.fetch(fresh_by_key, k) do
+            {:ok, fresh_item} ->
+              [merge_pending_map(fresh_item, old_item, Map.get(base_by_key, k, %{}))]
 
-          :error ->
-            old_item
-        end
+            :error ->
+              if Map.has_key?(base_by_key, k) and old_item == base_by_key[k],
+                do: [],
+                else: [old_item]
+          end
+        end)
 
-      other ->
-        other
-    end)
+      new_remote =
+        Enum.filter(fresh_list, fn %{"_key" => k} ->
+          not Map.has_key?(base_by_key, k) and not Map.has_key?(old_by_key, k)
+        end)
+
+      merged_old ++ new_remote
+    else
+      merged_fresh =
+        Enum.flat_map(fresh_list, fn %{"_key" => k} = fresh_item ->
+          cond do
+            Map.has_key?(old_by_key, k) ->
+              [merge_pending_map(fresh_item, old_by_key[k], Map.get(base_by_key, k, %{}))]
+
+            Map.has_key?(base_by_key, k) ->
+              []
+
+            true ->
+              [fresh_item]
+          end
+        end)
+
+      local_only =
+        Enum.filter(old_list, fn %{"_key" => k} = old_item ->
+          not Map.has_key?(fresh_by_key, k) and
+            (not Map.has_key?(base_by_key, k) or old_item != base_by_key[k])
+        end)
+
+      merged_fresh ++ local_only
+    end
+  end
+
+  defp locally_reordered?(old_list, old_base_list) do
+    old_keys = for %{"_key" => k} <- old_list, do: k
+    base_keys = for %{"_key" => k} <- old_base_list, do: k
+    shared = MapSet.intersection(MapSet.new(old_keys), MapSet.new(base_keys))
+
+    Enum.filter(old_keys, &MapSet.member?(shared, &1)) !=
+      Enum.filter(base_keys, &MapSet.member?(shared, &1))
+  end
+
+  defp merge_positional_list(fresh_list, old_list, old_base_list) do
+    base_len = length(old_base_list)
+    shared_base = min(base_len, length(old_list))
+
+    merged_base =
+      if shared_base > 0 do
+        for i <- 0..(shared_base - 1),
+            base_item = Enum.at(old_base_list, i),
+            old_item = Enum.at(old_list, i),
+            item <-
+              (case Enum.fetch(fresh_list, i) do
+                 {:ok, fresh_item} -> [merge_pending_element(fresh_item, old_item, base_item)]
+                 :error -> if(old_item == base_item, do: [], else: [old_item])
+               end),
+            do: item
+      else
+        []
+      end
+
+    remote_added = Enum.drop(fresh_list, base_len)
+    local_added = Enum.drop(old_list, base_len)
+
+    merged_base ++
+      remote_added ++
+      Enum.reject(local_added, &(&1 in remote_added))
+  end
+
+  defp merge_pending_element(fresh, old, base) do
+    cond do
+      old == base -> fresh
+      is_map(fresh) and is_map(old) -> merge_pending_map(fresh, old, base)
+      is_list(fresh) and is_list(old) -> merge_pending_list(fresh, old, base)
+      true -> old
+    end
   end
 
   defp keyed_items(list) do
@@ -1049,7 +1141,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
        when event in @viewer_checked_toggles do
     {:ok, LiveRefresh.sync_viewer_with_refs(socket, ViewerClamp.viewer(socket))}
   rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning(
         "desk #{event}: viewer not asked, the store failed: " <> Exception.message(e)
       )

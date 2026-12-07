@@ -234,7 +234,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The router hands the splat over as decoded path segments; a param value
     # with a slash in it (`inspect=sanity/structure/history`) spans several.
     splat = params |> Map.get("panes", []) |> Enum.join("/") |> Text.text_only()
-    scope = ScopeHelpers.scope_opts(socket)
+    scope = fresh_scope(socket)
     # The workspace's locale, as the Studio puts it on every patch: the tree
     # below is drawn, and keyed (`EditorBuild.key/3`), in it.
     BarkparkWeb.StudioLocale.put(socket.assigns[:current_workspace])
@@ -251,9 +251,19 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # viewer never seeds document panes — including a pending final editor
     # frame — with cached writer titles.
     previous_viewer = socket.assigns[:desk_viewer]
-    viewer = if reads_doc?(panes), do: ViewerClamp.viewer(socket)
+
+    {viewer, viewer_rechecked?} =
+      if reads_doc?(panes) do
+        case fresh_viewer(socket, "desk patch") do
+          {:ok, fresh} -> {fresh, true}
+          :error -> {previous_viewer, false}
+        end
+      else
+        {nil, false}
+      end
+
     viewer_restricted? = not is_nil(viewer)
-    viewer_changed? = viewer != previous_viewer
+    viewer_changed? = viewer_rechecked? and viewer != previous_viewer
 
     views =
       for {{pane, node}, index} <- panes |> Enum.zip(nodes) |> Enum.with_index() do
@@ -733,10 +743,25 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   defp fresh_hover_viewer(socket), do: fresh_viewer(socket, "desk hover")
 
+  defp fresh_scope(socket) do
+    ScopeHelpers.scope_opts(socket)
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      if is_list(socket.assigns[:scope]) do
+        Logger.warning(
+          "desk patch: scope not refreshed, the store failed: " <> Exception.message(e)
+        )
+
+        socket.assigns.scope
+      else
+        reraise e, __STACKTRACE__
+      end
+  end
+
   defp fresh_viewer(socket, context) do
     {:ok, ViewerClamp.viewer(socket)}
   rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
       :error
   end

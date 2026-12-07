@@ -132,9 +132,9 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
   end
 
   defp start_query_error_repo! do
-    {:ok, pid} = QueryErrorRepo.start_link(name: nil)
-    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
-    pid
+    start_supervised!(
+      Supervisor.child_spec({QueryErrorRepo, name: nil}, id: {QueryErrorRepo, make_ref()})
+    )
   end
 
   defp eventually(fun, tries \\ 100) do
@@ -955,5 +955,364 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
       assert {:ok, pub} = Content.get_document(id, type, @dataset, c.scope)
       assert pub.title == "Published #{idx}"
     end
+  end
+
+  test "P2 #7: Ecto.QueryError on promotion refresh and patch keeps desk_viewer intact and retries cleanly",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_qerr_#{n}"
+    doc_id = "dhr-p2-qerr-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "QueryErr Promote #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "tier_note",
+              "title" => "Tier Note",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "public", "title" => "Public", "type" => "string"},
+                %{"name" => "secret", "title" => "Secret", "type" => "string", "private" => true}
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Same Title",
+          "tier_note" => %{"public" => "Same public", "secret" => "Published secret"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Same Title",
+          "content" => %{
+            "tier_note" => %{"public" => "Same public", "secret" => "Draft secret"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-desk-form-box]") end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    assert demoted.desk_review == nil
+    assert demoted.desk_changes.fields == MapSet.new()
+
+    promote!(c)
+    query_error_repo = start_query_error_repo!()
+    page_repo(view, query_error_repo)
+
+    # 1. `:desk_refresh` viewer lookup raises Ecto.QueryError: stays alive and keeps desk_viewer intact.
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+    assert Process.alive?(view.pid)
+
+    after_refresh_err = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = after_refresh_err.desk_viewer
+
+    # 2. Patch path (`DeskLive.handle_params/3`) while viewer lookup raises Ecto.QueryError:
+    #    stays alive and keeps `desk_viewer` intact so the next patch/refresh retries cleanly.
+    demoted_socket = :sys.get_state(view.pid).socket
+    patch_uri = "http://localhost#{c.base}/#{type};#{doc_id},inspect=on"
+    patch_params = %{"dataset" => @dataset, "panes" => ["#{type};#{doc_id},inspect=on"]}
+
+    {:noreply, after_patch_err_socket} =
+      on_repo(query_error_repo, fn ->
+        BarkparkWeb.Studio.DeskLive.handle_params(patch_params, patch_uri, demoted_socket)
+      end)
+
+    assert %CallerContext{is_admin: false} = after_patch_err_socket.assigns.desk_viewer
+
+    # 3. Once the store recovers, the next refresh promotes and restores desk_changes cleanly.
+    page_repo(view, Repo)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    recovered = :sys.get_state(view.pid).socket.assigns
+    assert recovered.desk_viewer == nil
+    assert recovered.desk_review == nil
+    assert recovered.desk_changes.fields == MapSet.new(["tier_note"])
+    assert has_element?(view, "[data-desk-form-box] button.change-bar[data-desk-change-bar]")
+  end
+
+  test "P2 #8: promotion preserves newly stored keyed and non-keyed rows alongside pending readable edits",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_rows_#{n}"
+    doc_id = "dhr-p2-rows-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Rows Promote #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "items",
+              "title" => "Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "secret_item",
+                      "title" => "Secret Item",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "notes",
+              "title" => "Notes",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "plain_note",
+                  "fields" => [
+                    %{"name" => "public", "title" => "Public", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Rows Doc",
+          "items" => [
+            %{
+              "_key" => "a",
+              "_type" => "row",
+              "label" => "Row A",
+              "secret_item" => "Published Secret A"
+            }
+          ],
+          "notes" => [
+            %{"public" => "Note 1", "secret" => "Published Secret 1"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Rows Doc",
+          "content" => %{
+            "items" => [
+              %{
+                "_key" => "a",
+                "_type" => "row",
+                "label" => "Row A",
+                "secret_item" => "Draft Secret A"
+              }
+            ],
+            "notes" => [
+              %{"public" => "Note 1", "secret" => "Published Secret 1"}
+            ]
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-desk-form-box]") end)
+
+    # Stage readable pending edits on keyed row `a`, an unsaved locally added row `local_c`,
+    # and a pending readable edit on non-keyed row 0.
+    :sys.replace_state(view.pid, fn state ->
+      updated_form =
+        state.socket.assigns.editor_form
+        |> Map.put("items", [
+          %{
+            "_key" => "a",
+            "_type" => "row",
+            "label" => "Edited Row A",
+            "secret_item" => "Draft Secret A"
+          },
+          %{
+            "_key" => "local_c",
+            "_type" => "row",
+            "label" => "Unsaved Local C"
+          }
+        ])
+        |> Map.put("notes", [
+          %{"public" => "Edited Note 1", "secret" => "Published Secret 1"}
+        ])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: updated_form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["items", "notes"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    # Demote editor to reader.
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+
+    assert demoted.editor_form["items"] == [
+             %{"_key" => "a", "_type" => "row", "label" => "Edited Row A"},
+             %{"_key" => "local_c", "_type" => "row", "label" => "Unsaved Local C"}
+           ]
+
+    # Another session appends keyed row `b` and non-keyed row 1 to the stored draft
+    # before this editor receives a `:doc_updated` frame.
+    {:ok, stored_draft} =
+      Content.get_document(Content.draft_id(doc_id), type, @dataset, c.scope)
+
+    stored_draft
+    |> Ecto.Changeset.change(
+      content: %{
+        "items" => [
+          %{
+            "_key" => "a",
+            "_type" => "row",
+            "label" => "Row A",
+            "secret_item" => "Draft Secret A"
+          },
+          %{
+            "_key" => "b",
+            "_type" => "row",
+            "label" => "Row B",
+            "secret_item" => "Draft Secret B"
+          }
+        ],
+        "notes" => [
+          %{"public" => "Note 1", "secret" => "Published Secret 1"},
+          %{"public" => "Note 2", "secret" => "Draft Secret 2"}
+        ]
+      }
+    )
+    |> Repo.update!()
+
+    # Re-promote before the editor receives the remote update and trigger `:desk_refresh`.
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    assert MapSet.member?(restored.desk_changes.fields, "items")
+    assert MapSet.member?(restored.desk_changes.fields, "notes")
+
+    assert Enum.map(restored.editor_doc.content["items"], & &1["_key"]) == ["a", "b"]
+
+    assert restored.editor_form["items"] == [
+             %{
+               "_key" => "a",
+               "_type" => "row",
+               "label" => "Edited Row A",
+               "secret_item" => "Draft Secret A"
+             },
+             %{
+               "_key" => "b",
+               "_type" => "row",
+               "label" => "Row B",
+               "secret_item" => "Draft Secret B"
+             },
+             %{
+               "_key" => "local_c",
+               "_type" => "row",
+               "label" => "Unsaved Local C"
+             }
+           ]
+
+    assert restored.editor_form["notes"] == [
+             %{"public" => "Edited Note 1", "secret" => "Published Secret 1"},
+             %{"public" => "Note 2", "secret" => "Draft Secret 2"}
+           ]
   end
 end

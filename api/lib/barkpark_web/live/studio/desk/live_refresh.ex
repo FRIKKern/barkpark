@@ -214,7 +214,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp refresh_editor_refs(socket, {:ok, _viewer}) do
     EditorHost.refs_changed(socket)
   rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning(
         "desk refresh: editor references not read again, the store failed: " <>
           Exception.message(e)
@@ -549,8 +549,8 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
             send_update(PaneComponent, id: id, refresh: how)
             socket = assign_viewer(socket, viewer)
 
-            if viewer != before_viewer,
-              do: refresh_editor_refs(socket, {:ok, viewer}),
+            if socket.assigns[:desk_viewer] != before_viewer,
+              do: refresh_editor_refs(socket, {:ok, socket.assigns[:desk_viewer]}),
               else: socket
 
           # The store cannot say who the viewer is (it is down: the same
@@ -578,7 +578,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp fresh_viewer(socket, context) do
     {:ok, ViewerClamp.viewer(socket)}
   rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
       :error
   end
