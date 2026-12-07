@@ -1389,6 +1389,7 @@ jobs:
           # the jaw, poses apart, the tongue and the tile's dark-mode ring at 3:1,
           # and design/marks/out/ exactly what design/marks/emit.mjs draws.
           node design/marks/check.mjs
+          node design/marks/check.test.mjs
 
 
       # Studio literal-color gate (unified-aesthetic W2.6). Studio chrome

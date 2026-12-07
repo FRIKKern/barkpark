@@ -12,11 +12,166 @@
 //   6. out/ holds exactly what emit.mjs draws: SVGs byte for byte, every PNG (alone, in the .ico and in the .icns)
 //      pixel for pixel, and no file more or less.
 import { inflateSync } from 'node:zlib'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CLOSE_PAIRS, FAMILY, GRID, HEAD, RING, DOG_ON_TILE, TILE, TONGUE, WORDMARK } from './charts.mjs'
-import { GROUND, ICON_SIZES, INK, OUT, build, cells, iconCell, tileBox } from './emit.mjs'
+import { GROUND, HEX_COLOR, ICON_SIZES, INK, OUT, build, cells, crc32, iconCell, tileBox } from './emit.mjs'
 
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+const ICNS_SIZES = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 }
+
+export function lum(h) {
+  if (typeof h !== 'string' || !HEX_COLOR.test(h)) return NaN
+  const [r, g, b] = [1, 3, 5]
+    .map((i) => parseInt(h.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+export function contrastRatio(a, b) {
+  const la = lum(a), lb = lum(b)
+  if (!Number.isFinite(la) || !Number.isFinite(lb)) return NaN
+  const [x, y] = la >= lb ? [la, lb] : [lb, la]
+  return (x + 0.05) / (y + 0.05)
+}
+
+export function parsePng(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) throw new Error('PNG too short')
+  if (!buf.subarray(0, 8).equals(PNG_SIG)) throw new Error('invalid PNG signature')
+  const idat = [], meta = []
+  let width = 0, height = 0, sawIhdr = false, sawIend = false, i = 8
+  while (i < buf.length) {
+    if (i + 12 > buf.length) throw new Error(`PNG chunk header truncated at offset ${i}`)
+    const len = buf.readUInt32BE(i)
+    const type = buf.toString('latin1', i + 4, i + 8)
+    if (i + 12 + len > buf.length) throw new Error(`PNG chunk ${type} at ${i} overflows buffer (${len} bytes)`)
+    const storedCrc = buf.readUInt32BE(i + 8 + len)
+    const actualCrc = crc32(buf.subarray(i + 4, i + 8 + len))
+    if (storedCrc !== actualCrc) throw new Error(`PNG chunk ${type} at ${i} has bad CRC`)
+    const data = buf.subarray(i + 8, i + 8 + len)
+    if (!sawIhdr) {
+      if (type !== 'IHDR' || len !== 13) throw new Error(`PNG must start with 13-byte IHDR (got ${type}, ${len} bytes)`)
+      width = data.readUInt32BE(0)
+      height = data.readUInt32BE(4)
+      if (width < 1 || height < 1) throw new Error(`PNG IHDR has invalid dimensions ${width}x${height}`)
+      sawIhdr = true
+    }
+    if (type === 'IDAT') idat.push(data)
+    else if (type === 'IEND') {
+      if (len !== 0) throw new Error(`PNG IEND must be empty (got ${len} bytes)`)
+      sawIend = true
+      i += 12 + len
+      break
+    } else {
+      meta.push(type, data.toString('hex'))
+    }
+    i += 12 + len
+  }
+  if (!sawIhdr) throw new Error('PNG missing IHDR')
+  if (!sawIend) throw new Error('PNG missing IEND')
+  if (i !== buf.length) throw new Error(`PNG has ${buf.length - i} trailing byte(s) after IEND`)
+  if (!idat.length) throw new Error('PNG missing IDAT')
+  let pixels
+  try {
+    pixels = inflateSync(Buffer.concat(idat))
+  } catch (err) {
+    throw new Error(`PNG IDAT inflate failed: ${err.message}`)
+  }
+  return { width, height, sig: meta.join(':') + '|' + pixels.toString('hex') }
+}
+
+export function parseIco(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 6) throw new Error('ICO too short')
+  const reserved = buf.readUInt16LE(0)
+  if (reserved !== 0) throw new Error(`invalid ICO reserved header ${reserved} (expected 0)`)
+  const type = buf.readUInt16LE(2)
+  if (type !== 1) throw new Error(`invalid ICO type ${type} (expected 1)`)
+  const count = buf.readUInt16LE(4)
+  if (count < 1) throw new Error(`invalid ICO entry count ${count} (expected >= 1)`)
+  const dirEnd = 6 + 16 * count
+  if (dirEnd > buf.length) throw new Error(`ICO directory truncated: need ${dirEnd} bytes for ${count} entries, got ${buf.length}`)
+  const entries = []
+  const ranges = []
+  for (let i = 0; i < count; i++) {
+    const e = 6 + 16 * i
+    const width = buf[e] === 0 ? 256 : buf[e]
+    const height = buf[e + 1] === 0 ? 256 : buf[e + 1]
+    const colorCount = buf[e + 2]
+    const entryReserved = buf[e + 3]
+    if (entryReserved !== 0) throw new Error(`ICO entry ${i}: invalid reserved byte ${entryReserved} (expected 0)`)
+    const planes = buf.readUInt16LE(e + 4)
+    const bitCount = buf.readUInt16LE(e + 6)
+    const size = buf.readUInt32LE(e + 8)
+    const offset = buf.readUInt32LE(e + 12)
+    if (size < 1) throw new Error(`ICO entry ${i}: payload size must be > 0`)
+    if (offset < dirEnd) throw new Error(`ICO entry ${i}: offset ${offset} overlaps directory (min ${dirEnd})`)
+    if (offset + size > buf.length) throw new Error(`ICO entry ${i}: payload [${offset}, ${offset + size}) exceeds file length ${buf.length}`)
+    ranges.push([offset, offset + size, i])
+    let png
+    try {
+      png = parsePng(buf.subarray(offset, offset + size))
+    } catch (err) {
+      throw new Error(`ICO entry ${i}: ${err.message}`)
+    }
+    if (png.width !== width || png.height !== height) {
+      throw new Error(`ICO entry ${i}: directory declares ${width}x${height} but PNG is ${png.width}x${png.height}`)
+    }
+    entries.push(`${width}x${height}:${colorCount}:${planes}:${bitCount}:${png.sig}`)
+  }
+  ranges.sort((a, b) => a[0] - b[0])
+  let cursor = dirEnd
+  for (const [start, end, idx] of ranges) {
+    if (start < cursor) throw new Error(`ICO entry ${idx}: payload overlaps previous entry at offset ${start}`)
+    if (start > cursor) throw new Error(`ICO has ${start - cursor} unreferenced byte(s) before entry ${idx}`)
+    cursor = end
+  }
+  if (cursor !== buf.length) throw new Error(`ICO has ${buf.length - cursor} trailing byte(s)`)
+  return `ico:${count}:${entries.join('/')}`
+}
+
+export function parseIcns(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 8) throw new Error('ICNS too short')
+  const magic = buf.toString('latin1', 0, 4)
+  if (magic !== 'icns') throw new Error(`invalid ICNS magic ${JSON.stringify(magic)} (expected "icns")`)
+  const totalLen = buf.readUInt32BE(4)
+  if (totalLen !== buf.length) throw new Error(`invalid ICNS total length ${totalLen} (file is ${buf.length} bytes)`)
+  const chunks = []
+  let i = 8
+  while (i < buf.length) {
+    if (i + 8 > buf.length) throw new Error(`ICNS chunk header truncated at offset ${i}`)
+    const type = buf.toString('latin1', i, i + 4)
+    if (!/^[ -~]{4}$/.test(type)) throw new Error(`ICNS chunk at ${i} has invalid type ${buf.subarray(i, i + 4).toString('hex')}`)
+    const len = buf.readUInt32BE(i + 4)
+    if (len < 8) throw new Error(`ICNS chunk ${type} at ${i}: invalid length ${len} (min 8)`)
+    if (i + len > buf.length) throw new Error(`ICNS chunk ${type} at ${i}: length ${len} exceeds file length ${buf.length}`)
+    if (len === 8) throw new Error(`ICNS chunk ${type} at ${i}: empty payload`)
+    let png
+    try {
+      png = parsePng(buf.subarray(i + 8, i + len))
+    } catch (err) {
+      throw new Error(`ICNS chunk ${type} at ${i}: ${err.message}`)
+    }
+    const expectedPx = ICNS_SIZES[type]
+    if (expectedPx && (png.width !== expectedPx || png.height !== expectedPx)) {
+      throw new Error(`ICNS chunk ${type} expects ${expectedPx}x${expectedPx} PNG, got ${png.width}x${png.height}`)
+    }
+    chunks.push(`${type}:${png.width}x${png.height}:${png.sig}`)
+    i += len
+  }
+  if (!chunks.length) throw new Error('ICNS has no icon chunks')
+  return `icns:${chunks.join('/')}`
+}
+
+/** What a file shows: an SVG's bytes; a PNG's header chunks and pixels; an ICO's or ICNS's validated container and each PNG's. */
+export function shows(f, b) {
+  if (f.endsWith('.png')) return parsePng(b).sig
+  if (f.endsWith('.ico')) return parseIco(b)
+  if (f.endsWith('.icns')) return parseIcns(b)
+  return b.toString('hex')
+}
+
+export function runCheck() {
 const faults = [], held = []
 const fail = (s) => faults.push(s), pass = (s) => held.push(s)
 
@@ -81,10 +236,15 @@ pass(`apart: every pair differs by ${MIN} stitches or more (closest ${closest[0]
 }
 
 // 5. contrast
-const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b }
-const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) }
 const readings = []
-const need = (what, a, b, min) => { const r = ratio(a, b); readings.push(`${what} ${r.toFixed(2)}:1`); if (r < min) fail(`contrast: ${what} ${r.toFixed(2)}:1, needs ${min}:1`) }
+const need = (what, a, b, min) => {
+  if (typeof a !== 'string' || !HEX_COLOR.test(a)) fail(`contrast: ${what} has invalid colour ${JSON.stringify(a)} (expected #rrggbb)`)
+  if (typeof b !== 'string' || !HEX_COLOR.test(b)) fail(`contrast: ${what} has invalid colour ${JSON.stringify(b)} (expected #rrggbb)`)
+  const r = contrastRatio(a, b)
+  readings.push(`${what} ${Number.isFinite(r) ? r.toFixed(2) : 'NaN'}:1`)
+  if (!Number.isFinite(r)) fail(`contrast: ${what} has non-finite ratio (${r}), needs ${min}:1`)
+  else if (r < min) fail(`contrast: ${what} ${r.toFixed(2)}:1, needs ${min}:1`)
+}
 for (const m of ['light', 'dark']) { need(`ink on the ${m} ground`, INK[m], GROUND[m], 4.5); need(`tongue on the ${m} ground`, TONGUE, GROUND[m], 3) }
 need('tongue on the ink tile', TONGUE, INK.light, 3)
 need('dog on the ink tile', DOG_ON_TILE, INK.light, 4.5)
@@ -92,33 +252,26 @@ need('ring on the dark ground', RING, GROUND.dark, 3)
 pass(`contrast: ${readings.join('; ')}`)
 
 // 6. out/ is what emit.mjs draws
-const pngPixels = (buf, at = 0) => {
-  if (buf.readUInt32BE(at) !== 0x89504e47) return null
-  const idat = [], meta = []
-  for (let i = at + 8; i < buf.length;) {
-    const len = buf.readUInt32BE(i), type = buf.toString('latin1', i + 4, i + 8), data = buf.subarray(i + 8, i + 8 + len)
-    if (type === 'IDAT') idat.push(data); else if (type !== 'IEND') meta.push(type, data.toString('hex'))
-    i += 12 + len; if (type === 'IEND') break
-  }
-  return meta.join(':') + '|' + inflateSync(Buffer.concat(idat)).toString('hex')
-}
-/** What a file shows: an SVG's bytes; a PNG's header chunks and pixels; an ICO's or ICNS's directory and each PNG's. */
-function shows(f, b) {
-  if (f.endsWith('.png')) return pngPixels(b)
-  if (f.endsWith('.ico')) { const n = b.readUInt16LE(4); return Array.from({ length: n }, (_, i) => { const e = 6 + 16 * i; return `${b[e]}:${pngPixels(b, b.readUInt32LE(e + 12))}` }).join('/') }
-  if (f.endsWith('.icns')) { const out = []; for (let i = 8; i < b.length;) { const len = b.readUInt32BE(i + 4); out.push(`${b.toString('latin1', i, i + 4)}:${pngPixels(b, i + 8)}`); i += len } return out.join('/') }
-  return b.toString('hex')
-}
-{
+try {
   const want = build(), have = new Set()
   const walk = (d) => (existsSync(d) ? readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [relative(OUT, join(d, f))])) : [])
   for (const f of walk(OUT)) { have.add(f); if (!want.has(f)) fail(`out/${f}: emit.mjs does not draw it`) }
   for (const [f, b] of want) {
     if (!have.has(f)) { fail(`out/${f}: missing (node design/marks/emit.mjs --write)`); continue }
-    if (shows(f, readFileSync(join(OUT, f))) !== shows(f, b)) fail(`out/${f}: differs from what emit.mjs draws (node design/marks/emit.mjs --write)`)
+    let wantSig, haveSig
+    try { wantSig = shows(f, b) } catch (err) { fail(`emit/${f}: ${err.message}`); continue }
+    try { haveSig = shows(f, readFileSync(join(OUT, f))) } catch (err) { fail(`out/${f}: ${err.message}`); continue }
+    if (haveSig !== wantSig) fail(`out/${f}: differs from what emit.mjs draws (node design/marks/emit.mjs --write)`)
   }
   pass(`out/: ${want.size} files, each what emit.mjs draws`)
+} catch (err) {
+  fail(`emit: ${err.message}`)
 }
 
 if (faults.length) { console.error(`marks: ${faults.length} fault(s)\n- ${faults.join('\n- ')}`); process.exit(1) }
 console.log(`marks: all good\n- ${held.join('\n- ')}`)
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+  runCheck()
+}
