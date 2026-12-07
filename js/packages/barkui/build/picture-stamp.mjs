@@ -5,7 +5,7 @@
 //
 // The pictures show one part's section of the showroom (PICTURED), never the
 // whole page, so the stamp covers only what draws that section: the part's own
-// folder, the sheet, the base styles, the page code that lays a section out,
+// folder, the sheet, the base styles, the faces, the page code that lays a section out,
 // the page's controls, the UI SDK version, and the picture script itself. Another part's folder is
 // not in it, so adding a part leaves the pictures true. The check's own code is
 // not in it either: the pictures show the lights of the run they were taken
@@ -45,7 +45,8 @@ const SHARED = ['css/base.css', 'build/page.mjs', 'build/showroom.mjs', 'build/s
 export function stampedFiles(partsDir = defaultParts) {
   const dir = join(partsDir, PICTURED)
   const own = readdirSync(dir).filter((f) => !f.startsWith('.')).sort().map((f) => [`parts/${PICTURED}/${f}`, join(dir, f)])
-  return [...own, ...SHARED.map((f) => [f, join(root, f)]), [relative(root, tokensPath), tokensPath]]
+  const fonts = readdirSync(join(root, 'fonts')).filter((f) => !f.startsWith('.')).sort().map((f) => [`fonts/${f}`, join(root, 'fonts', f)])
+  return [...own, ...SHARED.map((f) => [f, join(root, f)]), ...fonts, [relative(root, tokensPath), tokensPath]]
 }
 
 export function pictureStamp({ partsDir = defaultParts, version = uiSdkVersion } = {}) {

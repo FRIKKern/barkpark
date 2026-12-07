@@ -103,6 +103,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BarkUI showroom</title>
+<link rel="stylesheet" href="fonts/fonts.css">
 <link rel="stylesheet" href="barkui.css">
 <link rel="stylesheet" href="tokens.css">
 <link rel="stylesheet" href="showroom.css">
