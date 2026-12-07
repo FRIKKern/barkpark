@@ -52,7 +52,15 @@ on:
     # `edited` is deliberately absent. A body edit that ADDS a trailer is
     # followed by a push in practice, and firing on every keystroke-save of a
     # description would spend renewals against the cap for no queue time.
-    types: [opened, synchronize, reopened, ready_for_review, closed]
+    #
+    # FOLDED 2026-12-06 (task-71872f03e2739f61): the opened, synchronize and
+    # reopened arms now run as the `Renew (or clear) the lease this PR bought`
+    # step of pr-meta.yml's `PR meta gates` job, which boots on exactly those
+    # three actions anyway — one runner boot per PR push saved, same script,
+    # same secret, same env. Only the two actions pr-meta does not fire on stay
+    # here: ready_for_review (a draft promoted after a long sit) and closed
+    # (the clear).
+    types: [ready_for_review, closed]
   # The event arm above renews ONCE per push; one renewal buys ~45 min. A PR
   # that then waits in the CI queue lost its claim (task-b345a8dce6ca9b8a:
   # 43 percent of the required task gate's reds quoted a lapsed claim). The
@@ -88,6 +96,8 @@ concurrency:
 jobs:
   task-lease-renew:
     name: Keep the claim alive while this PR is open
+    # Fires only on ready_for_review and closed now (see the trigger block);
+    # the per-push renew is a step of pr-meta.yml.
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -109,7 +119,7 @@ jobs:
         env:
           LEDGER_BASE: ${{ vars.BARKPARK_LEDGER_BASE || 'https://guerrilla.barkpark.cloud' }}
           # The same secret pr-task-gate.yml, landed-mark.yml and
-          # reland-check.yml read: a least-privilege app token scoped
+          # pr-meta.yml (the re-land advisory) read: a least-privilege app token scoped
           # read,write, which is exactly what POST /v1/tasks/:doc_id/renew
           # needs and no more. That verb takes no worker_id and no epoch, and
           # writes exactly ONE key (content.claim.lease_extension), so nothing
