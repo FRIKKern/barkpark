@@ -335,7 +335,7 @@ const skinVar = (name) => { const r = ROLES.find((x) => pointed(x) === name); re
 const SKIN_NAMES = [
   ...SURFACES.flatMap((s) => [...ROLES.map((r) => `--bark-${s}-${r}`), ...DEPTHS.map(([, k]) => `--bark-${s}-depth-${k}`)]),
   ...Object.keys({ ...BARKUI_SOURCES, ...BARKUI_LIGHT_SOURCES, ...BARKUI_PRIMARY_SOURCES }).filter((n) => skinVar(n) === n),
-  "--bark-sunken-rim",
+  "--bark-raised-edge", "--bark-sunken-rim",
 ];
 
 // Every `selectors { body }` rule in a stylesheet, comments stripped, as
@@ -707,11 +707,9 @@ test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
 });
 
 // A sunken well stands SUNKEN_STEP off base in both modes and is marked by an
-// inset 1px rim on every skin, the mirror of raised's shadow; the rim stands
-// RIM_STEP off the base ground it is cut into. Raised stands DARK_RAISED_STEP
-// off base in dark, where no shadow shows.
-// Raised in light is left out: its shadow marks it (the light raised panel is its own task).
-const DARK_RAISED_STEP = 1.1, SUNKEN_STEP = 1.05, RIM_STEP = 1.25;
+// inset 1px rim on every skin. The rim stands EDGE_STEP off the base ground
+// it is cut into. Raised's fill stands DARK_RAISED_STEP off base in dark.
+const DARK_RAISED_STEP = 1.1, SUNKEN_STEP = 1.05, EDGE_STEP = 1.25;
 test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, with or without a depth", () => {
   const css = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build(barkuiSkins());
   const rim = ':where([data-surface="sunken"]) {\n  box-shadow: inset 0 0 0 1px var(--bark-sunken-rim);\n}';
@@ -725,12 +723,27 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
     const base = get("background", "base");
     if (s === "sunken") {
       const r = contrast(get("rim"), base);
-      assert.ok(r >= RIM_STEP, `${at}: rim is ${r.toFixed(3)}:1 off the base ground, under ${RIM_STEP}`);
+      assert.ok(r >= EDGE_STEP, `${at}: rim is ${r.toFixed(3)}:1 off the base ground, under ${EDGE_STEP}`);
     }
     const floor = s === "sunken" ? SUNKEN_STEP : s === "raised" && mode === "dark" ? DARK_RAISED_STEP : 0;
     if (!floor) return;
     const step = contrast(get("background"), base);
     assert.ok(step >= floor, `${at}: ground is ${step.toFixed(3)}:1 from base, under ${floor}`);
+  });
+});
+
+const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
+test("BarkUI sheet: a raised panel without depth has a visible edge in every skin and mode", () => {
+  const css = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build(barkuiSkins());
+  const edge = ':where([data-surface="raised"]:not([data-depth])) {\n  box-shadow: 0 0 0 1px var(--bark-raised-edge);\n}';
+  assert.ok(css.includes(edge), "the sheet does not paint a 1px edge on a raised panel without depth");
+  eachSurface((at, _mode, s, get) => {
+    if (s !== "raised") return;
+    const color = paint(get("edge"));
+    for (const ground of ["base", "raised"]) {
+      const ratio = contrast(color, paint(get("background", ground)));
+      assert.ok(ratio >= EDGE_STEP, `${at}: edge is ${ratio.toFixed(3)}:1 off the ${ground} ground, under ${EDGE_STEP}`);
+    }
   });
 });
 
@@ -753,7 +766,6 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
 //   - A fill that stands 3:1 off its ground at rest still does in both states.
 const STATE = { step: 1.12, stepL: 0.03, ground: 1.1, hue: 1, softC: 0.016, greyGain: 0.002, neutral: 0.02 };
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
-const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
 const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 test("BarkUI sheet: every control fill has a visible hover and pressed state that keeps its label, colour and ground", () => {
   const misses = [];

@@ -57,10 +57,10 @@
 //   starts its subtree on its own base surface, as in the BarkUI base. Paint
 //   rules in :where() give data-skin, surface and depth elements their ground,
 //   text and edge colour (not data-bp-theme, which Studio pages carry today and
-//   paint themselves), a sunken surface an inset 1px rim in --bark-sunken-rim
-//   (written once per skin), and depth 1 to 3 the --ui-shadow; any app rule wins over
-//   them. (The base gets the same effect from cascade layers; this sheet has no
-//   layers.)
+//   paint themselves). A raised surface without depth has a 1px outer edge in
+//   --bark-raised-edge, a sunken surface has an inset 1px rim in
+//   --bark-sunken-rim, and depth 1 to 3 has --ui-shadow. App rules can override
+//   these zero-specificity defaults.
 //   The scheme is a separate axis that only sets `color-scheme`:
 //     :root, [data-color-scheme="system"]               -> light dark (the system setting)
 //     [data-color-scheme="light"], [data-theme="light"] -> light
@@ -208,6 +208,7 @@ function skinRule({ name, spec, barkuiOnly }, isDefault) {
       ...SURFACE_ROLES.map((r) => pair(s, r, (m) => m[s][r])),
       ...DEPTHS.map(depthKey).map((k) => pair(s, `depth-${k}`, (m) => m[s].depth[k])),
     ]),
+    pair("raised", "edge", (m) => m.raised.edge),
     pair("sunken", "rim", (m) => m.sunken.rim),
   ];
   return `${selectors.join(",\n")} {\n${body.join("\n")}\n}`;
@@ -231,6 +232,7 @@ function axisRules() {
     ...SURFACES.slice(1).map((s) => `[data-surface="${s}"] {\n${point(s)}\n}`),
     ...DEPTHS.map((n) => `[data-depth="${n}"] {\n  --ui-background: var(--bark-depth-${depthKey(n)});\n}`),
     ":where([data-skin], [data-surface], [data-depth]) {\n  background-color: var(--ui-background);\n  color: var(--ui-foreground);\n  border-color: var(--ui-border);\n}",
+    ':where([data-surface="raised"]:not([data-depth])) {\n  box-shadow: 0 0 0 1px var(--bark-raised-edge);\n}',
     ':where([data-surface="sunken"]) {\n  box-shadow: inset 0 0 0 1px var(--bark-sunken-rim);\n}',
     ':where([data-depth="1"], [data-depth="2"], [data-depth="3"]) {\n  box-shadow: var(--ui-shadow);\n}',
     // A sunken well with a depth keeps its rim (in dark its only marker) under

@@ -187,6 +187,7 @@
   --bark-inverse-depth-1: light-dark(hsl(0 0% 7.69%), hsl(0 0% 100%));
   --bark-inverse-depth-2: light-dark(hsl(0 0% 11.72%), hsl(0 0% 100%));
   --bark-inverse-depth-3: light-dark(hsl(0 0% 15.94%), hsl(0 0% 100%));
+  --bark-raised-edge: light-dark(hsl(0 0% 87.75%), hsl(0 0% 18.51%));
   --bark-sunken-rim: light-dark(hsl(0 0% 87.75%), hsl(0 0% 15.13%));
 }
 [data-skin="evergreen"],
@@ -375,6 +376,7 @@
   --bark-inverse-depth-1: light-dark(hsl(239.81 5.55% 7.69%), hsl(0 0% 100%));
   --bark-inverse-depth-2: light-dark(hsl(239.7 3.86% 11.71%), hsl(0 0% 100%));
   --bark-inverse-depth-3: light-dark(hsl(239.63 2.97% 15.94%), hsl(0 0% 100%));
+  --bark-raised-edge: light-dark(hsl(240 4.66% 87.42%), hsl(239.95 3.21% 18.81%));
   --bark-sunken-rim: light-dark(hsl(240 5.9% 90%), hsl(240 3.7% 15.9%));
 }
 [data-skin="charple"],
@@ -563,6 +565,7 @@
   --bark-inverse-depth-1: light-dark(hsl(248.79 7.97% 18.33%), hsl(0 0% 100%));
   --bark-inverse-depth-2: light-dark(hsl(248.63 6.64% 22.82%), hsl(0 0% 100%));
   --bark-inverse-depth-3: light-dark(hsl(248.52 5.7% 27.46%), hsl(0 0% 100%));
+  --bark-raised-edge: light-dark(hsl(279.92 6.53% 86.25%), hsl(281.54 2.3% 26.87%));
   --bark-sunken-rim: light-dark(hsl(279.92 7.63% 88.18%), hsl(281.56 2.8% 21.25%));
 }
 [data-skin="ember"],
@@ -751,6 +754,7 @@
   --bark-inverse-depth-1: light-dark(hsl(23.92 15.39% 12.06%), hsl(51.67 100% 99.99%));
   --bark-inverse-depth-2: light-dark(hsl(23.86 11.89% 16.31%), hsl(51.67 100% 99.99%));
   --bark-inverse-depth-3: light-dark(hsl(23.83 9.71% 20.73%), hsl(51.67 100% 99.99%));
+  --bark-raised-edge: light-dark(hsl(16.93 12.99% 87.94%), hsl(18.07 4.78% 22.08%));
   --bark-sunken-rim: light-dark(hsl(16.93 12.99% 87.94%), hsl(18.08 5.91% 17.13%));
 }
 [data-skin="fjord"],
@@ -939,6 +943,7 @@
   --bark-inverse-depth-1: light-dark(hsl(219.9 19.68% 12.06%), hsl(0 0% 100%));
   --bark-inverse-depth-2: light-dark(hsl(219.85 15.25% 16.31%), hsl(0 0% 100%));
   --bark-inverse-depth-3: light-dark(hsl(219.81 12.48% 20.73%), hsl(0 0% 100%));
+  --bark-raised-edge: light-dark(hsl(195.15 12.47% 87.49%), hsl(194.33 4.9% 21.29%));
   --bark-sunken-rim: light-dark(hsl(195.15 12.47% 87.49%), hsl(194.31 6.13% 16.36%));
 }
 [data-skin="iris"],
@@ -1127,6 +1132,7 @@
   --bark-inverse-depth-1: light-dark(hsl(239.81 5.55% 7.69%), hsl(0 0% 100%));
   --bark-inverse-depth-2: light-dark(hsl(239.7 3.86% 11.71%), hsl(0 0% 100%));
   --bark-inverse-depth-3: light-dark(hsl(239.63 2.97% 15.94%), hsl(0 0% 100%));
+  --bark-raised-edge: light-dark(hsl(235.51 9.55% 88.53%), hsl(242.86 3.48% 19.03%));
   --bark-sunken-rim: light-dark(hsl(235.51 9.55% 88.53%), hsl(242.93 4.22% 15.16%));
 }
 :root,
@@ -1343,6 +1349,9 @@
   background-color: var(--ui-background);
   color: var(--ui-foreground);
   border-color: var(--ui-border);
+}
+:where([data-surface="raised"]:not([data-depth])) {
+  box-shadow: 0 0 0 1px var(--bark-raised-edge);
 }
 :where([data-surface="sunken"]) {
   box-shadow: inset 0 0 0 1px var(--bark-sunken-rim);
