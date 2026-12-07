@@ -27,7 +27,7 @@ function memberName(node) {
   if (ts.isElementAccessExpression(node)) return stringValue(node.argumentExpression)
 }
 
-function methodName(node, member, bindings) {
+function methodName(node, member, getBindings) {
   if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent)) {
     return propertyName(node.propertyName ?? node.name)
   }
@@ -35,7 +35,7 @@ function methodName(node, member, bindings) {
   const parent = node.parent
   if (ts.isPropertyAccessExpression(parent) && parent.name === node) return
   if ((ts.isExpressionNode(node) || ts.isShorthandPropertyAssignment(parent)) &&
-      !bindings.resolveName(node.text, node, ts.SymbolFlags.Value, false)) return node.text
+      !getBindings().resolveName(node.text, node, ts.SymbolFlags.Value, false)) return node.text
 }
 
 function invocation(node) {
@@ -77,15 +77,20 @@ export function scrollActs(file, source) {
   const lineAt = (offset) => tree.getLineAndCharacterOfPosition(offset).line + 1
   const [error] = tree.parseDiagnostics
   if (error) throw new Error(`check/${file}:${lineAt(error.start)}: ${ts.flattenDiagnosticMessageText(error.messageText, '\n')}`)
-  // Resolve a bare name in this file to distinguish a browser global from a local binding named scroll.
-  const options = { allowJs: true, noLib: true, noResolve: true, types: [] }
-  const host = ts.createCompilerHost(options)
-  host.getSourceFile = (name) => name === file ? tree : undefined
-  const bindings = ts.createProgram([file], options, host).getTypeChecker()
+  // Only bare scroll names need scope resolution to distinguish a browser global from a local binding.
+  let bindings
+  function getBindings() {
+    if (bindings) return bindings
+    const options = { allowJs: true, noLib: true, noResolve: true, types: [] }
+    const host = ts.createCompilerHost(options)
+    host.getSourceFile = (name) => name === file ? tree : undefined
+    bindings = ts.createProgram([file], options, host).getTypeChecker()
+    return bindings
+  }
   const acts = []
   function visit(node) {
     const member = memberName(node)
-    const method = methods.get(methodName(node, member, bindings))
+    const method = methods.get(methodName(node, member, getBindings))
     const position = positions.get(member)
     if (method) {
       const call = invocation(node)

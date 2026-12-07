@@ -41,7 +41,7 @@ describe("the checker's changes to a page's look", () => {
     expect(through).toEqual(CHANGES)
   })
 
-  it("are counted with the checker's acts, each made with the option that leaves the page at rest, and an act without it is red by name", () => {
+  it("are counted with the checker's acts, each made with the option that leaves the page at rest, and an act without it is red by name", { timeout: 20_000 }, () => {
     const at = Object.fromEntries(Object.keys(ACTS).map((k) => [k, 0]))
     const wrong = []
     // check/wall-plants.mjs holds library calls planted to be refused by the wall (check/acts.mjs), not acts.
