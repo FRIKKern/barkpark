@@ -10,6 +10,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
   import Phoenix.Component, only: [assign: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
   alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
 
@@ -72,10 +73,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
   `new_base`. Optional `raw_new_base` is used transiently for HMAC tag matching
   and never persisted on the socket.
   """
-  def rebase(tags, old_base, new_base, schema, unsaved_keys, raw_new_base \\ nil)
-  def rebase(nil, _old_base, _new_base, _schema, _unsaved_keys, _raw_new_base), do: nil
+  def rebase(
+        tags,
+        old_base,
+        new_base,
+        schema,
+        unsaved_keys,
+        raw_new_base \\ nil,
+        local_form \\ nil
+      )
 
-  def rebase(%{} = tags, old_base, new_base, schema, unsaved_keys, raw_new_base) do
+  def rebase(nil, _old_base, _new_base, _schema, _unsaved_keys, _raw_new_base, _local_form),
+    do: nil
+
+  def rebase(%{} = tags, old_base, new_base, schema, unsaved_keys, raw_new_base, local_form) do
     new_stamp = RowTags.doc_stamp(new_base)
 
     if tags[:doc_stamp] == new_stamp do
@@ -83,210 +94,214 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
     else
       old_form = if is_map(old_base), do: Content.doc_to_form(old_base, schema), else: %{}
       new_form = if is_map(new_base), do: Content.doc_to_form(new_base, schema), else: %{}
-
-      raw_new_form =
-        if is_map(raw_new_base), do: Content.doc_to_form(raw_new_base, schema), else: nil
-
+      raw_form = if is_map(raw_new_base), do: Content.doc_to_form(raw_new_base, schema), else: nil
+      local = if is_map(local_form), do: local_form, else: nil
       filter_unsaved? = match?(%MapSet{}, unsaved_keys) and MapSet.size(unsaved_keys) > 0
-      ctx = %{old_form: old_form, new_form: new_form, raw_new_form: raw_new_form, tags: tags}
+      roots = {old_form, new_form, raw_form, local}
 
-      next_local =
-        rebase_entries(
-          tags[:local_base_indices] || %{},
-          ctx,
-          unsaved_keys,
-          filter_unsaved?,
-          :local
-        )
+      {next_local, next_remote, next_base_tags} =
+        rebase_all(tags, roots, unsaved_keys, filter_unsaved?)
 
-      next_base_tags =
-        rebase_entries(tags[:base_tags] || %{}, ctx, unsaved_keys, filter_unsaved?, :base_tags)
-
-      if map_size(next_local) == 0 and map_size(next_base_tags) == 0 do
+      if map_size(next_local) == 0 and map_size(next_base_tags) == 0 and
+           map_size(next_remote) == 0 do
         nil
       else
-        %{tags | doc_stamp: new_stamp, base_tags: next_base_tags, local_base_indices: next_local}
+        tags
+        |> Map.put(:doc_stamp, new_stamp)
+        |> Map.put(:base_tags, next_base_tags)
+        |> Map.put(:local_base_indices, next_local)
+        |> Map.put(:remote_base_indices, next_remote)
       end
     end
   end
 
-  defp rebase_entries(entries, ctx, unsaved_keys, filter_unsaved?, kind) do
-    Enum.reduce(entries, %{}, fn {path, val}, acc ->
-      top_ok? =
-        match?([top | _] when is_binary(top), path) and
-          (not filter_unsaved? or MapSet.member?(unsaved_keys, hd(path)))
+  defp rebase_all(tags, roots, unsaved_keys, filter_unsaved?) do
+    local_map = tags[:local_base_indices] || %{}
+    remote_map = tags[:remote_base_indices] || %{}
+    base_map = tags[:base_tags] || %{}
 
-      with true <- top_ok?,
-           {:ok, new_path, old_v, new_v, raw_new_v} <-
-             rebase_path(path, ctx.old_form, ctx.new_form, ctx.raw_new_form, ctx.tags, [], []) do
-        cond do
-          old_v == new_v ->
-            Map.put(acc, new_path, val)
+    paths =
+      (Map.keys(local_map) ++ Map.keys(remote_map) ++ Map.keys(base_map))
+      |> Enum.flat_map(&[&1 | list_prefixes(&1)])
+      |> Enum.uniq()
+      |> Enum.sort_by(&length/1)
 
-          kind == :base_tags and is_list(new_v) and is_list(raw_new_v) and
-            length(new_v) == length(raw_new_v) and is_binary(ctx.tags[:salt]) ->
-            retagged = RowTags.tag_list(raw_new_v, new_v, ctx.tags[:salt])
+    Enum.reduce(paths, {%{}, %{}, %{}}, fn path, {acc_l, acc_r, acc_b} ->
+      with true <- top_ok?(path, unsaved_keys, filter_unsaved?),
+           {:ok, new_p, {old_v, new_v, raw_v, _local_v} = vals} <-
+             rebase_path(path, roots, tags, [], []) do
+        old_rem = Map.get(remote_map, path, MapSet.new())
 
-            if is_list(retagged) and Enum.any?(retagged, &(not is_nil(&1))),
-              do: Map.put(acc, new_path, retagged),
-              else: acc
+        {acc_l, acc_r} =
+          rebase_prov_entry(
+            path,
+            new_p,
+            vals,
+            Map.get(local_map, path),
+            old_rem,
+            tags,
+            {acc_l, acc_r}
+          )
 
-          true ->
-            acc
-        end
+        acc_b =
+          case Map.fetch(base_map, path) do
+            {:ok, val} ->
+              rebase_base_tag_entry(new_p, val, old_v, new_v, raw_v, tags[:salt], acc_b)
+
+            :error ->
+              acc_b
+          end
+
+        {acc_l, acc_r, acc_b}
       else
-        _ -> acc
+        _ -> {acc_l, acc_r, acc_b}
       end
     end)
   end
 
-  defp rebase_path([], old_val, new_val, raw_new_val, _tags, _old_p, new_p),
-    do: {:ok, Enum.reverse(new_p), old_val, new_val, raw_new_val}
-
-  defp rebase_path([seg | rest], %{} = old_val, %{} = new_val, raw_new_val, tags, old_p, new_p)
-       when is_binary(seg) do
-    next_raw = if is_map(raw_new_val), do: Map.get(raw_new_val, seg)
-
-    rebase_path(
-      rest,
-      Map.get(old_val, seg),
-      Map.get(new_val, seg),
-      next_raw,
-      tags,
-      [seg | old_p],
-      [seg | new_p]
-    )
-  end
-
-  defp rebase_path([{:key, k} = step | rest], old_l, new_l, raw_l, tags, old_p, new_p)
-       when is_binary(k) and is_list(old_l) and is_list(new_l) do
-    case for({item, bi} <- Enum.with_index(old_l), match?(%{"_key" => ^k}, item), do: {item, bi}) do
-      [{old_item, old_bi}] ->
-        rebase_list_step(old_l, new_l, raw_l, old_bi, old_item, k, step, rest, tags, old_p, new_p)
-
-      _ ->
-        :drop
-    end
-  end
-
-  defp rebase_path([{:idx, old_bi} = step | rest], old_l, new_l, raw_l, tags, old_p, new_p)
-       when is_integer(old_bi) and old_bi >= 0 and is_list(old_l) and is_list(new_l) do
-    if old_bi < length(old_l) do
-      old_item = Enum.at(old_l, old_bi)
-      k = if match?(%{"_key" => id} when is_binary(id), old_item), do: old_item["_key"]
-      rebase_list_step(old_l, new_l, raw_l, old_bi, old_item, k, step, rest, tags, old_p, new_p)
-    else
-      :drop
-    end
-  end
-
-  defp rebase_path(_path, _old_val, _new_val, _raw_new_val, _tags, _old_p, _new_p), do: :drop
-
-  defp rebase_list_step(
-         old_l,
-         new_l,
-         raw_l,
-         old_bi,
-         old_item,
-         k,
-         old_step,
-         rest,
+  defp rebase_prov_entry(
+         path,
+         new_p,
+         {old_v, new_v, _raw_v, _local_v} = vals,
+         old_prov,
+         old_rem,
          tags,
-         old_p,
-         new_p
+         {acc_l, acc_r}
        ) do
-    case match_rebased_item(
-           old_l,
-           new_l,
-           raw_l,
-           old_bi,
-           old_item,
-           k,
-           rest,
-           Enum.reverse(old_p),
-           tags
-         ) do
-      {:ok, new_item, new_bi} ->
-        next_step =
-          if RowTags.unique_keyed_map_list?(new_l) and
-               match?(%{"_key" => id} when is_binary(id), new_item),
-             do: {:key, new_item["_key"]},
-             else: {:idx, new_bi}
-
-        next_raw = if is_list(raw_l), do: Enum.at(raw_l, new_bi)
-
-        rebase_path(rest, old_item, new_item, next_raw, tags, [old_step | old_p], [
-          next_step | new_p
-        ])
-
-      :error ->
-        :drop
-    end
-  end
-
-  defp match_rebased_item(old_l, new_l, raw_l, old_bi, old_item, key, rest, old_prefix, tags) do
     cond do
-      old_l == new_l ->
-        {:ok, Enum.at(new_l, old_bi), old_bi}
+      old_v == new_v ->
+        {put_if_list(acc_l, new_p, old_prov), put_if_nonempty_set(acc_r, new_p, old_rem)}
 
-      is_binary(key) and RowTags.unique_keyed_map_list?(new_l) ->
-        case Enum.find_index(new_l, &match?(%{"_key" => ^key}, &1)) do
-          nil -> :error
-          bi -> {:ok, Enum.at(new_l, bi), bi}
+      is_list(old_v) and is_list(new_v) ->
+        case RowMatcher.rebase_list_provenance(vals, path, old_prov, old_rem, tags) do
+          {:ok, new_prov, new_rem} ->
+            {Map.put(acc_l, new_p, new_prov), put_if_nonempty_set(acc_r, new_p, new_rem)}
+
+          :skip ->
+            {acc_l, acc_r}
         end
 
       true ->
-        with :error <- match_rebased_by_hmac(old_l, new_l, raw_l, old_bi, old_prefix, tags) do
-          match_rebased_by_content(new_l, old_item, key, rest)
-        end
+        {acc_l, acc_r}
     end
   end
 
-  defp match_rebased_by_hmac(old_list, new_list, raw_new_list, old_bi, old_prefix, tags) do
-    salt = tags[:salt]
-    b_tags = get_in(tags, [:base_tags, old_prefix])
+  defp rebase_base_tag_entry(new_p, val, old_v, new_v, _raw_v, _salt, acc_b) when old_v == new_v,
+    do: Map.put(acc_b, new_p, val)
 
-    with true <- is_binary(salt) and is_list(b_tags) and length(b_tags) == length(old_list),
-         true <- is_list(raw_new_list) and length(raw_new_list) == length(new_list),
-         old_tag when is_binary(old_tag) <- Enum.at(b_tags, old_bi),
-         new_tags when is_list(new_tags) <- RowTags.tag_list(raw_new_list, new_list, salt),
-         1 <- Map.get(RowTags.tag_counts(b_tags), old_tag),
-         1 <- Map.get(RowTags.tag_counts(new_tags), old_tag),
-         new_bi when is_integer(new_bi) <- Enum.find_index(new_tags, &(&1 == old_tag)) do
-      {:ok, Enum.at(new_list, new_bi), new_bi}
+  defp rebase_base_tag_entry(new_p, _val, _old_v, new_v, raw_v, salt, acc_b)
+       when is_list(new_v) and is_list(raw_v) and length(new_v) == length(raw_v) and
+              is_binary(salt) do
+    retagged = RowTags.tag_list(raw_v, new_v, salt)
+
+    if is_list(retagged) and Enum.any?(retagged, &(not is_nil(&1))),
+      do: Map.put(acc_b, new_p, retagged),
+      else: acc_b
+  end
+
+  defp rebase_base_tag_entry(_new_p, _val, _old_v, _new_v, _raw_v, _salt, acc_b), do: acc_b
+
+  defp top_ok?(path, unsaved_keys, filter_unsaved?) do
+    match?([top | _] when is_binary(top), path) and
+      (not filter_unsaved? or MapSet.member?(unsaved_keys, hd(path)))
+  end
+
+  defp list_prefixes(path) when is_list(path) do
+    path
+    |> Enum.with_index()
+    |> Enum.reduce([], fn
+      {{tag, _}, i}, acc when tag in [:key, :idx] and i > 0 -> [Enum.take(path, i) | acc]
+      _, acc -> acc
+    end)
+  end
+
+  defp list_prefixes(_), do: []
+
+  defp put_if_list(map, key, list) when is_list(list), do: Map.put(map, key, list)
+  defp put_if_list(map, _key, _other), do: map
+
+  defp put_if_nonempty_set(map, key, %MapSet{} = set) do
+    if MapSet.size(set) > 0, do: Map.put(map, key, set), else: map
+  end
+
+  defp rebase_path([], vals, _tags, _old_p, new_p), do: {:ok, Enum.reverse(new_p), vals}
+
+  defp rebase_path([seg | rest], {%{} = old_v, %{} = new_v, raw_v, local_v}, tags, old_p, new_p)
+       when is_binary(seg) do
+    next_vals = {
+      Map.get(old_v, seg),
+      Map.get(new_v, seg),
+      if(is_map(raw_v), do: Map.get(raw_v, seg)),
+      if(is_map(local_v), do: Map.get(local_v, seg))
+    }
+
+    rebase_path(rest, next_vals, tags, [seg | old_p], [seg | new_p])
+  end
+
+  defp rebase_path([step | rest], {old_l, new_l, raw_l, local_l}, tags, old_p, new_p)
+       when is_list(old_l) and is_list(new_l) do
+    old_prefix = Enum.reverse(old_p)
+
+    with {:ok, {old_bi, old_item, k}} <- resolve_old_step(step, old_l),
+         {:ok, new_item, new_bi} <-
+           RowMatcher.match_rebased_item(
+             {old_l, new_l, raw_l},
+             {old_bi, old_item, k},
+             rest,
+             old_prefix,
+             tags
+           ) do
+      next_step =
+        if RowTags.unique_keyed_map_list?(new_l) and
+             match?(%{"_key" => id} when is_binary(id), new_item),
+           do: {:key, new_item["_key"]},
+           else: {:idx, new_bi}
+
+      next_vals = {
+        old_item,
+        new_item,
+        if(is_list(raw_l), do: Enum.at(raw_l, new_bi)),
+        next_local_item(local_l, old_bi, k, old_prefix, tags)
+      }
+
+      rebase_path(rest, next_vals, tags, [step | old_p], [next_step | new_p])
     else
+      _ -> :drop
+    end
+  end
+
+  defp rebase_path(_path, _vals, _tags, _old_p, _new_p), do: :drop
+
+  defp resolve_old_step({:key, k}, old_l) when is_binary(k) do
+    case for({item, bi} <- Enum.with_index(old_l), match?(%{"_key" => ^k}, item), do: {item, bi}) do
+      [{old_item, old_bi}] -> {:ok, {old_bi, old_item, k}}
       _ -> :error
     end
   end
 
-  defp match_rebased_by_content(new_list, old_item, key, rest) do
-    indexed = Enum.with_index(new_list)
+  defp resolve_old_step({:idx, old_bi}, old_l)
+       when is_integer(old_bi) and old_bi >= 0 and old_bi < length(old_l) do
+    old_item = Enum.at(old_l, old_bi)
+    k = if match?(%{"_key" => id} when is_binary(id), old_item), do: old_item["_key"]
+    {:ok, {old_bi, old_item, k}}
+  end
 
-    pool =
-      if is_binary(key),
-        do: Enum.filter(indexed, fn {item, _} -> match?(%{"_key" => ^key}, item) end),
-        else: indexed
+  defp resolve_old_step(_step, _old_l), do: :error
 
-    case Enum.filter(pool, fn {item, _} -> item == old_item end) do
-      [{new_item, new_bi}] ->
-        {:ok, new_item, new_bi}
-
-      [] when rest != [] ->
-        target_old = value_at_canon_path(old_item, rest)
-
-        if is_nil(target_old) do
-          :error
-        else
-          case Enum.filter(pool, fn {item, _} -> value_at_canon_path(item, rest) == target_old end) do
-            [{new_item, new_bi}] -> {:ok, new_item, new_bi}
-            _ -> :error
-          end
-        end
+  defp next_local_item(local_l, old_bi, k, old_prefix, tags) when is_list(local_l) do
+    case get_in(tags, [:local_base_indices, old_prefix]) do
+      prov when is_list(prov) ->
+        with li when is_integer(li) <- Enum.find_index(prov, &(&1 == old_bi)),
+             do: Enum.at(local_l, li)
 
       _ ->
-        :error
+        if is_binary(k),
+          do: Enum.find(local_l, &match?(%{"_key" => ^k}, &1)),
+          else: Enum.at(local_l, old_bi)
     end
   end
+
+  defp next_local_item(_local_l, _old_bi, _k, _old_prefix, _tags), do: nil
 
   @doc """
   Resolves a canonical `RowTags` path (string keys, `{:key, id}`, `{:idx, bi}`)
@@ -326,7 +341,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
       salt: :crypto.strong_rand_bytes(32),
       doc_stamp: stamp,
       base_tags: %{},
-      local_base_indices: %{}
+      local_base_indices: %{},
+      remote_base_indices: %{}
     }
   end
 

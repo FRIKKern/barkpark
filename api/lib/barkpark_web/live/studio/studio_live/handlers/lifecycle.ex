@@ -260,7 +260,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           frame,
           socket.assigns[:editor_schema],
           socket.assigns[:editor_unsaved_keys],
-          raw_frame
+          raw_frame,
+          socket.assigns[:editor_form]
         )
       else
         nil

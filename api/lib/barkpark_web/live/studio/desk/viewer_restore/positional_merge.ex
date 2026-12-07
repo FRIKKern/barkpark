@@ -54,20 +54,21 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
     )
   end
 
-  defp align_local(base_list, old_list, %{local_base_indices: prov})
+  defp align_local(base_list, old_list, %{local_base_indices: prov} = meta)
        when is_list(prov) and length(prov) == length(old_list) do
     m = length(base_list)
+    remote_inserted = remote_base_indices(meta)
 
     {locked, used_b, used_l} =
       prov
       |> Enum.with_index()
-      |> Enum.reduce({[], MapSet.new(), MapSet.new()}, fn
+      |> Enum.reduce({[], remote_inserted, MapSet.new()}, fn
         {bi, li}, {acc, ub, ul} when is_integer(bi) and bi >= 0 and bi < m ->
           if MapSet.member?(ub, bi),
             do: {acc, ub, ul},
             else: {[{bi, li} | acc], MapSet.put(ub, bi), MapSet.put(ul, li)}
 
-        {:new, li}, {acc, ub, ul} ->
+        {tag, li}, {acc, ub, ul} when tag in [:new, :dropped] ->
           {acc, ub, MapSet.put(ul, li)}
 
         _, state ->
@@ -78,9 +79,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
     Enum.sort(Enum.reverse(locked) ++ rem_pairs)
   end
 
-  defp align_local(base_list, old_list, _meta) do
-    align_remaining(base_list, old_list, MapSet.new(), MapSet.new(), nil, nil, MapSet.new())
+  defp align_local(base_list, old_list, meta) do
+    align_remaining(
+      base_list,
+      old_list,
+      remote_base_indices(meta),
+      MapSet.new(),
+      nil,
+      nil,
+      MapSet.new()
+    )
   end
+
+  defp remote_base_indices(%{remote_base_indices: %MapSet{} = set}), do: set
+  defp remote_base_indices(_meta), do: MapSet.new()
 
   defp align_remote(base_list, clamped, fresh_list, %{salt: salt, base_tags: b_tags}, edited_base)
        when is_binary(salt) and is_list(b_tags) and length(b_tags) == length(base_list) do
@@ -222,6 +234,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
         b2r,
         l2b,
         r2b,
+        row_meta,
         path,
         tags
       )
@@ -250,10 +263,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
          b2r,
          l2b,
          r2b,
+         row_meta,
          path,
          tags
        ) do
-    {before_anchor, trailing} = anchor_unmatched_remote(fresh_list, r2b, b2l)
+    prov = is_map(row_meta) && row_meta[:local_base_indices]
+    remote_inserted = remote_base_indices(row_meta)
+    {before_anchor, trailing} = anchor_unmatched_remote(fresh_list, r2b, b2l, remote_inserted)
 
     merged_local =
       old_list
@@ -282,7 +298,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
             end
 
           :error ->
-            [old_item]
+            if is_list(prov) and Enum.at(prov, li) == :dropped, do: [], else: [old_item]
         end
       end)
 
@@ -303,6 +319,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
        ) do
     b2r = Map.new(r2b, fn {fi, bi} -> {bi, fi} end)
     prov = is_map(row_meta) && row_meta[:local_base_indices]
+    remote_inserted = remote_base_indices(row_meta)
     {before_anchor, trailing} = anchor_unmatched_local(old_list, old_base_list, l2b, b2r, prov)
 
     merged_remote =
@@ -328,7 +345,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
                 prefix ++ [merged]
 
               :error ->
-                prefix
+                if MapSet.member?(remote_inserted, bi),
+                  do: prefix ++ [fresh_item],
+                  else: prefix
             end
 
           :error ->
@@ -346,7 +365,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
     merged_remote ++ kept_trailing
   end
 
-  defp anchor_unmatched_remote(fresh_list, r2b, b2l) do
+  defp anchor_unmatched_remote(fresh_list, r2b, b2l, remote_inserted) do
     {anchors, tail, _next} =
       fresh_list
       |> Enum.with_index()
@@ -354,9 +373,16 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
       |> Enum.reduce({%{}, [], :end}, fn {item, fi}, {anchors, tail, next_anchor} ->
         case Map.fetch(r2b, fi) do
           {:ok, bi} ->
-            if Map.has_key?(b2l, bi),
-              do: {anchors, tail, bi},
-              else: {anchors, tail, next_anchor}
+            cond do
+              Map.has_key?(b2l, bi) ->
+                {anchors, tail, bi}
+
+              MapSet.member?(remote_inserted, bi) ->
+                put_anchored(anchors, tail, next_anchor, item)
+
+              true ->
+                {anchors, tail, next_anchor}
+            end
 
           :error ->
             put_anchored(anchors, tail, next_anchor, item)
@@ -372,7 +398,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
       |> Enum.with_index()
       |> Enum.reverse()
       |> Enum.reduce({%{}, [], :end}, fn {item, li}, {anchors, tail, next_anchor} ->
-        new? = is_list(prov) and Enum.at(prov, li) == :new
+        tag = is_list(prov) && Enum.at(prov, li)
+        new? = tag == :new
 
         case Map.fetch(l2b, li) do
           {:ok, bi} ->
@@ -385,7 +412,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
             end
 
           :error ->
-            put_local_anchored(anchors, tail, next_anchor, item, new?)
+            if tag == :dropped,
+              do: {anchors, tail, next_anchor},
+              else: put_local_anchored(anchors, tail, next_anchor, item, new?)
         end
       end)
 

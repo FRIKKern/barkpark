@@ -49,6 +49,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
         _ -> %{}
       end
 
+    existing_remote =
+      case existing do
+        %{remote_base_indices: %{} = remote, doc_stamp: ^raw_stamp} -> remote
+        %{remote_base_indices: %{} = remote} when not is_map_key(existing, :doc_stamp) -> remote
+        _ -> %{}
+      end
+
     raw_base = Content.doc_to_form(raw_doc, schema)
     clamped_base = Content.doc_to_form(clamped_doc, schema)
     old_form = if is_map(old_form), do: old_form, else: %{}
@@ -75,7 +82,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
       salt: salt,
       doc_stamp: doc_stamp(clamped_doc),
       base_tags: base_tags,
-      local_base_indices: local_indices
+      local_base_indices: local_indices,
+      remote_base_indices: existing_remote
     }
   end
 
@@ -99,11 +107,15 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   Extracts per-path tag/provenance metadata for `path` from the socket's
   `desk_row_tags` assign.
   """
-  def for_path(%{salt: salt, base_tags: base_tags, local_base_indices: local_indices}, path) do
+  def for_path(
+        %{salt: salt, base_tags: base_tags, local_base_indices: local_indices} = tags,
+        path
+      ) do
     %{
       salt: salt,
       base_tags: Map.get(base_tags, path),
-      local_base_indices: Map.get(local_indices, path)
+      local_base_indices: Map.get(local_indices, path),
+      remote_base_indices: Map.get(Map.get(tags, :remote_base_indices, %{}), path)
     }
   end
 
@@ -128,9 +140,11 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   `path`. Used to bridge `{:idx, bi}` and `{:key, k}` parent path lookups when a
   remote insertion duplicates a previously unique parent `"_key"`.
   """
-  def has_any_path?(%{base_tags: base_tags, local_base_indices: local_indices}, path)
+  def has_any_path?(%{base_tags: base_tags, local_base_indices: local_indices} = tags, path)
       when is_list(path) do
-    any_prefix?(local_indices, path) or any_prefix?(base_tags, path)
+    any_prefix?(local_indices, path) or
+      any_prefix?(base_tags, path) or
+      any_prefix?(Map.get(tags, :remote_base_indices, %{}), path)
   end
 
   def has_any_path?(_tags, _path), do: false
@@ -144,6 +158,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   defdelegate rebase(tags, old_base, new_base, schema, unsaved_keys), to: RowProvenance
 
   defdelegate rebase(tags, old_base, new_base, schema, unsaved_keys, raw_new_base),
+    to: RowProvenance
+
+  defdelegate rebase(tags, old_base, new_base, schema, unsaved_keys, raw_new_base, local_form),
     to: RowProvenance
 
   @doc false

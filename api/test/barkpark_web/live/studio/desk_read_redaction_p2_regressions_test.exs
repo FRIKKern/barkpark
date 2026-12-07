@@ -4270,4 +4270,436 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     assert recovered_html =~ secret_v1
     assert recovered_html =~ secret_v2
   end
+
+  test "P2 #28: live :doc_updated inserting identically-visible duplicate parent ahead of locally-renamed parent with held child reorder preserves both parents and all private values on promotion",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_dup_parent_rename_#{n}"
+    doc_id = "dhr-p2-dup-parent-rename-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Dup Parent Rename #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "group",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{"name" => "secret_parent", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    entry_one = %{"public" => "Same", "secret" => "Secret One"}
+    entry_two = %{"public" => "Same", "secret" => "Secret Two"}
+
+    base_group = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret Orig",
+      "entries" => [entry_one, entry_two]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Dup Parent Rename",
+          "content" => %{"groups" => [base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Dup Parent Rename",
+          "content" => %{"groups" => [base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    # Hold BOTH a readable parent rename AND a child reorder before demotion.
+    :sys.replace_state(view.pid, fn state ->
+      edited_group =
+        base_group
+        |> Map.put("name", "Group 1 Renamed")
+        |> Map.put("entries", [entry_two, entry_one])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [edited_group]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+
+    # Deliver ONE live `:doc_updated` frame inserting a duplicate `_key: "g1"` parent
+    # with IDENTICAL visible fields ahead of the original.
+    dup_group = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret Dup",
+      "entries" => [
+        %{"public" => "Same", "secret" => "Dup Child A"},
+        %{"public" => "Same", "secret" => "Dup Child B"}
+      ]
+    }
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Dup Parent Rename",
+          "content" => %{"groups" => [dup_group, base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+    assert after_remote.desk_row_tags.local_base_indices[["groups"]] == [1]
+
+    assert after_remote.desk_row_tags.local_base_indices[["groups", {:idx, 1}, "entries"]] == [
+             1,
+             0
+           ]
+
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    assert restored.editor_form["groups"] == [
+             dup_group,
+             %{
+               "_key" => "g1",
+               "_type" => "group",
+               "name" => "Group 1 Renamed",
+               "secret_parent" => "Parent Secret Orig",
+               "entries" => [entry_two, entry_one]
+             }
+           ]
+  end
+
+  test "P2 #28b: sequential :doc_updated duplicate-parent insertions with multiple locally-reordered parents preserve all parents and private values on promotion",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_multi_dup_parent_#{n}"
+    doc_id = "dhr-p2-multi-dup-parent-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Multi Dup Parent #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "group",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{"name" => "secret_parent", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    entry_one = %{"public" => "Same", "secret" => "Secret One"}
+    entry_two = %{"public" => "Same", "secret" => "Secret Two"}
+
+    g1 = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret G1",
+      "entries" => [entry_one, entry_two]
+    }
+
+    g2 = %{
+      "_key" => "g2",
+      "_type" => "group",
+      "name" => "Group 2",
+      "secret_parent" => "Parent Secret G2",
+      "entries" => [%{"public" => "Keep", "secret" => "Secret G2 Child"}]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Multi Dup Parent",
+          "content" => %{"groups" => [g1, g2]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Multi Dup Parent",
+          "content" => %{"groups" => [g1, g2]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    # Local edits: rename g1, reorder g1.entries, AND reorder parents [g1, g2] -> [g2, g1_edited].
+    :sys.replace_state(view.pid, fn state ->
+      g1_edited =
+        g1
+        |> Map.put("name", "Group 1 Renamed")
+        |> Map.put("entries", [entry_two, entry_one])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [g2, g1_edited]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    assert %CallerContext{is_admin: false} = :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    other_sender = spawn(fn -> :ok end)
+
+    dup_a = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret Dup A",
+      "entries" => [
+        %{"public" => "Same", "secret" => "Dup A Child 1"},
+        %{"public" => "Same", "secret" => "Dup A Child 2"}
+      ]
+    }
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Multi Dup Parent",
+          "content" => %{"groups" => [dup_a, g1, g2]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    after_f1 = :sys.get_state(view.pid).socket.assigns
+    assert after_f1.desk_row_tags.local_base_indices[["groups"]] == [2, 1]
+    assert after_f1.desk_row_tags.local_base_indices[["groups", {:idx, 1}, "entries"]] == [1, 0]
+    refute inspect(after_f1.desk_row_tags) =~ "Secret"
+
+    dup_b = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "secret_parent" => "Parent Secret Dup B",
+      "entries" => [
+        %{"public" => "Same", "secret" => "Dup B Child 1"},
+        %{"public" => "Same", "secret" => "Dup B Child 2"}
+      ]
+    }
+
+    {:ok, rev3_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Multi Dup Parent",
+          "content" => %{"groups" => [dup_b, dup_a, g1, g2]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev3_doc,
+        rev: rev3_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 20,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    after_f2 = :sys.get_state(view.pid).socket.assigns
+    assert after_f2.desk_row_tags.local_base_indices[["groups"]] == [3, 2]
+    assert after_f2.desk_row_tags.local_base_indices[["groups", {:idx, 2}, "entries"]] == [1, 0]
+    refute inspect(after_f2.desk_row_tags) =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    assert restored.editor_form["groups"] == [
+             g2,
+             dup_b,
+             dup_a,
+             %{
+               "_key" => "g1",
+               "_type" => "group",
+               "name" => "Group 1 Renamed",
+               "secret_parent" => "Parent Secret G1",
+               "entries" => [entry_two, entry_one]
+             }
+           ]
+  end
 end
