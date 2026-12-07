@@ -383,7 +383,7 @@ defmodule BarkparkWeb.Studio.Caps do
   """
   @spec derive_from_assigns(map()) :: %{read: boolean, write: boolean, admin: boolean}
   def derive_from_assigns(assigns) when is_map(assigns) do
-    assigns |> derive_with_memberships() |> elem(0)
+    assigns |> derive_from_assigns(:with_memberships) |> elem(0)
   end
 
   @doc """
@@ -395,6 +395,10 @@ defmodule BarkparkWeb.Studio.Caps do
   """
   @spec derive_with_memberships(map()) :: {map(), [{term(), map() | nil}]}
   def derive_with_memberships(assigns) when is_map(assigns) do
+    derive_from_assigns(assigns, :with_memberships)
+  end
+
+  defp derive_from_assigns(assigns, :with_memberships) do
     ws = Map.get(assigns, :current_workspace)
     ws_id = ws && Map.get(ws, :id)
 

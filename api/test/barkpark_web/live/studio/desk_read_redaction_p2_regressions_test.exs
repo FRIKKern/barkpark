@@ -8561,21 +8561,29 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
 
     demote!(c)
 
+    # Pre-arm a controlled long timer before :document_changed so changed/2
+    # reuses it (no real 120 ms timer can race with the assertion) and we can
+    # verify LiveRefresh.refresh/1 cancels a still-armed timer rather than
+    # observing a coincidental expiry.
+    long_timer = Process.send_after(view.pid, :desk_refresh, 60_000)
+
+    :sys.replace_state(view.pid, fn state ->
+      %{state | socket: Phoenix.Component.assign(state.socket, :refresh_timer, long_timer)}
+    end)
+
     send(view.pid, {
       :document_changed,
       %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
     })
 
-    # Capturing the pending timer before forcing an early :desk_refresh proves
-    # LiveRefresh.refresh/1 cancels the scheduled timer rather than leaving an
-    # orphaned :desk_refresh in flight.
     _ = render(view)
-    pending_timer = :sys.get_state(view.pid).socket.assigns.refresh_timer
-    assert is_reference(pending_timer)
+    assert :sys.get_state(view.pid).socket.assigns.refresh_timer == long_timer
+    assert is_integer(Process.read_timer(long_timer))
 
     send(view.pid, :desk_refresh)
     _ = render(view)
-    assert Process.read_timer(pending_timer) == false
+    assert Process.read_timer(long_timer) == false
+    assert :sys.get_state(view.pid).socket.assigns.refresh_timer == nil
 
     # ViewerClamp.viewer/1 must resolve capabilities and CallerContext from a
     # single membership lookup (no second memberships query / TOCTOU window).
@@ -8687,6 +8695,284 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
                "secret_parent" => "Parent Secret Orig",
                "entries" => [entry_three, entry_one]
              }
+           ]
+  end
+
+  test "P2 #38b: superseded already-queued :desk_refresh tick is drained safely", c do
+    # 1. Direct LiveRefresh.refresh/1 check: an expired timer's already-queued
+    # `:desk_refresh` is drained from the process mailbox when cancel_timer returns false.
+    unit_expired = Process.send_after(self(), :desk_refresh, 0)
+    assert eventually(fn -> Process.read_timer(unit_expired) == false end)
+
+    unit_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        stale: MapSet.new(),
+        desk_panes: [],
+        active: nil,
+        refresh_timer: unit_expired,
+        viewer_recheck_pending: false
+      }
+    }
+
+    refreshed = BarkparkWeb.Studio.Desk.LiveRefresh.refresh(unit_socket)
+    assert refreshed.assigns.refresh_timer == nil
+    refute_receive :desk_refresh, 0
+
+    # 2. LiveView mailbox check: when a forced :desk_refresh runs after a prior
+    # timer already expired and queued its own :desk_refresh behind a newer
+    # :document_changed, the superseded tick is drained and does not flush the
+    # newer stale entry prematurely.
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_stale_tick_#{n}"
+    doc_id = "dhr-p2-stale-tick-#{n}"
+    other_doc_id = "dhr-p2-stale-tick-other-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Stale Tick #{n}",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{"doc_id" => doc_id, "title" => "Stale Tick Doc", "content" => %{}},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    :sys.suspend(view.pid)
+
+    try do
+      # Queue order in mailbox while suspended:
+      #   1) forced early :desk_refresh
+      #   2) subsequent :document_changed for other_doc_id
+      #   3) superseded :desk_refresh from an expired timer
+      send(view.pid, :desk_refresh)
+
+      send(view.pid, {
+        :document_changed,
+        %{
+          type: type,
+          doc_id: other_doc_id,
+          workspace_id: c.ws.id,
+          project_id: c.scope[:project_id]
+        }
+      })
+
+      expired_timer = Process.send_after(view.pid, :desk_refresh, 0)
+      assert eventually(fn -> Process.read_timer(expired_timer) == false end)
+
+      :sys.replace_state(view.pid, fn state ->
+        socket =
+          Phoenix.Component.assign(state.socket,
+            stale: MapSet.new([{type, doc_id}]),
+            refresh_timer: expired_timer,
+            # Keep the newly scheduled timer after the refresh long enough
+            # (~1.92 s via storm backoff) that it does not expire before render/1.
+            refresh_gap: 1_920
+          )
+
+        %{state | socket: socket}
+      end)
+    after
+      :sys.resume(view.pid)
+    end
+
+    _ = render(view)
+
+    after_assigns = :sys.get_state(view.pid).socket.assigns
+    assert MapSet.member?(after_assigns.stale, {type, other_doc_id})
+    refute MapSet.member?(after_assigns.stale, {type, doc_id})
+    assert is_reference(after_assigns.refresh_timer)
+    assert is_integer(Process.read_timer(after_assigns.refresh_timer))
+    Process.cancel_timer(after_assigns.refresh_timer)
+  end
+
+  test "P2 #39: stricter viewer re-clamp hiding an owner_only child field preserves parent row identity across remote reorder and promotion",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_strict_reclamp_#{n}"
+    doc_id = "dhr-p2-strict-reclamp-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Strict Reclamp #{n}",
+          "visibility" => "public",
+          "owner_scoped" => true,
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "items",
+              "title" => "Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "type" => "string"},
+                    %{"name" => "secret", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{
+                              "name" => "owner_note",
+                              "type" => "string",
+                              "visibility" => "owner_only"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    row_a = %{
+      "label" => "Same",
+      "secret" => "Secret A",
+      "entries" => [%{"public" => "Child", "owner_note" => "Owner A"}]
+    }
+
+    row_b = %{
+      "label" => "Same",
+      "secret" => "Secret B",
+      "entries" => [%{"public" => "Child", "owner_note" => "Owner B"}]
+    }
+
+    owner_ctx = CallerContext.from_user(c.user.id, roles: ["admin"], load_grants: false)
+    owner_scope = Keyword.merge(c.scope, caller_context: owner_ctx, user_id: c.user.id)
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Strict Reclamp",
+          "content" => %{"items" => [row_a, row_b]}
+        },
+        @dataset,
+        owner_scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, owner_scope)
+
+    {:ok, draft_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Strict Reclamp",
+          "content" => %{"items" => [row_a, row_b]}
+        },
+        @dataset,
+        owner_scope
+      )
+
+    import Ecto.Query
+
+    {_, _} =
+      from(d in Barkpark.Content.Document,
+        where: d.type == ^type and d.doc_id in [^doc_id, ^Content.draft_id(doc_id)]
+      )
+      |> Repo.update_all(set: [owner_id: c.user.id])
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    :sys.replace_state(view.pid, fn state ->
+      edited_b = Map.put(row_b, "label", "Edited B")
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "items", [row_a, edited_b]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["items"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    # First demotion: owner reader — hides `secret`, keeps `owner_note` visible.
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    after_first = :sys.get_state(view.pid).socket.assigns
+    assert inspect(after_first.editor_form) =~ "Owner A"
+    assert inspect(after_first.editor_form) =~ "Owner B"
+    refute inspect(after_first.editor_form) =~ "Secret"
+
+    # Stricter transition: anonymous/non-owner viewer — now hides `owner_note`
+    # child field too so both parent rows look visibly identical.
+    stricter_viewer = CallerContext.anonymous()
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        state.socket
+        |> Phoenix.Component.assign(:desk_viewer, stricter_viewer)
+        |> EditorHost.clamp_for_viewer(stricter_viewer)
+
+      %{state | socket: socket}
+    end)
+
+    after_strict = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_strict.desk_row_tags)
+    refute inspect(after_strict.editor_form) =~ "Owner"
+    refute inspect(after_strict.editor_form) =~ "Secret"
+
+    # Remote reorder swaps [row_a, row_b] -> [row_b, row_a] in the store
+    # without a live `:doc_updated` frame arriving before promotion.
+    {1, _} =
+      from(d in Barkpark.Content.Document, where: d.id == ^draft_doc.id)
+      |> Repo.update_all(set: [content: %{"items" => [row_b, row_a]}])
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    assert restored.editor_form["items"] == [
+             Map.put(row_b, "label", "Edited B"),
+             row_a
            ]
   end
 end

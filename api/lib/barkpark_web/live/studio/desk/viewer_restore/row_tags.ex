@@ -109,36 +109,133 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   def capture(_raw_doc, _clamped_doc, _old_form, _schema, _viewer, _existing), do: nil
 
   # When re-clamping an already-clamped baseline under a stricter restricted
-  # viewer, paths that already carried authoritative HMAC tags from the
-  # unredacted baseline either kept the same visible list (preserve existing
-  # tags) or lost additional fields (drop stale/partial tags rather than
-  # storing incomplete digests that would sabotage alignment on promotion).
+  # viewer, preserve authoritative per-row digests rather than dropping every
+  # digest for a list whenever a descendant field becomes newly hidden:
+  #   * `shallow_tags`'s `own_tag` hashes all own non-child-array fields of the
+  #     original unredacted row and is viewer-invariant — keep it intact across
+  #     stricter re-clamps, preserving `restricted_tag` when the row's own
+  #     shallow fields did not narrow further (or taking the newly computed
+  #     `restricted_tag` if none was previously hidden).
+  #   * `base_tags` keeps a row's prior full digest if that row was untouched,
+  #     takes the fresh digest if the row had no prior hidden fields, and
+  #     clears only doubly-redacted rows to `nil` (retaining list length so
+  #     `PositionalMerge.align_remote/5` still runs `shallow_tags` matching).
   defp merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags) do
     prev_base = existing[:base_tags] || %{}
     prev_shallow = existing[:shallow_tags] || %{}
     prev_paths = MapSet.union(MapSet.new(Map.keys(prev_base)), MapSet.new(Map.keys(prev_shallow)))
 
     Enum.reduce(prev_paths, {base_tags, shallow_tags}, fn path, {b_acc, s_acc} ->
-      if RowProvenance.value_at_canon_path(raw_base, path) ==
-           RowProvenance.value_at_canon_path(clamped_base, path) do
-        b_acc =
-          case Map.fetch(prev_base, path) do
-            {:ok, val} -> Map.put(b_acc, path, val)
-            :error -> b_acc
-          end
+      raw_v = RowProvenance.value_at_canon_path(raw_base, path)
+      clamped_v = RowProvenance.value_at_canon_path(clamped_base, path)
 
-        s_acc =
-          case Map.fetch(prev_shallow, path) do
-            {:ok, val} -> Map.put(s_acc, path, val)
-            :error -> s_acc
-          end
+      cond do
+        raw_v == clamped_v ->
+          {put_prev_tag(b_acc, prev_base, path), put_prev_tag(s_acc, prev_shallow, path)}
 
-        {b_acc, s_acc}
-      else
-        {Map.delete(b_acc, path), Map.delete(s_acc, path)}
+        is_list(raw_v) and is_list(clamped_v) and length(raw_v) == length(clamped_v) ->
+          merge_reclamped_list_path(
+            path,
+            raw_v,
+            clamped_v,
+            Map.get(prev_base, path),
+            Map.get(prev_shallow, path),
+            {b_acc, s_acc}
+          )
+
+        true ->
+          {Map.delete(b_acc, path), Map.delete(s_acc, path)}
       end
     end)
   end
+
+  defp put_prev_tag(acc, prev_map, path) do
+    case Map.fetch(prev_map, path) do
+      {:ok, val} -> Map.put(acc, path, val)
+      :error -> acc
+    end
+  end
+
+  defp merge_reclamped_list_path(path, raw_v, clamped_v, prev_b, prev_s, {b_acc, s_acc}) do
+    new_b = Map.get(b_acc, path)
+    new_s = Map.get(s_acc, path)
+    len = length(raw_v)
+
+    merged_b =
+      if is_list(prev_b) and length(prev_b) == len do
+        for i <- 0..(len - 1)//1 do
+          raw_item = Enum.at(raw_v, i)
+          clamped_item = Enum.at(clamped_v, i)
+          pb = Enum.at(prev_b, i)
+          nb = if is_list(new_b), do: Enum.at(new_b, i)
+
+          cond do
+            raw_item == clamped_item -> pb
+            is_nil(pb) -> nb
+            true -> nil
+          end
+        end
+      else
+        new_b
+      end
+
+    merged_s =
+      if is_list(prev_s) and length(prev_s) == len do
+        for i <- 0..(len - 1)//1 do
+          raw_item = Enum.at(raw_v, i)
+          clamped_item = Enum.at(clamped_v, i)
+          ps = Enum.at(prev_s, i)
+          ns = if is_list(new_s), do: Enum.at(new_s, i)
+          merge_reclamped_shallow_item(raw_item, clamped_item, ps, ns)
+        end
+      else
+        new_s
+      end
+
+    has_signal? =
+      (is_list(merged_b) and Enum.any?(merged_b, &is_binary/1)) or
+        (is_list(merged_s) and
+           Enum.any?(merged_s, fn
+             {own, rest} -> is_binary(own) or is_binary(rest)
+             _ -> false
+           end))
+
+    if has_signal? do
+      b_acc =
+        if is_list(merged_b), do: Map.put(b_acc, path, merged_b), else: Map.delete(b_acc, path)
+
+      s_acc =
+        if is_list(merged_s), do: Map.put(s_acc, path, merged_s), else: Map.delete(s_acc, path)
+
+      {b_acc, s_acc}
+    else
+      {Map.delete(b_acc, path), Map.delete(s_acc, path)}
+    end
+  end
+
+  defp merge_reclamped_shallow_item(raw_item, clamped_item, {prev_own, prev_rest}, ns) do
+    new_rest =
+      case ns do
+        {_own, r} -> r
+        _ -> nil
+      end
+
+    rest =
+      cond do
+        RowDigest.shallow_own_fields(raw_item) == RowDigest.shallow_own_fields(clamped_item) ->
+          prev_rest
+
+        is_nil(prev_rest) ->
+          new_rest
+
+        true ->
+          nil
+      end
+
+    {prev_own, rest}
+  end
+
+  defp merge_reclamped_shallow_item(_raw_item, _clamped_item, _ps, ns), do: ns
 
   @doc """
   Recomputes opaque HMAC tags for a freshly reloaded list against its clamped
