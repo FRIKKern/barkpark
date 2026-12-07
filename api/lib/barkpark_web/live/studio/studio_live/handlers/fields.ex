@@ -1363,6 +1363,16 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           do: RichTextRemote.DroppedRows.removed(socket, row_at(current, idx), key_path ++ [idx]),
           else: socket
 
+      socket =
+        BarkparkWeb.Studio.Desk.ViewerRestore.RowTags.track_array_op(
+          socket,
+          key_path,
+          action,
+          idx,
+          params,
+          current
+        )
+
       saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)
 
       {:noreply,

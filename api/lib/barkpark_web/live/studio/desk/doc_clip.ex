@@ -135,7 +135,7 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   defp fresh_viewer(socket) do
     {:ok, ViewerClamp.viewer(socket)}
   rescue
-    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning(
         "desk doc copy: viewer not asked, the store failed: " <> Exception.message(e)
       )
@@ -164,11 +164,25 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   @doc """
   The version the pane shows, which a Copy copies, as TanStack's copies what
   is shown: an old revision, the published version, or the open document.
+  Clamped through `desk_viewer` whenever a restricted viewer is active.
   """
-  def shown_doc(assigns), do: shown(assigns).doc
+  def shown_doc(assigns) do
+    doc = shown(assigns).doc
+    ViewerClamp.for_viewer(doc, assigns[:editor_schema], assigns[:desk_viewer])
+  end
 
   @doc "The form drawn from `shown_doc/1`, which says which fields it shows."
-  def shown_form(assigns), do: shown(assigns).form
+  def shown_form(assigns) do
+    case assigns[:desk_viewer] do
+      %Barkpark.Content.CallerContext{} = viewer ->
+        schema = assigns[:editor_schema]
+        doc = ViewerClamp.for_viewer(shown(assigns).doc, schema, viewer)
+        Barkpark.Content.doc_to_form(doc, schema)
+
+      _ ->
+        shown(assigns).form
+    end
+  end
 
   defp shown(assigns) do
     cond do

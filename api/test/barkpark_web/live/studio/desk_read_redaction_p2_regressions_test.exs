@@ -1964,4 +1964,442 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              %{"public" => "Beta note local", "secret" => "Secret 1"}
            ]
   end
+
+  test "P2 #12: promotion handles tie-safe unkeyed local delete, remote delete with heading/body collision, unkeyed reorder, and duplicate _key rows",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_adv_#{n}"
+    doc_id = "dhr-p2-adv-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Advanced List Merge #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "cars",
+              "title" => "Cars",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "car_row",
+                  "fields" => [
+                    %{"name" => "public", "title" => "Public", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "entries",
+              "title" => "Entries",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "entry_row",
+                  "fields" => [
+                    %{"name" => "heading", "title" => "Heading", "type" => "string"},
+                    %{"name" => "body", "title" => "Body", "type" => "string"},
+                    %{"name" => "marker", "title" => "Marker", "type" => "string"},
+                    %{"name" => "note", "title" => "Note", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "order_rows",
+              "title" => "Order Rows",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "order_row",
+                  "fields" => [
+                    %{"name" => "public", "title" => "Public", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "dup_items",
+              "title" => "Dup Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "secret_item",
+                      "title" => "Secret Item",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    base_content = %{
+      "cars" => [
+        %{"public" => "car", "secret" => "Secret Car"},
+        %{"public" => "bar", "secret" => "Secret Bar"}
+      ],
+      "entries" => [
+        %{
+          "heading" => "H1",
+          "body" => "B1",
+          "marker" => "mA",
+          "note" => "nA",
+          "secret" => "Secret A"
+        },
+        %{
+          "heading" => "H2",
+          "body" => "B2",
+          "marker" => "mB",
+          "note" => "nB",
+          "secret" => "Secret B"
+        }
+      ],
+      "order_rows" => [
+        %{"public" => "Alpha", "secret" => "Secret Alpha"},
+        %{"public" => "Beta", "secret" => "Secret Beta"}
+      ],
+      "dup_items" => [
+        %{"_key" => "x", "_type" => "row", "label" => "First", "secret_item" => "Sec 1"},
+        %{"_key" => "x", "_type" => "row", "label" => "Second", "secret_item" => "Sec 2"}
+      ]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        Map.merge(%{"doc_id" => doc_id, "title" => "Adv Doc"}, base_content),
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Adv Doc",
+          "content" => base_content
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-desk-form-box]") end)
+
+    # Stage local edits before demotion:
+    # - P2-1 (`cars`): delete `car`, rename `bar` -> `tar`
+    # - P2-2 (`entries`): edit `B`'s `note` -> `"nB-local"`
+    # - P2-3 (`order_rows`): reorder `[Alpha, Beta]` -> `[Beta, Alpha]`
+    # - P2-4 (`dup_items`): edit ONLY the 2nd `_key: "x"` row
+    :sys.replace_state(view.pid, fn state ->
+      updated_form =
+        state.socket.assigns.editor_form
+        |> Map.put("cars", [%{"public" => "tar", "secret" => "Secret Bar"}])
+        |> Map.put("entries", [
+          %{
+            "heading" => "H1",
+            "body" => "B1",
+            "marker" => "mA",
+            "note" => "nA",
+            "secret" => "Secret A"
+          },
+          %{
+            "heading" => "H2",
+            "body" => "B2",
+            "marker" => "mB",
+            "note" => "nB-local",
+            "secret" => "Secret B"
+          }
+        ])
+        |> Map.put("order_rows", [
+          %{"public" => "Beta", "secret" => "Secret Beta"},
+          %{"public" => "Alpha", "secret" => "Secret Alpha"}
+        ])
+        |> Map.put("dup_items", [
+          %{"_key" => "x", "_type" => "row", "label" => "First", "secret_item" => "Sec 1"},
+          %{"_key" => "x", "_type" => "row", "label" => "Second Edited", "secret_item" => "Sec 2"}
+        ])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: updated_form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["cars", "entries", "order_rows", "dup_items"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    # Opaque HMAC tags only — zero plaintext private values held while demoted.
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+
+    # Remote session updates stored draft before `:doc_updated` arrives:
+    # - P2-1 (`cars`): update `bar`'s restricted value to `"Updated Secret Bar"`
+    # - P2-2 (`entries`): delete `A`, mutate `B` heading/body to match old `A` (`H1`, `B1`),
+    #   keeping `marker: "mB"` and `secret: "Secret B"`
+    # - P2-3 (`order_rows`): keep both `[Alpha, Beta]`
+    # - P2-4 (`dup_items`): keep both duplicate `_key: "x"` rows
+    {:ok, stored_draft} =
+      Content.get_document(Content.draft_id(doc_id), type, @dataset, c.scope)
+
+    stored_draft
+    |> Ecto.Changeset.change(
+      content: %{
+        "cars" => [
+          %{"public" => "car", "secret" => "Secret Car"},
+          %{"public" => "bar", "secret" => "Updated Secret Bar"}
+        ],
+        "entries" => [
+          %{
+            "heading" => "H1",
+            "body" => "B1",
+            "marker" => "mB",
+            "note" => "nB",
+            "secret" => "Secret B"
+          }
+        ],
+        "order_rows" => base_content["order_rows"],
+        "dup_items" => base_content["dup_items"]
+      }
+    )
+    |> Repo.update!()
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    # P2-1: `tar` receives `bar`'s updated restricted value, never `car`'s.
+    assert restored.editor_form["cars"] == [
+             %{"public" => "tar", "secret" => "Updated Secret Bar"}
+           ]
+
+    # P2-2: ONE merged `B` row with mutated heading/body, local note edit, and `Secret B`.
+    assert restored.editor_form["entries"] == [
+             %{
+               "heading" => "H1",
+               "body" => "B1",
+               "marker" => "mB",
+               "note" => "nB-local",
+               "secret" => "Secret B"
+             }
+           ]
+
+    # P2-3: Unkeyed local reorder `[Beta, Alpha]` keeps both restricted values.
+    assert restored.editor_form["order_rows"] == [
+             %{"public" => "Beta", "secret" => "Secret Beta"},
+             %{"public" => "Alpha", "secret" => "Secret Alpha"}
+           ]
+
+    # P2-4: Editing only the 2nd duplicate `_key: "x"` row leaves row 1 untouched.
+    assert restored.editor_form["dup_items"] == [
+             %{"_key" => "x", "_type" => "row", "label" => "First", "secret_item" => "Sec 1"},
+             %{
+               "_key" => "x",
+               "_type" => "row",
+               "label" => "Second Edited",
+               "secret_item" => "Sec 2"
+             }
+           ]
+
+    # Stateless ListMerge tie-hardening: without tags, a shortened-list exact similarity tie
+    # (`[car, bar]` -> `[tar]`) never attaches `car`'s restricted value to `tar`.
+    stateless_cars =
+      BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge.merge_list(
+        [
+          %{"public" => "car", "secret" => "Secret Car"},
+          %{"public" => "bar", "secret" => "Updated Secret Bar"}
+        ],
+        [%{"public" => "car"}, %{"public" => "bar"}],
+        [%{"public" => "tar"}],
+        [%{"public" => "car"}, %{"public" => "bar"}]
+      )
+
+    refute Enum.any?(stateless_cars, &(&1["public"] == "tar" and &1["secret"] == "Secret Car"))
+
+    # Array-op provenance tracking (`remove_row`, `move_down`) keeps unkeyed
+    # base indices aligned across local array mutations without storing restricted values.
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
+
+    base_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        desk_row_tags: %{
+          salt: <<1::256>>,
+          base_tags: %{["cars"] => [<<2::256>>, <<3::256>>]},
+          local_base_indices: %{["cars"] => [0, 1]}
+        }
+      }
+    }
+
+    cars_list = [%{"public" => "car"}, %{"public" => "bar"}]
+
+    tracked =
+      RowTags.track_array_op(base_socket, ["cars"], "remove_row", 0, %{}, cars_list)
+
+    assert tracked.assigns.desk_row_tags.local_base_indices[["cars"]] == [1]
+
+    moved =
+      RowTags.track_array_op(base_socket, ["cars"], "move_down", 0, %{}, cars_list)
+
+    assert moved.assigns.desk_row_tags.local_base_indices[["cars"]] == [1, 0]
+  end
+
+  test "P2 #13: demoting a writer on Revision view or Published view clamps cached views and leaks zero private values on Copy document before refresh",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_revpub_#{n}"
+    doc_id = "dhr-p2-revpub-#{n}"
+    rev_secret = "TOP_SECRET_REV_#{n}"
+    draft_secret = "TOP_SECRET_DRAFT_#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "RevPub Redaction #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "secret_note",
+              "title" => "Secret Note",
+              "type" => "string",
+              "private" => true
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Public V1",
+          "content" => %{"secret_note" => rev_secret}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Public Draft",
+          "content" => %{"secret_note" => draft_secret}
+        },
+        @dataset,
+        c.scope
+      )
+
+    revs = Content.list_revisions(doc_id, type, @dataset, [limit: 10] ++ c.scope)
+    rev = Enum.find(revs, fn r -> get_in(r.content || %{}, ["secret_note"]) == rev_secret end)
+    assert rev != nil
+
+    # Part A: Open Revision view as writer, demote, trigger Copy document before any refresh.
+    {:ok, rev_view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id},rev=#{rev.id}")
+    assert eventually(fn -> has_element?(rev_view, "[data-desk-revision-footer]") end)
+    assert render(rev_view) =~ rev_secret
+
+    demote!(c)
+    render_hook(rev_view, "desk-doc-copy", %{})
+    assert_push_event(rev_view, "desk:doc-copied", rev_copied)
+    refute inspect(rev_copied) =~ rev_secret
+    refute inspect(rev_copied) =~ draft_secret
+
+    after_rev_html = render(rev_view)
+    refute after_rev_html =~ rev_secret
+    refute after_rev_html =~ draft_secret
+
+    rev_assigns = :sys.get_state(rev_view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = rev_assigns.desk_viewer
+    refute inspect(rev_assigns.desk_revision.doc.content) =~ rev_secret
+    refute inspect(rev_assigns.desk_revision.form) =~ rev_secret
+
+    # Part B: Open Published view as writer, demote, trigger Copy document before any refresh.
+    promote!(c)
+    {:ok, pub_view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}?perspective=published")
+    assert eventually(fn -> has_element?(pub_view, "[data-desk-published-form]") end)
+    assert render(pub_view) =~ rev_secret
+
+    demote!(c)
+    render_hook(pub_view, "desk-doc-copy", %{})
+    assert_push_event(pub_view, "desk:doc-copied", pub_copied)
+    refute inspect(pub_copied) =~ rev_secret
+    refute inspect(pub_copied) =~ draft_secret
+
+    after_pub_html = render(pub_view)
+    refute after_pub_html =~ rev_secret
+    refute after_pub_html =~ draft_secret
+
+    pub_assigns = :sys.get_state(pub_view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = pub_assigns.desk_viewer
+    refute inspect(pub_assigns.desk_published_view.doc.content) =~ rev_secret
+    refute inspect(pub_assigns.desk_published_view.form) =~ rev_secret
+  end
 end

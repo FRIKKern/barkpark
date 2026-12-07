@@ -126,6 +126,45 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   def recompute_changes(socket), do: changes(socket, socket.assigns[:desk_viewer])
   def recompute_changes(socket, viewer), do: changes(socket, viewer)
 
+  @doc """
+  Re-clamps an already-open `desk_review` assign in memory for `viewer`
+  without querying the store (dropping writer-era reference titles until the
+  next refresh resolves viewer-scoped titles).
+  """
+  def clamp_for_viewer(%{assigns: %{desk_review: %{}} = assigns} = socket, viewer) do
+    assign(socket, :desk_review, clamp_review(assigns, viewer))
+  end
+
+  def clamp_for_viewer(socket, _viewer), do: socket
+
+  @doc "Viewer-clamped projection of `desk_review` for render-time safety."
+  def clamp_review(%{desk_review: %{}, editor_doc: %{} = doc} = assigns, viewer) do
+    schema = assigns[:editor_schema]
+    revisions = (assigns[:desk_history] && assigns.desk_history[:revisions]) || []
+    published = assigns[:desk_published] && assigns.desk_published.doc
+
+    [doc, published | revisions] =
+      Enum.map([doc, published | revisions], fn
+        nil -> nil
+        version -> ViewerClamp.for_viewer(version, schema, viewer)
+      end)
+
+    shown = compare(%{assigns | editor_doc: doc}, published, revisions)
+
+    titles =
+      case assigns[:desk_review] do
+        %{titles: %{} = known, titles_viewer: ^viewer} -> known
+        _ -> %{}
+      end
+
+    shown
+    |> Map.put(:titles, titles)
+    |> Map.put(:titles_viewer, if(titles == %{}, do: nil, else: viewer))
+  end
+
+  def clamp_review(%{desk_review: review}, _viewer), do: review
+  def clamp_review(_assigns, _viewer), do: nil
+
   # The change bars: the top-level fields the draft changed since publish,
   # and where a bar takes you.
   defp changes(socket), do: changes(socket, socket.assigns[:desk_viewer])

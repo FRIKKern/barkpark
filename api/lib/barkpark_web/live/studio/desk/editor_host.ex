@@ -63,6 +63,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.UnpublishDialog
   alias BarkparkWeb.Studio.Desk.ValidationPanel
   alias BarkparkWeb.Studio.Desk.ViewerRestore
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Components
   alias BarkparkWeb.Studio.StudioLive.DocActions
@@ -179,7 +180,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       desk_published: nil,
       desk_published_view: nil,
       desk_changes: nil,
-      desk_review: nil
+      desk_review: nil,
+      desk_row_tags: nil
     )
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
@@ -368,6 +370,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     old_form = assigns[:editor_form] || %{}
 
     doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
+    row_tags = RowTags.capture(raw_doc, doc, old_form, schema, viewer, assigns[:desk_row_tags])
     form = sanitize_form(old_form, raw_doc, doc, schema, viewer)
     form_changed? = form != old_form
 
@@ -380,6 +383,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         other -> other
       end
 
+    desk_revision = RevisionView.clamp_for_viewer(assigns[:desk_revision], schema, viewer)
+
+    desk_published_view =
+      PublishedView.clamp_for_viewer(assigns[:desk_published_view], schema, viewer)
+
+    desk_history = clamp_history(assigns[:desk_history], schema, viewer)
+
     socket
     |> assign(
       editor_doc: doc,
@@ -388,6 +398,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       editor_store_doc: store_doc,
       published_doc: published_doc,
       desk_published: desk_published,
+      desk_history: desk_history,
+      desk_revision: desk_revision,
+      desk_published_view: desk_published_view,
+      desk_row_tags: row_tags,
       object_dialog: nil,
       content_preview_rendered: nil,
       editor_remote_history: nil,
@@ -411,6 +425,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
     )
     |> ReviewChanges.recompute_changes(viewer)
+    |> ReviewChanges.clamp_for_viewer(viewer)
     |> clamp_editor_blocks(doc)
     |> TextConfirmed.redrawn(socket)
   end
@@ -473,6 +488,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   defp clamp_maybe_doc(%{} = doc, schema, viewer), do: ViewerClamp.for_viewer(doc, schema, viewer)
   defp clamp_maybe_doc(other, _schema, _viewer), do: other
+
+  defp clamp_history(%{revisions: revisions} = history, schema, viewer) when is_list(revisions) do
+    %{history | revisions: Enum.map(revisions, &ViewerClamp.for_viewer(&1, schema, viewer))}
+  end
+
+  defp clamp_history(other, _schema, _viewer), do: other
 
   defp clamp_editor_blocks(
          %{assigns: %{editor_blocks: [_ | _], editor_type: type, dataset: dataset}} = socket,
@@ -720,15 +741,37 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
     published_doc = clamp_maybe_doc(assigns[:published_doc], schema, viewer)
 
-    assign(assigns,
-      editor_doc: doc,
-      editor_form: form,
-      editor_store_doc: store_doc,
-      published_doc: published_doc,
-      editor_rt_clash: filter_readable_map(assigns[:editor_rt_clash], schema, viewer, owner_id),
-      editor_text_paused:
-        filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
-    )
+    desk_published =
+      case assigns[:desk_published] do
+        %{doc: %{} = pub} = held -> %{held | doc: ViewerClamp.for_viewer(pub, schema, viewer)}
+        other -> other
+      end
+
+    desk_revision = RevisionView.clamp_for_viewer(assigns[:desk_revision], schema, viewer)
+
+    desk_published_view =
+      PublishedView.clamp_for_viewer(assigns[:desk_published_view], schema, viewer)
+
+    desk_history = clamp_history(assigns[:desk_history], schema, viewer)
+
+    projected =
+      assign(assigns,
+        editor_doc: doc,
+        editor_form: form,
+        editor_store_doc: store_doc,
+        published_doc: published_doc,
+        desk_published: desk_published,
+        desk_history: desk_history,
+        desk_revision: desk_revision,
+        desk_published_view: desk_published_view,
+        editor_rt_clash: filter_readable_map(assigns[:editor_rt_clash], schema, viewer, owner_id),
+        editor_text_paused:
+          filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
+      )
+
+    if is_map(projected[:desk_review]),
+      do: assign(projected, :desk_review, ReviewChanges.clamp_review(projected, viewer)),
+      else: projected
   end
 
   defp project_for_viewer(assigns, _viewer), do: assigns

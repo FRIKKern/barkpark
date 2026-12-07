@@ -151,16 +151,60 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   def published?(assigns), do: match?(%{published?: true}, assigns[:desk_published_view])
 
   @doc """
+  Re-clamps a cached `desk_published_view` assign through `viewer` on demotion,
+  rebuilding its form and clearing any writer-era paper HTML cache.
+  """
+  def clamp_for_viewer(
+        %{doc: %{} = doc} = view,
+        schema,
+        %Barkpark.Content.CallerContext{} = viewer
+      ) do
+    clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+    same_viewer? = match?({_, _, _, _, _, _, _, ^viewer}, view[:key])
+    had_html? = Map.has_key?(view, :html)
+
+    view =
+      view
+      |> Map.put(:doc, clamped)
+      |> Map.put(:form, Content.doc_to_form(clamped, schema))
+      |> then(&if(same_viewer?, do: &1, else: Map.delete(&1, :html)))
+
+    case view[:key] do
+      {dataset, type, id, doc_id, rev, updated_at, has_pub, _old_viewer}
+      when not same_viewer? ->
+        next_viewer = if had_html?, do: {:clamped, viewer}, else: viewer
+        Map.put(view, :key, {dataset, type, id, doc_id, rev, updated_at, has_pub, next_viewer})
+
+      _ ->
+        view
+    end
+  end
+
+  def clamp_for_viewer(view, _schema, _viewer), do: view
+
+  @doc """
   The page's assigns for drawing the Studio's form over the published
   version: its values, locked, no findings, no change bars, the classic form
   with every field and no dialog.
   """
   def shell_assigns(%{desk_published_view: %{doc: doc, form: form}} = assigns) do
+    schema = assigns[:editor_schema]
+
+    {doc, form} =
+      case assigns[:desk_viewer] do
+        %Barkpark.Content.CallerContext{} = viewer ->
+          clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+          {clamped, Content.doc_to_form(clamped, schema)}
+
+        _ ->
+          {doc, form}
+      end
+
     assigns
     |> assign(
       editor_doc: doc,
       editor_form: form,
-      editor_schema: RevisionView.locked(assigns[:editor_schema]),
+      editor_schema: RevisionView.locked(schema),
       editor_mode: :classic,
       validation_errors: %{},
       validation_warnings: %{},
@@ -226,8 +270,10 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   none, the type's "New …" as TanStack's `docTitle` names a document that has
   no version to show.
   """
-  def title(%{desk_published_view: %{published?: true, doc: %{} = doc}} = assigns),
-    do: DocTitle.header(doc, assigns[:editor_schema])
+  def title(%{desk_published_view: %{published?: true, doc: %{} = doc}} = assigns) do
+    schema = assigns[:editor_schema]
+    doc |> ViewerClamp.for_viewer(schema, assigns[:desk_viewer]) |> DocTitle.header(schema)
+  end
 
   def title(%{desk_published_view: %{published?: false}} = assigns) do
     type =

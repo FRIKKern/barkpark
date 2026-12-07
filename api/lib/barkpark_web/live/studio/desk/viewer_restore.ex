@@ -19,7 +19,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.Desk.HistoryPanel
+  alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.ReviewChanges
+  alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -63,13 +66,18 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
 
               schema = assigns[:editor_schema]
               old_form = assigns[:editor_form] || %{}
-              form = restore_form(old_form, old_doc, fresh_doc, schema, previous_viewer)
+              row_tags = assigns[:desk_row_tags]
+
+              form =
+                restore_form(old_form, old_doc, fresh_doc, schema, previous_viewer, row_tags)
+
               form_changed? = form != old_form
 
               restored =
                 socket
                 |> assign(
                   desk_viewer: nil,
+                  desk_row_tags: nil,
                   editor_doc: fresh_doc,
                   editor_is_draft: is_draft,
                   editor_has_published: has_published,
@@ -82,6 +90,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
                   content_preview_rendered: nil
                 )
                 |> ReviewChanges.recompute_changes(nil)
+                |> maybe_refresh_cached_views()
                 |> maybe_refresh_review_panel()
                 |> TextConfirmed.redrawn(socket)
 
@@ -130,7 +139,27 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
 
   defp maybe_refresh_review_panel(socket), do: socket
 
-  defp restore_form(old_form, old_doc, fresh_doc, schema, previous_viewer) do
+  defp maybe_refresh_cached_views(socket) do
+    socket =
+      if is_map(socket.assigns[:desk_history]),
+        do: HistoryPanel.load(socket),
+        else: socket
+
+    socket =
+      if is_map(socket.assigns[:desk_revision]),
+        do: RevisionView.load(socket),
+        else: socket
+
+    if is_map(socket.assigns[:desk_published_view]),
+      do: PublishedView.follow(socket),
+      else: socket
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: cached views were not read again: #{Exception.message(error)}")
+      socket
+  end
+
+  defp restore_form(old_form, old_doc, fresh_doc, schema, previous_viewer, row_tags) do
     fresh_base = Content.doc_to_form(fresh_doc, schema)
     clamped_fresh_base = clamped_form(fresh_doc, schema, previous_viewer)
     old_base = Content.doc_to_form(old_doc, schema)
@@ -148,7 +177,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
           Map.drop(old_form, ["title", "status"])
       end
 
-    merged = ListMerge.merge_map(fresh_base, clamped_fresh_base, redacted_old, old_base)
+    merged =
+      ListMerge.merge_map(fresh_base, clamped_fresh_base, redacted_old, old_base, [], row_tags)
 
     preserve_restored_title(
       merged,

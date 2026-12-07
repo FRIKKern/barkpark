@@ -15020,6 +15020,16 @@ msgstr ""
 msgid "Could not check which documents refer to them. Retry before unpublishing."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/bulk.ex
+#, elixir-autogen, elixir-format
+msgid "Could not check which documents have changes. Retry before publishing."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/bulk.ex
+#, elixir-autogen, elixir-format
+msgid "Could not check which documents are published. Retry before unpublishing."
+msgstr ""
+
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex
 #, elixir-autogen, elixir-format
 msgid "The document is no longer there"

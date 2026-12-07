@@ -129,16 +129,52 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   def missing?(assigns), do: match?(%{missing: true}, assigns[:desk_revision])
 
   @doc """
+  Re-clamps a cached `desk_revision` assign through `viewer` when the desk
+  transitions to a restricted viewer so no writer-era private revision values
+  remain cached or renderable.
+  """
+  def clamp_for_viewer(
+        %{doc: %{} = doc} = rev,
+        schema,
+        %Barkpark.Content.CallerContext{} = viewer
+      ) do
+    clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+    rev = %{rev | doc: clamped, form: Content.doc_to_form(clamped, schema)}
+
+    case rev[:key] do
+      {dataset, type, id, rev_id, _old_viewer} ->
+        %{rev | key: {dataset, type, id, rev_id, viewer}}
+
+      _ ->
+        rev
+    end
+  end
+
+  def clamp_for_viewer(rev, _schema, _viewer), do: rev
+
+  @doc """
   The page's assigns for drawing the Studio's form over the revision: its
   values, no findings, no change bars, the classic form with every field
   and no dialog.
   """
   def shell_assigns(%{desk_revision: %{doc: doc, form: form}} = assigns) do
+    schema = assigns[:editor_schema]
+
+    {doc, form} =
+      case assigns[:desk_viewer] do
+        %Barkpark.Content.CallerContext{} = viewer ->
+          clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+          {clamped, Content.doc_to_form(clamped, schema)}
+
+        _ ->
+          {doc, form}
+      end
+
     assigns
     |> assign(
       editor_doc: doc,
       editor_form: form,
-      editor_schema: locked(assigns[:editor_schema]),
+      editor_schema: locked(schema),
       editor_mode: :classic,
       validation_errors: %{},
       validation_warnings: %{},
