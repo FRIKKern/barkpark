@@ -1,7 +1,7 @@
 /* BarkUI's faces, self-hosted beside this file: Geist for the interface, Geist Mono for code and figures,
-   Source Serif 4 for reading (the paper reader and email). Each is one variable file, Latin only. The tokens that
-   name them (--ui-font-sans, --ui-font-mono, --bark-font-read) are set in css/base.css. Licences: the *-OFL.txt
-   files here (SIL Open Font License 1.1).
+   Source Serif 4 for reading (the paper reader and email). Geist and Geist Mono are Latin subsets. The Source Serif 4
+   variable fonts are the unmodified copies Studio serves. The tokens that name them (--ui-font-sans, --ui-font-mono,
+   --bark-font-read) are set in css/base.css. Licences: the *-OFL.txt files here (SIL Open Font License 1.1).
    Geist's own vertical metrics give a 1.3em text box, taller than the 1.25 lines the parts set, so a label's
    box would reach past its line. The overrides make it 1.15em, as tall as a system sans: the letters stay where
    they were within a fraction of a pixel, and the box no longer reaches into a neighbour's focus halo. */
@@ -27,14 +27,14 @@
 }
 @font-face {
   font-family: "Source Serif 4";
-  src: url("SourceSerif4-Roman-var-latin.woff2") format("woff2");
+  src: url("SourceSerif4Variable-Roman.woff2") format("woff2");
   font-weight: 200 900;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "Source Serif 4";
-  src: url("SourceSerif4-Italic-var-latin.woff2") format("woff2");
+  src: url("SourceSerif4Variable-Italic.woff2") format("woff2");
   font-weight: 200 900;
   font-style: italic;
   font-display: swap;

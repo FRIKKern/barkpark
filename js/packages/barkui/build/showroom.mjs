@@ -29,10 +29,11 @@ export function skinNames(tokensCss) {
 /** What every part's look and proof also rest on; a proof is stale when this moves. */
 export function foundationHash() {
   const check = readdirSync(join(root, 'check')).filter((f) => f.endsWith('.mjs') && f !== 'shots.mjs')
+  const fonts = readdirSync(fontsDir).filter((f) => !f.startsWith('.')).sort()
   return hashFiles([
     ['tokens.css', readFileSync(tokensPath)],
     ['base.css', readFileSync(join(root, 'css', 'base.css'))],
-    ...readdirSync(fontsDir).sort().map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),
+    ...fonts.map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),
     ['ui-sdk', uiSdkVersion],
     ['sheet-waits.mjs', readFileSync(join(root, 'build', 'sheet-waits.mjs'))],
     ...check.map((f) => [`check/${f}`, readFileSync(join(root, 'check', f))]),

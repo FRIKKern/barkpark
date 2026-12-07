@@ -32,6 +32,15 @@ describe('the faces in fonts/', () => {
     expect(readdirSync(fontsDir).filter((f) => f.endsWith('.woff2')).sort()).toEqual([...new Set(named)].sort())
   })
 
+  it('ships the same unmodified Source Serif 4 files as Studio', () => {
+    const studioFontsDir = join(root, '..', '..', '..', 'api', 'priv', 'static', 'fonts')
+    for (const style of ['Roman', 'Italic']) {
+      const file = `SourceSerif4Variable-${style}.woff2`
+      const shipped = readFileSync(join(fontsDir, file))
+      expect(shipped.equals(readFileSync(join(studioFontsDir, file))), file).toBe(true)
+    }
+  })
+
   it('Geist and Geist Mono keep a 1.15em text box, as tall as a system sans', () => {
     for (const b of blocks.filter((x) => /Geist/.test(prop(x, 'font-family')))) {
       expect(prop(b, 'ascent-override')).toBe('92%')
@@ -51,7 +60,7 @@ describe('the faces in fonts/', () => {
   })
 
   it('base.css names each face first in its token, a fallback after it, in the bark-base layer', () => {
-    const layer = base.slice(base.indexOf('@layer bark-base'), base.indexOf('@layer bark-focus'))
+    const layer = base.slice(base.indexOf('@layer bark-base'), base.indexOf('@layer bark-corner'))
     for (const [token, face] of Object.entries(TOKENS)) {
       const value = prop(layer, token)
       expect(value, token).toBeTruthy()
