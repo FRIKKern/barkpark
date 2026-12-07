@@ -280,11 +280,10 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 // api/priv/barkui/tokens.css is one more whole generated file. It must carry
 // every BarkUI skin x {light, dark} under BarkUI's names, and each value must be
 // the same string the Studio region writes for the slot it comes from, so the two
-// can never drift. BarkUI's skins (barkuiSkins) are its own skins in
-// design/barkui-skins/, neutral first as the default, then Barkpark's themes.
-// A skin of BarkUI's own has no Studio region on disk, so these tests build
-// Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
-// read from the module, so a rename on either side reds this test.
+// can never drift. BarkUI uses Barkpark's themes, with Neutral first, and
+// can add skins from design/barkui-skins/. The tests build a Studio region
+// from the same palette for any BarkUI-only skin. The variable names and
+// their Studio sources are listed here so a rename on either side fails.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
 const BARKUI_SOURCES = {
   "--ui-background": "--bg",
