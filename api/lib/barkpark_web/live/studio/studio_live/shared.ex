@@ -656,6 +656,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             editor_doc: saved_doc,
             editor_is_draft: Content.draft?(saved_doc.doc_id),
             editor_form: form,
+            desk_row_tags: nil,
             save_status: "Saved",
             # Kept when a hold puts its own status over "Saved" (`DocUndo`).
             editor_write_landed: true,

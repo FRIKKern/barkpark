@@ -72,6 +72,7 @@
               api_token={assigns[:api_token]}
               workspace={assigns[:current_workspace]}
               tasks?={assigns[:desk_tasks?] == true}
+              desk_uri={assigns[:desk_uri]}
             />
             <span class="logo" aria-hidden="true">{BarkparkWeb.Studio.Desk.ScopeSwitch.brand_initials(assigns[:current_workspace].name)}</span>
             <BarkparkWeb.Studio.Desk.ScopeSwitch.switcher
@@ -131,6 +132,7 @@
         admin?={assigns[:shares_admin?] == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
+        desk_uri={assigns[:desk_uri]}
       />
       <.studio_tabs
         :if={!is_binary(assigns[:desk_base])}
@@ -140,6 +142,7 @@
         admin?={assigns[:shares_admin?] == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
+        desk?={BarkparkWeb.Studio.DeskDefault.on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
       />
     </:tabs>
     <:actions>
@@ -156,6 +159,14 @@
           </form>
           <button phx-click="run-all" class="btn btn-primary btn-sm" style="height:26px;font-size:11px;padding:0 12px;" disabled={assigns[:running]}><%= if assigns[:running], do: gettext("Running…"), else: gettext("Run all") %></button>
         </div>
+        <%!-- The way to the desk from every other Studio page, for the
+              admins the desk admits (`DeskLive`'s gate). --%>
+        <a
+          :if={!is_binary(assigns[:desk_base]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
+          href={BarkparkWeb.Studio.StudioLive.Paths.studio_path(@scope_prefix, ["_desk"], @dataset)}
+          class="btn btn-ghost btn-sm bar-focusable nav-desk"
+          data-test-id="try-desk"
+        >{gettext("Try the new desk")}</a>
         <button
           :if={assigns[:shares_admin?]}
           type="button"
@@ -203,7 +214,10 @@
         <%!-- The desk's Help and resources (`Desk.HelpMenu`), after who is
               here, in the TanStack navbar's order (Tasks, presence, help,
               the user). --%>
-        <BarkparkWeb.Studio.Desk.HelpMenu.menu :if={is_binary(assigns[:desk_base])} />
+        <BarkparkWeb.Studio.Desk.HelpMenu.menu
+          :if={is_binary(assigns[:desk_base])}
+          classic={BarkparkWeb.Studio.StudioLive.Paths.studio_path(assigns[:scope_prefix], [], @dataset)}
+        />
         <BarkparkWeb.Studio.Desk.UserMenu.menu
           :if={is_binary(assigns[:desk_base])}
           current_user={assigns[:current_user]}
@@ -214,7 +228,9 @@
     </:actions>
   </.studio_topbar>
 
-  <.studio_flash flash={@flash} />
+  <%!-- The desk says what an action did as a toast (`Desk.Toasts`), never
+        as this banner. --%>
+  <.studio_flash :if={not is_binary(assigns[:desk_base])} flash={@flash} />
 
   <%!-- The skip link's target: a zero-size focus anchor right before the page
         content, so it lands past the top bar on every Studio page. --%>

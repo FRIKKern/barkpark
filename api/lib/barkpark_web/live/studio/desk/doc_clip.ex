@@ -42,15 +42,19 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [push_event: 3]
 
+  require Logger
+
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.Studio.Desk.DocUndo
   alias BarkparkWeb.Studio.Desk.FieldActions
   alias BarkparkWeb.Studio.Desk.FieldClip
+  alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @copied "desk:doc-copied"
   @toast "desk:field-toast"
@@ -99,12 +103,22 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
     }
 
   @doc "The document's clipboard events: `desk-doc-copy` and `desk-doc-paste`."
-  def handle_event("desk-doc-copy", _params, socket) do
-    case copy(socket.assigns) do
-      nil -> {:noreply, socket}
-      answer -> {:noreply, push_event(socket, @copied, answer)}
+  def handle_event("desk-doc-copy", _params, %{assigns: %{editor_doc: %{}}} = socket) do
+    case fresh_viewer(socket) do
+      {:ok, viewer} ->
+        socket = LiveRefresh.sync_viewer_with_refs(socket, viewer)
+
+        case copy(socket.assigns, viewer) do
+          nil -> {:noreply, socket}
+          answer -> {:noreply, push_event(socket, @copied, answer)}
+        end
+
+      :error ->
+        {:noreply, socket}
     end
   end
+
+  def handle_event("desk-doc-copy", _params, socket), do: {:noreply, socket}
 
   def handle_event("desk-doc-paste", %{"clip" => clip} = params, socket) when is_binary(clip) do
     if PostIdentity.ours?(params, socket) and is_map(socket.assigns[:editor_doc]) and
@@ -118,8 +132,23 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
 
   # ── Copy ────────────────────────────────────────────────────────────────
 
-  defp copy(%{editor_doc: %{}} = assigns) do
-    doc = shown_doc(assigns)
+  defp fresh_viewer(socket) do
+    {:ok, ViewerClamp.viewer(socket)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk doc copy: viewer not asked, the store failed: " <> Exception.message(e)
+      )
+
+      :error
+  end
+
+  defp copy(%{editor_doc: %{}} = assigns, viewer) do
+    doc =
+      assigns
+      |> shown_doc()
+      |> ViewerClamp.for_viewer(assigns[:editor_schema], viewer)
+
     fields = for field <- fields(assigns), do: {field, FieldActions.stored(doc, field["name"])}
 
     if Enum.all?(fields, fn {_field, value} -> FieldClip.empty?(value) end) do
@@ -130,16 +159,30 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
     end
   end
 
-  defp copy(_assigns), do: nil
+  defp copy(_assigns, _viewer), do: nil
 
   @doc """
   The version the pane shows, which a Copy copies, as TanStack's copies what
   is shown: an old revision, the published version, or the open document.
+  Clamped through `desk_viewer` whenever a restricted viewer is active.
   """
-  def shown_doc(assigns), do: shown(assigns).doc
+  def shown_doc(assigns) do
+    doc = shown(assigns).doc
+    ViewerClamp.for_viewer(doc, assigns[:editor_schema], assigns[:desk_viewer])
+  end
 
   @doc "The form drawn from `shown_doc/1`, which says which fields it shows."
-  def shown_form(assigns), do: shown(assigns).form
+  def shown_form(assigns) do
+    case assigns[:desk_viewer] do
+      %Barkpark.Content.CallerContext{} = viewer ->
+        schema = assigns[:editor_schema]
+        doc = ViewerClamp.for_viewer(shown(assigns).doc, schema, viewer)
+        Barkpark.Content.doc_to_form(doc, schema)
+
+      _ ->
+        shown(assigns).form
+    end
+  end
 
   defp shown(assigns) do
     cond do

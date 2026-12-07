@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias Barkpark.Content
   alias Barkpark.Content.TitleDerivation
   alias Barkpark.Structure
+  alias BarkparkWeb.LiveAuth
   alias BarkparkWeb.PreviewDay
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.BulkBar
@@ -37,6 +38,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PaneBuilder
+  alias BarkparkWeb.Studio.StudioLive.Paths
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.AsyncResult
 
   @page 100
@@ -45,23 +48,44 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # again, keeping what is on screen until the new read lands. A read still
   # out is let land (a storm of saves would otherwise restart it for ever,
   # and the pane would never fill); one more read follows it.
+  #
+  # The read is for the pane's own `:viewer`, which only the page's render
+  # writes (`update/2` below): a refresh is queued, so one asked before a
+  # seat cut may run after the page drew this pane for the viewer it is now,
+  # and it must not put the old viewer back (#35937 round 2). The page asks
+  # the viewer afresh and draws the panes with it before its refresh runs
+  # (`LiveRefresh.refresh/1`); a viewer change there drops the read for the
+  # old one and reads for the new.
+  #
+  # `refresh: :retry` is the Retry button of a document pane, routed through
+  # the page so the viewer is asked afresh (`LiveRefresh`): a read already
+  # under way was started by that render, for that viewer, and answers it.
   @impl true
-  def update(%{refresh: _}, socket) do
-    if socket.assigns[:in_flight],
-      do: {:ok, assign(socket, :again, true)},
-      else: {:ok, load(socket)}
+  def update(%{refresh: how}, socket) do
+    cond do
+      socket.assigns[:in_flight] and how == :retry -> {:ok, socket}
+      socket.assigns[:in_flight] -> {:ok, assign(socket, :again, true)}
+      how == :retry -> {:ok, read_async(socket)}
+      true -> {:ok, load(socket)}
+    end
   end
 
   # A pane with this pane's key (a split sibling) asks for its read rather
   # than reading too: answered now, or when the read under way lands.
-  def update(%{share_with: id}, socket) do
+  def update(%{share_with: {id, viewer}}, socket) do
     socket = assign(socket, :sharers, Enum.uniq([id | socket.assigns.sharers]))
-    {:ok, if(socket.assigns.data.loading, do: socket, else: share(socket))}
+
+    {:ok,
+     if(socket.assigns.data.loading || read_viewer(socket.assigns) != viewer,
+       do: socket,
+       else: share(socket)
+     )}
   end
 
-  def update(%{shared: {key, data}}, socket) do
+  def update(%{shared: {key, viewer, data}}, socket) do
     cond do
       key != socket.assigns.data_key -> {:ok, socket}
+      viewer != read_viewer(socket.assigns) -> {:ok, socket}
       # A failure is for a pane still waiting; one that has read since keeps it.
       data.failed && !socket.assigns.in_flight -> {:ok, socket}
       data.failed -> {:ok, socket |> assign(:data, data) |> landed()}
@@ -85,12 +109,15 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   def update(%{list_search_due: due}, socket), do: {:ok, ListSearch.due(socket, due, &load/1)}
 
   def update(assigns, socket) do
+    had_key? = Map.has_key?(socket.assigns, :data_key)
+    before_viewer = if had_key?, do: read_viewer(socket.assigns)
+
     socket =
       socket
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base dataset scope node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
+          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -98,6 +125,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign_new(:bulk_at, fn -> 1 end)
       |> assign_new(:sharers, fn -> [] end)
       |> assign_new(:hint, fn -> nil end)
+      |> assign_new(:viewer, fn -> nil end)
       |> assign_new(:held, fn -> nil end)
       |> assign_new(:frames, fn -> %{} end)
       |> assign_new(:focus, fn -> nil end)
@@ -115,7 +143,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> RowWindow.init()
 
     key = data_key(assigns.pane, assigns.dataset, assigns.node)
-    same? = socket.assigns[:data_key] == key
+    viewer_changed? = had_key? and read_viewer(socket.assigns) != before_viewer
+    same? = socket.assigns[:data_key] == key and not viewer_changed?
+    socket = if viewer_changed?, do: clear_data(socket), else: socket
     # `loading` is nil once the read has landed, so `&&`, not `and`.
     waiting? = same? && socket.assigns.data.loading
     warm = assigns[:warm]
@@ -149,6 +179,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         {:ok, socket |> assign(:data_key, key) |> assign(:data, AsyncResult.loading())}
 
       true ->
+        socket =
+          if viewer_changed?,
+            do: socket |> cancel_async(:load) |> assign(in_flight: false, again: false),
+            else: socket
+
         {:ok, socket |> assign(:data_key, key) |> load()}
     end
   end
@@ -180,6 +215,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   end
 
   @impl true
+  # A document pane's read redacts for its viewer, which the page asks afresh
+  # (the seat may have been cut since the read failed) and hands back with a
+  # `refresh: :retry` (`LiveRefresh`). Any other pane reads at once.
+  def handle_event("retry", _params, %{assigns: %{pane: %{kind: :doc}}} = socket) do
+    send(self(), {:desk_pane_retry_click, socket.assigns.id})
+    {:noreply, socket}
+  end
+
   def handle_event("retry", _params, socket), do: {:noreply, read_async(socket)}
 
   # A list's own controls. They are this pane's state, not the URL's.
@@ -215,14 +258,22 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     do: ListSearch.handle(event, params, socket, &load/1)
 
   @impl true
-  # A read is for the key it was started with. One that lands after the
-  # pane's key has moved on (the pane was put on hold for the editor, or took
-  # a hover's read, and the old read was already on its way) is not this
-  # pane's data: it is dropped, and whoever fills the pane now still does.
-  def handle_async(:load, {:ok, {key, data}}, %{assigns: %{data_key: key}} = socket),
-    do: {:noreply, socket |> adopt(data) |> ListSearch.landed() |> landed()}
+  # A read is for the key and viewer it was started with. One that lands
+  # after the pane's key or viewer has moved on (the pane was put on hold for
+  # the editor, took a hover's read, or its seat was cut) is not this pane's
+  # data: it is dropped without adopting or sharing it.
+  def handle_async(:load, {:ok, {key, viewer, data}}, socket) do
+    cond do
+      key != socket.assigns.data_key ->
+        {:noreply, socket}
 
-  def handle_async(:load, {:ok, {_key, _data}}, socket), do: {:noreply, socket}
+      viewer != read_viewer(socket.assigns) ->
+        {:noreply, landed(socket)}
+
+      true ->
+        {:noreply, socket |> adopt(data) |> ListSearch.landed() |> landed()}
+    end
+  end
 
   # Cancelled because the pane took a hover's read instead: not a failure.
   def handle_async(:load, {:exit, {:shutdown, :cancel}}, socket),
@@ -288,7 +339,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp adopt(socket, data) do
     # The tab title follows the last pane; only the page can set it.
-    send(self(), {:desk_pane_title, socket.assigns.id, data.title})
+    # Include the viewer this read was scoped to so a writer-era announcement
+    # queued across demotion cannot overwrite the restricted title cache.
+    send(self(), {:desk_pane_title, socket.assigns.id, data.title, read_viewer(socket.assigns)})
     socket = tell_titles(socket, doc_titles(socket.assigns.pane, data))
     data = Tree.tree_rows(data, socket.assigns.pane, socket.assigns.node)
     # Which key the result on screen was read for: while the pane reads for
@@ -302,10 +355,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # Hand this pane's read, landed or failed, to the panes that asked for it.
   # After a failure they stay on the list: the read that follows (Retry, or
   # the page's own) is theirs too.
-  defp share(%{assigns: %{sharers: sharers, data_key: key, data: data}} = socket) do
-    for id <- sharers, do: send_update(__MODULE__, id: id, shared: {key, data})
+  defp share(%{assigns: %{sharers: sharers, data_key: key, data: data} = assigns} = socket) do
+    viewer = read_viewer(assigns)
+    for id <- sharers, do: send_update(__MODULE__, id: id, shared: {key, viewer, data})
     if data.failed, do: socket, else: assign(socket, :sharers, [])
   end
+
+  defp clear_data(socket), do: assign(socket, data: AsyncResult.loading(), shown_key: nil)
+
+  # Only document panes redact for a viewer (`read/6`); a list pane's read is
+  # independent of `:viewer`, so a desk viewer change never invalidates it.
+  defp read_viewer(%{pane: %{kind: :doc}, viewer: viewer}), do: viewer
+  defp read_viewer(_assigns), do: nil
 
   # The TanStack Studio's names for a pane: "types", or "doc:<id>".
   defp pane_name(%{kind: :types}), do: "types"
@@ -383,7 +444,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         <FocusMode.button :if={@focus} id={"#{@id}-focus"} index={@index} on={@focus.on} />
         <.link
           :if={@index > 0}
-          patch={Panes.close_from(@panes, @index, @base)}
+          patch={@panes |> Panes.close_from(@index, @base) |> Panes.in_perspective(@panes)}
           class={["dk-close", @pane.kind == :doc && "icon-btn"]}
           aria-label={gettext("Close %{title}", title: title(assigns))}
         >
@@ -506,7 +567,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                     <span :if={!ref.type} class="dk-ref-missing">{ref.title}</span>
                     <.link
                       :if={ref.type}
-                      patch={Panes.open_after(@panes, @index, ref_pane(ref, field.path), @base)}
+                      patch={
+                        @panes
+                        |> Panes.open_after(@index, ref_pane(ref, field.path), @base)
+                        |> Panes.in_perspective(@panes)
+                      }
                       class="dk-ref ref-box ref-row"
                       aria-current={selected?(@panes, @index, ref_pane(ref, field.path)) && "true"}
                       data-desk-ref
@@ -557,6 +622,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   # The title before the read lands: what the URL and the tree already say.
   defp title(%{data: %AsyncResult{ok?: true, result: %{title: title}}}), do: title
+  # A document pane read for a restricted viewer waits for its own redacted
+  # read: a cached hint may hold a writer's or list's unredacted title.
+  defp title(%{pane: %{kind: :doc} = pane, viewer: viewer, node: node})
+       when not is_nil(viewer),
+       do: provisional_title(pane, node)
+
   # What the page already knows (a title its list read): never the bare id.
   defp title(%{hint: hint}) when is_binary(hint) and hint != "", do: hint
   defp title(%{pane: pane, node: node}), do: provisional_title(pane, node)
@@ -626,10 +697,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp selected?(panes, index, next), do: same?(Enum.at(panes, index + 1), next)
 
   # A row opens its pane in the page's perspective (`Panes.with_perspective/2`).
-  defp row_href(panes, index, next, base) do
-    perspective = if match?(%{perspective: :published}, Enum.at(panes, index)), do: :published
-    panes |> Panes.open_after(index, next, base) |> Panes.keep_perspective(perspective)
-  end
+  defp row_href(panes, index, next, base),
+    do: panes |> Panes.open_after(index, next, base) |> Panes.in_perspective(panes)
 
   # Whether the list's "Create new" is offered: its read is in and allows it.
   defp creatable?(%{data: data}), do: data.ok? and data.result[:creatable] == true
@@ -769,7 +838,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     data =
       case assigns.node do
         nil -> %{title: title(assigns), note: gettext("This list is not on the desk.")}
-        node -> %{title: title(assigns), entries: node_entries(node)}
+        node -> %{title: title(assigns), entries: node_entries(node, link_opts(assigns))}
       end
 
     assign(socket, :data, AsyncResult.ok(data))
@@ -777,7 +846,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   # An earlier pane reads the same thing: ask it, so the two cost one read.
   defp load(%{assigns: %{follows: leader}} = socket) when is_binary(leader) do
-    send_update(__MODULE__, id: leader, share_with: socket.assigns.id)
+    send_update(__MODULE__,
+      id: leader,
+      share_with: {socket.assigns.id, read_viewer(socket.assigns)}
+    )
 
     socket
     |> assign(:in_flight, true)
@@ -786,12 +858,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp load(socket), do: read_async(socket)
 
-  # The read, with the key the pane had when it was started.
-  defp keyed(%{assigns: %{data_key: key}}, read), do: fn -> {key, read.()} end
+  # The read, with the key and viewer the pane had when it was started.
+  defp keyed(%{assigns: %{data_key: key} = assigns}, read) do
+    viewer = read_viewer(assigns)
+    fn -> {key, viewer, read.()} end
+  end
 
   defp read_async(socket) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
     %{panes: panes, index: index, limit: limit, sort: sort} = socket.assigns
+    scope = with_viewer(scope, read_viewer(socket.assigns))
     pane = with_query(pane, panes, index, limit, sort)
     # A list being searched reads the search instead of its rows.
     q = pane.kind == :list && ListSearch.term(socket.assigns.q)
@@ -850,9 +926,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # one, titled or not. One made-up divider stays: the one that closes a
   # titled section (Sanity's Settings: its title, its singletons, then a
   # plain line before the next row).
+  #
+  # A plugin link's row is a plain link to the plugin's page, as the old
+  # Studio's (`PaneBuilder.list_items/2`): its flat href made canonical for
+  # the scope (`Paths.plugin_link_href/2`), and left out for a viewer the
+  # page's `:ops` gate would bounce (`LiveAuth.ops_gated_path?/1`).
   @doc false
-  def node_entries(node) do
+  def node_entries(node, opts \\ []) do
+    prefix = Keyword.get(opts, :scope_prefix, "")
+    ops? = Keyword.get(opts, :ops?, true)
+
     node
+    |> Map.update!(:items, fn items -> Enum.reject(items || [], &bounced_link?(&1, ops?)) end)
     |> Tree.rows()
     |> Enum.map_reduce(false, fn
       %{type: :divider, title: title}, _in_titled when is_binary(title) ->
@@ -861,6 +946,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       %{type: :divider} = item, in_titled ->
         {if(in_titled or not synthesized_divider?(item), do: :divider), false}
 
+      %{type: :plugin_link} = item, in_titled ->
+        href = Paths.plugin_link_href(prefix, item.filter)
+        {%{title: item.title || item.id, next: nil, href: href}, in_titled}
+
       item, in_titled ->
         {%{title: item.title || item.id, next: Tree.opens(item)}, in_titled}
     end)
@@ -868,17 +957,55 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     |> Enum.reject(&is_nil/1)
   end
 
+  defp bounced_link?(%{type: :plugin_link, filter: href}, false),
+    do: LiveAuth.ops_gated_path?(href)
+
+  defp bounced_link?(_item, _ops?), do: false
+
+  defp link_opts(assigns),
+    do: [scope_prefix: assigns[:scope_prefix] || "", ops?: assigns[:ops?] != false]
+
   defp synthesized_divider?(%{type: :divider, title: nil, id: "div-" <> n}),
     do: n != "" and String.match?(n, ~r/^\d+$/)
 
   defp synthesized_divider?(_), do: false
 
-  @doc false
-  def read(%{kind: :list, type: type, search: q}, node, dataset, scope, provisional)
-      when is_binary(q),
-      do: ListSearch.read(type, q, node, dataset, scope, provisional)
+  @doc "`scope` with the viewer a read redacts for (`read/5`), when there is one."
+  def with_viewer(scope, nil), do: scope
+  def with_viewer(scope, viewer), do: [{:viewer, viewer} | scope]
 
-  def read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional) do
+  @doc """
+  The reader. `scope` may carry `viewer:` (`ViewerClamp.viewer/1`, asked by
+  whoever starts the read): a document pane's fields, and the document a
+  hover hands to the editor, are then redacted for that viewer
+  (task-27aec1c173c4e45d). It is taken off before the scope is used.
+  """
+  def read(pane, node, dataset, scope, provisional) do
+    {viewer, scope} = Keyword.pop(scope, :viewer)
+    read(pane, node, dataset, scope, provisional, viewer)
+  end
+
+  defp read(
+         %{kind: :list, type: type, search: q} = pane,
+         node,
+         dataset,
+         scope,
+         provisional,
+         _viewer
+       )
+       when is_binary(q),
+       do:
+         ListSearch.read(
+           type,
+           q,
+           node,
+           dataset,
+           scope,
+           provisional,
+           pane[:perspective] || :drafts
+         )
+
+  defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, _viewer) do
     rows = pane[:query] && Rows.read(type, pane.query, dataset, scope, node)
 
     case rows || Content.resolve_schema(type, dataset, scope) do
@@ -907,13 +1034,14 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     end
   end
 
-  def read(%{kind: :doc, id: id, type: type} = pane, _node, dataset, scope, provisional) do
+  defp read(%{kind: :doc, id: id, type: type} = pane, _node, dataset, scope, provisional, viewer) do
     # A followed document with no `type=` in the URL: its type is looked up.
     type = (pane[:untyped] && Refs.type_of(id, dataset, scope)) || type
 
     with {:ok, schema} <- Content.resolve_schema(type, dataset, scope),
-         {%{} = doc, draft?, published?} = fetched <-
-           Content.fetch_doc_with_draft(type, id, dataset, scope) do
+         {%{} = raw, draft?, published?} <- Content.fetch_doc_with_draft(type, id, dataset, scope) do
+      doc = ViewerClamp.for_viewer(raw, schema, viewer)
+      fetched = {doc, draft?, published?}
       # The state is the header's pills, as the edit pane's, not a row.
       %{
         # Named as its editor names it (`DocTitle.header/2`), so a document
@@ -924,7 +1052,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         published?: published?,
         # What the footer says: "Edited 5m ago" or "Last published 2h ago".
         edited: %{updated_at: doc.updated_at, status: Map.get(doc, :status)},
-        fields: fields(doc, schema, dataset, scope),
+        fields: fields(doc, schema, dataset, scope, viewer),
         # The editor reads the same (`PaneBuilder`): a hover hands it on.
         editor_doc: {{type, id}, fetched}
       }
@@ -972,8 +1100,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       Content.published_id(doc.doc_id)
   end
 
-  defp fields(doc, schema, dataset, scope) do
-    refs = Refs.resolve(doc, schema, dataset, scope)
+  defp fields(doc, schema, dataset, scope, viewer) do
+    refs = Refs.resolve(doc, schema, dataset, with_viewer(scope, viewer))
 
     for %{"name" => name} = field <- schema.fields || [] do
       title = field["title"] || name

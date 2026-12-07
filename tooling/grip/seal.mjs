@@ -94,7 +94,7 @@
 // (the git rev-parse probes, relative --ledger paths), and still refuses
 // (exit 2) rather than manufacture a finding from a scratch directory.
 
-import { spawnSync } from "node:child_process";
+import { spawnFixed } from "./exec.mjs";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -157,7 +157,7 @@ const fail = (what, c) => { throw new Infra(`${what}: ${c.klass} — ${c.detail}
 function runJson(file, args, what, attempts = 3) {
   let last = null;
   for (let i = 0; i < attempts; i++) {
-    const r = spawnSync(file, args, { encoding: "utf8", maxBuffer: 128 * 1024 * 1024, timeout: 60000 });
+    const r = spawnFixed(file, args, { encoding: "utf8", maxBuffer: 128 * 1024 * 1024, timeout: 60000 });
     last = classifyJson(classifyRun(r), r.stdout || "");
     if (last.klass === RUN_CLASS.CLEAN && last.json && !last.json.error) return last.json;
     if (last.json && last.json.error) last = { klass: RUN_CLASS.INFRA, detail: `server said ${last.json.error.code || "error"}` };
@@ -408,12 +408,12 @@ export function main(argv = process.argv.slice(2), out = console.log) {
   let code = 2;
   try {
     // cwd assertion FIRST. A refusal here is exit 2, never a manufactured finding.
-    const rp = spawnSync("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+    const rp = spawnFixed("git", ["-C", repo, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
     const rpc = classifyRun(rp);
     if (rpc.klass !== RUN_CLASS.CLEAN) fail(`repo assertion on ${repo}`, rpc);
     const top = rp.stdout.trim();
     process.chdir(top);
-    const head = spawnSync("git", ["-C", top, "rev-parse", "--short", "HEAD"], { encoding: "utf8" });
+    const head = spawnFixed("git", ["-C", top, "rev-parse", "--short", "HEAD"], { encoding: "utf8" });
     const sha = classifyRun(head).klass === RUN_CLASS.CLEAN ? head.stdout.trim() : "(unknown)";
 
     let fx = null;

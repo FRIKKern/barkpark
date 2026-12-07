@@ -5,7 +5,9 @@
 //
 // - a form input's name is sent as TanStack's path: `doc[title]` is `title`,
 //   `doc[meta].label` is `meta.label`, an array row is named by its `_key`;
-// - a rich text (no name of its own) is named by the input around it;
+// - a rich text (no name of its own) is named by the input around it, a
+//   canvas with no input by its `data-field`, and never by an input outside
+//   its own field (`.editor-field`);
 // - one send per 250 ms, the last focus kept; a repeat is not sent; leaving
 //   the form sends nil; a live navigation sends the focus again;
 // - the editing pane's `data-desk-path` is jumped to once per document and
@@ -50,6 +52,10 @@ doc.body.innerHTML = `<div id="desk-panes">
           <input type="text" id="row-1-rt" name="doc[meta].rows[1].rt" />
         </li>
       </ul>
+      <div class="editor-field" id="f-story">
+        <div data-field="story"><div id="story-canvas" contenteditable="true" tabindex="0"></div></div>
+      </div>
+      <div class="editor-field"><div id="widget" tabindex="0"></div></div>
       <input type="text" id="bare" name="other" />
     </form>
   </section>
@@ -103,6 +109,16 @@ assert.equal(pushes.length, 2, "a repeat is sent");
 $("body-canvas").focus();
 await wait(320);
 assert.deepEqual(sentPaths().at(-1), "body");
+
+// A canvas with no input (the desk's body) is named by its `data-field`.
+$("story-canvas").focus();
+await wait(320);
+assert.equal(sentPaths().at(-1), "story");
+
+// A widget with nothing that names it: no path, never another field's input.
+$("widget").focus();
+await wait(320);
+assert.deepEqual(pushes.at(-1), ["desk-presence-field", { doc: "post-03", path: null }]);
 
 // Out of the form (the list's search box): nil.
 $("desk-search").focus();

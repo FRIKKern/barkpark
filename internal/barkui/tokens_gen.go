@@ -1208,8 +1208,8 @@ var footerRule = footerSpec{Key: "ink", KeyBold: true, Words: "quiet", Separator
 
 // The knit silhouettes, per corner (design/barkui-tui.json knit).
 var edgedShapes = map[Corner]shape{
-	"soft":   {Top: row{" ▄", "─", "▄ "}, Side: [2]string{"▏", "▕"}, Bottom: row{" ▀", "─", "▀ "}},
-	"stitch": {Top: row{"▗", "─", "▖"}, Side: [2]string{"│", "│"}, Bottom: row{"▝", "─", "▘"}},
+	"soft":   {Top: row{" ", "─", " "}, Side: [2]string{"│", "│"}, Bottom: row{" ", "─", " "}},
+	"stitch": {Top: row{" ", "─", " "}, Side: [2]string{"│", "│"}, Bottom: row{" ", "─", " "}},
 	"round":  {Top: row{" ▁▄", "─", "▄▁ "}, Side: [2]string{"▏", "▕"}, Bottom: row{" ▔▀", "─", "▀▔ "}},
 	"square": {Top: row{"┌", "─", "┐"}, Side: [2]string{"│", "│"}, Bottom: row{"└", "─", "┘"}},
 }

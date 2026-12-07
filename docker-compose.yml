@@ -280,6 +280,7 @@ services:
       - BARKPARK_SYNC_WORKSPACE
       # Sites / templates / sharing
       - BARKPARK_NODE_TEMPLATE_DIR
+      - BARKPARK_SANDBOX_HOST
       - BARKPARK_SHARES
       - BARKPARK_SHARE_HOST
       - BARKPARK_SHARE_LAN

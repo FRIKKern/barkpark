@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Router.Plugins do
   | `:public_root` | `:public_root`        | `pipe_through :browser`; macro emits a per-route `live_session` with the spec's `root_layout:` |
   | `:public_api` | `:public_api`          | `pipe_through :public_api` (JSON, NO auth, `PublicCors`; controller routes), under `/v1/plugins` |
   | `:github_webhook` | `:github_webhook`  | `pipe_through :github_webhook` (JSON + `GithubWebhookSignature` HMAC gate; controller routes), under `/v1/plugins` |
+  | `:browser_root` | `:browser_root`    | the top-level `:public_root` block's pipeline (`:browser` session and CSRF, plus the reader's noindex), controller routes under `/a/` only; the controller replaces the CSP |
 
   The `:ingest` bucket gates controller routes with the shared-secret ingest
   token (`RequireIngestToken`) instead of an `api_tokens` bearer — for ingest
@@ -181,6 +182,9 @@ defmodule BarkparkWeb.Router.Plugins do
                            own live_session applying that layout)
     * `:github_webhook`  — routes that opted in to `auth: :github_webhook`
                            (HMAC-gated inbound GitHub webhook, under `/v1/plugins`)
+    * `:browser_root`    — routes that opted in to `auth: :browser_root`
+                           (top-level browser session; CONTROLLER routes under a
+                           reserved prefix only, see `@browser_root_prefixes`)
 
   Reads `Barkpark.Plugins.Registry.collect_routes/1` at compile time
   and filters by the requested scope. The caller is responsible for
@@ -188,8 +192,16 @@ defmodule BarkparkWeb.Router.Plugins do
   `pipe_through` host-router block — see the moduledoc table.
   """
   defmacro plugin_routes(opts \\ []) do
-    scope = Keyword.get(opts, :scope, :admin)
+    case Keyword.get(opts, :scope, :admin) do
+      # Several buckets at ONE callsite share its scope and pipeline (the
+      # top-level `:public_root` block also carries `:browser_root`), so a new
+      # bucket costs no new block in a router that may not grow.
+      scopes when is_list(scopes) -> {:__block__, [], Enum.map(scopes, &routes_for_scope/1)}
+      scope -> routes_for_scope(scope)
+    end
+  end
 
+  defp routes_for_scope(scope) do
     unless scope in [
              :admin,
              :ops,
@@ -202,10 +214,11 @@ defmodule BarkparkWeb.Router.Plugins do
              :ingest,
              :public_root,
              :public_api,
-             :github_webhook
+             :github_webhook,
+             :browser_root
            ] do
       raise ArgumentError,
-            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook, got #{inspect(scope)}"
+            "plugin_routes(scope: ...) requires :admin | :ops | :public | :api | :token | :token_root | :session_token_root | :ticket_key | :ingest | :public_root | :public_api | :github_webhook | :browser_root, got #{inspect(scope)}"
     end
 
     ctx = %{scope: scope, phase: :compile}
@@ -214,6 +227,8 @@ defmodule BarkparkWeb.Router.Plugins do
       ctx
       |> Barkpark.Plugins.Registry.collect_routes()
       |> Enum.filter(&route_in_scope?(&1, scope))
+
+    if scope == :browser_root, do: Enum.each(routes, &check_browser_root!/1)
 
     case Enum.map(routes, &emit_route_ast/1) do
       # No plugin contributes to this bucket — emit nothing at all, so the
@@ -234,6 +249,36 @@ defmodule BarkparkWeb.Router.Plugins do
           end
         end
     end
+  end
+
+  # ── The :browser_root bucket's shape ─────────────────────────────────
+  #
+  # `:browser_root` mounts at the host's TOP level, ahead of core routes such
+  # as `/finder`, `/status`, `/v1/**` and `/w/:ws/**`. A plugin route there
+  # could silently shadow one of them, so the bucket takes only CONTROLLER
+  # routes whose path starts with a prefix core reserves for it. Anything
+  # else fails the router's compile, naming the spec.
+  @browser_root_prefixes ["/a/"]
+
+  @doc "The path prefixes a `:browser_root` route may use."
+  def browser_root_prefixes, do: @browser_root_prefixes
+
+  @doc false
+  def check_browser_root!({verb, path, _mod, _action, _opts} = spec)
+      when verb in [:get, :post, :put, :delete, :patch] and is_binary(path) do
+    unless Enum.any?(@browser_root_prefixes, &String.starts_with?(path, &1)) do
+      raise ArgumentError,
+            "a :browser_root route must start with one of #{inspect(@browser_root_prefixes)}, " <>
+              "got #{inspect(spec)}"
+    end
+
+    :ok
+  end
+
+  def check_browser_root!(spec) do
+    raise ArgumentError,
+          "a :browser_root route must be a controller route (get/post/put/delete/patch), " <>
+            "got #{inspect(spec)}"
   end
 
   # ── Scope filtering ─────────────────────────────────────────────────

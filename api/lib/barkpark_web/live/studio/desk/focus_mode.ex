@@ -122,7 +122,7 @@ defmodule BarkparkWeb.Studio.Desk.FocusMode do
         <button
           type="button"
           class="dk-crumb"
-          phx-click={JS.patch(Panes.to_path(Enum.take(@chain, view.index + 1), @base))}
+          phx-click={JS.patch(@chain |> Enum.take(view.index + 1) |> Panes.to_path(@base) |> Panes.in_perspective(@chain))}
         >
           {@titles[view.id] || view.title}
         </button>

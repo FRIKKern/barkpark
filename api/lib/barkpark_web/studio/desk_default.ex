@@ -66,6 +66,15 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   end
 
   @doc """
+  True when a mounted page's Structure tab and studio root open the desk: the
+  mounted workspace's switch is on and the page's admin seat holds
+  (`shares_admin?`, the desk's own gate, already read at mount).
+  """
+  @spec page_desk?(map()) :: boolean()
+  def page_desk?(assigns) when is_map(assigns),
+    do: on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true
+
+  @doc """
   On `StudioLive`'s own mount (not the desk's, which mounts it too): when the
   workspace's switch is on and the page's admin seat holds (`shares_admin?`,
   the desk's own gate), the first `handle_params` sends an old-shape document
@@ -74,7 +83,7 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   """
   @spec attach_doc_redirect(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
   def attach_doc_redirect(%{view: BarkparkWeb.Studio.StudioLive, assigns: assigns} = socket) do
-    if on?(assigns[:current_workspace]) and assigns[:shares_admin?] == true,
+    if page_desk?(assigns),
       do: attach_hook(socket, @doc_hook, :handle_params, &doc_redirect/3),
       else: socket
   end

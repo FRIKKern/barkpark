@@ -17,23 +17,39 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   import Phoenix.Component, only: [assign: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Refs
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc "The socket with `desk_item_refs` following the editor's buffer."
   def follow(%{assigns: %{editor_schema: %{} = schema, dataset: dataset} = assigns} = socket)
       when is_binary(dataset) do
-    ids = ids(assigns[:editor_form], schema)
+    case ids(assigns[:editor_form], schema) do
+      [] ->
+        if assigns[:desk_item_ref_ids] == [] and assigns[:desk_item_refs] == %{} do
+          socket
+        else
+          socket
+          |> assign(:desk_item_ref_ids, [])
+          |> assign(:desk_item_ref_viewer, nil)
+          |> assign(:desk_item_refs, %{})
+        end
 
-    cond do
-      ids == assigns[:desk_item_ref_ids] ->
-        socket
+      ids ->
+        viewer = ViewerClamp.viewer(socket)
 
-      ids == [] ->
-        socket |> assign(:desk_item_ref_ids, []) |> assign(:desk_item_refs, %{})
+        if ids == assigns[:desk_item_ref_ids] and
+             Map.get(assigns, :desk_item_ref_viewer, :unset) == viewer do
+          socket
+        else
+          scope = PaneComponent.with_viewer(assigns[:scope] || [], viewer)
+          titles = Refs.titles(ids, dataset, scope)
 
-      true ->
-        titles = Refs.titles(ids, dataset, assigns[:scope] || [])
-        socket |> assign(:desk_item_ref_ids, ids) |> assign(:desk_item_refs, titles)
+          socket
+          |> assign(:desk_item_ref_ids, ids)
+          |> assign(:desk_item_ref_viewer, viewer)
+          |> assign(:desk_item_refs, titles)
+        end
     end
   end
 
@@ -61,6 +77,23 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   end
 
   def ids(_form, _schema), do: []
+
+  @doc """
+  The document types the reference subfields inside object arrays of `schema`
+  can point at, or `:any` when one names no target type.
+  """
+  @spec target_types(map()) :: MapSet.t(String.t()) | :any
+  def target_types(schema) do
+    fields =
+      for %{"type" => type, "of" => of} <- Map.get(schema, :fields) || [],
+          type in ["arrayOf", "array"],
+          %{"fields" => subfields} <- List.wrap(of),
+          is_list(subfields),
+          %{"type" => "reference"} = field <- subfields,
+          do: field
+
+    Refs.target_types(%{fields: fields})
+  end
 
   defp member([one], _item), do: one
 

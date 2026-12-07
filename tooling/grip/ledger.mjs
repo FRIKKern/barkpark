@@ -80,7 +80,7 @@
 //
 // node: builtins only, no dependencies, no side effect on import.
 
-import { execFileSync } from "node:child_process";
+import { execFixed } from "./exec.mjs";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
@@ -1321,7 +1321,7 @@ function selftest() {
 // bound. This stops accidents, staleness and sloppiness — not a determined
 // forger. Authorship is out of jurisdiction.
 function shellNow() {
-  return execFileSync("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
+  return execFixed("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
 }
 
 // RUN_ID is a filename fragment and rejects `:` — so the raw `date -u` string

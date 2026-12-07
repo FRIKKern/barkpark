@@ -2015,11 +2015,11 @@ defmodule BarkparkWeb.Router do
   # on_mount gate — these are public read surfaces and the plugin scopes its
   # own data. Same no-alias rationale as the other plugin scopes — plugin LV
   # modules are fully qualified. Expands to nothing until a plugin contributes
-  # a `:public_root` route.
+  # a `:public_root` route (or a `:browser_root` controller, which replaces the CSP).
   scope "/" do
     pipe_through([:browser, :paper_reader_csp, :reader_noindex, :paper_revision_headers])
 
-    plugin_routes(scope: :public_root)
+    plugin_routes(scope: [:public_root, :browser_root])
   end
 
   # A public page with no workspace speaks the browser's language (the finder;
