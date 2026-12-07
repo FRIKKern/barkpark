@@ -16,7 +16,8 @@
 //     and at least STEP_L in OKLCH lightness. The step is fixed; the label
 //     gives way (design/emit/barkui-surfaces.mjs walks it to 4.5:1 on all three).
 //   - A state keeps its fill's colour: a soft fill's states keep its OKLCH hue
-//     within 1 degree and at least SOFT_FLOOR chroma; a coloured primary
+//     within 1 degree and at least SOFT_FLOOR chroma, with a stronger floor
+//     for pressed (pressedSoftChromaFloor); a coloured primary
 //     fill's keep its hue within 1 degree; a grey muted fill's, and a neutral
 //     primary fill's (ink, under NEUTRAL chroma, whose hue is not stable once
 //     painted to 8 bits), gain at most GREY_GAIN chroma.
@@ -36,6 +37,11 @@ export const STEP = 1.12;
 export const STEP_L = 0.03;
 export const STATE_GROUND = 1.1;
 export const SOFT_FLOOR = 0.016;
+// Minimum OKLCH chroma for a pressed soft fill, measured after 8-bit rounding.
+// Near white the sRGB gamut narrows, so cap the floor at 38% of the remaining
+// lightness to white. Evergreen's light fills clear this and fjord's pale
+// warning, danger and info need a stronger tint.
+export const pressedSoftChromaFloor = (L) => Math.min(0.045, 0.38 * (1 - L));
 export const GREY_GAIN = 0.002;
 // A fill under this OKLCH chroma is a grey: its hue is noise.
 export const NEUTRAL = 0.02;
@@ -76,10 +82,14 @@ function twoSteps(kind, rest, ground, dir, solid) {
   const out = [];
   let from = paint(rest);
   for (let k = 0; k < 2; k++) {
+    const pressedSoft = kind === "soft" && k === 1;
+    const fromL = srgbToOklch(from).L;
     let step = null;
-    for (let x = srgbToOklch(from).L + dir * 0.0005; x >= 0 && x <= 1; x += dir * 0.0005) {
+    for (let x = fromL + dir * 0.0005; x >= 0 && x <= 1; x += dir * 0.0005) {
       const c = paint(oklchToSrgb(x, chromaAt(r, solid, x), r.h));
-      if (contrast(c, from) < STEP || Math.abs(srgbToOklch(c).L - srgbToOklch(from).L) < STEP_L) continue;
+      const { L, C } = srgbToOklch(c);
+      if (contrast(c, from) < STEP || Math.abs(L - fromL) < STEP_L) continue;
+      if (pressedSoft && C < pressedSoftChromaFloor(L)) continue;
       if (keepsColour(kind, rest, c)) { step = c; break; }
     }
     if (!step || contrast(step, ground) < STATE_GROUND) return null;

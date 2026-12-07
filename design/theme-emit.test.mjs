@@ -18,7 +18,7 @@ import { BARKUI_DEFAULT_SKIN, barkuiSkins } from "./emit/barkui.mjs";
 import { DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
-import { stepsFor } from "./emit/barkui-states.mjs";
+import { pressedSoftChromaFloor, stepsFor } from "./emit/barkui-states.mjs";
 import { contrast, hexToRgb, hslToHex, maxChroma, oklchToSrgb, parseColor, rgbToHex, srgbToOklch, toHslTriplet } from "./derive.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -786,6 +786,27 @@ test("BarkUI sheet: every control fill has a visible hover and pressed state tha
     }
   });
   assert.deepEqual(misses, []);
+});
+
+test("BarkUI sheet: pressed soft fills stand far enough from grey to read as their tone", async (t) => {
+  const bySkinAndMode = new Map();
+  eachSurface((at, mode, surface, get) => {
+    const group = at.slice(0, at.lastIndexOf("/"));
+    if (!bySkinAndMode.has(group)) bySkinAndMode.set(group, []);
+    const misses = bySkinAndMode.get(group);
+    for (const tone of TONES) {
+      const pressed = paint(get(`${tone}-soft-pressed`));
+      const { L, C } = srgbToOklch(pressed);
+      const floor = pressedSoftChromaFloor(L);
+      if (C < floor) {
+        const hex = rgbToHex(pressed.map((channel) => Math.round(channel * 255)));
+        misses.push(`${surface}/${tone}: ${hex} has chroma ${C.toFixed(4)}, under ${floor.toFixed(4)}`);
+      }
+    }
+  });
+  for (const [group, misses] of bySkinAndMode) {
+    await t.test(group, () => assert.deepEqual(misses, []));
+  }
 });
 
 // The main action is the skin's primary, one colour per skin (neutral's is its
