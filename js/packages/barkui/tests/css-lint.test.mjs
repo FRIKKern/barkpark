@@ -137,8 +137,24 @@ describe('lintPartCss', () => {
     for (const prop of ['color', 'background', 'border-color', 'fill', 'box-shadow'])
       expect(lintPartCss(`a { ${prop}: var(--active-tab-left); }`).join(), prop).toMatch(new RegExp(`line 1: ${prop} reads --active-tab-left, a place UI SDK writes on a piece; a colour reads only`))
   })
-  it('takes the places it allows from check/placement.mjs SLOTS itself: every custom property a slot names, and no other', () => {
-    expect([...PLACE_VARIABLES].sort()).toEqual(SLOTS.flatMap((s) => s.writes.map((w) => w.property)).filter((p) => p.startsWith('--')).sort())
+  it('refuses a time place as a length', () => {
+    expect(lintPartCss('a { left: var(--hold-delay); }')).toEqual([
+      expect.stringContaining('line 1: left reads --hold-delay'),
+    ])
+  })
+  it('allows the slider percentages as places', () => {
+    const css = `ui-slider-indicator {
+      inset-inline-start: var(--slider-indicator-start);
+      width: var(--slider-indicator-size);
+    }
+    ui-slider-thumb { left: var(--slider-thumb-position); }`
+    expect(lintPartCss(css)).toEqual([])
+  })
+  it('takes only custom properties with pixel lengths or percentages from SLOTS', () => {
+    const places = SLOTS.flatMap((slot) => slot.writes)
+      .filter(({ property, values }) => property.startsWith('--') && values.every((value) => ['{px}px', '{p}%'].includes(value)))
+      .map(({ property }) => property)
+    expect([...PLACE_VARIABLES].sort()).toEqual(places.sort())
   })
 
   // R2: every view part.css can target is one the check renders.
