@@ -46,6 +46,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.EditorBuild
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.FieldActions
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.FrameHead
   alias BarkparkWeb.Studio.Desk.HoverRead
@@ -688,6 +689,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-field-" <> _ = event, params, socket),
     do: FieldActions.handle_event(event, params, socket)
 
+  # A field's comment composer's send (`FieldComments`).
+  def handle_event("desk-comment-post" = event, params, socket),
+    do: FieldComments.handle_event(event, params, socket)
+
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),
     do: DocClip.handle_event(event, params, socket)
@@ -1081,6 +1086,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       data-desk-expand={gettext("Expand %{title}", title: "%{title}")}
       data-desk-resize={gettext("Resize pane")}
       data-desk-field-actions={BarkparkWeb.StaticAssets.path("bp-desk-field-actions.js")}
+      data-desk-comments={BarkparkWeb.StaticAssets.path("bp-desk-comments.js")}
       data-desk-doc-clip={BarkparkWeb.StaticAssets.path("bp-desk-doc-clip.js")}
       data-desk-tags={BarkparkWeb.StaticAssets.path("bp-desk-tags.js")}
       data-desk-codelist={BarkparkWeb.StaticAssets.path("bp-desk-codelist.js")}
