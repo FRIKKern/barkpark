@@ -27,7 +27,10 @@ function html(props: Partial<BarkparkImageProps>): string {
   )
 }
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllEnvs()
+})
 
 describe('BarkparkImage on the reference image shape', () => {
   it("renders the dataset's image route from asset._ref", () => {
@@ -44,22 +47,34 @@ describe('BarkparkImage on the reference image shape', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
-  it('renders nothing without a dataset, and never reports a missing baseUrl', () => {
+  it('an expanded asset.url renders without a dataset or a warning', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const expanded: ImageAsset = {
+      asset: { _ref: `image-${SHA1}-1440x813-jpg`, url: '/media/files/x.jpg' },
+    }
+    expect(html({ asset: expanded, baseUrl: base })).toContain(`src="${base}/media/files/x.jpg"`)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('warns once in development when the dataset prop is missing', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onMissingBaseUrl = vi.fn()
-    expect(html({ baseUrl: base, pathPrefix: scope, onMissingBaseUrl })).toBe('')
+    const props = { baseUrl: base, pathPrefix: scope, onMissingBaseUrl }
+
+    vi.stubEnv('NODE_ENV', 'production')
+    expect(html(props)).toBe('')
+    expect(warn).not.toHaveBeenCalled()
+
+    vi.stubEnv('NODE_ENV', 'development')
+    expect(html(props)).toBe('')
+    expect(html(props)).toBe('')
+    expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('dataset prop'))
     expect(onMissingBaseUrl).not.toHaveBeenCalled()
   })
 
   it('renders nothing for a ref that names another dataset', () => {
     const cross: ImageAsset = { asset: { _ref: `image-${SHA1}-1440x813-jpg`, _dataset: 'staging' } }
     expect(html({ asset: cross, baseUrl: base, pathPrefix: scope, dataset: 'production' })).toBe('')
-  })
-
-  it('an expanded asset.url renders without a dataset', () => {
-    const expanded: ImageAsset = {
-      asset: { _ref: `image-${SHA1}-1440x813-jpg`, url: '/media/files/x.jpg' },
-    }
-    expect(html({ asset: expanded, baseUrl: base })).toContain(`src="${base}/media/files/x.jpg"`)
   })
 
   it('the legacy {url, assetId} value renders as before', () => {

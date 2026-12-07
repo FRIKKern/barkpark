@@ -8,6 +8,8 @@ import type { ComponentType, ReactElement } from 'react'
 import { imageUrl } from '@barkpark/core'
 import type { RenditionPreset } from '@barkpark/core'
 
+declare const process: { env: { NODE_ENV?: string } }
+
 /** Unresolved reference to an image asset (the default shape in stored documents). */
 export interface ImageAssetRef {
   _ref: string
@@ -97,9 +99,9 @@ export interface BarkparkImageProps {
   pathPrefix?: string
   /**
    * The dataset an image in the reference shape (`{asset: {_ref}}`) is served
-   * from — see core `imageUrl`'s `dataset`. Without it such an image renders
-   * nothing (unless its `asset` is expanded with a `url`). With `baseUrl` (or
-   * `pathPrefix`) it must name the scope the dataset lives in: the route is
+   * from. An unresolved image without a dataset renders nothing and warns once
+   * in development. An expanded `asset.url` works without a dataset. With
+   * `baseUrl` (or `pathPrefix`), the route for an unresolved reference is
    * `<baseUrl><pathPrefix>/images/barkpark/<dataset>/<sha1>-<w>x<h>.<ext>`.
    */
   dataset?: string
@@ -118,6 +120,7 @@ export interface BarkparkImageProps {
 
 const warnedMissingBaseUrlIds = new Set<string>()
 let warnedPresetWithoutId = false
+let warnedMissingDataset = false
 
 function getAssetId(asset: ImageAsset): string | undefined {
   if (typeof asset === 'string') return undefined
@@ -153,16 +156,9 @@ function getMetadata(asset: ImageAsset): ImageAssetMetadata | undefined {
 }
 
 /**
- * Pure src resolution — no user-visible side effects, so it's safe to call on
- * every render (including concurrent/aborted renders that never commit).
- *
- * Returns the built `src`, or `missAsset` set for the one case that used to warn
- * and invoke the user callback during render: an asset with a resolvable id but
- * no inline `.url` and no `baseUrl`. The caller reports that miss from an effect
- * (once per COMMIT) instead — see {@link BarkparkImage}.
- *
- * (The `preset`-without-id dev warning stays here: it's a one-shot module flag,
- * not a per-render user callback, so it can't double-fire a caller's analytics.)
+ * Resolves the image URL and logs one-time prop warnings during rendering.
+ * Returns `missAsset` for an asset with a resolvable id and neither an inline
+ * URL nor a `baseUrl`. {@link BarkparkImage} reports that miss after commit.
  */
 function computeImageSrc(
   asset: ImageAsset | null | undefined,
@@ -234,7 +230,18 @@ function computeImageSrc(
       // The reference shape {asset: {_ref}}: core resolves its expanded url or
       // the dataset's image route (null without a dataset — nothing to render).
       src = imageUrl(asset, imgOpts) ?? undefined
-      if (!src) return {}
+      if (!src) {
+        if (
+          process.env.NODE_ENV !== 'production' &&
+          !dataset &&
+          !warnedMissingDataset &&
+          hasImageRef(asset)
+        ) {
+          warnedMissingDataset = true
+          console.warn('[BarkparkImage] Pass the dataset prop to render a reference-shape image.')
+        }
+        return {}
+      }
     }
   }
   return { src }
@@ -287,10 +294,8 @@ export function BarkparkImage(props: BarkparkImageProps): ReactElement | null {
     ...rest
   } = props
 
-  // Resolve the src PURELY (no side effects), then report a missing-baseUrl miss
-  // from the effect below. Doing the callback/logging in an effect means it fires
-  // once per COMMITTED render — never twice within a StrictMode/concurrent commit,
-  // and never for a render that React starts then throws away.
+  // Report a missing baseUrl after commit so an abandoned render cannot invoke
+  // the caller's callback.
   const { src, missAsset } = computeImageSrc(asset, baseUrl, preset, pathPrefix, dataset)
 
   useEffect(() => {
