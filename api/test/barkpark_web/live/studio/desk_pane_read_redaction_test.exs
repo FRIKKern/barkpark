@@ -26,7 +26,9 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
+  alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias Phoenix.LiveView.AsyncResult
 
   @dataset "production"
   @secret "Panesecretword"
@@ -219,5 +221,159 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     assert inspect(redacted) =~ "Story bio"
     refute inspect(redacted) =~ @secret
     assert inspect(raw) =~ @secret
+  end
+
+  test "a writer's in-flight read is dropped and prior writer data clears when refresh sees a cut seat",
+       c do
+    test_pid = self()
+    doc_id = c.id
+
+    {:ok, view, _} = live(c.conn, c.path)
+    # CONTROL: prior writer result with the private value is on screen.
+    assert fields(view) =~ @secret
+
+    on_exit(fn -> Application.delete_env(:barkpark, PaneComponent) end)
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn
+        %{kind: :doc, id: ^doc_id} = pane, node, dataset, scope, title ->
+          tag = if Keyword.get(scope, :viewer), do: :viewer_read, else: :writer_read
+          send(test_pid, {tag, self()})
+
+          receive do
+            :release -> PaneComponent.read(pane, node, dataset, scope, title)
+          end
+
+        pane, node, dataset, scope, title ->
+          PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    # Start a writer refresh read and hold it in flight.
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story",
+          "content" => %{
+            "bio" => "Story bio writer",
+            "email" => @secret,
+            "author" => %{"_ref" => c.author, "_type" => "reference"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert_receive {:writer_read, writer_pid}, 5_000
+
+    # Cut the seat while the writer read is still in flight, then trigger another refresh.
+    demote!(c)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story",
+          "content" => %{
+            "bio" => "Story bio viewer",
+            "email" => @secret,
+            "author" => %{"_ref" => c.author, "_type" => "reference"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert_receive {:viewer_read, viewer_pid}, 5_000
+    send(writer_pid, :release)
+
+    # While the replacement viewer read is loading, prior writer data must be gone
+    # and the writer's in-flight read must not render.
+    refute render(view) =~ @secret
+
+    send(viewer_pid, :release)
+    assert eventually(fn -> fields(view) =~ "Story bio viewer" end, 100)
+    refute fields(view) =~ @secret
+  end
+
+  test "handle_async and shared updates drop a mismatched writer payload without adopting or sharing it",
+       c do
+    pane = %{kind: :doc, id: c.id, type: c.type}
+    key = PaneComponent.data_key(pane, @dataset, nil)
+    viewer = %Barkpark.Content.CallerContext{} = Barkpark.Content.CallerContext.anonymous()
+    raw = PaneComponent.read_pane(pane, nil, @dataset, c.scope, :pane)
+    assert inspect(raw) =~ @secret
+
+    socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        id: "desk-pane-2",
+        pane: pane,
+        data_key: key,
+        viewer: viewer,
+        data: AsyncResult.loading(),
+        in_flight: true,
+        again: false,
+        sharers: ["desk-pane-3"]
+      }
+    }
+
+    {:noreply, after_async} =
+      PaneComponent.handle_async(:load, {:ok, {key, nil, raw}}, socket)
+
+    refute after_async.assigns.data.ok?
+    assert after_async.assigns.data.result == nil
+    refute after_async.assigns.in_flight
+    assert after_async.assigns.sharers == ["desk-pane-3"]
+
+    {:ok, after_shared} =
+      PaneComponent.update(%{shared: {key, nil, AsyncResult.ok(raw)}}, socket)
+
+    refute after_shared.assigns.data.ok?
+    assert after_shared.assigns.data.result == nil
+  end
+
+  test "an automatic retry after a seat cut recomputes the viewer and redacts the document pane",
+       c do
+    doc_id = c.id
+    down = :counters.new(1, [])
+    :counters.put(down, 1, 1)
+
+    Application.put_env(:barkpark, LiveRefresh, retry_waits_ms: [60, 60, 60, 60, 120, 120, 200])
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn
+        %{kind: :doc, id: ^doc_id} = pane, node, dataset, scope, title ->
+          if :counters.get(down, 1) == 1 do
+            raise RuntimeError, "transient outage"
+          else
+            PaneComponent.read(pane, node, dataset, scope, title)
+          end
+
+        pane, node, dataset, scope, title ->
+          PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    on_exit(fn ->
+      Application.delete_env(:barkpark, LiveRefresh)
+      Application.delete_env(:barkpark, PaneComponent)
+    end)
+
+    # Mount as admin: initial doc read fails and schedules automatic retries while desk_viewer is nil.
+    {:ok, view, _} = live(c.conn, c.path)
+    assert eventually(fn -> has_element?(view, "#{@pane} [role='alert']") end, 100)
+
+    # Cut the seat before the backend recovers; no save or click occurs.
+    demote!(c)
+    :counters.put(down, 1, 0)
+
+    assert eventually(fn -> has_element?(view, "#{@pane} dl.dk-fields") end, 150)
+    html = fields(view)
+    assert html =~ "Story bio"
+    refute html =~ @secret
   end
 end

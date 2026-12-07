@@ -444,11 +444,23 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   # The pane may have closed meanwhile, or become the editor's.
   defp retry(socket, id) do
-    if Enum.any?(socket.assigns.desk_panes, &(&1.id == id and &1.index != socket.assigns.active)) do
-      send_update(PaneComponent, id: id, refresh: true, viewer: socket.assigns[:desk_viewer])
-      socket
-    else
-      assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
+    case Enum.find(
+           socket.assigns.desk_panes,
+           &(&1.id == id and &1.index != socket.assigns.active)
+         ) do
+      %{pane: %{kind: :doc}} ->
+        # Asked fresh (`ViewerClamp.viewer/1`): the seat may have been cut
+        # while the failed read waited to retry.
+        viewer = ViewerClamp.viewer(socket)
+        send_update(PaneComponent, id: id, refresh: true, viewer: viewer)
+        assign(socket, :desk_viewer, viewer)
+
+      %{} ->
+        send_update(PaneComponent, id: id, refresh: true, viewer: socket.assigns[:desk_viewer])
+        socket
+
+      nil ->
+        assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
     end
   end
 

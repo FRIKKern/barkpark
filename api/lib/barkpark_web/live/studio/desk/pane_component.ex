@@ -50,23 +50,45 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # and the pane would never fill); one more read follows it.
   @impl true
   def update(%{refresh: _} = refresh, socket) do
+    before = read_viewer(socket.assigns)
     socket = assign(socket, :viewer, Map.get(refresh, :viewer, socket.assigns[:viewer]))
+    changed? = read_viewer(socket.assigns) != before
+    socket = if changed?, do: clear_data(socket), else: socket
 
-    if socket.assigns[:in_flight],
-      do: {:ok, assign(socket, :again, true)},
-      else: {:ok, load(socket)}
+    cond do
+      changed? ->
+        # A read started for another viewer cannot stay visible or land after
+        # a seat change: drop it and read fresh for the current viewer.
+        {:ok,
+         socket
+         |> cancel_async(:load)
+         |> assign(in_flight: false, again: false)
+         |> load()}
+
+      socket.assigns[:in_flight] ->
+        {:ok, assign(socket, :again, true)}
+
+      true ->
+        {:ok, load(socket)}
+    end
   end
 
   # A pane with this pane's key (a split sibling) asks for its read rather
   # than reading too: answered now, or when the read under way lands.
-  def update(%{share_with: id}, socket) do
+  def update(%{share_with: {id, viewer}}, socket) do
     socket = assign(socket, :sharers, Enum.uniq([id | socket.assigns.sharers]))
-    {:ok, if(socket.assigns.data.loading, do: socket, else: share(socket))}
+
+    {:ok,
+     if(socket.assigns.data.loading || read_viewer(socket.assigns) != viewer,
+       do: socket,
+       else: share(socket)
+     )}
   end
 
-  def update(%{shared: {key, data}}, socket) do
+  def update(%{shared: {key, viewer, data}}, socket) do
     cond do
       key != socket.assigns.data_key -> {:ok, socket}
+      viewer != read_viewer(socket.assigns) -> {:ok, socket}
       # A failure is for a pane still waiting; one that has read since keeps it.
       data.failed && !socket.assigns.in_flight -> {:ok, socket}
       data.failed -> {:ok, socket |> assign(:data, data) |> landed()}
@@ -90,6 +112,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   def update(%{list_search_due: due}, socket), do: {:ok, ListSearch.due(socket, due, &load/1)}
 
   def update(assigns, socket) do
+    had_key? = Map.has_key?(socket.assigns, :data_key)
+    before_viewer = if had_key?, do: read_viewer(socket.assigns)
+
     socket =
       socket
       |> assign(
@@ -121,7 +146,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> RowWindow.init()
 
     key = data_key(assigns.pane, assigns.dataset, assigns.node)
-    same? = socket.assigns[:data_key] == key
+    viewer_changed? = had_key? and read_viewer(socket.assigns) != before_viewer
+    same? = socket.assigns[:data_key] == key and not viewer_changed?
+    socket = if viewer_changed?, do: clear_data(socket), else: socket
     # `loading` is nil once the read has landed, so `&&`, not `and`.
     waiting? = same? && socket.assigns.data.loading
     warm = assigns[:warm]
@@ -155,6 +182,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         {:ok, socket |> assign(:data_key, key) |> assign(:data, AsyncResult.loading())}
 
       true ->
+        socket =
+          if viewer_changed?,
+            do: socket |> cancel_async(:load) |> assign(in_flight: false, again: false),
+            else: socket
+
         {:ok, socket |> assign(:data_key, key) |> load()}
     end
   end
@@ -221,14 +253,22 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     do: ListSearch.handle(event, params, socket, &load/1)
 
   @impl true
-  # A read is for the key it was started with. One that lands after the
-  # pane's key has moved on (the pane was put on hold for the editor, or took
-  # a hover's read, and the old read was already on its way) is not this
-  # pane's data: it is dropped, and whoever fills the pane now still does.
-  def handle_async(:load, {:ok, {key, data}}, %{assigns: %{data_key: key}} = socket),
-    do: {:noreply, socket |> adopt(data) |> ListSearch.landed() |> landed()}
+  # A read is for the key and viewer it was started with. One that lands
+  # after the pane's key or viewer has moved on (the pane was put on hold for
+  # the editor, took a hover's read, or its seat was cut) is not this pane's
+  # data: it is dropped without adopting or sharing it.
+  def handle_async(:load, {:ok, {key, viewer, data}}, socket) do
+    cond do
+      key != socket.assigns.data_key ->
+        {:noreply, socket}
 
-  def handle_async(:load, {:ok, {_key, _data}}, socket), do: {:noreply, socket}
+      viewer != read_viewer(socket.assigns) ->
+        {:noreply, landed(socket)}
+
+      true ->
+        {:noreply, socket |> adopt(data) |> ListSearch.landed() |> landed()}
+    end
+  end
 
   # Cancelled because the pane took a hover's read instead: not a failure.
   def handle_async(:load, {:exit, {:shutdown, :cancel}}, socket),
@@ -308,10 +348,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # Hand this pane's read, landed or failed, to the panes that asked for it.
   # After a failure they stay on the list: the read that follows (Retry, or
   # the page's own) is theirs too.
-  defp share(%{assigns: %{sharers: sharers, data_key: key, data: data}} = socket) do
-    for id <- sharers, do: send_update(__MODULE__, id: id, shared: {key, data})
+  defp share(%{assigns: %{sharers: sharers, data_key: key, data: data} = assigns} = socket) do
+    viewer = read_viewer(assigns)
+    for id <- sharers, do: send_update(__MODULE__, id: id, shared: {key, viewer, data})
     if data.failed, do: socket, else: assign(socket, :sharers, [])
   end
+
+  defp clear_data(socket), do: assign(socket, data: AsyncResult.loading(), shown_key: nil)
+
+  # Only document panes redact for a viewer (`read/6`); a list pane's read is
+  # independent of `:viewer`, so a desk viewer change never invalidates it.
+  defp read_viewer(%{pane: %{kind: :doc}, viewer: viewer}), do: viewer
+  defp read_viewer(_assigns), do: nil
 
   # The TanStack Studio's names for a pane: "types", or "doc:<id>".
   defp pane_name(%{kind: :types}), do: "types"
@@ -785,7 +833,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   # An earlier pane reads the same thing: ask it, so the two cost one read.
   defp load(%{assigns: %{follows: leader}} = socket) when is_binary(leader) do
-    send_update(__MODULE__, id: leader, share_with: socket.assigns.id)
+    send_update(__MODULE__,
+      id: leader,
+      share_with: {socket.assigns.id, read_viewer(socket.assigns)}
+    )
 
     socket
     |> assign(:in_flight, true)
@@ -794,13 +845,16 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp load(socket), do: read_async(socket)
 
-  # The read, with the key the pane had when it was started.
-  defp keyed(%{assigns: %{data_key: key}}, read), do: fn -> {key, read.()} end
+  # The read, with the key and viewer the pane had when it was started.
+  defp keyed(%{assigns: %{data_key: key} = assigns}, read) do
+    viewer = read_viewer(assigns)
+    fn -> {key, viewer, read.()} end
+  end
 
   defp read_async(socket) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
     %{panes: panes, index: index, limit: limit, sort: sort} = socket.assigns
-    scope = with_viewer(scope, socket.assigns.viewer)
+    scope = with_viewer(scope, read_viewer(socket.assigns))
     pane = with_query(pane, panes, index, limit, sort)
     # A list being searched reads the search instead of its rows.
     q = pane.kind == :list && ListSearch.term(socket.assigns.q)
