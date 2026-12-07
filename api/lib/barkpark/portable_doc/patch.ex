@@ -47,7 +47,9 @@ defmodule Barkpark.PortableDoc.Patch do
   canonical child and that child's visible descendants, and map children within
   each valid `columns` list, at any depth.
   `patch-block` and a map-valued `replace-block` may target the figure child.
-  `append-block` is top-level only.
+  `append-block` is top-level only. When `remove-block` removes a direct
+  child of a place section, it also drops that child's entry from each frame's
+  `places`.
 
   `move-block` is **top-level only** (the paper editor reorders the top-level
   block list; nested-within-section reorder is not in scope). It is a pure
@@ -392,7 +394,7 @@ defmodule Barkpark.PortableDoc.Patch do
         {:error, {:constraint, @figure_child_constraint, "remove-block"}}
 
       true ->
-        case transform_at_id(blocks, id, fn _target -> [] end) do
+        case transform_with_flag(blocks, id, fn _target -> {[], :removed} end) do
           # Idempotent re-send safety for the canvas incremental-diff model: removing a
           # block that is ALREADY absent is a NO-OP, not an error. The desired end-state
           # (id gone) is already true, so we return the block list unchanged and let the
@@ -402,8 +404,8 @@ defmodule Barkpark.PortableDoc.Patch do
           # fold and discard the user's real edits riding the same batch. Other not-found
           # cases (patch-block / insert-after / replace-block of a missing anchor) keep
           # their hard {:block_not_found} error — only remove/move-of-absent is a no-op.
-          nil -> {:ok, blocks}
-          new_blocks -> {:ok, new_blocks}
+          {nil, _flag} -> {:ok, blocks}
+          {new_blocks, _flag} -> {:ok, new_blocks}
         end
     end
   end
@@ -710,8 +712,8 @@ defmodule Barkpark.PortableDoc.Patch do
 
   # Variant of `transform_at_id` whose `fun` returns `{replacement_list, flag}`.
   # Returns `{transformed_blocks_or_nil, flag}` — the flag carries out-of-band
-  # state (here: a type mismatch) past the walk. The flag defaults to false
-  # when the target is never reached.
+  # state past the walk. The :removed flag reaches only the immediate container.
+  # The flag defaults to false when the target is never reached.
   defp transform_with_flag(blocks, id, fun) do
     transform_with_flag(blocks, id, fun, [])
   end
@@ -730,7 +732,8 @@ defmodule Barkpark.PortableDoc.Patch do
             transform_with_flag(rest, id, fun, [block | acc])
 
           {next_block, flag} ->
-            {Enum.reverse([next_block | acc]) ++ rest, flag}
+            {Enum.reverse([next_block | acc]) ++ rest,
+             if(flag == :removed, do: false, else: flag)}
         end
     end
   end
@@ -741,8 +744,14 @@ defmodule Barkpark.PortableDoc.Patch do
     case visible_child_container(block) do
       {:blocks, key, children} ->
         case transform_with_flag(children, id, fun) do
-          {nil, _flag} -> {nil, false}
-          {next_children, flag} -> {Map.put(block, key, next_children), flag}
+          {nil, _flag} ->
+            {nil, false}
+
+          {next_children, :removed} ->
+            {block |> Map.put(key, next_children) |> drop_section_place(id), false}
+
+          {next_children, flag} ->
+            {Map.put(block, key, next_children), flag}
         end
 
       {:steps, rows} ->
@@ -779,6 +788,28 @@ defmodule Barkpark.PortableDoc.Patch do
         {nil, false}
     end
   end
+
+  defp drop_section_place(
+         %{"type" => "section", "layout" => %{"mode" => "place", "frames" => frames}} = section,
+         id
+       )
+       when is_map(frames) do
+    if Enum.any?(section["blocks"], &(block_id(&1) == id)) do
+      section
+    else
+      update_in(section, ["layout", "frames"], fn frames ->
+        Map.new(frames, fn
+          {name, %{"places" => places} = frame} when is_map(places) ->
+            {name, %{frame | "places" => Map.delete(places, id)}}
+
+          other ->
+            other
+        end)
+      end)
+    end
+  end
+
+  defp drop_section_place(block, _id), do: block
 
   defp transform_steps_rows([], _id, _fun, _acc), do: {nil, false}
 
