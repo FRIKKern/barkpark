@@ -66,6 +66,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   @doc """
@@ -232,6 +233,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     with %{editor_schema: %{} = schema, dataset: dataset, scope: scope} <- assigns,
          ids = Refs.ids(doc, schema),
          true <- ids != assigns.desk_ref_ids do
+      has_refs? = Enum.any?(ids, fn {_field, targets} -> targets != [] end)
+
+      scope =
+        if has_refs?,
+          do: PaneComponent.with_viewer(scope, ViewerClamp.viewer(socket)),
+          else: scope
+
       resolved = Refs.resolve(doc, schema, dataset, scope)
 
       refs =

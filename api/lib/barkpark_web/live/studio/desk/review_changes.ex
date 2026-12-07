@@ -47,6 +47,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   alias BarkparkWeb.Studio.Desk.FieldDiff
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.HistoryPanel
+  alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.RevisionView
@@ -152,15 +153,23 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
 
       # A viewer's diff is drawn redacted, every version in it: the cached
       # published read may predate a seat cut (task-a22c68296c66f720).
+      viewer = ViewerClamp.viewer(socket)
+
       [doc, published | revisions] =
-        ViewerClamp.docs(
-          [assigns.editor_doc, published | revisions],
-          assigns[:editor_schema],
-          socket
-        )
+        Enum.map([assigns.editor_doc, published | revisions], fn
+          nil -> nil
+          version -> ViewerClamp.for_viewer(version, assigns[:editor_schema], viewer)
+        end)
 
       shown = compare(%{assigns | editor_doc: doc}, published, revisions)
-      assign(socket, :desk_review, Map.put(shown, :titles, titles(socket, shown.changes)))
+
+      assign(
+        socket,
+        :desk_review,
+        shown
+        |> Map.put(:titles, titles(socket, shown.changes, viewer))
+        |> Map.put(:titles_viewer, viewer)
+      )
     else
       assign(socket, :desk_review, nil)
     end
@@ -241,7 +250,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   defp range_date(_at), do: "…"
 
   # The titles of every document the changes' references point at: one read.
-  defp titles(socket, changes) do
+  defp titles(socket, changes, viewer) do
     ids =
       changes
       |> Enum.flat_map(&[&1.before, &1.after])
@@ -253,18 +262,25 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
       |> Enum.uniq()
 
     case socket.assigns[:desk_review] do
-      %{titles: %{} = known} when map_size(known) > 0 or ids == [] ->
-        if Enum.all?(ids, &is_map_key(known, &1)), do: known, else: read_titles(socket, ids)
+      %{titles: %{} = known, titles_viewer: ^viewer} when map_size(known) > 0 or ids == [] ->
+        if Enum.all?(ids, &is_map_key(known, &1)),
+          do: known,
+          else: read_titles(socket, ids, viewer)
 
       _ ->
-        read_titles(socket, ids)
+        read_titles(socket, ids, viewer)
     end
   end
 
-  defp read_titles(_socket, []), do: %{}
+  defp read_titles(_socket, [], _viewer), do: %{}
 
-  defp read_titles(%{assigns: assigns}, ids),
-    do: Refs.titles(ids, assigns.dataset, assigns[:scope] || [])
+  defp read_titles(%{assigns: assigns}, ids, viewer),
+    do:
+      Refs.titles(
+        ids,
+        assigns.dataset,
+        PaneComponent.with_viewer(assigns[:scope] || [], viewer)
+      )
 
   # ── Revert ──────────────────────────────────────────────────────────────
 

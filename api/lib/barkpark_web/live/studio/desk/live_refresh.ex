@@ -128,21 +128,48 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     # The page's render hands it to the panes, before the refreshes below run
     # (they are queued); a refresh carries no viewer, so one queued before a
     # seat cut cannot put the old one back after a patch drew the pane anew.
-    viewer =
-      if Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)),
-        do: ViewerClamp.viewer(socket),
-        else: socket.assigns[:desk_viewer]
+    # A store outage must not crash the desk: skip document pane refreshes when
+    # the viewer cannot be asked (matching Retry).
+    {panes, socket} = refresh_panes(socket, panes)
 
     for {id, _pane} <- panes, do: send_update(PaneComponent, id: id, refresh: true)
 
     socket
-    |> assign(:desk_viewer, viewer)
-    |> then(&if(editor_refers?(&1.assigns, types), do: EditorHost.refs_changed(&1), else: &1))
+    |> then(&if(editor_refers?(&1.assigns, types), do: refresh_editor_refs(&1), else: &1))
     |> assign(
       stale: MapSet.new(),
       refresh_timer: nil,
       last_read_ms: System.monotonic_time(:millisecond)
     )
+  end
+
+  defp refresh_panes(socket, panes) do
+    if Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
+      case fresh_viewer(socket, "desk refresh") do
+        {:ok, viewer} ->
+          {panes, assign_viewer(socket, viewer)}
+
+        # The store cannot say who the viewer is (it is down). Skip document
+        # pane refreshes so no read runs for a viewer not asked; non-doc panes
+        # still refresh, and the desk stays mounted.
+        :error ->
+          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), socket}
+      end
+    else
+      {panes, socket}
+    end
+  end
+
+  defp refresh_editor_refs(socket) do
+    EditorHost.refs_changed(socket)
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "desk refresh: editor references not read again, the store failed: " <>
+          Exception.message(e)
+      )
+
+      socket
   end
 
   # The wait before the next read: twice the last one when this change came
@@ -462,10 +489,10 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         # while the failed read waited to retry. The page's render hands it
         # to the pane before the queued refresh runs; a change drops the
         # pane's old data and reads for the new viewer.
-        case fresh_viewer(socket) do
+        case fresh_viewer(socket, "desk pane retry") do
           {:ok, viewer} ->
             send_update(PaneComponent, id: id, refresh: how)
-            assign(socket, :desk_viewer, viewer)
+            assign_viewer(socket, viewer)
 
           # The store cannot say who the viewer is (it is down: the same
           # outage the read failed on). No read is started, so none runs for
@@ -486,18 +513,42 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   # `ViewerClamp.viewer/1` reads the seat (membership, token, grants) in this,
   # the page's, process. A store outage raises there, and raised here it took
-  # the whole desk down, every pane with it (#35937 round 3). Only the
+  # the whole desk down, every pane with it (#35937 rounds 3–4). Only the
   # store's failures are caught (the connection, or Postgres refusing the
   # query): anything else is a bug and still raises.
-  defp fresh_viewer(socket) do
+  defp fresh_viewer(socket, context) do
     {:ok, ViewerClamp.viewer(socket)}
   rescue
     e in [DBConnection.ConnectionError, Postgrex.Error] ->
-      Logger.warning(
-        "desk pane retry: viewer not asked, the store failed: " <> Exception.message(e)
-      )
-
+      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
       :error
+  end
+
+  # When the page moves to a restricted viewer, drop cached document titles so
+  # pending post-demotion renders never reuse a writer's title via `hint` or
+  # FocusMode breadcrumbs.
+  defp assign_viewer(socket, viewer) do
+    if viewer != socket.assigns[:desk_viewer] and not is_nil(viewer) do
+      doc_ids =
+        for %{id: id, pane: %{kind: :doc}} <- socket.assigns[:desk_panes] || [], do: id
+
+      views =
+        Enum.map(socket.assigns[:desk_panes] || [], fn
+          %{pane: %{kind: :doc} = pane, node: node} = view ->
+            %{view | title: PaneComponent.provisional_title(pane, node)}
+
+          view ->
+            view
+        end)
+
+      socket
+      |> assign(:desk_viewer, viewer)
+      |> assign(:desk_panes, views)
+      |> assign(:titles, Map.drop(socket.assigns[:titles] || %{}, doc_ids))
+      |> assign(:doc_titles, %{})
+    else
+      assign(socket, :desk_viewer, viewer)
+    end
   end
 
   defp landed(socket, id),

@@ -32,6 +32,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's look (TanStack's)
   """
 
+  require Logger
+
   use BarkparkWeb, :live_view
 
   alias BarkparkWeb.Studio.Caps
@@ -243,6 +245,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
 
+    # Who the panes' reads redact for (`PaneComponent.read/5`), asked on
+    # a patch whose panes read a document: one before the last (the last
+    # is the editor's, or held for it). Asked before building `views` so a
+    # restricted viewer never seeds document panes with cached writer titles.
+    viewer = if reads_doc?(panes), do: ViewerClamp.viewer(socket)
+    viewer_restricted? = not is_nil(viewer)
+    viewer_changed? = viewer != socket.assigns[:desk_viewer]
+
     views =
       for {{pane, node}, index} <- panes |> Enum.zip(nodes) |> Enum.with_index() do
         %{
@@ -251,14 +261,21 @@ defmodule BarkparkWeb.Studio.DeskLive do
           index: index,
           node: node,
           key: PaneComponent.data_key(pane, dataset, node),
-          title: known_title(socket, pane) || PaneComponent.provisional_title(pane, node)
+          title: known_title(socket, pane, viewer) || PaneComponent.provisional_title(pane, node)
         }
       end
 
     views = Enum.map(views, &Map.put(&1, :follows, leader(&1, views)))
     base = Paths.studio_path(socket.assigns.scope_prefix, ["_desk"], dataset)
     # A pane that stays does not read again, so the title it read is kept here.
-    titles = Map.take(socket.assigns.titles, Enum.map(views, & &1.id))
+    # Drop cached document pane titles on transition to a restricted viewer so
+    # neither FocusMode breadcrumbs nor page_title reuse a writer's title.
+    keep_ids =
+      if viewer_changed? and viewer_restricted?,
+        do: for(%{id: id, pane: pane} <- views, pane.kind != :doc, do: id),
+        else: Enum.map(views, & &1.id)
+
+    titles = Map.take(socket.assigns.titles, keep_ids)
     last = List.last(views)
     # Following a hit (or any link) puts the search away. The Inspect dialog
     # is open while the URL says so (`inspect=on` on the last document, as
@@ -273,6 +290,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # Focus mode is for the panes it was turned on over (`FocusMode`).
     socket = FocusMode.follow(socket, splat)
 
+    kept_last_title =
+      unless last.pane.kind == :doc and viewer_restricted?,
+        do: kept_title(socket.assigns, last)
+
     socket =
       socket
       |> LiveRefresh.subscribe(dataset)
@@ -280,10 +301,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         dataset: dataset,
         desk: desk,
         scope: scope,
-        # Who the panes' reads redact for (`PaneComponent.read/5`), asked on
-        # a patch whose panes read a document: one before the last (the last
-        # is the editor's, or held for it).
-        desk_viewer: if(reads_doc?(panes), do: ViewerClamp.viewer(socket)),
+        desk_viewer: viewer,
         chain: panes,
         desk_panes: views,
         base: base,
@@ -293,7 +311,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
         desk_tool: nil,
         vision_datasets: [],
         titles: titles,
-        page_title: titles[last.id] || kept_title(socket.assigns, last) || last.title
+        doc_titles:
+          if(viewer_changed? and viewer_restricted?, do: %{}, else: socket.assigns.doc_titles),
+        page_title: titles[last.id] || kept_last_title || last.title
       )
 
     # A list's selection lives as long as its pane, in its dataset (`Bulk`).
@@ -348,8 +368,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   defp kept_title(_assigns, _last), do: nil
 
-  defp known_title(socket, %{kind: :doc, id: id}), do: socket.assigns.doc_titles[id]
-  defp known_title(_socket, _pane), do: nil
+  defp known_title(_socket, %{kind: :doc}, viewer) when not is_nil(viewer), do: nil
+  defp known_title(socket, %{kind: :doc, id: id}, nil), do: socket.assigns.doc_titles[id]
+  defp known_title(_socket, _pane, _viewer), do: nil
 
   # A row was hovered or focused (`bp-desk.js`): read the pane it opens now,
   # so the click that follows opens it with its data (`HoverRead`). Kept for
@@ -396,16 +417,21 @@ defmodule BarkparkWeb.Studio.DeskLive do
           build = EditorBuild.key(dataset, scope, socket.assigns)
           # Asked now: a read-ahead is redacted for who hovers (`ViewerClamp`),
           # and a pane takes it only for that viewer (`HoverRead.pane_data/3`).
-          viewer = ViewerClamp.viewer(socket)
-          scope = PaneComponent.with_viewer(scope, viewer)
+          case fresh_hover_viewer(socket) do
+            {:ok, viewer} ->
+              scope = PaneComponent.with_viewer(scope, viewer)
 
-          read =
-            PaneComponent.in_locale(fn ->
-              data = PaneComponent.read_pane(pane, node, dataset, scope, :warm)
-              {build, Map.put(data, :viewer, viewer)}
-            end)
+              read =
+                PaneComponent.in_locale(fn ->
+                  data = PaneComponent.read_pane(pane, node, dataset, scope, :warm)
+                  {build, Map.put(data, :viewer, viewer)}
+                end)
 
-          {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
+              {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
+
+            :error ->
+              {:noreply, socket}
+          end
       end
     else
       _ -> {:noreply, socket}
@@ -648,6 +674,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
       {i, ""} when i >= 0 and i < length(hits) -> i
       _ -> 0
     end
+  end
+
+  defp fresh_hover_viewer(socket) do
+    {:ok, ViewerClamp.viewer(socket)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("desk hover: viewer not asked, the store failed: " <> Exception.message(e))
+      :error
   end
 
   @impl true

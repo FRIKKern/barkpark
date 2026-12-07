@@ -17,7 +17,9 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   import Phoenix.Component, only: [assign: 3]
 
   alias Barkpark.Content
+  alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Refs
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc "The socket with `desk_item_refs` following the editor's buffer."
   def follow(%{assigns: %{editor_schema: %{} = schema, dataset: dataset} = assigns} = socket)
@@ -32,7 +34,8 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
         socket |> assign(:desk_item_ref_ids, []) |> assign(:desk_item_refs, %{})
 
       true ->
-        titles = Refs.titles(ids, dataset, assigns[:scope] || [])
+        scope = PaneComponent.with_viewer(assigns[:scope] || [], ViewerClamp.viewer(socket))
+        titles = Refs.titles(ids, dataset, scope)
         socket |> assign(:desk_item_ref_ids, ids) |> assign(:desk_item_refs, titles)
     end
   end

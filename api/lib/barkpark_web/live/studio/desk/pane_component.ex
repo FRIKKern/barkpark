@@ -620,6 +620,12 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   # The title before the read lands: what the URL and the tree already say.
   defp title(%{data: %AsyncResult{ok?: true, result: %{title: title}}}), do: title
+  # A document pane read for a restricted viewer waits for its own redacted
+  # read: a cached hint may hold a writer's or list's unredacted title.
+  defp title(%{pane: %{kind: :doc} = pane, viewer: viewer, node: node})
+       when not is_nil(viewer),
+       do: provisional_title(pane, node)
+
   # What the page already knows (a title its list read): never the bare id.
   defp title(%{hint: hint}) when is_binary(hint) and hint != "", do: hint
   defp title(%{pane: pane, node: node}), do: provisional_title(pane, node)
@@ -1044,7 +1050,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         published?: published?,
         # What the footer says: "Edited 5m ago" or "Last published 2h ago".
         edited: %{updated_at: doc.updated_at, status: Map.get(doc, :status)},
-        fields: fields(doc, schema, dataset, scope),
+        fields: fields(doc, schema, dataset, scope, viewer),
         # The editor reads the same (`PaneBuilder`): a hover hands it on.
         editor_doc: {{type, id}, fetched}
       }
@@ -1092,8 +1098,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       Content.published_id(doc.doc_id)
   end
 
-  defp fields(doc, schema, dataset, scope) do
-    refs = Refs.resolve(doc, schema, dataset, scope)
+  defp fields(doc, schema, dataset, scope, viewer) do
+    refs = Refs.resolve(doc, schema, dataset, with_viewer(scope, viewer))
 
     for %{"name" => name} = field <- schema.fields || [] do
       title = field["title"] || name

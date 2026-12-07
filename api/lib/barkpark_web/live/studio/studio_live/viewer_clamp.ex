@@ -105,12 +105,15 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   @doc """
   A stored version redacted for `viewer/1`'s answer; unchanged for `nil`.
 
-  Its `title` column goes too when it may be a copy of a field the viewer
-  cannot read: for a type with no `title` field, the writer copies the
-  `list_preview.title` field's value into it (`TitleDerivation`). It is then
-  derived again from the redacted content, so the pane's header and the
-  document a hover hands to the editor name it only by what the viewer may
-  read (#35937 round 3).
+  Its `title` column goes too when the viewer cannot read it:
+    * when the schema declares `title` with a visibility restriction (e.g.
+      `private`, `owner_only`, `readable_by`) or the stored value is encrypted
+      (`Envelope.redact/4`), the column is cleared to `nil`;
+    * for a type with no `title` field, the writer copies the
+      `list_preview.title` field's value into it (`TitleDerivation`). When that
+      source is hidden, the column is derived again from the redacted content,
+      so the pane's header and the document a hover hands to the editor name it
+      only by what the viewer may read (#35937 rounds 3–4).
   """
   def for_viewer(doc, _schema, nil), do: doc
 
@@ -123,17 +126,34 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     |> clamp_title(raw, schema, viewer)
   end
 
-  # The title is kept only when its preview source is one the viewer reads,
-  # and reads as it is stored. Else it is derived from what the viewer reads
-  # (nil when the source is hidden), as an unnamed document's is.
+  # The stored title column is redacted through Envelope.redact/4 first (for a
+  # declared restricted `title` field or encrypted value), then — for a type
+  # with no `title` field — re-derived from redacted content when its preview
+  # source is not readable as stored.
   defp clamp_title(%{content: content} = doc, raw, schema, viewer) do
-    with true <- Map.has_key?(doc, :title),
-         nil <- TitleDerivation.title_field(schema),
-         field when is_binary(field) <- TitleDerivation.preview_title_field(schema),
-         false <- source_readable?(field, raw, content, schema, viewer) do
-      Map.put(doc, :title, TitleDerivation.preview_title(%{content: content}, schema))
+    if Map.has_key?(doc, :title) do
+      title = redact_title_column(doc, schema, viewer)
+
+      title =
+        with title when not is_nil(title) <- title,
+             nil <- TitleDerivation.title_field(schema),
+             field when is_binary(field) <- TitleDerivation.preview_title_field(schema),
+             false <- source_readable?(field, raw, content, schema, viewer) do
+          TitleDerivation.preview_title(%{content: content}, schema)
+        else
+          _ -> title
+        end
+
+      Map.put(doc, :title, title)
     else
-      _ -> doc
+      doc
+    end
+  end
+
+  defp redact_title_column(doc, schema, viewer) do
+    case Content.Envelope.redact(%{"title" => doc.title}, schema, viewer, Map.get(doc, :owner_id)) do
+      %{"title" => title} -> title
+      _ -> nil
     end
   end
 

@@ -29,6 +29,7 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias BarkparkWeb.Studio.Desk.Refs
   alias Phoenix.LiveView.AsyncResult
 
   @dataset "production"
@@ -174,7 +175,11 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
         c.scope
       )
 
-    assert eventually(fn -> fields(view) =~ "Story bio two" end, 100)
+    assert eventually(
+             fn -> has_element?(view, "#{@pane} dl.dk-fields", "Story bio two") end,
+             100
+           )
+
     refute fields(view) =~ @secret
   end
 
@@ -651,6 +656,396 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     assert {{^type, ^id}, {%{} = editor_doc, _draft?, _published?}} = data.editor_doc
     refute inspect(editor_doc) =~ codename
     refute inspect(data) =~ codename
+  end
+
+  # A schema that declares `title` private and stores it in the `title` column:
+  # after demotion, `clamp_title/4` must redact the column too so it appears in
+  # neither the pane header, nor the field list, nor the hover's `editor_doc`
+  # (#35937 round 4, P2).
+  test "a declared private title field is redacted from pane header, field list, and hover editor doc",
+       c do
+    n = System.unique_integer([:positive])
+    secret_title = "Declaredprivatetitle#{n}"
+    type = "dhr_pt_#{n}"
+    id = "dhr-pt-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Dossier #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "author", "title" => "Author", "type" => "reference", "to" => [c.target]}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, doc} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => id,
+          "title" => secret_title,
+          "bio" => "Dossier bio",
+          "author" => %{"_ref" => c.author, "_type" => "reference"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    # PRECONDITION: the private title is stored in the `title` column.
+    assert doc.title == secret_title
+
+    path = "#{c.base}/#{type};#{id};#{c.author},type=#{c.target},parentRefPath=author"
+    {:ok, view, _} = live(c.conn, path)
+    # CONTROL: the writer's pane shows the private title.
+    assert fields(view) =~ secret_title
+    assert view |> element(@pane) |> render() =~ secret_title
+
+    demote!(c)
+    render_patch(view, path)
+    render_async(view, 5_000)
+
+    assert eventually(fn -> fields(view) =~ "Dossier bio" end, 100)
+    refute fields(view) =~ secret_title
+    refute view |> element("#{@pane} .dk-big-title") |> render() =~ secret_title
+    refute view |> element(@pane) |> render() =~ secret_title
+
+    viewer = :sys.get_state(view.pid).socket.assigns.desk_viewer
+    assert %CallerContext{} = viewer
+    pane = %{kind: :doc, id: id, type: type}
+    scope = PaneComponent.with_viewer(c.scope, viewer)
+    data = PaneComponent.read_pane(pane, nil, @dataset, scope, :warm)
+
+    assert inspect(data) =~ "Dossier bio"
+    assert {{^type, ^id}, {%{} = editor_doc, _draft?, _published?}} = data.editor_doc
+    assert editor_doc.title == nil
+    refute inspect(editor_doc) =~ secret_title
+    refute inspect(data) =~ secret_title
+  end
+
+  # A read-only pane with a public reference to a target document named by a
+  # private preview field (or a declared private `title`): reference resolution
+  # must clamp each target for the viewer so its card never leaks the private
+  # title (#35937 round 4, P2).
+  test "a reference card redacts a target's private preview title and declared private title for a viewer",
+       c do
+    n = System.unique_integer([:positive])
+    secret_codename = "Targetprivcodename#{n}"
+    secret_titled = "Targetprivtitle#{n}"
+    priv_preview_type = "dhr_tp_#{n}"
+    priv_titled_type = "dhr_tt_#{n}"
+    src_type = "dhr_src_#{n}"
+    priv_preview_id = "dhr-tp-#{n}"
+    priv_titled_id = "dhr-tt-#{n}"
+    src_id = "dhr-src-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_preview_type,
+          "title" => "Secret Agent #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_titled_type,
+          "title" => "Secret File #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => src_type,
+          "title" => "Report #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{
+              "name" => "agent",
+              "title" => "Agent",
+              "type" => "reference",
+              "to" => [priv_preview_type]
+            },
+            %{
+              "name" => "dossier",
+              "title" => "Dossier",
+              "type" => "reference",
+              "to" => [priv_titled_type]
+            },
+            %{"name" => "author", "title" => "Author", "type" => "reference", "to" => [c.target]}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, target_preview} =
+      Content.create_document(
+        priv_preview_type,
+        %{
+          "doc_id" => priv_preview_id,
+          "codename" => secret_codename,
+          "bio" => "Public agent bio"
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert target_preview.title == secret_codename
+
+    {:ok, target_titled} =
+      Content.create_document(
+        priv_titled_type,
+        %{"doc_id" => priv_titled_id, "title" => secret_titled, "bio" => "Public file bio"},
+        @dataset,
+        c.scope
+      )
+
+    assert target_titled.title == secret_titled
+
+    {:ok, _} =
+      Content.create_document(
+        src_type,
+        %{
+          "doc_id" => src_id,
+          "title" => "Public Report",
+          "bio" => "Report bio",
+          "agent" => %{"_ref" => priv_preview_id, "_type" => "reference"},
+          "dossier" => %{"_ref" => priv_titled_id, "_type" => "reference"},
+          "author" => %{"_ref" => c.author, "_type" => "reference"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{src_type};#{src_id};#{c.author},type=#{c.target},parentRefPath=author"
+    {:ok, view, _} = live(c.conn, path)
+    # CONTROL: the writer sees both private target titles on the reference cards.
+    writer_fields = fields(view)
+    assert writer_fields =~ secret_codename
+    assert writer_fields =~ secret_titled
+    assert writer_fields =~ "Ada"
+
+    demote!(c)
+    render_patch(view, path)
+    render_async(view, 5_000)
+
+    assert eventually(fn -> fields(view) =~ "Report bio" end, 100)
+    viewer_fields = fields(view)
+    refute viewer_fields =~ secret_codename
+    refute viewer_fields =~ secret_titled
+    refute view |> element(@pane) |> render() =~ secret_codename
+    refute view |> element(@pane) |> render() =~ secret_titled
+    assert viewer_fields =~ priv_preview_id
+    assert viewer_fields =~ priv_titled_id
+    assert viewer_fields =~ "Ada"
+
+    # Sibling path: `Refs.titles/3` (used by ItemRefs and ReviewChanges) and hover `:warm`.
+    viewer = :sys.get_state(view.pid).socket.assigns.desk_viewer
+    assert %CallerContext{} = viewer
+    viewer_scope = PaneComponent.with_viewer(c.scope, viewer)
+
+    titles = Refs.titles([priv_preview_id, priv_titled_id, c.author], @dataset, viewer_scope)
+    assert titles[priv_preview_id] == priv_preview_id
+    assert titles[priv_titled_id] == priv_titled_id
+    assert titles[c.author] == "Ada"
+
+    warm =
+      PaneComponent.read_pane(
+        %{kind: :doc, id: src_id, type: src_type},
+        nil,
+        @dataset,
+        viewer_scope,
+        :warm
+      )
+
+    refute inspect(warm) =~ secret_codename
+    refute inspect(warm) =~ secret_titled
+  end
+
+  # While the post-demotion replacement read is still pending, the pane clears
+  # its previous writer result and must not fall back to the writer's cached
+  # title from `hint` for its heading or `aria-label` (#35937 round 4, P2).
+  test "pending post-demotion render never falls back to a cached writer hint title", c do
+    n = System.unique_integer([:positive])
+    codename = "Pendingprivcodename#{n}"
+    type = "dhr_p_#{n}"
+    id = "dhr-p-#{n}"
+    test_pid = self()
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Pending Agent #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "author", "title" => "Author", "type" => "reference", "to" => [c.target]}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, doc} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => id,
+          "codename" => codename,
+          "bio" => "Pending agent bio",
+          "author" => %{"_ref" => c.author, "_type" => "reference"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert doc.title == codename
+
+    path = "#{c.base}/#{type};#{id};#{c.author},type=#{c.target},parentRefPath=author"
+    {:ok, view, _} = live(c.conn, path)
+    # CONTROL: writer sees the private title and caches it in `doc_titles`.
+    assert fields(view) =~ "Pending agent bio"
+    assert view |> element(@pane) |> render() =~ codename
+    assert :sys.get_state(view.pid).socket.assigns.doc_titles[id] == codename
+
+    on_exit(fn -> Application.delete_env(:barkpark, PaneComponent) end)
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn
+        %{kind: :doc, id: ^id} = pane, node, dataset, scope, title ->
+          send(test_pid, {:viewer_read, self()})
+
+          receive do
+            :release -> PaneComponent.read(pane, node, dataset, scope, title)
+          end
+
+        pane, node, dataset, scope, title ->
+          PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    demote!(c)
+    render_patch(view, path)
+    assert_receive {:viewer_read, viewer_pid}, 5_000
+
+    # Immediately after patch, while the redacted replacement read is still held:
+    pending_pane = view |> element(@pane) |> render()
+    refute pending_pane =~ codename
+
+    send(viewer_pid, :release)
+    render_async(view, 5_000)
+
+    assert eventually(fn -> fields(view) =~ "Pending agent bio" end, 100)
+    refute view |> element(@pane) |> render() =~ codename
+  end
+
+  # When a queued `:desk_refresh` fires for a stale document pane during a DB
+  # outage, `LiveRefresh.refresh/1` asks `ViewerClamp.viewer/1` in the page's
+  # process. It must catch `DBConnection.ConnectionError` / `Postgrex.Error`
+  # so the desk stays mounted (like Retry), while letting unrelated exceptions
+  # propagate (#35937 round 4, P2).
+  test "queued :desk_refresh during a DB outage keeps the desk mounted and lets unrelated exceptions propagate",
+       c do
+    {:ok, view, _} = live(c.conn, c.path)
+    assert fields(view) =~ @secret
+
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    # PRECONDITION: on the dead pool, the membership read raises DBConnection.ConnectionError.
+    assert_raise DBConnection.ConnectionError, fn ->
+      on_repo(dead, fn -> TenancyAuth.membership(c.seat.principal_id, c.ws.id, :user) end)
+    end
+
+    # Point the LiveView's process at the dead pool, mark the doc pane stale,
+    # and fire `:desk_refresh`.
+    page_repo(view, dead)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: c.type, doc_id: c.id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      send(view.pid, :desk_refresh)
+      render(view)
+    end)
+
+    assert Process.alive?(view.pid)
+    assert has_element?(view, @pane)
+    assert :sys.get_state(view.pid).socket.assigns.refresh_timer == nil
+
+    # After the store recovers, a seat cut + subsequent refresh still works.
+    page_repo(view, Repo)
+    demote!(c)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story",
+          "content" => %{
+            "bio" => "Story bio after outage",
+            "email" => @secret,
+            "author" => %{"_ref" => c.author, "_type" => "reference"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert eventually(
+             fn -> has_element?(view, "#{@pane} dl.dk-fields", "Story bio after outage") end,
+             100
+           )
+
+    refute fields(view) =~ @secret
+
+    # Unrelated exceptions must still propagate (not swallowed by DB outage guard).
+    broken_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        stale: MapSet.new([{c.type, c.id}]),
+        desk_panes: [%{id: "desk-pane-2", index: 2, pane: %{kind: :doc, type: c.type, id: c.id}}],
+        active: 3,
+        desk_viewer: nil,
+        current_workspace: :not_a_workspace
+      }
+    }
+
+    assert_raise BadMapError, fn ->
+      LiveRefresh.refresh(broken_socket)
+    end
   end
 
   # A real pool pointed at a port nothing listens on: its one connection never
