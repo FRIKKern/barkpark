@@ -225,7 +225,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # Joined as `follow/3` joins it, so it takes what that takes.
   defp named?(dataset), do: Text.text?(dataset) and byte_size(dataset) <= @dataset_max
 
-  defp reads_doc?(panes), do: panes |> Enum.drop(-1) |> Enum.any?(&(&1.kind == :doc))
+  defp reads_doc?(panes), do: Enum.any?(panes, &(&1.kind == :doc))
 
   defp splat_bytes(params), do: params |> Map.get("panes", []) |> Enum.join("/") |> byte_size()
 
@@ -246,9 +246,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
     nodes = Tree.nodes_of(panes, desk.root, desk.nodes)
 
     # Who the panes' reads redact for (`PaneComponent.read/5`), asked on
-    # a patch whose panes read a document: one before the last (the last
-    # is the editor's, or held for it). Asked before building `views` so a
-    # restricted viewer never seeds document panes with cached writer titles.
+    # a patch whose panes include a document (both read-only panes and a
+    # final document pane). Asked before building `views` so a restricted
+    # viewer never seeds document panes — including a pending final editor
+    # frame — with cached writer titles.
     viewer = if reads_doc?(panes), do: ViewerClamp.viewer(socket)
     viewer_restricted? = not is_nil(viewer)
     viewer_changed? = viewer != socket.assigns[:desk_viewer]

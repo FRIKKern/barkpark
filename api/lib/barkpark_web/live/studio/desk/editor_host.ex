@@ -128,9 +128,15 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     cond do
       # The same document is still the last pane (a pane closed to its left,
       # a param changed): its editor stays as it is, typing and all.
-      # Its inspector may have opened or closed with the URL (`IncomingRefs`).
+      # Its inspector may have opened or closed with the URL (`IncomingRefs`),
+      # and its reference caches re-check the current viewer so a demotion
+      # cannot keep writer titles across an earlier-pane patch.
       target != nil and target == socket.assigns.editing ->
-        socket |> assign(:active, length(panes) - 1) |> load_inspectors()
+        socket
+        |> assign(:active, length(panes) - 1)
+        |> load_inspectors()
+        |> strip()
+        |> ItemRefs.follow()
 
       # A new document: the page sends itself `{:desk_edit, target}` for it.
       target ->
@@ -232,14 +238,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   defp strip(%{assigns: %{desk_nav: [_ | _], editor_doc: %{} = doc} = assigns} = socket) do
     with %{editor_schema: %{} = schema, dataset: dataset, scope: scope} <- assigns,
          ids = Refs.ids(doc, schema),
-         true <- ids != assigns.desk_ref_ids do
-      has_refs? = Enum.any?(ids, fn {_field, targets} -> targets != [] end)
-
-      scope =
-        if has_refs?,
-          do: PaneComponent.with_viewer(scope, ViewerClamp.viewer(socket)),
-          else: scope
-
+         has_refs? = Enum.any?(ids, fn {_field, targets} -> targets != [] end),
+         viewer = if(has_refs?, do: ViewerClamp.viewer(socket)),
+         key = {ids, viewer},
+         true <- key != assigns.desk_ref_ids do
+      scope = if has_refs?, do: PaneComponent.with_viewer(scope, viewer), else: scope
       resolved = Refs.resolve(doc, schema, dataset, scope)
 
       refs =
@@ -260,7 +263,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       # The reference cards in the form are drawn in the browser
       # (`bp-reference-picker.js`): they follow these same targets.
       socket
-      |> assign(active_refs: refs, desk_ref_ids: ids)
+      |> assign(active_refs: refs, desk_ref_ids: key)
       |> Phoenix.LiveView.push_event("desk:ref-targets", %{
         refs: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type])) ++ missing
       })

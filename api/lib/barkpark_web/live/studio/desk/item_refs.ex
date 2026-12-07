@@ -24,19 +24,32 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
   @doc "The socket with `desk_item_refs` following the editor's buffer."
   def follow(%{assigns: %{editor_schema: %{} = schema, dataset: dataset} = assigns} = socket)
       when is_binary(dataset) do
-    ids = ids(assigns[:editor_form], schema)
+    case ids(assigns[:editor_form], schema) do
+      [] ->
+        if assigns[:desk_item_ref_ids] == [] and assigns[:desk_item_refs] == %{} do
+          socket
+        else
+          socket
+          |> assign(:desk_item_ref_ids, [])
+          |> assign(:desk_item_ref_viewer, nil)
+          |> assign(:desk_item_refs, %{})
+        end
 
-    cond do
-      ids == assigns[:desk_item_ref_ids] ->
-        socket
+      ids ->
+        viewer = ViewerClamp.viewer(socket)
 
-      ids == [] ->
-        socket |> assign(:desk_item_ref_ids, []) |> assign(:desk_item_refs, %{})
+        if ids == assigns[:desk_item_ref_ids] and
+             Map.get(assigns, :desk_item_ref_viewer, :unset) == viewer do
+          socket
+        else
+          scope = PaneComponent.with_viewer(assigns[:scope] || [], viewer)
+          titles = Refs.titles(ids, dataset, scope)
 
-      true ->
-        scope = PaneComponent.with_viewer(assigns[:scope] || [], ViewerClamp.viewer(socket))
-        titles = Refs.titles(ids, dataset, scope)
-        socket |> assign(:desk_item_ref_ids, ids) |> assign(:desk_item_refs, titles)
+          socket
+          |> assign(:desk_item_ref_ids, ids)
+          |> assign(:desk_item_ref_viewer, viewer)
+          |> assign(:desk_item_refs, titles)
+        end
     end
   end
 

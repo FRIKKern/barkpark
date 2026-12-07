@@ -50,6 +50,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Phoenix.LiveView.JS
 
   alias Barkpark.Content
@@ -218,7 +220,19 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   change it is told of), the newest revision of a deleted open document is
   read, for its restore; `nil` while it is not deleted.
   """
-  def on_info(:desk_refresh, socket), do: assign(socket, :desk_gone_latest, latest(socket))
+  def on_info(:desk_refresh, socket) do
+    assign(socket, :desk_gone_latest, latest(socket))
+  rescue
+    # The database is out: the restore keeps what it had, the page stays up,
+    # and the next tick reads again.
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "desk: latest revision for deleted document was not read again: #{Exception.message(error)}"
+      )
+
+      socket
+  end
+
   def on_info(_message, socket), do: socket
 
   @doc "The newest revision of the deleted open document that is the document itself."

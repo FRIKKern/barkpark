@@ -35,6 +35,8 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Barkpark.Content
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.DocFooter
@@ -79,8 +81,15 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   change it is told of, another tab's publish or unpublish too), the
   published version is read again while it is shown.
   """
-  def on_info(:desk_refresh, %{assigns: %{desk_published_view: %{}}} = socket),
-    do: socket |> assign(:desk_published_view, nil) |> follow()
+  def on_info(:desk_refresh, %{assigns: %{desk_published_view: %{}}} = socket) do
+    socket |> assign(:desk_published_view, nil) |> follow()
+  rescue
+    # The database is out: the published view keeps what it drew, the page
+    # stays up, and the next tick reads again.
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("desk: published view was not read again: #{Exception.message(error)}")
+      socket
+  end
 
   def on_info(_message, socket), do: socket
 

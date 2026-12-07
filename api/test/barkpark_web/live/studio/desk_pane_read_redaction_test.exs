@@ -27,9 +27,13 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
+  alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.Desk.ItemRefs
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.PaneComponent
+  alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.Refs
+  alias BarkparkWeb.Studio.Desk.RevisionView
   alias Phoenix.LiveView.AsyncResult
 
   @dataset "production"
@@ -1045,6 +1049,373 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
 
     assert_raise BadMapError, fn ->
       LiveRefresh.refresh(broken_socket)
+    end
+  end
+
+  # A chain whose only document pane is the final (edited) document must still
+  # run the viewer check in `DeskLive.follow/3`, so after demotion + direct
+  # patch the pending first frame never falls back to the writer's cached title
+  # for its heading, `aria-label`, or `page_title` (#35937 round 5, P2).
+  test "pending final-document editor frame after demotion never shows cached private title", c do
+    n = System.unique_integer([:positive])
+    codename = "Finalpendingsecret#{n}"
+    type = "dhr_fp_#{n}"
+    id = "dhr-fp-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Final Pending #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, doc} =
+      Content.create_document(
+        type,
+        %{"doc_id" => id, "codename" => codename, "bio" => "Final pending bio"},
+        @dataset,
+        c.scope
+      )
+
+    assert doc.title == codename
+
+    # Mount on the list pane as admin so `doc_titles` caches the writer's title.
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type}")
+
+    assert eventually(
+             fn -> :sys.get_state(view.pid).socket.assigns.doc_titles[id] == codename end,
+             100
+           )
+
+    demote!(c)
+
+    # Direct patch to a chain with ONLY the final document: the response from
+    # `render_patch/2` is the pending first frame before `:desk_edit` runs.
+    pending_html = render_patch(view, "#{c.base}/#{type};#{id}")
+
+    pending_pane =
+      pending_html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(~s([data-pane-index="2"]))
+      |> LazyHTML.to_html()
+
+    # PRECONDITION: we captured the pending PaneComponent frame, not the editor.
+    assert pending_pane =~ ~s(data-pane-index="2")
+    assert pending_pane =~ ~s(aria-busy="true")
+    refute pending_pane =~ "data-pane-editing"
+
+    # The pending frame's heading, aria-label, close label, and DocFrame must
+    # not leak the cached writer title.
+    refute pending_pane =~ codename
+    assert pending_pane =~ id
+
+    # Once `:desk_edit` lands, the loaded editor also keeps the private title hidden.
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+    refute view |> element("[data-pane-editing]") |> render() =~ codename
+  end
+
+  # `EditorHost.strip/1` and `ItemRefs.follow/1` must cache-key by the current
+  # viewer, so unchanged ref IDs never retain writer titles after demotion —
+  # whether patching an earlier pane while keeping the same editor open or
+  # opening a second document with the same nested ref IDs (#35937 round 5, P2).
+  test "editor reference caches re-redact after demotion on earlier-pane patch and second doc with same ref IDs",
+       c do
+    n = System.unique_integer([:positive])
+    secret_codename = "Editorrefsecret#{n}"
+    agent_type = "dhr_era_#{n}"
+    agent_id = "dhr-era-#{n}"
+    doc_type = "dhr_erd_#{n}"
+    doc_one = "dhr-erd-1-#{n}"
+    doc_two = "dhr-erd-2-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => agent_type,
+          "title" => "Ref Agent #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => doc_type,
+          "title" => "Ref Doc #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "agent", "title" => "Agent", "type" => "reference", "to" => [agent_type]},
+            %{
+              "name" => "agents",
+              "title" => "Agents",
+              "type" => "arrayOf",
+              "of" => %{"type" => "reference", "to" => [%{"type" => agent_type}]}
+            },
+            %{
+              "name" => "links",
+              "title" => "Links",
+              "type" => "arrayOf",
+              "of" => %{
+                "type" => "object",
+                "name" => "link",
+                "fields" => [
+                  %{"name" => "label", "title" => "Label", "type" => "string"},
+                  %{
+                    "name" => "target",
+                    "title" => "Target",
+                    "type" => "reference",
+                    "to" => [agent_type]
+                  }
+                ],
+                "preview" => %{"title" => "label", "subtitle" => "target"}
+              }
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, agent} =
+      Content.create_document(
+        agent_type,
+        %{"doc_id" => agent_id, "codename" => secret_codename, "bio" => "Agent bio"},
+        @dataset,
+        c.scope
+      )
+
+    assert agent.title == secret_codename
+
+    for {doc_id, title} <- [{doc_one, "Doc One"}, {doc_two, "Doc Two"}] do
+      {:ok, _} =
+        Content.create_document(
+          doc_type,
+          %{
+            "doc_id" => doc_id,
+            "title" => title,
+            "agent" => %{"_ref" => agent_id, "_type" => "reference"},
+            "agents" => [%{"_ref" => agent_id, "_type" => "reference"}],
+            "links" => [
+              %{
+                "_key" => "k1",
+                "_type" => "link",
+                "label" => "See agent",
+                "target" => %{"_ref" => agent_id, "_type" => "reference"}
+              }
+            ]
+          },
+          @dataset,
+          c.scope
+        )
+    end
+
+    # Repro A: keep the same editor open while patching an earlier pane after demotion.
+    {:ok, view_a, _} = live(c.conn, "#{c.base}/#{c.type};#{c.id};#{doc_one},type=#{doc_type}")
+    assert eventually(fn -> has_element?(view_a, "[data-pane-editing]") end, 100)
+
+    # CONTROL: writer sees the private target title in strip refs and item refs.
+    assert_push_event(view_a, "desk:ref-targets", %{refs: writer_refs}, 5_000)
+    assert Enum.any?(writer_refs, &(&1.title == secret_codename))
+
+    writer_assigns = :sys.get_state(view_a.pid).socket.assigns
+    assert Enum.any?(writer_assigns.active_refs, &(&1.title == secret_codename))
+    assert writer_assigns.desk_item_refs[agent_id] == secret_codename
+    assert view_a |> element("[data-pane-editing]") |> render() =~ secret_codename
+
+    demote!(c)
+
+    # Drop the earlier pane while keeping `doc_one` as the active editor.
+    render_patch(view_a, "#{c.base}/#{doc_type};#{doc_one}")
+    render(view_a)
+
+    assert_push_event(view_a, "desk:ref-targets", %{refs: viewer_refs}, 5_000)
+    assert viewer_refs != []
+    assert Enum.all?(viewer_refs, &(&1.title == agent_id))
+    refute inspect(viewer_refs) =~ secret_codename
+
+    viewer_assigns = :sys.get_state(view_a.pid).socket.assigns
+    assert viewer_assigns.editing == {@dataset, doc_type, doc_one}
+    assert Enum.all?(viewer_assigns.active_refs, &(&1.title == agent_id))
+    assert viewer_assigns.desk_item_refs[agent_id] == agent_id
+    refute view_a |> element("[data-pane-editing]") |> render() =~ secret_codename
+
+    # Repro B: open a second document with the same nested ref IDs after demotion.
+    {:ok, _} =
+      Membership
+      |> Repo.get!(c.seat.id)
+      |> Ecto.Changeset.change(role: "admin")
+      |> Repo.update()
+
+    {:ok, view_b, _} = live(c.conn, "#{c.base}/#{doc_type};#{doc_one}")
+    assert eventually(fn -> has_element?(view_b, "[data-pane-editing]") end, 100)
+    assert :sys.get_state(view_b.pid).socket.assigns.desk_item_refs[agent_id] == secret_codename
+
+    demote!(c)
+    render_patch(view_b, "#{c.base}/#{doc_type};#{doc_two}")
+
+    assert eventually(
+             fn ->
+               :sys.get_state(view_b.pid).socket.assigns.editing == {@dataset, doc_type, doc_two}
+             end,
+             100
+           )
+
+    assert :sys.get_state(view_b.pid).socket.assigns.desk_item_refs[agent_id] == agent_id
+    refute view_b |> element("[data-pane-editing]") |> render() =~ secret_codename
+
+    # Empty ref IDs must run zero DB queries (even against a dead pool).
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    empty_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        dataset: @dataset,
+        scope: c.scope,
+        editor_schema: %{fields: [%{"name" => "title", "type" => "string"}]},
+        editor_form: %{"title" => "No refs"},
+        current_workspace: c.ws,
+        current_user: :should_not_be_queried
+      }
+    }
+
+    on_repo(dead, fn ->
+      followed = ItemRefs.follow(empty_socket)
+      assert followed.assigns.desk_item_refs == %{}
+
+      stripped =
+        empty_socket
+        |> Phoenix.Component.assign(
+          desk_nav: [doc_type, "empty"],
+          editor_doc: %{doc_id: "empty", content: %{}},
+          desk_ref_ids: nil,
+          active_refs: []
+        )
+        |> EditorHost.refs_changed()
+
+      assert stripped.assigns.active_refs == []
+    end)
+  end
+
+  # When a queued `:desk_refresh` fires during a DB outage while the desk is in
+  # Published perspective (or showing a deleted document's restore), `PublishedView`
+  # and `RevisionView` `on_info/2` hooks run before `LiveRefresh`'s guards. They
+  # must catch `DBConnection.ConnectionError` / `Postgrex.Error` so the desk
+  # stays mounted, while letting unrelated exceptions propagate (#35937 round 5, P2).
+  test "queued :desk_refresh during DB outage survives in Published view and deleted-doc RevisionView while propagating unrelated exceptions",
+       c do
+    {:ok, _} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{c.type};#{c.id}?perspective=published")
+
+    assert eventually(
+             fn ->
+               has_element?(view, "[data-pane-editing] fieldset[data-desk-published-form]")
+             end,
+             100
+           )
+
+    assert :sys.get_state(view.pid).socket.assigns.desk_published_view.published? == true
+
+    assert view |> element("[data-pane-editing] fieldset[data-desk-published-form]") |> render() =~
+             @secret
+
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    # PRECONDITION: on the dead pool, a store read raises DBConnection.ConnectionError.
+    assert_raise DBConnection.ConnectionError, fn ->
+      on_repo(dead, fn -> TenancyAuth.membership(c.seat.principal_id, c.ws.id, :user) end)
+    end
+
+    # Point the LiveView's process at the dead pool and deliver `:desk_refresh`.
+    page_repo(view, dead)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      send(view.pid, :desk_refresh)
+      render(view)
+    end)
+
+    assert Process.alive?(view.pid)
+    assert has_element?(view, "[data-pane-editing] fieldset[data-desk-published-form]")
+    assert :sys.get_state(view.pid).socket.assigns.desk_published_view.published? == true
+
+    # Sibling hook: `RevisionView.on_info(:desk_refresh, socket)` when the open
+    # document is marked deleted (`desk_gone`) must also survive a DB outage.
+    :sys.replace_state(view.pid, fn state ->
+      socket = state.socket
+      gone = Map.put(socket.assigns.desk_gone, {c.type, c.id}, "Story")
+      %{state | socket: Phoenix.Component.assign(socket, :desk_gone, gone)}
+    end)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      send(view.pid, :desk_refresh)
+      render(view)
+    end)
+
+    assert Process.alive?(view.pid)
+
+    # Recover the store, clear desk_gone, demote, and verify PublishedView refreshes cleanly.
+    page_repo(view, Repo)
+
+    :sys.replace_state(view.pid, fn state ->
+      %{state | socket: Phoenix.Component.assign(state.socket, :desk_gone, %{})}
+    end)
+
+    demote!(c)
+    send(view.pid, :desk_refresh)
+    render_async(view, 5_000)
+
+    pub_html =
+      view |> element("[data-pane-editing] fieldset[data-desk-published-form]") |> render()
+
+    assert pub_html =~ "Story bio"
+    refute pub_html =~ @secret
+
+    # Unrelated exceptions must propagate from both hooks.
+    broken_pub_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        desk_published_view: %{published?: true},
+        editing: {@dataset, c.type, c.id},
+        editor_doc: %{doc_id: c.id, rev: nil, updated_at: nil},
+        editor_view: :form,
+        desk_uri: "http://example.com?perspective=published",
+        current_workspace: :not_a_workspace
+      }
+    }
+
+    assert_raise KeyError, fn ->
+      PublishedView.on_info(:desk_refresh, broken_pub_socket)
+    end
+
+    broken_rev_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        editing: {@dataset, c.type, c.id},
+        desk_gone: :not_a_map
+      }
+    }
+
+    assert_raise BadMapError, fn ->
+      RevisionView.on_info(:desk_refresh, broken_rev_socket)
     end
   end
 
