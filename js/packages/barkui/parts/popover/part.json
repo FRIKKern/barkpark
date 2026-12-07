@@ -2,7 +2,7 @@
   "name": "popover",
   "family": "overlay",
   "element": "ui-popover",
-  "imports": ["@ui-sdk/web/popover", "@ui-sdk/web/field", "@ui-sdk/web/input"],
+  "imports": ["popover", "field", "input"],
   "summary": "Opens a small panel under its trigger, over the page but not modal: a title, a short description, an address field and a close button. Enter or Space on the trigger opens it with focus on its field, Tab moves on to the close button, and Escape or the close button closes it with focus back on the trigger.",
   "layers": [
     { "box": "#popover-link-content", "open": { "click": "#popover-link-trigger" }, "close": { "leave": true, "keys": ["Escape"] } }

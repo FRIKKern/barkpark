@@ -3,11 +3,13 @@
 // nothing here names a part.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, copyFileSync, cpSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import * as esbuild from 'esbuild'
 import { lintPartCss, inPartsLayer } from './css-lint.mjs'
 import { discoverParts, hashFiles, partsDir } from './parts.mjs'
 import { renderPage } from './page.mjs'
+import { installedUiSdkVersion, readWebCss } from '../sdk/assets.mjs'
+import { registrationCalls, registrationFiles } from '../sdk/registrations.mjs'
 import { componentForTag } from '../react/components.mjs'
 
 export const root = join(import.meta.dirname, '..')
@@ -19,8 +21,7 @@ export const tokensPath = join(root, '..', '..', '..', 'api', 'priv', 'barkui', 
 export const fontsDir = join(root, 'fonts')
 
 const require = createRequire(import.meta.url)
-const uiSdkDir = dirname(require.resolve('@ui-sdk/web/package.json'))
-export const uiSdkVersion = JSON.parse(readFileSync(join(uiSdkDir, 'package.json'), 'utf8')).version
+export const uiSdkVersion = installedUiSdkVersion()
 
 /** Skin names, read from the sheet itself. */
 export function skinNames(tokensCss) {
@@ -30,6 +31,7 @@ export function skinNames(tokensCss) {
 /** What every part's look and proof also rest on; a proof is stale when this moves. */
 export function foundationHash() {
   const check = readdirSync(join(root, 'check')).filter((f) => f.endsWith('.mjs') && f !== 'shots.mjs')
+  const sdk = readdirSync(join(root, 'sdk')).filter((f) => f.endsWith('.mjs'))
   const fonts = readdirSync(fontsDir).filter((f) => !f.startsWith('.')).sort()
   return hashFiles([
     ['tokens.css', readFileSync(tokensPath)],
@@ -37,6 +39,7 @@ export function foundationHash() {
     ...fonts.map((f) => [`fonts/${f}`, readFileSync(join(fontsDir, f))]),
     ['ui-sdk', uiSdkVersion],
     ...['controls.mjs', 'page.mjs', 'react-face.mjs', 'sheet-waits.mjs', 'showroom.mjs'].map((f) => [`build/${f}`, readFileSync(join(root, 'build', f))]),
+    ...[...sdk, ...registrationFiles].map((f) => [`sdk/${f}`, readFileSync(join(root, 'sdk', f))]),
     ['react/components.mjs', readFileSync(join(root, 'react', 'components.mjs'))],
     ['react', require('react/package.json').version],
     ['react-dom', require('react-dom/package.json').version],
@@ -72,7 +75,7 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
 
   const layered = [
     '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
-    readFileSync(join(uiSdkDir, 'browser', 'web.css'), 'utf8'),
+    readWebCss(),
     readFileSync(join(root, 'css', 'base.css'), 'utf8'),
     ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`),
   ].join('\n')
@@ -82,11 +85,10 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
 
   // Classic script so the page runs from file://. Mount React before defining
   // the custom elements, then upgrade both faces through the same UI SDK entries.
-  const imports = [...new Set(parts.flatMap((p) => p.json.imports))]
   const demos = bare ? [] : parts.filter((p) => p.demo)
   const hasReact = parts.some((p) => p.json.react)
   const start = [
-    ...imports.map((i) => `require(${JSON.stringify(i)})`),
+    ...registrationCalls(parts),
     ...demos.map((p, i) => `demo${i}(document.querySelector(${JSON.stringify(`[data-part="${p.name}"]`)}))`),
     `require(${JSON.stringify(join(root, 'build', 'controls.mjs'))})`,
   ]
