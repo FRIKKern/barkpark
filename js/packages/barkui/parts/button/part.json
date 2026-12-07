@@ -3,6 +3,7 @@
   "family": "action",
   "element": "ui-button",
   "imports": ["@ui-sdk/web/button"],
+  "react": true,
   "summary": "Runs an action: primary, secondary, quiet and destructive, in three sizes, with a pending state that refuses a second press.",
   "textOnly": ["[data-variant=\"ghost\"]"],
   "paint": [

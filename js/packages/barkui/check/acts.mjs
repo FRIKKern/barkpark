@@ -7,7 +7,6 @@
 //   step, afterAct in check/probes.mjs: a frame is drawn, so what the input started shows, then the page comes to
 //   rest inside the bound before the next read (after a key, the browser's scroll of the element with focus into
 //   view included), or the act is red there, named with the file and line the checker made it from.
-import { chromium } from 'playwright'
 import { fileURLToPath } from 'node:url'
 import { ALLOWED, CDP_ALLOWED, EVERY, PAGE_FIELDS, PLAIN, WALL } from './wall.mjs'
 
@@ -190,6 +189,7 @@ export async function launch(options) {
   // The run holds that the library is loaded by this file alone: it starts with check/load-wall.mjs, whose hook
   // refuses the library to every other file.
   if (!globalThis[LOAD_WALL]) throw new Error('the check starts with its load wall: node --import ./check/load-wall.mjs <script>')
+  const { chromium } = await import('playwright')
   guard()
   const browser = await chromium.launch(options)
   OPEN.add(browser)

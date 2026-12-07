@@ -792,4 +792,4 @@ export const REST_CASES = [
     name: 'at rest: a capture not sound in pieces of the view, a box placed against the view outside the top layer standing in a piece once scrolled, is taken as a full-page shot, read as taken when the page stays and red by name when it moves during every shot',
     direct: piecesFallback,
   },
-]
+].map((c) => ({ ...c, atRest: true }))
