@@ -28,7 +28,58 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.ReviewChanges
+
+  defmodule QueryErrorAdapter do
+    @behaviour Ecto.Adapter
+    @behaviour Ecto.Adapter.Queryable
+
+    @impl Ecto.Adapter
+    defmacro __before_compile__(_env), do: :ok
+
+    @impl Ecto.Adapter
+    def ensure_all_started(_config, _type), do: {:ok, []}
+
+    @impl Ecto.Adapter
+    def init(_config) do
+      child_spec = %{
+        id: __MODULE__,
+        start: {Agent, :start_link, [fn -> :ok end]}
+      }
+
+      {:ok, child_spec, %{}}
+    end
+
+    @impl Ecto.Adapter
+    def checkout(_meta, _opts, fun), do: fun.()
+
+    @impl Ecto.Adapter
+    def checked_out?(_meta), do: false
+
+    @impl Ecto.Adapter
+    def loaders(_primitive, type), do: [type]
+
+    @impl Ecto.Adapter
+    def dumpers(_primitive, type), do: [type]
+
+    @impl Ecto.Adapter.Queryable
+    def prepare(cmd, query), do: {:nocache, {cmd, query}}
+
+    @impl Ecto.Adapter.Queryable
+    def execute(_meta, _query_meta, {:nocache, {_cmd, query}}, _params, _opts) do
+      raise Ecto.QueryError, query: query, message: "simulated store query error"
+    end
+
+    @impl Ecto.Adapter.Queryable
+    def stream(_meta, _query_meta, {:nocache, {_cmd, query}}, _params, _opts) do
+      raise Ecto.QueryError, query: query, message: "simulated store query error"
+    end
+  end
+
+  defmodule QueryErrorRepo do
+    use Ecto.Repo, otp_app: :barkpark, adapter: QueryErrorAdapter
+  end
 
   @dataset "production"
 
@@ -68,6 +119,22 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
   defp demote!(c) do
     {:ok, _} = c.seat |> Ecto.Changeset.change(role: "reader") |> Repo.update()
     assert %Membership{role: "reader"} = Repo.get!(Membership, c.seat.id)
+  end
+
+  defp promote!(c) do
+    {:ok, _} =
+      Membership
+      |> Repo.get!(c.seat.id)
+      |> Ecto.Changeset.change(role: "admin")
+      |> Repo.update()
+
+    assert %Membership{role: "admin"} = Repo.get!(Membership, c.seat.id)
+  end
+
+  defp start_query_error_repo! do
+    {:ok, pid} = QueryErrorRepo.start_link(name: nil)
+    on_exit(fn -> if Process.alive?(pid), do: GenServer.stop(pid) end)
+    pid
   end
 
   defp eventually(fun, tries \\ 100) do
@@ -585,14 +652,308 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
            )
 
     # 3. Full LiveView DB outage on `bulk-unpublish` click stays mounted, keeps
-    #    selection intact, leaves confirmation closed, and shows a retry flash.
+    #    selection intact, leaves confirmation closed, and pushes a retry toast.
     page_repo(view, dead)
-    html = render_click(view, "bulk-unpublish", %{"pane" => pane})
+    _ = render_click(view, "bulk-unpublish", %{"pane" => pane})
     assert Process.alive?(view.pid)
-    assert html =~ "Retry"
+    assert_push_event(view, "desk:bulk-toast", %{tone: "critical", title: toast_title})
+    assert toast_title =~ "Retry"
 
     live_assigns = :sys.get_state(view.pid).socket.assigns
     assert live_assigns.desk_bulk_confirm == nil
     assert live_assigns.desk_bulk[pane].ids == ids
+  end
+
+  test "P2 #5: re-promoting a demoted viewer with Review changes closed restores desk_changes and keeps readable pending edits",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_repro_#{n}"
+    doc_id = "dhr-p2-repro-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Repromote #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{
+              "name" => "tier_note",
+              "title" => "Tier Note",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "public", "title" => "Public", "type" => "string"},
+                %{"name" => "secret", "title" => "Secret", "type" => "string", "private" => true}
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Same Title",
+          "bio" => "Initial bio",
+          "tier_note" => %{"public" => "Same public", "secret" => "Published secret"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    # Draft differs ONLY in the restricted nested subfield `tier_note.secret`.
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Same Title",
+          "content" => %{
+            "bio" => "Initial bio",
+            "tier_note" => %{"public" => "Same public", "secret" => "Draft secret"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-desk-form-box]") end)
+
+    # CONTROL: Review changes is closed, admin sees change bar for `tier_note`.
+    initial_assigns = :sys.get_state(view.pid).socket.assigns
+    assert initial_assigns.desk_review == nil
+    assert initial_assigns.desk_changes.fields == MapSet.new(["tier_note"])
+    assert has_element?(view, "[data-desk-form-box] button.change-bar[data-desk-change-bar]")
+
+    # Stage readable pending edits in the open form before demotion.
+    :sys.replace_state(view.pid, fn state ->
+      updated_form =
+        state.socket.assigns.editor_form
+        |> Map.put("title", "Pending Title")
+        |> Map.put("bio", "Pending bio")
+        |> Map.put("tier_note", %{"public" => "Pending public", "secret" => "Draft secret"})
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: updated_form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["title", "bio", "tier_note"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    # Demote to reader and trigger live refresh while Review changes stays closed.
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted_socket = :sys.get_state(view.pid).socket
+    demoted = demoted_socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    assert demoted.desk_review == nil
+    assert demoted.desk_changes.fields == MapSet.new()
+    assert ReviewChanges.bar(demoted, "tier_note") == nil
+    refute has_element?(view, "[data-desk-form-box] button.change-bar[data-desk-change-bar]")
+    assert demoted.editor_form["title"] == "Pending Title"
+    assert demoted.editor_form["bio"] == "Pending bio"
+    assert demoted.editor_form["tier_note"] == %{"public" => "Pending public"}
+
+    # Upgrade path fails safely if the DB errors (stays on restricted viewer so next refresh retries).
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    failed_upgrade =
+      on_repo(dead, fn ->
+        LiveRefresh.sync_viewer(demoted_socket, nil)
+      end)
+
+    assert %CallerContext{is_admin: false} = failed_upgrade.assigns.desk_viewer
+
+    # Re-promote to admin and refresh while Review changes remains closed.
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored_socket = :sys.get_state(view.pid).socket
+    restored = restored_socket.assigns
+    assert restored.desk_viewer == nil
+    assert restored.desk_review == nil
+    assert restored.desk_changes.fields == MapSet.new(["tier_note"])
+    assert is_binary(ReviewChanges.bar(restored, "tier_note"))
+    assert has_element?(view, "[data-desk-form-box] button.change-bar[data-desk-change-bar]")
+
+    # Active draft, published twin, and restricted subfield are restored while readable pending edits survive.
+    assert restored.editor_doc.content["tier_note"]["secret"] == "Draft secret"
+    assert restored.desk_published.doc.content["tier_note"]["secret"] == "Published secret"
+    assert restored.editor_form["title"] == "Pending Title"
+    assert restored.editor_form["bio"] == "Pending bio"
+
+    assert restored.editor_form["tier_note"] == %{
+             "public" => "Pending public",
+             "secret" => "Draft secret"
+           }
+
+    # Zero extra DB queries when the viewer did not transition.
+    ref = make_ref()
+    parent = self()
+    handler_id = "p2-repro-no-transition-#{n}"
+
+    :telemetry.attach(
+      handler_id,
+      [:barkpark, :repo, :query],
+      fn _event, _meas, _meta, _cfg -> send(parent, {:repo_query, ref}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+
+    _ = LiveRefresh.sync_viewer(restored_socket, nil)
+    refute_received {:repo_query, ^ref}
+  end
+
+  test "P2 #6: bulk unpublish and bulk publish capability-gate DB outages close confirm, keep selection, push desk:bulk-toast, and halt writes",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_bconf_#{n}"
+    ids = ["dhr-bconf-#{n}-1", "dhr-bconf-#{n}-2"]
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Bulk Confirm Outage #{n}",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "title" => "Title", "type" => "string"}]
+        },
+        @dataset,
+        c.scope
+      )
+
+    for {id, idx} <- Enum.with_index(ids, 1) do
+      {:ok, _} =
+        Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => "Published #{idx}"},
+          @dataset,
+          c.scope
+        )
+
+      {:ok, _} = Content.publish_document(id, type, @dataset, c.scope)
+
+      {:ok, _} =
+        Content.upsert_document(
+          type,
+          %{"doc_id" => Content.draft_id(id), "title" => "Draft #{idx}"},
+          @dataset,
+          c.scope
+        )
+    end
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type}")
+    render_async(view, 5_000)
+
+    [_, pane] = Regex.run(~r/<section[^>]* id="(desk-pane-1-[^"]+)"/, render(view))
+    render_click(view, "bulk-select", %{"pane" => pane, "on" => "true"})
+
+    for id <- ids do
+      view
+      |> element(~s([data-pane-index="1"] .bulk-check input[phx-value-id="#{id}"]))
+      |> render_click(%{"id" => id})
+    end
+
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+    query_error_repo = start_query_error_repo!()
+
+    open_confirm = fn ->
+      page_repo(view, Repo)
+      render_click(view, "bulk-unpublish", %{"pane" => pane})
+      render_async(view, 5_000)
+
+      confirm = :sys.get_state(view.pid).socket.assigns.desk_bulk_confirm
+      assert %{pane: ^pane, checking: false, busy: false} = confirm
+    end
+
+    # 1. Bulk unpublish confirmation during DBConnection.ConnectionError at Caps.gate/3.
+    open_confirm.()
+    page_repo(view, dead)
+    _ = render_click(view, "bulk-unpublish", %{"pane" => pane, "confirm" => "true"})
+    assert Process.alive?(view.pid)
+    assert_push_event(view, "desk:bulk-toast", %{tone: "critical", title: unpub_conn_title})
+    assert unpub_conn_title =~ "Retry"
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.desk_bulk_confirm == nil
+    assert assigns.desk_bulk[pane].ids == ids
+    assert assigns.desk_bulk[pane].running == nil
+
+    # 2. Bulk unpublish confirmation during Ecto.QueryError at Caps.gate/3.
+    open_confirm.()
+    page_repo(view, query_error_repo)
+    _ = render_click(view, "bulk-unpublish", %{"pane" => pane, "confirm" => "true"})
+    assert Process.alive?(view.pid)
+    assert_push_event(view, "desk:bulk-toast", %{tone: "critical", title: unpub_query_title})
+    assert unpub_query_title =~ "Retry"
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.desk_bulk_confirm == nil
+    assert assigns.desk_bulk[pane].ids == ids
+    assert assigns.desk_bulk[pane].running == nil
+
+    # 3. Bulk publish during DBConnection.ConnectionError at Caps.gate/3 (with confirm open).
+    open_confirm.()
+    page_repo(view, dead)
+    _ = render_click(view, "bulk-publish", %{"pane" => pane})
+    assert Process.alive?(view.pid)
+    assert_push_event(view, "desk:bulk-toast", %{tone: "critical", title: pub_conn_title})
+    assert pub_conn_title =~ "Retry"
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.desk_bulk_confirm == nil
+    assert assigns.desk_bulk[pane].ids == ids
+    assert assigns.desk_bulk[pane].running == nil
+
+    # 4. Bulk publish during Ecto.QueryError at Caps.gate/3 (with confirm open).
+    open_confirm.()
+    page_repo(view, query_error_repo)
+    _ = render_click(view, "bulk-publish", %{"pane" => pane})
+    assert Process.alive?(view.pid)
+    assert_push_event(view, "desk:bulk-toast", %{tone: "critical", title: pub_query_title})
+    assert pub_query_title =~ "Retry"
+
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert assigns.desk_bulk_confirm == nil
+    assert assigns.desk_bulk[pane].ids == ids
+    assert assigns.desk_bulk[pane].running == nil
+
+    # Verify writes were halted: published rows are intact and still have their original published titles.
+    page_repo(view, Repo)
+
+    for {id, idx} <- Enum.with_index(ids, 1) do
+      assert {:ok, pub} = Content.get_document(id, type, @dataset, c.scope)
+      assert pub.title == "Published #{idx}"
+    end
   end
 end

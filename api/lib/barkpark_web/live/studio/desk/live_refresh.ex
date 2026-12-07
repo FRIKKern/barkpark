@@ -31,7 +31,6 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PresenceField
   alias BarkparkWeb.Studio.Desk.Refs
-  alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PresenceState
@@ -611,8 +610,8 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     before_viewer = socket.assigns[:desk_viewer]
     socket = assign_viewer(socket, viewer)
 
-    if viewer != before_viewer and not is_nil(viewer),
-      do: refresh_editor_refs(socket, {:ok, viewer}),
+    if socket.assigns[:desk_viewer] != before_viewer,
+      do: refresh_editor_refs(socket, {:ok, socket.assigns[:desk_viewer]}),
       else: socket
   end
 
@@ -620,38 +619,53 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   # clamp the open editor so pending post-demotion renders never reuse a
   # writer's private values via `[data-desk-form-box]`, `hint`, FocusMode
   # breadcrumbs, `desk_gone`, `desk_bulk_confirm`, or `page_title`.
+  # When a restricted viewer regains write access (`%CallerContext{}` -> `nil`),
+  # reload the active draft and published versions under the newly verified
+  # permissions so `desk_changes` and writer form state restore cleanly.
   defp assign_viewer(socket, viewer) do
-    if viewer != socket.assigns[:desk_viewer] and not is_nil(viewer) do
-      views =
-        Enum.map(socket.assigns[:desk_panes] || [], fn
-          %{pane: %{kind: :doc} = pane, node: node} = view ->
-            %{view | title: PaneComponent.provisional_title(pane, node)}
+    previous_viewer = Map.get(socket.assigns, :desk_viewer)
 
-          view ->
-            view
-        end)
-
-      doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
-      titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
-      gone = sanitize_gone(socket.assigns[:desk_gone])
-
-      socket
-      |> assign(:desk_viewer, viewer)
-      |> assign(:desk_panes, views)
-      |> assign(:titles, titles)
-      |> assign(:doc_titles, %{})
-      |> assign(:desk_gone, gone)
-      |> assign(:desk_bulk_confirm, nil)
-      |> EditorHost.clamp_for_viewer(viewer)
-      |> assign_redacted_page_title(views, titles, viewer)
-    else
-      if Map.get(socket.assigns, :desk_viewer) == viewer do
+    cond do
+      viewer == previous_viewer ->
         socket
-      else
+
+      not is_nil(viewer) ->
+        views =
+          Enum.map(socket.assigns[:desk_panes] || [], fn
+            %{pane: %{kind: :doc} = pane, node: node} = view ->
+              %{view | title: PaneComponent.provisional_title(pane, node)}
+
+            view ->
+              view
+          end)
+
+        doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
+        titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
+        gone = sanitize_gone(socket.assigns[:desk_gone])
+
         socket
         |> assign(:desk_viewer, viewer)
-        |> ReviewChanges.recompute_changes(viewer)
-      end
+        |> assign(:desk_panes, views)
+        |> assign(:titles, titles)
+        |> assign(:doc_titles, %{})
+        |> assign(:desk_gone, gone)
+        |> assign(:desk_bulk_confirm, nil)
+        |> EditorHost.clamp_for_viewer(viewer)
+        |> assign_redacted_page_title(views, titles, viewer)
+
+      true ->
+        case EditorHost.restore_for_writer(socket, previous_viewer) do
+          {:ok, restored} ->
+            assign_redacted_page_title(
+              restored,
+              restored.assigns[:desk_panes] || [],
+              restored.assigns[:titles] || %{},
+              nil
+            )
+
+          :error ->
+            socket
+        end
     end
   end
 

@@ -765,8 +765,30 @@ defmodule BarkparkWeb.Studio.Caps do
         "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
       )
 
-      {:halt, deny_unavailable(socket)}
+      {:halt, deny_store_unavailable(event, socket)}
+
+    error in [Ecto.QueryError] ->
+      if event in ["bulk-publish", "bulk-unpublish"] do
+        Logger.warning(
+          "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
+        )
+
+        {:halt, deny_store_unavailable(event, socket)}
+      else
+        reraise error, __STACKTRACE__
+      end
   end
+
+  defp deny_store_unavailable(event, socket)
+       when event in ["bulk-publish", "bulk-unpublish"] do
+    if Map.has_key?(socket.assigns, :desk_bulk) do
+      BarkparkWeb.Studio.Desk.Bulk.store_unavailable(socket, event)
+    else
+      deny_unavailable(socket)
+    end
+  end
+
+  defp deny_store_unavailable(_event, socket), do: deny_unavailable(socket)
 
   defp deny(socket),
     do: put_flash(socket, :error, "You don't have access to do that.")

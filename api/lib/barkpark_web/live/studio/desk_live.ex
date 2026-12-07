@@ -250,9 +250,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # final document pane). Asked before building `views` so a restricted
     # viewer never seeds document panes — including a pending final editor
     # frame — with cached writer titles.
+    previous_viewer = socket.assigns[:desk_viewer]
     viewer = if reads_doc?(panes), do: ViewerClamp.viewer(socket)
     viewer_restricted? = not is_nil(viewer)
-    viewer_changed? = viewer != socket.assigns[:desk_viewer]
+    viewer_changed? = viewer != previous_viewer
 
     views =
       for {{pane, node}, index} <- panes |> Enum.zip(nodes) |> Enum.with_index() do
@@ -337,9 +338,34 @@ defmodule BarkparkWeb.Studio.DeskLive do
     socket = ListFirst.warm(socket, views)
 
     socket =
-      if viewer_changed? and viewer_restricted?,
-        do: EditorHost.clamp_for_viewer(socket, viewer),
-        else: socket
+      cond do
+        viewer_changed? and viewer_restricted? ->
+          EditorHost.clamp_for_viewer(socket, viewer)
+
+        viewer_changed? and reads_doc?(panes) and not is_nil(previous_viewer) and
+            EditorHost.target(panes, dataset) == socket.assigns.editing ->
+          case EditorHost.restore_for_writer(socket, previous_viewer) do
+            {:ok, restored} ->
+              restored_title =
+                case restored.assigns do
+                  %{editor_doc: %{} = doc, editor_schema: schema} ->
+                    BarkparkWeb.Studio.DocTitle.header(doc, schema)
+
+                  _ ->
+                    nil
+                end
+
+              if is_binary(restored_title),
+                do: assign(restored, :page_title, restored_title),
+                else: restored
+
+            :error ->
+              assign(socket, :desk_viewer, previous_viewer)
+          end
+
+        true ->
+          socket
+      end
 
     socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
 

@@ -254,12 +254,7 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
             {:noreply, run(socket, pane, state, :publish, plan, [])}
 
           :error ->
-            {:noreply,
-             toast(
-               socket,
-               "critical",
-               gettext("Could not check which documents have changes. Retry before publishing.")
-             )}
+            {:noreply, publish_failed(socket)}
         end
     end
   end
@@ -363,6 +358,23 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
     else
       :error -> ask_failed(socket)
     end
+  end
+
+  @doc """
+  Handles a store outage at the capability gate or lookup boundary for
+  `bulk-publish` and `bulk-unpublish`: closes any open confirmation dialog,
+  keeps selection intact, and pushes a `"desk:bulk-toast"` retry message.
+  """
+  def store_unavailable(socket, "bulk-publish"), do: publish_failed(socket)
+  def store_unavailable(socket, "bulk-unpublish"), do: ask_failed(socket)
+
+  defp publish_failed(socket) do
+    socket
+    |> assign(:desk_bulk_confirm, nil)
+    |> toast(
+      "critical",
+      gettext("Could not check which documents have changes. Retry before publishing.")
+    )
   end
 
   defp ask_failed(socket) do
