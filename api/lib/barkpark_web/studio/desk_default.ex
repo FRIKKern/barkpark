@@ -27,7 +27,7 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   off until "Try the new desk" clears it.
   """
 
-  import Phoenix.LiveView, only: [attach_hook: 4, detach_hook: 3, push_navigate: 2]
+  import Phoenix.LiveView, only: [attach_hook: 4, detach_hook: 3, push_navigate: 2, redirect: 2]
 
   alias Barkpark.Tenancy.Workspace
   alias BarkparkWeb.Studio.Caps
@@ -216,6 +216,51 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   def with_query(path, query) when query in [nil, ""], do: path
   def with_query(path, query), do: path <> "?" <> query
 
+  @doc """
+  True when `path` is a safe origin-relative local path: starts with a single
+  `/`, is not protocol-relative (`//`) or backslash-relative (`/\\`), and carries
+  no `\\`, `?`, `#`, `/%09`, or ASCII control bytes (`0x00..0x1F`, `0x7F`).
+  """
+  @spec safe_local_path?(term()) :: boolean()
+  def safe_local_path?(path) when is_binary(path) do
+    Phoenix.URL.classify_local_path(path) == :ok and
+      not String.contains?(path, ["?", "#"]) and
+      no_control_bytes?(path)
+  end
+
+  def safe_local_path?(_), do: false
+
+  @doc """
+  True when `query` is a non-empty binary containing only printable ASCII query
+  bytes (`0x21..0x7E`, excluding `#`, whitespace, CR/LF, control bytes, and
+  non-ASCII bytes).
+  """
+  @spec safe_raw_query?(term()) :: boolean()
+  def safe_raw_query?(query) when is_binary(query) and query != "" do
+    printable_ascii_query?(query)
+  end
+
+  def safe_raw_query?(_), do: false
+
+  @doc """
+  Builds a validated origin-relative redirect target from `path` and an optional
+  raw `query`. Returns `:error` when `path` is not a safe local path. When
+  `query` fails strict printable ASCII validation, falls back cleanly to bare
+  `path` instead of raising or emitting unsafe header bytes.
+  """
+  @spec safe_local_target(term(), String.t() | nil) :: {:ok, String.t()} | :error
+  def safe_local_target(path, query) do
+    if safe_local_path?(path) do
+      cond do
+        query in [nil, ""] -> {:ok, path}
+        safe_raw_query?(query) -> {:ok, path <> "?" <> query}
+        true -> {:ok, path}
+      end
+    else
+      :error
+    end
+  end
+
   defp doc_redirect(params, uri, socket) do
     socket = detach_hook(socket, @doc_hook, :handle_params)
 
@@ -228,13 +273,43 @@ defmodule BarkparkWeb.Studio.DeskDefault do
              segments,
              dataset,
              &type?(&1, dataset, socket)
-           ) do
-      query = strip_classic_query(URI.parse(uri).query)
-      {:halt, push_navigate(socket, to: with_query(to, query))}
+           ),
+         {:ok, target} <- safe_local_target(to, strip_classic_query(raw_query(uri))) do
+      {:halt, navigate_local(socket, target)}
     else
       _ -> {:cont, socket}
     end
   end
+
+  defp navigate_local(socket, target) do
+    if Phoenix.URL.classify_local_path(target) == :ok do
+      push_navigate(socket, to: target)
+    else
+      # `target` has already passed `safe_local_target/2` (safe local path +
+      # printable ASCII raw query). Phoenix's local-path classifier inspects the
+      # whole assembled URL including the query string and rejects valid queries
+      # containing `/%09` (e.g. `label=chapter/%09notes`), so emit a local 302
+      # via `redirect(external:)` instead of raising ArgumentError.
+      redirect(socket, external: target)
+    end
+  end
+
+  defp raw_query(uri) when is_binary(uri), do: URI.parse(uri).query
+  defp raw_query(_), do: nil
+
+  defp no_control_bytes?(<<>>), do: true
+
+  defp no_control_bytes?(<<b, rest::binary>>) when b >= 0x20 and b != 0x7F,
+    do: no_control_bytes?(rest)
+
+  defp no_control_bytes?(_), do: false
+
+  defp printable_ascii_query?(<<>>), do: true
+
+  defp printable_ascii_query?(<<b, rest::binary>>) when b in 0x21..0x7E and b != ?#,
+    do: printable_ascii_query?(rest)
+
+  defp printable_ascii_query?(_), do: false
 
   # A document type in this dataset, read in the page's scope.
   defp type?(type, dataset, socket) do

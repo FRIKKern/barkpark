@@ -292,9 +292,16 @@ defmodule BarkparkWeb.Studio.DeskDefaultClassicTest do
     assert post_conn.status == nil
     refute DeskDefault.classic?(get_session(post_conn), ctx.ws)
 
-    for bad_path <- ["//evil.com/w/x/p/y/d/z/studio", "/\\evil.com/studio"] do
+    for bad_path <- [
+          "//evil.com/w/x/p/y/d/z/studio",
+          "/\\evil.com/studio",
+          "/%09/evil.example",
+          "/studio\r\nSet-Cookie: evil=1",
+          "/studio\0null",
+          "https://evil.example/studio"
+        ] do
       evil_conn =
-        Plug.Test.conn(:get, bad_path <> "?classic=1")
+        Plug.Test.conn(:get, "/studio?classic=1")
         |> Map.put(:request_path, bad_path)
         |> Plug.Test.init_test_session(%{})
         |> Plug.Conn.assign(:current_workspace, ctx.ws)
@@ -302,6 +309,110 @@ defmodule BarkparkWeb.Studio.DeskDefaultClassicTest do
 
       refute evil_conn.halted
       assert evil_conn.status == nil
+    end
+  end
+
+  test "HEAD requests with ?classic=1 or ?classic=0 return 200 and never mutate Classic session state",
+       ctx do
+    # HEAD ?classic=1 when Classic is unset: 200 (not 302), Classic remains unset.
+    head_set = head(ctx.admin, ctx.studio <> "?classic=1")
+    assert head_set.status == 200
+    assert Plug.Conn.get_resp_header(head_set, "location") == []
+    refute DeskDefault.classic?(get_session(head_set), ctx.ws)
+
+    assert {:error, {:live_redirect, %{to: to}}} = live(recycle(head_set), ctx.doc)
+    assert to == "#{ctx.desk}/post;#{ctx.id}"
+
+    # HEAD on a doc route with ?classic=1 also stays read-only (200, no session mutation).
+    head_doc_set = head(ctx.admin, ctx.doc <> "?classic=1")
+    assert head_doc_set.status == 200
+    assert Plug.Conn.get_resp_header(head_doc_set, "location") == []
+    refute DeskDefault.classic?(get_session(head_doc_set), ctx.ws)
+
+    assert {:error, {:live_redirect, %{to: to2}}} = live(recycle(head_doc_set), ctx.doc)
+    assert to2 == "#{ctx.desk}/post;#{ctx.id}"
+
+    # Enable Classic via a real GET, then verify HEAD ?classic=0 on desk and doc routes
+    # returns 200 and does not clear Classic.
+    classic_conn = follow(ctx.admin, ctx.studio <> "?classic=1")
+
+    head_clear_desk = head(classic_conn, ctx.desk <> "?classic=0")
+    assert head_clear_desk.status == 200
+    assert Plug.Conn.get_resp_header(head_clear_desk, "location") == []
+    assert DeskDefault.classic?(get_session(head_clear_desk), ctx.ws)
+    assert {:ok, _view, _html} = live(recycle(head_clear_desk), ctx.doc)
+
+    head_clear_doc = head(classic_conn, ctx.doc <> "?classic=0")
+    assert head_clear_doc.status == 200
+    assert Plug.Conn.get_resp_header(head_clear_doc, "location") == []
+    assert DeskDefault.classic?(get_session(head_clear_doc), ctx.ws)
+    assert {:ok, _view, _html} = live(recycle(head_clear_doc), ctx.doc)
+  end
+
+  test "valid queries containing /%09 or %5C redirect 302 cleanly without 500 in DeskClassic and doc_redirect",
+       ctx do
+    # DeskClassic ?classic=1 with label=chapter/%09notes
+    set_tab = get(ctx.admin, ctx.studio <> "?classic=1&label=chapter/%09notes")
+    assert redirected_to(set_tab) == ctx.studio <> "?label=chapter/%09notes"
+    assert DeskDefault.classic?(get_session(set_tab), ctx.ws)
+
+    followed_set = set_tab |> recycle() |> get(redirected_to(set_tab))
+    assert followed_set.status == 200
+
+    # DeskClassic ?classic=0 with label=chapter/%09notes
+    clear_tab =
+      followed_set |> recycle() |> get(ctx.studio <> "?classic=0&label=chapter/%09notes")
+
+    assert redirected_to(clear_tab) == ctx.studio <> "?label=chapter/%09notes"
+    refute DeskDefault.classic?(get_session(clear_tab), ctx.ws)
+
+    followed_clear = clear_tab |> recycle() |> get(redirected_to(clear_tab))
+    assert followed_clear.status == 200
+
+    # DeskClassic ?classic=1 with foo=a%5Cb
+    set_bs = get(ctx.admin, ctx.studio <> "?classic=1&foo=a%5Cb")
+    assert redirected_to(set_bs) == ctx.studio <> "?foo=a%5Cb"
+    assert (set_bs |> recycle() |> get(redirected_to(set_bs))).status == 200
+
+    # DeskDefault.doc_redirect with label=chapter/%09notes (Classic unset)
+    doc_tab = get(ctx.admin, ctx.doc <> "?label=chapter/%09notes")
+    assert redirected_to(doc_tab) == "#{ctx.desk}/post;#{ctx.id}?label=chapter/%09notes"
+    assert (doc_tab |> recycle() |> get(redirected_to(doc_tab))).status == 200
+
+    # DeskDefault.doc_redirect with foo=a%5Cb (Classic unset)
+    doc_bs = get(ctx.admin, ctx.doc <> "?foo=a%5Cb")
+    assert redirected_to(doc_bs) == "#{ctx.desk}/post;#{ctx.id}?foo=a%5Cb"
+    assert (doc_bs |> recycle() |> get(redirected_to(doc_bs))).status == 200
+
+    # Full ?classic=0 -> doc_redirect -> desk 200 chain with label=chapter/%09notes
+    classic_conn = follow(ctx.admin, ctx.studio <> "?classic=1")
+    step1 = get(classic_conn, ctx.doc <> "?classic=0&label=chapter/%09notes")
+    assert redirected_to(step1) == ctx.doc <> "?label=chapter/%09notes"
+    step2 = step1 |> recycle() |> get(redirected_to(step1))
+    assert redirected_to(step2) == "#{ctx.desk}/post;#{ctx.id}?label=chapter/%09notes"
+    step3 = step2 |> recycle() |> get(redirected_to(step2))
+    assert step3.status == 200
+  end
+
+  test "DeskClassic falls back cleanly to bare path when raw query has control bytes or whitespace",
+       ctx do
+    for bad_query <- [
+          "classic=1&bad=a\r\nX-Injected: 1",
+          "classic=1&bad=a\tb",
+          "classic=1&bad=a b",
+          "classic=1&bad=a\0b",
+          "classic=1&bad=a#frag",
+          "classic=1&bad=æ"
+        ] do
+      conn =
+        Plug.Test.conn(:get, ctx.studio)
+        |> Map.put(:query_string, bad_query)
+        |> Plug.Test.init_test_session(%{})
+        |> Plug.Conn.assign(:current_workspace, ctx.ws)
+        |> BarkparkWeb.Plugs.DeskClassic.call([])
+
+      assert conn.halted
+      assert redirected_to(conn) == ctx.studio
     end
   end
 end
