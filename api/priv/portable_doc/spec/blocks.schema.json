@@ -3994,6 +3994,134 @@
             "type": "string"
           },
           "layout": {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "place"
+                }
+              },
+              "required": [
+                "mode"
+              ]
+            },
+            "then": {
+              "properties": {
+                "frames": {
+                  "properties": {
+                    "compact": {
+                      "properties": {
+                        "cols": {
+                          "maximum": 48,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "pin": {
+                          "properties": {
+                            "by": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "places": {
+                          "type": "object"
+                        },
+                        "ref": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "cols"
+                      ],
+                      "type": "object"
+                    },
+                    "wide": {
+                      "properties": {
+                        "cols": {
+                          "maximum": 48,
+                          "minimum": 1,
+                          "type": "integer"
+                        },
+                        "pin": {
+                          "properties": {
+                            "by": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            }
+                          },
+                          "type": "object"
+                        },
+                        "places": {
+                          "type": "object"
+                        },
+                        "ref": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "cols"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                },
+                "grid": {
+                  "properties": {
+                    "gap": {
+                      "type": "string"
+                    },
+                    "row": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "relations": {
+                  "items": {
+                    "properties": {
+                      "block": {
+                        "type": "string"
+                      },
+                      "blocks": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "edge": {
+                        "enum": [
+                          "top",
+                          "bottom",
+                          "left",
+                          "right"
+                        ]
+                      },
+                      "rel": {
+                        "enum": [
+                          "lead",
+                          "align"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "rel"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "frames"
+              ],
+              "type": "object"
+            },
             "type": "object"
           },
           "locked": {

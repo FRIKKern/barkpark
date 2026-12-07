@@ -29,6 +29,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   require Logger
 
   alias BarkparkWeb.Studio.Desk.DeleteDialog
+  alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
   alias BarkparkWeb.Studio.Desk.DocDialog
   alias BarkparkWeb.Studio.Desk.DocClip
@@ -45,6 +46,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.NewDoc
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.PresenceOthers
+  alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.ReviewChanges
@@ -298,12 +301,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         event: nil,
         patch: true,
         href:
-          Panes.open_after(
-            chain,
+          chain
+          |> Panes.open_after(
             view.index,
             %{kind: :doc, id: ref.id, type: ref.type, parent_ref_path: ref.path},
             base
           )
+          |> Panes.in_perspective(chain)
       }
     end
   end
@@ -565,7 +569,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     cond do
       # Its parent (delete, a crumb to the list): the chain without it.
       asked == parent ->
-        repatch(socket, Panes.close_from(chain, last, base))
+        repatch(socket, chain |> Panes.close_from(last, base) |> Panes.in_perspective(chain))
 
       # The same document (discard, publish's re-open by type and id): the
       # URL stays; the editor reads what is stored now.
@@ -577,7 +581,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       match?(["open", _, _], asked) ->
         ["open", next_type, next_id] = asked
         next = %{kind: :doc, id: next_id, type: next_type}
-        repatch(socket, Panes.open_after(chain, last, next, base))
+
+        repatch(
+          socket,
+          chain |> Panes.open_after(last, next, base) |> Panes.in_perspective(chain)
+        )
 
       # A Studio page the desk has no pane for (blast radius, which ends in
       # this document's id): leave for it; Back returns to the chain.
@@ -592,7 +600,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       # A sibling (duplicate): the other document in the last pane's place.
       Enum.drop(asked, -1) == parent and length(asked) == length(nav) ->
         sibling = %{kind: :doc, id: List.last(asked), type: type}
-        repatch(socket, Panes.to_path(List.replace_at(chain, last, sibling), base))
+        path = chain |> List.replace_at(last, sibling) |> Panes.to_path(base)
+        repatch(socket, Panes.in_perspective(path, chain))
 
       true ->
         socket
@@ -603,10 +612,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   # Where a new document opens. From the navbar (`at=root`): its type's list
   # and it, as the TanStack Studio's navbar "+".
-  defp place(%{base: base}, %{type: type} = next, %{"at" => "root"}),
+  # The page's perspective goes with it, as every desk link's (`Panes.in_perspective/2`).
+  defp place(assigns, next, params),
+    do: assigns |> place_path(next, params) |> Panes.in_perspective(assigns[:chain] || [])
+
+  defp place_path(%{base: base}, %{type: type} = next, %{"at" => "root"}),
     do: Panes.to_path([%{kind: :types}, %{kind: :list, type: type}, next], base)
 
-  defp place(%{chain: chain, base: base}, next, params) do
+  defp place_path(%{chain: chain, base: base}, next, params) do
     last = length(chain) - 1
 
     case {desk_pane(params, chain), List.last(chain)} do
@@ -745,6 +758,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-testid="document-pane"
       data-pane={"doc:#{@view.pane.id}"}
       data-pane-editing
+      data-desk-path={@view.pane[:path]}
+      data-desk-others={PresenceOthers.encode(assigns)}
       data-desk-focused={assigns[:desk_focus] == @view.index}
       data-desk-document={document_node?(@view.pane)}
       data-desk-save={BarkparkWeb.Studio.StudioLive.RefusedSave.token(assigns)}
@@ -757,6 +772,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-desk-held-doc={BarkparkWeb.Studio.Desk.LeaveGuard.doc(assigns)}
       aria-label={@page_title}
     >
+      <%!-- `data-desk-path`: the field the URL names (`,path=`), which
+            `bp-desk-presence.js` focuses once per document and path. --%>
       <%!-- `data-desk-save`: the save token (`SaveStatus`), not its words;
             `bp-desk.js` asks before the tab closes over "Save failed".
             `data-desk-conflict`: another user saved over edits not saved
@@ -841,7 +858,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               shows the document read-only. --%>
         <.link
           :if={!@edit_failed and !gone?(assigns) and !document_node?(@view.pane)}
-          patch={Panes.split_right(@chain, @view.index, @base)}
+          patch={@chain |> Panes.split_right(@view.index, @base) |> Panes.in_perspective(@chain)}
           class="dk-split icon-btn"
           data-desk-split-right
           aria-label={gettext("Split pane right")}
@@ -859,7 +876,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
               to its right. --%>
         <.link
           :if={Panes.split?(@chain, @view.index)}
-          patch={Panes.close_split(@chain, @view.index, @base)}
+          patch={@chain |> Panes.close_split(@view.index, @base) |> Panes.in_perspective(@chain)}
           class="dk-split icon-btn"
           aria-label={gettext("Close split pane")}
           data-tip={gettext("Close split pane")}
@@ -868,7 +885,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           <BarkparkWeb.Icons.icon name="x" size={14} />
         </.link>
         <a
-          href={Panes.close_from(@chain, @view.index, @base)}
+          href={@chain |> Panes.close_from(@view.index, @base) |> Panes.in_perspective(@chain)}
           data-phx-link="patch"
           data-phx-link-state="push"
           class="dk-close icon-btn"
@@ -951,6 +968,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       </div>
       <%!-- `pane-body` and `doc-form` are the names the TanStack specs know
             the document's form region by. --%>
+      <%!-- `bp-desk-presence.js` draws the others here (`data-desk-others`,
+            `PresenceOthers`): an avatar on the field each is in, and an
+            above/below hint for one scrolled out of view. --%>
+      <div id={"#{@view.id}-presence"} class="dk-presence-layer" phx-update="ignore" data-desk-presence-layer></div>
       <div id={"#{@view.id}-body"} class="pane-body doc-form dk-edit-body" style="flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden">
         <%!-- Sanity's Inspect (Ctrl+Alt+I), TanStack's place for it: a layer
               over this pane's form only, under its header and over its
@@ -1005,6 +1026,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             <% @edit_failed or gone?(assigns) -> %>
             <% RevisionView.shown?(assigns) -> %>
               {shell(RevisionView.shell_assigns(assigns))}
+            <% PublishedCanvas.shown?(assigns) -> %>
+              <PublishedCanvas.view
+                view={@desk_published_view}
+                kind={@editor_view}
+                dataset={@dataset}
+                user_id={assigns[:user_id]}
+              />
             <% PublishedView.shown?(assigns) -> %>
               {shell(PublishedView.shell_assigns(assigns))}
             <% RevisionView.missing?(assigns) -> %>
@@ -1014,7 +1042,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             <% true -> %>
               {shell(
                 assigns
-                |> assign(show_delete: false, show_unpublish_guard: false)
+                |> assign(show_delete: false, show_unpublish_guard: false, show_discard: false)
                 |> HistoryPanel.waiting()
               )}
           <% end %>
@@ -1091,6 +1119,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             title={@page_title}
             error={@desk_schedule.error}
             zone={assigns[:time_zone]}
+          />
+          <DiscardDialog.dialog
+            :if={assigns[:show_discard] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
+            id={"#{@view.id}-discard-dialog"}
+            return_to={"#{@view.id}-actions-button"}
           />
         </div>
       </div>

@@ -31,7 +31,8 @@ defmodule BarkparkWeb.Studio.Desk.TreeTest do
         },
         %Node{id: "settings", type: :document, type_name: "siteSettings", doc_id: "site"},
         %Node{id: "admin", type: :plugin_link, filter: "/admin"},
-        %Node{id: "empty", type: :list, items: [%Node{id: "x", type: :plugin_link}]},
+        %Node{id: "tickets", type: :plugin_document_list, type_name: "ticket", filter: %{}},
+        %Node{id: "empty", type: :list, items: [%Node{id: "x", type: :list, items: []}]},
         %Node{id: "secret", type: :document_type_list, type_name: "secret", desk_hidden: true},
         %Node{id: "rest-gone", type: :document},
         %Node{id: "d3", type: :divider}
@@ -41,14 +42,16 @@ defmodule BarkparkWeb.Studio.Desk.TreeTest do
 
   test "normalize keeps what the slice can open and drops lists left empty" do
     ids = desk() |> Tree.normalize() |> Map.fetch!(:items) |> Enum.map(& &1.id)
-    refute "admin" in ids
+    # Plugin rows stay, as the old Studio draws them (owner 2026-12-06).
+    assert "admin" in ids
+    assert "tickets" in ids
     refute "empty" in ids
     assert "utgivelser" in ids
   end
 
   test "rows drop hidden types and the dividers left leading, doubled or trailing" do
     rows = desk() |> Tree.normalize() |> Tree.rows() |> Enum.map(& &1.id)
-    assert rows == ["posts", "d1", "utgivelser", "settings", "rest-gone"]
+    assert rows == ["posts", "d1", "utgivelser", "settings", "admin", "tickets", "rest-gone"]
   end
 
   test "a row opens a menu, a list, a singleton, or nothing" do
@@ -62,6 +65,28 @@ defmodule BarkparkWeb.Studio.Desk.TreeTest do
 
     assert Tree.opens(nodes["rest-gone"]) == nil
     assert Tree.opens(nodes["d1"]) == nil
+  end
+
+  test "a plugin list opens a list of its type; a plugin link opens no pane" do
+    nodes = desk() |> Tree.normalize() |> Tree.index()
+
+    assert Tree.opens(nodes["tickets"]) == %{kind: :list, type: "ticket", node: "tickets"}
+    assert Tree.opens(nodes["admin"]) == nil
+  end
+
+  test "a URL through a plugin list reads its list and its documents" do
+    root = Tree.normalize(desk())
+
+    assert Tree.parse("tickets;t-1", root) == [
+             %{kind: :types},
+             %{kind: :list, type: "ticket", node: "tickets"},
+             %{kind: :doc, id: "t-1", type: "ticket"}
+           ]
+
+    assert Tree.parse("admin", root) == [
+             %{kind: :types},
+             %{kind: :menu, node: "admin", missing: true}
+           ]
   end
 
   test "a URL is read segment by segment against the desk, and prints back the same" do
@@ -346,12 +371,15 @@ defmodule BarkparkWeb.Studio.Desk.TreeTest do
     assert kinds == [:types, :list, :doc]
   end
 
-  test "plugin links and the dividers they leave go" do
+  test "plugin links and plugin lists stay, as the old Studio draws them" do
     assert twin_desk() |> Tree.rows() |> Enum.map(& &1.id) == [
              "forside",
              "desk-1",
              "utgivelser",
-             "kategorier"
+             "kategorier",
+             "desk-9",
+             "plugin-link-1",
+             "plugins"
            ]
   end
 

@@ -110,6 +110,10 @@ defmodule BarkparkWeb.Studio.DiscardDirtyFenceTest do
     render_async(view, 5_000)
   end
 
+  # The desk says it as a toast, through its carrier; the old Studio in its banner.
+  defp flash_sel(:desk), do: "#dk-flash p"
+  defp flash_sel(:studio), do: "#studio-flash .flash"
+
   defp eventually(fun), do: Enum.any?(1..200, fn _ -> fun.() or (Process.sleep(10) && false) end)
 
   defp title_shown?(view, text),
@@ -135,7 +139,7 @@ defmodule BarkparkWeb.Studio.DiscardDirtyFenceTest do
 
       assert has_element?(
                view,
-               "#studio-flash .flash",
+               flash_sel(@surface),
                "The document changed since you loaded it"
              )
 
@@ -145,7 +149,7 @@ defmodule BarkparkWeb.Studio.DiscardDirtyFenceTest do
       # A now sees B's draft: a second press discards it.
       discard(view)
       assert draft_title(ctx) == nil
-      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
+      assert has_element?(view, flash_sel(@surface), "Draft discarded")
     end
 
     # A frame taken in over a dirty form with no clash is drawn: B's words
@@ -161,7 +165,7 @@ defmodule BarkparkWeb.Studio.DiscardDirtyFenceTest do
       discard(view)
 
       assert draft_title(ctx) == nil
-      assert has_element?(view, "#studio-flash .flash", "Draft discarded")
+      assert has_element?(view, flash_sel(@surface), "Draft discarded")
     end
   end
 end

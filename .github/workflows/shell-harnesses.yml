@@ -341,7 +341,7 @@ on:
       - "tooling/task-obsession/reland_workflow_sim.py"
       - "tooling/task-obsession/reland_loudfail.test.sh"
       - "tooling/task-obsession/fixtures/*.json"
-      - ".github/workflows/reland-check.yml"
+      - ".github/workflows/pr-meta.yml"
       - "scripts/relandcheck-diff-producer.test.sh"
       # The go-tests dispatcher's ratchet-absence guard (task-1ea38e8e7fe44e09).
       # go-path-escape-check.test.sh EXTRACTS the ratchet step out of go-tests.yml
@@ -1118,7 +1118,7 @@ on:
       - "tooling/task-obsession/reland_workflow_sim.py"
       - "tooling/task-obsession/reland_loudfail.test.sh"
       - "tooling/task-obsession/fixtures/*.json"
-      - ".github/workflows/reland-check.yml"
+      - ".github/workflows/pr-meta.yml"
       - "scripts/relandcheck-diff-producer.test.sh"
       # The go-tests dispatcher's ratchet-absence guard (task-1ea38e8e7fe44e09).
       # go-path-escape-check.test.sh EXTRACTS the ratchet step out of go-tests.yml

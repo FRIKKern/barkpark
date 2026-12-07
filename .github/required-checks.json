@@ -318,7 +318,7 @@
     },
     {
       "context": "Re-land advisory (already-landed overlap)",
-      "reason": "S2 ADVISORY: reland-check.yml job 'reland-check' carries continue-on-error:true — it reports that a PR's diff overlaps work already landed on main, which is information for a reviewer and not a verdict on the diff. This is one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration; it is restored here with a written ground rather than as a re-derivation."
+      "reason": "S2 ADVISORY BY INTENT: since 2026-12-06 (task-71872f03e2739f61) the re-land advisory runs as steps of pr-meta.yml job 'pr-meta' (check-run name `PR meta gates`) and reland-check.yml is deleted, so no workflow publishes THIS name any more; the row stays until no sampled head can render it. While it was its own job, reland-check.yml job 'reland-check' carried continue-on-error:true — it reports that a PR's diff overlaps work already landed on main, which is information for a reviewer and not a verdict on the diff. This is one of the four names the `gofmt drift ceiling (blocking)` row records as having SILENTLY LEFT this array on a regeneration; it is restored here with a written ground rather than as a re-derivation."
     },
     {
       "context": "Boundary gate",
@@ -514,7 +514,7 @@
     },
     {
       "context": "Lighthouse CI — web/",
-      "reason": "S2 ADVISORY: ci.yml job `lighthouse` carries `continue-on-error: true`, so the job cannot fail its run and the name cannot express a verdict — requiring it would require a context that is green by construction. It runs Lighthouse against web/ and publishes the report as an artifact: an observability signal, not a merge gate. CORRECTED 2026-09-11 (task-140f66187298e9fe): this reason used to add that the job is ALSO paths-filtered to web/**, lighthouserc.json and ci.yml and therefore absent on most PRs. a333e4b588f1716e9e200cf9967f27f5d3224898 (#17668) DELETED ci.yml's `on: pull_request: paths:` filter — the file now forbids it from ever returning, the same sentence security.yml carries — so the name renders on EVERY pull request head and that half of the old reason is false. (The `push:` arm keeps a paths filter on purpose, but branch protection never evaluates a push-to-main run.) continue-on-error was always the disqualifying fact and is now the ONLY one. It is deliberately NOT in `Web gate`'s `needs`: aggregating a continue-on-error job LAUNDERS its red. ADDED 2026-09-07 (task-6c8a76a6f6196dfd)."
+      "reason": "S6 LEAF OF AN EXCLUDED AGGREGATOR: RETIRED NAME as of the CI fold (task-71872f03e2739f61): ci.yml's `lighthouse` job became continue-on-error STEPS inside the one `web-gate` job, which publishes `Web gate` (excluded above), so no new head renders this string. Lighthouse stays non-blocking there and is judged by nothing in Decide: a continue-on-error step's red would be laundered by any binding of its conclusion. This row is KEPT, not deleted: every head merged before the fold still renders the old name. Delete it once no sampled head can render it. Until the fold it was held out as advisory on the job-level continue-on-error flag that job carried."
     },
     {
       "context": "web/ typecheck + unit tests + lint",
@@ -1023,6 +1023,18 @@
     {
       "context": "GROQ bench summary (committed runs)",
       "reason": "S7 EXCLUDED BY DECISION, and S4 in effect. TOPOLOGY: .github/workflows/groq-bench.yml job `summarize` has NO `pull_request:`, `push:` or `schedule:` arm; its only trigger is workflow_dispatch (mode `summarize`), so on a PR head this name is ABSENT, and a required absent context reports 'expected' forever (D18). A dispatched run still attaches a check run to the dispatched head, which is why it needs a row here. THE DECISION GROUND: it is a benchmark against an outside service (Sanity's public API), run on request and read by the person who asked; its numbers are not a pass/fail contract and must never gate a merge. ADDED BY HAND 2026-12-02 (task-feb33889f4c33ce3) with the workflow itself, so NO head has rendered it yet: the string is the job's static `name:` literal. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
+    },
+    {
+      "context": "next-sanity site builds and serves against Barkpark",
+      "reason": "S7 EXCLUDED BY DECISION, and S4 in effect. TOPOLOGY: .github/workflows/next-sanity-site.yml job `site` has NO `pull_request:` arm; its triggers are a path-filtered `push:` to main (the Sanity-compat groq/live_events/mutate/media controllers, api/lib/barkpark/groq/**, the harness and the workflow) and workflow_dispatch, so on a PR head this name is ABSENT, and a required absent context reports 'expected' forever (D18). A main push or a dispatched run still attaches a check run to that head, which is why it needs a row here. THE DECISION GROUND: CI on PRs only when crucial. It builds the api image and a Next site (10+ minutes), so it runs on main and is fixed forward; its owner is in .github/workflow-owners.json. ADDED BY HAND 2026-12-06 (task-aef42614661fd65e) with the workflow itself, so NO head has rendered it yet: the string is the job's static `name:` literal. Acknowledged with `--expect-unrendered` in scripts/required-checks.test.sh's ACK_EX."
+    },
+    {
+      "context": "Studio TUI plan (does this change touch it)",
+      "reason": "S7 EXCLUDED BY DECISION — HELD FOR THE OWNER: studio-tui.yml job `plan`, the dispatcher that decides at job level (no `on: … paths:` key) whether the Studio TUI, the tui kit, the BarkUI tokens or the lockfile changed. It renders on every pull request and main push. It is a leaf of the Studio TUI walks, not a verdict, so it is never the name to require. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
+    },
+    {
+      "context": "Studio TUI walks (8 jobs × keyboard and mouse × 2 sizes, hit-test)",
+      "reason": "S7 EXCLUDED BY DECISION — HELD FOR THE OWNER: studio-tui.yml job `walks`, the Studio TUI usability walks (js/packages/studio-tui/test/walk.test.ts): eight user jobs by keyboard and by mouse at 120x40 and 80x24 and a hit-test, about a minute. Its job-level `if:` skips it when the plan says nothing it reads changed, and a skip reads as green, so requiring it would need an aggregator first; js-tests also runs the same tests through turbo. Whether to gate merges on it is the owner's call. ADDED BY HAND 2026-12-06 (task-11b460db229eb45c)."
     }
   ]
 }

@@ -15301,6 +15301,16 @@ msgstr "Full endringslogg på GitHub"
 msgid "Help and resources"
 msgstr "Hjelp og ressurser"
 
+#: lib/barkpark_web/live/studio/desk/help_menu.ex
+#, elixir-autogen, elixir-format
+msgid "Classic Studio"
+msgstr "Klassisk Studio"
+
+#: lib/barkpark_web/layouts/studio.html.heex
+#, elixir-autogen, elixir-format
+msgid "Try the new desk"
+msgstr "Prøv det nye skrivebordet"
+
 #: lib/barkpark_web/live/studio/desk/user_menu.ex
 #, elixir-autogen, elixir-format
 msgid "Light"
@@ -15726,6 +15736,11 @@ msgstr "Å gjøre"
 #, elixir-autogen, elixir-format
 msgid "Go to previous task"
 msgstr "Gå til forrige oppgave"
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Change status"
+msgstr "Endre status"
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
@@ -16326,3 +16341,28 @@ msgstr "Publisert %{ago}"
 #, elixir-autogen, elixir-format
 msgid "No unpublished changes"
 msgstr "Ingen upubliserte endringer"
+
+#: lib/barkpark_web/live/studio/desk/doc_menu.ex lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes"
+msgstr "Forkast endringer"
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes?"
+msgstr "Forkaste endringer?"
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Are you sure you want to discard all changes since last published?"
+msgstr "Er du sikker på at du vil forkaste alle endringer siden forrige gang dette dokumentet ble publisert?"
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr "Detaljer"
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} was published"
+msgstr "%{title} ble publisert"

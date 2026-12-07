@@ -1,0 +1,177 @@
+// __desk_presence_field.test.mjs — the desk sends the field this tab is in,
+// and focuses the field its URL names (task-0f177cafe17f0fed, WP12; the
+// TanStack Studio's Presence.tsx and barkpark-studio e2e presence-leave.spec.ts
+// "who's online opens the other editor's document at their field").
+//
+// - a form input's name is sent as TanStack's path: `doc[title]` is `title`,
+//   `doc[meta].label` is `meta.label`, an array row is named by its `_key`;
+// - a rich text (no name of its own) is named by the input around it, a
+//   canvas with no input by its `data-field`, and never by an input outside
+//   its own field (`.editor-field`);
+// - one send per 250 ms, the last focus kept; a repeat is not sent; leaving
+//   the form sends nil; a live navigation sends the focus again;
+// - the editing pane's `data-desk-path` is jumped to once per document and
+//   path (`BarkparkDeskValidation.goTo`, with the row's index); a path the
+//   Validation panel just jumped to is not jumped to again.
+//
+// Runs the TRACKED static asset api/priv/static/assets/bp-desk-presence.js
+// under jsdom on a form shaped like the desk's editor render.
+//
+// Run: node ../paper-editor-host-tests/__desk_presence_field.test.mjs
+import assert from "node:assert/strict";
+import { JSDOM } from "./jsdom.mjs";
+
+const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
+  url: "http://localhost/w/a/p/b/d/production/studio/_desk/post;post-03",
+});
+const { window } = dom;
+globalThis.window = window;
+globalThis.document = window.document;
+globalThis.MutationObserver = window.MutationObserver;
+
+const doc = window.document;
+doc.body.innerHTML = `<div id="desk-panes">
+  <section id="desk-pane-1-list" data-pane="list:post"><input id="desk-search" type="text" /></section>
+  <section id="desk-pane-2-doc" data-pane="doc:post-03" data-pane-editing>
+    <form id="editor-form">
+      <input type="text" id="title" name="doc[title]" />
+      <textarea id="excerpt" name="doc[excerpt]"></textarea>
+      <input type="text" id="meta.label" name="doc[meta].label" />
+      <div class="rt" id="rt-body">
+        <input type="hidden" id="bp-rt-hidden-body" name="doc[body]" />
+        <div id="body-canvas" contenteditable="true" tabindex="0"></div>
+      </div>
+      <ul id="meta.rows">
+        <li data-row-index="0">
+          <input type="hidden" name="doc[meta].rows[0]._type" value="row" />
+          <input type="hidden" name="doc[meta].rows[0]._key" value="r1" />
+          <input type="text" id="row-0-rt" name="doc[meta].rows[0].rt" />
+        </li>
+        <li data-row-index="1">
+          <input type="hidden" name="doc[meta].rows[1]._key" value="r2" />
+          <input type="text" id="row-1-rt" name="doc[meta].rows[1].rt" />
+        </li>
+      </ul>
+      <div class="editor-field" id="f-story">
+        <div data-field="story"><div id="story-canvas" contenteditable="true" tabindex="0"></div></div>
+      </div>
+      <div class="editor-field"><div id="widget" tabindex="0"></div></div>
+      <input type="text" id="bare" name="other" />
+    </form>
+  </section>
+</div>`;
+
+const pushes = [];
+const panes = doc.getElementById("desk-panes");
+panes.bpPush = (event, payload) => pushes.push([event, payload]);
+const jumps = [];
+window.BarkparkDeskValidation = { goTo: (path, item) => jumps.push([path, item]) };
+
+await import("../../priv/static/assets/bp-desk-presence.js");
+const P = window.BarkparkDeskPresence;
+assert.equal(typeof P, "object", "bp-desk-presence.js loaded");
+
+const pane = doc.querySelector("[data-pane-editing]");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const $ = (id) => doc.getElementById(id);
+const sentPaths = () => pushes.map(([e, p]) => (assert.equal(e, "desk-presence-field"), p.path));
+
+// The path grammar.
+assert.equal(P.toPath("doc[title]", pane), "title");
+assert.equal(P.toPath("doc[meta].label", pane), "meta.label");
+assert.equal(P.toPath("doc[meta].rows[0].rt", pane), 'meta.rows[_key=="r1"].rt');
+assert.equal(P.toPath("doc[meta].rows[1].rt", pane), 'meta.rows[_key=="r2"].rt');
+assert.equal(P.toPath("doc[meta][label]", pane), "meta.label", "the bracket form of an object member");
+assert.equal(P.toPath("doc[meta].rows[7].rt", pane), "meta.rows", "a row with no key is named by its array");
+assert.equal(P.toPath("other", pane), null);
+assert.equal(P.toPath(null, pane), null);
+
+// One send per focus, after the throttle, named with the document.
+$("title").focus();
+assert.deepEqual(pushes, [], "nothing before the throttle");
+await wait(320);
+assert.deepEqual(pushes, [["desk-presence-field", { doc: "post-03", path: "title" }]]);
+
+// Quick moves: only the last focus is sent.
+$("meta.label").focus();
+$("excerpt").focus();
+$("row-0-rt").focus();
+await wait(320);
+assert.deepEqual(sentPaths(), ["title", 'meta.rows[_key=="r1"].rt']);
+
+// The same field again is not sent again.
+$("row-0-rt").blur();
+$("row-0-rt").focus();
+await wait(320);
+assert.equal(pushes.length, 2, "a repeat is sent");
+
+// A rich text's canvas is named by its field's input.
+$("body-canvas").focus();
+await wait(320);
+assert.deepEqual(sentPaths().at(-1), "body");
+
+// A canvas with no input (the desk's body) is named by its `data-field`.
+$("story-canvas").focus();
+await wait(320);
+assert.equal(sentPaths().at(-1), "story");
+
+// A widget with nothing that names it: no path, never another field's input.
+$("widget").focus();
+await wait(320);
+assert.deepEqual(pushes.at(-1), ["desk-presence-field", { doc: "post-03", path: null }]);
+
+// Out of the form (the list's search box): nil.
+$("desk-search").focus();
+await wait(320);
+assert.deepEqual(pushes.at(-1), ["desk-presence-field", { doc: "post-03", path: null }]);
+const before = pushes.length;
+
+// A live navigation: the field is sent again (the room's meta was rewritten);
+// with no field focused nothing is sent.
+window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+await wait(320);
+assert.equal(pushes.length, before, "nothing focused: nothing sent after a navigation");
+$("excerpt").focus();
+await wait(320);
+window.dispatchEvent(new window.Event("phx:page-loading-stop"));
+await wait(320);
+assert.deepEqual(sentPaths().slice(before), ["excerpt", "excerpt"]);
+
+// THE FOCUS. The URL's field, once per document and path.
+assert.deepEqual(jumps, [], "no path in the URL: no jump");
+pane.setAttribute("data-desk-path", "excerpt");
+await wait(20);
+assert.deepEqual(jumps, [["excerpt", undefined]]);
+pane.setAttribute("data-desk-x", "1");
+pane.setAttribute("data-desk-path", "excerpt");
+pane.appendChild(doc.createElement("span"));
+await wait(20);
+assert.equal(jumps.length, 1, "the same path in the same document is not jumped to twice");
+
+// A row's field: the row's index goes with it.
+pane.setAttribute("data-desk-path", 'meta.rows[_key=="r2"].rt');
+await wait(20);
+assert.deepEqual(jumps.at(-1), ['meta.rows[_key=="r2"].rt', 1]);
+
+// Another document at the same path is jumped to.
+pane.setAttribute("data-pane", "doc:post-04");
+pane.setAttribute("data-desk-path", "excerpt");
+await wait(20);
+assert.deepEqual(jumps.at(-1), ["excerpt", undefined]);
+assert.equal(jumps.length, 3);
+
+// The path gone, then back: jumped to again (a second press of the same row).
+pane.removeAttribute("data-desk-path");
+await wait(20);
+pane.setAttribute("data-desk-path", "excerpt");
+await wait(20);
+assert.equal(jumps.length, 4);
+
+// The Validation panel's own jump: not jumped to again.
+window.dispatchEvent(new window.CustomEvent("desk:goto-field", { detail: { path: "title" } }));
+pane.setAttribute("data-desk-path", "title");
+await wait(20);
+assert.equal(jumps.length, 4, "the panel's jump is not made twice");
+
+console.log("desk presence field: ok");
+window.close();

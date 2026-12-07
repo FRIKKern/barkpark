@@ -19,7 +19,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
   The last document of the chain is edited by the Studio's own editor
   (`StudioLive` loads it and takes its events); the other panes are
   read-only. Workspace admins only while it is a slice; anyone else lands on
-  the Studio.
+  the Studio, and so does an admin whose seat is cut while the desk is open
+  (`seats_rechecked/1`).
 
   This module is the page: the URL, the tree, the panes in order, and the
   reads kept from a hover. The rest lives beside it, and the callbacks here
@@ -33,6 +34,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   use BarkparkWeb, :live_view
 
+  alias BarkparkWeb.Studio.Caps
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
@@ -63,9 +65,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias BarkparkWeb.Studio.Desk.DocStyle
   alias BarkparkWeb.Studio.Desk.Text
+  alias BarkparkWeb.Studio.Desk.Toasts
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.Vision
   alias BarkparkWeb.Studio.Desk.VisionListen
+  alias BarkparkWeb.Studio.Desk.WhoMenu
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
   alias BarkparkWeb.Studio.StudioLive.LeaveAsk
@@ -150,12 +154,25 @@ defmodule BarkparkWeb.Studio.DeskLive do
       |> assign(desk_search_limit: Search.limit(), desk_search_drawn: Search.step())
       |> LiveRefresh.init()
 
-    if socket.assigns[:shares_admin?] do
-      {:ok, socket}
-    else
-      {:ok,
-       push_navigate(socket, to: Paths.studio_path(socket.assigns.scope_prefix, [], dataset))}
-    end
+    if socket.assigns[:shares_admin?], do: {:ok, socket}, else: {:ok, leave(socket)}
+  end
+
+  # A non-admin lands on the Studio, whose editor draws a viewer's document
+  # redacted; the desk's editor holds what it read for an admin.
+  defp leave(socket) do
+    push_navigate(socket,
+      to: Paths.studio_path(socket.assigns.scope_prefix, [], socket.assigns.dataset)
+    )
+  end
+
+  @doc """
+  A seat in the workspace changed while the desk is open
+  (`BarkparkWeb.LiveScope`, after read admission passed again): an admin
+  whose seat was cut leaves the desk, as one is sent off at mount
+  (task-7917d1c85dccfa1e).
+  """
+  def seats_rechecked(socket) do
+    if Caps.admin?(socket), do: socket, else: socket |> assign(:shares_admin?, false) |> leave()
   end
 
   @impl true
@@ -504,7 +521,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
       # Opened from the keys: its first field takes the focus, as the
       # TanStack Studio's (`bp-desk.js` waits for the editor).
       %{} = hit ->
-        to = Search.href(socket.assigns.base, socket.assigns.desk.root, hit)
+        to =
+          socket.assigns.base
+          |> Search.href(socket.assigns.desk.root, hit)
+          |> Panes.in_perspective(socket.assigns.chain)
 
         if LeaveGuard.ask?(socket) and not LeaveGuard.keeps_path?(socket, to),
           do: {:noreply, LeaveGuard.ask(socket, {:event, "desk-search-open", params})},
@@ -587,16 +607,27 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-scope-" <> _ = event, params, socket),
     do: ScopeSwitch.handle_event(event, params, socket)
 
+  # The field this user has focused, for the others' who-is-here
+  # (`bp-desk-presence.js`, `LiveRefresh.put_field/3`).
+  def handle_event("desk-presence-field", params, socket),
+    do: {:noreply, LiveRefresh.put_field(socket, params["doc"], params["path"])}
+
+  # A who-is-here row (`WhoMenu`): their document, at their field.
+  def handle_event("jump-to-user", %{"type" => type, "doc-id" => id} = params, socket)
+      when is_binary(type) and is_binary(id),
+      do: {:noreply, push_patch(socket, to: WhoMenu.jump(socket, type, id, params["field"]))}
+
   # Vision's Listen and its Stop (`VisionListen`).
   def handle_event("vision-listen-" <> _ = event, params, socket),
     do: VisionListen.handle_event(event, params, socket)
 
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).
+  # A publish that landed says so as a toast (`Toasts.told/3`).
   def handle_event(event, params, socket),
     do:
       DocUndo.around(event, params, socket, fn socket ->
-        EditorHost.handle_event(event, params, socket)
+        Toasts.told(event, socket, EditorHost.handle_event(event, params, socket))
       end)
 
   # The lit hit's index from the form: one of the hits, else the first.
@@ -826,6 +857,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
       target={active_doc_id(@active, assigns[:editor_doc])}
       base={@base}
       root={@desk.root}
+      perspective={Panes.perspective(@desk_uri)}
+      actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
+      write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's
           search button (`data-desk-search-open`), Cmd+K and "/" open it
@@ -842,6 +876,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         drawn={@desk_search_drawn}
         root={@desk.root}
         base={@base}
+        perspective={Panes.perspective(@desk_uri)}
       />
     </dialog>
     <%!-- In a box of its own: drawn among the desk's own children, the
@@ -873,6 +908,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     <%!-- What a document frame's header holds before the editor lands
           (`FrameHead`), outside the panes so their walk never meets it. --%>
     <FrameHead.template />
+    <%!-- What an action did, as a toast at the bottom right (`Toasts`). --%>
+    <Toasts.host flash={@flash} />
     <div
       class="pane-layout panes dk"
       id="desk-panes"
@@ -898,6 +935,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
       data-desk-vision-js={BarkparkWeb.StaticAssets.path("bp-desk-vision.js")}
       data-desk-new-doc={BarkparkWeb.StaticAssets.path("bp-desk-new-doc.js")}
       data-desk-leave={BarkparkWeb.StaticAssets.path("bp-desk-leave.js")}
+      data-desk-toast={BarkparkWeb.StaticAssets.path("bp-desk-toast.js")}
+      data-desk-presence={BarkparkWeb.StaticAssets.path("bp-desk-presence.js")}
       style="flex: 1 1 auto; min-height: 0"
       phx-hook="Desk"
     >
@@ -930,6 +969,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
         warm={HoverRead.pane_data(@warm, view.key)}
         panes={@chain}
         base={@base}
+        scope_prefix={@scope_prefix}
+        ops?={assigns[:ops_access?] != false}
         dataset={@dataset}
         scope={@scope}
         list_sort={ListMenu.kept(@list_sorts, @desk.menus, view.pane[:type])}

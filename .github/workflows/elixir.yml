@@ -1766,6 +1766,28 @@ jobs:
         working-directory: .
         run: bash scripts/run-instrument.sh client-ip-resolver -- bash scripts/client-ip-resolver-check.sh
 
+      # ── Studio cookie scope, riding this job (Barkifact P1) ─────────────
+      # STEPS, not a job — the same reasoning as the client-ip guard above.
+      # Barkifact pages run on `<page>.media.<host>`, the same site as Studio,
+      # so the owner's condition is that every Studio cookie is host-only
+      # `__Host-`, Secure, Path=/ and SameSite=Strict, with a check that fails
+      # on any wider one. This is the static half (grep + awk, seconds, no
+      # deps); `test/barkpark_web/studio_cookie_scope_test.exs` reads the real
+      # Set-Cookie headers. --selftest FIRST: it plants twelve wider cookies and
+      # five broken exception conditions and requires each to red, and a clean
+      # tree to pass.
+      - name: The Studio cookie-scope check must be able to fail
+        # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
+        if: matrix.partition == 1
+        working-directory: .
+        run: bash scripts/run-instrument.sh cookie-scope-selftest -- bash scripts/cookie-scope-check.sh --selftest
+
+      - name: Every Studio cookie is host-only __Host- and SameSite=Strict
+        # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
+        if: matrix.partition == 1
+        working-directory: .
+        run: bash scripts/run-instrument.sh cookie-scope -- bash scripts/cookie-scope-check.sh
+
       # ── test-env-leak ratchet, riding this job ───────────────────────────
       # STEPS, not a job — the same reasoning the two ratchets above record.
       # Adding a blocking job is a six-place change (job · needs · the

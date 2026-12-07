@@ -68,6 +68,13 @@ async function emit(file, raw) {
   writeFileSync(file, text)
 }
 if (!check) mkdirSync(join(root, "src", "data"), { recursive: true })
+// The knit corners: the cell spec's glyph tables (design/barkui-tui.json), shared with the Go kit.
+const spec = JSON.parse(readFileSync(join(repo, "design/barkui-tui.json"), "utf8"))
+for (const kind of ["edged", "filled"])
+  for (const corner of ["square", "stitch", "soft", "round"])
+    if (!spec.knit?.[kind]?.[corner]) throw new Error(`design/barkui-tui.json has no knit.${kind}.${corner}`)
+await emit(join(root, "src/data/knit.json"), JSON.stringify({ generatedBy: "gen.mjs from design/barkui-tui.json; do not edit", edged: spec.knit.edged, filled: spec.knit.filled }))
+
 // The data as JSON (data, not source); src/data/tokens.ts and parts.ts are the typed doors to it.
 await emit(join(root, "src/data/tokens.json"), JSON.stringify({ generatedBy: "gen.mjs from api/priv/barkui/tokens.css; do not edit", names, skins }))
 await emit(

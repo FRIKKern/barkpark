@@ -79,7 +79,7 @@
 // reports on the tree must not import the modules whose staleness it is
 // reporting on, or a stale tree can break its own staleness warning.
 
-import { spawnSync } from "node:child_process";
+import { spawnFixed } from "./exec-fixed.mjs";
 import { existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -166,7 +166,7 @@ export const PROVENANCE_STATE = Object.freeze({
 function git(args, cwd) {
   let r;
   try {
-    r = spawnSync("git", args, {
+    r = spawnFixed("git", args, {
       cwd,
       encoding: "utf8",
       timeout: GIT_TIMEOUT_MS,
