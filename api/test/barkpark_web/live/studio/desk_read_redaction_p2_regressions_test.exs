@@ -8038,4 +8038,409 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              Map.put(uniq_b_remote, "public", "Beta Edited")
            ]
   end
+
+  test "P2 #37a: direct promotion rejects unique visible match when shallow restricted tag is duplicated on base or target while candidate tag differs",
+       c do
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
+
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_37a_#{n}"
+    doc_id = "dhr-p2-37a-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Duplicated Shallow Restricted Tag #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{"name" => "own_secret", "type" => "string", "private" => true}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    # Base side has duplicated shallow restricted tag (`Shared Secret`), unique visible rows,
+    # and replacement row C carries a DIFFERENT shallow restricted tag (`Different Secret C`).
+    row_a = %{"public" => "Alpha", "own_secret" => "Shared Secret"}
+    row_b = %{"public" => "Beta", "own_secret" => "Shared Secret"}
+    row_c = %{"public" => "Beta", "own_secret" => "Different Secret C"}
+    row_b_edited = %{"public" => "Beta Edited", "own_secret" => "Shared Secret"}
+
+    vis_a = %{"public" => "Alpha"}
+    vis_b = %{"public" => "Beta"}
+    vis_b_edited = %{"public" => "Beta Edited"}
+    vis_base = [vis_a, vis_b]
+
+    salt = :crypto.strong_rand_bytes(32)
+
+    base_dup_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list([row_a, row_b], vis_base, salt)},
+      shallow_tags: %{["groups"] => RowDigest.shallow_tag_list([row_a, row_b], vis_base, salt)},
+      local_base_indices: %{["groups"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    direct_merged_base_dup =
+      ListMerge.merge_list(
+        [row_a, row_c],
+        vis_base,
+        [vis_a, vis_b_edited],
+        vis_base,
+        ["groups"],
+        base_dup_tags
+      )
+
+    assert Enum.any?(direct_merged_base_dup, &(&1 == row_a))
+    assert Enum.any?(direct_merged_base_dup, &(&1 == row_c))
+
+    refute Enum.any?(
+             direct_merged_base_dup,
+             &(&1["public"] == "Beta Edited" and &1["own_secret"] == "Different Secret C")
+           )
+
+    # Symmetric case: target side has duplicated shallow restricted tag (`Secret A`) while
+    # base row B carried a distinct shallow restricted tag (`Secret B`).
+    sym_a = %{"public" => "Alpha", "own_secret" => "Secret A"}
+    sym_b = %{"public" => "Beta", "own_secret" => "Secret B"}
+    sym_c = %{"public" => "Beta", "own_secret" => "Secret A"}
+
+    target_dup_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list([sym_a, sym_b], vis_base, salt)},
+      shallow_tags: %{["groups"] => RowDigest.shallow_tag_list([sym_a, sym_b], vis_base, salt)},
+      local_base_indices: %{["groups"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    direct_merged_target_dup =
+      ListMerge.merge_list(
+        [sym_a, sym_c],
+        vis_base,
+        [vis_a, vis_b_edited],
+        vis_base,
+        ["groups"],
+        target_dup_tags
+      )
+
+    assert Enum.any?(direct_merged_target_dup, &(&1 == sym_a))
+    assert Enum.any?(direct_merged_target_dup, &(&1 == sym_c))
+
+    refute Enum.any?(
+             direct_merged_target_dup,
+             &(&1["public"] == "Beta Edited" and &1["own_secret"] == "Secret A")
+           )
+
+    # End-to-end LiveView direct promotion (no `:doc_updated` frame while demoted).
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "P2 37a",
+          "content" => %{"groups" => [row_a, row_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "P2 37a",
+          "content" => %{"groups" => [row_a, row_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [row_a, row_b_edited]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+    assert %CallerContext{is_admin: false} = :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    {:ok, stored_draft} =
+      Content.get_document(Content.draft_id(doc_id), type, @dataset, c.scope)
+
+    stored_draft
+    |> Ecto.Changeset.change(content: %{"groups" => [row_a, row_c]})
+    |> Repo.update!()
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    restored_groups = restored.editor_form["groups"]
+    assert Enum.any?(restored_groups, &(&1 == row_a))
+    assert Enum.any?(restored_groups, &(&1 == row_c))
+
+    refute Enum.any?(
+             restored_groups,
+             &(&1["public"] == "Beta Edited" and &1["own_secret"] == "Different Secret C")
+           )
+  end
+
+  test "P2 #37b: visible child ownership counts maps inside sibling mixed scalar+map arrays on rebase and merge",
+       c do
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
+
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_37b_#{n}"
+    doc_id = "dhr-p2-37b-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Mixed Array Sibling Ownership #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{"type" => "string"},
+                        %{
+                          "type" => "object",
+                          "fields" => [%{"name" => "label", "type" => "string"}]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    shared_pub = %{"label" => "Shared Pub"}
+    sibling_mixed = %{"public" => "Alpha", "entries" => ["legacy-scalar", shared_pub]}
+    group_b = %{"public" => "Same", "entries" => [shared_pub, %{"label" => "Only B"}]}
+    group_c = %{"public" => "Same", "entries" => [shared_pub, %{"label" => "Only C"}]}
+    group_d = %{"public" => "Same", "entries" => [%{"label" => "Only D"}]}
+    group_b_edited = Map.put(group_b, "public", "Edited B")
+
+    salt = :crypto.strong_rand_bytes(32)
+    old_rows = [sibling_mixed, group_b, group_d]
+    new_rows = [sibling_mixed, group_c, group_d]
+
+    tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list(old_rows, old_rows, salt)},
+      shallow_tags: %{["groups"] => RowDigest.shallow_tag_list(old_rows, old_rows, salt)},
+      local_base_indices: %{["groups"] => [0, 1, 2]},
+      remote_base_indices: %{}
+    }
+
+    # Sibling A holds `shared_pub` inside a mixed scalar+map array; ownership must count A so
+    # B does NOT falsely match C via `shared_pub`.
+    assert RowMatcher.map_rebased_indices(old_rows, new_rows, new_rows, ["groups"], tags) ==
+             %{0 => 0, 2 => 2}
+
+    assert RowMatcher.rebase_list_provenance(
+             {old_rows, new_rows, new_rows, [sibling_mixed, group_b_edited, group_d]},
+             ["groups"],
+             [0, 1, 2],
+             MapSet.new(),
+             tags
+           ) == {:ok, [0, :new, 2], MapSet.new([1])}
+
+    # Nested-array sibling variant must also count `shared_pub` as owned by the sibling.
+    sibling_nested = %{"public" => "Alpha", "entries" => [[shared_pub]]}
+    nested_old = [sibling_nested, group_b, group_d]
+    nested_new = [sibling_nested, group_c, group_d]
+
+    nested_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list(nested_old, nested_old, salt)},
+      shallow_tags: %{["groups"] => RowDigest.shallow_tag_list(nested_old, nested_old, salt)},
+      local_base_indices: %{["groups"] => [0, 1, 2]},
+      remote_base_indices: %{}
+    }
+
+    assert RowMatcher.map_rebased_indices(
+             nested_old,
+             nested_new,
+             nested_new,
+             ["groups"],
+             nested_tags
+           ) == %{0 => 0, 2 => 2}
+
+    # LiveView `:doc_updated` rebase + promotion must not attach B's provenance or edit onto C.
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "P2 37b",
+          "content" => %{"groups" => old_rows}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "P2 37b",
+          "content" => %{"groups" => old_rows}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form:
+            Map.put(state.socket.assigns.editor_form, "groups", [
+              sibling_mixed,
+              group_b_edited,
+              group_d
+            ]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+    assert %CallerContext{is_admin: false} = :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "P2 37b",
+          "content" => %{"groups" => new_rows}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert after_remote.desk_row_tags.local_base_indices[["groups"]] == [0, nil, 2]
+    assert after_remote.desk_row_tags.remote_base_indices[["groups"]] == MapSet.new([1])
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    restored_groups = restored.editor_form["groups"]
+    assert Enum.any?(restored_groups, &(&1 == sibling_mixed))
+    assert Enum.any?(restored_groups, &(&1 == group_c))
+    assert Enum.any?(restored_groups, &(&1 == group_d))
+
+    refute Enum.any?(
+             restored_groups,
+             &(&1["public"] == "Edited B" and &1["entries"] == group_c["entries"])
+           )
+  end
 end

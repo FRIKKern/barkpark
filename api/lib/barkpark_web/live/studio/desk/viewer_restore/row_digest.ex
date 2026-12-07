@@ -157,12 +157,11 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   def shallow_tag_counts(_b_sh, _t_sh), do: nil
 
   @doc """
-  Returns `true` when either row's shallow own-field tag is shared across
-  multiple rows in the full base/target lists, or both rows share a non-unique
-  shallow restricted-field tag.
+  Returns `true` when either row's shallow own-field or shallow restricted-field
+  tag occurs more than once in the full base or target list.
   """
   def shared_shallow_tag?({bo, br}, {to, tr}, {b_own, t_own, b_rest, t_rest}) do
-    shared_own_tag?(bo, to, b_own, t_own) or shared_pair_tag?(br, tr, b_rest, t_rest)
+    shared_tag?(bo, to, b_own, t_own) or shared_tag?(br, tr, b_rest, t_rest)
   end
 
   def shared_shallow_tag?(_bs, _ts, _counts), do: false
@@ -292,13 +291,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
          Enum.any?(extract_restricted_tags(shallow_tags) || [], &is_binary/1))
   end
 
-  defp shared_own_tag?(bo, to, b_own, t_own),
-    do: (is_binary(bo) and (b_own[bo] || 0) > 1) or (is_binary(to) and (t_own[to] || 0) > 1)
-
-  defp shared_pair_tag?(b_tag, t_tag, b_counts, t_counts),
-    do:
-      is_binary(b_tag) and b_tag == t_tag and
-        ((b_counts[b_tag] || 0) > 1 or (t_counts[t_tag] || 0) > 1)
+  defp shared_tag?(b_tag, t_tag, b_counts, t_counts) do
+    (b_tag != nil and Map.get(b_counts, b_tag, 0) > 1) or
+      (t_tag != nil and Map.get(t_counts, t_tag, 0) > 1)
+  end
 
   defp restricted_diff(raw_map, clamped_map, skip_children? \\ false)
        when is_map(raw_map) and is_map(clamped_map) do

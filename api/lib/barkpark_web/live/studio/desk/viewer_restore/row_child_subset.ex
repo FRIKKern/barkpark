@@ -229,8 +229,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
       sub_path = path ++ [k]
 
       cond do
-        is_list(v) and v != [] and Enum.all?(v, &is_map/1) ->
-          Enum.reduce(v, set, &MapSet.put(&2, {sub_path, &1}))
+        is_list(v) ->
+          v
+          |> extract_child_maps()
+          |> Enum.reduce(set, &MapSet.put(&2, {sub_path, &1}))
 
         is_map(v) ->
           collect_visible_children(v, sub_path, set)
@@ -348,13 +350,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
       sub_path = path ++ [k]
 
       cond do
-        is_list(old_v) and old_v != [] and Enum.all?(old_v, &is_map/1) and is_list(new_v) ->
-          unique? = fn child ->
-            Map.get(old_owners, {sub_path, child}) == 1 and
-              Map.get(new_owners, {sub_path, child}) == 1
-          end
+        is_list(old_v) and is_list(new_v) ->
+          old_maps = extract_child_maps(old_v)
+          new_maps = extract_child_maps(new_v)
 
-          acc + multiset_overlap(Enum.filter(old_v, unique?), Enum.filter(new_v, unique?))
+          if old_maps != [] and new_maps != [] do
+            unique? = fn child ->
+              Map.get(old_owners, {sub_path, child}) == 1 and
+                Map.get(new_owners, {sub_path, child}) == 1
+            end
+
+            acc + multiset_overlap(Enum.filter(old_maps, unique?), Enum.filter(new_maps, unique?))
+          else
+            acc
+          end
 
         is_map(old_v) and is_map(new_v) ->
           acc + visible_child_overlap(old_v, new_v, sub_path, vis_owners)
@@ -366,6 +375,14 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
   end
 
   defp visible_child_overlap(_old_item, _new_item, _path, _vis_owners), do: 0
+
+  defp extract_child_maps(list) when is_list(list) do
+    Enum.flat_map(list, fn
+      item when is_map(item) -> [item]
+      nested when is_list(nested) -> extract_child_maps(nested)
+      _other -> []
+    end)
+  end
 
   defp multiset_overlap(list_a, list_b) do
     counts_a = Enum.frequencies(list_a)
