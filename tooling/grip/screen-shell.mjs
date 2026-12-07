@@ -147,22 +147,35 @@ export function dateSetsClock(t) {
 const GIT_BRANCH_WRITE_LONG = [
   "--delete", "--move", "--copy", "--edit-description", "--set-upstream-to", "--unset-upstream",
   "--force", "--create-reflog", "--track", "--annotate", "--sign", "--message", "--file", "--local-user",
+  "--no-list", "--no-points-at",
 ];
+
+// Filter options that force `git branch` into list mode (so a commit/object
+// argument or pattern never creates a ref). `--sort` and `--format` do NOT
+// force list mode and stay excluded. (`git tag` still requires `-l`/`--list`
+// per GIT_SUBVERB_GUARDS.)
+const GIT_BRANCH_LIST_FILTER = /^--(?:(?:no-)?(?:contains|merged)|points-at)(?:=|$)/;
 
 /** `git branch|tag` writes in every spelling, or null. */
 export function gitRefWriteReason(verb, argv) {
   // The exact GIT_WRITE_FLAGS list missed `--del x` (an abbreviation), `-rd x`
   // (a cluster) and the plainest write of all, `git branch NAME`. A branch/tag
-  // READ lists, so a positional is admitted only as a `--list`/`-l` pattern.
+  // READ lists, so a positional is admitted only when a list-mode flag
+  // (`--list`/`-l`, or a `git branch` commit/object filter like `--contains`/
+  // `--merged`/`--points-at`) appears before `--`.
   if (verb !== "branch" && verb !== "tag") return null;
   const rest = argv.slice(argv.indexOf(verb) + 1);
-  const longWrite = rest.find((t) => abbreviatedLongFlag(t, GIT_BRANCH_WRITE_LONG));
+  const dashDash = rest.indexOf("--");
+  const opts = dashDash >= 0 ? rest.slice(0, dashDash) : rest;
+  const longWrite = opts.find((t) => abbreviatedLongFlag(t, GIT_BRANCH_WRITE_LONG));
   if (longWrite) return `git ${verb} ${longWrite} is a write`;
   const readCluster = (t) => (verb === "branch" ? /^-[avr]+$/ : /^-n\d*$/).test(t);
-  const cluster = rest.find((t) => /^-[A-Za-z]+$/.test(t) && /[dDmMcCfuasn]/.test(t.slice(1)) && !readCluster(t));
+  const cluster = opts.find((t) => /^-[A-Za-z]+$/.test(t) && /[dDmMcCfuasn]/.test(t.slice(1)) && !readCluster(t));
   if (cluster) return `git ${verb} ${cluster} may delete, move, copy, force or annotate`;
-  const listing = rest.some((t) => t === "--list" || /^-[A-Za-z]*l/.test(t));
-  const positional = rest.find((t) => !t.startsWith("-"));
+  const listing = opts.some(
+    (t) => t === "--list" || /^-[A-Za-z]*l/.test(t) || (verb === "branch" && GIT_BRANCH_LIST_FILTER.test(t)),
+  );
+  const positional = rest.find((t, i) => (dashDash >= 0 && i > dashDash) || (t !== "--" && !t.startsWith("-")));
   if (positional && !listing) return `git ${verb} ${positional} CREATES a ref — only a --list pattern is a read`;
   return null;
 }
@@ -410,4 +423,3 @@ export function failClosedReason(command) {
 // them masked. Every other head's arguments are targets, re-checked unmasked —
 // `git remote show 'root@<host>:repo'` connects exactly as unquoted does.
 export const QUOTED_DATA_HEADS = new Set(["grep", "egrep", "fgrep", "rg", "ag", "ack", "cat", "head", "tail", "sed", "jq", "echo", "printf", "sort", "uniq", "cut", "tr", "nl", "comm", "column", "rev", "wc", "find", "ls", "stat", "file", "tree", "diff", "basename", "dirname", "realpath", "readlink", "date", "cd", "pwd", "true", "false", "type", "which"]);
-
