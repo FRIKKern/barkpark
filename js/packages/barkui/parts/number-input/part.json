@@ -3,8 +3,8 @@
   "family": "form",
   "element": "ui-number-input",
   "imports": [
-    "@ui-sdk/web/field",
-    "@ui-sdk/web/number-input"
+    "field",
+    "number-input"
   ],
   "summary": "A number between a lowest and a highest value, inside its field: ArrowUp and ArrowDown step it and stop at either end, a step button on each side disables at its bound, and its label scrubs it, with read-only, disabled and invalid.",
   "notCovered": [

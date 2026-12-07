@@ -2,7 +2,7 @@
   "name": "slider",
   "family": "form",
   "element": "ui-slider",
-  "imports": ["@ui-sdk/web/slider", "@ui-sdk/web/field"],
+  "imports": ["slider", "field"],
   "summary": "Picks a number on a scale with one thumb on a track, named by its field: the arrow keys move it one step, Page Up and Page Down a large step, Home and End to its ends, with read-only and disabled.",
   "notCovered": [
     {

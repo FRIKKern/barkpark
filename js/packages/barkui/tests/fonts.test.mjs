@@ -3,18 +3,18 @@
 // UI SDK reaches a face only through --ui-font-sans and --ui-font-mono, which base.css sets in a layer after UI
 // SDK's own, so no part falls through to UI SDK's system-font fallback.
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { discoverParts } from '../build/parts.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
+import { readWebCss } from '../sdk/assets.mjs'
 
 const root = join(import.meta.dirname, '..')
 const fontsDir = join(root, 'fonts')
 const faces = readFileSync(join(fontsDir, 'fonts.css'), 'utf8')
 const base = readFileSync(join(root, 'css', 'base.css'), 'utf8')
-const uiSdkCss = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@ui-sdk/web/package.json')), 'browser', 'web.css'), 'utf8')
+const uiSdkCss = readWebCss()
 /** Each token and the face it must name first. */
 const TOKENS = { '--ui-font-sans': 'Geist', '--ui-font-mono': 'Geist Mono', '--bark-font-read': 'Source Serif 4' }
 const ALLOWED = ['var(--ui-font-sans)', 'var(--ui-font-mono)', 'var(--bark-font-read)', 'inherit']
