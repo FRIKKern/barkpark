@@ -36,6 +36,8 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
+  require Logger
+
   @refresh_after_ms 120
   # A change this soon after a read means more are coming: wait longer.
   @storm_within_ms 250
@@ -460,8 +462,18 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         # while the failed read waited to retry. The page's render hands it
         # to the pane before the queued refresh runs; a change drops the
         # pane's old data and reads for the new viewer.
-        send_update(PaneComponent, id: id, refresh: how)
-        assign(socket, :desk_viewer, ViewerClamp.viewer(socket))
+        case fresh_viewer(socket) do
+          {:ok, viewer} ->
+            send_update(PaneComponent, id: id, refresh: how)
+            assign(socket, :desk_viewer, viewer)
+
+          # The store cannot say who the viewer is (it is down: the same
+          # outage the read failed on). No read is started, so none runs for
+          # a viewer not asked; the pane keeps its card and Retry, and the
+          # next automatic try is counted as if this one had failed.
+          :error ->
+            failed(socket, id)
+        end
 
       %{} ->
         send_update(PaneComponent, id: id, refresh: how)
@@ -470,6 +482,22 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       nil ->
         assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
     end
+  end
+
+  # `ViewerClamp.viewer/1` reads the seat (membership, token, grants) in this,
+  # the page's, process. A store outage raises there, and raised here it took
+  # the whole desk down, every pane with it (#35937 round 3). Only the
+  # store's failures are caught (the connection, or Postgres refusing the
+  # query): anything else is a bug and still raises.
+  defp fresh_viewer(socket) do
+    {:ok, ViewerClamp.viewer(socket)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "desk pane retry: viewer not asked, the store failed: " <> Exception.message(e)
+      )
+
+      :error
   end
 
   defp landed(socket, id),

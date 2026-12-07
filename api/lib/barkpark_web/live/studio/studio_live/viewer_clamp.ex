@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   """
 
   alias Barkpark.Content
+  alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Caps
 
   @doc """
@@ -79,30 +80,71 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   @doc """
   Who a read outside the socket's process redacts for (a desk pane's read,
   a hover's read-ahead): `nil` for a write-capable socket, else the viewer's
-  caller context, for `for_viewer/3`. Asked when the read is started.
+  caller context (`context/1`), for `for_viewer/3`. Asked when the read is
+  started.
   """
   def viewer(socket) do
-    if viewer?(socket), do: Content.CallerContext.from_conn(socket)
+    if viewer?(socket), do: context(socket)
   end
 
-  @doc "A stored version redacted for `viewer/1`'s answer; unchanged for `nil`."
+  @doc """
+  The caller context a viewer's document is redacted for: the socket's own
+  (`CallerContext.from_conn/1`), with admin visibility withdrawn
+  (`CallerContext.without_admin/1`).
+
+  The socket is a viewer because its seat in the workspace it is on does
+  not write (`Caps.write_capable?/2`), and a seat that does not write is
+  not an admin's. `from_conn/1` grades a service token by its `admin`
+  permission alone, apart from that seat, so a token holding `admin` on a
+  read-only seat came back `is_admin: true` and `Envelope.redact/4` skipped
+  it whole (#35937 round 3).
+  """
+  def context(socket),
+    do: socket |> Content.CallerContext.from_conn() |> Content.CallerContext.without_admin()
+
+  @doc """
+  A stored version redacted for `viewer/1`'s answer; unchanged for `nil`.
+
+  Its `title` column goes too when it may be a copy of a field the viewer
+  cannot read: for a type with no `title` field, the writer copies the
+  `list_preview.title` field's value into it (`TitleDerivation`). It is then
+  derived again from the redacted content, so the pane's header and the
+  document a hover hands to the editor name it only by what the viewer may
+  read (#35937 round 3).
+  """
   def for_viewer(doc, _schema, nil), do: doc
 
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
-    content =
-      Content.Envelope.redact(
-        Map.get(doc, :content) || %{},
-        schema,
-        viewer,
-        Map.get(doc, :owner_id)
-      )
+    raw = Map.get(doc, :content) || %{}
+    content = Content.Envelope.redact(raw, schema, viewer, Map.get(doc, :owner_id))
 
-    Map.put(doc, :content, content)
+    doc
+    |> Map.put(:content, content)
+    |> clamp_title(raw, schema, viewer)
+  end
+
+  # The title is kept only when its preview source is one the viewer reads,
+  # and reads as it is stored. Else it is derived from what the viewer reads
+  # (nil when the source is hidden), as an unnamed document's is.
+  defp clamp_title(%{content: content} = doc, raw, schema, viewer) do
+    with true <- Map.has_key?(doc, :title),
+         nil <- TitleDerivation.title_field(schema),
+         field when is_binary(field) <- TitleDerivation.preview_title_field(schema),
+         false <- source_readable?(field, raw, content, schema, viewer) do
+      Map.put(doc, :title, TitleDerivation.preview_title(%{content: content}, schema))
+    else
+      _ -> doc
+    end
+  end
+
+  defp source_readable?(field, raw, content, schema, viewer) do
+    Content.Envelope.field_readable?(schema, field, viewer) and
+      TitleDerivation.preview_title(%{content: raw}, schema) ==
+        TitleDerivation.preview_title(%{content: content}, schema)
   end
 
   # Not write-capable, read fresh (`Caps.derive/1`); the leave hold is not asked.
   defp viewer?(socket), do: not Caps.write_capable?(socket.assigns, Caps.derive(socket))
 
-  defp redact(doc, schema, socket),
-    do: for_viewer(doc, schema, Content.CallerContext.from_conn(socket))
+  defp redact(doc, schema, socket), do: for_viewer(doc, schema, context(socket))
 end

@@ -22,6 +22,7 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
 
   alias Barkpark.Accounts
   alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -111,7 +112,9 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
       # The story, then its author opened beside it: the story pane is read-only.
       conn: Plug.Test.init_test_session(conn, %{"user_session" => raw}),
       seat: seat,
+      ws: ws,
       scope: scope,
+      target: target,
       type: type,
       id: id,
       author: author,
@@ -469,6 +472,227 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     html = fields(view)
     assert html =~ "Story bio"
     refute html =~ @secret
+  end
+
+  # A service token (one no user owns) holding `admin`, on a seat cut to a
+  # read-only role. `CallerContext.from_conn/1` grades such a token by that
+  # permission alone, apart from the seat, so the pane's read came back
+  # `is_admin: true` and `Envelope.redact/4` skipped it (#35937 round 3, P2).
+  test "a service token holding admin on a read-only seat: its document pane is redacted", c do
+    raw = "dhr-svc-" <> Base.url_encode64(:crypto.strong_rand_bytes(18), padding: false)
+    perms = ["read", "write", "admin"]
+    {:ok, token} = Barkpark.Auth.create_token(raw, "Desk service", @dataset, perms, c.ws.id)
+
+    assert is_nil(token.owner_user_id)
+    conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
+
+    {:ok, view, _} = live(conn, c.path)
+    # CONTROL: the token's admin seat reads the private value.
+    assert fields(view) =~ @secret
+
+    seat =
+      Repo.get_by!(Membership,
+        workspace_id: c.ws.id,
+        principal_id: token.id,
+        principal_type: "api_token"
+      )
+
+    {:ok, _} = seat |> Ecto.Changeset.change(role: "reader") |> Repo.update()
+
+    render_patch(view, c.path)
+    render_async(view, 5_000)
+
+    assert eventually(fn -> fields(view) =~ "Story bio" end, 100)
+    refute fields(view) =~ @secret
+    refute view |> element(@pane) |> render() =~ @secret
+
+    # The token still says `admin`; the seat it is on does not.
+    assert %CallerContext{token_id: token_id, roles: roles, is_admin: false} =
+             :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    assert token_id == token.id
+    assert "admin" in roles
+  end
+
+  # The Retry of a failed document pane asks the seat afresh, in the page's
+  # process (`ViewerClamp.viewer/1`: the membership read). With the store
+  # down that read raised `DBConnection.ConnectionError` there and took the
+  # whole desk down, every pane with it (#35937 round 3, P2).
+  test "Retry while the store is down keeps the desk mounted and the Retry card", c do
+    doc_id = c.id
+    down = :counters.new(1, [])
+    :counters.put(down, 1, 1)
+
+    # No automatic retry: only the button reads again.
+    Application.put_env(:barkpark, LiveRefresh, retry_waits_ms: [])
+
+    Application.put_env(:barkpark, PaneComponent,
+      reader: fn
+        %{kind: :doc, id: ^doc_id} = pane, node, dataset, scope, title ->
+          if :counters.get(down, 1) == 1 do
+            raise DBConnection.ConnectionError,
+                  "connection not available and request was dropped from queue after 2000ms"
+          else
+            PaneComponent.read(pane, node, dataset, scope, title)
+          end
+
+        pane, node, dataset, scope, title ->
+          PaneComponent.read(pane, node, dataset, scope, title)
+      end
+    )
+
+    on_exit(fn ->
+      Application.delete_env(:barkpark, LiveRefresh)
+      Application.delete_env(:barkpark, PaneComponent)
+    end)
+
+    {:ok, view, _} = live(c.conn, c.path)
+    assert eventually(fn -> has_element?(view, "#{@pane} [role='alert']") end, 100)
+
+    # A pool whose store is down: every checkout from it is dropped.
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    # PRECONDITION: on it, the membership read raises the outage's error.
+    assert_raise DBConnection.ConnectionError, fn ->
+      on_repo(dead, fn -> TenancyAuth.membership(c.seat.principal_id, c.ws.id, :user) end)
+    end
+
+    # The page's own reads now go to the store that is down.
+    page_repo(view, dead)
+
+    ExUnit.CaptureLog.capture_log(fn ->
+      view |> element("#{@pane} [role='alert'] button", "Retry") |> render_click()
+      # The click is answered before the page takes the pane's message.
+      render(view)
+    end)
+
+    assert Process.alive?(view.pid)
+    assert has_element?(view, "#{@pane} [role='alert'] button", "Retry")
+    refute has_element?(view, "#{@pane} dl.dk-fields")
+
+    # The store is back: the same card reads the pane.
+    page_repo(view, Repo)
+    :counters.put(down, 1, 0)
+
+    view |> element("#{@pane} [role='alert'] button", "Retry") |> render_click()
+    render_async(view, 5_000)
+    assert eventually(fn -> fields(view) =~ "Story bio" end, 100)
+  end
+
+  # For a type with no `title` field, the writer copies its preview-title
+  # field into the stored `title` (`TitleDerivation`). A private such field
+  # left the copy in the pane's header and in the document a hover hands the
+  # editor, beside content redacted of it (#35937 round 3, P2).
+  test "a private preview-title source names neither the pane header nor the hover's editor doc",
+       c do
+    n = System.unique_integer([:positive])
+    codename = "Privatecodename#{n}"
+    type = "dhr_n_#{n}"
+    id = "dhr-n-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Agent #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "author", "title" => "Author", "type" => "reference", "to" => [c.target]}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, doc} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => id,
+          "codename" => codename,
+          "bio" => "Agent bio",
+          "author" => %{"_ref" => c.author, "_type" => "reference"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    # PRECONDITION: the stored title is the writer's copy of the private field.
+    assert doc.title == codename
+
+    path = "#{c.base}/#{type};#{id};#{c.author},type=#{c.target},parentRefPath=author"
+    {:ok, view, _} = live(c.conn, path)
+    # CONTROL: the writer's pane is named by it.
+    assert fields(view) =~ "Agent bio"
+    assert view |> element(@pane) |> render() =~ codename
+
+    demote!(c)
+    render_patch(view, path)
+    render_async(view, 5_000)
+
+    assert eventually(fn -> fields(view) =~ "Agent bio" end, 100)
+    refute fields(view) =~ codename
+    refute view |> element("#{@pane} .dk-big-title") |> render() =~ codename
+    refute view |> element(@pane) |> render() =~ codename
+
+    # The hover's read-ahead, for the viewer the page asked (`DeskLive`'s
+    # "warm"): what it hands the editor names the document without it too.
+    viewer = :sys.get_state(view.pid).socket.assigns.desk_viewer
+    assert %CallerContext{} = viewer
+    pane = %{kind: :doc, id: id, type: type}
+    scope = PaneComponent.with_viewer(c.scope, viewer)
+    data = PaneComponent.read_pane(pane, nil, @dataset, scope, :warm)
+
+    assert inspect(data) =~ "Agent bio"
+    assert {{^type, ^id}, {%{} = editor_doc, _draft?, _published?}} = data.editor_doc
+    refute inspect(editor_doc) =~ codename
+    refute inspect(data) =~ codename
+  end
+
+  # A real pool pointed at a port nothing listens on: its one connection never
+  # comes up, so every checkout is dropped from the queue with
+  # `DBConnection.ConnectionError`, as when the store is down.
+  defp dead_pool do
+    {:ok, listener} = :gen_tcp.listen(0, [])
+    {:ok, port} = :inet.port(listener)
+    :ok = :gen_tcp.close(listener)
+
+    Repo.config()
+    |> Keyword.drop([:name, :pool, :pool_size, :pool_count, :url, :socket, :socket_dir])
+    |> Keyword.merge(
+      name: nil,
+      pool: DBConnection.ConnectionPool,
+      pool_size: 1,
+      hostname: "127.0.0.1",
+      port: port,
+      queue_target: 10,
+      queue_interval: 10,
+      backoff_min: 5_000,
+      backoff_max: 5_000
+    )
+    |> Repo.start_link()
+  end
+
+  defp on_repo(repo, fun) do
+    previous = Repo.put_dynamic_repo(repo)
+
+    try do
+      fun.()
+    after
+      Repo.put_dynamic_repo(previous)
+    end
+  end
+
+  # The LiveView's own process takes `repo` for its reads from now on.
+  defp page_repo(view, repo) do
+    :sys.replace_state(view.pid, fn state ->
+      Repo.put_dynamic_repo(repo)
+      state
+    end)
   end
 
   defp pane_id(view) do
