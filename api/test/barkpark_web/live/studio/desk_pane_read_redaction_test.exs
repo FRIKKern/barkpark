@@ -1795,6 +1795,228 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     assert view |> element("[data-pane-editing]") |> render() =~ agent_id
   end
 
+  # When only the active document is stale on `:desk_refresh` (no stale earlier
+  # document pane and no matching reference fields), `LiveRefresh.refresh/1`
+  # must still recheck `ViewerClamp.viewer/1` so `desk_viewer`, `page_title`,
+  # `desk_gone`, `InspectDialog`, and `DocClip` drop writer-era state, while
+  # unrelated no-op refreshes still run zero store queries (#35937 round 7, P2).
+  test "active-only refresh updates desk_viewer, page_title, desk_gone, InspectDialog, and DocClip while no-op refreshes stay zero-query",
+       c do
+    n = System.unique_integer([:positive])
+    secret_title = "Activerefreshtitle#{n}"
+    secret_note = "Activerefreshnote#{n}"
+    cached_gone = "Cached fixture label #{n}"
+    priv_type = "dhr_aor_#{n}"
+    priv_id = "dhr-aor-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_type,
+          "title" => "Active Only #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "note", "title" => "Note", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        priv_type,
+        %{
+          "doc_id" => priv_id,
+          "title" => secret_title,
+          "bio" => "Public active bio",
+          "note" => secret_note
+        },
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{priv_type};#{priv_id}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # CONTROL: writer holds nil desk_viewer and private title; seed a cached
+    # writer-era `desk_gone` label for another doc.
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket, :desk_gone, %{{c.type, c.id} => cached_gone})
+
+      %{state | socket: socket}
+    end)
+
+    writer_assigns = :sys.get_state(view.pid).socket.assigns
+    assert writer_assigns.desk_viewer == nil
+    assert writer_assigns.page_title == secret_title
+    assert writer_assigns.desk_gone == %{{c.type, c.id} => cached_gone}
+
+    demote!(c)
+
+    # Mark ONLY the active document stale (no earlier doc pane, no matching refs)
+    # and run `:desk_refresh`.
+    send(view.pid, {
+      :document_changed,
+      %{type: priv_type, doc_id: priv_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    render(view)
+
+    refreshed_socket = :sys.get_state(view.pid).socket
+    refreshed_assigns = refreshed_socket.assigns
+
+    assert %CallerContext{is_admin: false} = refreshed_assigns.desk_viewer
+    refute refreshed_assigns.page_title =~ secret_title
+    assert refreshed_assigns.desk_gone == %{{c.type, c.id} => c.id}
+
+    refute view |> element("[data-pane-editing] > .pane-header .pane-header-title") |> render() =~
+             secret_title
+
+    # Open InspectDialog without patching so `DeskLive.follow/3` does not run:
+    # it relies solely on the `desk_viewer` and `page_title` updated by refresh.
+    :sys.replace_state(view.pid, fn state ->
+      %{state | socket: Phoenix.Component.assign(state.socket, :desk_inspect, true)}
+    end)
+
+    # Trigger a LiveView render cycle without patching (via a harmless no-op message).
+    send(view.pid, :desk_refresh)
+    inspect_html = view |> element("[data-desk-inspect]") |> render()
+    assert inspect_html =~ "Public active bio"
+    refute inspect_html =~ secret_title
+    refute inspect_html =~ secret_note
+
+    {:noreply, copied_socket} =
+      BarkparkWeb.Studio.Desk.DocClip.handle_event("desk-doc-copy", %{}, refreshed_socket)
+
+    copied = inspect(copied_socket.private.live_temp.push_events)
+    assert copied =~ "Public active bio"
+    refute copied =~ secret_title
+    refute copied =~ secret_note
+
+    # Unrelated no-op refresh must run zero DB queries (even against a dead pool).
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    unrelated_socket = %Phoenix.LiveView.Socket{
+      assigns: %{
+        __changed__: %{},
+        stale: MapSet.new([{priv_type, "other-doc-#{n}"}]),
+        desk_panes: [
+          %{id: "desk-pane-2", index: 2, pane: %{kind: :doc, type: priv_type, id: priv_id}}
+        ],
+        active: 2,
+        desk_viewer: nil,
+        current_workspace: c.ws,
+        current_user: :should_not_be_queried
+      }
+    }
+
+    on_repo(dead, fn ->
+      after_noop = LiveRefresh.refresh(unrelated_socket)
+      assert after_noop.assigns.desk_viewer == nil
+      assert after_noop.assigns.stale == MapSet.new()
+    end)
+  end
+
+  # When `DeskLive.follow/3` transitions to a restricted `desk_viewer` on patch,
+  # it must sanitize cached writer labels in `desk_gone` (replacing them with
+  # document IDs, matching `LiveRefresh.assign_viewer/2`) and drop cached bulk
+  # confirmation titles so neither renders private labels or survives future
+  # refreshes (#35937 round 7, P2).
+  test "viewer-changing patch sanitizes cached desk_gone labels and clears cached bulk confirm",
+       c do
+    n = System.unique_integer([:positive])
+    secret_label = "Cached fixture label #{n}"
+    priv_type = "dhr_vpg_#{n}"
+    priv_id = "dhr-vpg-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_type,
+          "title" => "Gone Patch #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        priv_type,
+        %{"doc_id" => priv_id, "title" => secret_label, "bio" => "Gone patch bio"},
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{priv_type};#{priv_id}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # Delete while still an admin so `desk_gone` caches the writer's private label.
+    {:ok, _} = Content.delete_document(priv_id, priv_type, @dataset, c.scope)
+
+    assert eventually(
+             fn ->
+               :sys.get_state(view.pid).socket.assigns.desk_gone[{priv_type, priv_id}] ==
+                 secret_label
+             end,
+             100
+           )
+
+    # CONTROL: before demotion, the deletion notice shows the cached label.
+    assert view |> element("[data-desk-gone]") |> render() =~ secret_label
+    assert :sys.get_state(view.pid).socket.assigns.desk_viewer == nil
+
+    # Also seed a cached writer-era `desk_bulk_confirm` on the list pane.
+    list_pane_id =
+      :sys.get_state(view.pid).socket.assigns.desk_panes
+      |> Enum.find(&(&1.pane.kind == :list))
+      |> Map.fetch!(:id)
+
+    :sys.replace_state(view.pid, fn state ->
+      confirm = %{
+        pane: list_pane_id,
+        docs: [%{id: priv_id, title: secret_label, rows: []}],
+        checking: false,
+        busy: false
+      }
+
+      %{state | socket: Phoenix.Component.assign(state.socket, :desk_bulk_confirm, confirm)}
+    end)
+
+    demote!(c)
+
+    # Patch the desk: `desk_viewer` transitions from nil to a restricted viewer.
+    render_patch(view, path)
+    render(view)
+
+    patched_assigns = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = patched_assigns.desk_viewer
+    assert patched_assigns.desk_gone[{priv_type, priv_id}] == priv_id
+    assert patched_assigns.desk_bulk_confirm == nil
+
+    gone_html = view |> element("[data-desk-gone]") |> render()
+    assert gone_html =~ priv_id
+    refute gone_html =~ secret_label
+
+    # A subsequent refresh must keep the sanitized document ID as well.
+    send(view.pid, :desk_refresh)
+    render(view)
+    assert :sys.get_state(view.pid).socket.assigns.desk_gone[{priv_type, priv_id}] == priv_id
+    refute view |> element("[data-desk-gone]") |> render() =~ secret_label
+  end
+
   # A real pool pointed at a port nothing listens on: its one connection never
   # comes up, so every checkout is dropped from the queue with
   # `DBConnection.ConnectionError`, as when the store is down.

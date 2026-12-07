@@ -34,6 +34,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PresenceState
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -126,13 +127,18 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           stale?(pane, stale, types) or refers?(pane, types, socket.assigns),
           do: {id, pane}
 
+    active_due? = active_doc_due?(socket.assigns, stale, types)
+
     # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
     # The page's render hands it to the panes, before the refreshes below run
     # (they are queued); a refresh carries no viewer, so one queued before a
     # seat cut cannot put the old one back after a patch drew the pane anew.
+    # When only the active document is due, the viewer is still rechecked so
+    # `desk_viewer`, `page_title`, `desk_gone`, `InspectDialog`, and `DocClip`
+    # drop writer-era state without querying on unrelated no-op refreshes.
     # A store outage must not crash the desk: skip document pane refreshes when
     # the viewer cannot be asked (matching Retry).
-    {panes, viewer_state, socket} = refresh_panes(socket, panes)
+    {panes, viewer_state, socket} = refresh_panes(socket, panes, active_due?)
 
     for {id, _pane} <- panes, do: send_update(PaneComponent, id: id, refresh: true)
 
@@ -150,8 +156,8 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     )
   end
 
-  defp refresh_panes(socket, panes) do
-    if Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
+  defp refresh_panes(socket, panes, active_due?) do
+    if active_due? or Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
       case fresh_viewer(socket, "desk refresh") do
         {:ok, viewer} ->
           {panes, {:ok, viewer}, assign_viewer(socket, viewer)}
@@ -165,6 +171,25 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     else
       {panes, :unasked, socket}
     end
+  end
+
+  defp active_doc_due?(assigns, stale, types) do
+    active = assigns[:active]
+
+    active_pane? =
+      is_integer(active) and
+        Enum.any?(assigns[:desk_panes] || [], fn
+          %{index: ^active, pane: %{kind: :doc} = pane} ->
+            stale?(pane, stale, types) or refers?(pane, types, assigns)
+
+          _ ->
+            false
+        end)
+
+    active_pane? or
+      is_map(assigns[:desk_published_view]) or
+      is_map(assigns[:desk_revision]) or
+      is_map(assigns[:desk_review])
   end
 
   defp refresh_editor_refs(socket, :error), do: socket
@@ -548,9 +573,19 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       :error
   end
 
+  @doc """
+  Replaces cached deletion-notice titles with document IDs when transitioning to
+  a restricted viewer so no writer-era private title survives in `desk_gone`.
+  """
+  def sanitize_gone(gone) when is_map(gone) do
+    Map.new(gone, fn {{type, id}, _title} -> {{type, id}, id} end)
+  end
+
+  def sanitize_gone(_gone), do: %{}
+
   # When the page moves to a restricted viewer, drop cached document titles so
   # pending post-demotion renders never reuse a writer's title via `hint`,
-  # FocusMode breadcrumbs, `desk_gone`, or `page_title`.
+  # FocusMode breadcrumbs, `desk_gone`, `desk_bulk_confirm`, or `page_title`.
   defp assign_viewer(socket, viewer) do
     if viewer != socket.assigns[:desk_viewer] and not is_nil(viewer) do
       views =
@@ -564,11 +599,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
       doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
       titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
-
-      gone =
-        Map.new(socket.assigns[:desk_gone] || %{}, fn {{type, id}, _title} ->
-          {{type, id}, id}
-        end)
+      gone = sanitize_gone(socket.assigns[:desk_gone])
 
       socket
       |> assign(:desk_viewer, viewer)
@@ -576,6 +607,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       |> assign(:titles, titles)
       |> assign(:doc_titles, %{})
       |> assign(:desk_gone, gone)
+      |> assign(:desk_bulk_confirm, nil)
       |> assign_redacted_page_title(views, titles, viewer)
     else
       assign(socket, :desk_viewer, viewer)
@@ -600,16 +632,20 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           case socket.assigns do
             %{active: ^index, editor_doc: %{} = doc} ->
               schema = socket.assigns[:editor_schema]
-              doc |> ViewerClamp.for_viewer(schema, viewer) |> DocTitle.header(schema)
+              seen = Lifecycle.seen_doc(socket.assigns) || doc
+              seen |> ViewerClamp.for_viewer(schema, viewer) |> DocTitle.header(schema)
 
             _ ->
-              titles[last.id] || last.title
+              titles[last.id] || Map.get(last, :title)
           end
 
-        assign(socket, :page_title, title)
+        if is_binary(title), do: assign(socket, :page_title, title), else: socket
 
       last ->
-        assign(socket, :page_title, titles[last.id] || last.title)
+        case titles[last.id] || Map.get(last, :title) do
+          title when is_binary(title) -> assign(socket, :page_title, title)
+          _ -> socket
+        end
     end
   end
 

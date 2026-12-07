@@ -295,10 +295,20 @@ defmodule BarkparkWeb.Studio.DeskLive do
       unless last.pane.kind == :doc and viewer_restricted?,
         do: kept_title(socket.assigns, last)
 
+    socket = LiveRefresh.subscribe(socket, dataset)
+
+    desk_gone =
+      if viewer_changed? and viewer_restricted?,
+        do: LiveRefresh.sanitize_gone(socket.assigns.desk_gone),
+        else: socket.assigns.desk_gone
+
+    desk_bulk_confirm =
+      if viewer_changed? and viewer_restricted?,
+        do: nil,
+        else: socket.assigns.desk_bulk_confirm
+
     socket =
-      socket
-      |> LiveRefresh.subscribe(dataset)
-      |> assign(
+      assign(socket,
         dataset: dataset,
         desk: desk,
         scope: scope,
@@ -314,6 +324,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
         titles: titles,
         doc_titles:
           if(viewer_changed? and viewer_restricted?, do: %{}, else: socket.assigns.doc_titles),
+        desk_gone: desk_gone,
+        desk_bulk_confirm: desk_bulk_confirm,
         page_title: titles[last.id] || kept_last_title || last.title
       )
 
