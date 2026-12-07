@@ -49,9 +49,20 @@ defmodule BarkparkWeb.Studio.Desk.ListRow do
       aria-posinset={@row.list? && @pos}
       aria-setsize={@row.setsize}
     >
-      <div :if={is_nil(@entry.next)} class="pane-item">
+      <div :if={is_nil(@entry.next) and is_nil(@entry[:href])} class="pane-item">
         <span class="pane-item-label">{@entry.title}</span>
       </div>
+      <%!-- A plugin's page: the browser follows it, as the old Studio's
+           plugin row. No `data-desk-row`, so the desk's script draws no
+           pane for it. --%>
+      <a :if={@entry[:href]} href={@entry.href} class="pane-item" data-desk-plugin-link>
+        <span class="pane-item-label">
+          <span class="dk-row-title">{@row.title}</span>
+        </span>
+        <span class="pane-item-chevron" aria-hidden="true">
+          <BarkparkWeb.Studio.Desk.Glyph.glyph name="chevron-right" />
+        </span>
+      </a>
       <BulkBar.tick
         :if={@row.tick}
         id={@entry.next.id}

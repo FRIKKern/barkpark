@@ -510,7 +510,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       <p :for={item <- @items} class="dk-note" data-desk-gone-pane={item.index}>
         {gettext("This document has been deleted.")}
         <strong>{item.title}</strong>
-        <.link patch={Panes.close_from(@chain, item.index, @base)} class="btn">
+        <.link patch={@chain |> Panes.close_from(item.index, @base) |> Panes.in_perspective(@chain)} class="btn">
           {gettext("Close")}
         </.link>
       </p>

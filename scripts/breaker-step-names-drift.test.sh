@@ -149,6 +149,15 @@ for path in sys.argv[1:]:
             for st in seg:
                 if not isinstance(st, dict) or st.get('run') is None:
                     continue
+                # Only a MUTED step is a breaker's subject: a gate step carries
+                # `continue-on-error: true` and its Decide owns its verdict. A
+                # step without the flag (a folded dispatcher, an unfiltered
+                # ratchet: ci, go-tests, compose-smoke and security since the CI
+                # fold) fails the job by itself and is in no map. Before the
+                # fold every id'd run step ahead of a Decide carried the flag,
+                # so for every pre-fold group this is the rule it always was.
+                if st.get('continue-on-error') is not True:
+                    continue
                 sid = st.get('id')
                 if not sid:
                     idless.append(str(st.get('name')))
