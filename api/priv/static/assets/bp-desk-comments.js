@@ -124,13 +124,29 @@
   }
 
   function adoptOpenComposer() {
+    var early = window.__bpDeskCommentState;
+    if (early) delete window.__bpDeskCommentState;
     var pending = window.__bpDeskCommentOpened;
     if (pending) delete window.__bpDeskCommentOpened;
+    if (early && early.drafts) {
+      for (var k in early.drafts) {
+        if (Object.prototype.hasOwnProperty.call(early.drafts, k)) {
+          saveDraft(k, early.drafts[k]);
+        }
+      }
+    }
     var box = composer();
     if (!box || !box.matches(":popover-open")) return;
-    var field = currentField(box) || (pending && pending.box === box ? pending.field : "");
     var docNow = docKey(box);
     var text = box.querySelector("textarea");
+    if (early && early.box === box && early.activeDoc !== null && early.activeDoc !== docNow) {
+      if (text && text === early.activeText && text.value !== "" && early.activeKey && !drafts[early.activeKey]) {
+        saveDraft(early.activeKey, text.value);
+      }
+      resetStaleComposer(box);
+      return;
+    }
+    var field = currentField(box) || (pending && pending.box === box ? pending.field : "");
     var input = box.querySelector("[data-desk-comment-for]");
     if (!field || !text) return;
     if (pending && pending.box === box && pending.doc !== docNow) {

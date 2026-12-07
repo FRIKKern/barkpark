@@ -769,8 +769,12 @@ assert.deepEqual(bubbleSubmits[1], {
       `<div class="field"><div class="field-comments">` +
       `<button type="button" id="field-comments-title-button" class="icon-btn comment-add" popovertarget="field-comment-composer" data-desk-comment-field="title" data-desk-comment-title="Title"><svg></svg></button>` +
       `</div></div>` +
+      `<div class="field"><div class="field-comments">` +
+      `<button type="button" id="field-comments-excerpt-button" class="icon-btn comment-add" popovertarget="field-comment-composer" data-desk-comment-field="excerpt" data-desk-comment-title="Excerpt"><svg></svg></button>` +
+      `</div></div>` +
       composerMarkup("doc-a");
     const subSubmits = [];
+    const subDocSubmits = [];
     subWin.addEventListener("submit", (event) => {
       event.preventDefault();
       const fd = new subWin.FormData(event.target);
@@ -779,6 +783,9 @@ assert.deepEqual(bubbleSubmits[1], {
         field: fd.get("field"),
         message: fd.get("message"),
       });
+    });
+    subDoc.addEventListener("submit", (event) => {
+      subDocSubmits.push(event);
     });
     const subClick = (target) => {
       const btn = target.closest("button");
@@ -792,15 +799,31 @@ assert.deepEqual(bubbleSubmits[1], {
         }
       }
     };
+    const subType = (value) => {
+      const ta = subDoc.querySelector("#field-comment-composer textarea");
+      ta.focus();
+      ta.value = value;
+      ta.dispatchEvent(new subWin.Event("input", { bubbles: true }));
+    };
+    const subPatchIdentity = (identity) => {
+      const idEl = subDoc.querySelector("#field-comment-composer [data-desk-comment-identity]");
+      idEl.setAttribute("value", identity);
+      idEl.value = identity;
+    };
     return {
       subWin,
       subDoc,
       subSubmits,
+      subDocSubmits,
       subClick,
+      subType,
+      subPatchIdentity,
       subTitleBtn: subDoc.getElementById("field-comments-title-button"),
+      subExcerptBtn: subDoc.getElementById("field-comments-excerpt-button"),
       subComposer: subDoc.getElementById("field-comment-composer"),
       subTextarea: subDoc.querySelector("#field-comment-composer textarea"),
       subFieldInput: subDoc.querySelector("#field-comment-composer [data-desk-comment-for]"),
+      subIdentityInput: subDoc.querySelector("#field-comment-composer [data-desk-comment-identity]"),
     };
   }
 
@@ -862,6 +885,200 @@ assert.deepEqual(bubbleSubmits[1], {
       "Draft typed before any script",
       "P2-2 fieldless: Enter does NOT erase textarea.value"
     );
+  }
+
+  // 15c. Variant 1: field switch (Title -> Excerpt) while bp-desk-comments.js is delayed
+  //      must flush Title's draft, clear Excerpt's textarea, never submit Title's draft
+  //      under Excerpt, and restore Title's draft when switching back.
+  {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, "Variant 1: Title opens");
+    env.subType("Title draft before load");
+
+    env.subClick(env.subExcerptBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, "Variant 1: Excerpt opens");
+    assert.equal(env.subFieldInput.value, "excerpt", "Variant 1: field switches to excerpt");
+    assert.equal(
+      env.subTextarea.value,
+      "",
+      "Variant 1: switching Title -> Excerpt before comments.js loads clears textarea"
+    );
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(
+      env.subSubmits.some((s) => s.field === "excerpt" && s.message === "Title draft before load"),
+      false,
+      "Variant 1: Title draft must NOT be submitted under field=excerpt"
+    );
+    assert.equal(
+      env.subSubmits.every((s) => s.message === ""),
+      true,
+      "Variant 1: no stale draft text is submitted under Excerpt"
+    );
+
+    env.subClick(env.subTitleBtn);
+    assert.equal(
+      env.subTextarea.value,
+      "Title draft before load",
+      "Variant 1: switching back to Title restores early Title draft"
+    );
+  }
+
+  // 15d. Variant 2: cross-doc in-place morph + click while bp-desk-comments.js is delayed
+  //      must clear Doc B's textarea, never submit Doc A's draft under Doc B, and restore
+  //      Doc A's draft upon returning to Doc A Title.
+  {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, "Variant 2: Doc A Title opens");
+    env.subType("Doc A early draft");
+
+    env.subPatchIdentity("doc-b");
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, "Variant 2: Doc B Title opens");
+    assert.equal(env.subIdentityInput.value, "doc-b");
+    assert.equal(
+      env.subTextarea.value,
+      "",
+      "Variant 2: Doc B Title opens empty instead of carrying Doc A draft"
+    );
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(
+      env.subSubmits.some((s) => s._bp_doc === "doc-b" && s.message === "Doc A early draft"),
+      false,
+      "Variant 2: Doc A draft must NOT be submitted under _bp_doc=doc-b"
+    );
+    assert.equal(
+      env.subSubmits.every((s) => s.message === ""),
+      true,
+      "Variant 2: no stale Doc A draft text is submitted under Doc B"
+    );
+
+    env.subPatchIdentity("doc-a");
+    env.subClick(env.subTitleBtn);
+    assert.equal(
+      env.subTextarea.value,
+      "Doc A early draft",
+      "Variant 2: returning to Doc A Title restores Doc A early draft"
+    );
+  }
+
+  // 15e. Variant 3: in-place morph + submit BEFORE bp-desk-comments.js loads must cancel
+  //      submit (defaultPrevented + 0 bubble submits), close popover, and preserve Doc A draft.
+  for (const mode of ["send-click", "submit-event"]) {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, `Variant 3 (${mode}): Doc A Title opens`);
+    env.subType("Doc A early draft");
+
+    env.subPatchIdentity("doc-b");
+    assert.equal(env.subIdentityInput.value, "doc-b");
+
+    if (mode === "send-click") {
+      env.subComposer.querySelector('button[type="submit"]').click();
+    } else {
+      const ev = new env.subWin.Event("submit", { bubbles: true, cancelable: true });
+      env.subComposer.querySelector("form").dispatchEvent(ev);
+      assert.equal(ev.defaultPrevented, true, "Variant 3 (submit-event): early submit is defaultPrevented");
+    }
+
+    assert.equal(env.subSubmits.length, 0, `Variant 3 (${mode}): 0 submits reach window bubble listener`);
+    assert.equal(env.subDocSubmits.length, 0, `Variant 3 (${mode}): 0 submits reach document bubble listener`);
+    assert.equal(env.subComposer.matches(":popover-open"), false, `Variant 3 (${mode}): stale popover closes`);
+    assert.equal(env.subTextarea.value, "", `Variant 3 (${mode}): stale textarea clears`);
+    assert.equal(
+      env.subTitleBtn.style.getPropertyValue("anchor-name"),
+      "",
+      `Variant 3 (${mode}): anchor clears on stale submit`
+    );
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subPatchIdentity("doc-a");
+    env.subClick(env.subTitleBtn);
+    assert.equal(
+      env.subTextarea.value,
+      "Doc A early draft",
+      `Variant 3 (${mode}): returning to Doc A Title restores Doc A early draft after comments.js loads`
+    );
+  }
+
+  // 15f. Variant 4: in-place morph + input BEFORE bp-desk-comments.js loads must close
+  //      the stale composer, clear textarea, and avoid polluting Doc B's draft.
+  {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    env.subType("Doc A");
+
+    env.subPatchIdentity("doc-b");
+    env.subTextarea.value = "Doc A polluted";
+    env.subTextarea.dispatchEvent(new env.subWin.Event("input", { bubbles: true }));
+
+    assert.equal(env.subComposer.matches(":popover-open"), false, "Variant 4: stale composer closes on input");
+    assert.equal(env.subTextarea.value, "", "Variant 4: stale textarea clears on input");
+    assert.equal(
+      env.subTitleBtn.style.getPropertyValue("anchor-name"),
+      "",
+      "Variant 4: anchor clears on stale input"
+    );
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "", "Variant 4: Doc B Title draft is NOT polluted");
+
+    env.subPatchIdentity("doc-a");
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "Doc A", "Variant 4: Doc A draft remains intact");
+  }
+
+  // 15g. Early fieldless submit when bp-desk-field-actions.js is loaded cancels submit
+  //      without wiping textarea.value.
+  {
+    const env = createDelayedLoadEnv();
+    env.subClick(env.subTitleBtn);
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    assert.equal(env.subFieldInput.value, "", "15g: fieldless composer has empty field");
+    env.subType("Draft before field binding");
+
+    const ev = new env.subWin.Event("submit", { bubbles: true, cancelable: true });
+    env.subComposer.querySelector("form").dispatchEvent(ev);
+    assert.equal(ev.defaultPrevented, true, "15g: early fieldless submit is defaultPrevented");
+    assert.equal(env.subSubmits.length, 0, "15g: early fieldless submit blocked from bubbling");
+    assert.equal(
+      env.subTextarea.value,
+      "Draft before field binding",
+      "15g: early fieldless submit does NOT wipe textarea.value"
+    );
+  }
+
+  // 15h. In-place morph while open -> bp-desk-comments.js loads directly -> adoptOpenComposer
+  //      closes stale composer, clears textarea, and preserves Doc A's draft.
+  {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    env.subType("Doc A before adopt");
+
+    env.subPatchIdentity("doc-b");
+    env.subWin.eval(COMMENTS_SRC);
+
+    assert.equal(env.subComposer.matches(":popover-open"), false, "15h: adoptOpenComposer closes stale composer");
+    assert.equal(env.subTextarea.value, "", "15h: adoptOpenComposer clears stale textarea");
+    assert.equal(env.subWin.__bpDeskCommentState, undefined, "15h: handoff state deleted on adoption");
+
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "", "15h: Doc B Title opens empty");
+
+    env.subPatchIdentity("doc-a");
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "Doc A before adopt", "15h: Doc A draft preserved across stale adoption");
   }
 }
 

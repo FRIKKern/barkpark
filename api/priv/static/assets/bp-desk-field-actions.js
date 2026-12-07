@@ -434,12 +434,45 @@
   });
 
   // A field's Add comment (bp-desk-comments.js) comes with this script: bp-desk.js has no room.
-  // While bp-desk-comments.js is still loading, bind clicks on Add comment buttons so a popover
-  // opened before that script runs keeps its field, label, anchor, and doc identity for adoption.
+  // While bp-desk-comments.js is still loading, mirror field/doc draft handoff and stale-doc
+  // guards in window.__bpDeskCommentState so clicks, input, and submits before adoption never
+  // leak drafts across fields or documents.
+  var early = window.BarkparkDeskComments
+    ? null
+    : window.__bpDeskCommentState ||
+      (window.__bpDeskCommentState = {
+        drafts: Object.create(null),
+        box: null,
+        activeDoc: null,
+        activeKey: null,
+        activeText: null,
+      });
+
+  function earlyDocKey(box) {
+    var idEl = box && box.querySelector("[data-desk-comment-identity]");
+    return idEl ? idEl.value || "" : "";
+  }
+
+  function clearEarlyAnchor() {
+    var old = window.document.querySelectorAll("[data-desk-comment-field][style*='--dk-comment']");
+    for (var i = 0; i < old.length; i++) old[i].style.removeProperty("anchor-name");
+  }
+
+  function resetEarlyStale(box) {
+    var text = box && box.querySelector("textarea");
+    if (text) text.value = "";
+    if (box && box.matches(":popover-open")) box.hidePopover();
+    clearEarlyAnchor();
+    early.box = null;
+    early.activeDoc = null;
+    early.activeKey = null;
+    early.activeText = null;
+  }
+
   window.document.addEventListener(
     "click",
     function (event) {
-      if (window.BarkparkDeskComments) return;
+      if (window.BarkparkDeskComments || !early) return;
       var button =
         event.target && event.target.closest
           ? event.target.closest(".field-comments > button[popovertarget][data-desk-comment-field]")
@@ -451,9 +484,27 @@
       var text = box.querySelector("textarea");
       var name = button.getAttribute("data-desk-comment-field") || "";
       if (!name || !input) return;
-      if (box.matches(":popover-open") && (input.value || input.getAttribute("value")) !== name) {
+      var docNow = earlyDocKey(box);
+      var nextKey = docNow + "\0" + name;
+      if (
+        early.activeKey &&
+        early.activeDoc === docNow &&
+        text &&
+        text === early.activeText &&
+        box.matches(":popover-open") &&
+        text.value !== ""
+      ) {
+        early.drafts[early.activeKey] = text.value;
+      }
+      if (box.matches(":popover-open") && early.activeKey !== nextKey) {
         box.hidePopover();
       }
+      early.box = box;
+      early.activeDoc = docNow;
+      early.activeKey = nextKey;
+      early.activeText = text;
+      var saved = early.drafts[nextKey] || "";
+      if (text && text.value !== saved) text.value = saved;
       input.setAttribute("value", name);
       input.value = name;
       if (text && form) {
@@ -464,11 +515,50 @@
         text.setAttribute("aria-label", label);
         text.setAttribute("placeholder", label);
       }
-      var old = window.document.querySelectorAll("[data-desk-comment-field][style*='--dk-comment']");
-      for (var i = 0; i < old.length; i++) old[i].style.removeProperty("anchor-name");
+      clearEarlyAnchor();
       button.style.setProperty("anchor-name", "--dk-comment");
-      var idEl = box.querySelector("[data-desk-comment-identity]");
-      window.__bpDeskCommentOpened = { box: box, doc: idEl ? idEl.value || "" : "", field: name };
+    },
+    true
+  );
+
+  window.document.addEventListener("input", function (event) {
+    if (window.BarkparkDeskComments || !early) return;
+    var text = event.target;
+    if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
+    var box = window.document.querySelector("[data-desk-comment-composer]");
+    if (!box) return;
+    var docNow = earlyDocKey(box);
+    if (early.activeDoc !== null && docNow !== early.activeDoc) {
+      resetEarlyStale(box);
+      return;
+    }
+    if (early.activeKey && text === early.activeText) {
+      if (text.value === "") delete early.drafts[early.activeKey];
+      else early.drafts[early.activeKey] = text.value;
+    }
+  });
+
+  window.document.addEventListener(
+    "submit",
+    function (event) {
+      if (window.BarkparkDeskComments || !early) return;
+      var form = event.target;
+      if (!form || !form.matches || !form.matches("[data-desk-comment-composer] form")) return;
+      var box = window.document.querySelector("[data-desk-comment-composer]");
+      if (!box) return;
+      var docNow = earlyDocKey(box);
+      if (early.activeDoc !== null && docNow !== early.activeDoc) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        resetEarlyStale(box);
+        return;
+      }
+      var input = box.querySelector("[data-desk-comment-for]");
+      var fieldNow = (input && (input.value || input.getAttribute("value"))) || "";
+      if (!fieldNow) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }
     },
     true
   );
