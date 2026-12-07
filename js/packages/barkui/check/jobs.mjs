@@ -32,6 +32,7 @@ export const NAMES = {
 // The six jobs run under their own ceilings (check/capacity.mjs). The rule below assigns every case to one job.
 // The surfaces job also runs the direct at-rest cases. The layers job includes the skipped-capture cases, while
 // open reads the other top-layer cases with a planted sheet. States runs the remaining driven state cases.
+// Direct cross-group checks use the rest job, alongside the other presses and refusals.
 export const SELFTEST_JOBS = [
   { key: 'views', id: JOBS.selftest, name: NAMES.selftest },
   { key: 'rest', id: JOBS.selftestRest, name: NAMES.selftestRest },
@@ -45,7 +46,7 @@ const VIEWS = ['skins', 'schemes', 'phone']
 const readsViews = (c) => (c.only ?? []).some((l) => VIEWS.includes(l))
 export const selftestJob = (c) =>
   c.direct && c.atRest ? 'surfaces'
-  : c.direct ? (readsViews(c) ? 'views' : 'layers')
+  : c.direct ? (readsViews(c) ? 'views' : c.rest ? 'rest' : 'layers')
   : c.layers ? (c.css && !c.skippedCapture ? 'open' : 'layers')
   : c.states ? 'states'
   : readsViews(c) ? (c.surfaces ? 'surfaces' : 'views')
@@ -139,8 +140,7 @@ export function materialize(dir = partsDir, env = process.env, base = env.RUNNER
   return into
 }
 
-/** The folder one job's page is built from (check/check.mjs runCheck, given `names`): a fresh scratch root holding
-    a copy of those part folders alone, so the page the job reads prints only the stages it is given. */
+/** The folder for a job's final proof page, with a copy of each part it displays. */
 export function pageOf(dir, names, base = process.env.RUNNER_TEMP || tmpdir()) {
   const into = mkdtempSync(join(base, 'barkui-job-page-'))
   for (const name of names) cpSync(join(dir, name), join(into, name), { recursive: true })

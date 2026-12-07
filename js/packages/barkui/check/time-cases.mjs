@@ -1,15 +1,14 @@
-// The selftest's rows for a job's page and its parts' time (check/check.mjs runCheck, given `names`): the job reads its
-// own parts on a page that prints their stages, and the one that follows each of them, and loads every part folder's sheet, and prints each part's
-// seconds against its limit and the parts that used more than two thirds of it (check/part-time.mjs); each part is read
-// on a copy of that page whose other stages are hidden but the one that follows it (check/part-page.mjs).
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+// Checks the group's proof page, the stages that affect its readings, and the timing lines it prints.
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { partsDir } from '../build/parts.mjs'
 import { PART_MS, runCheck } from './check.mjs'
-import { copyAs } from './copy.mjs'
+import { copyAs, edit } from './copy.mjs'
+import { split } from './jobs.mjs'
 
 const ONLY = ['noscript']
+const PRESSED = ['pressed']
 const OTHER = 'other-button'
 
 /** Runs a job of `names` (the button alone) over a folder of the button, a copy of it (OTHER, which follows it on the
@@ -36,22 +35,52 @@ async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names =
 
 const say = (what, held) => (held ? true : (console.log(`    ${what}`), false))
 
+const FOREIGN = 'zz-button'
+const BUTTON_JOB = split(['button', OTHER, FOREIGN], 1).find((g) => g.parts.includes('button')).parts
+const PRIMARY_STEP = 'Tab reaches #button-primary'
+
+function primaryStep(dir) {
+  writeFileSync(join(dir, 'press.mjs'), `export const steps = [{
+    name: ${JSON.stringify(PRIMARY_STEP)},
+    keys: ['Tab'],
+    expect: (root) => document.activeElement === root.querySelector('#button-primary') || 'the primary button lost its Tab stop',
+  }]
+`)
+}
+
+// The foreign part is beyond the button's follower, so a page of just the job and its follower loses it.
+const crossGroupJob = (plant, only) => job(plant, only, [FOREIGN], 'button', BUTTON_JOB)
+
+async function crossGroupPress(plant) {
+  const { ok, proof, logs } = await crossGroupJob((d) => {
+    primaryStep(d)
+    plant(d)
+  }, PRESSED)
+  const part = proof?.parts?.button
+  const held = !ok && part?.steps.some((s) => s.name === PRIMARY_STEP && !s.pass && s.detail === 'the primary button lost its Tab stop')
+  return say(`the button's step did not fail by name: ${part?.lights?.pressed?.detail ?? logs.join(' | ')}`, held)
+}
+
 export const TIME_CASES = [
   {
     name: "a job's page prints its parts' stages and the one that follows each of them on the page of every part, and no other stage",
     only: ONLY,
     direct: async () => {
       // On the page of every part: aa-button, button, other-button, zz-button. The job reads the button.
-      const one = await job(() => {}, ONLY, ['aa-button', 'zz-button'])
+      const one = await job((d) => {
+        // Within the same stage, two options can use one name. Separate forms can also reuse a field name.
+        appendFileSync(join(d, 'example.html'), '\n<div hidden><input type="radio" name="choice"><input type="radio" name="choice"><form><input name="email"></form></div>\n')
+        appendFileSync(join(d, '..', 'zz-button', 'example.html'), '\n<form hidden><input name="email"></form>\n')
+      }, ONLY, ['aa-button', 'zz-button'], 'button')
       // On the page of every part: aa-button, ab-button, button, other-button, zz-button. The job reads aa-button and
       // the button, which are no run of neighbours there (check/jobs.mjs split): ab-button follows aa-button.
       const two = await job(() => {}, ONLY, ['aa-button', 'ab-button', 'zz-button'], OTHER, ['aa-button', 'button'])
       const printed = (r, n) => r.html.includes(`data-part="${n}"`)
       return (
         say(`the job did not pass: ${one.logs.join(' | ')}`, one.ok) &&
-        say('the page read holds no button', printed(one, 'button')) &&
-        say(`the page read holds no ${OTHER}, the stage that follows the button on the page of every part`, printed(one, OTHER)) &&
-        say('the page read holds aa-button or zz-button, stages that neither are read nor follow a part read', !printed(one, 'aa-button') && !printed(one, 'zz-button')) &&
+        say('the proof page holds no button', printed(one, 'button')) &&
+        say(`the proof page holds no ${OTHER}, the stage that follows the button on the page of every part`, printed(one, OTHER)) &&
+        say('the proof page holds aa-button or zz-button, stages that neither are read nor follow a part read', !printed(one, 'aa-button') && !printed(one, 'zz-button')) &&
         say(`the job of aa-button and the button did not pass: ${two.logs.join(' | ')}`, two.ok) &&
         say('its page holds no ab-button, the stage that follows aa-button on the page of every part', printed(two, 'ab-button')) &&
         say(`its page holds no ${OTHER}, the stage that follows the button`, printed(two, OTHER)) &&
@@ -82,7 +111,7 @@ export const TIME_CASES = [
     name: "a job reads its parts with every part's sheet: a rule of a part outside the job that styles its stage is read",
     only: ['phone'],
     direct: async () => {
-      // The rule is aa-button's, a part whose stage the job's page does not print.
+      // The rule is aa-button's, whose stage is hidden on the page read for button.
       const { ok, proof, logs } = await job((d) => appendFileSync(join(d, 'part.css'), '\n[data-slot="button"] { margin-inline-start: 600px; }\n'), ['phone'], ['aa-button'], 'aa-button')
       const phone = proof?.parts?.button?.lights?.phone
       return say(`the button's phone light did not read the other part's rule: ${phone?.detail ?? logs.join(' | ')}`, !ok && phone && !phone.pass && /wide in a 390px window/.test(phone.detail))
@@ -109,6 +138,46 @@ export const TIME_CASES = [
     direct: async () => {
       const { ok, proof, logs } = await job((d) => appendFileSync(join(d, 'part.css'), '\n#other-button-after { color: #ff0000; }\n'))
       return say(`the job was not refused by the folder it does not read: ${logs.join(' | ')}`, !ok && proof === null && logs.some((l) => l.includes(`parts/${OTHER}/part.css`)))
+    },
+  },
+  {
+    name: 'a cross-group demo makes the button step fail by name',
+    only: PRESSED,
+    rest: true,
+    direct: () => crossGroupPress((d) => {
+      writeFileSync(join(d, '..', FOREIGN, 'demo.mjs'), `export default function (root) {
+      document.querySelector('#button-primary').disabled = true
+    }
+`)
+    }),
+  },
+  {
+    name: 'a cross-group UI SDK module makes the button step fail by name',
+    only: PRESSED,
+    rest: true,
+    direct: () => crossGroupPress((d) => {
+      // Register ui-button from the foreign part alone. On upgrade it disables its native child.
+      for (const dir of [d, join(d, '..', OTHER)]) {
+        edit(join(dir, 'part.json'), (t) => JSON.stringify({ ...JSON.parse(t), imports: [], react: false }))
+      }
+      edit(join(d, 'example.html'), (t) => t.replace('<ui-button><button id="button-primary"', '<ui-button disabled><button id="button-primary"'))
+    }),
+  },
+  {
+    name: 'a cross-group form name is refused by name',
+    only: ONLY,
+    rest: true,
+    direct: async () => {
+      const name = 'shipping-speed'
+      const { ok, logs } = await crossGroupJob((d) => {
+        for (const dir of [d, join(d, '..', FOREIGN)]) {
+          appendFileSync(join(dir, 'example.html'), `
+<label><input type="radio" name="${name}" checked> Standard</label>
+`)
+        }
+      }, ONLY)
+      return say(`the shared form name was not refused by name: ${logs.join(' | ')}`, !ok && logs.some((l) =>
+        l.includes(`form name "${name}"`) && l.includes('parts/button') && l.includes(`parts/${FOREIGN}`)))
     },
   },
 ]

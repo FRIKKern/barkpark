@@ -99,16 +99,44 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
 }
 
 /** The page's styling as the build alone leaves it: the same page, built with no demo. */
-export async function styleBaseline(browser, url) {
+export async function styleBaseline(browser, url, { readFormNames = false } = {}) {
   const context = await browser.newContext({ colorScheme: 'light', reducedMotion: 'reduce' })
   try {
     const page = await context.newPage()
     await limit(page.goto(url), 15000, 'opening the baseline page')
     await page.waitForSelector('html[data-ready]', { timeout: 15000 })
+    if (readFormNames) {
+      const shared = await page.evaluate(sharedFormNames)
+      if (shared.length) throw new Error(shared.map(([name, parts]) =>
+        `form name ${JSON.stringify(name)} is shared by ${parts.map((part) => `parts/${part}`).join(', ')}`).join('; '))
+    }
     return await (await styleReader(page))()
   } finally {
     await context.close()
   }
+}
+
+// The browser knows which controls share a form, including SDK controls after upgrade. Controls outside a
+// form share the showroom's scope, while form elements themselves are named in document.forms.
+function sharedFormNames() {
+  const formOf = new Map()
+  for (const form of document.forms) {
+    for (const el of form.elements) formOf.set(el, form)
+  }
+  const namesByScope = new Map()
+  const stageSelector = '.sr-main > .sr-part > .sr-stage'
+  for (const el of document.querySelectorAll(`${stageSelector} [name]:not([name=""])`)) {
+    const isForm = el instanceof HTMLFormElement
+    if (!isForm && !el.matches('button, fieldset, input, output, select, textarea') && !el.constructor.formAssociated) continue
+    const scope = isForm ? document : formOf.get(el) ?? el.form ?? null
+    const name = el.getAttribute('name')
+    if (!namesByScope.has(scope)) namesByScope.set(scope, new Map())
+    const names = namesByScope.get(scope)
+    if (!names.has(name)) names.set(name, new Set())
+    names.get(name).add(el.closest(stageSelector).dataset.part)
+  }
+  return [...namesByScope.values()].flatMap((names) =>
+    [...names].filter(([, parts]) => parts.size > 1).map(([name, parts]) => [name, [...parts]]))
 }
 
 /** At the end of a page's run: nothing has styled the stage since it opened. */
