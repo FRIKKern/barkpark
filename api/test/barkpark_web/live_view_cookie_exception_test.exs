@@ -35,15 +35,50 @@ defmodule BarkparkWeb.LiveViewCookieExceptionTest do
   test "neither framework cookie signs a browser in" do
     flash = Utils.sign_flash(BarkparkWeb.Endpoint, %{"info" => "hi"})
 
-    with_cookies =
+    # On a LiveView admin route, a validly signed `__phoenix_flash__` still
+    # hits `LiveAuth :admin` unauthenticated and redirects identically to a
+    # cookie-less request.
+    with_flash =
       scoped_conn()
       |> put_req_cookie("__phoenix_flash__", flash)
-      |> put_req_cookie("__phoenix_reload_status__", "1")
       |> get("/studio/styleguide")
 
-    bare = get(scoped_conn(), "/studio/styleguide")
+    bare_live = get(scoped_conn(), "/studio/styleguide")
 
-    assert with_cookies.status == 302
-    assert redirected_to(with_cookies) == redirected_to(bare)
+    assert with_flash.status == 302
+    assert redirected_to(with_flash) == redirected_to(bare_live)
+
+    # On a LiveView route, `__phoenix_reload_status__` is intercepted by
+    # `Phoenix.LiveView.Static.render/3` before `on_mount`: LiveView deletes
+    # the cookie and aborts with `ReloadError` (500) rather than mounting or
+    # authenticating the view.
+    assert {500, headers, _body} =
+             assert_error_sent(500, fn ->
+               scoped_conn()
+               |> put_req_cookie("__phoenix_reload_status__", "1")
+               |> get("/studio/styleguide")
+             end)
+
+    assert Enum.any?(headers, fn {k, v} ->
+             String.downcase(k) == "set-cookie" and
+               String.starts_with?(v, "__phoenix_reload_status__=;")
+           end)
+
+    # On a non-LiveView session-gated route (where Static.render/3 does not
+    # run), presenting both cookies together still runs unauthenticated.
+    with_both =
+      scoped_conn()
+      |> put_req_header("accept", "application/json")
+      |> put_req_cookie("__phoenix_flash__", flash)
+      |> put_req_cookie("__phoenix_reload_status__", "1")
+      |> get("/v1/auth/me")
+
+    bare_session =
+      scoped_conn()
+      |> put_req_header("accept", "application/json")
+      |> get("/v1/auth/me")
+
+    assert with_both.status == 401
+    assert with_both.status == bare_session.status
   end
 end
