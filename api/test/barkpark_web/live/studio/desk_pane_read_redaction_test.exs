@@ -493,7 +493,7 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     {:ok, token} = Barkpark.Auth.create_token(raw, "Desk service", @dataset, perms, c.ws.id)
 
     assert is_nil(token.owner_user_id)
-    conn = Plug.Test.init_test_session(build_conn(), %{"api_token" => raw})
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
 
     {:ok, view, _} = live(conn, c.path)
     # CONTROL: the token's admin seat reads the private value.
