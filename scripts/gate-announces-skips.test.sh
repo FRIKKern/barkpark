@@ -145,7 +145,13 @@ emit("agg_name", name)
 m = re.match(r"^(.+?)\s+gate$", name.strip())
 emit("sentinel", ("NOTHING %s RAN" % m.group(1).upper()) if m else "")
 
-step = next((s for s in agg.get("steps", []) if "run" in s), {})
+# THE DECIDE STEP: the run step that defines `decide()`. Until the CI fold
+# (task-71872f03e2739f61) it was also the aggregator's FIRST run step; a
+# folded gate (ci.yml, security.yml) runs its dispatcher and its checks as
+# earlier steps of the same job, so "first run step" would read the dispatcher.
+DECIDE_DEF = re.compile(r"^\s*decide\(\)\s*\{", re.M)
+step = next((s for s in agg.get("steps", [])
+             if "run" in s and DECIDE_DEF.search(str(s.get("run", "")))), {})
 run = step.get("run", "")
 emit("step_present", bool(step))
 
@@ -223,7 +229,23 @@ emit("decide_consumes_count",
 # an upstream sitting in `needs` that nothing judges — the `blocking_not_in_needs`
 # defect from scripts/security-gate-shape.test.sh, read from the other side.
 needs = agg.get("needs") or []
-emit("needs_count", len(needs) if isinstance(needs, list) else 1)
+# A FOLDED gate has no `needs`: its upstreams are steps of its own job, bound
+# into the Decide step's env as `steps.<id>.outcome` (judged by `decide`) or
+# `steps.<id>.outputs.verdict` (judged by `decide_verdict`, or only NOTED by
+# `note_verdict` when the same step's outcome is already judged). The
+# equality then counts every outcome binding plus every verdict binding that
+# is not merely noted — each must have its own judgement call site.
+if needs:
+    emit("needs_count", len(needs) if isinstance(needs, list) else 1)
+else:
+    envs = step.get("env") or {}
+    outcome_vars = [v for v, e in envs.items()
+                    if re.search(r"steps\.[A-Za-z0-9_-]+\.outcome", str(e))]
+    verdict_vars = [v for v, e in envs.items()
+                    if re.search(r"steps\.[A-Za-z0-9_-]+\.outputs\.verdict", str(e))]
+    noted = set(re.findall(r'^\s*note_verdict\s+"[^"]*"\s+"\$\{?([A-Za-z_][A-Za-z0-9_]*)',
+                           run, re.M))
+    emit("needs_count", len(outcome_vars) + len([v for v in verdict_vars if v not in noted]))
 out.close()
 PY
 
@@ -314,7 +336,8 @@ import re, sys, yaml
 src, dst, job_key, mode = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 wf = yaml.safe_load(open(src))
 agg = wf["jobs"][job_key]
-step = next(s for s in agg["steps"] if "run" in s)
+step = next(s for s in agg["steps"]
+            if "run" in s and re.search(r"^\s*decide\(\)\s*\{", s["run"], re.M))
 run = step["run"]
 assert mode in ("clean", "drop-notice", "double-notice", "ungate",
                 "count-never", "before-exit", "gut-sentence", "rename",
@@ -473,9 +496,11 @@ echo
 echo "case 4: each aggregator's step, executed — the notice fires only when nothing ran"
 EXTRACT="$TMPROOT/extract-step.py"
 cat >"$EXTRACT" <<'PY'
-import sys, yaml
+import re, sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
-step = next(s for s in wf["jobs"][sys.argv[2]]["steps"] if "run" in s)
+# the Decide step (it defines decide()); see the emitter's DECIDE_DEF.
+step = next(s for s in wf["jobs"][sys.argv[2]]["steps"]
+            if "run" in s and re.search(r"^\s*decide\(\)\s*\{", s["run"], re.M))
 open(sys.argv[3], "w").write(step["run"])
 PY
 

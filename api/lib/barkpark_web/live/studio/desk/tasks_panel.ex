@@ -29,6 +29,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   use Phoenix.LiveComponent
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Search
   alias BarkparkWeb.Studio.Desk.TaskStatus
   alias BarkparkWeb.Studio.Desk.TasksRead
@@ -52,7 +53,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       aria-label={gettext("Tasks")}
       data-tip={gettext("Tasks")}
       aria-pressed={to_string(@open)}
-      aria-controls="dk-tasks"
+      aria-controls={@open && "dk-tasks"}
       phx-click="desk-tasks-toggle"
     >
       <BarkparkWeb.Icons.desk_icon name="checkmark-circle" size={21} />
@@ -123,6 +124,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           :write_authz
         ])
       )
+      |> assign(:perspective, assigns[:perspective] || :drafts)
 
     socket =
       cond do
@@ -227,6 +229,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           walk={@walk}
           base={@base}
           root={@root}
+          perspective={@perspective}
           refusal={@refusal}
           myself={@myself}
         />
@@ -348,6 +351,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   attr :task, :map, required: true
   attr :walk, :list, required: true
   attr :base, :string, required: true
+  attr :perspective, :atom, default: :drafts
   attr :root, :any, required: true
   attr :refusal, :any, default: nil
   attr :myself, :any, required: true
@@ -408,7 +412,10 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
         <dt>{gettext("Task id")}</dt>
         <dd><code>{@task.doc_id}</code></dd>
       </dl>
-      <.link patch={Search.href(@base, @root, %{type: "task", id: @task.doc_id})} class="task-open">
+      <.link
+        patch={@base |> Search.href(@root, %{type: "task", id: @task.doc_id}) |> Panes.keep_perspective(@perspective)}
+        class="task-open"
+      >
         {gettext("Open the task to edit it")}
       </.link>
     </div>

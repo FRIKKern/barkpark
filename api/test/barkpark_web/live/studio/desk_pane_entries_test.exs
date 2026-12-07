@@ -52,4 +52,40 @@ defmodule BarkparkWeb.Studio.DeskPaneEntriesTest do
 
     assert shape(PaneComponent.node_entries(root)) == ["Posts", :line, "Pages"]
   end
+
+  test "a plugin link is a link to its page, canonical for the scope; an ops page only for ops" do
+    root = %Node{
+      id: "root",
+      type: :list,
+      title: "Structure",
+      items: [
+        row("Posts"),
+        %Node{
+          id: "media",
+          type: :plugin_link,
+          title: "Media Library",
+          filter: "/studio/production/media"
+        },
+        %Node{id: "fleet", type: :plugin_link, title: "Fleet", filter: "/admin/fleet"}
+      ]
+    }
+
+    links = fn opts ->
+      for %{href: href, title: title} <- PaneComponent.node_entries(root, opts), do: {title, href}
+    end
+
+    assert links.(scope_prefix: "/w/acme/p/site") == [
+             {"Media Library", "/w/acme/p/site/d/production/studio/media"},
+             {"Fleet", "/admin/fleet"}
+           ]
+
+    assert links.([]) == [
+             {"Media Library", "/studio/production/media"},
+             {"Fleet", "/admin/fleet"}
+           ]
+
+    assert links.(scope_prefix: "", ops?: false) == [
+             {"Media Library", "/studio/production/media"}
+           ]
+  end
 end
