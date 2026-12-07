@@ -17,6 +17,7 @@ import { VIEW_PAGES } from './view-pages.mjs'
 import { launch, refusals } from './acts.mjs'
 import { pageOf, startOrder } from './jobs.mjs'
 import { writePartPage } from './part-page.mjs'
+import { stageOverlap } from './stage-overlap.mjs'
 import { nearLine, timeLine } from './part-time.mjs'
 
 // A part's limit: 360 s, the same whatever number of parts run at the same time (AT_ONCE in capacity.mjs). It stood
@@ -42,9 +43,9 @@ function variableNames() {
 // neighbours there, check/jobs.mjs split), built from those folders alone (pageOf), and that loads the whole page's
 // barkui.css, every part's sheet. So each stage wears
 // every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with
-// the folder. Without it, every part is read, on the page of every folder. Either way, each part is read on a copy of
-// that page whose other stages are hidden but the one that follows it (check/part-page.mjs), so its time does not grow
-// with the stages beside it.
+// the folder. Without it, every part is read, on the page of every folder. Each part's lights use a copy of that
+// page with the other stages hidden but the one that follows it (check/part-page.mjs). The original page is used
+// to check for paint from the hidden stages (check/stage-overlap.mjs).
 export async function runCheck(o = {}) {
   const { dir = partsDir, out = outDir, proofFile = proofPath, log = console.log, plantCss = '', names = null } = o
   if (!names) return readParts(o)
@@ -153,6 +154,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     let textOnly = []
     let steps = []
     let viewsLine = null
+    let overlap = null
     const began = performance.now()
     try {
       await limit((async () => {
@@ -167,6 +169,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
         }
         if (only.includes('phone')) lights.phone = await phone(ctx, part, skins, viewPages)
         if (only.includes('noscript')) lights.noscript = await noscript(ctx, part)
+        overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
       })(), PART_MS, `part ${part.name}`)
     } catch (e) {
       ctx.errors.push(String(e.message).split('\n')[0])
@@ -176,9 +179,10 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     const offs = only.filter((k) => !lights[k].pass).map((k) => `${k}: ${lights[k].detail}`)
     // Coverage, once every light has read: a rule or a driven pair no judged reading saw fails the part.
     const missed = LIGHT_NAMES.every((k) => only.includes(k)) && states && !Array.isArray(states) && !ctx.errors.length ? unread(ctx) : []
+    if (overlap) lines.push(`  ${overlap}`)
     for (const m of missed) lines.push(`  ${m}`)
     // A light's own reason first: it names the cause; coverage names only what no reading saw.
-    const failed = ctx.errors[0] ?? offs[0] ?? missed[0]
+    const failed = ctx.errors[0] ?? overlap ?? offs[0] ?? missed[0]
     for (const [k, l] of Object.entries(lights)) lines.push(`  ${l.pass && !failed ? 'on ' : 'OFF'} ${k}: ${l.detail}`)
     if (viewsLine) lines.push(`  ${viewsLine}`)
     if (lights.phone?.views) lines.push(`  ${lights.phone.views}`)

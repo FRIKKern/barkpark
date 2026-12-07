@@ -13,8 +13,8 @@ const ONLY = ['noscript']
 const OTHER = 'other-button'
 
 /** Runs a job of `names` (the button alone) over a folder of the button, a copy of it (OTHER, which follows it on the
-    page of every part) and the copies `more`; `plant` changes the copy `at`. */
-async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names = ['button']) {
+    page of every part) and the copies `more`. `plant` changes the copy `at` and `plantCss` styles the page. */
+async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names = ['button'], plantCss = '') {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-time-case-'))
   try {
     const dir = join(scratch, 'parts')
@@ -23,7 +23,7 @@ async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names =
     plant(join(dir, at))
     const logs = []
     const out = join(scratch, 'out')
-    const { ok, proof } = await runCheck({ dir, out, proofFile: join(scratch, 'proof.json'), names, only, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
+    const { ok, proof } = await runCheck({ dir, out, proofFile: join(scratch, 'proof.json'), names, only, plantCss, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
     let html = ''
     try {
       html = readFileSync(join(out, 'index.html'), 'utf8')
@@ -35,6 +35,29 @@ async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names =
 }
 
 const say = (what, held) => (held ? true : (console.log(`    ${what}`), false))
+
+async function readsOverlap() {
+  // other-button follows button, but is two stages after aa-button. Its decoration can cover either stage.
+  const css = `
+[data-part="${OTHER}"]::after {
+  content: '';
+  position: fixed;
+  top: 60px;
+  left: 25vw;
+  width: 50vw;
+  height: 16px;
+  background: magenta;
+  z-index: 100;
+  pointer-events: none;
+}`
+  const { ok, proof, logs } = await job(() => {}, ONLY, ['aa-button'], OTHER, ['aa-button', 'button'], css)
+  const earlier = proof?.parts?.['aa-button']
+  const next = proof?.parts?.button
+  return (
+    say(`the check missed the stage painting over aa-button: ${logs.join(' | ')}`, !ok && /paints over aa-button/.test(earlier?.failed ?? '') && earlier?.lights?.noscript?.pass === false) &&
+    say(`the check counted the stage that follows button: ${next?.failed ?? logs.join(' | ')}`, next?.lights?.noscript?.pass === true)
+  )
+}
 
 export const TIME_CASES = [
   {
@@ -99,7 +122,8 @@ export const TIME_CASES = [
       const phone = (n) => proof?.parts?.[n]?.lights?.phone
       return (
         say(`aa-button's phone light did not read its own stage: ${phone('aa-button')?.detail ?? logs.join(' | ')}`, !ok && phone('aa-button') && !phone('aa-button').pass && /page is \d+px wide in a 390px window/.test(phone('aa-button').detail)) &&
-        say(`the button's phone light read another part's stage: ${phone('button')?.detail ?? logs.join(' | ')}`, phone('button')?.pass === true)
+        say(`the button's phone light read another part's stage: ${phone('button')?.detail ?? logs.join(' | ')}`, phone('button')?.pass === true) &&
+        await readsOverlap()
       )
     },
   },

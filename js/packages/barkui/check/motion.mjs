@@ -20,6 +20,7 @@ export const MOTION_SENTENCE = `A sheet on a checked page may declare a transiti
     next call waits for it (isolate, guard.mjs). */
 export const CHANGES = [
   'the open boxes hidden or drawn again',
+  'the other stages unpainted or drawn again',
   'glyphs or graphics unpainted or painted again',
   'the caret hidden or shown again',
   "the selection's paint made neutral or shown again",
