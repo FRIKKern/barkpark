@@ -23,13 +23,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
   indices across a remote `:doc_updated` frame. Returns `{:ok, new_prov, new_rem}`
   or `:skip` when no positional provenance is needed.
   """
-  def rebase_list_provenance(
-        {old_v, new_v, raw_v, local_v},
-        path,
-        old_prov,
-        old_rem,
-        tags
-      ) do
+  def rebase_list_provenance({old_v, new_v, raw_v, local_v}, path, old_prov, old_rem, tags) do
     needs_prov? =
       RowTags.trackable_map_list?(new_v) or is_list(old_prov) or MapSet.size(old_rem) > 0
 
@@ -61,19 +55,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
   `:doc_updated` rebase using the same tiered matcher as `map_rebased_indices/6`,
   falling back to unique content or target-subpath equality when unmatched.
   """
-  def match_rebased_item({old_l, new_l, raw_l}, item_info, rest, old_prefix, tags) do
-    match_rebased_item({old_l, new_l, raw_l, nil}, item_info, rest, old_prefix, tags)
-  end
+  def match_rebased_item({old_l, new_l, raw_l}, item_info, rest, old_prefix, tags),
+    do: match_rebased_item({old_l, new_l, raw_l, nil}, item_info, rest, old_prefix, tags)
 
-  def match_rebased_item(
-        {old_l, new_l, raw_l, local_l},
-        {old_bi, old_item, key},
-        rest,
-        old_prefix,
-        tags
-      ) do
+  def match_rebased_item({old_l, new_l, raw_l, local_l}, {old_bi, _, key} = info, rest, pfx, tags) do
     cond do
-      RowDigest.list_unchanged?(old_l, new_l, raw_l, old_prefix, tags) ->
+      RowDigest.list_unchanged?(old_l, new_l, raw_l, pfx, tags) ->
         {:ok, Enum.at(new_l, old_bi), old_bi}
 
       is_binary(key) and RowTags.unique_keyed_map_list?(new_l) ->
@@ -83,14 +70,19 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         end
 
       true ->
-        old_prov = is_map(tags) && get_in(tags, [:local_base_indices, old_prefix])
-        prov = resolve_old_prov(old_prov, old_l, local_l)
-        prefer_old = locally_edited_old_indices(prov, old_l, local_l)
-        rebased = map_rebased_indices(old_l, new_l, raw_l, old_prefix, tags, prefer_old)
+        old_prov = is_map(tags) && get_in(tags, [:local_base_indices, pfx])
+
+        prefer_old =
+          locally_edited_old_indices(resolve_old_prov(old_prov, old_l, local_l), old_l, local_l)
+
+        rebased = map_rebased_indices(old_l, new_l, raw_l, pfx, tags, prefer_old)
 
         case Map.fetch(rebased, old_bi) do
-          {:ok, new_bi} -> {:ok, Enum.at(new_l, new_bi), new_bi}
-          :error -> match_rebased_by_content(new_l, old_item, key, rest)
+          {:ok, new_bi} ->
+            {:ok, Enum.at(new_l, new_bi), new_bi}
+
+          :error ->
+            match_rebased_by_content({old_l, new_l, raw_l}, info, rest, pfx, tags, rebased)
         end
     end
   end
@@ -117,13 +109,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
             do: {oi, ni}
 
       true ->
-        salt = is_map(tags) && tags[:salt]
-        has_raw? = is_binary(salt) and is_list(raw_l) and length(raw_l) == length(new_l)
-        new_full = if has_raw?, do: RowDigest.tag_list(raw_l, new_l, salt), else: nil
-        new_shallow = if has_raw?, do: RowDigest.shallow_tag_list(raw_l, new_l, salt), else: nil
-        old_full = resolve_old_full_tags(old_l, old_prefix, tags, has_raw?)
-        old_shallow = is_map(tags) && get_in(tags, [:shallow_tags, old_prefix])
+        {old_full, new_full, old_shallow, new_shallow} =
+          resolve_tag_lists(old_l, new_l, raw_l, old_prefix, tags)
 
+        old_rest = RowDigest.extract_restricted_tags(old_shallow)
+        new_rest = RowDigest.extract_restricted_tags(new_shallow)
+        restricted_tags = {old_full, new_full, old_rest, new_rest}
         ctx = {old_l, new_l, raw_l, old_prefix, tags}
 
         {%{}, MapSet.new(), MapSet.new()}
@@ -132,28 +123,34 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
           RowDigest.extract_own_tags(old_shallow),
           RowDigest.extract_own_tags(new_shallow)
         )
-        |> match_unique_tag_lists(
-          RowDigest.extract_restricted_tags(old_shallow),
-          RowDigest.extract_restricted_tags(new_shallow)
-        )
+        |> match_unique_tag_lists(old_rest, new_rest)
         |> match_child_subset_ties(ctx, old_shallow, new_shallow)
         |> match_raw_identical(old_l, new_l, old_full, new_full, prefer_old)
-        |> match_rebased_unique(old_l, new_l, &row_key/1)
-        |> match_rebased_unique(old_l, new_l, &{:val, &1})
-        |> maybe_match_shallow_visible(old_l, new_l, old_shallow, new_shallow)
+        |> match_rebased_unique(old_l, new_l, &row_key/1, nil)
+        |> match_rebased_unique(old_l, new_l, &{:val, &1}, restricted_tags)
+        |> maybe_match_shallow_visible(old_l, new_l, old_shallow, new_shallow, restricted_tags)
         |> elem(0)
     end
   end
 
-  defp resolve_old_full_tags(old_l, old_prefix, tags, has_raw?) when is_map(tags) do
+  defp resolve_tag_lists(old_l, new_l, raw_l, old_prefix, tags) do
+    salt = is_map(tags) && tags[:salt]
+    has_raw? = is_binary(salt) and is_list(raw_l) and length(raw_l) == length(new_l)
+    new_full = if has_raw?, do: RowDigest.tag_list(raw_l, new_l, salt)
+    new_shallow = if has_raw?, do: RowDigest.shallow_tag_list(raw_l, new_l, salt)
+    old_full = resolve_old_full_tags(old_l, old_prefix, tags, has_raw?)
+    old_shallow = is_map(tags) && get_in(tags, [:shallow_tags, old_prefix])
+    {old_full, new_full, old_shallow, new_shallow}
+  end
+
+  defp resolve_old_full_tags(old_l, old_prefix, %{} = tags, has_raw?) do
     case get_in(tags, [:base_tags, old_prefix]) do
       list when is_list(list) and length(list) == length(old_l) ->
         list
 
       nil ->
         if has_raw? and is_map(tags[:base_tags]) and RowTags.unique_keyed_map_list?(old_l),
-          do: List.duplicate(nil, length(old_l)),
-          else: nil
+          do: List.duplicate(nil, length(old_l))
 
       _ ->
         nil
@@ -162,28 +159,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
 
   defp resolve_old_full_tags(_old_l, _old_prefix, _tags, _has_raw?), do: nil
 
-  defp match_unique_tag_lists({m, uo, un}, old_tags, new_tags)
+  defp match_unique_tag_lists(state, old_tags, new_tags)
        when is_list(old_tags) and is_list(new_tags) do
-    o_counts = RowDigest.tag_counts(old_tags, uo)
-    n_counts = RowDigest.tag_counts(new_tags, un)
-
-    n_by_tag =
-      for {t, ni} <- Enum.with_index(new_tags),
-          is_binary(t) and not MapSet.member?(un, ni),
-          into: %{},
-          do: {t, ni}
-
-    old_tags
-    |> Enum.with_index()
-    |> Enum.reduce({m, uo, un}, fn {ot, oi}, {acc_m, acc_uo, acc_un} ->
-      if is_binary(ot) and not MapSet.member?(acc_uo, oi) and
-           Map.get(o_counts, ot) == 1 and Map.get(n_counts, ot) == 1 do
-        ni = Map.fetch!(n_by_tag, ot)
-        {Map.put(acc_m, oi, ni), MapSet.put(acc_uo, oi), MapSet.put(acc_un, ni)}
-      else
-        {acc_m, acc_uo, acc_un}
-      end
-    end)
+    match_rebased_unique(state, old_tags, new_tags, &if(is_binary(&1), do: &1), nil)
   end
 
   defp match_unique_tag_lists(state, _old_tags, _new_tags), do: state
@@ -203,22 +181,33 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
     |> maybe_match_subset_by_visible(ctx, old_sh, new_sh)
   end
 
-  defp match_subset_by_tags(state, ctx, old_tags, new_tags)
+  defp match_subset_by_tags({_m, uo, un} = state, ctx, old_tags, new_tags)
        when is_list(old_tags) and is_list(new_tags) do
-    {_m, uo, un} = state
-    o_groups = group_tag_indices(old_tags, uo)
-    n_groups = group_tag_indices(new_tags, un)
-    RowDigest.match_child_subset_groups(state, o_groups, n_groups, ctx)
+    key_fn = &if(is_binary(&1), do: &1)
+
+    RowDigest.match_child_subset_groups(
+      state,
+      group_unused_by(old_tags, uo, key_fn),
+      group_unused_by(new_tags, un, key_fn),
+      ctx
+    )
   end
 
   defp match_subset_by_tags(state, _ctx, _old_t, _new_t), do: state
 
-  defp maybe_match_subset_by_visible(state, {old_l, new_l, _, _, _} = ctx, old_sh, new_sh)
-       when is_nil(old_sh) or is_nil(new_sh) do
-    {_m, uo, un} = state
-    o_groups = group_unused_by(old_l, uo, &RowDigest.shallow_own_fields/1)
-    n_groups = group_unused_by(new_l, un, &RowDigest.shallow_own_fields/1)
-    RowDigest.match_child_subset_groups(state, o_groups, n_groups, ctx)
+  defp maybe_match_subset_by_visible(
+         {_m, uo, un} = state,
+         {old_l, new_l, _, _, _} = ctx,
+         osh,
+         nsh
+       )
+       when is_nil(osh) or is_nil(nsh) do
+    RowDigest.match_child_subset_groups(
+      state,
+      group_unused_by(old_l, uo, &RowDigest.shallow_own_fields/1),
+      group_unused_by(new_l, un, &RowDigest.shallow_own_fields/1),
+      ctx
+    )
   end
 
   defp maybe_match_subset_by_visible(state, _ctx, _osh, _nsh), do: state
@@ -226,8 +215,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
   defp match_raw_identical({m, uo, un}, old_l, new_l, old_full, new_full, prefer_old)
        when is_list(old_full) and is_list(new_full) and
               length(old_full) == length(old_l) and length(new_full) == length(new_l) do
-    o_groups = group_raw_signatures(old_l, old_full, uo)
-    n_groups = group_raw_signatures(new_l, new_full, un)
+    o_groups = group_unused_by(Enum.zip(old_l, old_full), uo, & &1)
+    n_groups = group_unused_by(Enum.zip(new_l, new_full), un, & &1)
 
     Enum.reduce(o_groups, {m, uo, un}, fn {sig, old_idxs}, {acc_m, acc_uo, acc_un} ->
       case Map.get(n_groups, sig) do
@@ -281,58 +270,54 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
     unchanged ++ rest_pairs
   end
 
-  defp group_raw_signatures(list, tags, used) do
-    list
-    |> Enum.zip(tags)
-    |> Enum.with_index()
-    |> Enum.reduce(%{}, fn {{vis, tag}, idx}, acc ->
-      if MapSet.member?(used, idx) do
-        acc
-      else
-        Map.update(acc, {vis, tag}, [idx], &[idx | &1])
-      end
-    end)
+  defp maybe_match_shallow_visible(state, old_l, new_l, old_sh, new_sh, rtags)
+       when is_nil(old_sh) or is_nil(new_sh) do
+    match_rebased_unique(
+      state,
+      old_l,
+      new_l,
+      &{:shallow_vis, RowDigest.shallow_own_fields(&1)},
+      rtags
+    )
   end
 
-  defp group_tag_indices(tags, used) do
-    tags
-    |> Enum.with_index()
-    |> Enum.reduce(%{}, fn {tag, idx}, acc ->
-      if is_binary(tag) and not MapSet.member?(used, idx),
-        do: Map.update(acc, tag, [idx], &[idx | &1]),
-        else: acc
-    end)
-  end
-
-  defp maybe_match_shallow_visible(state, old_l, new_l, old_sh, new_sh)
-       when is_nil(old_sh) or is_nil(new_sh),
-       do:
-         match_rebased_unique(
-           state,
-           old_l,
-           new_l,
-           &{:shallow_vis, RowDigest.shallow_own_fields(&1)}
-         )
-
-  defp maybe_match_shallow_visible(state, _old_l, _new_l, _old_sh, _new_sh), do: state
+  defp maybe_match_shallow_visible(state, _old_l, _new_l, _old_sh, _new_sh, _rtags), do: state
 
   defp row_key(%{"_key" => k}) when is_binary(k), do: {:key, k}
   defp row_key(_), do: nil
 
-  defp match_rebased_unique({acc, used_o, used_n}, old_l, new_l, key_fn) do
-    old_by_k = group_unused_by(old_l, used_o, key_fn)
-    new_by_k = group_unused_by(new_l, used_n, key_fn)
+  defp match_rebased_unique({acc, used_o, used_n}, old_l, new_l, key_fn, rtags) do
+    old_by_k = group_unused_by(old_l, MapSet.new(), key_fn)
+    new_by_k = group_unused_by(new_l, MapSet.new(), key_fn)
 
     Enum.reduce(old_by_k, {acc, used_o, used_n}, fn
       {k, [oi]}, {m, uo, un} ->
         case Map.get(new_by_k, k) do
-          [ni] -> {Map.put(m, oi, ni), MapSet.put(uo, oi), MapSet.put(un, ni)}
-          _ -> {m, uo, un}
+          [ni] ->
+            if not MapSet.member?(uo, oi) and not MapSet.member?(un, ni) and
+                 not restricted_pair?(rtags, oi, ni),
+               do: {Map.put(m, oi, ni), MapSet.put(uo, oi), MapSet.put(un, ni)},
+               else: {m, uo, un}
+
+          _ ->
+            {m, uo, un}
         end
 
       _, state ->
         state
     end)
+  end
+
+  defp restricted_pair?(nil, _oi, _ni), do: false
+
+  defp restricted_pair?({old_full, new_full, old_rest, new_rest}, oi, ni) do
+    row_has_restricted_tag?(old_full, old_rest, oi) or
+      row_has_restricted_tag?(new_full, new_rest, ni)
+  end
+
+  defp row_has_restricted_tag?(full_tags, rest_tags, idx) do
+    (is_list(full_tags) and is_binary(Enum.at(full_tags, idx))) or
+      (is_list(rest_tags) and is_binary(Enum.at(rest_tags, idx)))
   end
 
   defp group_unused_by(list, used, key_fn) do
@@ -433,31 +418,59 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
     MapSet.union(carried, newly)
   end
 
-  defp match_rebased_by_content(new_list, old_item, key, rest) do
-    indexed = Enum.with_index(new_list)
+  defp match_rebased_by_content(
+         {old_l, new_l, raw_l},
+         {old_bi, old_item, key},
+         rest,
+         pfx,
+         tags,
+         rebased
+       ) do
+    {old_full, new_full, old_sh, new_sh} = resolve_tag_lists(old_l, new_l, raw_l, pfx, tags)
+    old_rest = RowDigest.extract_restricted_tags(old_sh)
+    new_rest = RowDigest.extract_restricted_tags(new_sh)
 
-    pool =
-      if is_binary(key),
-        do: Enum.filter(indexed, fn {item, _} -> match?(%{"_key" => ^key}, item) end),
-        else: indexed
+    if row_has_restricted_tag?(old_full, old_rest, old_bi) do
+      :error
+    else
+      pools = {pool_by_key(old_l, key), pool_by_key(new_l, key)}
+      guard = {old_bi, MapSet.new(Map.values(rebased)), new_full, new_rest}
 
-    case Enum.filter(pool, fn {item, _} -> item == old_item end) do
-      [{new_item, new_bi}] ->
-        {:ok, new_item, new_bi}
+      case match_unique_in_pools(pools, &(&1 == old_item), guard) do
+        {:ok, _, _} = ok -> ok
+        :none when rest != [] -> match_unique_subpath(pools, old_item, rest, guard)
+        _ -> :error
+      end
+    end
+  end
 
-      [] when rest != [] ->
-        target_old = RowProvenance.value_at_canon_path(old_item, rest)
+  defp match_unique_subpath(pools, old_item, rest, guard) do
+    with target when not is_nil(target) <- RowProvenance.value_at_canon_path(old_item, rest),
+         {:ok, _, _} = ok <-
+           match_unique_in_pools(
+             pools,
+             &(RowProvenance.value_at_canon_path(&1, rest) == target),
+             guard
+           ),
+         do: ok,
+         else: (_ -> :error)
+  end
 
-        if is_nil(target_old) do
-          :error
-        else
-          case Enum.filter(pool, fn {item, _} ->
-                 RowProvenance.value_at_canon_path(item, rest) == target_old
-               end) do
-            [{new_item, new_bi}] -> {:ok, new_item, new_bi}
-            _ -> :error
-          end
-        end
+  defp pool_by_key(list, key) when is_binary(key),
+    do: for({%{"_key" => ^key} = item, i} <- Enum.with_index(list), do: {item, i})
+
+  defp pool_by_key(list, _key), do: Enum.with_index(list)
+
+  defp match_unique_in_pools({old_p, new_p}, pred, {old_bi, matched_new, new_full, new_rest}) do
+    case {Enum.filter(old_p, &pred.(elem(&1, 0))), Enum.filter(new_p, &pred.(elem(&1, 0)))} do
+      {[{_, ^old_bi}], [{item, bi}]} ->
+        if not MapSet.member?(matched_new, bi) and
+             not row_has_restricted_tag?(new_full, new_rest, bi),
+           do: {:ok, item, bi},
+           else: :error
+
+      {_, []} ->
+        :none
 
       _ ->
         :error

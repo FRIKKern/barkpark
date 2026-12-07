@@ -6348,4 +6348,311 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     refute view2 |> element("[data-pane-editing]") |> render() =~ secret_title
     refute recovered_html =~ secret_email
   end
+
+  test "P2 #34: partial HMAC match on visually identical unkeyed rows fails closed when replaced row has different HMAC, while unchanged row preserves held edit",
+       c do
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
+
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_partial_hmac_#{n}"
+    doc_id = "dhr-p2-partial-hmac-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Partial HMAC #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "rows",
+              "title" => "Rows",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{"name" => "secret", "type" => "string", "private" => true}
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    row_a = %{"public" => "Same", "secret" => "Secret A"}
+    row_b = %{"public" => "Same", "secret" => "Secret B"}
+    row_c = %{"public" => "Same", "secret" => "Secret C"}
+    row_d = %{"public" => "Same", "secret" => "Secret D"}
+    row_b_edited = %{"public" => "Edited B", "secret" => "Secret B"}
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Partial HMAC",
+          "content" => %{"rows" => [row_a, row_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Partial HMAC",
+          "content" => %{"rows" => [row_a, row_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    # 1. Fail-closed case: `[A, B]` -> `[A, C]` (A survives by HMAC, B is deleted and
+    #    replaced by visually identical C with a different hidden secret/HMAC).
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "rows", [row_a, row_b_edited]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["rows"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    demoted_html = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+    refute inspect(demoted[:editor_form]) =~ "Secret"
+    refute demoted_html =~ "Secret"
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Partial HMAC",
+          "content" => %{"rows" => [row_a, row_c]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    remote_html = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+    assert after_remote.desk_row_tags.local_base_indices[["rows"]] == [0, :new]
+    assert after_remote.desk_row_tags.remote_base_indices[["rows"]] == MapSet.new([1])
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+    refute inspect(after_remote.editor_form) =~ "Secret"
+    refute remote_html =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    restored_rows = restored.editor_form["rows"]
+
+    assert Enum.find(restored_rows, &(&1["secret"] == "Secret A")) == row_a
+    assert Enum.find(restored_rows, &(&1["secret"] == "Secret C")) == row_c
+
+    refute Enum.any?(
+             restored_rows,
+             &(&1["secret"] == "Secret C" and &1["public"] == "Edited B")
+           )
+
+    # Direct unit checks for `map_rebased_indices/5` and direct `ListMerge.merge_list/6`:
+    salt = :crypto.strong_rand_bytes(32)
+    vis2 = [%{"public" => "Same"}, %{"public" => "Same"}]
+    vis1 = [%{"public" => "Same"}]
+
+    pair_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["rows"] => RowDigest.tag_list([row_a, row_b], vis2, salt)},
+      shallow_tags: %{["rows"] => RowDigest.shallow_tag_list([row_a, row_b], vis2, salt)},
+      local_base_indices: %{["rows"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    # Only row A (index 0) matches; row B (index 1) MUST NOT fall back to visually identical C.
+    assert RowMatcher.map_rebased_indices(vis2, vis2, [row_a, row_c], ["rows"], pair_tags) == %{
+             0 => 0
+           }
+
+    # Even a single unkeyed row carrying an HMAC tag MUST NOT match a replacement with a different HMAC.
+    single_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["rows"] => RowDigest.tag_list([row_b], vis1, salt)},
+      shallow_tags: %{["rows"] => RowDigest.shallow_tag_list([row_b], vis1, salt)},
+      local_base_indices: %{["rows"] => [0]},
+      remote_base_indices: %{}
+    }
+
+    assert RowMatcher.map_rebased_indices(vis1, vis1, [row_c], ["rows"], single_tags) == %{}
+
+    # Direct promotion without an intermediate `:doc_updated` rebase also refuses to attach B's edit to C.
+    direct_merged =
+      ListMerge.merge_list(
+        [row_a, row_c],
+        vis2,
+        [%{"public" => "Same"}, %{"public" => "Edited B"}],
+        vis2,
+        ["rows"],
+        pair_tags
+      )
+
+    assert Enum.find(direct_merged, &(&1["secret"] == "Secret A")) == row_a
+    assert Enum.find(direct_merged, &(&1["secret"] == "Secret C")) == row_c
+
+    # 2. Positive control: `[A, B]` -> `[A, B, D]` (both A and B survive with unchanged
+    #    hidden fields / HMACs alongside a visually identical remote insertion D) preserves B's held edit.
+    GenServer.stop(view.pid)
+
+    ctrl_doc_id = "dhr-p2-partial-hmac-ctrl-#{n}"
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => ctrl_doc_id,
+          "title" => "Partial HMAC Ctrl",
+          "content" => %{"rows" => [row_a, row_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(ctrl_doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(ctrl_doc_id),
+          "title" => "Partial HMAC Ctrl",
+          "content" => %{"rows" => [row_a, row_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, ctrl_view, _} = live(c.conn, "#{c.base}/#{type};#{ctrl_doc_id}")
+    assert eventually(fn -> has_element?(ctrl_view, "[data-pane-editing] #editor-form") end)
+
+    ctrl_initial_doc = :sys.get_state(ctrl_view.pid).socket.assigns.editor_doc
+
+    :sys.replace_state(ctrl_view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "rows", [row_a, row_b_edited]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["rows"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(ctrl_view.pid, {
+      :document_changed,
+      %{type: type, doc_id: ctrl_doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(ctrl_view.pid, :desk_refresh)
+    _ = render(ctrl_view)
+
+    {:ok, ctrl_rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(ctrl_doc_id),
+          "title" => "Partial HMAC Ctrl",
+          "content" => %{"rows" => [row_a, row_b, row_d]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    send(ctrl_view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: ctrl_rev2_doc,
+        rev: ctrl_rev2_doc.rev,
+        event_id: (Map.get(ctrl_initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(ctrl_view)
+    ctrl_after_remote = :sys.get_state(ctrl_view.pid).socket.assigns
+    assert ctrl_after_remote.desk_row_tags.local_base_indices[["rows"]] == [0, 1]
+    assert ctrl_after_remote.desk_row_tags.remote_base_indices[["rows"]] == MapSet.new([2])
+
+    promote!(c)
+
+    send(ctrl_view.pid, {
+      :document_changed,
+      %{type: type, doc_id: ctrl_doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(ctrl_view.pid, :desk_refresh)
+    _ = render(ctrl_view)
+
+    ctrl_restored = :sys.get_state(ctrl_view.pid).socket.assigns
+    assert ctrl_restored.desk_viewer == nil
+    assert ctrl_restored.editor_form["rows"] == [row_a, row_b_edited, row_d]
+  end
 end

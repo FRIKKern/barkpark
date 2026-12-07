@@ -57,7 +57,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
       )
 
     tag_pairs = full_pairs ++ own_pairs ++ rest_pairs
-    {exact_pairs, used_b, used_t} = lock_exact_matches(base_list, target_list, used_b, used_t)
+
+    {exact_pairs, used_b, used_t} =
+      lock_exact_matches(base_list, target_list, used_b, used_t, b_tags, t_tags)
 
     rem_b = for bi <- 0..(m - 1)//1, not MapSet.member?(used_b, bi), do: bi
     rem_t = for ti <- 0..(n - 1)//1, not MapSet.member?(used_t, ti), do: ti
@@ -91,8 +93,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   defp lock_unique_tags(b_tags, t_tags, used_b, used_t)
        when is_list(b_tags) and is_list(t_tags) do
-    b_counts = RowDigest.tag_counts(b_tags, used_b)
-    t_counts = RowDigest.tag_counts(t_tags, used_t)
+    b_counts = RowDigest.tag_counts(b_tags)
+    t_counts = RowDigest.tag_counts(t_tags)
 
     t_by_tag =
       for {t, ti} <- Enum.with_index(t_tags),
@@ -104,12 +106,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
       b_tags
       |> Enum.with_index()
       |> Enum.reduce({[], used_b, used_t}, fn {bt, bi}, {acc, ub, ut} ->
-        if not is_nil(bt) and not MapSet.member?(ub, bi) and
-             Map.get(b_counts, bt) == 1 and Map.get(t_counts, bt) == 1 do
-          ti = Map.fetch!(t_by_tag, bt)
+        with true <- not is_nil(bt) and not MapSet.member?(ub, bi),
+             true <- Map.get(b_counts, bt) == 1 and Map.get(t_counts, bt) == 1,
+             {:ok, ti} <- Map.fetch(t_by_tag, bt),
+             false <- MapSet.member?(ut, ti) do
           {[{bi, ti} | acc], MapSet.put(ub, bi), MapSet.put(ut, ti)}
         else
-          {acc, ub, ut}
+          _ -> {acc, ub, ut}
         end
       end)
 
@@ -118,8 +121,11 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   defp lock_unique_tags(_b_tags, _t_tags, used_b, used_t), do: {[], used_b, used_t}
 
-  defp lock_exact_matches(base_list, target_list, used_b, used_t) do
+  defp lock_exact_matches(base_list, target_list, used_b, used_t, b_tags, t_tags) do
     t_indexed = Enum.with_index(target_list)
+    tagged? = is_list(b_tags) and is_list(t_tags)
+    b_counts = if tagged?, do: Enum.frequencies(base_list)
+    t_counts = if tagged?, do: Enum.frequencies(target_list)
 
     {pairs, ub, ut} =
       base_list
@@ -128,9 +134,19 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
         if MapSet.member?(ub, bi) do
           {acc, ub, ut}
         else
+          bt = tagged? && Enum.at(b_tags, bi)
+
           candidates =
             for {t_item, ti} <- t_indexed,
-                t_item == b_item and not MapSet.member?(ut, ti),
+                t_item == b_item and not MapSet.member?(ut, ti) and
+                  exact_tag_compatible?(
+                    tagged?,
+                    bt,
+                    tagged? && Enum.at(t_tags, ti),
+                    b_item,
+                    b_counts,
+                    t_counts
+                  ),
                 do: ti
 
           case Enum.min_by(candidates, &abs(&1 - bi), fn -> nil end) do
@@ -141,6 +157,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
       end)
 
     {Enum.reverse(pairs), ub, ut}
+  end
+
+  defp exact_tag_compatible?(false, _bt, _tt, _item, _b_counts, _t_counts), do: true
+  defp exact_tag_compatible?(true, bt, bt, _item, _b_counts, _t_counts), do: true
+
+  defp exact_tag_compatible?(true, _bt, _tt, item, b_counts, t_counts) do
+    Map.get(b_counts, item) == 1 and Map.get(t_counts, item) == 1
   end
 
   @doc """
@@ -219,7 +242,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
     pairs =
       cond do
-        edges == [] and same_len? and m == n ->
+        edges == [] and same_len? and m == n and
+            not has_tag_conflict?(rem_b, rem_t, b_tags, t_tags) ->
           Enum.zip(rem_b, rem_t)
 
         edges == [] ->
@@ -248,6 +272,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
          n,
          shortened?
        ) do
+    tagged? = is_list(b_tags) and is_list(t_tags)
+    b_vis_counts = if tagged?, do: Enum.frequencies(base_list)
+    t_vis_counts = if tagged?, do: Enum.frequencies(target_list)
+
     raw_by_t =
       for ti <- rem_t, into: %{} do
         t_item = Enum.at(target_list, ti)
@@ -259,7 +287,17 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
             b_item = Enum.at(base_list, bi)
             bt = is_list(b_tags) && Enum.at(b_tags, bi)
             bs = is_list(b_shallow) && Enum.at(b_shallow, bi)
-            sim = content_similarity(b_item, t_item) + tag_match_bonus(bt, tt, bs, ts)
+            bonus = tag_match_bonus(bt, tt, bs, ts)
+
+            ambiguous_tag_mismatch? =
+              tagged? and bonus == 0.0 and (is_binary(bt) or is_binary(tt)) and bt != tt and
+                (Map.get(b_vis_counts, b_item, 0) > 1 or Map.get(t_vis_counts, t_item, 0) > 1)
+
+            sim =
+              if ambiguous_tag_mismatch?,
+                do: 0.0,
+                else: content_similarity(b_item, t_item) + bonus
+
             if sim > 0.0, do: [{bi, sim}], else: []
           end)
 
@@ -286,6 +324,18 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
       end
     end)
   end
+
+  defp has_tag_conflict?(rem_b, rem_t, b_tags, t_tags)
+       when is_list(b_tags) and is_list(t_tags) do
+    Enum.zip(rem_b, rem_t)
+    |> Enum.any?(fn {bi, ti} ->
+      bt = Enum.at(b_tags, bi)
+      tt = Enum.at(t_tags, ti)
+      (is_binary(bt) or is_binary(tt)) and bt != tt
+    end)
+  end
+
+  defp has_tag_conflict?(_rem_b, _rem_t, _b_tags, _t_tags), do: false
 
   defp tag_match_bonus(bt, tt, _bs, _ts) when is_binary(bt) and bt == tt, do: 5000.0
 
