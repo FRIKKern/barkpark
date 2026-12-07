@@ -68,6 +68,10 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   // Every reading the lights rest on runs in an isolated world: page script (a demo) cannot see or
   // patch what the check calls. press.mjs runs in a second one, so it cannot reach the check either.
   page.barkCheck = await isolate(page, 'barkui-check')
+  if (js && ctx.face) {
+    const face = await page.barkCheck((name) => document.querySelector(`[data-part="${name}"]`)?.dataset.reactFace, ctx.part)
+    if (face !== ctx.face) throw new Error(`${ctx.part}: expected the ${ctx.face} face, got ${face || 'no face'}`)
+  }
   await page.barkCheck(installHelpers, LISTS)
   await page.barkCheck(installBoundary, ROWS)
   await page.barkCheck(installMatch)
@@ -142,6 +146,19 @@ async function ax(page, selector) {
 // it that far (otherwise 50ms), and a pending that lasts 2.5s lasts 2.5s of the page's time whatever the
 // readings cost.
 export async function pressed(ctx, part, skins) {
+  const react = await pressFace(ctx, part, skins)
+  if (ctx.face !== 'react' || !react.light.pass) return react
+
+  // The full drawn proof runs on the React face. Repeat the same input and
+  // accessibility checks on the Web face before lighting either face.
+  const url = new URL(ctx.url)
+  url.searchParams.set('face', 'web')
+  const web = await pressFace({ ...ctx, url: url.href, face: 'web', states: false, log: () => {} }, part, skins)
+  if (!web.light.pass) return { light: light(false, `Web face: ${web.light.detail}`), steps: web.steps }
+  return { light: light(true, `${react.light.detail} on both faces`), steps: react.steps }
+}
+
+async function pressFace(ctx, part, skins) {
   const { setup, steps } = await import(pathToFileURL(part.press).href)
   if (!Array.isArray(steps) || !steps.length) return { light: light(false, 'press.mjs exports no steps'), steps: [] }
   const drawn = ctx.states !== false

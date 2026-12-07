@@ -3,6 +3,7 @@
   "family": "navigation",
   "element": "ui-tabs",
   "imports": ["@ui-sdk/web/tabs"],
+  "react": true,
   "summary": "Switches between panels in one place, across or down: the selected tab marked by UI SDK's sliding indicator, an edge that slides to the tab chosen, and a disabled tab that takes focus but is never selected.",
   "notCovered": [
     {

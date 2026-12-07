@@ -33,9 +33,18 @@ const apply = (state) => {
   proved(state.surface)
 }
 const controls = document.querySelector('[data-controls]')
+const url = new URL(location.href)
+const face = url.searchParams.get('face') === 'web' ? 'web' : 'react'
 if (controls) {
+  for (const input of controls.querySelectorAll('input[name="face"]')) input.checked = input.value === face
   controls.hidden = false
   controls.addEventListener('change', (e) => {
+    if (e.target.name === 'face') {
+      const next = new URL(location.href)
+      next.searchParams.set('face', e.target.value)
+      location.href = next.href
+      return
+    }
     if (!(e.target.name in KEYS)) return
     const state = { ...read(), [e.target.name]: e.target.value }
     history.replaceState(null, '', `#${new URLSearchParams(state)}`)

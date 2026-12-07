@@ -11,6 +11,7 @@
         "css/**",
         "docs/**",
         "parts/**",
+        "react/**",
         "tests/**",
         "README.md",
         "package.json",

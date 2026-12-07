@@ -8,6 +8,7 @@ import * as esbuild from 'esbuild'
 import { lintPartCss, inPartsLayer } from './css-lint.mjs'
 import { discoverParts, hashFiles, partsDir } from './parts.mjs'
 import { renderPage } from './page.mjs'
+import { componentForTag } from '../react/components.mjs'
 
 export const root = join(import.meta.dirname, '..')
 export const outDir = join(root, 'dist', 'showroom')
@@ -31,7 +32,10 @@ export function foundationHash() {
     ['tokens.css', readFileSync(tokensPath)],
     ['base.css', readFileSync(join(root, 'css', 'base.css'))],
     ['ui-sdk', uiSdkVersion],
-    ['sheet-waits.mjs', readFileSync(join(root, 'build', 'sheet-waits.mjs'))],
+    ...['controls.mjs', 'page.mjs', 'react-face.mjs', 'sheet-waits.mjs', 'showroom.mjs'].map((f) => [`build/${f}`, readFileSync(join(root, 'build', f))]),
+    ['react/components.mjs', readFileSync(join(root, 'react', 'components.mjs'))],
+    ['react', require('react/package.json').version],
+    ['react-dom', require('react-dom/package.json').version],
     ...check.map((f) => [`check/${f}`, readFileSync(join(root, 'check', f))]),
   ])
 }
@@ -48,6 +52,10 @@ export function pinStates(css) {
 // added after the lint, so it can plant breaks in paint that part.css may not.
 export async function buildShowroom({ dir = partsDir, out = outDir, proof: proofFile = proofPath, quiet = false, bare = false, plantCss = '' } = {}) {
   const parts = discoverParts(dir)
+  for (const part of parts) {
+    if (part.json.react && !componentForTag(part.json.element))
+      throw new Error(`parts/${part.name}: no React component for <${part.json.element}>`)
+  }
   const lint = parts.flatMap((p) => lintPartCss(p.css).map((f) => `parts/${p.name}/part.css ${f}`))
   if (lint.length) throw new Error(`part.css may only read --ui-* and --bark-* colours:\n  ${lint.join('\n  ')}`)
 
@@ -61,24 +69,36 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
     readFileSync(join(root, 'css', 'base.css'), 'utf8'),
     ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`),
   ].join('\n')
+  writeFileSync(join(out, 'app.css'), layered)
   writeFileSync(join(out, 'barkui.css'), pinStates(layered) + (plantCss ? `\n/* selftest plant */\n${plantCss}\n` : ''))
   writeFileSync(join(out, 'showroom.css'), readFileSync(join(root, 'build', 'showroom.css')))
 
-  // Classic script so the page runs from file://. Part imports first, so every
-  // element is defined before the controls and demos run.
+  // Classic script so the page runs from file://. Mount React before defining
+  // the custom elements, then upgrade both faces through the same UI SDK entries.
   const imports = [...new Set(parts.flatMap((p) => p.json.imports))]
   const demos = bare ? [] : parts.filter((p) => p.demo)
-  const entry = [
-    ...imports.map((i) => `import ${JSON.stringify(i)}`),
-    ...demos.map((p, i) => `import demo${i} from ${JSON.stringify(p.demo)}`),
+  const hasReact = parts.some((p) => p.json.react)
+  const start = [
+    ...imports.map((i) => `require(${JSON.stringify(i)})`),
     ...demos.map((p, i) => `demo${i}(document.querySelector(${JSON.stringify(`[data-part="${p.name}"]`)}))`),
-    `import ${JSON.stringify(join(root, 'build', 'controls.mjs'))}`,
+    `require(${JSON.stringify(join(root, 'build', 'controls.mjs'))})`,
+  ]
+  const entry = [
+    ...demos.map((p, i) => `import demo${i} from ${JSON.stringify(p.demo)}`),
+    ...(hasReact ? [
+      `require(${JSON.stringify(join(root, 'build', 'react-face.mjs'))}).mountReactFaces()`,
+      // Mutation observers see the React nodes before a demo can open a box or move them.
+      'queueMicrotask(() => {',
+      ...start,
+      '})',
+    ] : start),
   ].join('\n')
   await esbuild.build({
     stdin: { contents: entry, resolveDir: root, sourcefile: 'showroom-entry.js' },
     bundle: true,
     format: 'iife',
     minify: true,
+    define: { 'process.env.NODE_ENV': '"production"' },
     target: 'es2022',
     legalComments: 'none',
     outfile: join(out, 'showroom.js'),
