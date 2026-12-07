@@ -146,6 +146,7 @@
 
   function adoptOpenComposer() {
     var early = window.__bpDeskCommentState;
+    if (early && typeof early.stopWatch === "function") early.stopWatch();
     if (early) delete window.__bpDeskCommentState;
     var pending = window.__bpDeskCommentOpened;
     if (pending) delete window.__bpDeskCommentOpened;
@@ -313,6 +314,9 @@
       postedMsg !== null
         ? (savedVal !== "" && savedVal !== postedMsg) || (liveVal !== "" && liveVal !== postedMsg)
         : Boolean(postedKey && pendingEdited[postedKey]);
+    if (box && activeDoc !== null && docKey(box) !== activeDoc) {
+      resetStaleComposer(box);
+    }
     if (hasUnsentEdits) return;
     if (postedKey) {
       delete pendingEdited[postedKey];

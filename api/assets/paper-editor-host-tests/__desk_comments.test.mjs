@@ -1434,10 +1434,36 @@ assert.deepEqual(bubbleSubmits[1], {
     envFollowUp.subWin.dispatchEvent(new envFollowUp.subWin.CustomEvent("phx:desk:comment-posted", { detail: followDetail }));
     envFollowUp.flushSubRaf();
 
+    assert.equal(
+      envFollowUp.subComposer.matches(":popover-open"),
+      false,
+      `15m-iii (msg=${includeMessage}): early sync ack immediately closes stale morphed popover`
+    );
+    assert.equal(
+      envFollowUp.subTextarea.value,
+      "",
+      `15m-iii (msg=${includeMessage}): early sync ack immediately clears stale morphed textarea`
+    );
+    assert.equal(
+      envFollowUp.subTextarea.readOnly,
+      true,
+      `15m-iii (msg=${includeMessage}): early sync ack immediately restores readOnly`
+    );
+    assert.equal(
+      envFollowUp.subFieldInput.value,
+      "",
+      `15m-iii (msg=${includeMessage}): early sync ack immediately clears field input`
+    );
+    assert.equal(
+      envFollowUp.subTitleBtn.style.getPropertyValue("anchor-name"),
+      "",
+      `15m-iii (msg=${includeMessage}): early sync ack immediately clears anchor`
+    );
+
     envFollowUp.subWin.eval(COMMENTS_SRC);
-    assert.equal(envFollowUp.subComposer.matches(":popover-open"), false, `15m-iii (msg=${includeMessage}): handoff closes stale morphed popover`);
-    assert.equal(envFollowUp.subTextarea.value, "", `15m-iii (msg=${includeMessage}): handoff clears stale morphed textarea`);
-    assert.equal(envFollowUp.subTextarea.readOnly, true, `15m-iii (msg=${includeMessage}): handoff restores readOnly`);
+    assert.equal(envFollowUp.subComposer.matches(":popover-open"), false, `15m-iii (msg=${includeMessage}): handoff keeps stale morphed popover closed`);
+    assert.equal(envFollowUp.subTextarea.value, "", `15m-iii (msg=${includeMessage}): handoff keeps stale morphed textarea cleared`);
+    assert.equal(envFollowUp.subTextarea.readOnly, true, `15m-iii (msg=${includeMessage}): handoff keeps readOnly`);
 
     envFollowUp.subClick(envFollowUp.subTitleBtn);
     assert.equal(envFollowUp.subTextarea.value, "", `15m-iii (msg=${includeMessage}): Doc B Title opens empty`);
@@ -1514,6 +1540,233 @@ assert.deepEqual(bubbleSubmits[1], {
     envFallback.subPatchIdentity("doc-a");
     envFallback.subClick(envFallback.subTitleBtn);
     assert.equal(envFallback.subTextarea.value, "", `15m-v (${fallbackKind}): never resurrects stale DOM text into Doc A draft`);
+  }
+
+  // 15n. P2: Full-script synchronous morph + ack with follow-up edit, early-only MutationObserver
+  //      auto-close on morph without ack, and zero leaked MutationObservers across handoff.
+  for (const includeMessage of [true, false]) {
+    const envFullFollow = createDelayedLoadEnv();
+    envFullFollow.subWin.eval(COMMENTS_SRC);
+    envFullFollow.subClick(envFullFollow.subTitleBtn);
+    envFullFollow.subType("First sent msg");
+    envFullFollow.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(envFullFollow.subSubmits.length, 1);
+
+    envFullFollow.subType("Follow-up before morph");
+    envFullFollow.subPatchIdentity("doc-b");
+
+    const detail = includeMessage
+      ? { field: "title", identity: "doc-a", message: "First sent msg" }
+      : { field: "title", identity: "doc-a" };
+    envFullFollow.subWin.dispatchEvent(new envFullFollow.subWin.CustomEvent("phx:desk:comment-posted", { detail }));
+    envFullFollow.flushSubRaf();
+
+    assert.equal(
+      envFullFollow.subComposer.matches(":popover-open"),
+      false,
+      `15n full-script (msg=${includeMessage}): sync ack immediately closes morphed popover`
+    );
+    assert.equal(
+      envFullFollow.subTextarea.value,
+      "",
+      `15n full-script (msg=${includeMessage}): sync ack immediately clears morphed textarea`
+    );
+    assert.equal(
+      envFullFollow.subTextarea.readOnly,
+      true,
+      `15n full-script (msg=${includeMessage}): sync ack immediately restores readOnly`
+    );
+    assert.equal(
+      envFullFollow.subFieldInput.value,
+      "",
+      `15n full-script (msg=${includeMessage}): sync ack immediately clears field input`
+    );
+    assert.equal(
+      envFullFollow.subTitleBtn.style.getPropertyValue("anchor-name"),
+      "",
+      `15n full-script (msg=${includeMessage}): sync ack immediately clears anchor`
+    );
+
+    envFullFollow.subClick(envFullFollow.subTitleBtn);
+    assert.equal(envFullFollow.subTextarea.value, "", `15n full-script (msg=${includeMessage}): Doc B Title opens empty`);
+
+    envFullFollow.subPatchIdentity("doc-a");
+    envFullFollow.subClick(envFullFollow.subTitleBtn);
+    assert.equal(
+      envFullFollow.subTextarea.value,
+      "Follow-up before morph",
+      `15n full-script (msg=${includeMessage}): Doc A follow-up draft preserved`
+    );
+  }
+
+  {
+    const installObserverTracker = (win) => {
+      const OrigMO = win.MutationObserver;
+      const active = new Set();
+      win.MutationObserver = class TrackedSubMO extends OrigMO {
+        observe(target, opts) {
+          active.add(this);
+          return super.observe(target, opts);
+        }
+        disconnect() {
+          active.delete(this);
+          return super.disconnect();
+        }
+      };
+      return active;
+    };
+
+    // 15n-i. Early-only MutationObserver flush on morph WITHOUT ack closes, clears, locks, preserves draft:
+    const envEarlyMO = createDelayedLoadEnv();
+    const activeMO = installObserverTracker(envEarlyMO.subWin);
+    envEarlyMO.subWin.eval(FIELD_ACTIONS_SRC);
+    envEarlyMO.subClick(envEarlyMO.subTitleBtn);
+    envEarlyMO.subType("Early draft before morph");
+    assert.equal(activeMO.size, 1, "15n-i: early identity observer active while open");
+
+    envEarlyMO.subPatchIdentity("doc-b");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(envEarlyMO.subComposer.matches(":popover-open"), false, "15n-i: early MO closes morphed popover");
+    assert.equal(envEarlyMO.subTextarea.value, "", "15n-i: early MO clears morphed textarea");
+    assert.equal(envEarlyMO.subTextarea.readOnly, true, "15n-i: early MO restores readOnly");
+    assert.equal(envEarlyMO.subFieldInput.value, "", "15n-i: early MO clears field input");
+    assert.equal(envEarlyMO.subTitleBtn.style.getPropertyValue("anchor-name"), "", "15n-i: early MO clears anchor");
+    assert.equal(activeMO.size, 0, "15n-i: early MO disconnects after resetting stale composer");
+
+    envEarlyMO.subClick(envEarlyMO.subTitleBtn);
+    assert.equal(envEarlyMO.subTextarea.value, "", "15n-i: Doc B Title opens empty");
+    envEarlyMO.subPatchIdentity("doc-a");
+    envEarlyMO.subClick(envEarlyMO.subTitleBtn);
+    assert.equal(envEarlyMO.subTextarea.value, "Early draft before morph", "15n-i: Doc A draft preserved");
+
+    // 15n-ii. Handoff to bp-desk-comments.js invokes early.stopWatch() with zero leaked observers:
+    const envHandoff = createDelayedLoadEnv();
+    const handoffMO = installObserverTracker(envHandoff.subWin);
+    envHandoff.subWin.eval(FIELD_ACTIONS_SRC);
+    envHandoff.subClick(envHandoff.subTitleBtn);
+    envHandoff.subType("Draft across handoff");
+    assert.equal(handoffMO.size, 1, "15n-ii: early observer active before handoff");
+    assert.equal(typeof envHandoff.subWin.__bpDeskCommentState.stopWatch, "function", "15n-ii: early.stopWatch registered");
+
+    envHandoff.subWin.eval(COMMENTS_SRC);
+    assert.equal(handoffMO.size, 1, "15n-ii: handoff stops early observer so only comments.js observer remains");
+
+    envHandoff.subComposer.hidePopover();
+    const toggleClose = new envHandoff.subWin.Event("toggle");
+    toggleClose.newState = "closed";
+    envHandoff.subComposer.dispatchEvent(toggleClose);
+    assert.equal(handoffMO.size, 0, "15n-ii: zero leaked MutationObservers after closing post-handoff composer");
+
+    // 15n-iii. Early-only toggle closed and ancestor removal disconnect early observer cleanly:
+    const envEarlyClose = createDelayedLoadEnv();
+    const closeMO = installObserverTracker(envEarlyClose.subWin);
+    envEarlyClose.subWin.eval(FIELD_ACTIONS_SRC);
+    envEarlyClose.subClick(envEarlyClose.subTitleBtn);
+    assert.equal(closeMO.size, 1, "15n-iii: early observer active");
+    envEarlyClose.subComposer.hidePopover();
+    const earlyToggleClose = new envEarlyClose.subWin.Event("toggle");
+    earlyToggleClose.newState = "closed";
+    envEarlyClose.subComposer.dispatchEvent(earlyToggleClose);
+    assert.equal(closeMO.size, 0, "15n-iii: early observer disconnects on toggle closed");
+
+    const panel = envEarlyClose.subDoc.createElement("div");
+    panel.appendChild(envEarlyClose.subComposer);
+    envEarlyClose.subDoc.body.appendChild(panel);
+    envEarlyClose.subClick(envEarlyClose.subTitleBtn);
+    assert.equal(closeMO.size, 1, "15n-iii: early observer re-arms inside ancestor panel");
+    panel.remove();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(closeMO.size, 0, "15n-iii: early observer disconnects on ancestor removal");
+  }
+
+  // 15o. P3: Early-only Enter submits bound non-empty draft, ignores Shift+Enter,
+  //      cancels blank Enter without submitting, and resets/closes morphed or unbound Enter.
+  {
+    const envEnter = createDelayedLoadEnv();
+    envEnter.subWin.eval(FIELD_ACTIONS_SRC);
+    envEnter.subClick(envEnter.subTitleBtn);
+    envEnter.subType("Early Enter comment");
+
+    // Shift+Enter does not submit or preventDefault:
+    const shiftEnter = new envEnter.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    envEnter.subTextarea.dispatchEvent(shiftEnter);
+    assert.equal(shiftEnter.defaultPrevented, false, "15o: Shift+Enter is not prevented");
+    assert.equal(envEnter.subSubmits.length, 0, "15o: Shift+Enter does not submit");
+
+    // Bound non-empty Enter submits once and cancels key event:
+    const boundEnter = new envEnter.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    envEnter.subTextarea.dispatchEvent(boundEnter);
+    assert.equal(boundEnter.defaultPrevented, true, "15o: bound Enter cancels key event");
+    assert.equal(envEnter.subSubmits.length, 1, "15o: bound Enter submits once");
+    assert.deepEqual(envEnter.subSubmits[0], {
+      _bp_doc: "doc-a",
+      field: "title",
+      message: "Early Enter comment",
+    });
+
+    // Blank Enter cancels key event without submitting:
+    envEnter.subType("   ");
+    const blankEnter = new envEnter.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    envEnter.subTextarea.dispatchEvent(blankEnter);
+    assert.equal(blankEnter.defaultPrevented, true, "15o: blank Enter cancels key event");
+    assert.equal(envEnter.subSubmits.length, 1, "15o: blank Enter does not submit");
+    assert.equal(envEnter.subComposer.matches(":popover-open"), true, "15o: blank Enter keeps composer open");
+
+    // Morphed Enter resets & closes without submitting while preserving Doc A's draft:
+    envEnter.subType("Doc A draft before morph");
+    envEnter.subPatchIdentity("doc-b");
+    const morphedEnter = new envEnter.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    envEnter.subTextarea.dispatchEvent(morphedEnter);
+    assert.equal(morphedEnter.defaultPrevented, true, "15o: morphed Enter cancels key event");
+    assert.equal(envEnter.subSubmits.length, 1, "15o: morphed Enter does not submit");
+    assert.equal(envEnter.subComposer.matches(":popover-open"), false, "15o: morphed Enter closes popover");
+    assert.equal(envEnter.subTextarea.value, "", "15o: morphed Enter clears textarea");
+    assert.equal(envEnter.subTextarea.readOnly, true, "15o: morphed Enter restores readOnly");
+    assert.equal(envEnter.subFieldInput.value, "", "15o: morphed Enter clears field input");
+    assert.equal(envEnter.subTitleBtn.style.getPropertyValue("anchor-name"), "", "15o: morphed Enter clears anchor");
+
+    envEnter.subPatchIdentity("doc-a");
+    envEnter.subClick(envEnter.subTitleBtn);
+    assert.equal(envEnter.subTextarea.value, "Doc A draft before morph", "15o: morphed Enter preserves Doc A draft");
+
+    // Unbound (closed or fieldless) Enter resets & closes without submitting:
+    envEnter.subComposer.hidePopover();
+    envEnter.subComposer.showPopover();
+    envEnter.subFieldInput.value = "";
+    envEnter.subFieldInput.setAttribute("value", "");
+    envEnter.subTextarea.value = "Unbound text";
+    envEnter.subTextarea.readOnly = false;
+    const unboundEnter = new envEnter.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      bubbles: true,
+      cancelable: true,
+    });
+    envEnter.subTextarea.dispatchEvent(unboundEnter);
+    assert.equal(unboundEnter.defaultPrevented, true, "15o: unbound Enter cancels key event");
+    assert.equal(envEnter.subSubmits.length, 1, "15o: unbound Enter does not submit");
+    assert.equal(envEnter.subComposer.matches(":popover-open"), false, "15o: unbound Enter closes popover");
+    assert.equal(envEnter.subTextarea.value, "", "15o: unbound Enter clears textarea");
+    assert.equal(envEnter.subTextarea.readOnly, true, "15o: unbound Enter restores readOnly");
   }
 }
 
