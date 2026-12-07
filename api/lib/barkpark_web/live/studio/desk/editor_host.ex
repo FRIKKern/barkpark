@@ -28,6 +28,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   require Logger
 
+  alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
+  alias Barkpark.Content.Document
+  alias Barkpark.Content.Envelope
+  alias Barkpark.Content.TitleDerivation
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
@@ -58,15 +63,22 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.UnpublishDialog
   alias BarkparkWeb.Studio.Desk.ValidationPanel
+  alias BarkparkWeb.Studio.Desk.ViewerRestore
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Components
   alias BarkparkWeb.Studio.StudioLive.DocActions
   alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.Scope
+  alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
+  alias BarkparkWeb.Studio.StudioLive.Path, as: StudioPath
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.Shared.Paper
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   @doc """
@@ -103,7 +115,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # The deleted document's restore reads its newest revision on the same tick.
   defp on_info(message, socket) do
     {:cont, socket} = IncomingRefs.on_info(message, socket)
-    {:cont, message |> RevisionView.on_info(socket) |> then(&PublishedView.on_info(message, &1))}
+
+    {:cont,
+     message
+     |> HistoryPanel.on_info(socket)
+     |> then(&RevisionView.on_info(message, &1))
+     |> then(&PublishedView.on_info(message, &1))
+     |> then(&ReviewChanges.on_info(message, &1))}
   end
 
   @doc "What the last pane edits, when it is a document whose type the URL states."
@@ -128,9 +146,14 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     cond do
       # The same document is still the last pane (a pane closed to its left,
       # a param changed): its editor stays as it is, typing and all.
-      # Its inspector may have opened or closed with the URL (`IncomingRefs`).
+      # Its inspector may have opened or closed with the URL (`IncomingRefs`),
+      # and its reference caches re-check the current viewer so a demotion
+      # cannot keep writer titles across an earlier-pane patch.
       target != nil and target == socket.assigns.editing ->
-        socket |> assign(:active, length(panes) - 1) |> load_inspectors()
+        socket
+        |> assign(:active, length(panes) - 1)
+        |> load_inspectors_safely()
+        |> follow_refs_safely()
 
       # A new document: the page sends itself `{:desk_edit, target}` for it.
       target ->
@@ -159,7 +182,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       desk_published: nil,
       desk_published_view: nil,
       desk_changes: nil,
-      desk_review: nil
+      desk_review: nil,
+      desk_row_tags: nil
     )
     |> PostIdentity.close_dialogs()
     |> DocDialog.follow()
@@ -193,12 +217,13 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
          active: length(panes) - 1,
          editing: target,
          pending: nil,
-         edit_failed: false
+         edit_failed: false,
+         desk_row_tags: nil
        )
        |> load_inspectors()
        |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
     rescue
-      error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
         Logger.warning(
           "desk: the editor could not read #{inspect(target)}: #{Exception.message(error)}"
         )
@@ -224,6 +249,47 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> ReviewChanges.follow()
       |> PublishedView.follow()
 
+  defp load_inspectors_safely(socket) do
+    socket
+    |> safe_inspector("incoming references", &IncomingRefs.load/1)
+    |> safe_history_load()
+    |> safe_inspector("revision view", &RevisionView.load/1)
+    |> safe_inspector("review changes", &ReviewChanges.follow/1)
+    |> safe_inspector("published view", &PublishedView.follow/1)
+  end
+
+  defp safe_history_load(socket) do
+    HistoryPanel.load(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: history was not read on patch: #{Exception.message(error)}")
+      assign(socket, :desk_history, nil)
+  end
+
+  defp safe_inspector(socket, label, fun) do
+    fun.(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: #{label} was not read on patch: #{Exception.message(error)}")
+      socket
+  end
+
+  defp follow_refs_safely(socket) do
+    socket |> strip() |> ItemRefs.follow()
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk patch: editor references were not read: #{Exception.message(error)}")
+
+      if is_nil(socket.assigns[:desk_viewer]) do
+        assign(socket, :viewer_recheck_pending, true)
+      else
+        socket
+        |> clear_ref_caches()
+        |> Phoenix.LiveView.push_event("desk:ref-targets", %{refs: [], reset: true})
+        |> assign(:viewer_recheck_pending, true)
+      end
+  end
+
   # The document's references, as links that open the next pane: the
   # Studio's reference fields pick a target, they do not follow one. The
   # links follow what the editor holds: a pick or a clear it saved shows at
@@ -232,7 +298,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   defp strip(%{assigns: %{desk_nav: [_ | _], editor_doc: %{} = doc} = assigns} = socket) do
     with %{editor_schema: %{} = schema, dataset: dataset, scope: scope} <- assigns,
          ids = Refs.ids(doc, schema),
-         true <- ids != assigns.desk_ref_ids do
+         has_refs? = Enum.any?(ids, fn {_field, targets} -> targets != [] end),
+         viewer = if(has_refs?, do: ViewerClamp.viewer(socket)),
+         key = {ids, viewer},
+         true <- key != assigns.desk_ref_ids do
+      scope = if has_refs?, do: PaneComponent.with_viewer(scope, viewer), else: scope
       resolved = Refs.resolve(doc, schema, dataset, scope)
 
       refs =
@@ -253,7 +323,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       # The reference cards in the form are drawn in the browser
       # (`bp-reference-picker.js`): they follow these same targets.
       socket
-      |> assign(active_refs: refs, desk_ref_ids: ids)
+      |> assign(active_refs: refs, desk_ref_ids: key)
       |> Phoenix.LiveView.push_event("desk:ref-targets", %{
         refs: Enum.map(refs, &Map.take(&1, [:path, :id, :title, :type])) ++ missing
       })
@@ -316,9 +386,481 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   @doc """
   A document the editor's references can point at changed (`LiveRefresh`):
-  the strip reads its targets again, though its ids are the same.
+  the strip and nested array item references read their targets again, though
+  their ids are the same.
   """
-  def refs_changed(socket), do: socket |> assign(:desk_ref_ids, nil) |> strip()
+  def refs_changed(socket),
+    do:
+      socket
+      |> assign(desk_ref_ids: nil, desk_item_ref_ids: nil)
+      |> strip()
+      |> ItemRefs.follow()
+
+  @doc """
+  Clears cached editor reference titles and lookup keys so a restricted viewer
+  cannot retain writer-era target titles when reference resolution fails or has
+  not completed yet.
+  """
+  def clear_ref_caches(socket) do
+    assign(socket,
+      active_refs: [],
+      desk_ref_ids: nil,
+      desk_item_refs: %{},
+      desk_item_ref_ids: nil,
+      desk_item_ref_viewer: nil
+    )
+  end
+
+  @doc """
+  Projects the open editor's cached document, form, and companion assigns
+  through `viewer` (`ViewerClamp.for_viewer/3`) when transitioning to a
+  restricted viewer so no restricted values remain in `[data-desk-form-box]`,
+  hidden inputs, or cached editor state while preserving in-progress user edits
+  on readable fields. No-op when `viewer` is `nil` or no document is open.
+  """
+  def clamp_for_viewer(socket, nil), do: socket
+
+  def clamp_for_viewer(
+        %{assigns: %{editor_doc: %{} = raw_doc} = assigns} = socket,
+        %CallerContext{} = viewer
+      ) do
+    schema = assigns[:editor_schema]
+    owner_id = Map.get(raw_doc, :owner_id)
+    old_form = assigns[:editor_form] || %{}
+
+    doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
+    store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
+    raw_base_doc = Lifecycle.seen_doc(assigns) || raw_doc
+    clamped_base_doc = ViewerClamp.for_viewer(raw_base_doc, schema, viewer)
+
+    row_tags =
+      RowTags.capture(
+        raw_base_doc,
+        clamped_base_doc,
+        old_form,
+        schema,
+        viewer,
+        assigns[:desk_row_tags]
+      )
+
+    form = sanitize_form(old_form, raw_base_doc, clamped_base_doc, schema, viewer)
+    form_changed? = form != old_form
+
+    published_doc = clamp_maybe_doc(assigns[:published_doc], schema, viewer)
+
+    desk_published =
+      case assigns[:desk_published] do
+        %{doc: %{} = pub} = held -> %{held | doc: ViewerClamp.for_viewer(pub, schema, viewer)}
+        other -> other
+      end
+
+    desk_revision = RevisionView.clamp_for_viewer(assigns[:desk_revision], schema, viewer)
+
+    desk_published_view =
+      PublishedView.clamp_for_viewer(assigns[:desk_published_view], schema, viewer)
+
+    desk_history = HistoryPanel.clamp_for_viewer(assigns[:desk_history], schema, viewer)
+
+    socket
+    |> assign(
+      editor_doc: doc,
+      editor_form: form,
+      editor_form_gen: Shared.next_form_gen(socket, form_changed?),
+      editor_store_doc: store_doc,
+      published_doc: published_doc,
+      desk_published: desk_published,
+      desk_history: desk_history,
+      desk_revision: desk_revision,
+      desk_published_view: desk_published_view,
+      desk_row_tags: row_tags,
+      object_dialog: nil,
+      content_preview_rendered: nil,
+      editor_remote_history: nil,
+      editor_refused_clears: nil,
+      editor_unsaved_keys:
+        filter_readable_keys(assigns[:editor_unsaved_keys], schema, viewer, owner_id),
+      editor_unsaved_bases:
+        filter_readable_map(assigns[:editor_unsaved_bases], schema, viewer, owner_id),
+      editor_held_paths:
+        filter_readable_held_paths(assigns[:editor_held_paths], schema, viewer, owner_id),
+      editor_rt_clash: filter_readable_map(assigns[:editor_rt_clash], schema, viewer, owner_id),
+      editor_rt_held: filter_readable_map(assigns[:editor_rt_held], schema, viewer, owner_id),
+      editor_rt_held_raw:
+        filter_readable_map(assigns[:editor_rt_held_raw], schema, viewer, owner_id),
+      editor_rt_log: filter_readable_map(assigns[:editor_rt_log], schema, viewer, owner_id),
+      editor_rt_plain_wrote:
+        filter_readable_map(assigns[:editor_rt_plain_wrote], schema, viewer, owner_id),
+      editor_clash_fields:
+        filter_readable_list(assigns[:editor_clash_fields], schema, viewer, owner_id),
+      editor_text_paused:
+        filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
+    )
+    |> ReviewChanges.recompute_changes(viewer)
+    |> ReviewChanges.clamp_for_viewer(viewer)
+    |> clear_ref_caches()
+    |> clamp_editor_blocks(doc)
+    |> TextConfirmed.redrawn(socket)
+  end
+
+  def clamp_for_viewer(socket, _viewer), do: socket
+
+  @doc """
+  Reloads the active draft and published versions from the store when a
+  restricted viewer regains write access (`desk_viewer` transitions from
+  `%CallerContext{}` back to `nil`), preserving readable pending edits in
+  `editor_form`, restoring `desk_published` / `published_doc`, and recomputing
+  `desk_changes` via `ReviewChanges.recompute_changes/2` even while Review
+  changes is closed.
+  """
+  def restore_for_writer(socket, previous_viewer) do
+    case ViewerRestore.restore(socket, previous_viewer) do
+      {:ok, restored} -> {:ok, clamp_editor_blocks(restored, restored.assigns[:editor_doc])}
+      :error -> :error
+    end
+  end
+
+  @doc """
+  Rebuilds a sanitized form map from `clamped_doc` while preserving in-progress
+  edits from `old_form` only for fields readable by `viewer`.
+  """
+  def sanitize_form(old_form, raw_doc, clamped_doc, schema, %CallerContext{} = viewer) do
+    base_form = Content.doc_to_form(clamped_doc, schema)
+    owner_id = Map.get(raw_doc, :owner_id)
+    old_form = if is_map(old_form), do: old_form, else: %{}
+
+    redacted_old =
+      old_form
+      |> Map.drop(["title", "status"])
+      |> Envelope.redact(schema, viewer, owner_id)
+
+    form = Map.merge(base_form, redacted_old)
+    preserve_readable_title(form, old_form, raw_doc, clamped_doc, schema, viewer, owner_id)
+  end
+
+  def sanitize_form(old_form, _raw_doc, _clamped_doc, _schema, _viewer),
+    do: if(is_map(old_form), do: old_form, else: %{})
+
+  defp preserve_readable_title(form, old_form, raw_doc, clamped_doc, schema, viewer, owner_id) do
+    old_title = Map.get(old_form, "title")
+    raw_title = Map.get(raw_doc, :title) || ""
+    clamped_title = Map.get(clamped_doc, :title) || ""
+    derived_clamped? = is_nil(TitleDerivation.title_field(schema)) and clamped_title != raw_title
+
+    cond do
+      not is_binary(old_title) or old_title == raw_title or derived_clamped? ->
+        form
+
+      Map.has_key?(Envelope.redact(%{"title" => old_title}, schema, viewer, owner_id), "title") ->
+        Map.put(form, "title", old_title)
+
+      true ->
+        form
+    end
+  end
+
+  defp clamp_maybe_doc(%{} = doc, schema, viewer), do: ViewerClamp.for_viewer(doc, schema, viewer)
+  defp clamp_maybe_doc(other, _schema, _viewer), do: other
+
+  defp clamp_editor_blocks(
+         %{assigns: %{editor_blocks: [_ | _], editor_type: type, dataset: dataset}} = socket,
+         %Document{} = doc
+       )
+       when is_binary(type) and is_binary(dataset) do
+    {blocks, synth?, identity_error, table_ids} = Paper.resolve_editor_blocks(doc, type, dataset)
+
+    assign(socket,
+      editor_blocks: blocks,
+      editor_blocks_synth?: synth?,
+      editor_blocks_identity_error: identity_error,
+      editor_table_target_ids: table_ids
+    )
+  rescue
+    DBConnection.ConnectionError -> assign(socket, :editor_blocks, [])
+    Postgrex.Error -> assign(socket, :editor_blocks, [])
+    Ecto.QueryError -> assign(socket, :editor_blocks, [])
+  end
+
+  defp clamp_editor_blocks(socket, _doc), do: socket
+
+  defp filter_readable_keys(%MapSet{} = keys, schema, viewer, owner_id) do
+    keys
+    |> Enum.filter(&readable_key?(&1, schema, viewer, owner_id))
+    |> MapSet.new()
+  end
+
+  defp filter_readable_keys(other, _schema, _viewer, _owner_id), do: other
+
+  defp filter_readable_map(%{} = map, schema, viewer, owner_id) do
+    Map.filter(map, fn {k, _v} -> readable_key?(k, schema, viewer, owner_id) end)
+  end
+
+  defp filter_readable_map(other, _schema, _viewer, _owner_id), do: other
+
+  defp filter_readable_held_paths(%{} = map, schema, viewer, owner_id) do
+    Map.filter(map, fn {k, path} ->
+      readable_key?(k, schema, viewer, owner_id) and
+        (not is_list(path) or path == [] or readable_key?(path, schema, viewer, owner_id))
+    end)
+  end
+
+  defp filter_readable_held_paths(other, _schema, _viewer, _owner_id), do: other
+
+  defp filter_readable_list(list, schema, viewer, owner_id) when is_list(list) do
+    Enum.filter(list, &readable_key?(&1, schema, viewer, owner_id))
+  end
+
+  defp filter_readable_list(other, _schema, _viewer, _owner_id), do: other
+
+  defp readable_key?(key, schema, %CallerContext{} = viewer, owner_id) do
+    fields = schema_fields(schema)
+
+    case normalize_key_segments(key, fields) do
+      {:ok, segments} ->
+        if not viewer.is_admin and encrypted_on_path?(segments, fields) do
+          false
+        else
+          probe = build_visibility_probe(segments, fields)
+          redacted = Envelope.redact(probe, schema, viewer, owner_id)
+          probe_kept?(redacted, segments)
+        end
+
+      :error ->
+        false
+    end
+  end
+
+  defp readable_key?(_key, _schema, _viewer, _owner_id), do: false
+
+  defp normalize_key_segments({tag, inner}, fields) when tag in [:lost, :rt, :text],
+    do: normalize_key_segments(inner, fields)
+
+  defp normalize_key_segments({list, _row_key, leaf}, fields)
+       when is_binary(list) and is_binary(leaf),
+       do: normalize_key_segments(list <> leaf, fields)
+
+  defp normalize_key_segments(path, fields) when is_list(path) and path != [] do
+    path
+    |> Enum.reduce_while({:ok, []}, fn
+      seg, {:ok, acc} when is_integer(seg) ->
+        {:cont, {:ok, acc}}
+
+      {:key, id}, {:ok, acc} when is_binary(id) ->
+        {:cont, {:ok, acc}}
+
+      seg, {:ok, acc} when is_binary(seg) and seg != "" ->
+        cond do
+          seg =~ ~r/\A\d+\z/ ->
+            {:cont, {:ok, acc}}
+
+          String.contains?(seg, ["[", "]", "."]) ->
+            case parse_input_segments(seg, fields) do
+              {:ok, parsed} -> {:cont, {:ok, Enum.reverse(parsed, acc)}}
+              :error -> {:halt, :error}
+            end
+
+          true ->
+            {:cont, {:ok, [seg | acc]}}
+        end
+
+      _other, _acc ->
+        {:halt, :error}
+    end)
+    |> case do
+      {:ok, [_ | _] = rev} -> {:ok, Enum.reverse(rev)}
+      _ -> :error
+    end
+  end
+
+  defp normalize_key_segments(key, fields) when is_binary(key) and key != "",
+    do: parse_input_segments(key, fields)
+
+  defp normalize_key_segments(_key, _fields), do: :error
+
+  defp parse_input_segments(key, fields) do
+    if valid_bracket_syntax?(key) do
+      normalized =
+        if String.starts_with?(key, "content.") and is_nil(find_schema_field(fields, "content")),
+          do: String.replace_prefix(key, "content.", ""),
+          else: key
+
+      segments =
+        normalized
+        |> StudioPath.parse_path()
+        |> Enum.filter(&(is_binary(&1) and &1 != ""))
+
+      if segments != [], do: {:ok, segments}, else: :error
+    else
+      :error
+    end
+  end
+
+  defp valid_bracket_syntax?(str) do
+    not String.match?(str, ~r/\](?![.\[]|\z)/) and balanced_brackets?(str, 0)
+  end
+
+  defp balanced_brackets?(<<>>, depth), do: depth == 0
+  defp balanced_brackets?(<<"[", rest::binary>>, depth), do: balanced_brackets?(rest, depth + 1)
+
+  defp balanced_brackets?(<<"]", rest::binary>>, depth) when depth > 0,
+    do: balanced_brackets?(rest, depth - 1)
+
+  defp balanced_brackets?(<<"]", _rest::binary>>, _depth), do: false
+  defp balanced_brackets?(<<_c, rest::binary>>, depth), do: balanced_brackets?(rest, depth)
+
+  defp build_visibility_probe([seg], _fields), do: %{seg => ""}
+
+  defp build_visibility_probe([seg | rest], fields) do
+    field = find_schema_field(fields, seg)
+
+    case array_item_kids(field) do
+      {:array, kids} -> %{seg => [build_visibility_probe(rest, kids)]}
+      :not_array -> %{seg => build_visibility_probe(rest, field_kids(field))}
+    end
+  end
+
+  defp probe_kept?(%{} = map, [seg]), do: Map.has_key?(map, seg)
+
+  defp probe_kept?(%{} = map, [seg | rest]) do
+    case Map.fetch(map, seg) do
+      {:ok, [inner]} when is_map(inner) -> probe_kept?(inner, rest)
+      {:ok, inner} when is_map(inner) -> probe_kept?(inner, rest)
+      _ -> false
+    end
+  end
+
+  defp probe_kept?(_other, _segments), do: false
+
+  defp encrypted_on_path?([], _fields), do: false
+
+  defp encrypted_on_path?([seg | rest], fields) do
+    case find_schema_field(fields, seg) do
+      nil ->
+        false
+
+      field ->
+        if field_attr(field, "encrypted") in [true, "true"] do
+          true
+        else
+          next_fields =
+            case array_item_kids(field) do
+              {:array, kids} -> kids
+              :not_array -> field_kids(field)
+            end
+
+          encrypted_on_path?(rest, next_fields)
+        end
+    end
+  end
+
+  defp schema_fields(%{fields: f}) when is_list(f), do: f
+  defp schema_fields(%{raw: %{"fields" => f}}) when is_list(f), do: f
+  defp schema_fields(%{"fields" => f}) when is_list(f), do: f
+  defp schema_fields(_schema), do: []
+
+  defp find_schema_field(fields, name) when is_list(fields) do
+    Enum.find(fields, &(field_attr(&1, "name") == name))
+  end
+
+  defp find_schema_field(_fields, _name), do: nil
+
+  defp field_kids(nil), do: []
+
+  defp field_kids(field) do
+    case field_attr(field, "fields") do
+      kids when is_list(kids) -> kids
+      _ -> []
+    end
+  end
+
+  defp array_item_kids(nil), do: :not_array
+
+  defp array_item_kids(field) do
+    case field_attr(field, "of") do
+      %{} = of ->
+        {:array, field_kids(of)}
+
+      members when is_list(members) ->
+        kids = members |> Enum.filter(&is_map/1) |> Enum.flat_map(&field_kids/1)
+        {:array, kids}
+
+      _ ->
+        :not_array
+    end
+  end
+
+  defp field_attr(map, "name") when is_map(map), do: Map.get(map, "name") || Map.get(map, :name)
+
+  defp field_attr(map, "fields") when is_map(map),
+    do: Map.get(map, "fields") || Map.get(map, :fields)
+
+  defp field_attr(map, "of") when is_map(map), do: Map.get(map, "of") || Map.get(map, :of)
+
+  defp field_attr(map, "encrypted") when is_map(map),
+    do: Map.get(map, "encrypted") || Map.get(map, :encrypted)
+
+  defp field_attr(_map, _key), do: nil
+
+  defp project_for_viewer(%{editor_doc: %{} = raw_doc} = assigns, %CallerContext{} = viewer) do
+    schema = assigns[:editor_schema]
+    owner_id = Map.get(raw_doc, :owner_id)
+    doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
+    raw_base_doc = Lifecycle.seen_doc(assigns) || raw_doc
+    clamped_base_doc = ViewerClamp.for_viewer(raw_base_doc, schema, viewer)
+    form = sanitize_form(assigns[:editor_form], raw_base_doc, clamped_base_doc, schema, viewer)
+    store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
+    published_doc = clamp_maybe_doc(assigns[:published_doc], schema, viewer)
+
+    active_refs =
+      if match?({_, ^viewer}, assigns[:desk_ref_ids]),
+        do: assigns[:active_refs] || [],
+        else: []
+
+    desk_item_refs =
+      if assigns[:desk_item_ref_viewer] == viewer,
+        do: assigns[:desk_item_refs] || %{},
+        else: %{}
+
+    desk_published =
+      case assigns[:desk_published] do
+        %{doc: %{} = pub} = held -> %{held | doc: ViewerClamp.for_viewer(pub, schema, viewer)}
+        other -> other
+      end
+
+    desk_revision = RevisionView.clamp_for_viewer(assigns[:desk_revision], schema, viewer)
+
+    desk_published_view =
+      PublishedView.clamp_for_viewer(assigns[:desk_published_view], schema, viewer)
+
+    desk_history = HistoryPanel.clamp_for_viewer(assigns[:desk_history], schema, viewer)
+
+    projected =
+      assign(assigns,
+        editor_doc: doc,
+        editor_form: form,
+        editor_store_doc: store_doc,
+        published_doc: published_doc,
+        active_refs: active_refs,
+        desk_item_refs: desk_item_refs,
+        desk_published: desk_published,
+        desk_history: desk_history,
+        desk_revision: desk_revision,
+        desk_published_view: desk_published_view,
+        editor_rt_clash: filter_readable_map(assigns[:editor_rt_clash], schema, viewer, owner_id),
+        editor_text_paused:
+          filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
+      )
+
+    if is_map(projected[:desk_review]),
+      do: assign(projected, :desk_review, ReviewChanges.clamp_review(projected, viewer)),
+      else: projected
+  end
+
+  defp project_for_viewer(assigns, _viewer), do: assigns
+
+  defp inspect_dialog_id(view_id, nil), do: "#{view_id}-inspect-dialog"
+
+  defp inspect_dialog_id(view_id, viewer),
+    do: "#{view_id}-inspect-dialog-v#{:erlang.phash2(viewer)}"
 
   @doc "An event the page does not own is the editor's: the Studio's own handlers."
   # The card's Retry, when the document could not be read: read it again.
@@ -365,6 +907,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # new one.
   # While an old revision is shown in the form's place (`RevisionView`), the
   # page takes only the events that cannot write the open document.
+  # Safe display-toggle events that reveal cached `editor_doc` / `published_doc`
+  # / `content_preview_rendered` without a patch or refresh: recheck the live
+  # viewer so a recent seat cut cannot leak private fields through DraftDiff or
+  # content preview.
+  @viewer_checked_toggles ~w(toggle-diff toggle-content-preview)
+
   def handle_event(event, params, socket) do
     cond do
       event in @form_writes and gone?(socket.assigns) ->
@@ -381,20 +929,37 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         {:noreply, Discarded.drop(socket)}
 
       true ->
-        with :cont <- NewDoc.guard(event, params, socket),
+        with {:ok, socket} <- maybe_recheck_viewer(event, socket),
+             :cont <- NewDoc.guard(event, params, socket),
              :cont <- SlugInUse.guard(event, socket) do
           before = socket.assigns[:editor_doc]
 
           event
           |> StudioLive.handle_event(params, written(socket, event))
+          |> clear_stale_row_tags(before)
           |> ours()
           |> after_restore(event, before)
           |> LeaveGuard.done(event)
         else
+          :error -> {:noreply, socket}
           {:halt, socket} -> {:noreply, socket}
         end
     end
   end
+
+  defp maybe_recheck_viewer(event, %{assigns: %{editor_doc: %{}}} = socket)
+       when event in @viewer_checked_toggles do
+    {:ok, LiveRefresh.sync_viewer_with_refs(socket, ViewerClamp.viewer(socket))}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk #{event}: viewer not asked, the store failed: " <> Exception.message(e)
+      )
+
+      :error
+  end
+
+  defp maybe_recheck_viewer(_event, socket), do: {:ok, socket}
 
   @doc """
   A change the desk built itself for the open document (Paste field), with
@@ -453,9 +1018,17 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # Someone else discarded the open draft: the frame carries the dead draft,
   # which the Studio would put in the form (`Discarded`).
   def handle_info({:doc_updated, msg} = message, socket) do
-    if Discarded.frame?(msg, socket.assigns),
-      do: ours({:noreply, Discarded.reload(socket)}),
-      else: message |> StudioLive.handle_info(socket) |> quiet_remote() |> ours()
+    before = socket.assigns[:editor_doc]
+
+    if Discarded.frame?(msg, socket.assigns) do
+      {:noreply, Discarded.reload(socket)} |> clear_stale_row_tags(before) |> ours()
+    else
+      message
+      |> StudioLive.handle_info(socket)
+      |> quiet_remote()
+      |> clear_stale_row_tags(before)
+      |> ours()
+    end
   end
 
   # A tree codelist's pick: the press went to its component
@@ -467,14 +1040,43 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   def handle_info({:desk_saved_over, row}, socket), do: {:noreply, JustSaved.over(socket, row)}
 
   def handle_info({:tree_codelist_pick, _msg} = message, socket) do
+    before = socket.assigns[:editor_doc]
+
     cond do
-      shut?(socket.assigns) -> {:noreply, socket}
-      Discarded.drop?(socket.assigns) -> {:noreply, Discarded.drop(socket)}
-      true -> message |> StudioLive.handle_info(socket) |> ours()
+      shut?(socket.assigns) ->
+        {:noreply, socket}
+
+      Discarded.drop?(socket.assigns) ->
+        {:noreply, Discarded.drop(socket)}
+
+      true ->
+        message
+        |> StudioLive.handle_info(socket)
+        |> clear_stale_row_tags(before)
+        |> ours()
     end
   end
 
-  def handle_info(message, socket), do: message |> StudioLive.handle_info(socket) |> ours()
+  def handle_info(message, socket) do
+    before = socket.assigns[:editor_doc]
+    message |> StudioLive.handle_info(socket) |> clear_stale_row_tags(before) |> ours()
+  end
+
+  defp clear_stale_row_tags({:noreply, socket}, before),
+    do: {:noreply, clear_stale_row_tags_socket(socket, before)}
+
+  defp clear_stale_row_tags({:reply, reply, socket}, before),
+    do: {:reply, reply, clear_stale_row_tags_socket(socket, before)}
+
+  defp clear_stale_row_tags(other, _before), do: other
+
+  defp clear_stale_row_tags_socket(%{assigns: %{desk_viewer: nil} = assigns} = socket, before) do
+    if assigns[:editor_doc] != before and not is_nil(assigns[:desk_row_tags]),
+      do: assign(socket, :desk_row_tags, nil),
+      else: socket
+  end
+
+  defp clear_stale_row_tags_socket(socket, _before), do: socket
 
   # The Studio's panes are not drawn here; its editor is.
   defp ours(result, how \\ :reload)
@@ -491,6 +1093,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> DocDialog.follow()
       |> SchedulePublish.follow()
       |> HistoryPanel.follow()
+      |> RevisionView.follow()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
       |> NewDoc.settle()
@@ -739,7 +1342,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   reads them.
   """
   def pane(assigns, view) do
-    assigns = assign(assigns, :view, view)
+    assigns =
+      assigns
+      |> assign(:view, view)
+      |> project_for_viewer(assigns[:desk_viewer])
 
     # The document's problems (`ValidationPanel`): the header's button, the
     # panel and the footer's Publish read the one list. None over a document
@@ -980,11 +1586,11 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         <div id={"#{@view.id}-inspect"} class="dk-inspect-layer" data-desk-inspect-layer>
           <InspectDialog.dialog
             :if={assigns[:desk_inspect] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
-            id={"#{@view.id}-inspect-dialog"}
+            id={inspect_dialog_id(@view.id, assigns[:desk_viewer])}
             title={@page_title}
-            doc={@editor_doc}
+            doc={ViewerClamp.for_viewer(@editor_doc, assigns[:editor_schema], assigns[:desk_viewer])}
             schema={assigns[:editor_schema]}
-            caller={assigns[:caller_context]}
+            caller={assigns[:desk_viewer] || assigns[:caller_context]}
           />
         </div>
         <%!-- The Studio's shell brings the page's main landmark; the card,
@@ -1075,6 +1681,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
           menu_button={"#{@view.id}-actions-button"}
           perspective={Panes.perspective(assigns[:desk_uri])}
           review={assigns[:desk_review]}
+          schema={assigns[:editor_schema]}
+          viewer={assigns[:desk_viewer]}
         />
         <%!-- The Validation inspector, in the same place beside the form
               (`ValidationPanel`): one `inspect` in the URL, so one of the

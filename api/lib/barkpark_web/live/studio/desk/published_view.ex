@@ -35,6 +35,8 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Barkpark.Content
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.DocFooter
@@ -42,6 +44,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc """
@@ -55,16 +58,18 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
     drawn? = assigns[:editor_view] in [nil, :form | PublishedCanvas.kinds()]
 
     if drawn? and Panes.perspective(assigns[:desk_uri]) == :published do
+      viewer = ViewerClamp.viewer(socket)
       # An unpublish keeps the draft as it is: the editor's flag says it.
       key =
-        {dataset, type, id, doc.doc_id, doc.rev, doc.updated_at, assigns[:editor_has_published]}
+        {dataset, type, id, doc.doc_id, doc.rev, doc.updated_at, assigns[:editor_has_published],
+         viewer}
 
       case assigns[:desk_published_view] do
         %{key: ^key} ->
           socket
 
         _ ->
-          {view, stored} = read(socket, key, doc)
+          {view, stored} = read(socket, key, doc, viewer)
           assign(socket, :desk_published_view, PublishedCanvas.with_html(view, stored, socket))
       end
     else
@@ -79,21 +84,28 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   change it is told of, another tab's publish or unpublish too), the
   published version is read again while it is shown.
   """
-  def on_info(:desk_refresh, %{assigns: %{desk_published_view: %{}}} = socket),
-    do: socket |> assign(:desk_published_view, nil) |> follow()
+  def on_info(:desk_refresh, %{assigns: %{desk_published_view: %{}}} = socket) do
+    socket |> assign(:desk_published_view, nil) |> follow()
+  rescue
+    # The database is out: the published view keeps what it drew, the page
+    # stays up, and the next tick reads again.
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: published view was not read again: #{Exception.message(error)}")
+      socket
+  end
 
   def on_info(_message, socket), do: socket
 
   # The view, and the stored published row (`nil` when there is none). The
   # row is never clamped: a paper's HTML is drawn from it (`PublishedCanvas`).
-  defp read(%{assigns: assigns} = socket, {dataset, type, id, _, _, _, _} = key, doc) do
+  defp read(%{assigns: assigns} = socket, {dataset, type, id, _, _, _, _, _} = key, doc, viewer) do
     opts = ScopeHelpers.scope_opts(socket)
     schema = assigns[:editor_schema]
 
     case Content.get_document(Content.published_id(id), type, dataset, opts) do
       {:ok, %{status: "published"} = stored} ->
         # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
-        pub = ViewerClamp.doc(stored, schema, socket)
+        pub = ViewerClamp.for_viewer(stored, schema, viewer)
 
         {%{
            key: key,
@@ -139,16 +151,60 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   def published?(assigns), do: match?(%{published?: true}, assigns[:desk_published_view])
 
   @doc """
+  Re-clamps a cached `desk_published_view` assign through `viewer` on demotion,
+  rebuilding its form and clearing any writer-era paper HTML cache.
+  """
+  def clamp_for_viewer(
+        %{doc: %{} = doc} = view,
+        schema,
+        %Barkpark.Content.CallerContext{} = viewer
+      ) do
+    clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+    same_viewer? = match?({_, _, _, _, _, _, _, ^viewer}, view[:key])
+    had_html? = Map.has_key?(view, :html)
+
+    view =
+      view
+      |> Map.put(:doc, clamped)
+      |> Map.put(:form, Content.doc_to_form(clamped, schema))
+      |> then(&if(same_viewer?, do: &1, else: Map.delete(&1, :html)))
+
+    case view[:key] do
+      {dataset, type, id, doc_id, rev, updated_at, has_pub, _old_viewer}
+      when not same_viewer? ->
+        next_viewer = if had_html?, do: {:clamped, viewer}, else: viewer
+        Map.put(view, :key, {dataset, type, id, doc_id, rev, updated_at, has_pub, next_viewer})
+
+      _ ->
+        view
+    end
+  end
+
+  def clamp_for_viewer(view, _schema, _viewer), do: view
+
+  @doc """
   The page's assigns for drawing the Studio's form over the published
   version: its values, locked, no findings, no change bars, the classic form
   with every field and no dialog.
   """
   def shell_assigns(%{desk_published_view: %{doc: doc, form: form}} = assigns) do
+    schema = assigns[:editor_schema]
+
+    {doc, form} =
+      case assigns[:desk_viewer] do
+        %Barkpark.Content.CallerContext{} = viewer ->
+          clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+          {clamped, Content.doc_to_form(clamped, schema)}
+
+        _ ->
+          {doc, form}
+      end
+
     assigns
     |> assign(
       editor_doc: doc,
       editor_form: form,
-      editor_schema: RevisionView.locked(assigns[:editor_schema]),
+      editor_schema: RevisionView.locked(schema),
       editor_mode: :classic,
       validation_errors: %{},
       validation_warnings: %{},
@@ -214,9 +270,10 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   none, the type's "New …" as TanStack's `docTitle` names a document that has
   no version to show.
   """
-  def title(%{desk_published_view: %{published?: true, doc: %{title: title}}})
-      when is_binary(title) and title != "",
-      do: title
+  def title(%{desk_published_view: %{published?: true, doc: %{} = doc}} = assigns) do
+    schema = assigns[:editor_schema]
+    doc |> ViewerClamp.for_viewer(schema, assigns[:desk_viewer]) |> DocTitle.header(schema)
+  end
 
   def title(%{desk_published_view: %{published?: false}} = assigns) do
     type =

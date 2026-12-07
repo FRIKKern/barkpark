@@ -167,6 +167,25 @@ defmodule BarkparkWeb.Studio.StudioLeaveHoldPrivateFieldTest do
     assert kept.content["secret"] == @secret
   end
 
+  # A desk pane's read and a hover's read-ahead redact for `viewer/1`'s
+  # answer (task-27aec1c173c4e45d): a held writer is not a viewer there either.
+  test "a writer under the leave question reads desk panes as a writer", c do
+    a = held_writer(c)
+    socket = :sys.get_state(a.pid).socket
+    schema = assigns(a).editor_schema
+
+    {:ok, doc} =
+      Content.get_document("drafts.kept-doc", "post", @ds,
+        workspace_id: c.ws.id,
+        project_id: c.p1.id
+      )
+
+    assert ViewerClamp.viewer(socket) == nil
+
+    assert ViewerClamp.for_viewer(doc, schema, ViewerClamp.viewer(socket)).content["secret"] ==
+             @secret
+  end
+
   test "CONTROL: the clamp redacts for a socket that may not write", c do
     view = open(c.conn.(~w(read)), c.one)
     socket = :sys.get_state(view.pid).socket
@@ -182,6 +201,7 @@ defmodule BarkparkWeb.Studio.StudioLeaveHoldPrivateFieldTest do
     refute ViewerClamp.doc(doc, schema, socket).content["secret"]
     assert [%{content: content}] = ViewerClamp.docs([doc], schema, socket)
     refute content["secret"]
+    refute ViewerClamp.for_viewer(doc, schema, ViewerClamp.viewer(socket)).content["secret"]
     refute render(view) =~ @secret
   end
 
