@@ -192,18 +192,7 @@
         },
         {
           "type": "text",
-          "value": " if none are configured and "
-        },
-        {
-          "type": "text",
-          "value": "seed_bundled/0",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " is not wired, the Mix task exits 1 with a guided message — no silent fallback."
+          "value": " if none of the three sources are configured, the Mix task exits 1 with a guided message — no silent fallback."
         }
       ]
     },
@@ -216,7 +205,7 @@
     {
       "id": "b8",
       "type": "code",
-      "value": "cd api\nmix barkpark.codelists.seed \\\n    --plugin onixedit \\\n    --issue  73 \\\n    --source /var/lib/barkpark/codelists/onix-issue-73.xml"
+      "value": "cd api\nmix barkpark.codelists.seed \\\n    --plugin onixedit \\\n    --source /var/lib/barkpark/codelists/onix-issue-73.xml"
     },
     {
       "id": "b9",
@@ -224,7 +213,18 @@
       "content": [
         {
           "type": "text",
-          "value": "Re-running with the same "
+          "value": "The issue comes from the snapshot's "
+        },
+        {
+          "type": "text",
+          "value": "<IssueNumber>",
+          "marks": [
+            "code"
+          ]
+        },
+        {
+          "type": "text",
+          "value": "; a contradicting "
         },
         {
           "type": "text",
@@ -235,7 +235,7 @@
         },
         {
           "type": "text",
-          "value": " is "
+          "value": " is refused. Re-seeding is "
         },
         {
           "type": "text",
@@ -246,18 +246,7 @@
         },
         {
           "type": "text",
-          "value": " (upserts). A different "
-        },
-        {
-          "type": "text",
-          "value": "--issue",
-          "marks": [
-            "code"
-          ]
-        },
-        {
-          "type": "text",
-          "value": " (e.g. 74) inserts alongside the prior issue — "
+          "value": " (upserts); a newer issue inserts alongside — "
         },
         {
           "type": "text",
@@ -268,7 +257,7 @@
         },
         {
           "type": "text",
-          "value": " resolves to the latest issue by default."
+          "value": " resolves to the latest."
         }
       ]
     },
