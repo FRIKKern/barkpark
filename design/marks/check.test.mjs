@@ -6,7 +6,9 @@
 //   2. corrupted ICO headers/directories (including 16-bit type 0 at byte offset 2) and out-of-bounds payloads;
 //   3. corrupted ICNS headers (magic, total length) and chunk headers/bounds (including zero-length chunks);
 //   4. PNG chunk ordering violations (IDAT before PLTE/tRNS, non-contiguous IDAT, missing PLTE for indexed);
-//   5. invalid IHDR fields (compression/filter/interlace/color+bit-depth) and inflated scanline integrity faults.
+//   5. invalid IHDR fields (compression/filter/interlace/color+bit-depth) and inflated scanline integrity faults;
+//   6. indexed palette size / unpacked pixel index bounds (non-interlaced & Adam7, bit depths 1/2/4/8, filters 0..4);
+//   7. strict tRNS byte lengths by color type (0/2/3) and rejection of unknown critical chunks (e.g. BOGZ).
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -432,5 +434,348 @@ test('parsePng enforces strict chunk ordering, IHDR validity, and inflated scanl
       return next
     })),
     /invalid filter byte 5/i,
+  )
+})
+
+function buildCustomPng({ width, height, bitDepth, colorType, interlace = 0, plte = null, trns = null, extraChunksBeforeIdat = [], rawScanlines }) {
+  const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const ihdr = Buffer.alloc(13)
+  ihdr.writeUInt32BE(width, 0)
+  ihdr.writeUInt32BE(height, 4)
+  ihdr[8] = bitDepth
+  ihdr[9] = colorType
+  ihdr[10] = 0
+  ihdr[11] = 0
+  ihdr[12] = interlace
+  const chunks = [makePngChunk('IHDR', ihdr)]
+  if (plte !== null) chunks.push(makePngChunk('PLTE', plte))
+  if (trns !== null) chunks.push(makePngChunk('tRNS', trns))
+  for (const c of extraChunksBeforeIdat) chunks.push(c)
+  chunks.push(makePngChunk('IDAT', deflateSync(rawScanlines, { level: 9 })))
+  chunks.push(makePngChunk('IEND', Buffer.alloc(0)))
+  return Buffer.concat([PNG_SIG, ...chunks])
+}
+
+test('planted fault: scanline byte 6 -> 8 in barkpark/icon-32.png fails check.mjs non-zero', () => {
+  withTempMarks((marksDir) => {
+    const pngPath = join(marksDir, 'out', 'barkpark', 'icon-32.png')
+    const mutated = mutatePngScanlines(readFileSync(pngPath), (raw) => {
+      const next = Buffer.from(raw)
+      const idx = next.indexOf(6)
+      assert.notEqual(idx, -1, 'expected palette index 6 in icon-32.png scanlines')
+      next[idx] = 8
+      return next
+    })
+    writeFileSync(pngPath, mutated)
+
+    const checkRes = runNode(join(marksDir, 'check.mjs'))
+    assert.notEqual(checkRes.status, 0, 'check.mjs must fail non-zero on out-of-range palette index 8')
+    assert.match(checkRes.stderr, /barkpark\/icon-32\.png:.*invalid palette index 8/i)
+  })
+})
+
+test('planted fault: 9th tRNS entry appended to 8-entry palette fails check.mjs non-zero', () => {
+  withTempMarks((marksDir) => {
+    const pngPath = join(marksDir, 'out', 'barkpark', 'icon-32.png')
+    const { sig, chunks } = splitPngChunks(readFileSync(pngPath))
+    const mutated = Buffer.concat([
+      sig,
+      ...chunks.map((c) => (c.type === 'tRNS' ? makePngChunk('tRNS', Buffer.concat([c.data, Buffer.from([255])])) : c.raw)),
+    ])
+    writeFileSync(pngPath, mutated)
+
+    const checkRes = runNode(join(marksDir, 'check.mjs'))
+    assert.notEqual(checkRes.status, 0, 'check.mjs must fail non-zero on 9-byte tRNS for 8-entry palette')
+    assert.match(checkRes.stderr, /barkpark\/icon-32\.png:.*tRNS.*invalid length 9/i)
+  })
+})
+
+test('planted fault: unknown critical chunk BOGZ before IDAT fails check.mjs non-zero', () => {
+  withTempMarks((marksDir) => {
+    const pngPath = join(marksDir, 'out', 'barkpark', 'icon-32.png')
+    const { sig, chunks } = splitPngChunks(readFileSync(pngPath))
+    const idatIdx = chunks.findIndex((c) => c.type === 'IDAT')
+    assert.notEqual(idatIdx, -1)
+    const out = chunks.map((c) => c.raw)
+    out.splice(idatIdx, 0, makePngChunk('BOGZ', Buffer.alloc(0)))
+    writeFileSync(pngPath, Buffer.concat([sig, ...out]))
+
+    const checkRes = runNode(join(marksDir, 'check.mjs'))
+    assert.notEqual(checkRes.status, 0, 'check.mjs must fail non-zero on unknown critical chunk BOGZ')
+    assert.match(checkRes.stderr, /barkpark\/icon-32\.png:.*unknown critical chunk BOGZ/i)
+  })
+})
+
+test('parsePng validates indexed palette size, unpacked pixel indices across bit depths, filters, and Adam7', () => {
+  // 1-bit indexed PNG with 3 palette entries exceeds 2^1 = 2
+  const oneBitThreePlte = buildCustomPng({
+    width: 2,
+    height: 1,
+    bitDepth: 1,
+    colorType: 3,
+    plte: Buffer.alloc(3 * 3),
+    rawScanlines: Buffer.from([0, 0x00]),
+  })
+  assert.throws(() => parsePng(oneBitThreePlte), /PLTE chunk has 3 entries, exceeding max 2 for bit depth 1/i)
+
+  // 1-bit indexed PNG with 1 palette entry: pixel 1 has index 1 -> invalid; padding bits ignored when width=1
+  const oneBitValidWithPad = buildCustomPng({
+    width: 1,
+    height: 1,
+    bitDepth: 1,
+    colorType: 3,
+    plte: Buffer.alloc(1 * 3),
+    rawScanlines: Buffer.from([0, 0x7f]), // MSB (pixel 0) is 0; remaining 7 padding bits are 1
+  })
+  assert.equal(parsePng(oneBitValidWithPad).width, 1)
+
+  const oneBitBadIdx = buildCustomPng({
+    width: 2,
+    height: 1,
+    bitDepth: 1,
+    colorType: 3,
+    plte: Buffer.alloc(1 * 3),
+    rawScanlines: Buffer.from([0, 0x40]), // pixel 0 = 0, pixel 1 = 1 (>= 1)
+  })
+  assert.throws(() => parsePng(oneBitBadIdx), /scanline 0 pixel 1 has invalid palette index 1/i)
+
+  // 2-bit indexed PNG with 3 palette entries: pixel value 3 is out of range
+  const twoBitValid = buildCustomPng({
+    width: 3,
+    height: 1,
+    bitDepth: 2,
+    colorType: 3,
+    plte: Buffer.alloc(3 * 3),
+    rawScanlines: Buffer.from([0, (0 << 6) | (1 << 4) | (2 << 2) | 3]), // 4th crumb is padding
+  })
+  assert.equal(parsePng(twoBitValid).width, 3)
+
+  const twoBitBadIdx = buildCustomPng({
+    width: 4,
+    height: 1,
+    bitDepth: 2,
+    colorType: 3,
+    plte: Buffer.alloc(3 * 3),
+    rawScanlines: Buffer.from([0, (0 << 6) | (1 << 4) | (2 << 2) | 3]),
+  })
+  assert.throws(() => parsePng(twoBitBadIdx), /scanline 0 pixel 3 has invalid palette index 3/i)
+
+  // 4-bit indexed PNG with 5 palette entries: low nibble 5 is out of range
+  const fourBitBadIdx = buildCustomPng({
+    width: 2,
+    height: 1,
+    bitDepth: 4,
+    colorType: 3,
+    plte: Buffer.alloc(5 * 3),
+    rawScanlines: Buffer.from([0, (4 << 4) | 5]),
+  })
+  assert.throws(() => parsePng(fourBitBadIdx), /scanline 0 pixel 1 has invalid palette index 5/i)
+
+  // 8-bit indexed PNG with PNG filters (Sub=1, Up=2, Average=3, Paeth=4)
+  // Filter 1 (Sub): raw bytes [5, 3] reconstruct to [5, 8] -> fails for 8-entry palette
+  const subBad = buildCustomPng({
+    width: 2,
+    height: 1,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(8 * 3),
+    rawScanlines: Buffer.from([1, 5, 3]),
+  })
+  assert.throws(() => parsePng(subBad), /scanline 0 pixel 1 has invalid palette index 8/i)
+
+  // Filter 2 (Up): row 0 = [0, 5], row 1 raw = [2, 3] -> recon row 1 = [8] -> fails
+  const upBad = buildCustomPng({
+    width: 1,
+    height: 2,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(8 * 3),
+    rawScanlines: Buffer.from([0, 5, 2, 3]),
+  })
+  assert.throws(() => parsePng(upBad), /scanline 1 pixel 0 has invalid palette index 8/i)
+
+  // Filter 3 (Average): row 0 = [6, 6], row 1 = [4, 3] raw -> pixel 0 recon = 4 + floor((0+6)/2) = 7 (valid),
+  // pixel 1 recon = 3 + floor((7+6)/2) = 9 (invalid)
+  const avgBad = buildCustomPng({
+    width: 2,
+    height: 2,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(8 * 3),
+    rawScanlines: Buffer.from([0, 6, 6, 3, 4, 3]),
+  })
+  assert.throws(() => parsePng(avgBad), /scanline 1 pixel 1 has invalid palette index 9/i)
+
+  // Filter 4 (Paeth): row 0 = [4, 6], row 1 = [5, 2] raw -> pixel 0: a=0,b=4,c=0 -> p=4 -> 5+4=9 (invalid)
+  const paethBad = buildCustomPng({
+    width: 2,
+    height: 2,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(8 * 3),
+    rawScanlines: Buffer.from([0, 4, 6, 4, 5, 2]),
+  })
+  assert.throws(() => parsePng(paethBad), /scanline 1 pixel 0 has invalid palette index 9/i)
+
+  // Valid filtered 8-bit indexed PNG covering filters 0, 1, 2, 3, 4
+  const validFiltered = buildCustomPng({
+    width: 2,
+    height: 5,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(8 * 3),
+    rawScanlines: Buffer.from([
+      0, 2, 4, // recon [2, 4]
+      1, 1, 2, // recon [1, 3]
+      2, 2, 2, // recon [3, 5]
+      3, 2, 1, // pixel 0: 2+floor(3/2)=3; pixel 1: 1+floor((3+5)/2)=5
+      4, 1, 1, // pixel 0: 1+paeth(0,3,0)=4; pixel 1: 1+paeth(4,5,3)=1+6=7
+    ]),
+  })
+  assert.equal(parsePng(validFiltered).height, 5)
+
+  // Adam7 interlaced 2x2 indexed 8-bit PNG:
+  // Non-empty passes for 2x2: pass 1 (1x1), pass 6 (1x1), pass 7 (2x1) -> total 2 + 2 + 3 = 7 bytes
+  const adam7Valid = buildCustomPng({
+    width: 2,
+    height: 2,
+    bitDepth: 8,
+    colorType: 3,
+    interlace: 1,
+    plte: Buffer.alloc(4 * 3),
+    rawScanlines: Buffer.from([0, 1, 0, 2, 0, 3, 0]),
+  })
+  assert.equal(parsePng(adam7Valid).width, 2)
+
+  const adam7Bad = buildCustomPng({
+    width: 2,
+    height: 2,
+    bitDepth: 8,
+    colorType: 3,
+    interlace: 1,
+    plte: Buffer.alloc(4 * 3),
+    rawScanlines: Buffer.from([0, 1, 0, 2, 1, 3, 1]), // pass 7: Sub filter [3, 1] -> recon [3, 4] (4 >= 4)
+  })
+  assert.throws(() => parsePng(adam7Bad), /pass 3 scanline 0 pixel 1 has invalid palette index 4/i)
+})
+
+test('parsePng enforces strict tRNS byte length by color type and rejects unknown critical chunks', () => {
+  // Color type 3: empty tRNS (0 bytes) and oversized tRNS (plteEntries + 1) rejected
+  const indexedEmptyTrns = buildCustomPng({
+    width: 1,
+    height: 1,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(2 * 3),
+    trns: Buffer.alloc(0),
+    rawScanlines: Buffer.from([0, 0]),
+  })
+  assert.throws(() => parsePng(indexedEmptyTrns), /tRNS chunk has invalid length 0/i)
+
+  const indexedOverTrns = buildCustomPng({
+    width: 1,
+    height: 1,
+    bitDepth: 8,
+    colorType: 3,
+    plte: Buffer.alloc(8 * 3),
+    trns: Buffer.from([0, 0, 0, 255, 0, 255, 255, 255, 255]),
+    rawScanlines: Buffer.from([0, 0]),
+  })
+  assert.throws(() => parsePng(indexedOverTrns), /tRNS chunk has invalid length 9/i)
+
+  // Color type 0 (grayscale): tRNS must be exactly 2 bytes
+  assert.equal(
+    parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 0,
+      trns: Buffer.from([0, 0]),
+      rawScanlines: Buffer.from([0, 0]),
+    })).width,
+    1,
+  )
+  assert.throws(
+    () => parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 0,
+      trns: Buffer.from([0]),
+      rawScanlines: Buffer.from([0, 0]),
+    })),
+    /tRNS chunk has invalid length 1 for color type 0/i,
+  )
+  assert.throws(
+    () => parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 0,
+      trns: Buffer.from([0, 0, 0]),
+      rawScanlines: Buffer.from([0, 0]),
+    })),
+    /tRNS chunk has invalid length 3 for color type 0/i,
+  )
+
+  // Color type 2 (truecolor): tRNS must be exactly 6 bytes
+  assert.equal(
+    parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 2,
+      trns: Buffer.alloc(6),
+      rawScanlines: Buffer.from([0, 0, 0, 0]),
+    })).width,
+    1,
+  )
+  assert.throws(
+    () => parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 2,
+      trns: Buffer.alloc(5),
+      rawScanlines: Buffer.from([0, 0, 0, 0]),
+    })),
+    /tRNS chunk has invalid length 5 for color type 2/i,
+  )
+  assert.throws(
+    () => parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 2,
+      trns: Buffer.alloc(7),
+      rawScanlines: Buffer.from([0, 0, 0, 0]),
+    })),
+    /tRNS chunk has invalid length 7 for color type 2/i,
+  )
+
+  // Unknown critical chunk BOGZ rejected; ancillary tEXt allowed
+  assert.throws(
+    () => parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 3,
+      plte: Buffer.alloc(3),
+      extraChunksBeforeIdat: [makePngChunk('BOGZ', Buffer.alloc(0))],
+      rawScanlines: Buffer.from([0, 0]),
+    })),
+    /unknown critical chunk BOGZ/i,
+  )
+  assert.equal(
+    parsePng(buildCustomPng({
+      width: 1,
+      height: 1,
+      bitDepth: 8,
+      colorType: 3,
+      plte: Buffer.alloc(3),
+      extraChunksBeforeIdat: [makePngChunk('tEXt', Buffer.from('k\0v', 'latin1'))],
+      rawScanlines: Buffer.from([0, 0]),
+    })).width,
+    1,
   )
 })

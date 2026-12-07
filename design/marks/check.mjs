@@ -37,6 +37,76 @@ const ADAM7_PASSES = [
   [0, 1, 1, 2],
 ]
 
+function paethPredictor(a, b, c) {
+  const p = a + b - c
+  const pa = Math.abs(p - a)
+  const pb = Math.abs(p - b)
+  const pc = Math.abs(p - c)
+  if (pa <= pb && pa <= pc) return a
+  if (pb <= pc) return b
+  return c
+}
+
+function unfilterScanline(filterByte, raw, prev, curr, bpp) {
+  const len = raw.length
+  if (filterByte === 0) {
+    curr.set(raw)
+  } else if (filterByte === 1) {
+    for (let x = 0; x < len; x++) {
+      const a = x >= bpp ? curr[x - bpp] : 0
+      curr[x] = (raw[x] + a) & 0xff
+    }
+  } else if (filterByte === 2) {
+    for (let x = 0; x < len; x++) {
+      const b = prev ? prev[x] : 0
+      curr[x] = (raw[x] + b) & 0xff
+    }
+  } else if (filterByte === 3) {
+    for (let x = 0; x < len; x++) {
+      const a = x >= bpp ? curr[x - bpp] : 0
+      const b = prev ? prev[x] : 0
+      curr[x] = (raw[x] + ((a + b) >> 1)) & 0xff
+    }
+  } else if (filterByte === 4) {
+    for (let x = 0; x < len; x++) {
+      const a = x >= bpp ? curr[x - bpp] : 0
+      const b = prev ? prev[x] : 0
+      const c = prev && x >= bpp ? prev[x - bpp] : 0
+      curr[x] = (raw[x] + paethPredictor(a, b, c)) & 0xff
+    }
+  }
+}
+
+function validateIndexedPass(pixels, offset, passW, passH, bitDepth, plteEntries, passLabel = '') {
+  const dataBytes = Math.ceil((passW * bitDepth) / 8)
+  const rowBytes = 1 + dataBytes
+  const bpp = 1
+  const pixelsPerByte = 8 / bitDepth
+  const mask = (1 << bitDepth) - 1
+  let prev = null
+  let curr = new Uint8Array(dataBytes)
+  const spare = new Uint8Array(dataBytes)
+  for (let y = 0; y < passH; y++) {
+    const rowStart = offset + y * rowBytes
+    const filterByte = pixels[rowStart]
+    if (filterByte > 4) {
+      throw new Error(`PNG ${passLabel}scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
+    }
+    unfilterScanline(filterByte, pixels.subarray(rowStart + 1, rowStart + rowBytes), prev, curr, bpp)
+    for (let x = 0; x < passW; x++) {
+      const byte = curr[Math.floor(x / pixelsPerByte)]
+      const shift = (pixelsPerByte - 1 - (x % pixelsPerByte)) * bitDepth
+      const idx = (byte >> shift) & mask
+      if (idx >= plteEntries) {
+        throw new Error(`PNG ${passLabel}scanline ${y} pixel ${x} has invalid palette index ${idx} (palette has ${plteEntries} entries)`)
+      }
+    }
+    const nextCurr = prev || spare
+    prev = curr
+    curr = nextCurr
+  }
+}
+
 export function lum(h) {
   if (typeof h !== 'string' || !HEX_COLOR.test(h)) return NaN
   const [r, g, b] = [1, 3, 5]
@@ -56,7 +126,7 @@ export function parsePng(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 8) throw new Error('PNG too short')
   if (!buf.subarray(0, 8).equals(PNG_SIG)) throw new Error('invalid PNG signature')
   const idat = [], meta = []
-  let width = 0, height = 0, bitDepth = 0, colorType = -1, interlace = 0, samples = 0
+  let width = 0, height = 0, bitDepth = 0, colorType = -1, interlace = 0, samples = 0, plteEntries = 0
   let sawIhdr = false, sawPlte = false, sawTrns = false, sawIdat = false, idatEnded = false, sawIend = false
   let i = 8
   while (i < buf.length) {
@@ -106,6 +176,10 @@ export function parsePng(buf) {
         if (sawIdat) throw new Error(`PNG PLTE chunk at offset ${i} appears after IDAT`)
         if (colorType === 0 || colorType === 4) throw new Error(`PNG PLTE chunk is forbidden for color type ${colorType}`)
         if (len === 0 || len % 3 !== 0 || len > 256 * 3) throw new Error(`PNG PLTE chunk has invalid length ${len}`)
+        plteEntries = len / 3
+        if (colorType === 3 && plteEntries > (1 << bitDepth)) {
+          throw new Error(`PNG PLTE chunk has ${plteEntries} entries, exceeding max ${1 << bitDepth} for bit depth ${bitDepth}`)
+        }
         sawPlte = true
         meta.push(type, data.toString('hex'))
       } else if (type === 'tRNS') {
@@ -113,6 +187,15 @@ export function parsePng(buf) {
         if (sawIdat) throw new Error(`PNG tRNS chunk at offset ${i} appears after IDAT`)
         if (colorType === 3 && !sawPlte) throw new Error(`PNG tRNS chunk at offset ${i} appears before PLTE`)
         if (colorType === 4 || colorType === 6) throw new Error(`PNG tRNS chunk is forbidden for color type ${colorType}`)
+        if (colorType === 3 && (len < 1 || len > plteEntries)) {
+          throw new Error(`PNG tRNS chunk has invalid length ${len} for ${plteEntries}-entry palette (expected 1..${plteEntries})`)
+        }
+        if (colorType === 0 && len !== 2) {
+          throw new Error(`PNG tRNS chunk has invalid length ${len} for color type 0 (expected 2)`)
+        }
+        if (colorType === 2 && len !== 6) {
+          throw new Error(`PNG tRNS chunk has invalid length ${len} for color type 2 (expected 6)`)
+        }
         sawTrns = true
         meta.push(type, data.toString('hex'))
       } else if (type === 'IEND') {
@@ -121,6 +204,9 @@ export function parsePng(buf) {
         i += 12 + len
         break
       } else {
+        if ((type.charCodeAt(0) & 0x20) === 0) {
+          throw new Error(`PNG has unknown critical chunk ${type} at offset ${i}`)
+        }
         meta.push(type, data.toString('hex'))
       }
     }
@@ -143,9 +229,13 @@ export function parsePng(buf) {
     if (pixels.length !== expectedLen) {
       throw new Error(`PNG inflated scanline length ${pixels.length} does not match expected ${expectedLen} (${width}x${height})`)
     }
-    for (let y = 0; y < height; y++) {
-      const filterByte = pixels[y * rowBytes]
-      if (filterByte > 4) throw new Error(`PNG scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
+    if (colorType === 3) {
+      validateIndexedPass(pixels, 0, width, height, bitDepth, plteEntries)
+    } else {
+      for (let y = 0; y < height; y++) {
+        const filterByte = pixels[y * rowBytes]
+        if (filterByte > 4) throw new Error(`PNG scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
+      }
     }
   } else {
     const passes = []
@@ -155,7 +245,7 @@ export function parsePng(buf) {
       const passH = Math.ceil((height - y0) / dy)
       if (passW > 0 && passH > 0) {
         const rowBytes = 1 + Math.ceil((passW * samples * bitDepth) / 8)
-        passes.push([passH, rowBytes])
+        passes.push([passW, passH, rowBytes])
         expectedLen += passH * rowBytes
       }
     }
@@ -164,11 +254,16 @@ export function parsePng(buf) {
     }
     let offset = 0
     for (let p = 0; p < passes.length; p++) {
-      const [passH, rowBytes] = passes[p]
-      for (let y = 0; y < passH; y++) {
-        const filterByte = pixels[offset]
-        if (filterByte > 4) throw new Error(`PNG pass ${p + 1} scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
-        offset += rowBytes
+      const [passW, passH, rowBytes] = passes[p]
+      if (colorType === 3) {
+        validateIndexedPass(pixels, offset, passW, passH, bitDepth, plteEntries, `pass ${p + 1} `)
+        offset += passH * rowBytes
+      } else {
+        for (let y = 0; y < passH; y++) {
+          const filterByte = pixels[offset]
+          if (filterByte > 4) throw new Error(`PNG pass ${p + 1} scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
+          offset += rowBytes
+        }
       }
     }
   }
