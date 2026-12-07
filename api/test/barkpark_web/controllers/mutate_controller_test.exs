@@ -1,16 +1,18 @@
 defmodule BarkparkWeb.MutateControllerTest do
   use BarkparkWeb.ConnCase, async: true
 
-  alias Barkpark.Content
+  alias Barkpark.{Content, Idempotency, TenancyFixtures}
+  alias BarkparkWeb.Plugs.Idempotency, as: IdempotencyPlug
 
   setup do
-    Barkpark.Auth.create_token(
-      "barkpark-dev-token",
-      "dev",
-      "test",
-      ["read", "write", "admin"],
-      Barkpark.TenancyFixtures.default_workspace_id!()
-    )
+    {:ok, token} =
+      Barkpark.Auth.create_token(
+        "barkpark-dev-token",
+        "dev",
+        "test",
+        ["read", "write", "admin"],
+        TenancyFixtures.default_workspace_id!()
+      )
 
     Barkpark.Auth.create_token(
       "barkpark-readonly-token",
@@ -25,7 +27,7 @@ defmodule BarkparkWeb.MutateControllerTest do
       "test"
     )
 
-    :ok
+    %{write_token: token}
   end
 
   defp authed(conn) do
@@ -38,6 +40,44 @@ defmodule BarkparkWeb.MutateControllerTest do
     conn
     |> put_req_header("authorization", "Bearer barkpark-readonly-token")
     |> put_req_header("content-type", "application/json")
+  end
+
+  test "a pre-rollout idempotency replay honors returnDocuments=false", %{write_token: token} do
+    {workspace, project} = TenancyFixtures.ensure_default_scope!()
+    prefix = "/w/#{workspace.slug}/p/#{project.slug}"
+    write_scope = [workspace_id: workspace.id, project_id: project.id]
+
+    for {path, query, body_params, flag} <- [
+          {"/v1/data/mutate/test", "?returnDocuments=false", %{}, "false"},
+          {prefix <> "/v1/data/mutate/test", "", %{"returnDocuments" => false}, false},
+          {prefix <> "/v2025-02-19/data/mutate/test", "?returnDocuments=false", %{}, "false"}
+        ] do
+      id = "legacy-replay-#{System.unique_integer([:positive])}"
+      body = Map.put(body_params, "mutations", [%{"create" => %{"_id" => id, "_type" => "post"}}])
+      scope = IdempotencyPlug.bound_scope("mutation", Map.put(body, "returnDocuments", flag))
+      hash = Idempotency.hash_key(id, token.id, "POST", path)
+
+      result = %{"id" => "drafts." <> id, "operation" => "create"}
+      expected = %{"transactionId" => "legacy-tx", "results" => [result]}
+      cached = %{expected | "results" => [Map.put(result, "document", %{"_id" => result["id"]})]}
+
+      Idempotency.store(hash, scope, 200, Jason.encode!(cached), [
+        {"content-type", "application/json"}
+      ])
+
+      replay =
+        scoped_conn()
+        |> authed()
+        |> put_req_header("idempotency-key", id)
+        |> post(path <> query, Jason.encode!(body))
+
+      assert get_resp_header(replay, "idempotency-replay") == ["true"]
+      assert json_response(replay, 200) == expected
+      assert {:error, :not_found} = Content.get_document(id, "post", "test", write_scope)
+
+      assert {:error, :not_found} =
+               Content.get_document("drafts." <> id, "post", "test", write_scope)
+    end
   end
 
   describe "write-gate (RequireWritePermission plug)" do

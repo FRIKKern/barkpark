@@ -97,10 +97,26 @@ defmodule BarkparkWeb.MutateController do
   # `returnDocuments` (@sanity/client's flag), body field or query param. When
   # false each result is only its id and operation, so a large batch does not
   # answer with every rendered document. Anything else keeps the default.
-  defp drop_documents(results, flag) when flag in [false, "false"],
+  @omit_document_flags [false, "false"]
+
+  defp drop_documents(results, flag) when flag in @omit_document_flags,
     do: Enum.map(results, &Map.drop(&1, [:document, "document"]))
 
   defp drop_documents(results, _flag), do: results
+
+  @doc false
+  def replay_body(%{params: %{"returnDocuments" => flag}}, body)
+      when flag in @omit_document_flags do
+    # A receipt from before returnDocuments was honored can still contain documents.
+    with {:ok, %{"results" => results} = response} when is_list(results) <- Jason.decode(body),
+         filtered when filtered != results <- drop_documents(results, flag) do
+      Jason.encode!(%{response | "results" => filtered})
+    else
+      _ -> body
+    end
+  end
+
+  def replay_body(_conn, body), do: body
 
   # `restore` (task-419052f535f92f4b), body field or query param, off by
   # default. `bp import` sends it so a created document is written as it was
