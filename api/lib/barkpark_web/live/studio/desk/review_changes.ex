@@ -124,8 +124,13 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   defp changes(%{assigns: assigns} = socket) do
     case {assigns[:desk_published], assigns[:editor_doc]} do
       {%{doc: %{} = pub}, %{} = doc} ->
+        schema = assigns[:editor_schema]
+        viewer = assigns[:desk_viewer]
+        pub = ViewerClamp.for_viewer(pub, schema, viewer)
+        doc = ViewerClamp.for_viewer(doc, schema, viewer)
+
         names =
-          assigns[:editor_schema]
+          schema
           |> FieldDiff.fields()
           |> FieldDiff.changes(FieldDiff.values(pub), FieldDiff.values(doc))
           |> MapSet.new(& &1.name)

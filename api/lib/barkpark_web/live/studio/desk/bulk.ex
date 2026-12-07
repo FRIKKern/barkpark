@@ -58,6 +58,7 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   alias BarkparkWeb.Studio.Desk.BulkRun
   alias BarkparkWeb.Studio.Desk.DocDialog
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   # The Studio's cap (`Handlers.Bulk`), and the TanStack Studio's MAX_SELECTED.
   @max 500
@@ -327,7 +328,11 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
       socket |> toast(BulkRun.summary(:unpublish, left)) |> stop(pane)
     else
-      titles = socket.assigns.doc_titles
+      titles =
+        if writer?(socket),
+          do: socket.assigns.doc_titles,
+          else: %{}
+
       docs = for id <- ids, do: %{id: id, title: titles[id] || id, rows: []}
       reader = %{dataset: dataset, scope: scope}
 
@@ -335,6 +340,13 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
       |> assign(:desk_bulk_confirm, %{pane: pane, docs: docs, checking: true, busy: false})
       |> start_async({:desk_bulk, {:refs, pane}}, fn -> DocDialog.rows_for(ids, reader) end)
     end
+  end
+
+  defp writer?(socket) do
+    is_nil(ViewerClamp.viewer(socket))
+  rescue
+    DBConnection.ConnectionError -> false
+    Postgrex.Error -> false
   end
 
   # The run is a task, so the page stays live; the bar says it is running.

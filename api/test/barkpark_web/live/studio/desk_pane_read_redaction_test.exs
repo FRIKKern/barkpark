@@ -2017,6 +2017,563 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     refute view |> element("[data-desk-gone]") |> render() =~ secret_label
   end
 
+  # P2 #1: When an earlier document pane of an UNRELATED type refreshes after a
+  # role change, `LiveRefresh.refresh/1` observes `viewer_changed?` and MUST run
+  # `EditorHost.refs_changed/1` so both `active_refs` (and pushed
+  # `desk:ref-targets`) AND nested `desk_item_refs` drop restricted target
+  # titles, while keeping the target-type filter when the viewer did not change.
+  test "earlier-pane unrelated-type refresh after role change updates both active_refs, desk:ref-targets, and desk_item_refs",
+       c do
+    n = System.unique_integer([:positive])
+    secret_author = "Fixture author #{n}"
+    ref_author_type = "dhr_epa_#{n}"
+    ref_author_id = "dhr-epa-#{n}"
+    host_type = "dhr_eph_#{n}"
+    host_id = "dhr-eph-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => ref_author_type,
+          "title" => "Ref Author #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => host_type,
+          "title" => "Ref Host #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "author",
+              "title" => "Author",
+              "type" => "reference",
+              "to" => [ref_author_type]
+            },
+            %{
+              "name" => "links",
+              "title" => "Links",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "link",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "target",
+                      "title" => "Target",
+                      "type" => "reference",
+                      "to" => [ref_author_type]
+                    }
+                  ],
+                  "preview" => %{"title" => "label", "subtitle" => "target"}
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        ref_author_type,
+        %{"doc_id" => ref_author_id, "codename" => secret_author, "bio" => "Author bio"},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        host_type,
+        %{
+          "doc_id" => host_id,
+          "title" => "Host Story",
+          "author" => %{"_ref" => ref_author_id, "_type" => "reference"},
+          "links" => [
+            %{
+              "_key" => "k1",
+              "_type" => "link",
+              "label" => "See author",
+              "target" => %{"_ref" => ref_author_id, "_type" => "reference"}
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    # Pane 2 is the unrelated earlier document (`c.type`); pane 3 is the active
+    # editor (`host_type`) whose references point only at `ref_author_type`.
+    path = "#{c.base}/#{c.type};#{c.id};#{host_id},type=#{host_type}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # CONTROL: before demotion, both reference displays and the pushed
+    # `desk:ref-targets` event carry the restricted title.
+    assert_push_event(view, "desk:ref-targets", %{refs: writer_refs})
+    assert Enum.any?(writer_refs, &(&1.id == ref_author_id and &1.title == secret_author))
+    writer_assigns = :sys.get_state(view.pid).socket.assigns
+    assert Enum.any?(writer_assigns.active_refs, &(&1.title == secret_author))
+    assert writer_assigns.desk_item_refs[ref_author_id] == secret_author
+    assert view |> element("[data-pane-editing]") |> render() =~ secret_author
+
+    demote!(c)
+
+    # Update ONLY the earlier unrelated document (`c.type`), NOT `ref_author_type`.
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story",
+          "content" => %{
+            "bio" => "Unrelated earlier pane update",
+            "email" => @secret,
+            "author" => %{"_ref" => c.author, "_type" => "reference"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert eventually(
+             fn ->
+               has_element?(view, "#{@pane} dl.dk-fields", "Unrelated earlier pane update")
+             end,
+             100
+           )
+
+    # Both pushed `desk:ref-targets` and assigns (`active_refs`, `desk_item_refs`)
+    # must drop the restricted target title and show the document ID instead.
+    assert_push_event(view, "desk:ref-targets", %{refs: pushed_refs})
+    assert Enum.any?(pushed_refs, &(&1.id == ref_author_id and &1.title == ref_author_id))
+    refute Enum.any?(pushed_refs, &(&1.title == secret_author))
+
+    refreshed_assigns = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = refreshed_assigns.desk_viewer
+    assert Enum.any?(refreshed_assigns.active_refs, &(&1.title == ref_author_id))
+    refute Enum.any?(refreshed_assigns.active_refs, &(&1.title == secret_author))
+    assert refreshed_assigns.desk_item_refs[ref_author_id] == ref_author_id
+
+    editor_html = view |> element("[data-pane-editing]") |> render()
+    assert editor_html =~ ref_author_id
+    refute editor_html =~ secret_author
+
+    # Unrelated earlier-pane refresh when the viewer has NOT changed keeps the
+    # target-type filter and does NOT re-push `desk:ref-targets`.
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story",
+          "content" => %{
+            "bio" => "Second unrelated earlier pane update",
+            "email" => @secret,
+            "author" => %{"_ref" => c.author, "_type" => "reference"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert eventually(
+             fn ->
+               has_element?(view, "#{@pane} dl.dk-fields", "Second unrelated earlier pane update")
+             end,
+             100
+           )
+
+    refute_push_event(view, "desk:ref-targets", %{})
+  end
+
+  # P2 #2: Active-only refresh after role change must remove restricted values
+  # from `[data-desk-form-box]` and cached editor assigns while preserving
+  # in-progress user edits on fields the viewer can still read.
+  test "active-only refresh after role change removes restricted values from editor form while preserving readable edits",
+       c do
+    n = System.unique_integer([:positive])
+    secret_title = "Formsecrettitle#{n}"
+    secret_note = "Formsecretnote#{n}"
+    secret_nested = "Formsecretnested#{n}"
+    readable_edit = "Unsaved readable bio #{n}"
+    nested_readable_edit = "Unsaved nested public #{n}"
+    priv_type = "dhr_frm_#{n}"
+    priv_id = "dhr-frm-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_type,
+          "title" => "Form Redact #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "note", "title" => "Note", "type" => "string", "private" => true},
+            %{
+              "name" => "meta",
+              "title" => "Meta",
+              "type" => "composite",
+              "fields" => [
+                %{"name" => "public_tag", "title" => "Public Tag", "type" => "string"},
+                %{
+                  "name" => "secret_tag",
+                  "title" => "Secret Tag",
+                  "type" => "string",
+                  "private" => true
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        priv_type,
+        %{
+          "doc_id" => priv_id,
+          "title" => secret_title,
+          "bio" => "Initial public bio",
+          "note" => secret_note,
+          "meta" => %{"public_tag" => "Initial tag", "secret_tag" => secret_nested}
+        },
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{priv_type};#{priv_id}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-desk-form-box]") end, 100)
+
+    # Seed in-progress user edits on readable fields plus writer-era private
+    # values in `editor_form`, `editor_store_doc`, and unsaved tracking assigns.
+    :sys.replace_state(view.pid, fn state ->
+      assigns = state.socket.assigns
+
+      edited_form =
+        assigns.editor_form
+        |> Map.put("bio", readable_edit)
+        |> Map.put("meta", %{
+          "public_tag" => nested_readable_edit,
+          "secret_tag" => secret_nested
+        })
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: edited_form,
+          editor_store_doc: assigns.editor_doc,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["bio", "note"]),
+          editor_unsaved_bases: %{"bio" => "Initial public bio", "note" => secret_note}
+        )
+
+      %{state | socket: socket}
+    end)
+
+    # Trigger a render so CONTROL confirms writer sees all values in `[data-desk-form-box]`.
+    send(view.pid, :desk_refresh)
+    before_html = view |> element("[data-desk-form-box]") |> render()
+    assert before_html =~ secret_title
+    assert before_html =~ secret_note
+    assert before_html =~ secret_nested
+    assert before_html =~ readable_edit
+    assert before_html =~ nested_readable_edit
+
+    demote!(c)
+
+    # Mark ONLY the active document stale and fire `:desk_refresh`.
+    send(view.pid, {
+      :document_changed,
+      %{type: priv_type, doc_id: priv_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    after_html = view |> element("[data-desk-form-box]") |> render()
+
+    # Restricted values are stripped from `[data-desk-form-box]`.
+    refute after_html =~ secret_title
+    refute after_html =~ secret_note
+    refute after_html =~ secret_nested
+
+    # In-progress readable edits survive intact.
+    assert after_html =~ readable_edit
+    assert after_html =~ nested_readable_edit
+
+    # Cached editor assigns also hold no restricted values.
+    assigns = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = assigns.desk_viewer
+    assert assigns.editor_doc.title == nil
+    assert assigns.editor_doc.content["note"] == nil
+    assert assigns.editor_doc.content["meta"]["secret_tag"] == nil
+    assert assigns.editor_form["title"] == ""
+    assert assigns.editor_form["note"] == ""
+    assert assigns.editor_form["bio"] == readable_edit
+    assert assigns.editor_form["meta"] == %{"public_tag" => nested_readable_edit}
+    assert assigns.editor_store_doc.title == nil
+    assert assigns.editor_store_doc.content["note"] == nil
+    assert assigns.editor_unsaved_keys == MapSet.new(["bio"])
+    assert assigns.editor_unsaved_bases == %{"bio" => "Initial public bio"}
+  end
+
+  # P2 #3: `desk-doc-copy` immediately after role change — BEFORE any refresh or
+  # patch — must resolve the live viewer via `ViewerClamp.viewer/1` and exclude
+  # restricted values from pushed `desk:doc-copied` JSON, HTML, and plain text.
+  test "desk-doc-copy immediately after role change excludes restricted values from JSON, HTML, and plain text",
+       c do
+    n = System.unique_integer([:positive])
+    secret_title = "Copysecrettitle#{n}"
+    secret_note = "Copysecretnote#{n}"
+    public_bio = "Public copy bio #{n}"
+    priv_type = "dhr_cp_#{n}"
+    priv_id = "dhr-cp-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_type,
+          "title" => "Copy Redact #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "note", "title" => "Note", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        priv_type,
+        %{
+          "doc_id" => priv_id,
+          "title" => secret_title,
+          "bio" => public_bio,
+          "note" => secret_note
+        },
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{priv_type};#{priv_id}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # CONTROL: while admin, `desk-doc-copy` includes every field in JSON/HTML/text.
+    render_hook(view, "desk-doc-copy", %{})
+    assert_push_event(view, "desk:doc-copied", writer_clip)
+    assert writer_clip.json =~ secret_title
+    assert writer_clip.json =~ secret_note
+    assert writer_clip.html =~ secret_note
+    assert writer_clip.text =~ secret_note
+
+    # Demote WITHOUT triggering `:desk_refresh` or any patch; cached `desk_viewer` is still nil.
+    demote!(c)
+    assert :sys.get_state(view.pid).socket.assigns.desk_viewer == nil
+
+    render_hook(view, "desk-doc-copy", %{})
+    assert_push_event(view, "desk:doc-copied", reader_clip)
+
+    for payload <- [reader_clip.json, reader_clip.html, reader_clip.text] do
+      assert payload =~ public_bio
+      refute payload =~ secret_title
+      refute payload =~ secret_note
+    end
+
+    # The live viewer recheck also syncs `desk_viewer` and clamps the form.
+    assert %CallerContext{is_admin: false} = :sys.get_state(view.pid).socket.assigns.desk_viewer
+    form_html = view |> element("[data-desk-form-box]") |> render()
+    assert form_html =~ public_bio
+    refute form_html =~ secret_title
+    refute form_html =~ secret_note
+  end
+
+  # Sibling sweep: `desk-item-copy`, `desk-field-copy`, and `toggle-diff`
+  # immediately after a role change (before any refresh or patch) must resolve
+  # the live viewer and redact restricted values rather than reading cached
+  # writer assigns.
+  test "sibling handlers desk-item-copy, desk-field-copy, and toggle-diff redact immediately after role change before refresh",
+       c do
+    n = System.unique_integer([:positive])
+    secret_note = "Siblingsecretnote#{n}"
+    secret_item = "Siblingsecretitem#{n}"
+    secret_priv_arr = "Siblingsecretarr#{n}"
+    public_item = "Public item label #{n}"
+    sib_type = "dhr_sib_#{n}"
+    sib_id = "dhr-sib-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => sib_type,
+          "title" => "Sibling #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{"name" => "note", "title" => "Note", "type" => "string", "private" => true},
+            %{
+              "name" => "items",
+              "title" => "Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "secret_item",
+                      "title" => "Secret Item",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "private_items",
+              "title" => "Private Items",
+              "type" => "arrayOf",
+              "private" => true,
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "prow",
+                  "fields" => [%{"name" => "label", "title" => "Label", "type" => "string"}]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        sib_type,
+        %{
+          "doc_id" => sib_id,
+          "title" => "Sibling Doc",
+          "note" => secret_note,
+          "items" => [
+            %{
+              "_key" => "i1",
+              "_type" => "row",
+              "label" => public_item,
+              "secret_item" => secret_item
+            }
+          ],
+          "private_items" => [%{"_key" => "p1", "_type" => "prow", "label" => secret_priv_arr}]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(sib_id, sib_type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        sib_type,
+        %{
+          "doc_id" => Content.draft_id(sib_id),
+          "title" => "Sibling Doc Draft",
+          "content" => %{
+            "note" => "#{secret_note}-draft",
+            "items" => [
+              %{
+                "_key" => "i1",
+                "_type" => "row",
+                "label" => public_item,
+                "secret_item" => secret_item
+              }
+            ],
+            "private_items" => [%{"_key" => "p1", "_type" => "prow", "label" => secret_priv_arr}]
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{sib_type};#{sib_id}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # Open a second admin view to exercise `toggle-diff` right after demotion
+    # before any refresh or copy has synced `desk_viewer`.
+    {:ok, diff_view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(diff_view, "[data-pane-editing]") end, 100)
+
+    # Snapshot a pre-refresh socket to exercise `FieldActions.handle_event/3` directly too.
+    pre_demote_socket = :sys.get_state(view.pid).socket
+    assert pre_demote_socket.assigns.desk_viewer == nil
+    assert :sys.get_state(diff_view.pid).socket.assigns.desk_viewer == nil
+
+    # Demote BEFORE any refresh or patch.
+    demote!(c)
+
+    # 1. `desk-field-copy` on a private field via pre-refresh socket refuses to leak.
+    {:noreply, field_copy_socket} =
+      BarkparkWeb.Studio.Desk.FieldActions.handle_event(
+        "desk-field-copy",
+        %{"field" => "note"},
+        pre_demote_socket
+      )
+
+    field_copy_events = inspect(field_copy_socket.private.live_temp.push_events)
+    refute field_copy_events =~ secret_note
+    assert field_copy_events =~ "Empty value, nothing to copy"
+
+    # 2. `desk-item-copy` (a `:read` event) on a public array redacts private subfields.
+    render_hook(view, "desk-item-copy", %{"field" => "items", "path" => "items", "index" => "0"})
+    assert_push_event(view, "desk:field-copied", item_clip)
+
+    for payload <- [item_clip.json, item_clip.html, item_clip.text] do
+      assert payload =~ public_item
+      refute payload =~ secret_item
+    end
+
+    # 3. `desk-item-copy` on a private array pushes nothing.
+    render_hook(view, "desk-item-copy", %{
+      "field" => "private_items",
+      "path" => "private_items",
+      "index" => "0"
+    })
+
+    refute_push_event(view, "desk:field-copied", %{field: "private_items"})
+
+    # 4. `toggle-diff` (a `:none` event) immediately after demotion on an open view
+    #    renders DraftDiff with no restricted values from `editor_doc` or `published_doc`.
+    diff_html = render_hook(diff_view, "toggle-diff", %{})
+    assert diff_html =~ "Sibling Doc Draft"
+    refute diff_html =~ secret_note
+    refute diff_html =~ secret_item
+    refute diff_html =~ secret_priv_arr
+
+    assert %CallerContext{is_admin: false} =
+             :sys.get_state(diff_view.pid).socket.assigns.desk_viewer
+  end
+
   # A real pool pointed at a port nothing listens on: its one connection never
   # comes up, so every checkout is dropped from the queue with
   # `DBConnection.ConnectionError`, as when the store is down.

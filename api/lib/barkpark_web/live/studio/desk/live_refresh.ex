@@ -128,23 +128,28 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           do: {id, pane}
 
     active_due? = active_doc_due?(socket.assigns, stale, types)
+    before_viewer = socket.assigns[:desk_viewer]
 
     # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
     # The page's render hands it to the panes, before the refreshes below run
     # (they are queued); a refresh carries no viewer, so one queued before a
     # seat cut cannot put the old one back after a patch drew the pane anew.
     # When only the active document is due, the viewer is still rechecked so
-    # `desk_viewer`, `page_title`, `desk_gone`, `InspectDialog`, and `DocClip`
-    # drop writer-era state without querying on unrelated no-op refreshes.
+    # `desk_viewer`, `editor_doc`, `editor_form`, `page_title`, `desk_gone`,
+    # `InspectDialog`, and `DocClip` drop writer-era state without querying on
+    # unrelated no-op refreshes.
     # A store outage must not crash the desk: skip document pane refreshes when
     # the viewer cannot be asked (matching Retry).
     {panes, viewer_state, socket} = refresh_panes(socket, panes, active_due?)
 
     for {id, _pane} <- panes, do: send_update(PaneComponent, id: id, refresh: true)
 
+    viewer_changed? =
+      match?({:ok, _}, viewer_state) and socket.assigns[:desk_viewer] != before_viewer
+
     socket
     |> then(
-      &if(editor_refers?(&1.assigns, types),
+      &if(viewer_changed? or editor_refers?(&1.assigns, types),
         do: refresh_editor_refs(&1, viewer_state),
         else: &1
       )
@@ -540,8 +545,13 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         # pane's old data and reads for the new viewer.
         case fresh_viewer(socket, "desk pane retry") do
           {:ok, viewer} ->
+            before_viewer = socket.assigns[:desk_viewer]
             send_update(PaneComponent, id: id, refresh: how)
-            assign_viewer(socket, viewer)
+            socket = assign_viewer(socket, viewer)
+
+            if viewer != before_viewer,
+              do: refresh_editor_refs(socket, {:ok, viewer}),
+              else: socket
 
           # The store cannot say who the viewer is (it is down: the same
           # outage the read failed on). No read is started, so none runs for
@@ -583,9 +593,32 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   def sanitize_gone(_gone), do: %{}
 
-  # When the page moves to a restricted viewer, drop cached document titles so
-  # pending post-demotion renders never reuse a writer's title via `hint`,
-  # FocusMode breadcrumbs, `desk_gone`, `desk_bulk_confirm`, or `page_title`.
+  @doc """
+  Updates `desk_viewer` and, when transitioning to a restricted viewer, drops
+  cached writer-era titles/confirmations and projects the open editor's
+  document and form through the new viewer (`EditorHost.clamp_for_viewer/2`).
+  """
+  def sync_viewer(socket, viewer), do: assign_viewer(socket, viewer)
+
+  @doc """
+  `sync_viewer/2` plus refreshing editor reference targets (`active_refs`,
+  `desk:ref-targets`, and `desk_item_refs`) when the viewer changed, so an
+  out-of-band live viewer recheck (e.g. copy or preview toggle) never leaves
+  reference caches on writer titles.
+  """
+  def sync_viewer_with_refs(socket, viewer) do
+    before_viewer = socket.assigns[:desk_viewer]
+    socket = assign_viewer(socket, viewer)
+
+    if viewer != before_viewer and not is_nil(viewer),
+      do: refresh_editor_refs(socket, {:ok, viewer}),
+      else: socket
+  end
+
+  # When the page moves to a restricted viewer, drop cached document titles and
+  # clamp the open editor so pending post-demotion renders never reuse a
+  # writer's private values via `[data-desk-form-box]`, `hint`, FocusMode
+  # breadcrumbs, `desk_gone`, `desk_bulk_confirm`, or `page_title`.
   defp assign_viewer(socket, viewer) do
     if viewer != socket.assigns[:desk_viewer] and not is_nil(viewer) do
       views =
@@ -608,9 +641,12 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       |> assign(:doc_titles, %{})
       |> assign(:desk_gone, gone)
       |> assign(:desk_bulk_confirm, nil)
+      |> EditorHost.clamp_for_viewer(viewer)
       |> assign_redacted_page_title(views, titles, viewer)
     else
-      assign(socket, :desk_viewer, viewer)
+      if Map.get(socket.assigns, :desk_viewer) == viewer,
+        do: socket,
+        else: assign(socket, :desk_viewer, viewer)
     end
   end
 

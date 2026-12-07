@@ -335,6 +335,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # The lists' first pages: read in the first render, handed to the
     # connected mount (ruling R12).
     socket = ListFirst.warm(socket, views)
+
+    socket =
+      if viewer_changed? and viewer_restricted?,
+        do: EditorHost.clamp_for_viewer(socket, viewer),
+        else: socket
+
     socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
@@ -635,8 +641,18 @@ defmodule BarkparkWeb.Studio.DeskLive do
     do: DocClip.handle_event(event, params, socket)
 
   # An array item's Copy (`Handlers.ArrayItems`): it writes nothing.
-  def handle_event("desk-item-copy", params, socket),
-    do: ArrayItems.copy(params, socket)
+  def handle_event("desk-item-copy", params, %{assigns: %{editor_doc: %{}}} = socket) do
+    case fresh_viewer(socket, "desk item copy") do
+      {:ok, viewer} ->
+        socket = LiveRefresh.sync_viewer_with_refs(socket, viewer)
+        ArrayItems.copy_for_viewer(params, socket, viewer)
+
+      :error ->
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("desk-item-copy", _params, socket), do: {:noreply, socket}
 
   # A list's selection and its bulk publish and unpublish (`Bulk`). They are
   # the page's events, so the Studio's capability gate has passed them.
@@ -689,11 +705,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
     end
   end
 
-  defp fresh_hover_viewer(socket) do
+  defp fresh_hover_viewer(socket), do: fresh_viewer(socket, "desk hover")
+
+  defp fresh_viewer(socket, context) do
     {:ok, ViewerClamp.viewer(socket)}
   rescue
     e in [DBConnection.ConnectionError, Postgrex.Error] ->
-      Logger.warning("desk hover: viewer not asked, the store failed: " <> Exception.message(e))
+      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
       :error
   end
 
