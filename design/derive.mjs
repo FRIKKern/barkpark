@@ -638,16 +638,15 @@ export function hslToRgb({ h, s, l }) {
 export const hslToHex = (ch) => rgbToHex(hslToRgb(hslParse(ch)));
 
 // ── on-accent flip (D16) over Part I's WCAG contrast ─────────────────────────
-// Pick the foreground that sits ON a filled accent: warm-white if it clears AA
-// on the fill, else a near-ink of the accent's own hue. Both branches are
-// unit-tested. (Part I's `onAccent` is the hex-domain twin used by
-// deriveSpine; this one speaks tokens.json HSL-triplet strings.)
+// Pick the foreground on a fill using its contrast: white, then near-ink of
+// the fill's hue, then black when a mid-tone fill needs more contrast.
+// Part I's `onAccent` is the hex-domain picker used by deriveSpine.
 export const WARM_WHITE = "0 0% 100%";
 export function onAccentFor(fillHsl, { warmWhite = WARM_WHITE, aa = 4.5 } = {}) {
   if (contrast(fillHsl, warmWhite) >= aa) return warmWhite;
-  // near-ink of the accent hue: hold H, drop to a low L that clears AA.
   const { h } = hslParse(fillHsl);
-  return hslFormat({ h, s: 45, l: 8 });
+  const nearInk = hslFormat({ h, s: 45, l: 8 });
+  return contrast(fillHsl, nearInk) >= aa ? nearInk : "0 0% 0%";
 }
 
 // ── rgba passthrough helper (byte-exact alpha as a literal string) ───────────
@@ -982,11 +981,9 @@ function buildFormulas() {
   F["studioChrome.border-subtle.light"] = (c) => neutralII(c, "light", STUDIO_II["border-subtle"].light);
   F["studioChrome.border-subtle.dark"] = (c) => raisedDark(c, 0.0445, STUDIO_II["border-subtle"].dark.C);
 
-  // — onStatus: warm-white on every status chip; the two fills that don't clear
-  // AA 4.5 on white (warn/info light) are the charter's known warn/info AA
-  // follow-up; danger-fg.light's asymmetric 98% is the one pinned residual. —
-  for (const role of ["ok", "warn", "danger", "info"])
-    M((m) => [`onStatus.${role}-fg.${m}`, () => WARM_WHITE]);
+  // Pick status text against the resolved fill, including any skin override.
+  for (const role of STATUS_ROLES)
+    M((m) => [`onStatus.${role}-fg.${m}`, (c) => onAccentFor(c.resolve(`status.${role}.${m}`))]);
 
   // — status roles: OKLCH hue-lock + chroma dial + AA-walk (D15) —
   for (const role of ["ok", "warn", "danger", "info"])

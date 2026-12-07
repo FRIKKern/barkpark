@@ -3,7 +3,7 @@
 // design/emit.mjs imports this module and re-exports its public names.
 
 import { DEFAULT_THEME, loadThemes, THEME_BANNER, themeBlocks, tokens } from "./source.mjs";
-import { baseVars, hsl, inkPalette, LIFE_ORDER, motionVars, primaryVars, statusVars, TYPE_STEPS } from "./vocab.mjs";
+import { baseVars, hsl, inkPalette, LIFE_ORDER, motionVars, primaryVars, STATUS_ROLES, statusVars, TYPE_STEPS } from "./vocab.mjs";
 import { skinSurfaces } from "./barkui.mjs";
 import { ringFor } from "./barkui-states.mjs";
 
@@ -13,21 +13,18 @@ import { ringFor } from "./barkui-states.mjs";
 // evergreen primary is live. Light base + status sit on :root; the DARK base is
 // keyed on html[data-theme="dark"] (NOT @media) because Studio themes via a
 // data-theme toggle, so the dark base must track the attribute (mirrors
-// cloudBlock). Status dark stays under @media (unchanged). Emitted inside a
-// <style>, hence CSS comment syntax and an extra 4-space indent to sit in block.
-// On-fill status foregrounds (--ok-fg/--warn-fg/--danger-fg/--info-fg) + the
-// zinc/chrome ladder (--bg-accent/--border-muted/--fg-dim/--fg-accent). Both are
-// Studio-ONLY: no other surface consumes them, so they live here (studioBlock),
-// NOT in the shared statusVars/baseVars that every CSS surface emits. Chrome
-// values are HSL channels OR a bare var(--role) reference (border-muted light =
-// --border; fg-accent dark = --text) — the emitter passes a var() through.
-const STATUS_FG = ["ok-fg", "warn-fg", "danger-fg", "info-fg"];
+// cloudBlock). Status pairs also follow the system preference when there is
+// no explicit mode. Emit the foreground beside its fill in each Studio scope.
+// Chrome values are HSL channels or a bare var(--role) reference.
 const CHROME_ALIASES = ["bg-accent", "border-muted", "fg-dim", "fg-accent", "surface-raised", "border-subtle"];
 const chromeVal = (v) => (v.startsWith("var(") ? v : hsl(v));
 
-function onStatusVars(theme, indent, t = tokens) {
+function studioStatusVars(theme, indent, t = tokens) {
   const os = t.color.onStatus;
-  return STATUS_FG.map((r) => indent + `--${r}: ${hsl(os[r][theme])};`).join("\n");
+  return [
+    statusVars(theme, indent, t),
+    ...STATUS_ROLES.map((r) => indent + `--${r}-fg: ${hsl(os[`${r}-fg`][theme])};`),
+  ].join("\n");
 }
 // Text-on-tint voices (color.onTint): a status hue as TEXT on its own -soft tint,
 // a darker step in light so it clears AA there (task-98bc0a831eecc140). Studio-only
@@ -108,8 +105,7 @@ const studioThemeBlock = (name, skin, surfaces) => {
     baseVars("light", ind + "  ", t),
     stateVars("light", ind + "  ", t, surfaces),
     primaryVars("light", ind + "  ", t),
-    statusVars("light", ind + "  ", t),
-    onStatusVars("light", ind + "  ", t),
+    studioStatusVars("light", ind + "  ", t),
     onTintVars("light", ind + "  ", t),
     chromeVars("light", ind + "  ", t),
     ind + "}",
@@ -117,8 +113,7 @@ const studioThemeBlock = (name, skin, surfaces) => {
     baseVars("dark", ind + "  ", t),
     stateVars("dark", ind + "  ", t, surfaces),
     primaryVars("dark", ind + "  ", t),
-    statusVars("dark", ind + "  ", t),
-    onStatusVars("dark", ind + "  ", t),
+    studioStatusVars("dark", ind + "  ", t),
     onTintVars("dark", ind + "  ", t),
     chromeVars("dark", ind + "  ", t),
     ind + "}",
@@ -137,8 +132,7 @@ function studioBlock(themes = loadThemes()) {
     baseVars("light", ind + "  ", ink),
     stateVars("light", ind + "  ", ink, rootSurfaces),
     primaryVars("light", ind + "  ", ink),
-    statusVars("light", ind + "  "),
-    onStatusVars("light", ind + "  "),
+    studioStatusVars("light", ind + "  "),
     onTintVars("light", ind + "  ", ink),
     chromeVars("light", ind + "  "),
     chromeTypeVars(ind + "  "),
@@ -152,15 +146,14 @@ function studioBlock(themes = loadThemes()) {
     // The status hues follow the explicit theme too (task-9dfa7ee60e6b0589):
     // before, they flipped only on the OS media query, so the theme the user
     // picked set the ground and the OS set the status colours.
-    statusVars("dark", ind + "  "),
-    onStatusVars("dark", ind + "  "),
+    studioStatusVars("dark", ind + "  "),
     onTintVars("dark", ind + "  ", ink),
     chromeVars("dark", ind + "  "),
     lifeVars("dark", ind + "  "),
     ind + "}",
     ind + "@media (prefers-color-scheme: dark) {",
     ind + "  :root {",
-    statusVars("dark", ind + "    "),
+    studioStatusVars("dark", ind + "    "),
     onTintVars("dark", ind + "    ", ink),
     ind + "  }",
     ind + "}",
@@ -169,7 +162,7 @@ function studioBlock(themes = loadThemes()) {
     // prefers-dark, explicit light, explicit dark). html[data-theme] outranks
     // the media query's :root by specificity.
     ind + 'html[data-theme="light"] {',
-    statusVars("light", ind + "  "),
+    studioStatusVars("light", ind + "  "),
     onTintVars("light", ind + "  ", ink),
     ind + "}",
   ];

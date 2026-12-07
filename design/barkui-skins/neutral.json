@@ -22,8 +22,7 @@
     "status.danger.light": "0 68% 42%",
     "status.danger.dark": "0 82% 66%",
     "status.info.light": "217.2 91.2% 59.8%",
-    "status.info.dark": "217.2 91.2% 59.8%",
-    "onStatus.danger-fg.light": "0 0% 98%"
+    "status.info.dark": "217.2 91.2% 59.8%"
   },
   "_overrideReasons": {
     "status.ok.light": "state colours unchanged: evergreen's exact value (the formula scales status chroma by the accent's, and this accent is grey)",
@@ -33,8 +32,7 @@
     "status.danger.light": "state colours unchanged: evergreen's exact value",
     "status.danger.dark": "state colours unchanged: evergreen's exact value",
     "status.info.light": "state colours unchanged: evergreen's exact value",
-    "status.info.dark": "state colours unchanged: evergreen's exact value",
-    "onStatus.danger-fg.light": "state colours unchanged: evergreen's exact near-white on the danger fill"
+    "status.info.dark": "state colours unchanged: evergreen's exact value"
   },
   "_aaExceptions": [],
   "passthrough": [

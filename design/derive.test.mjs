@@ -441,10 +441,10 @@ test("ts-w5a: a BARE {bg,ink,accent}×2 skin resolves ALL 156 slots (no unresolv
   for (const slot of SLOTS) assert.notEqual(bare.values[slot], undefined, `slot ${slot} unresolved on a bare skin`);
 });
 
-test("ts-w5a: derive(evergreen) is complete AND byte-frozen at 79 pins (the ratchet)", () => {
+test("ts-w5a: derive(evergreen) is complete AND byte-frozen at 78 pins (the ratchet)", () => {
   const r = derive(EVERGREEN_THEME);
   assert.equal(r.unresolved.length, 0, "evergreen leaves no slot unresolved");
-  assert.equal(r.pinned.length, 79, "evergreen override count is frozen at 79 (53 legacy + 26 zinc characterization freezes; the three tinted line pins retired to the neutral line formula 2026-10-05)");
+  assert.equal(r.pinned.length, 78, "evergreen has 78 pins after light danger text moved to the same contrast formula as the other status text");
   // byte identity is what the seam guard rides on — spot-check across formats.
   assert.equal(r.values["primary.light"], "151.96 71.81% 29.22%");  // HSL native (designer mint #15804e, gui-remake GR2)
   assert.equal(r.values["border.light"], "240 5.9% 90%");           // HSL pinned (zinc freeze)
@@ -469,6 +469,16 @@ test("ts-w5a: warm (H30) vs cool (H220) skins re-skin the neutral + chrome ladde
   assert.notEqual(warm.values["cliChrome.chrome-dim.light"], cool.values["cliChrome.chrome-dim.light"]);
   // paper reading ground re-hues as well.
   assert.notEqual(warm.values["paper.surface.bg.light"], cool.values["paper.surface.bg.light"]);
+});
+
+test("derive: status text clears 4.5:1 on a pinned mid-tone fill", () => {
+  const fill = "0 0% 47%";
+  const { values } = derive({
+    ...EVERGREEN_THEME,
+    overrides: { ...EVERGREEN_THEME.overrides, "status.warn.light": fill },
+  });
+  const ratio = contrast(values["onStatus.warn-fg.light"], fill);
+  assert.ok(ratio >= 4.5, `status text on the pinned fill is ${ratio.toFixed(2)}, under 4.5`);
 });
 
 test("ts-w5a: status chroma DIALS to the accent — vivid seed → more saturated status", () => {

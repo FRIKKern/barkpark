@@ -60,10 +60,10 @@ for (const role of ["ok", "warn", "danger", "info"]) {
   hslPair(status[role], `color.status.${role}`);
 }
 
-// --- on-status foregrounds: ok-fg/warn-fg/danger-fg/info-fg (Studio-only) ----
+// --- on-status foregrounds for Studio and BarkUI ----
 const onStatus = color.onStatus || {};
 for (const role of ["ok-fg", "warn-fg", "danger-fg", "info-fg"]) {
-  ok(onStatus[role] != null, `color.onStatus.${role} is required (on-fill white foregrounds, Studio-only)`);
+  ok(onStatus[role] != null, `color.onStatus.${role} is required (text on a status fill)`);
   hslPair(onStatus[role], `color.onStatus.${role}`);
 }
 
