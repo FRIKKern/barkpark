@@ -40,6 +40,8 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Barkpark.Content
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.EditorHost
@@ -71,6 +73,20 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   def follow(socket) do
     socket |> published() |> changes() |> review()
   end
+
+  @doc """
+  A `handle_info` hook step: on the desk's refresh tick, an open Review changes
+  tab re-evaluates its diff and reference titles for the current viewer.
+  """
+  def on_info(:desk_refresh, %{assigns: %{desk_review: %{}}} = socket) do
+    follow(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning("desk: review changes was not read again: #{Exception.message(error)}")
+      socket
+  end
+
+  def on_info(_message, socket), do: socket
 
   defp published(%{assigns: assigns} = socket) do
     key = published_key(assigns)

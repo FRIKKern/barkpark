@@ -103,7 +103,12 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   # The deleted document's restore reads its newest revision on the same tick.
   defp on_info(message, socket) do
     {:cont, socket} = IncomingRefs.on_info(message, socket)
-    {:cont, message |> RevisionView.on_info(socket) |> then(&PublishedView.on_info(message, &1))}
+
+    {:cont,
+     message
+     |> RevisionView.on_info(socket)
+     |> then(&PublishedView.on_info(message, &1))
+     |> then(&ReviewChanges.on_info(message, &1))}
   end
 
   @doc "What the last pane edits, when it is a document whose type the URL states."
@@ -326,9 +331,15 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   @doc """
   A document the editor's references can point at changed (`LiveRefresh`):
-  the strip reads its targets again, though its ids are the same.
+  the strip and nested array item references read their targets again, though
+  their ids are the same.
   """
-  def refs_changed(socket), do: socket |> assign(:desk_ref_ids, nil) |> strip()
+  def refs_changed(socket),
+    do:
+      socket
+      |> assign(desk_ref_ids: nil, desk_item_ref_ids: nil)
+      |> strip()
+      |> ItemRefs.follow()
 
   @doc "An event the page does not own is the editor's: the Studio's own handlers."
   # The card's Retry, when the document could not be read: read it again.
@@ -501,6 +512,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> DocDialog.follow()
       |> SchedulePublish.follow()
       |> HistoryPanel.follow()
+      |> RevisionView.follow()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
       |> NewDoc.settle()
@@ -987,9 +999,9 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
             :if={assigns[:desk_inspect] == true and !@edit_failed and !gone?(assigns) and is_map(assigns[:editor_doc])}
             id={"#{@view.id}-inspect-dialog"}
             title={@page_title}
-            doc={@editor_doc}
+            doc={ViewerClamp.for_viewer(@editor_doc, assigns[:editor_schema], assigns[:desk_viewer])}
             schema={assigns[:editor_schema]}
-            caller={assigns[:caller_context]}
+            caller={assigns[:desk_viewer] || assigns[:caller_context]}
           />
         </div>
         <%!-- The Studio's shell brings the page's main landmark; the card,

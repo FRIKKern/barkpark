@@ -71,42 +71,54 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     found? = is_map(socket.assigns[:editor_doc])
     form? = socket.assigns[:editor_view] in [nil, :form]
 
-    case socket.assigns[:desk_revision] do
-      %{id: ^rev} when is_binary(rev) ->
-        socket
-
-      # No document (not found): the Studio's own note says so, not this.
-      _ when is_binary(rev) and not found? ->
+    cond do
+      # No revision named, no document found, or a sheet/paper whose own editor
+      # cannot be replaced by a locked form (`PaneComponent.left_out/1`).
+      not is_binary(rev) or not found? or not form? ->
         assign(socket, :desk_revision, nil)
 
-      # A sheet's grid or a paper's canvas is its own editor, which a locked
-      # form cannot stand in for: its revision is not shown here, and the
-      # pane says so over the live editor (`PaneComponent.left_out/1`).
-      _ when is_binary(rev) and not form? ->
-        assign(socket, :desk_revision, nil)
+      true ->
+        viewer = ViewerClamp.viewer(socket)
+        key = {dataset, type, id, rev, viewer}
 
-      _ when is_binary(rev) ->
-        assign(socket, :desk_revision, read(socket, rev, dataset, type, id))
+        case socket.assigns[:desk_revision] do
+          %{key: ^key} ->
+            socket
 
-      _ ->
-        assign(socket, :desk_revision, nil)
+          _ ->
+            assign(socket, :desk_revision, read(socket, key, rev, dataset, type, id, viewer))
+        end
     end
   end
 
   def load(socket), do: assign(socket, :desk_revision, nil)
 
-  defp read(socket, rev_id, dataset, type, id) do
+  @doc "`load/1` only while a revision is shown, for every answer the editor gives."
+  def follow(%{assigns: %{desk_revision: %{}}} = socket), do: load(socket)
+  def follow(socket), do: socket
+
+  defp read(socket, key, rev_id, dataset, type, id, viewer) do
     with {:ok, rev} <- Content.get_revision(rev_id, dataset, ScopeHelpers.scope_opts(socket)),
          true <- rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
          %{} = doc <- socket.assigns[:editor_doc] do
       schema = socket.assigns[:editor_schema]
       # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
       shown =
-        ViewerClamp.doc(%{doc | title: rev.title, content: rev.content || %{}}, schema, socket)
+        ViewerClamp.for_viewer(
+          %{doc | title: rev.title, content: rev.content || %{}},
+          schema,
+          viewer
+        )
 
-      %{id: rev_id, at: rev.inserted_at, doc: shown, form: Content.doc_to_form(shown, schema)}
+      %{
+        key: key,
+        id: rev_id,
+        at: rev.inserted_at,
+        doc: shown,
+        form: Content.doc_to_form(shown, schema)
+      }
     else
-      _ -> %{id: rev_id, missing: true}
+      _ -> %{key: key, id: rev_id, missing: true}
     end
   end
 
@@ -221,7 +233,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   read, for its restore; `nil` while it is not deleted.
   """
   def on_info(:desk_refresh, socket) do
-    assign(socket, :desk_gone_latest, latest(socket))
+    socket = assign(socket, :desk_gone_latest, latest(socket))
+    if is_map(socket.assigns[:desk_revision]), do: load(socket), else: socket
   rescue
     # The database is out: the restore keeps what it had, the page stays up,
     # and the next tick reads again.

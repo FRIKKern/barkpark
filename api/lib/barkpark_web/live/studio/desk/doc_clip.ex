@@ -51,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   alias BarkparkWeb.Studio.StudioLive.Handlers.FieldPaste
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @copied "desk:doc-copied"
   @toast "desk:field-toast"
@@ -119,7 +120,11 @@ defmodule BarkparkWeb.Studio.Desk.DocClip do
   # ── Copy ────────────────────────────────────────────────────────────────
 
   defp copy(%{editor_doc: %{}} = assigns) do
-    doc = shown_doc(assigns)
+    doc =
+      assigns
+      |> shown_doc()
+      |> ViewerClamp.for_viewer(assigns[:editor_schema], assigns[:desk_viewer])
+
     fields = for field <- fields(assigns), do: {field, FieldActions.stored(doc, field["name"])}
 
     if Enum.all?(fields, fn {_field, value} -> FieldClip.empty?(value) end) do

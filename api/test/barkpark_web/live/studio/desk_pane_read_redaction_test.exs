@@ -1172,20 +1172,22 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
               "name" => "links",
               "title" => "Links",
               "type" => "arrayOf",
-              "of" => %{
-                "type" => "object",
-                "name" => "link",
-                "fields" => [
-                  %{"name" => "label", "title" => "Label", "type" => "string"},
-                  %{
-                    "name" => "target",
-                    "title" => "Target",
-                    "type" => "reference",
-                    "to" => [agent_type]
-                  }
-                ],
-                "preview" => %{"title" => "label", "subtitle" => "target"}
-              }
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "link",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "target",
+                      "title" => "Target",
+                      "type" => "reference",
+                      "to" => [agent_type]
+                    }
+                  ],
+                  "preview" => %{"title" => "label", "subtitle" => "target"}
+                }
+              ]
             }
           ]
         },
@@ -1311,6 +1313,7 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
         |> EditorHost.refs_changed()
 
       assert stripped.assigns.active_refs == []
+      assert stripped.assigns.desk_item_refs == %{}
     end)
   end
 
@@ -1402,7 +1405,7 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
       }
     }
 
-    assert_raise KeyError, fn ->
+    assert_raise BadMapError, fn ->
       PublishedView.on_info(:desk_refresh, broken_pub_socket)
     end
 
@@ -1417,6 +1420,379 @@ defmodule BarkparkWeb.Studio.DeskPaneReadRedactionTest do
     assert_raise BadMapError, fn ->
       RevisionView.on_info(:desk_refresh, broken_rev_socket)
     end
+  end
+
+  # `PublishedView.follow/1` must include the viewer in its cache key so
+  # removing an earlier pane after demotion while keeping the editor open
+  # invalidates and re-redacts the cached published form (#35937 round 6, P2).
+  test "PublishedView cache invalidates and re-redacts on earlier-pane patch after demotion", c do
+    {:ok, _} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+    {:ok, view, _} =
+      live(
+        c.conn,
+        "#{c.base}/#{c.target};#{c.author};#{c.id},type=#{c.type}?perspective=published"
+      )
+
+    assert eventually(
+             fn ->
+               has_element?(view, "[data-pane-editing] fieldset[data-desk-published-form]")
+             end,
+             100
+           )
+
+    # CONTROL: writer sees the private field in the published form.
+    writer_html =
+      view |> element("[data-pane-editing] fieldset[data-desk-published-form]") |> render()
+
+    assert writer_html =~ "Story bio"
+    assert writer_html =~ @secret
+
+    demote!(c)
+
+    # Remove the earlier author pane while keeping the same document in the editor.
+    render_patch(view, "#{c.base}/#{c.type};#{c.id}?perspective=published")
+    render(view)
+
+    viewer_assigns = :sys.get_state(view.pid).socket.assigns
+    assert viewer_assigns.editing == {@dataset, c.type, c.id}
+    assert %CallerContext{is_admin: false} = viewer_assigns.desk_viewer
+
+    viewer_html =
+      view |> element("[data-pane-editing] fieldset[data-desk-published-form]") |> render()
+
+    assert viewer_html =~ "Story bio"
+    refute viewer_html =~ @secret
+
+    # Sibling: `PublishedView.title/1` never falls back to a stale private `page_title`
+    # when the published version's title was redacted to nil.
+    assert PublishedView.title(%{
+             desk_published_view: %{published?: true, doc: %{title: nil, content: %{}}},
+             editor_schema: %{
+               fields: [%{"name" => "title", "type" => "string", "private" => true}]
+             },
+             page_title: "LeakedPrivateDraftTitle"
+           }) != "LeakedPrivateDraftTitle"
+  end
+
+  # `RevisionView.load/1` must include the viewer in its cache key (and refresh
+  # on `:desk_refresh`) so keeping the same revision open across demotion
+  # invalidates and re-redacts the cached revision form (#35937 round 6, P2).
+  test "RevisionView cache invalidates and re-redacts on earlier-pane patch and refresh after demotion",
+       c do
+    {:ok, _} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story draft",
+          "content" => %{"bio" => "Draft bio", "email" => "Draftsecret"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    rev =
+      c.id
+      |> Content.list_revisions(c.type, @dataset, [limit: 10] ++ c.scope)
+      |> Enum.find(&(&1.action == "publish"))
+
+    history_rev =
+      ",changesInspectorTab=history,inspect=sanity%2Fstructure%2Fhistory,rev=#{rev.id}"
+
+    {:ok, view, _} =
+      live(
+        c.conn,
+        "#{c.base}/#{c.target};#{c.author};#{c.id},type=#{c.type}#{history_rev}"
+      )
+
+    assert eventually(
+             fn ->
+               has_element?(view, "[data-pane-editing] fieldset[data-desk-revision-form]")
+             end,
+             100
+           )
+
+    # CONTROL: writer sees the private field in the cached revision form.
+    writer_html =
+      view |> element("[data-pane-editing] fieldset[data-desk-revision-form]") |> render()
+
+    assert writer_html =~ "Story bio"
+    assert writer_html =~ @secret
+
+    demote!(c)
+
+    # Remove the earlier pane while keeping the same revision open.
+    render_patch(view, "#{c.base}/#{c.type};#{c.id}#{history_rev}")
+    render(view)
+
+    viewer_assigns = :sys.get_state(view.pid).socket.assigns
+    assert viewer_assigns.editing == {@dataset, c.type, c.id}
+    assert %CallerContext{is_admin: false} = viewer_assigns.desk_viewer
+
+    viewer_html =
+      view |> element("[data-pane-editing] fieldset[data-desk-revision-form]") |> render()
+
+    assert viewer_html =~ "Story bio"
+    refute viewer_html =~ @secret
+
+    # Refresh path: an open revision also re-redacts on `:desk_refresh` after demotion.
+    {:ok, _} =
+      Membership
+      |> Repo.get!(c.seat.id)
+      |> Ecto.Changeset.change(role: "admin")
+      |> Repo.update()
+
+    {:ok, view_refresh, _} = live(c.conn, "#{c.base}/#{c.type};#{c.id}#{history_rev}")
+
+    assert eventually(
+             fn ->
+               has_element?(view_refresh, "[data-pane-editing] fieldset[data-desk-revision-form]")
+             end,
+             100
+           )
+
+    assert view_refresh
+           |> element("[data-pane-editing] fieldset[data-desk-revision-form]")
+           |> render() =~ @secret
+
+    demote!(c)
+    send(view_refresh.pid, :desk_refresh)
+    render(view_refresh)
+
+    refreshed_html =
+      view_refresh
+      |> element("[data-pane-editing] fieldset[data-desk-revision-form]")
+      |> render()
+
+    assert refreshed_html =~ "Story bio"
+    refute refreshed_html =~ @secret
+  end
+
+  # When `LiveRefresh` detects a seat demotion while refreshing an earlier
+  # document pane, it must recompute `page_title` from the redacted viewer so
+  # an active editor's private title is not retained (#35937 round 6, P2).
+  test "LiveRefresh recomputes private page_title on demotion and InspectDialog clamps for desk_viewer",
+       c do
+    n = System.unique_integer([:positive])
+    secret_title = "Refreshtitlesecret#{n}"
+    secret_note = "Inspectnotesecret#{n}"
+    priv_type = "dhr_rpt_#{n}"
+    priv_id = "dhr-rpt-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => priv_type,
+          "title" => "Secret Dossier #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "note", "title" => "Note", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        priv_type,
+        %{
+          "doc_id" => priv_id,
+          "title" => secret_title,
+          "bio" => "Public dossier bio",
+          "note" => secret_note
+        },
+        @dataset,
+        c.scope
+      )
+
+    path = "#{c.base}/#{c.type};#{c.id};#{priv_id},type=#{priv_type}"
+    {:ok, view, _} = live(c.conn, path)
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # CONTROL: writer sees the active editor's private title in `page_title`.
+    assert :sys.get_state(view.pid).socket.assigns.page_title == secret_title
+
+    assert view |> element("[data-pane-editing] > .pane-header .pane-header-title") |> render() =~
+             secret_title
+
+    demote!(c)
+
+    # Change the earlier document pane to trigger `:desk_refresh`.
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{
+          "doc_id" => Content.draft_id(c.id),
+          "title" => "Story",
+          "content" => %{
+            "bio" => "Story bio refreshed",
+            "email" => @secret,
+            "author" => %{"_ref" => c.author, "_type" => "reference"}
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert eventually(
+             fn -> has_element?(view, "#{@pane} dl.dk-fields", "Story bio refreshed") end,
+             100
+           )
+
+    refreshed_assigns = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = refreshed_assigns.desk_viewer
+    refute refreshed_assigns.page_title =~ secret_title
+
+    refute view |> element("[data-pane-editing] > .pane-header .pane-header-title") |> render() =~
+             secret_title
+
+    refute view |> element("[data-pane-editing] .dk-title-bar") |> render() =~ secret_title
+
+    # Sibling: opening InspectDialog after demotion on the kept editor redacts private fields.
+    render_patch(view, "#{path},inspect=on")
+    render(view)
+
+    inspect_html = view |> element("[data-desk-inspect]") |> render()
+    assert inspect_html =~ "Public dossier bio"
+    refute inspect_html =~ secret_title
+    refute inspect_html =~ secret_note
+  end
+
+  # When a referenced target of a nested object-array reference changes after
+  # demotion, `LiveRefresh` and `EditorHost.refs_changed/1` must refresh
+  # `ItemRefs.follow/1` alongside `strip/1` so array item previews drop the
+  # private target title (#35937 round 6, P2).
+  test "refresh of a nested reference target after demotion re-redacts ItemRefs preview titles",
+       c do
+    n = System.unique_integer([:positive])
+    secret_codename = "Nestedrefsecret#{n}"
+    agent_type = "dhr_nra_#{n}"
+    agent_id = "dhr-nra-#{n}"
+    doc_type = "dhr_nrd_#{n}"
+    doc_id = "dhr-nrd-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => agent_type,
+          "title" => "Nested Agent #{n}",
+          "visibility" => "public",
+          "list_preview" => %{"title" => "codename"},
+          "fields" => [
+            %{"name" => "codename", "title" => "Codename", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    # Only a nested object-array reference (no top-level reference field):
+    # tests both `LiveRefresh.editor_refers?/2` and `EditorHost.refs_changed/1`.
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => doc_type,
+          "title" => "Nested Doc #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "links",
+              "title" => "Links",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "link",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "target",
+                      "title" => "Target",
+                      "type" => "reference",
+                      "to" => [agent_type]
+                    }
+                  ],
+                  "preview" => %{"title" => "label", "subtitle" => "target"}
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, agent} =
+      Content.create_document(
+        agent_type,
+        %{"doc_id" => agent_id, "codename" => secret_codename, "bio" => "Initial agent bio"},
+        @dataset,
+        c.scope
+      )
+
+    assert agent.title == secret_codename
+
+    {:ok, _} =
+      Content.create_document(
+        doc_type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Nested Host",
+          "links" => [
+            %{
+              "_key" => "k1",
+              "_type" => "link",
+              "label" => "See agent",
+              "target" => %{"_ref" => agent_id, "_type" => "reference"}
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{doc_type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing]") end, 100)
+
+    # CONTROL: writer sees the private target title in the array item preview.
+    assert :sys.get_state(view.pid).socket.assigns.desk_item_refs[agent_id] == secret_codename
+    assert view |> element("[data-pane-editing]") |> render() =~ secret_codename
+
+    demote!(c)
+
+    # Update the nested target document to trigger `:desk_refresh`.
+    {:ok, _} =
+      Content.upsert_document(
+        agent_type,
+        %{
+          "doc_id" => Content.draft_id(agent_id),
+          "codename" => secret_codename,
+          "bio" => "Updated agent bio"
+        },
+        @dataset,
+        c.scope
+      )
+
+    assert eventually(
+             fn ->
+               assigns = :sys.get_state(view.pid).socket.assigns
+
+               match?(%CallerContext{is_admin: false}, assigns.desk_viewer) and
+                 assigns.desk_item_refs[agent_id] == agent_id
+             end,
+             100
+           )
+
+    refute view |> element("[data-pane-editing]") |> render() =~ secret_codename
+    assert view |> element("[data-pane-editing]") |> render() =~ agent_id
   end
 
   # A real pool pointed at a port nothing listens on: its one connection never

@@ -315,6 +315,9 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
     # its read-only page the tab title (task-34d4249de9d1b654).
     # `{:desk_pane_failed, …}` writes nothing: a pane whose read failed tells
     # the page, which reads it again (`LiveRefresh`, J50).
+    # `{:desk_pane_retry_click, …}` writes nothing: a failed document pane's
+    # Retry button asks the page to re-evaluate the viewer before re-reading
+    # (`LiveRefresh`).
     # `{:desk_doc_titles, …}` writes nothing: a pane tells its page the titles
     # its read named, so a frame drawn before a document is read is named by
     # its title, not its id (task-e35222e32d3e3b88).
@@ -342,6 +345,7 @@ defmodule BarkparkWeb.Studio.PdsW42HandleInfoWriteSeamTest do
                {"live/studio/desk/pane_component.ex", "{:desk_doc_titles,"},
                {"live/studio/desk/pane_component.ex", "{:desk_list_sort,"},
                {"live/studio/desk/pane_component.ex", "{:desk_pane_failed,"},
+               {"live/studio/desk/pane_component.ex", "{:desk_pane_retry_click,"},
                {"live/studio/desk/pane_component.ex", "{:desk_pane_title,"},
                {"live/studio/desk_live.ex", "{:desk_edit,"},
                {"live/studio/paper_field_block.ex", "{:paper_op,"},

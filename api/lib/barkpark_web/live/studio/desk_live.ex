@@ -818,9 +818,13 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # starts over from the latest read.
   @doc_titles_cap 5_000
   def handle_info({:desk_doc_titles, titles}, socket) when is_map(titles) do
-    known = Map.merge(socket.assigns.doc_titles, titles)
-    known = if map_size(known) > @doc_titles_cap, do: titles, else: known
-    {:noreply, assign(socket, :doc_titles, known)}
+    if is_nil(socket.assigns[:desk_viewer]) do
+      known = Map.merge(socket.assigns.doc_titles, titles)
+      known = if map_size(known) > @doc_titles_cap, do: titles, else: known
+      {:noreply, assign(socket, :doc_titles, known)}
+    else
+      {:noreply, socket}
+    end
   end
 
   # A list pane says which rows a tick or a Shift-click names (`Bulk.pick/2`).

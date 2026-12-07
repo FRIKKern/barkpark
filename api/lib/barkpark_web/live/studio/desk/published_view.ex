@@ -44,6 +44,7 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.RevisionView
+  alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc """
@@ -57,16 +58,18 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
     drawn? = assigns[:editor_view] in [nil, :form | PublishedCanvas.kinds()]
 
     if drawn? and Panes.perspective(assigns[:desk_uri]) == :published do
+      viewer = ViewerClamp.viewer(socket)
       # An unpublish keeps the draft as it is: the editor's flag says it.
       key =
-        {dataset, type, id, doc.doc_id, doc.rev, doc.updated_at, assigns[:editor_has_published]}
+        {dataset, type, id, doc.doc_id, doc.rev, doc.updated_at, assigns[:editor_has_published],
+         viewer}
 
       case assigns[:desk_published_view] do
         %{key: ^key} ->
           socket
 
         _ ->
-          {view, stored} = read(socket, key, doc)
+          {view, stored} = read(socket, key, doc, viewer)
           assign(socket, :desk_published_view, PublishedCanvas.with_html(view, stored, socket))
       end
     else
@@ -95,14 +98,14 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
 
   # The view, and the stored published row (`nil` when there is none). The
   # row is never clamped: a paper's HTML is drawn from it (`PublishedCanvas`).
-  defp read(%{assigns: assigns} = socket, {dataset, type, id, _, _, _, _} = key, doc) do
+  defp read(%{assigns: assigns} = socket, {dataset, type, id, _, _, _, _, _} = key, doc, viewer) do
     opts = ScopeHelpers.scope_opts(socket)
     schema = assigns[:editor_schema]
 
     case Content.get_document(Content.published_id(id), type, dataset, opts) do
       {:ok, %{status: "published"} = stored} ->
         # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
-        pub = ViewerClamp.doc(stored, schema, socket)
+        pub = ViewerClamp.for_viewer(stored, schema, viewer)
 
         {%{
            key: key,
@@ -223,9 +226,8 @@ defmodule BarkparkWeb.Studio.Desk.PublishedView do
   none, the type's "New …" as TanStack's `docTitle` names a document that has
   no version to show.
   """
-  def title(%{desk_published_view: %{published?: true, doc: %{title: title}}})
-      when is_binary(title) and title != "",
-      do: title
+  def title(%{desk_published_view: %{published?: true, doc: %{} = doc}} = assigns),
+    do: DocTitle.header(doc, assigns[:editor_schema])
 
   def title(%{desk_published_view: %{published?: false}} = assigns) do
     type =

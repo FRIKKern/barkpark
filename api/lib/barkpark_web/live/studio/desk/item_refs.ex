@@ -78,6 +78,23 @@ defmodule BarkparkWeb.Studio.Desk.ItemRefs do
 
   def ids(_form, _schema), do: []
 
+  @doc """
+  The document types the reference subfields inside object arrays of `schema`
+  can point at, or `:any` when one names no target type.
+  """
+  @spec target_types(map()) :: MapSet.t(String.t()) | :any
+  def target_types(schema) do
+    fields =
+      for %{"type" => type, "of" => of} <- Map.get(schema, :fields) || [],
+          type in ["arrayOf", "array"],
+          %{"fields" => subfields} <- List.wrap(of),
+          is_list(subfields),
+          %{"type" => "reference"} = field <- subfields,
+          do: field
+
+    Refs.target_types(%{fields: fields})
+  end
+
   defp member([one], _item), do: one
 
   defp member(members, item) when is_list(members),

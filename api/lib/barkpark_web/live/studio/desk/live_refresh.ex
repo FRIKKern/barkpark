@@ -26,11 +26,13 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias Barkpark.Content.Broadcast
   alias BarkparkWeb.Presence
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.Desk.ItemRefs
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PresenceField
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.Tree
+  alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PresenceState
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -130,12 +132,17 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     # seat cut cannot put the old one back after a patch drew the pane anew.
     # A store outage must not crash the desk: skip document pane refreshes when
     # the viewer cannot be asked (matching Retry).
-    {panes, socket} = refresh_panes(socket, panes)
+    {panes, viewer_state, socket} = refresh_panes(socket, panes)
 
     for {id, _pane} <- panes, do: send_update(PaneComponent, id: id, refresh: true)
 
     socket
-    |> then(&if(editor_refers?(&1.assigns, types), do: refresh_editor_refs(&1), else: &1))
+    |> then(
+      &if(editor_refers?(&1.assigns, types),
+        do: refresh_editor_refs(&1, viewer_state),
+        else: &1
+      )
+    )
     |> assign(
       stale: MapSet.new(),
       refresh_timer: nil,
@@ -147,20 +154,34 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     if Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
       case fresh_viewer(socket, "desk refresh") do
         {:ok, viewer} ->
-          {panes, assign_viewer(socket, viewer)}
+          {panes, {:ok, viewer}, assign_viewer(socket, viewer)}
 
         # The store cannot say who the viewer is (it is down). Skip document
         # pane refreshes so no read runs for a viewer not asked; non-doc panes
         # still refresh, and the desk stays mounted.
         :error ->
-          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), socket}
+          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), :error, socket}
       end
     else
-      {panes, socket}
+      {panes, :unasked, socket}
     end
   end
 
-  defp refresh_editor_refs(socket) do
+  defp refresh_editor_refs(socket, :error), do: socket
+
+  defp refresh_editor_refs(socket, :unasked) do
+    case fresh_viewer(socket, "desk refresh") do
+      {:ok, viewer} ->
+        socket
+        |> assign_viewer(viewer)
+        |> refresh_editor_refs({:ok, viewer})
+
+      :error ->
+        socket
+    end
+  end
+
+  defp refresh_editor_refs(socket, {:ok, _viewer}) do
     EditorHost.refs_changed(socket)
   rescue
     e in [DBConnection.ConnectionError, Postgrex.Error] ->
@@ -226,16 +247,19 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp desk_targets(_assigns, _type), do: nil
 
   # The editor's references can point at a changed type: read from the
-  # schema the editor holds.
+  # schema the editor holds (top-level reference fields and reference
+  # subfields inside object arrays).
   defp editor_refers?(%{editor_schema: %{} = schema}, types) do
     MapSet.size(types) > 0 and
-      case Refs.target_types(schema) do
-        :any -> true
-        targets -> not MapSet.disjoint?(targets, types)
-      end
+      (refers_types?(Refs.target_types(schema), types) or
+         refers_types?(ItemRefs.target_types(schema), types))
   end
 
   defp editor_refers?(_assigns, _types), do: false
+
+  defp refers_types?(:any, _types), do: true
+  defp refers_types?(%MapSet{} = targets, types), do: not MapSet.disjoint?(targets, types)
+  defp refers_types?(_targets, _types), do: false
 
   # Another workspace's frame on the shared topic, or a sibling project's
   # document with the same id, is not this desk's (as StudioLive refuses them).
@@ -525,13 +549,10 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   end
 
   # When the page moves to a restricted viewer, drop cached document titles so
-  # pending post-demotion renders never reuse a writer's title via `hint` or
-  # FocusMode breadcrumbs.
+  # pending post-demotion renders never reuse a writer's title via `hint`,
+  # FocusMode breadcrumbs, `desk_gone`, or `page_title`.
   defp assign_viewer(socket, viewer) do
     if viewer != socket.assigns[:desk_viewer] and not is_nil(viewer) do
-      doc_ids =
-        for %{id: id, pane: %{kind: :doc}} <- socket.assigns[:desk_panes] || [], do: id
-
       views =
         Enum.map(socket.assigns[:desk_panes] || [], fn
           %{pane: %{kind: :doc} = pane, node: node} = view ->
@@ -541,13 +562,54 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
             view
         end)
 
+      doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
+      titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
+
+      gone =
+        Map.new(socket.assigns[:desk_gone] || %{}, fn {{type, id}, _title} ->
+          {{type, id}, id}
+        end)
+
       socket
       |> assign(:desk_viewer, viewer)
       |> assign(:desk_panes, views)
-      |> assign(:titles, Map.drop(socket.assigns[:titles] || %{}, doc_ids))
+      |> assign(:titles, titles)
       |> assign(:doc_titles, %{})
+      |> assign(:desk_gone, gone)
+      |> assign_redacted_page_title(views, titles, viewer)
     else
       assign(socket, :desk_viewer, viewer)
+    end
+  end
+
+  defp assign_redacted_page_title(
+         %{assigns: %{desk_tool: :vision}} = socket,
+         _views,
+         _titles,
+         _viewer
+       ),
+       do: socket
+
+  defp assign_redacted_page_title(socket, views, titles, viewer) do
+    case List.last(views) do
+      nil ->
+        socket
+
+      %{index: index, pane: %{kind: :doc}} = last ->
+        title =
+          case socket.assigns do
+            %{active: ^index, editor_doc: %{} = doc} ->
+              schema = socket.assigns[:editor_schema]
+              doc |> ViewerClamp.for_viewer(schema, viewer) |> DocTitle.header(schema)
+
+            _ ->
+              titles[last.id] || last.title
+          end
+
+        assign(socket, :page_title, title)
+
+      last ->
+        assign(socket, :page_title, titles[last.id] || last.title)
     end
   end
 
@@ -572,8 +634,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         assign(socket, :desk_gone, Map.delete(gone, {type, id}))
 
       shown?(socket.assigns.desk_panes, type, id) and missing?(socket, type, id) ->
-        title = get_in(msg, [:doc, :title])
-        title = if is_binary(title) and title != "", do: title, else: id
+        title = gone_title(socket, msg, type, id)
         assign(socket, :desk_gone, Map.put(gone, {type, id}, title))
 
       true ->
@@ -583,6 +644,31 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp shown?(views, type, id),
     do: Enum.any?(views, &(match?(%{pane: %{kind: :doc, id: ^id}}, &1) and doc_type(&1, type)))
+
+  defp gone_title(socket, msg, type, id) do
+    raw_doc = msg[:doc]
+
+    title =
+      case fresh_viewer(socket, "desk delete notice") do
+        {:ok, nil} ->
+          get_in(msg, [:doc, :title])
+
+        {:ok, viewer} when is_map(raw_doc) ->
+          %{dataset: dataset, scope: scope} = socket.assigns
+
+          case Content.resolve_schema(type, dataset, scope) do
+            {:ok, schema} -> ViewerClamp.for_viewer(raw_doc, schema, viewer).title
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+
+    if is_binary(title) and title != "", do: title, else: id
+  rescue
+    _ -> id
+  end
 
   # A followed reference with no `type=` in the URL is matched by id alone.
   defp doc_type(%{pane: pane}, type), do: pane[:untyped] || pane[:type] in [nil, type]
