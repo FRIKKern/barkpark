@@ -107,8 +107,8 @@
       }
     });
     identityObserver.observe(identity, { attributes: true, attributeFilter: ["value"] });
-    if (box.parentNode) {
-      identityObserver.observe(box.parentNode, { childList: true });
+    for (var p = box.parentNode; p && p.nodeType === 1; p = p.parentNode) {
+      identityObserver.observe(p, { childList: true });
     }
   }
 
@@ -132,6 +132,13 @@
       for (var k in early.drafts) {
         if (Object.prototype.hasOwnProperty.call(early.drafts, k)) {
           saveDraft(k, early.drafts[k]);
+        }
+      }
+    }
+    if (early && early.pendingEdited) {
+      for (var p in early.pendingEdited) {
+        if (Object.prototype.hasOwnProperty.call(early.pendingEdited, p)) {
+          pendingEdited[p] = Boolean(early.pendingEdited[p]);
         }
       }
     }
@@ -177,8 +184,10 @@
       var input = box.querySelector("[data-desk-comment-for]");
       var text = box.querySelector("textarea");
       var name = button.getAttribute("data-desk-comment-field");
+      var unboundDraft = !activeKey && !currentField(box) && text ? text.value : "";
       var nextKey = draftKey(box, name);
       if (boundToActive(box, text) && text.value !== "") saveDraft(activeKey, text.value);
+      if (unboundDraft !== "" && !drafts[nextKey]) saveDraft(nextKey, unboundDraft);
       if (box.matches(":popover-open") && activeKey !== nextKey) box.hidePopover();
       activeDoc = docKey(box);
       activeKey = nextKey;

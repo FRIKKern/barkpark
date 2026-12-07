@@ -810,6 +810,14 @@ assert.deepEqual(bubbleSubmits[1], {
       idEl.setAttribute("value", identity);
       idEl.value = identity;
     };
+    const subRafQueue = [];
+    subWin.requestAnimationFrame = (cb) => {
+      subRafQueue.push(cb);
+      return subRafQueue.length;
+    };
+    const flushSubRaf = () => {
+      while (subRafQueue.length) subRafQueue.shift()();
+    };
     return {
       subWin,
       subDoc,
@@ -818,6 +826,7 @@ assert.deepEqual(bubbleSubmits[1], {
       subClick,
       subType,
       subPatchIdentity,
+      flushSubRaf,
       subTitleBtn: subDoc.getElementById("field-comments-title-button"),
       subExcerptBtn: subDoc.getElementById("field-comments-excerpt-button"),
       subComposer: subDoc.getElementById("field-comment-composer"),
@@ -1080,6 +1089,199 @@ assert.deepEqual(bubbleSubmits[1], {
     env.subClick(env.subTitleBtn);
     assert.equal(env.subTextarea.value, "Doc A before adopt", "15h: Doc A draft preserved across stale adoption");
   }
+
+  // 15i. P2-1: Early send + phx:desk:comment-posted BEFORE bp-desk-comments.js loads
+  //      must close popover, clear textarea and draft, restore focus, and never duplicate submit.
+  {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    env.subType("Early sent msg");
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 1, "15i: initial early send submits once");
+    assert.deepEqual(env.subSubmits[0], {
+      _bp_doc: "doc-a",
+      field: "title",
+      message: "Early sent msg",
+    });
+
+    env.subWin.dispatchEvent(
+      new env.subWin.CustomEvent("phx:desk:comment-posted", {
+        detail: { field: "title", identity: "doc-a", message: "Early sent msg" },
+      })
+    );
+    assert.equal(env.subComposer.matches(":popover-open"), false, "15i: early ack closes popover");
+    assert.equal(env.subTextarea.value, "", "15i: early ack clears textarea");
+    assert.equal(
+      env.subTitleBtn.style.getPropertyValue("anchor-name"),
+      "",
+      "15i: early ack clears anchor"
+    );
+    env.flushSubRaf();
+    assert.equal(
+      env.subDoc.activeElement,
+      env.subTitleBtn,
+      "15i: early ack restores focus to field button"
+    );
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "", "15i: reopening Title after comments.js loads shows empty textarea");
+    env.subTextarea.dispatchEvent(
+      new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    );
+    assert.equal(env.subSubmits.length, 1, "15i: zero duplicate submit after comments.js loads");
+  }
+
+  // 15j. P2-1(a): Early send + follow-up edit while pending + early ack preserves follow-up edit
+  //      (both with detail.message and fallback omitting detail.message).
+  for (const includeMessage of [true, false]) {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    env.subType("Early sent msg");
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 1);
+
+    env.subType("Early follow-up edit");
+    assert.equal(env.subDoc.activeElement, env.subTextarea);
+
+    const detail = includeMessage
+      ? { field: "title", identity: "doc-a", message: "Early sent msg" }
+      : { field: "title", identity: "doc-a" };
+    env.subWin.dispatchEvent(new env.subWin.CustomEvent("phx:desk:comment-posted", { detail }));
+    env.flushSubRaf();
+
+    assert.equal(
+      env.subComposer.matches(":popover-open"),
+      true,
+      `15j (msg=${includeMessage}): early ack keeps popover open on follow-up edit`
+    );
+    assert.equal(
+      env.subTextarea.value,
+      "Early follow-up edit",
+      `15j (msg=${includeMessage}): early ack preserves follow-up edit in textarea`
+    );
+    assert.equal(
+      env.subDoc.activeElement,
+      env.subTextarea,
+      `15j (msg=${includeMessage}): early ack does not steal focus`
+    );
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subClick(env.subExcerptBtn);
+    env.subClick(env.subTitleBtn);
+    assert.equal(
+      env.subTextarea.value,
+      "Early follow-up edit",
+      `15j (msg=${includeMessage}): follow-up draft survives adoption and field switch`
+    );
+  }
+
+  // 15k. P2-1(b): Early send + bp-desk-comments.js loads BEFORE ack
+  //      (without follow-up edit, with follow-up edit + detail.message, and fallback omitting detail.message).
+  {
+    // Without follow-up edit:
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    env.subType("Early sent before load");
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 1);
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subWin.dispatchEvent(
+      new env.subWin.CustomEvent("phx:desk:comment-posted", {
+        detail: { field: "title", identity: "doc-a" },
+      })
+    );
+    env.flushSubRaf();
+    assert.equal(env.subComposer.matches(":popover-open"), false, "15k (no edit): ack closes popover");
+    assert.equal(env.subTextarea.value, "", "15k (no edit): ack clears textarea");
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "", "15k (no edit): draft cleared");
+  }
+  for (const scenario of ["edit-before-load-with-msg", "edit-before-load-no-msg", "edit-after-load-no-msg"]) {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    env.subType("Early sent before load");
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 1);
+
+    if (scenario !== "edit-after-load-no-msg") {
+      env.subType("Follow-up after early send");
+    }
+    env.subWin.eval(COMMENTS_SRC);
+    if (scenario === "edit-after-load-no-msg") {
+      env.subType("Follow-up after early send");
+    }
+
+    const detail =
+      scenario === "edit-before-load-with-msg"
+        ? { field: "title", identity: "doc-a", message: "Early sent before load" }
+        : { field: "title", identity: "doc-a" };
+    env.subWin.dispatchEvent(new env.subWin.CustomEvent("phx:desk:comment-posted", { detail }));
+    env.flushSubRaf();
+
+    assert.equal(
+      env.subComposer.matches(":popover-open"),
+      true,
+      `15k (${scenario}): popover stays open on follow-up edit`
+    );
+    assert.equal(
+      env.subTextarea.value,
+      "Follow-up after early send",
+      `15k (${scenario}): follow-up edit preserved via migrated pendingEdited`
+    );
+    env.subClick(env.subExcerptBtn);
+    env.subClick(env.subTitleBtn);
+    assert.equal(
+      env.subTextarea.value,
+      "Follow-up after early send",
+      `15k (${scenario}): follow-up edit preserved in draft cache`
+    );
+  }
+
+  // 15l. P2-2: Retrying a fieldless send by clicking the field's Add comment button
+  //      must bind the field AND retain the pre-script draft (both early-only and full scripts).
+  for (const mode of ["early-only", "both-scripts"]) {
+    const env = createDelayedLoadEnv();
+    // Open Title popover BEFORE either script loads and type a draft:
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, `15l (${mode}): popover opens pre-script`);
+    assert.equal(env.subFieldInput.value, "", `15l (${mode}): field is initially empty`);
+    env.subType("Pre-script draft");
+
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    if (mode === "both-scripts") {
+      env.subWin.eval(COMMENTS_SRC);
+    }
+
+    // Attempt Send (blocked without clearing):
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 0, `15l (${mode}): fieldless Send is blocked`);
+    assert.equal(env.subTextarea.value, "Pre-script draft", `15l (${mode}): blocked Send keeps draft visible`);
+
+    // Click Title Add comment to bind field:
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, `15l (${mode}): composer stays open for Title`);
+    assert.equal(env.subFieldInput.value, "title", `15l (${mode}): composer binds Title`);
+    assert.equal(
+      env.subTextarea.value,
+      "Pre-script draft",
+      `15l (${mode}): binding Title retains pre-script draft`
+    );
+
+    // Next Send submits the preserved draft under field=title:
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 1, `15l (${mode}): retry Send submits once`);
+    assert.deepEqual(env.subSubmits[0], {
+      _bp_doc: "doc-a",
+      field: "title",
+      message: "Pre-script draft",
+    });
+  }
 }
 
 // 16. P3-1: Removing an open composer or closing via toggle disconnects identityObserver cleanly.
@@ -1152,6 +1354,53 @@ assert.deepEqual(bubbleSubmits[1], {
     await Promise.resolve();
     assert.equal(callbackInvocations, callsAfterClose, "P3-1 toggle: identity mutation after close triggers nothing");
     assert.equal(textarea.value, "Draft before removal", "P3-1 toggle: textarea untouched after close");
+
+    // 16c. P3: Removing an outer ancestor panel containing the open composer disconnects identityObserver:
+    dismissComposer();
+    composer.remove();
+    const deskPanel = document.createElement("div");
+    deskPanel.id = "desk-panel";
+    const innerWrapper = document.createElement("div");
+    innerWrapper.innerHTML = composerMarkup("doc-a");
+    deskPanel.appendChild(innerWrapper);
+    document.body.appendChild(deskPanel);
+    composer = document.getElementById("field-comment-composer");
+    identityInput = composer.querySelector("[data-desk-comment-identity]");
+    fieldInput = composer.querySelector("[data-desk-comment-for]");
+    textarea = composer.querySelector("textarea");
+
+    clickButton(titleBtn);
+    typeDraft("Draft inside outer panel");
+    assert.equal(activeObservers.size, 1, "P3 ancestor removal: identityObserver active while open");
+
+    const detachedPanelIdentity = identityInput;
+    deskPanel.remove();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(
+      activeObservers.size,
+      0,
+      "P3 ancestor removal: identityObserver disconnected when outer #desk-panel removed"
+    );
+    const callsAfterPanelRemove = callbackInvocations;
+    detachedPanelIdentity.setAttribute("value", "doc-b");
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(
+      callbackInvocations,
+      callsAfterPanelRemove,
+      "P3 ancestor removal: detached identity mutation triggers zero observer callbacks"
+    );
+
+    // Restore composer directly under body for subsequent tests:
+    const restoreTpl = document.createElement("template");
+    restoreTpl.innerHTML = composerMarkup("doc-a");
+    composer = restoreTpl.content.firstElementChild;
+    document.body.appendChild(composer);
+    identityInput = composer.querySelector("[data-desk-comment-identity]");
+    fieldInput = composer.querySelector("[data-desk-comment-for]");
+    textarea = composer.querySelector("textarea");
   } finally {
     window.MutationObserver = OrigMutationObserver;
   }
