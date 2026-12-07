@@ -32,6 +32,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "./jsdom.mjs";
+import { exitRig, tally } from "../paper-editor/src/__rig.mjs";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
   url: "http://localhost/w/a/p/b/d/production/studio/_desk/post;post-03",
@@ -870,5 +871,6 @@ dialog[open] { display: flex; flex-direction: column; }
   assert.equal(result.closedCleaned, true, "closing dialog cleans up the dialog presence layer");
 }
 
-await verifyDialogFocusAcrossLiveViewDOMPatch();
-console.log("desk presence hints: ok");
+const rig = tally();
+await rig.checkAsync("desk presence hints retain dialog focus across LiveView patches", verifyDialogFocusAcrossLiveViewDOMPatch);
+exitRig(rig.passes, rig.failures);
