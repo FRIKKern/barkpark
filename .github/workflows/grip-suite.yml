@@ -93,13 +93,24 @@ name: Grip suite
 # issue, the same path paper-readers.yml already uses for its own nightly
 # gate.
 
-# Venue (2026-09-05, task-33742276cf0a35b1): push-to-main + nightly; the PR arm is gone
-# (2.7 min per execution, 40 PR runs a fortnight; the issue-filer job below is its reader).
+# Venue (2026-09-05, task-33742276cf0a35b1): push-to-main + nightly; the PR arm was
+# removed on cost (2.7 min per execution, 40 PR runs a fortnight).
+# 2026-12-06: the PR arm is BACK, path-filtered. tooling/grip/screen.mjs is the
+# security screen in front of `sh -c`, and its own tests not running on the PR
+# that changes it is a gate gap — the "crucial" case of the CI-only-when-crucial
+# rule. tooling/pds/** imports that screen, so it is in the filter too. The
+# human-facing issue filer below stays main-only.
 on:
+  pull_request:
+    paths:
+      - "tooling/grip/**"
+      - "tooling/pds/**"
+      - ".github/workflows/grip-suite.yml"
   push:
     branches: [main]
     paths:
       - "tooling/grip/**"
+      - "tooling/pds/**"
       - ".github/workflows/grip-suite.yml"
   schedule:
     - cron: "25 3 * * *"
@@ -226,7 +237,7 @@ jobs:
           exit $status
 
       - name: report failure to a human
-        if: failure()
+        if: failure() && github.event_name != 'pull_request'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CI_FAILURE_KEY: grip-suite

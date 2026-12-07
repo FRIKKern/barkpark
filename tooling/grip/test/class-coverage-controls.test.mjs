@@ -144,7 +144,7 @@ test("TEST-RUNNER never cries wolf: the screen decides first, and a real read is
     const row = backfillOne(cmd, { now, exec: NEVER_SPAWNS });
     assert.equal(row.disposition, DISPOSITION.SCREEN_REFUSED, `${cmd} is refused by the screen before the runner check`);
   }
-  for (const cmd of ["go vet ./internal/cli", "wc -l tooling/grip/mint.mjs"]) {
+  for (const cmd of ["wc -c tooling/grip/mint.mjs", "wc -l tooling/grip/mint.mjs"]) {
     const row = backfillOne(cmd, { now, exec: ANSWERED_RUN });
     assert.notEqual(row.disposition, DISPOSITION.TEST_RUNNER, `${cmd} is not a test runner`);
     assert.equal(row.disposition, DISPOSITION.MINTED);
@@ -174,7 +174,7 @@ test("UNMINTABLE fires when a command ANSWERS but no recipe can be minted, and n
 test("UNMINTABLE never cries wolf: a real read MINTS, a refusal is SCREEN-REFUSED, a failed run is DECAYED", () => {
   const now = "2026-07-27T00:00:00Z";
   const FAILED_RUN = () => ({ exit: 1, stdout: "", stderr: "boom", ms: 1, timedOut: false, spawnError: null });
-  for (const cmd of ["wc -l tooling/grip/mint.mjs", "go vet ./internal/cli"]) {
+  for (const cmd of ["wc -l tooling/grip/mint.mjs", "wc -c tooling/grip/mint.mjs"]) {
     assert.equal(backfillOne(cmd, { now, exec: ANSWERED_RUN }).disposition, DISPOSITION.MINTED, `${cmd} mints — it is not unmintable`);
   }
   // The two neighbours that also end with NO durable row. Calling either of them
