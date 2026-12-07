@@ -553,16 +553,22 @@ async function verifyDialogFocusAcrossLiveViewDOMPatch() {
   const presenceJs = readFileSync(join(assetsDir, "bp-desk-presence.js"), "utf8");
   const htmlAttr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-  const initialOthers = JSON.stringify([P("2", "Grace", 'links[_key=="l1"].note')]);
+  const initialOthers = JSON.stringify([P("2", "Grace", 'links[_key=="a"].note')]);
   const nextOthers = JSON.stringify([
-    P("1", "Ada", 'links[_key=="l1"].url', "#e5484d"),
-    P("2", "Grace", 'links[_key=="l1"].note'),
+    P("1", "Ada", 'links[_key=="a"].url', "#e5484d"),
+    P("2", "Grace", 'links[_key=="a"].note'),
   ]);
   const thirdOthers = JSON.stringify([
-    P("1", "Ada", 'links[_key=="l1"].url', "#e5484d"),
-    P("2", "Grace", 'links[_key=="l1"].note'),
-    P("3", "Alan", 'links[_key=="l1"].extra', "#12a594"),
+    P("1", "Ada", 'links[_key=="a"].url', "#e5484d"),
+    P("2", "Grace", 'links[_key=="a"].note'),
+    P("3", "Alan", 'links[_key=="a"].extra', "#12a594"),
   ]);
+
+  const collidingRowHtml =
+    `<li class="bp-array-row dk-array-row" id="bp-item-links-k-a-dialog-presence-layer" ` +
+    `data-row-key="a-dialog-presence-layer" data-item-path="links[_key==&quot;a-dialog-presence-layer&quot;]">` +
+    `<input type="hidden" name="doc[links][1]._key" value="a-dialog-presence-layer" />` +
+    `<span>Colliding row</span></li>`;
 
   const s0 = `<div id="desk-panes"><section id="desk-pane-2-doc" data-pane="doc:post-03" data-pane-editing data-desk-others="`;
   const s1 = `">
@@ -571,25 +577,25 @@ async function verifyDialogFocusAcrossLiveViewDOMPatch() {
       <form id="editor-form">
         <div class="editor-field field" id="f-links">
           <ol class="bp-array-rows">
-            <li class="bp-array-row dk-array-row" id="link-0" data-row-key="l1" data-item-path="links[_key==&quot;l1&quot;]">
-              <dialog id="link-0-dialog" class="dk-item-dialog" data-desk-item-dialog phx-mounted="[[&quot;ignore_attrs&quot;,{&quot;attrs&quot;:[&quot;open&quot;]}]]" style="width: 400px; height: 220px; padding: 0; position: fixed; top: 40px; left: 40px;">
+            <li class="bp-array-row dk-array-row" id="bp-item-links-k-a" data-row-key="a" data-item-path="links[_key==&quot;a&quot;]">
+              <dialog id="bp-item-links-k-a-dialog" class="dk-item-dialog" data-desk-item-dialog phx-mounted="[[&quot;ignore_attrs&quot;,{&quot;attrs&quot;:[&quot;open&quot;]}]]" style="width: 400px; height: 220px; padding: 0; position: fixed; top: 40px; left: 40px;">
                 <header class="dk-item-head" style="height: 30px;">Head</header>
                 <div id="link-0-body" class="dk-item-body" style="height: 180px; overflow-y: auto;">
-                  <input type="hidden" name="doc[links][0]._key" value="l1" />
+                  <input type="hidden" name="doc[links][0]._key" value="a" />
                   <div class="bp-subfield" id="link-0-url-sub" style="height: 60px;">
-                    <input type="text" id="links[_key==&quot;l1&quot;].url" name="doc[links][0].url" />
+                    <input type="text" id="links[_key==&quot;a&quot;].url" name="doc[links][0].url" />
                   </div>
                   <div style="height: 400px;">spacer</div>
                   <div class="bp-subfield" id="link-0-note-sub" style="height: 60px;">
-                    <input type="text" id="links[_key==&quot;l1&quot;].note" name="doc[links][0].note" />
+                    <input type="text" id="links[_key==&quot;a&quot;].note" name="doc[links][0].note" />
                   </div>
                   <div class="bp-subfield" id="link-0-extra-sub" style="height: 60px;">
-                    <input type="text" id="links[_key==&quot;l1&quot;].extra" name="doc[links][0].extra" />
+                    <input type="text" id="links[_key==&quot;a&quot;].extra" name="doc[links][0].extra" />
                   </div>
                 </div>`;
   const s2 = `</dialog>
-            </li>
-          </ol>
+            </li>`;
+  const s3 = `</ol>
         </div>
       </form>
     </div>
@@ -600,7 +606,7 @@ async function verifyDialogFocusAcrossLiveViewDOMPatch() {
 .presence-hint { position: absolute; pointer-events: auto; }
 dialog[open] { display: flex; flex-direction: column; }
 </style></head><body>
-<div id="phx-root" data-phx-session="s" data-phx-static="st" data-phx-main>${s0}${htmlAttr(initialOthers)}${s1}${s2}</div>
+<div id="phx-root" data-phx-session="s" data-phx-static="st" data-phx-main>${s0}${htmlAttr(initialOthers)}${s1}${s2}${s3}</div>
 <pre id="out">pending</pre>
 <script src="/phoenix_live_view.js"></script>
 <script src="/bp-desk-presence.js"></script>
@@ -623,9 +629,10 @@ dialog[open] { display: flex; flex-direction: column; }
               setTimeout(() => {
                 cb({
                   rendered: {
-                    s: [${JSON.stringify(s0)}, ${JSON.stringify(s1)}, ${JSON.stringify(s2)}],
+                    s: [${JSON.stringify(s0)}, ${JSON.stringify(s1)}, ${JSON.stringify(s2)}, ${JSON.stringify(s3)}],
                     0: ${JSON.stringify(htmlAttr(initialOthers))},
-                    1: ""
+                    1: "",
+                    2: ""
                   },
                   liveview_version: "1.1.0"
                 });
@@ -657,7 +664,7 @@ dialog[open] { display: flex; flex-direction: column; }
     liveSocket.connect();
     await joined;
 
-    const dlg = document.getElementById("link-0-dialog");
+    const dlg = document.getElementById("bp-item-links-k-a-dialog");
     dlg.showModal();
     await wait(50);
     window.BarkparkDeskPresence.draw();
@@ -670,6 +677,7 @@ dialog[open] { display: flex; flex-direction: column; }
     hintBefore.addEventListener("focusout", () => { focusouts++; });
     hintBefore.focus();
     const activeBeforeIsHint = document.activeElement === hintBefore;
+    const layerId = layerBefore && layerBefore.id;
 
     // Presence-only LiveView DOMPatch (another collaborator enters a visible field in the dialog).
     diffHandler({ 0: ${JSON.stringify(htmlAttr(nextOthers))} });
@@ -711,6 +719,36 @@ dialog[open] { display: flex; flex-direction: column; }
       focusouts
     };
 
+    // Third LiveView DOMPatch: append an array row whose user-controlled _key is
+    // "a-dialog-presence-layer" (producing server id "bp-item-links-k-a-dialog-presence-layer"),
+    // then remove it in a subsequent diff. The overlay ID must live in a disjoint
+    // namespace so the row does not collide with the overlay and deletes cleanly.
+    diffHandler({ 2: ${JSON.stringify(collidingRowHtml)} });
+    await wait(50);
+    window.BarkparkDeskPresence.draw();
+    const afterAppendCollidingRow = {
+      rowPresent: !!document.querySelector('li[data-row-key="a-dialog-presence-layer"]'),
+      uniqueRowIdCount: document.querySelectorAll('[id="bp-item-links-k-a-dialog-presence-layer"]').length,
+      sameLayer: dlg.querySelector("[data-desk-presence-dialog-layer]") === layerBefore,
+      activeIsOriginalHint: document.activeElement === hintBefore,
+      blurs,
+      focusouts
+    };
+
+    diffHandler({ 2: "" });
+    await wait(50);
+    window.BarkparkDeskPresence.draw();
+    const afterRemoveCollidingRow = {
+      rowPresent: !!document.querySelector('li[data-row-key="a-dialog-presence-layer"]'),
+      rowByIdPresent: !!document.getElementById("bp-item-links-k-a-dialog-presence-layer"),
+      dialogOpen: dlg.open,
+      sameLayer: dlg.querySelector("[data-desk-presence-dialog-layer]") === layerBefore,
+      sameHint: layerBefore.querySelector(".presence-hint.below") === hintBefore,
+      activeIsOriginalHint: document.activeElement === hintBefore,
+      blurs,
+      focusouts
+    };
+
     dlg.close();
     await wait(50);
     window.BarkparkDeskPresence.draw();
@@ -718,9 +756,12 @@ dialog[open] { display: flex; flex-direction: column; }
 
     document.getElementById("out").textContent = "BP_RESULT=" + JSON.stringify({
       activeBeforeIsHint,
+      layerId,
       immediateAfterPatch,
       afterRedraw,
       afterSiblingPatch,
+      afterAppendCollidingRow,
+      afterRemoveCollidingRow,
       closedCleaned
     });
   } catch (e) {
@@ -782,6 +823,7 @@ dialog[open] { display: flex; flex-direction: column; }
   );
 
   assert.equal(result.activeBeforeIsHint, true, "dialog hint button receives focus before LiveView patch");
+  assert.match(result.layerId, /^bp-desk-presence-dialog-layer-\d+$/, "dialog overlay ID uses disjoint client namespace");
   assert.equal(result.immediateAfterPatch.dialogOpen, true, "dialog stays open across LiveView DOMPatch");
   assert.equal(result.immediateAfterPatch.sameLayer, true, "dialogLayer node survives LiveView DOMPatch");
   assert.equal(result.immediateAfterPatch.sameHint, true, "focused hint button node survives LiveView DOMPatch");
@@ -809,6 +851,22 @@ dialog[open] { display: flex; flex-direction: column; }
   assert.equal(result.afterSiblingPatch.hasFooter, true, "server-added dialog sibling renders normally");
   assert.equal(result.afterSiblingPatch.blurs, 0, "zero blur events across second LiveView DOMPatch");
   assert.equal(result.afterSiblingPatch.focusouts, 0, "zero focusout events across second LiveView DOMPatch");
+
+  assert.equal(result.afterAppendCollidingRow.rowPresent, true, "appended row with _key=a-dialog-presence-layer renders");
+  assert.equal(result.afterAppendCollidingRow.uniqueRowIdCount, 1, "server row id does not collide with dialog overlay id");
+  assert.equal(result.afterAppendCollidingRow.sameLayer, true, "dialogLayer stays intact when row appends");
+  assert.equal(result.afterAppendCollidingRow.activeIsOriginalHint, true, "hint stays focused when row appends");
+  assert.equal(result.afterAppendCollidingRow.blurs, 0, "zero blur events when row appends");
+  assert.equal(result.afterAppendCollidingRow.focusouts, 0, "zero focusout events when row appends");
+
+  assert.equal(result.afterRemoveCollidingRow.rowPresent, false, "deleted row with _key=a-dialog-presence-layer is removed from DOM");
+  assert.equal(result.afterRemoveCollidingRow.rowByIdPresent, false, "no element with deleted row id remains in DOM");
+  assert.equal(result.afterRemoveCollidingRow.dialogOpen, true, "dialog stays open when sibling row is removed");
+  assert.equal(result.afterRemoveCollidingRow.sameLayer, true, "dialogLayer stays intact when sibling row is removed");
+  assert.equal(result.afterRemoveCollidingRow.sameHint, true, "focused hint button stays intact when sibling row is removed");
+  assert.equal(result.afterRemoveCollidingRow.activeIsOriginalHint, true, "focus stays on exact original hint button when sibling row is removed");
+  assert.equal(result.afterRemoveCollidingRow.blurs, 0, "zero blur events when sibling row is removed");
+  assert.equal(result.afterRemoveCollidingRow.focusouts, 0, "zero focusout events when sibling row is removed");
   assert.equal(result.closedCleaned, true, "closing dialog cleans up the dialog presence layer");
 }
 

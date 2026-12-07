@@ -397,9 +397,9 @@
       if (dlg.children[i].hasAttribute("data-desk-presence-dialog-layer")) return dlg.children[i];
     }
     var layer = document.createElement("div");
-    var id = dlg.id ? dlg.id + "-presence-layer" : "dk-presence-dialog-layer-" + ++dialogLayerSeq;
+    var id = "bp-desk-presence-dialog-layer-" + ++dialogLayerSeq;
     while (document.getElementById(id)) {
-      id = (dlg.id || "dk-presence-dialog") + "-presence-layer-" + ++dialogLayerSeq;
+      id = "bp-desk-presence-dialog-layer-" + ++dialogLayerSeq;
     }
     layer.id = id;
     layer.className = "dk-presence-layer";
@@ -407,8 +407,8 @@
     layer.setAttribute("data-desk-presence-dialog-layer", "");
     // Preserve this client-only overlay across LiveView DOMPatch morphs of the
     // open dialog: LiveView's onBeforeNodeDiscarded keeps [data-phx-teleported]
-    // nodes in place, and the unique id prevents morphdom from matching it with
-    // any sibling added by a server patch.
+    // nodes in place, and a disjoint client-only id prevents morphdom from
+    // matching it with any server sibling or user-keyed bp-item-* row.
     var viewEl = dlg.closest && dlg.closest("[data-phx-session]");
     layer.setAttribute("data-phx-teleported", (viewEl && viewEl.id) || "1");
     dlg.appendChild(layer);
