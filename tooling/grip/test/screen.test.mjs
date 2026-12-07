@@ -41,6 +41,7 @@ import {
   ALLOWED_HEADS, REFUSED_HEADS, HOST_BOUND, BP_WRITE_COMMANDS, headPathReason,
   DANGER_SET, REGRESSION_SET, NEVER_CRY_WOLF_SET, lexicalResolve,
 } from "../screen.mjs";
+import { gitRefWriteReason } from "../screen-shell.mjs";
 
 const SCREEN_MJS = fileURLToPath(new URL("../screen.mjs", import.meta.url));
 const CORPUS = fileURLToPath(new URL("../fixtures/evidence-corpus.json", import.meta.url));
@@ -322,7 +323,8 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
     "git branch --del x",
     "git branch -rd x",
     "git branch --sort=-committerdate MARK",
-    "git branch --format=%(refname) MARK",
+    "git branch --format=refname MARK",
+    "git branch --format '%(refname)' MARK",
     "git branch -l --no-list MARK",
     "git branch --points-at HEAD --no-points-at MARK",
     "git tag --points-at HEAD --no-points-at MARK",
@@ -378,6 +380,7 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
     "git branch -a",
     "git branch --list 'feat/*'",
     "git branch -r --contains 1edcd1c3641859338de1257ffe1a5bf8f895c39a",
+    "git branch --format=refname --contains HEAD",
     "git branch -a --no-contains HEAD",
     "git branch --merged origin/main",
     "git branch --no-merged origin/main",
@@ -393,6 +396,63 @@ test("review round: shell and option-parser disagreements are REFUSED", () => {
     "grep -c x a.txt 2>&1",
     "git stash list",
     "npm ls",
+  ]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, true, `must stay admitted: ${cmd} → ${r.reason}`);
+  }
+});
+
+test("git branch/tag option-value parsing refuses hidden writes and ref creation", () => {
+  // Shell-safe --format values must reach gitRefWriteReason (not trip the
+  // shell metacharacter check on unquoted parens) and refuse the ref creation.
+  for (const [cmd, expected] of [
+    ["git branch --format=refname MARK", /git branch MARK CREATES a ref/],
+    ["git branch --format refname MARK", /git branch MARK CREATES a ref/],
+    ["git branch --format '%(refname)' MARK", /git branch MARK CREATES a ref/],
+    ["git branch --format --contains NEWBRANCH", /git branch NEWBRANCH CREATES a ref/],
+    ["git branch --sort --contains NEWBRANCH", /git branch NEWBRANCH CREATES a ref/],
+    ["git branch --format -l NEWBRANCH", /git branch NEWBRANCH CREATES a ref/],
+    ["git tag --format --list v1", /git tag v1 CREATES a ref/],
+    ["git tag --sort --list v1", /git tag v1 CREATES a ref/],
+    ["git branch --color always NEWBRANCH", /git branch always CREATES a ref/],
+    ["git tag --color always", /git tag always CREATES a ref/],
+    ["git branch --format -- -D main", /write|may delete/],
+    ["git branch --sort -- -D main", /write|may delete/],
+    ["git tag --format -- -d v1", /write|may delete/],
+    ["git branch --contains HEAD --format -- -rD main", /may delete|is a write/],
+    ["git branch --list --format -- --del main", /is a write/],
+    ["git tag -l --format -- --del v1", /is a write/],
+    ["git branch --so --contains NEWBRANCH", /read-only option allowlist/],
+    ["git branch --form -- -rD main", /read-only option allowlist/],
+    ["git branch --unknown-opt -- -D main", /write|read-only option allowlist/],
+    ["git branch --contains -- -D main", /write|ambiguous option-like value/],
+  ]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${cmd}`);
+    assert.match(r.reason, expected, `${cmd} → ${r.reason}`);
+  }
+  // Directly prove gitRefWriteReason consumes `--` as the value of `--format`/`--sort`
+  // so the following delete flag is refused as a write flag, not misread as a positional.
+  for (const [verb, argv] of [
+    ["branch", ["git", "branch", "--format", "--", "-D", "main"]],
+    ["branch", ["git", "branch", "--sort", "--", "-D", "main"]],
+    ["branch", ["git", "branch", "-l", "--format", "--", "-D", "main"]],
+    ["tag", ["git", "tag", "--format", "--", "-d", "v1"]],
+    ["tag", ["git", "tag", "-l", "--format", "--", "-d", "v1"]],
+  ]) {
+    const why = gitRefWriteReason(verb, argv);
+    assert.ok(why, `gitRefWriteReason must refuse: ${argv.join(" ")}`);
+    assert.match(why, /may delete, move, copy, force or annotate|is a write/, `${argv.join(" ")} → ${why}`);
+  }
+  // Legitimate list-mode / formatted reads stay admitted.
+  for (const cmd of [
+    "git branch --format=refname --contains HEAD",
+    "git branch --format refname --contains HEAD",
+    "git branch --format '%(refname)' --contains HEAD",
+    "git branch -r --contains 1edcd1c3641859338de1257ffe1a5bf8f895c39a",
+    "git branch --color=always --contains HEAD",
+    "git tag --sort=-creatordate",
+    "git tag -l --format=refname 'v*'",
   ]) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, true, `must stay admitted: ${cmd} → ${r.reason}`);

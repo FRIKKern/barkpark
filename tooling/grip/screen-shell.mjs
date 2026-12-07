@@ -145,38 +145,96 @@ export function dateSetsClock(t) {
 }
 
 const GIT_BRANCH_WRITE_LONG = [
-  "--delete", "--move", "--copy", "--edit-description", "--set-upstream-to", "--unset-upstream",
-  "--force", "--create-reflog", "--track", "--annotate", "--sign", "--message", "--file", "--local-user",
-  "--no-list", "--no-points-at",
+  "--delete", "--move", "--copy", "--edit-description", "--set-upstream-to", "--set-upstream", "--unset-upstream",
+  "--force", "--create-reflog", "--track", "--recurse-submodules", "--annotate", "--sign", "--message", "--file",
+  "--local-user", "--edit", "--trailer", "--cleanup", "--verify", "--no-list", "--no-points-at",
 ];
 
-// Filter options that force `git branch` into list mode (so a commit/object
-// argument or pattern never creates a ref). `--sort` and `--format` do NOT
-// force list mode and stay excluded. (`git tag` still requires `-l`/`--list`
-// per GIT_SUBVERB_GUARDS.)
-const GIT_BRANCH_LIST_FILTER = /^--(?:(?:no-)?(?:contains|merged)|points-at)(?:=|$)/;
+// Read-only `git branch` / `git tag` options classified per Git's parse-options.c:
+// `bool` (no value), `optarg` (optional `=value` only; never consumes next token),
+// `value` (mandatory value; consumes next token verbatim when no `=`), and
+// `filter` (commit/object filter; forces `branch` into list mode).
+const GIT_REF_READ_OPTS = {
+  branch: {
+    bool: new Set(["--list", "--all", "--remotes", "--verbose", "--quiet", "--ignore-case", "--omit-empty", "--show-current", "--no-color", "--no-column", "--no-abbrev", "--no-verbose", "--no-quiet", "--no-ignore-case", "--no-omit-empty"]),
+    optarg: new Set(["--color", "--column", "--abbrev"]),
+    value: new Set(["--format", "--sort"]),
+    filter: new Set(["--contains", "--no-contains", "--merged", "--no-merged", "--points-at"]),
+    short: /^-[arvqil]+$/,
+  },
+  tag: {
+    bool: new Set(["--list", "--ignore-case", "--omit-empty", "--no-color", "--no-column", "--no-ignore-case", "--no-omit-empty"]),
+    optarg: new Set(["--color", "--column"]),
+    value: new Set(["--format", "--sort"]),
+    filter: new Set(["--contains", "--no-contains", "--merged", "--no-merged", "--points-at"]),
+    short: /^-(?:[il]+(?:n\d*)?|n\d*)$/,
+  },
+};
 
 /** `git branch|tag` writes in every spelling, or null. */
 export function gitRefWriteReason(verb, argv) {
-  // The exact GIT_WRITE_FLAGS list missed `--del x` (an abbreviation), `-rd x`
-  // (a cluster) and the plainest write of all, `git branch NAME`. A branch/tag
-  // READ lists, so a positional is admitted only when a list-mode flag
-  // (`--list`/`-l`, or a `git branch` commit/object filter like `--contains`/
-  // `--merged`/`--points-at`) appears before `--`.
+  // Parse options sequentially like Git's parse-options.c and fail closed on
+  // any unknown or abbreviated option so a value-taking flag (`--format`/`--sort`)
+  // cannot swallow `--` (hiding `-D` past a false boundary) or swallow a list
+  // flag (`--contains`/`--list`) and leave a positional creating a ref.
   if (verb !== "branch" && verb !== "tag") return null;
-  const rest = argv.slice(argv.indexOf(verb) + 1);
-  const dashDash = rest.indexOf("--");
-  const opts = dashDash >= 0 ? rest.slice(0, dashDash) : rest;
-  const longWrite = opts.find((t) => abbreviatedLongFlag(t, GIT_BRANCH_WRITE_LONG));
-  if (longWrite) return `git ${verb} ${longWrite} is a write`;
-  const readCluster = (t) => (verb === "branch" ? /^-[avr]+$/ : /^-n\d*$/).test(t);
-  const cluster = opts.find((t) => /^-[A-Za-z]+$/.test(t) && /[dDmMcCfuasn]/.test(t.slice(1)) && !readCluster(t));
-  if (cluster) return `git ${verb} ${cluster} may delete, move, copy, force or annotate`;
-  const listing = opts.some(
-    (t) => t === "--list" || /^-[A-Za-z]*l/.test(t) || (verb === "branch" && GIT_BRANCH_LIST_FILTER.test(t)),
-  );
-  const positional = rest.find((t, i) => (dashDash >= 0 && i > dashDash) || (t !== "--" && !t.startsWith("-")));
-  if (positional && !listing) return `git ${verb} ${positional} CREATES a ref — only a --list pattern is a read`;
+  const at = argv.indexOf(verb);
+  if (at < 0) return null;
+  const spec = GIT_REF_READ_OPTS[verb];
+  const rest = argv.slice(at + 1);
+  let afterDashDash = false;
+  let listing = false;
+  let positional = null;
+  for (let i = 0; i < rest.length; i++) {
+    const t = rest[i];
+    if (afterDashDash || !t.startsWith("-") || t === "-") {
+      positional ??= t;
+      continue;
+    }
+    if (t === "--") {
+      afterDashDash = true;
+      continue;
+    }
+    if (t.startsWith("--")) {
+      if (abbreviatedLongFlag(t, GIT_BRANCH_WRITE_LONG)) return `git ${verb} ${t} is a write`;
+      const eq = t.indexOf("=");
+      const name = eq >= 0 ? t.slice(0, eq) : t;
+      const hasInline = eq >= 0;
+      if (spec.bool.has(name)) {
+        if (hasInline) return `git ${verb} ${t} is not on the read-only option allowlist`;
+        if (name === "--list") listing = true;
+      } else if (spec.optarg.has(name)) {
+        // PARSE_OPT_OPTARG accepts `=value` only; never consumes rest[i + 1].
+      } else if (spec.value.has(name)) {
+        if (!hasInline) {
+          if (i + 1 >= rest.length) return `git ${verb} ${name} is missing its value`;
+          i++;
+        }
+      } else if (spec.filter.has(name)) {
+        if (verb === "branch") listing = true;
+        if (!hasInline) {
+          if (i + 1 < rest.length) {
+            if (rest[i + 1].startsWith("-")) return `git ${verb} ${name} has an ambiguous option-like value ${rest[i + 1]}`;
+            i++;
+          } else if (verb === "branch" && name === "--points-at") {
+            return `git ${verb} ${name} is missing its value`;
+          }
+        }
+      } else {
+        return `git ${verb} ${t} is not on the read-only option allowlist`;
+      }
+      continue;
+    }
+    if (spec.short.test(t)) {
+      if (t.includes("l")) listing = true;
+      continue;
+    }
+    if (/^-[A-Za-z]+$/.test(t) && /[dDmMcCfuastFeEv]/.test(t.slice(1))) {
+      return `git ${verb} ${t} may delete, move, copy, force or annotate`;
+    }
+    return `git ${verb} ${t} is not on the read-only option allowlist`;
+  }
+  if (positional !== null && !listing) return `git ${verb} ${positional} CREATES a ref — only a --list pattern is a read`;
   return null;
 }
 
