@@ -178,10 +178,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
         end
       end)
 
-    if has_hmac? do
-      {:hmac, hmac_overlap}
-    else
-      {:visible, visible_child_overlap(old_item, new_item)}
+    cond do
+      has_hmac? -> {:hmac, hmac_overlap}
+      restricted_child_diff?(old_bi, old_prefix, new_item, raw_item, tags) -> {:hmac, 0}
+      true -> {:visible, visible_child_overlap(old_item, new_item)}
     end
   end
 
@@ -363,29 +363,25 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
          Enum.any?(extract_restricted_tags(shallow_tags) || [], &is_binary/1))
   end
 
-  defp restricted_diff(raw_map, clamped_map) when is_map(raw_map) and is_map(clamped_map) do
-    Enum.reduce(raw_map, %{}, fn {k, raw_v}, acc ->
-      case Map.fetch(clamped_map, k) do
-        :error ->
-          Map.put(acc, k, raw_v)
+  defp restricted_child_diff?(old_bi, old_prefix, new_item, raw_item, tags) do
+    old_full = is_map(tags) && get_in(tags, [:base_tags, old_prefix])
+    old_rest = is_map(tags) && extract_restricted_tags(get_in(tags, [:shallow_tags, old_prefix]))
 
-        {:ok, clamped_v} when raw_v == clamped_v ->
-          acc
+    old_child? =
+      is_list(old_full) and is_binary(Enum.at(old_full, old_bi)) and
+        not (is_list(old_rest) and is_binary(Enum.at(old_rest, old_bi)))
 
-        {:ok, clamped_v} when is_map(raw_v) and is_map(clamped_v) ->
-          sub = restricted_diff(raw_v, clamped_v)
-          if map_size(sub) == 0, do: acc, else: Map.put(acc, k, sub)
+    new_child? =
+      is_map(raw_item) and
+        restricted_diff(raw_item, new_item) != shallow_restricted_diff(raw_item, new_item)
 
-        {:ok, _clamped_v} ->
-          Map.put(acc, k, raw_v)
-      end
-    end)
+    old_child? or new_child?
   end
 
-  defp shallow_restricted_diff(raw_map, clamped_map)
+  defp restricted_diff(raw_map, clamped_map, skip_children? \\ false)
        when is_map(raw_map) and is_map(clamped_map) do
     Enum.reduce(raw_map, %{}, fn {k, raw_v}, acc ->
-      if child_array?(raw_v) do
+      if skip_children? and child_array?(raw_v) do
         acc
       else
         case Map.fetch(clamped_map, k) do
@@ -396,7 +392,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
             acc
 
           {:ok, clamped_v} when is_map(raw_v) and is_map(clamped_v) ->
-            sub = shallow_restricted_diff(raw_v, clamped_v)
+            sub = restricted_diff(raw_v, clamped_v, skip_children?)
             if map_size(sub) == 0, do: acc, else: Map.put(acc, k, sub)
 
           {:ok, _clamped_v} ->
@@ -405,6 +401,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
       end
     end)
   end
+
+  defp shallow_restricted_diff(raw_map, clamped_map),
+    do: restricted_diff(raw_map, clamped_map, true)
 
   defp child_array?([]), do: true
   defp child_array?(list) when is_list(list), do: Enum.all?(list, &is_map/1)

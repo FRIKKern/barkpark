@@ -6655,4 +6655,443 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     assert ctrl_restored.desk_viewer == nil
     assert ctrl_restored.editor_form["rows"] == [row_a, row_b_edited, row_d]
   end
+
+  test "P2 #35: shared shallow HMAC with differing full HMAC on child-private rows fails closed on direct merge and LiveView rebase, while unique parent child change preserves held edit",
+       c do
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
+
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_shared_shallow_#{n}"
+    doc_id = "dhr-p2-shared-shallow-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Shared Shallow HMAC #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "label", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    group_a = %{
+      "public" => "Same",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret A"}]
+    }
+
+    group_b = %{
+      "public" => "Same",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret B"}]
+    }
+
+    group_c = %{
+      "public" => "Same",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret C"}]
+    }
+
+    group_b_edited = %{
+      "public" => "Edited B",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret B"}]
+    }
+
+    vis_same = %{"public" => "Same", "entries" => [%{"label" => "Same Child"}]}
+    vis_edited_b = %{"public" => "Edited B", "entries" => [%{"label" => "Same Child"}]}
+    vis2 = [vis_same, vis_same]
+
+    # 1. Direct unit checks: `[A, B] -> [A, C]` with private values only in child rows.
+    #    A, B, and C all share the exact same shallow own-field HMAC, while B and C carry
+    #    differing full HMACs. Neither `ListMerge.merge_list/6` nor `map_rebased_indices/5`
+    #    may attach B's held edit to C.
+    salt = :crypto.strong_rand_bytes(32)
+
+    pair_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list([group_a, group_b], vis2, salt)},
+      shallow_tags: %{["groups"] => RowDigest.shallow_tag_list([group_a, group_b], vis2, salt)},
+      local_base_indices: %{["groups"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    assert RowMatcher.map_rebased_indices(vis2, vis2, [group_a, group_c], ["groups"], pair_tags) ==
+             %{0 => 0}
+
+    direct_merged =
+      ListMerge.merge_list(
+        [group_a, group_c],
+        vis2,
+        [vis_same, vis_edited_b],
+        vis2,
+        ["groups"],
+        pair_tags
+      )
+
+    assert Enum.find(direct_merged, &(&1["entries"] == group_a["entries"])) == group_a
+    assert Enum.find(direct_merged, &(&1["entries"] == group_c["entries"])) == group_c
+
+    refute Enum.any?(
+             direct_merged,
+             &(&1["public"] == "Edited B" and &1["entries"] == group_c["entries"])
+           )
+
+    # Also verify non-unique shallow restricted-own HMAC (`br == tr`) cannot bypass full-tag mismatch.
+    shared_rest_a = Map.put(group_a, "own_secret", "Shared Own Secret")
+    shared_rest_b = Map.put(group_b, "own_secret", "Shared Own Secret")
+    shared_rest_c = Map.put(group_c, "own_secret", "Shared Own Secret")
+
+    shared_rest_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list([shared_rest_a, shared_rest_b], vis2, salt)},
+      shallow_tags: %{
+        ["groups"] => RowDigest.shallow_tag_list([shared_rest_a, shared_rest_b], vis2, salt)
+      },
+      local_base_indices: %{["groups"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    assert RowMatcher.map_rebased_indices(
+             vis2,
+             vis2,
+             [shared_rest_a, shared_rest_c],
+             ["groups"],
+             shared_rest_tags
+           ) == %{0 => 0}
+
+    shared_rest_merged =
+      ListMerge.merge_list(
+        [shared_rest_a, shared_rest_c],
+        vis2,
+        [vis_same, vis_edited_b],
+        vis2,
+        ["groups"],
+        shared_rest_tags
+      )
+
+    assert Enum.find(shared_rest_merged, &(&1["entries"] == shared_rest_a["entries"])) ==
+             shared_rest_a
+
+    assert Enum.find(shared_rest_merged, &(&1["entries"] == shared_rest_c["entries"])) ==
+             shared_rest_c
+
+    refute Enum.any?(
+             shared_rest_merged,
+             &(&1["public"] == "Edited B" and &1["entries"] == shared_rest_c["entries"])
+           )
+
+    # 2. LiveView `:doc_updated` + promotion for `[A, B] -> [A, C]`.
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Shared Shallow HMAC",
+          "content" => %{"groups" => [group_a, group_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Shared Shallow HMAC",
+          "content" => %{"groups" => [group_a, group_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form:
+            Map.put(state.socket.assigns.editor_form, "groups", [group_a, group_b_edited]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    demoted_html = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+    refute inspect(demoted[:editor_form]) =~ "Secret"
+    refute demoted_html =~ "Secret"
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Shared Shallow HMAC",
+          "content" => %{"groups" => [group_a, group_c]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    remote_html = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+    assert after_remote.desk_row_tags.local_base_indices[["groups"]] == [0, :new]
+    assert after_remote.desk_row_tags.remote_base_indices[["groups"]] == MapSet.new([1])
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+    refute inspect(after_remote.editor_form) =~ "Secret"
+    refute remote_html =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    restored_groups = restored.editor_form["groups"]
+
+    assert Enum.find(restored_groups, &(&1["entries"] == group_a["entries"])) == group_a
+    assert Enum.find(restored_groups, &(&1["entries"] == group_c["entries"])) == group_c
+
+    refute Enum.any?(
+             restored_groups,
+             &(&1["public"] == "Edited B" and &1["entries"] == group_c["entries"])
+           )
+
+    # 3. Positive control: unique parent whose child row changed remotely still matches by
+    #    its unique shallow HMAC and preserves the held parent edit on both direct merge and
+    #    LiveView `:doc_updated` + promotion.
+    GenServer.stop(view.pid)
+
+    unique_a = %{
+      "public" => "Alpha",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret A"}]
+    }
+
+    unique_b = %{
+      "public" => "Beta",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret B"}]
+    }
+
+    unique_b_remote = %{
+      "public" => "Beta",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret B Updated"}]
+    }
+
+    unique_b_edited = %{
+      "public" => "Beta Edited",
+      "entries" => [%{"label" => "Same Child", "secret" => "Secret B"}]
+    }
+
+    vis_unique_a = %{"public" => "Alpha", "entries" => [%{"label" => "Same Child"}]}
+    vis_unique_b = %{"public" => "Beta", "entries" => [%{"label" => "Same Child"}]}
+    vis_unique_b_edited = %{"public" => "Beta Edited", "entries" => [%{"label" => "Same Child"}]}
+    vis_unique = [vis_unique_a, vis_unique_b]
+
+    unique_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["groups"] => RowDigest.tag_list([unique_a, unique_b], vis_unique, salt)},
+      shallow_tags: %{
+        ["groups"] => RowDigest.shallow_tag_list([unique_a, unique_b], vis_unique, salt)
+      },
+      local_base_indices: %{["groups"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    assert RowMatcher.map_rebased_indices(
+             vis_unique,
+             vis_unique,
+             [unique_a, unique_b_remote],
+             ["groups"],
+             unique_tags
+           ) == %{0 => 0, 1 => 1}
+
+    assert ListMerge.merge_list(
+             [unique_a, unique_b_remote],
+             vis_unique,
+             [vis_unique_a, vis_unique_b_edited],
+             vis_unique,
+             ["groups"],
+             unique_tags
+           ) == [
+             unique_a,
+             %{
+               "public" => "Beta Edited",
+               "entries" => [%{"label" => "Same Child", "secret" => "Secret B Updated"}]
+             }
+           ]
+
+    ctrl_doc_id = "dhr-p2-shared-shallow-ctrl-#{n}"
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => ctrl_doc_id,
+          "title" => "Shared Shallow Ctrl",
+          "content" => %{"groups" => [unique_a, unique_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(ctrl_doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(ctrl_doc_id),
+          "title" => "Shared Shallow Ctrl",
+          "content" => %{"groups" => [unique_a, unique_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, ctrl_view, _} = live(c.conn, "#{c.base}/#{type};#{ctrl_doc_id}")
+    assert eventually(fn -> has_element?(ctrl_view, "[data-pane-editing] #editor-form") end)
+
+    ctrl_initial_doc = :sys.get_state(ctrl_view.pid).socket.assigns.editor_doc
+
+    :sys.replace_state(ctrl_view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form:
+            Map.put(state.socket.assigns.editor_form, "groups", [unique_a, unique_b_edited]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(ctrl_view.pid, {
+      :document_changed,
+      %{type: type, doc_id: ctrl_doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(ctrl_view.pid, :desk_refresh)
+    _ = render(ctrl_view)
+
+    {:ok, ctrl_rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(ctrl_doc_id),
+          "title" => "Shared Shallow Ctrl",
+          "content" => %{"groups" => [unique_a, unique_b_remote]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    send(ctrl_view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: ctrl_rev2_doc,
+        rev: ctrl_rev2_doc.rev,
+        event_id: (Map.get(ctrl_initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(ctrl_view)
+    ctrl_after_remote = :sys.get_state(ctrl_view.pid).socket.assigns
+    assert ctrl_after_remote.desk_row_tags.local_base_indices[["groups"]] == [0, 1]
+
+    promote!(c)
+
+    send(ctrl_view.pid, {
+      :document_changed,
+      %{type: type, doc_id: ctrl_doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(ctrl_view.pid, :desk_refresh)
+    _ = render(ctrl_view)
+
+    ctrl_restored = :sys.get_state(ctrl_view.pid).socket.assigns
+    assert ctrl_restored.desk_viewer == nil
+
+    assert ctrl_restored.editor_form["groups"] == [
+             unique_a,
+             %{
+               "public" => "Beta Edited",
+               "entries" => [%{"label" => "Same Child", "secret" => "Secret B Updated"}]
+             }
+           ]
+  end
 end

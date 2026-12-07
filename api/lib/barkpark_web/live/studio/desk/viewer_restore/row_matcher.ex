@@ -275,6 +275,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
     tagged? = is_list(b_tags) and is_list(t_tags)
     b_vis_counts = if tagged?, do: Enum.frequencies(base_list)
     t_vis_counts = if tagged?, do: Enum.frequencies(target_list)
+    shallow_counts = shallow_tag_counts(b_shallow, t_shallow)
 
     raw_by_t =
       for ti <- rem_t, into: %{} do
@@ -287,11 +288,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
             b_item = Enum.at(base_list, bi)
             bt = is_list(b_tags) && Enum.at(b_tags, bi)
             bs = is_list(b_shallow) && Enum.at(b_shallow, bi)
-            bonus = tag_match_bonus(bt, tt, bs, ts)
+            bonus = tag_match_bonus(bt, tt, bs, ts, shallow_counts)
 
             ambiguous_tag_mismatch? =
               tagged? and bonus == 0.0 and (is_binary(bt) or is_binary(tt)) and bt != tt and
-                (Map.get(b_vis_counts, b_item, 0) > 1 or Map.get(t_vis_counts, t_item, 0) > 1)
+                (Map.get(b_vis_counts, b_item, 0) > 1 or Map.get(t_vis_counts, t_item, 0) > 1 or
+                   shared_shallow_tag?(bs, ts, shallow_counts))
 
             sim =
               if ambiguous_tag_mismatch?,
@@ -337,17 +339,40 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   defp has_tag_conflict?(_rem_b, _rem_t, _b_tags, _t_tags), do: false
 
-  defp tag_match_bonus(bt, tt, _bs, _ts) when is_binary(bt) and bt == tt, do: 5000.0
+  defp shallow_tag_counts(b_sh, t_sh) when is_list(b_sh) and is_list(t_sh) do
+    {RowDigest.tag_counts(RowDigest.extract_own_tags(b_sh)),
+     RowDigest.tag_counts(RowDigest.extract_own_tags(t_sh)),
+     RowDigest.tag_counts(RowDigest.extract_restricted_tags(b_sh)),
+     RowDigest.tag_counts(RowDigest.extract_restricted_tags(t_sh))}
+  end
 
-  defp tag_match_bonus(_bt, _tt, {bo, br}, {to, tr}) do
+  defp shallow_tag_counts(_b_sh, _t_sh), do: nil
+
+  defp tag_match_bonus(bt, tt, _bs, _ts, _counts) when is_binary(bt) and bt == tt, do: 5000.0
+
+  defp tag_match_bonus(_bt, _tt, {bo, br}, {to, tr}, {b_own, t_own, b_rest, t_rest}) do
     cond do
-      is_binary(bo) and bo == to -> 2500.0
-      is_binary(br) and br == tr -> 2000.0
+      unique_tag?(bo, to, b_own, t_own) -> 2500.0
+      unique_tag?(br, tr, b_rest, t_rest) -> 2000.0
       true -> 0.0
     end
   end
 
-  defp tag_match_bonus(_bt, _tt, _bs, _ts), do: 0.0
+  defp tag_match_bonus(_bt, _tt, _bs, _ts, _counts), do: 0.0
+
+  defp unique_tag?(b_tag, t_tag, b_counts, t_counts),
+    do: is_binary(b_tag) and b_tag == t_tag and b_counts[b_tag] == 1 and t_counts[t_tag] == 1
+
+  defp shared_shallow_tag?({bo, br}, {to, tr}, {b_own, t_own, b_rest, t_rest}) do
+    shared_tag?(bo, to, b_own, t_own) or shared_tag?(br, tr, b_rest, t_rest)
+  end
+
+  defp shared_shallow_tag?(_bs, _ts, _counts), do: false
+
+  defp shared_tag?(b_tag, t_tag, b_counts, t_counts),
+    do:
+      is_binary(b_tag) and b_tag == t_tag and
+        ((b_counts[b_tag] || 0) > 1 or (t_counts[t_tag] || 0) > 1)
 
   # When a list was shortened (deletion occurred), NEVER break an exact content-similarity
   # tie between multiple base rows via index bias unless a preference (locally edited base row
