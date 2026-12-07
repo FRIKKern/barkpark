@@ -111,6 +111,34 @@ node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
 
 Up to 40 parts, a new part is its folder and a changeset. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
 
+## React
+
+Button, text field, select, dialog, menu and tabs are available from
+`@barkpark/barkui/react`. The components render UI SDK's light-DOM elements.
+Compose them with the same slots and native controls shown in each part's
+`example.html`. React 19 passes refs and native custom-event handlers such as
+`onaction` to those elements.
+
+Build BarkUI before importing its generated styles in an app:
+
+```tsx
+import '@barkpark/barkui/tokens.css'
+import '@barkpark/barkui/styles.css'
+import { Button } from '@barkpark/barkui/react'
+
+export function SaveDraft({ save }: { save: () => void }) {
+  return (
+    <Button onaction={save}>
+      <button type="button" data-slot="button" data-variant="solid">Save draft</button>
+    </Button>
+  )
+}
+```
+
+The showroom opens on the React face of these six parts. Use **Face** to
+switch to Web in the same view. Both faces use the same markup examples,
+styles and proof lights.
+
 ## When BarkUI leaves home
 
 BarkUI grows up inside Barkpark for now. What holds it here, what would make it leave and what would move are in [0007](docs/decisions/0007-incubated-in-barkpark.md).

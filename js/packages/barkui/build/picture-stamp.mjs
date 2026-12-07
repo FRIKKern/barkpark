@@ -39,7 +39,7 @@ export function readPending(path = pendingPath) {
   return { stamp, task, lines: lines.length }
 }
 
-const SHARED = ['css/base.css', 'build/page.mjs', 'build/showroom.mjs', 'build/showroom.css', 'build/controls.mjs', 'build/sheet-waits.mjs', 'build/pictures.mjs']
+const SHARED = ['css/base.css', 'build/page.mjs', 'build/showroom.mjs', 'build/showroom.css', 'build/controls.mjs', 'build/react-face.mjs', 'react/components.mjs', 'build/sheet-waits.mjs', 'build/pictures.mjs']
 
 /** Every file the stamp reads, as [name, path]: the pictured part's folder, then the shared files and the sheet. */
 export function stampedFiles(partsDir = defaultParts) {

@@ -81,7 +81,7 @@ function partSection(part, ctx) {
     ${lights(part, ctx)}
     ${waits(part, ctx.proof)}
   </header>
-  <div class="sr-stage" data-part="${name}" data-surface="base">
+  <div class="sr-stage" data-part="${name}" data-surface="base"${json.react ? ' data-react-face=""' : ''}>
 ${part.example}
   </div>
   <details class="sr-source"><summary>Markup: parts/${name}/example.html</summary><pre><code>${esc(part.example)}</code></pre></details>
@@ -114,6 +114,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
     <p>${parts.length} part${parts.length === 1 ? '' : 's'} on UI SDK ${esc(uiSdkVersion)}. ${run}</p>
   </div>
   <form class="sr-controls" data-controls hidden aria-label="View">
+    ${parts.some((p) => p.json.react) ? radios('face', 'Face', ['react', 'web'], 'react') : ''}
     ${radios('skin', 'Skin', skins, skins[0])}
     ${radios('scheme', 'Scheme', ['light', 'dark', 'system'], 'system')}
     ${radios('surface', 'Surface', SURFACES, 'base')}

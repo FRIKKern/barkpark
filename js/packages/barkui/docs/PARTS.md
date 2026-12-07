@@ -7,7 +7,8 @@ Private; not published.
 
 ```
 parts/<name>/
-  part.json     name (= folder), family, element, imports, summary; optional paint (selector -> variable
+  part.json     name (= folder), family, element, imports, summary; optional react (true when the
+                part has a React face); optional paint (selector -> variable
                 per property: a wrong entry turns "every skin" off, and with none the trace still holds every
                 colour to one skin variable); optional textOnly (selectors of controls that draw no
                 boundary, such as a ghost button); optional layers (each box the part opens in the top
@@ -58,6 +59,11 @@ neither base.css nor a part mixes a tint of its own.
   network request, a step (5s) or part (120s for each part running at the same time) past its time
   limit, or more parts than one CI job holds (see "How many parts the check holds"). `node check/run.mjs
   --group k --parts …` is one CI job: it checks only that group's parts, on the page built from all of them.
+- For a part with a React face, the showroom renders the nodes of `example.html` through the
+  package's React components before registering UI SDK. It compares the full node tree and
+  attributes with the printed markup. The browser check reads the React face in every view and
+  runs the same press and accessibility steps on the Web face. The no-script check reads the
+  printed example. Both faces show the same lights from that run.
 - `pnpm run check:selftest` plants breaks in a scratch copy of a part and fails unless the check fails
   for the right reason, naming the planted control. One plant per reading; plants on different controls
   share a run. Breaks in paint go in through a sheet only the selftest can add
