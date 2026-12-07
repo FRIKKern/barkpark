@@ -21,8 +21,7 @@
 //            base ground (the hairline alone is 1.01:1 there on two dark
 //            skins). Its muted and selected fills keep base's lightness offsets
 //            from the ground, its muted-foreground is walked until it reads at
-//            4.5:1 on that muted fill, and its control edge until 3:1 on the
-//            ground; every other role is base's.
+//            4.5:1 on that muted fill; every other role starts from base's.
 //   inverse  the other mode's base, role for role: a dark band on a light page
 //            and a light band on a dark page, in the skin's own designed values.
 //            (The BarkUI base uses the ink as the ground instead; the other
@@ -104,6 +103,7 @@ const DARK_SUNKEN_STEP = 1.05; // a dark sunken ground off base; its rim does th
 const RIM_STEP = 1.25; // a sunken well's inset rim off the base ground it is cut into
 const SOFT_STEP = 1.1; // a tone's soft fill off its ground: visibly tinted
 const SOFT_CHROMA = 0.06; // a soft fill's OKLCH chroma, where the gamut allows it
+const INPUT_AIM = 3.03; // leave room for the browser to round to 8-bit sRGB
 const DEPTH_STEP = { light: { up: 0.02, down: 0.022 }, dark: { up: 0.045, down: 0.02 } };
 const DARK_FLOOR = 0.145;
 
@@ -320,7 +320,6 @@ export function surfaceValues(base, raisedGround) {
       background: sunkGround,
       muted: sunkMuted,
       "muted-foreground": walkTo(b["muted-foreground"], sunkMuted, 4.5),
-      input: walkTo(b.input, sunkGround, 3),
       // The inset rim that marks the well: the hairline, walked off the base
       // ground the well is cut into until it stands RIM_STEP:1 there.
       rim: walkTo(b.border, b.background, RIM_STEP, textSide(b.background)),
@@ -332,10 +331,15 @@ export function surfaceValues(base, raisedGround) {
     const rMuted = atL(b.muted, L(rg) + offset("muted"));
     const raised = {
       ...b, background: rg, muted: rMuted, "muted-foreground": walkTo(b["muted-foreground"], rMuted, 4.5),
-      input: walkTo(b.input, rg, 3), ...tonesOn(b, rg),
+      ...tonesOn(b, rg),
     };
     const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true) };
-    for (const s of Object.keys(out)) out[s] = { ...withStates(out[s], `${mode}/${s}`), depth: depths(out[s].background, mode) };
+    for (const [s, surface] of Object.entries(out)) {
+      const depth = depths(surface.background, mode);
+      const grounds = [surface.background, ...Object.values(depth)];
+      const input = walkTo(surface.input, grounds, INPUT_AIM, textSide(surface.background));
+      out[s] = { ...withStates(surface, `${mode}/${s}`), depth, input };
+    }
     const grounds = Object.values(out).flatMap((x) => [x.background, ...Object.values(x.depth)]);
     const ring = ringOf(b["ring-border"], b.ring, grounds);
     for (const x of Object.values(out)) x["ring-border"] = ring;

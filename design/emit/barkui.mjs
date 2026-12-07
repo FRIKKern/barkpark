@@ -125,10 +125,9 @@ export const BARKUI_NAMES = [
   ["--ui-border", "border"],
   // The edge of anything a person operates (outlined button, text field,
   // select, checkbox), so it must stand at 3:1 on the ground (WCAG 1.4.11);
-  // --ui-border stays the hairline for dividers and panel outlines. Studio's
-  // field edge is the hairline (1.01 to 1.34:1), so the edge takes the nearest
-  // slot that clears 3:1 on the base, raised and sunken grounds of every skin:
-  // fg-dim, Studio's dim neutral (3.84 to 5.28:1), still far quieter than text.
+  // --ui-border is the hairline for dividers and panel outlines. The control
+  // edge starts from Studio's dim neutral. Its lightness moves only where a
+  // surface's ground or depth needs more contrast (barkui-surfaces.mjs).
   ["--ui-input", "studioChrome.fg-dim"],
   // One colour per skin, its primary slot (the skin file's own colour; the
   // neutral skin's is its ink), draws the main action, the focus ring and the

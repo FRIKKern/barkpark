@@ -23,6 +23,11 @@ const GROWN = /a reader put a child into (\S+)/
 /** The rows, each with the surface it names (none: every surface's run holds it) and its plant. */
 const SURFACE_ROWS = {
   'a label gone on raised': { on: 'raised', css: '.sr-stage[data-surface="raised"] #button-secondary { --bark-button-fg: var(--bark-button-bg); }', holds: both(new RegExp(`on raised: .*${DRAWN} at button#button-secondary`)) },
+  'the Charple dark raised frame matches its ground': {
+    on: 'raised',
+    css: 'html[data-skin="charple"][data-color-scheme="dark"] { --bark-raised-input: var(--bark-raised-background); }',
+    holds: says('schemes', /charple dark on raised: control boundary 1\.00:1 at button#button-after "Duplicate"/),
+  },
   'a label gone on inverse': { on: 'inverse', css: '.sr-stage[data-surface="inverse"] #button-secondary { --bark-button-fg: var(--bark-button-bg); }', holds: both(new RegExp(`on inverse: .*${DRAWN} at button#button-secondary`)) },
   'a second skin short on inverse': { on: 'inverse', css: 'html[data-skin="evergreen"][data-color-scheme="dark"] .sr-stage[data-surface="inverse"] [data-demo-label] { color: var(--ui-border); }', holds: says('schemes', /evergreen dark on inverse: drawn text [\d.]+:1 at span/) },
   'a placeholder on another ground stays red': { on: 'sunken', css: '#button-ph-other { background: var(--ui-primary); }', holds: says('skins', /on sunken: drawn text [\d.]+:1 at input#button-ph-other ""::placeholder/) },

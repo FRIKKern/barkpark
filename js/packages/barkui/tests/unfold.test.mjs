@@ -17,6 +17,7 @@ import { EVERY_RUN_ROWS, STATE_CASES, SURFACE_CASES, SURFACE_PLANTS, UNFOLDED_RO
 const ONE_CASE = {
   surfaces: [
     'a label gone on raised',
+    'the Charple dark raised frame matches its ground',
     'a label gone on inverse',
     'a second skin short on inverse',
     'a placeholder on another ground stays red',

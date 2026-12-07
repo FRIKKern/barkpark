@@ -286,11 +286,12 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 // Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
 // read from the module, so a rename on either side reds this test.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
+// The control edge starts at Studio's dim foreground. The depth test below
+// checks its contrast because BarkUI can adjust it for the surface it sits on.
 const BARKUI_SOURCES = {
   "--ui-background": "--bg",
   "--ui-foreground": "--text",
   "--ui-border": "--border",
-  "--ui-input": "--fg-dim",
   "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
   "--bark-selected": "--bg-accent",
@@ -938,29 +939,25 @@ test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
 
 // The control edge (--ui-input): the edge of anything a person operates, an
 // outlined button, a text field, a select, a checkbox. It must stand at 3:1
-// against the ground it sits on (WCAG 1.4.11), on every surface, and stay
-// clearly quieter than text: the foreground's contrast is at least 1.5 times
-// the edge's, so a field is not drawn in ink. --ui-border stays the hairline.
-test("BarkUI sheet: the control edge stands at 3:1 on every surface and stays quieter than text", () => {
-  const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
-  assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
-  const themes = barkuiSkins();
-  const rules = cssRules(sheet.build(themes));
-  let checked = 0;
-  for (const { name } of themes) {
-    const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
-    for (const mode of ["light", "dark"])
-      for (const s of SURFACES) {
-        const get = (r) => arms(v[`--bark-${s}-${r}`])[mode];
-        const at = `${name}/${mode}/${s}`;
-        const edge = contrast(get("input"), get("background"));
-        const text = contrast(get("foreground"), get("background"));
-        assert.ok(edge >= 3, `${at}: --ui-input is ${edge.toFixed(2)}:1 on its ground, under 3`);
-        assert.ok(text >= 1.5 * edge, `${at}: --ui-input ${edge.toFixed(2)}:1 is too close to the foreground's ${text.toFixed(2)}:1`);
-        checked++;
-      }
-  }
-  assert.equal(checked, themes.length * 2 * SURFACES.length);
+// against the painted ground at every depth (WCAG 1.4.11) and stay quieter
+// than text. The foreground's contrast is at least 1.5 times the edge's.
+test("BarkUI sheet: the control edge stands at 3:1 on every surface and depth and stays quieter than text", (t) => {
+  const misses = [], readings = [];
+  eachSurface((at, _mode, _surface, get) => {
+    const input = paint(get("input")), foreground = paint(get("foreground"));
+    const grounds = [["background", "ground"], ...DEPTHS.map(([n, k]) => [`depth-${k}`, `depth ${n}`])];
+    for (const [role, label] of grounds) {
+      const ground = paint(get(role));
+      const edge = contrast(input, ground), text = contrast(foreground, ground);
+      const row = `${at} on ${label}: --ui-input is ${edge.toFixed(4)}:1`;
+      readings.push({ row, edge });
+      if (edge < 3) misses.push(`${row}, needs 3:1`);
+      if (text < 1.5 * edge) misses.push(`${row}, too close to the foreground's ${text.toFixed(2)}:1`);
+    }
+  });
+  const weakest = readings.reduce((a, b) => b.edge < a.edge ? b : a);
+  t.diagnostic(`${readings.length} readings, weakest ${weakest.row}`);
+  assert.deepEqual(misses, []);
 });
 
 // A Barkpark theme is one rule under both namings, data-skin and Studio's
