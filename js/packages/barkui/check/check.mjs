@@ -45,7 +45,8 @@ function variableNames() {
 // every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with
 // the folder. Without it, every part is read, on the page of every folder. Each part's lights use a copy of that
 // page with the other stages hidden but the one that follows it (check/part-page.mjs). The original page is used
-// to check for paint from the hidden stages (check/stage-overlap.mjs).
+// to check for paint from the hidden stages (check/stage-overlap.mjs) when both wide and phone views are read.
+// A selftest with fewer lights can request that full comparison with `checkOverlap: true`.
 export async function runCheck(o = {}) {
   const { dir = partsDir, out = outDir, proofFile = proofPath, log = console.log, plantCss = '', names = null } = o
   if (!names) return readParts(o)
@@ -75,7 +76,7 @@ export async function runCheck(o = {}) {
 
 // `sheet` and `every` (runCheck, given `names`): the barkui.css of the page of every part, which the page read loads
 // in place of its own, and every part in it, each read alone and held to its section there (sameAsShipped).
-async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES, sheet = null, every = null } = {}) {
+async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, only = LIGHT_NAMES, checkOverlap = false, log = console.log, surfaces = true, motion = true, states = true, plantCss = '', names = null, viewPages = VIEW_PAGES, sheet = null, every = null } = {}) {
   // A refusal by the wall anywhere in this run (check/acts.mjs), a timer's or a listener's too, is an error of the run.
   const before = refusals().length
   let built
@@ -144,6 +145,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
   // Parts run AT_ONCE at a time, each in its own pages of the one browser, lightest first (check/jobs.mjs startOrder),
   // so a job's heaviest part starts last, as the others end; each part's lines print together when it ends, and
   // proof.json keeps the parts in folder order.
+  const wide = only.includes('skins') || only.includes('schemes')
   const checkPart = async (part) => {
     const lines = []
     const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
@@ -159,7 +161,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
     try {
       await limit((async () => {
         if (only.includes('pressed')) ({ light: lights.pressed, steps } = await pressed(ctx, part, skins))
-        if (only.includes('skins') || only.includes('schemes')) {
+        if (wide) {
           const looks = await skinsAndSchemes(ctx, part, skins, viewPages)
           viewsLine = looks.views
           Object.assign(lights, { skins: looks.skins, schemes: looks.schemes })
@@ -169,7 +171,9 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
         }
         if (only.includes('phone')) lights.phone = await phone(ctx, part, skins, viewPages)
         if (only.includes('noscript')) lights.noscript = await noscript(ctx, part)
-        overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
+        if (checkOverlap || (wide && only.includes('phone'))) {
+          overlap = await stageOverlap({ browser, part: part.name, url: pathToFileURL(built.file).href, errors: ctx.errors }, order, skins)
+        }
       })(), PART_MS, `part ${part.name}`)
     } catch (e) {
       ctx.errors.push(String(e.message).split('\n')[0])

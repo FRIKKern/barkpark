@@ -14,7 +14,7 @@ const OTHER = 'other-button'
 
 /** Runs a job of `names` (the button alone) over a folder of the button, a copy of it (OTHER, which follows it on the
     page of every part) and the copies `more`. `plant` changes the copy `at` and `plantCss` styles the page. */
-async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names = ['button'], plantCss = '') {
+async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names = ['button'], { plantCss = '', checkOverlap = false } = {}) {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-time-case-'))
   try {
     const dir = join(scratch, 'parts')
@@ -23,7 +23,7 @@ async function job(plant = () => {}, only = ONLY, more = [], at = OTHER, names =
     plant(join(dir, at))
     const logs = []
     const out = join(scratch, 'out')
-    const { ok, proof } = await runCheck({ dir, out, proofFile: join(scratch, 'proof.json'), names, only, plantCss, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
+    const { ok, proof } = await runCheck({ dir, out, proofFile: join(scratch, 'proof.json'), names, only, plantCss, checkOverlap, surfaces: false, motion: false, states: false, log: (l) => logs.push(l) })
     let html = ''
     try {
       html = readFileSync(join(out, 'index.html'), 'utf8')
@@ -50,7 +50,7 @@ async function readsOverlap() {
   z-index: 100;
   pointer-events: none;
 }`
-  const { ok, proof, logs } = await job(() => {}, ONLY, ['aa-button'], OTHER, ['aa-button', 'button'], css)
+  const { ok, proof, logs } = await job(() => {}, ONLY, ['aa-button'], OTHER, ['aa-button', 'button'], { plantCss: css, checkOverlap: true })
   const earlier = proof?.parts?.['aa-button']
   const next = proof?.parts?.button
   return (
