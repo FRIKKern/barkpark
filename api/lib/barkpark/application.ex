@@ -21,6 +21,11 @@ defmodule Barkpark.Application do
     # every deployment that has not opted in.
     _ = Barkpark.Mailer.from()
 
+    # The sandbox host family (BarkparkWeb.SandboxHost): an explicit
+    # BARKPARK_SANDBOX_HOST that doesn't parse, or a family holding the Studio
+    # host, refuses the boot here. Warnings for the softer cases.
+    _ = BarkparkWeb.SandboxHost.boot_check!()
+
     # Same FAIL-CLOSED contract, the gh-9531 RESIDUALS
     # (task-eeabfd9bf3ed8371): two more HOST deployment values that used to be
     # compile-time module attributes. A malformed ANTHROPIC_API_URL would
