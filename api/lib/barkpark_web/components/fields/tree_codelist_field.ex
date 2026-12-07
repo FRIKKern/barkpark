@@ -520,7 +520,7 @@ defmodule BarkparkWeb.Components.Fields.TreeCodelistField do
                 aria-selected={row.aria_selected}
                 aria-expanded={row.aria_expanded}
                 data-code={row.code}
-                data-depth={row.depth}
+                data-level={row.depth}
                 data-selected={row.data_selected}
                 data-matched={row.data_matched}
                 style={row.style}
