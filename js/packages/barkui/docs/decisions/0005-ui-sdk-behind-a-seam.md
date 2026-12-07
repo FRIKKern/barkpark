@@ -3,27 +3,35 @@
 
 Date: 2026-11-18 · Status: accepted
 
-```
-app ──► @barkpark/barkui ──► @ui-sdk/web, @ui-sdk/core (one exact version)
-        the only importer
-```
+Keeping UI SDK imports behind BarkUI lets apps keep using BarkUI's names between SDK releases.
+Revisit the exact pin when UI SDK promises compatible minor versions.
 
-## Context
+BarkUI parts list local behavior names in `part.json`. The `sdk/` directories for action, form, navigation
+and overlay hold registrations shared by Web and React. The asset reader owns SDK CSS and source paths.
+The `&ui-sdk` catalog entry in [pnpm-workspace.yaml](../../../../pnpm-workspace.yaml) holds the exact
+version both SDK packages use. The lockfile records both.
 
-When this was decided, UI SDK was a beta: the version pinned then was `0.1.0-beta.10`. A beta can change its names and behaviour between versions, and a change that lands in every app at once would break them all at once.
+The BarkUI CI plan runs `node js/packages/barkui/check/sdk-imports.mjs` on every PR and main push.
+It rejects literal SDK package references in tracked and new unignored source files outside the named
+seams. Markdown and the package-manager pin and lockfile can cite the SDK. Imports from computed
+strings are outside this static check.
 
-## Decision
+## Upgrade drill
 
-- `package.json` pins `@ui-sdk/core` and `@ui-sdk/web` to one exact version, never a range.
-- This package is the only place in Barkpark that imports UI SDK. Apps will import BarkUI, never UI SDK.
-- A new UI SDK version is a change of its own: the check runs on it, and the showroom's lights go stale until it passes, because the UI SDK version is part of what every light rests on.
+1. In a clean branch, change only the `&ui-sdk` version in the workspace catalog. From `js/`, run
+   `pnpm install --lockfile-only --no-frozen-lockfile` and `pnpm install --frozen-lockfile`.
+   Check that the lockfile resolves both SDK packages to the candidate version.
+2. From the repo root, run `node js/packages/tui-kit/gen.mjs` and
+   `node js/packages/barkui/build/status.mjs`. The showroom proof goes stale when the installed
+   version changes.
+3. From `js/`, run `pnpm --filter @barkpark/barkui test` and
+   `pnpm --filter @barkpark/barkui run build`. Run the Chromium showroom check on the candidate.
+   Update the affected seam for changes in upstream module paths. Treat failed keyboard, paint,
+   or layout proofs as upgrade blockers. Retake stale showroom pictures with
+   `node build/pictures.mjs` from `js/packages/barkui/` after the browser proof passes, then repeat the tests.
+4. For a rehearsal, restore the catalog, lockfile, generated TUI data, README and showroom pictures. Run
+   `pnpm install --frozen-lockfile` and repeat the fast tests and TUI drift check on the original pin.
 
-Planned, not built: a test that fails when an app file imports UI SDK directly.
-
-## What would change it
-
-UI SDK reaching a stable release with a promise of compatible minor versions; then a range may replace the exact pin.
-
-## Considered
-
-- **Apps use UI SDK directly.** Rejected: every upgrade would touch every app.
+On 2026-12-07, the drill moved both packages from `0.1.0-beta.10` to `0.1.0-beta.12`. The old
+proof went stale. The build, Chromium button proof and fast tests with retaken pictures passed.
+Restored `0.1.0-beta.10`.

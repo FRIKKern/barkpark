@@ -2,7 +2,7 @@
   "name": "autocomplete",
   "family": "form",
   "element": "ui-autocomplete",
-  "imports": ["@ui-sdk/web/field", "@ui-sdk/web/autocomplete"],
+  "imports": ["field", "autocomplete"],
   "summary": "An editor's link box: typing in it opens the page addresses that hold the typed text over the page, with an empty line when nothing matches; the arrows move the highlight while focus stays in the box, Enter takes the highlighted address into the box, and Escape closes the list with the typed text kept, so any address may be written. The box is shown with text, with focus, invalid, read-only and disabled.",
   "layers": [
     { "box": "#autocomplete-link-content", "open": { "click": "#autocomplete-link-input", "keys": ["d"] }, "close": { "keys": ["Backspace", "Escape"] } }

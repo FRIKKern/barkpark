@@ -3,7 +3,7 @@
   "family": "navigation",
   "element": "ui-command",
   "imports": [
-    "@ui-sdk/web/command"
+    "command"
   ],
   "summary": "The editor's command palette: a search box over the editor's commands in two groups, filtered by what is typed, with an empty line when nothing matches; the list scrolls past 18rem. Focus stays in the search box; the arrows move the highlight and pass over the disabled Image, and Enter runs the highlighted command. Shown at rest, highlighted, disabled and pending (its action still running), filtered, and with nothing matching.",
   "textOnly": [
