@@ -52,6 +52,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   # The snapshots read to credit authors (TanStack's SNAPSHOTS).
@@ -148,7 +149,17 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
          HistoryPanel.tab(pane) == :review do
       revisions = (assigns[:desk_history] && assigns.desk_history[:revisions]) || []
       published = assigns[:desk_published] && assigns.desk_published.doc
-      shown = compare(assigns, published, revisions)
+
+      # A viewer's diff is drawn redacted, every version in it: the cached
+      # published read may predate a seat cut (task-a22c68296c66f720).
+      [doc, published | revisions] =
+        ViewerClamp.docs(
+          [assigns.editor_doc, published | revisions],
+          assigns[:editor_schema],
+          socket
+        )
+
+      shown = compare(%{assigns | editor_doc: doc}, published, revisions)
       assign(socket, :desk_review, Map.put(shown, :titles, titles(socket, shown.changes)))
     else
       assign(socket, :desk_review, nil)
