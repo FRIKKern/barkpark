@@ -85,28 +85,67 @@ function snap([n, i, pin]) {
 }
 
 /** Runs in the check's world: the stage as data, one line per element (its attributes, checked, indeterminate,
-    value, its children and its own text), so the check can tell that a drive left it as it found it. */
-function stage([n]) {
+    value, its children and its own text). For a held press also read the driven item's roving group and focus. */
+function stage([n, pressed]) {
   const root = document.querySelector(`[data-part="${n}"]`)
-  return [root, ...root.querySelectorAll('*')].map((el) => ({
-    at: window.__barkCheck.describe(el),
-    is: JSON.stringify([
-      [...el.attributes].map((a) => `${a.name}=${a.value}`).sort(),
-      el.checked ?? null, el.indeterminate ?? null, el.localName === 'input' || el.localName === 'textarea' || el.localName === 'select' ? el.value : null,
-      [...el.childNodes].map((c) => (c.nodeType === 3 ? `#${c.data}` : c.nodeName)),
-    ]),
-  }))
+  const els = [root, ...root.querySelectorAll('*')]
+  const groupFor = (el) => el?.parentElement?.closest(
+    '[role="toolbar"], [role="radiogroup"], [role="tablist"], [role="menu"], [role="menubar"], [role="listbox"], [role="tree"], [role="grid"], [role="treegrid"]'
+  )
+  const item = els[pressed]?.closest('[tabindex]')
+  const group = groupFor(item)
+  let roving = null
+  if (group && root.contains(group) && !item.closest('[inert]')) {
+    const members = [...group.querySelectorAll('*')].filter((x) => groupFor(x) === group && !x.closest('[inert]') && !x.matches(':disabled'))
+    const stops = members.filter((x) => x.tabIndex >= 0)
+    if (stops.length === 1 && stops[0].getAttribute('tabindex') === '0') {
+      roving = {
+        group: els.indexOf(group),
+        item: els.indexOf(item),
+        stop: els.indexOf(stops[0]),
+        parked: members.filter((x) => x.getAttribute('tabindex') === '-1').map((x) => els.indexOf(x)),
+        focused: item === document.activeElement,
+      }
+    }
+  }
+  return {
+    roving,
+    lines: els.map((el) => ({
+      at: window.__barkCheck.describe(el),
+      is: JSON.stringify([
+        [...el.attributes].map((a) => `${a.name}=${a.value}`).sort(),
+        el.checked ?? null, el.indeterminate ?? null, el.localName === 'input' || el.localName === 'textarea' || el.localName === 'select' ? el.value : null,
+        [...el.childNodes].map((c) => (c.nodeType === 3 ? `#${c.data}` : c.nodeName)),
+      ]),
+    })),
+  }
+}
+
+/** The only two tabindex changes a held press can leave: the group's Tab stop moved to the item it focused. */
+function movedTabStop(before, held, after) {
+  if (!before || !held?.focused || !after) return []
+  const { group, item, stop } = before
+  const moved = (r) => r.group === group && r.item === item && r.stop === item && r.parked.includes(stop)
+  return before.parked.includes(item) && moved(held) && moved(after) ? [stop, item] : []
 }
 
 /** What a drive left changed: the first element whose line differs, in plain words, or null. */
-function leftChanged(before, after) {
-  if (before.length !== after.length) return `the stage holds ${after.length} elements after it where it held ${before.length}`
-  const k = before.findIndex((b, i) => b.is !== after[i].is)
-  if (k < 0) return null
-  const [was, now] = [JSON.parse(before[k].is), JSON.parse(after[k].is)]
+function leftChanged(before, after, held) {
+  if (before.lines.length !== after.lines.length) return `the stage holds ${after.lines.length} elements after it where it held ${before.lines.length}`
+  const moved = movedTabStop(before.roving, held, after.roving)
   const names = ['attributes', 'checked', 'indeterminate', 'value', 'children and text']
-  const what = names.filter((_, i) => JSON.stringify(was[i]) !== JSON.stringify(now[i]))
-  return `${after[k].at} is left with other ${what.join(', ')} (${what.map((w) => JSON.stringify(now[names.indexOf(w)])).join('; ')}, was ${what.map((w) => JSON.stringify(was[names.indexOf(w)])).join('; ')})`
+  for (const [i, b] of before.lines.entries()) {
+    const a = after.lines[i]
+    if (b.is === a.is) continue
+    const [was, now] = [JSON.parse(b.is), JSON.parse(a.is)]
+    if (moved.includes(i)) {
+      was[0] = was[0].filter((a) => !a.startsWith('tabindex='))
+      now[0] = now[0].filter((a) => !a.startsWith('tabindex='))
+    }
+    const changed = names.flatMap((_, k) => JSON.stringify(was[k]) !== JSON.stringify(now[k]) ? [k] : [])
+    if (changed.length) return `${a.at} is left with other ${changed.map((k) => names[k]).join(', ')} (${changed.map((k) => JSON.stringify(now[k])).join('; ')}, was ${changed.map((k) => JSON.stringify(was[k])).join('; ')})`
+  }
+  return null
 }
 
 /** Runs in the check's world: which checkboxes and radios of the stage are checked; given that list, puts them back
@@ -165,7 +204,9 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
     }
     await rest()
     const ticks = mode === 'checked' ? await page.barkCheck(checks, [part.name]) : null
-    const found = await page.barkCheck(stage, [part.name])
+    const stageArgs = mode === MODES.active ? [part.name, el] : [part.name]
+    const found = await page.barkCheck(stage, stageArgs)
+    let heldRoving = null
     const before = await page.barkCheck(snap, [part.name, el])
     let down = false
     try {
@@ -201,6 +242,7 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
         continue
       }
       const now = await page.barkCheck(snap, [part.name, el])
+      if (down && found.roving) heldRoving = (await page.barkCheck(stage, stageArgs)).roving
       await pointTo(page, 0, 0)
       if (down) await pointerUp(page)
       down = false
@@ -231,9 +273,9 @@ export async function realStates(page, part, { skin, settle, title, entries, pai
       await pointTo(page, 0, 0)
       if (down) await pointerUp(page)
       if (ticks) await page.barkCheck(checks, [part.name, ticks])
-      // A drive is judged, not kept: what the check put back (what is checked) and nothing else may differ.
+      // Only a held press can leave the group's Tab stop on the item it focused.
       await rest()
-      const left = leftChanged(found, await page.barkCheck(stage, [part.name]))
+      const left = leftChanged(found, await page.barkCheck(stage, stageArgs), heldRoving)
       if (left) fails.push(`${said}: ${left}; a judged ${mode.replace(' ', ' and ')} must leave the stage as it found it, and the check puts back only what is checked`)
     }
   }

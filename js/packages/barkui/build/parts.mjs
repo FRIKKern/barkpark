@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lintDemo } from './demo-lint.mjs'
+import { hasBehavior } from '../sdk/registrations.mjs'
 
 export const REQUIRED_FILES = ['part.json', 'part.css', 'example.html', 'press.mjs']
 // Optional: demo.mjs, bundled into the showroom when present: `export default function (root)`,
@@ -46,6 +47,9 @@ function readPart(dir, name) {
   for (const [key, type] of Object.entries(JSON_FIELDS)) {
     const ok = type === 'array' ? Array.isArray(json[key]) : typeof json[key] === type && json[key].trim() !== ''
     if (!ok) throw new Error(`${where}: part.json needs "${key}" (${type})`)
+  }
+  for (const name of json.imports) {
+    if (!hasBehavior(name)) throw new Error(`${where}: part.json imports unknown BarkUI behavior ${JSON.stringify(name)}; use a name from sdk/`)
   }
   if (json.react !== undefined && typeof json.react !== 'boolean')
     throw new Error(`${where}: part.json "react" must be a boolean`)

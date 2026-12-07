@@ -2,7 +2,7 @@
   "name": "checkbox",
   "family": "form",
   "element": "ui-checkbox",
-  "imports": ["@ui-sdk/web/checkbox", "@ui-sdk/web/field"],
+  "imports": ["checkbox", "field"],
   "summary": "A choice a person checks or unchecks, its box and its words one control: unchecked, checked and mixed, read-only, disabled, and invalid in a field with its error.",
   "textOnly": ["[data-slot=\"checkbox\"]"],
   "notCovered": [

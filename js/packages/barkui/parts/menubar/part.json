@@ -2,7 +2,7 @@
   "name": "menubar",
   "family": "overlay",
   "element": "ui-menubar",
-  "imports": ["@ui-sdk/web/menubar", "@ui-sdk/web/menu"],
+  "imports": ["menubar", "menu"],
   "summary": "An app's top row of menus at one Tab stop: Left and Right move between the File, Edit and disabled Share triggers, Down or Enter opens a menu over the page at its first item, Right in an open menu opens the next one, and Escape closes it with focus back on its trigger; the disabled Share takes focus, says it is disabled and opens nothing.",
   "layers": [
     { "box": "#menubar-file-content", "open": { "click": "#menubar-file-trigger" }, "close": { "leave": true, "keys": ["Escape"] } },
