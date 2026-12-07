@@ -69,6 +69,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
   alias BarkparkWeb.Studio.StudioLive.Handlers.Scope
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
+  alias BarkparkWeb.Studio.StudioLive.Path, as: StudioPath
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
@@ -378,15 +379,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         other -> other
       end
 
-    desk_changes =
-      case assigns[:desk_changes] do
-        %{fields: %MapSet{} = fields} = ch ->
-          %{ch | fields: filter_readable_keys(fields, schema, viewer, owner_id)}
-
-        other ->
-          other
-      end
-
     socket
     |> assign(
       editor_doc: doc,
@@ -395,7 +387,6 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       editor_store_doc: store_doc,
       published_doc: published_doc,
       desk_published: desk_published,
-      desk_changes: desk_changes,
       object_dialog: nil,
       content_preview_rendered: nil,
       editor_remote_history: nil,
@@ -405,12 +396,20 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       editor_unsaved_bases:
         filter_readable_map(assigns[:editor_unsaved_bases], schema, viewer, owner_id),
       editor_held_paths:
-        filter_readable_map(assigns[:editor_held_paths], schema, viewer, owner_id),
+        filter_readable_held_paths(assigns[:editor_held_paths], schema, viewer, owner_id),
       editor_rt_clash: filter_readable_map(assigns[:editor_rt_clash], schema, viewer, owner_id),
       editor_rt_held: filter_readable_map(assigns[:editor_rt_held], schema, viewer, owner_id),
+      editor_rt_held_raw:
+        filter_readable_map(assigns[:editor_rt_held_raw], schema, viewer, owner_id),
+      editor_rt_log: filter_readable_map(assigns[:editor_rt_log], schema, viewer, owner_id),
       editor_rt_plain_wrote:
-        filter_readable_map(assigns[:editor_rt_plain_wrote], schema, viewer, owner_id)
+        filter_readable_map(assigns[:editor_rt_plain_wrote], schema, viewer, owner_id),
+      editor_clash_fields:
+        filter_readable_list(assigns[:editor_clash_fields], schema, viewer, owner_id),
+      editor_text_paused:
+        filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
     )
+    |> ReviewChanges.recompute_changes(viewer)
     |> clamp_editor_blocks(doc)
     |> TextConfirmed.redrawn(socket)
   end
@@ -493,20 +492,213 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
   defp filter_readable_map(other, _schema, _viewer, _owner_id), do: other
 
-  defp readable_key?({:lost, key}, schema, viewer, owner_id),
-    do: readable_key?(key, schema, viewer, owner_id)
+  defp filter_readable_held_paths(%{} = map, schema, viewer, owner_id) do
+    Map.filter(map, fn {k, path} ->
+      readable_key?(k, schema, viewer, owner_id) and
+        (not is_list(path) or path == [] or readable_key?(path, schema, viewer, owner_id))
+    end)
+  end
 
-  defp readable_key?(key, schema, viewer, owner_id) when is_binary(key) do
-    top = key |> String.split([".", "["], parts: 2) |> hd()
+  defp filter_readable_held_paths(other, _schema, _viewer, _owner_id), do: other
 
-    top_ok? = Map.has_key?(Envelope.redact(%{top => ""}, schema, viewer, owner_id), top)
-    top_ok? and (key == top or Envelope.field_readable?(schema, key, viewer))
+  defp filter_readable_list(list, schema, viewer, owner_id) when is_list(list) do
+    Enum.filter(list, &readable_key?(&1, schema, viewer, owner_id))
+  end
+
+  defp filter_readable_list(other, _schema, _viewer, _owner_id), do: other
+
+  defp readable_key?(key, schema, %CallerContext{} = viewer, owner_id) do
+    fields = schema_fields(schema)
+
+    case normalize_key_segments(key, fields) do
+      {:ok, segments} ->
+        if not viewer.is_admin and encrypted_on_path?(segments, fields) do
+          false
+        else
+          probe = build_visibility_probe(segments, fields)
+          redacted = Envelope.redact(probe, schema, viewer, owner_id)
+          probe_kept?(redacted, segments)
+        end
+
+      :error ->
+        false
+    end
   end
 
   defp readable_key?(_key, _schema, _viewer, _owner_id), do: false
 
+  defp normalize_key_segments({tag, inner}, fields) when tag in [:lost, :rt, :text],
+    do: normalize_key_segments(inner, fields)
+
+  defp normalize_key_segments({list, _row_key, leaf}, fields)
+       when is_binary(list) and is_binary(leaf),
+       do: normalize_key_segments(list <> leaf, fields)
+
+  defp normalize_key_segments(path, fields) when is_list(path) and path != [] do
+    path
+    |> Enum.reduce_while({:ok, []}, fn
+      seg, {:ok, acc} when is_integer(seg) ->
+        {:cont, {:ok, acc}}
+
+      {:key, id}, {:ok, acc} when is_binary(id) ->
+        {:cont, {:ok, acc}}
+
+      seg, {:ok, acc} when is_binary(seg) and seg != "" ->
+        cond do
+          seg =~ ~r/\A\d+\z/ ->
+            {:cont, {:ok, acc}}
+
+          String.contains?(seg, ["[", "]", "."]) ->
+            case parse_input_segments(seg, fields) do
+              {:ok, parsed} -> {:cont, {:ok, Enum.reverse(parsed, acc)}}
+              :error -> {:halt, :error}
+            end
+
+          true ->
+            {:cont, {:ok, [seg | acc]}}
+        end
+
+      _other, _acc ->
+        {:halt, :error}
+    end)
+    |> case do
+      {:ok, [_ | _] = rev} -> {:ok, Enum.reverse(rev)}
+      _ -> :error
+    end
+  end
+
+  defp normalize_key_segments(key, fields) when is_binary(key) and key != "",
+    do: parse_input_segments(key, fields)
+
+  defp normalize_key_segments(_key, _fields), do: :error
+
+  defp parse_input_segments(key, fields) do
+    if valid_bracket_syntax?(key) do
+      normalized =
+        if String.starts_with?(key, "content.") and is_nil(find_schema_field(fields, "content")),
+          do: String.replace_prefix(key, "content.", ""),
+          else: key
+
+      segments =
+        normalized
+        |> StudioPath.parse_path()
+        |> Enum.filter(&(is_binary(&1) and &1 != ""))
+
+      if segments != [], do: {:ok, segments}, else: :error
+    else
+      :error
+    end
+  end
+
+  defp valid_bracket_syntax?(str) do
+    not String.match?(str, ~r/\](?![.\[]|\z)/) and balanced_brackets?(str, 0)
+  end
+
+  defp balanced_brackets?(<<>>, depth), do: depth == 0
+  defp balanced_brackets?(<<"[", rest::binary>>, depth), do: balanced_brackets?(rest, depth + 1)
+
+  defp balanced_brackets?(<<"]", rest::binary>>, depth) when depth > 0,
+    do: balanced_brackets?(rest, depth - 1)
+
+  defp balanced_brackets?(<<"]", _rest::binary>>, _depth), do: false
+  defp balanced_brackets?(<<_c, rest::binary>>, depth), do: balanced_brackets?(rest, depth)
+
+  defp build_visibility_probe([seg], _fields), do: %{seg => ""}
+
+  defp build_visibility_probe([seg | rest], fields) do
+    field = find_schema_field(fields, seg)
+
+    case array_item_kids(field) do
+      {:array, kids} -> %{seg => [build_visibility_probe(rest, kids)]}
+      :not_array -> %{seg => build_visibility_probe(rest, field_kids(field))}
+    end
+  end
+
+  defp probe_kept?(%{} = map, [seg]), do: Map.has_key?(map, seg)
+
+  defp probe_kept?(%{} = map, [seg | rest]) do
+    case Map.fetch(map, seg) do
+      {:ok, [inner]} when is_map(inner) -> probe_kept?(inner, rest)
+      {:ok, inner} when is_map(inner) -> probe_kept?(inner, rest)
+      _ -> false
+    end
+  end
+
+  defp probe_kept?(_other, _segments), do: false
+
+  defp encrypted_on_path?([], _fields), do: false
+
+  defp encrypted_on_path?([seg | rest], fields) do
+    case find_schema_field(fields, seg) do
+      nil ->
+        false
+
+      field ->
+        if field_attr(field, "encrypted") in [true, "true"] do
+          true
+        else
+          next_fields =
+            case array_item_kids(field) do
+              {:array, kids} -> kids
+              :not_array -> field_kids(field)
+            end
+
+          encrypted_on_path?(rest, next_fields)
+        end
+    end
+  end
+
+  defp schema_fields(%{fields: f}) when is_list(f), do: f
+  defp schema_fields(%{raw: %{"fields" => f}}) when is_list(f), do: f
+  defp schema_fields(%{"fields" => f}) when is_list(f), do: f
+  defp schema_fields(_schema), do: []
+
+  defp find_schema_field(fields, name) when is_list(fields) do
+    Enum.find(fields, &(field_attr(&1, "name") == name))
+  end
+
+  defp find_schema_field(_fields, _name), do: nil
+
+  defp field_kids(nil), do: []
+
+  defp field_kids(field) do
+    case field_attr(field, "fields") do
+      kids when is_list(kids) -> kids
+      _ -> []
+    end
+  end
+
+  defp array_item_kids(nil), do: :not_array
+
+  defp array_item_kids(field) do
+    case field_attr(field, "of") do
+      %{} = of ->
+        {:array, field_kids(of)}
+
+      members when is_list(members) ->
+        kids = members |> Enum.filter(&is_map/1) |> Enum.flat_map(&field_kids/1)
+        {:array, kids}
+
+      _ ->
+        :not_array
+    end
+  end
+
+  defp field_attr(map, "name") when is_map(map), do: Map.get(map, "name") || Map.get(map, :name)
+
+  defp field_attr(map, "fields") when is_map(map),
+    do: Map.get(map, "fields") || Map.get(map, :fields)
+
+  defp field_attr(map, "of") when is_map(map), do: Map.get(map, "of") || Map.get(map, :of)
+
+  defp field_attr(map, "encrypted") when is_map(map),
+    do: Map.get(map, "encrypted") || Map.get(map, :encrypted)
+
+  defp field_attr(_map, _key), do: nil
+
   defp project_for_viewer(%{editor_doc: %{} = raw_doc} = assigns, %CallerContext{} = viewer) do
     schema = assigns[:editor_schema]
+    owner_id = Map.get(raw_doc, :owner_id)
     doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
     form = sanitize_form(assigns[:editor_form], raw_doc, doc, schema, viewer)
     store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
@@ -516,7 +708,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       editor_doc: doc,
       editor_form: form,
       editor_store_doc: store_doc,
-      published_doc: published_doc
+      published_doc: published_doc,
+      editor_rt_clash: filter_readable_map(assigns[:editor_rt_clash], schema, viewer, owner_id),
+      editor_text_paused:
+        filter_readable_list(assigns[:editor_text_paused], schema, viewer, owner_id)
     )
   end
 

@@ -31,6 +31,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.PresenceField
   alias BarkparkWeb.Studio.Desk.Refs
+  alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PresenceState
@@ -644,9 +645,13 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       |> EditorHost.clamp_for_viewer(viewer)
       |> assign_redacted_page_title(views, titles, viewer)
     else
-      if Map.get(socket.assigns, :desk_viewer) == viewer,
-        do: socket,
-        else: assign(socket, :desk_viewer, viewer)
+      if Map.get(socket.assigns, :desk_viewer) == viewer do
+        socket
+      else
+        socket
+        |> assign(:desk_viewer, viewer)
+        |> ReviewChanges.recompute_changes(viewer)
+      end
     end
   end
 

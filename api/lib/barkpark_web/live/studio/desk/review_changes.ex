@@ -119,13 +119,21 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     end
   end
 
+  @doc """
+  Recomputes `desk_changes` from the viewer-projected `desk_published` and
+  `editor_doc` assigns, whether the Review changes tab is open or closed.
+  """
+  def recompute_changes(socket), do: changes(socket, socket.assigns[:desk_viewer])
+  def recompute_changes(socket, viewer), do: changes(socket, viewer)
+
   # The change bars: the top-level fields the draft changed since publish,
   # and where a bar takes you.
-  defp changes(%{assigns: assigns} = socket) do
+  defp changes(socket), do: changes(socket, socket.assigns[:desk_viewer])
+
+  defp changes(%{assigns: assigns} = socket, viewer) do
     case {assigns[:desk_published], assigns[:editor_doc]} do
       {%{doc: %{} = pub}, %{} = doc} ->
         schema = assigns[:editor_schema]
-        viewer = assigns[:desk_viewer]
         pub = ViewerClamp.for_viewer(pub, schema, viewer)
         doc = ViewerClamp.for_viewer(doc, schema, viewer)
 
@@ -135,7 +143,14 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
           |> FieldDiff.changes(FieldDiff.values(pub), FieldDiff.values(doc))
           |> MapSet.new(& &1.name)
 
-        assign(socket, :desk_changes, %{fields: names, href: href(assigns)})
+        link =
+          case assigns do
+            %{chain: [_ | _], base: _} -> href(assigns)
+            %{desk_changes: %{href: existing}} -> existing
+            _ -> nil
+          end
+
+        assign(socket, :desk_changes, %{fields: names, href: link})
 
       _ ->
         assign(socket, :desk_changes, nil)
