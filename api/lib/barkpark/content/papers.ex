@@ -39,9 +39,8 @@ defmodule Barkpark.Content.Papers do
     SchemaDefinition
   }
 
-  alias Barkpark.Content.Papers.{BlockOps, Hollow}
+  alias Barkpark.Content.Papers.{BlockOps, CacheRefresh, Hollow}
   alias Barkpark.PortableDoc.{BodyWalk, HtmlSanitizer, Projection, Render, Synthesis}
-  alias Barkpark.Repo
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
 
   @paper_type "paper"
@@ -312,7 +311,7 @@ defmodule Barkpark.Content.Papers do
 
           {:stale, rendered} ->
             # A held managed instance serves the derived HTML without persisting it (C083).
-            Door.admit_or_skip(fn -> refresh_html_cache(paper, blocks, rendered) end, :ok)
+            Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :skipped)
             {:blocks, blocks, rendered}
 
           :divergent ->
@@ -405,7 +404,7 @@ defmodule Barkpark.Content.Papers do
         # a reader outage with no upper bound.
         #
         # PROD REPAIR (ops, after this merges — the reader self-heals each row on
-        # first read via `refresh_html_cache/3`, this just does it in bulk):
+        # first read via `CacheRefresh.refresh/3`, this just does it in bulk):
         #
         #     mix barkpark.rehydrate_body_html --type paper --published-only
         #     mix barkpark.rehydrate_body_html --type paper --published-only --write
@@ -462,46 +461,6 @@ defmodule Barkpark.Content.Papers do
     do: block |> Map.values() |> Enum.any?(&resolver_dependent?/1)
 
   defp resolver_dependent?(_), do: false
-
-  # Rewrite the derived HTML cache with the render we just proved canonical, so
-  # the next read takes the `:coherent` path instead of re-rendering.
-  #
-  # Two conditions, each load-bearing. The paper must be a persisted row (a
-  # bare in-memory %Document{} has no id — the pure unit seam must never touch
-  # the Repo). And the blocks we rendered from must be byte-identical to the
-  # STORED blocks: `blocks` arrives from the Envelope, i.e. post-redaction, and
-  # persisting a cache rendered from a redacted view would destroy content.
-  #
-  # Best-effort by construction: this runs inside a READ. A concurrent write, a
-  # stale rev, or no database at all must never turn a servable paper into an
-  # error, so every failure is swallowed and the blocks are served regardless.
-  defp refresh_html_cache(%Document{id: id} = paper, blocks, rendered) when not is_nil(id) do
-    content = paper.content || %{}
-
-    if Projection.read_blocks(content) == blocks do
-      new_content =
-        content
-        |> Map.put("body_html", rendered)
-        |> Map.put("body_html_sv", Render.body_html_render_version())
-
-      try do
-        paper
-        |> Document.changeset(%{"content" => new_content})
-        |> Ecto.Changeset.optimistic_lock(:rev, fn _ ->
-          :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
-        end)
-        |> Repo.update()
-      rescue
-        _ -> :error
-      catch
-        _, _ -> :error
-      end
-    end
-
-    :ok
-  end
-
-  defp refresh_html_cache(_paper, _blocks, _rendered), do: :ok
 
   # Semantic validity mirrors the reader audit: hidden nodes and non-image
   # accessibility metadata are not authored visible content; visible text and

@@ -127,6 +127,27 @@ defmodule BarkparkWeb.QuizLiveTest do
     assert render(host) =~ "SWAPPED LIVE"
   end
 
+  test "a live edit that keeps the picked choice keeps the pick; one that drops it clears it",
+       %{conn: conn, pin: pin} do
+    {:ok, _pid} = Quiz.ensure_room(pin)
+    {:ok, player, _} = live(conn, "/quiz/play/#{pin}")
+
+    player |> element("button.c0") |> render_click()
+    assert has_element?(player, "button.c0.is-picked")
+
+    reworded = %{Quiz.Room.default_question() | prompt: "REWORDED LIVE"}
+    :ok = Quiz.apply_question(pin, reworded)
+
+    assert render(player) =~ "REWORDED LIVE"
+    assert has_element?(player, "button.c0.is-picked")
+
+    dropped = %{reworded | prompt: "A IS GONE", choices: tl(reworded.choices)}
+    :ok = Quiz.apply_question(pin, dropped)
+
+    assert render(player) =~ "A IS GONE"
+    refute has_element?(player, "button.is-picked")
+  end
+
   describe "per-principal spawn-budget refusal at the host door" do
     # The refusal a REAL visitor can reach. The capacity fixture below has to
     # re-point a supervisor to reach its branch precisely because 10_000 rooms

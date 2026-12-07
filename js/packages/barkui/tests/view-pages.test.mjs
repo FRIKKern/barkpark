@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { skinNames, tokensPath } from '../build/showroom.mjs'
+import { readOnPages } from '../check/view-run.mjs'
 import { spread, VIEW_PAGES, viewList, viewsRead } from '../check/view-pages.mjs'
 
 const skins = skinNames(readFileSync(tokensPath, 'utf8'))
@@ -17,6 +18,31 @@ describe('the views on pages at once', () => {
     expect(viewsRead(views, shares)).toEqual({ line: `views the skins light read: ${views.length} of ${views.length}; on two pages: 0; on none: 0`, fail: null })
     expect(viewsRead(views, spread(views, 1)).line).toBe(viewsRead(views, shares).line)
     expect(viewsRead(views, shares, 'the phone light').line).toBe(`views the phone light read: ${views.length} of ${views.length}; on two pages: 0; on none: 0`)
+  })
+
+  it('opens both pages before measuring any view', async () => {
+    const ready = []
+    const closed = []
+    const measured = []
+    let nextPage = 0
+    await readOnPages({
+      views,
+      pages: 2,
+      what: 'the phone light',
+      open: async () => {
+        const id = nextPage++
+        if (id === 1) await new Promise(setImmediate)
+        ready.push(id)
+        return { context: () => ({ close: async () => closed.push(id) }) }
+      },
+      read: async (_page, view) => {
+        expect(ready).toEqual([0, 1])
+        measured.push(view)
+      },
+    })
+    expect(measured).toHaveLength(views.length)
+    expect(new Set(measured)).toEqual(new Set(views))
+    expect(closed).toEqual([0, 1])
   })
 
   it('is red by name when a view is left out, read twice, or off the list', () => {

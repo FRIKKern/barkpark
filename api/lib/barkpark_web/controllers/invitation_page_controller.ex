@@ -16,6 +16,7 @@ defmodule BarkparkWeb.InvitationPageController do
   alias Barkpark.Tenancy.Members
   alias BarkparkWeb.StudioLocale
   alias BarkparkWeb.StudioRefusalHTML
+  alias BarkparkWeb.Studio.DeskDefault
   alias BarkparkWeb.Studio.ScopeResolver
   alias BarkparkWeb.Studio.StudioLive.Paths
 
@@ -31,7 +32,7 @@ defmodule BarkparkWeb.InvitationPageController do
       %{id: user_id} ->
         with %{workspace_id: ws_id} <- find(user_id, id),
              {:ok, _member} <- Members.accept_invitation(user_id, id) do
-          redirect(conn, to: landing(ws_id))
+          redirect(conn, to: landing(conn, ws_id))
         else
           _ -> render_page(put_status(conn, 422), user_id, :not_open)
         end
@@ -67,11 +68,14 @@ defmodule BarkparkWeb.InvitationPageController do
     do: Enum.find(Members.list_invitations_for_user(user_id), &(&1.id == id))
 
   # The joined workspace's Studio: its default project and dataset, the same
-  # resolution the bare /studio redirect uses.
-  defp landing(ws_id) do
+  # resolution the bare /studio redirect uses. An admin seat lands on the desk
+  # when the workspace's `desk_default` is on (`DeskDefault`).
+  defp landing(conn, ws_id) do
     with %{} = ws <- Tenancy.get_workspace_by_id(ws_id),
          %{} = project <- ScopeResolver.resolve_project(ws) do
-      Paths.scoped_root(ws.slug, project.slug, ScopeResolver.resolve_dataset(project, nil))
+      ws.slug
+      |> Paths.scoped_root(project.slug, ScopeResolver.resolve_dataset(project, nil))
+      |> DeskDefault.landing(ws, conn.assigns)
     else
       _ -> "/studio"
     end

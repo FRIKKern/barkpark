@@ -3,7 +3,7 @@
 
 Plugin-dynamic Go CLI in `internal/cli/`; verbs from the manifest (`/v1/capabilities`); `Execute()` (cli.go) runs builtins first. Write bodies: declared args seed, `--set k=v` merges strings, `--set k:=json` sends TYPED JSON verbatim, `--file`/stdin overrides all bar a declared body arg (`bulldocs publish <slug>`), merged over it. Write verbs (`doc create/patch/delete/publish/unpublish`) ride manifest `mutation_op`+`set_key` → `{mutations:[{op:…}]}` (buildBody). `--set` merges SHALLOW into `content` (`--set 'blocks:=[…]'`); a dotted key and `content:={…}` are REFUSED; `k:=null` on `doc patch` DELETES k.
 
-Builtins (scoped `/w/<ws>/p/<proj>/v1/…` URLs, not BuildURL): `bp make schema <name>` prints a v2 skeleton; `bp schema pull|diff|push <dir>`: schema files; `bp doc diff|duplicate <type> <id>`: draft vs published | copy as a draft; `bp make workflow <site>` prints the Actions builder template; `bp seed <type>` fakes drafts; `bp tinker`: query/groq/mutate REPL.
+Builtins (scoped `/w/<ws>/p/<proj>/v1/…` URLs, not BuildURL): `bp make schema <name>` prints a v2 skeleton; `bp schema pull|diff|push <dir>`: schema files; `bp doc diff|duplicate <type> <id>`: draft vs published | copy as a draft; `bp make workflow <site>` prints the Actions template; `bp seed <type>` fakes drafts; `bp tinker`: query/groq/mutate REPL.
 
 **Scaffy catalog-first**: check `scaffy/commands/` before hand-editing a repeated shape → scaffy/README.md.
 

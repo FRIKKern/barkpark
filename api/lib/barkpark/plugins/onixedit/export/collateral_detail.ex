@@ -11,6 +11,13 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
       uses ONIX List 74 / ISO 639-2/B 3-letter codes (`nob`, `nno`, `eng`).
       Internal locale tags (`nb-NO`, `nn-NO`, `en`, …) are mapped to ISO
       639-2/B via `bcp47_to_iso6392b/1`.
+    * `<CitedContent>` — reviews, bestseller lists and other cited material,
+      after every `<TextContent>`. Sourced from
+      `book.collateralDetail.citedContents[]`: `citedContentType` (List 156),
+      `contentAudience` (List 154, default `00`), `sourceType` (List 157),
+      `sourceTitle`, `resourceLink` and `citedDate`
+      (`contentDateRole` List 155 + `date`). An entry with no type or no
+      source title is dropped (the XSD needs both, and the book has no list name).
     * `<SupportingResource>` — cover and other supporting media.
       Sourced from `book.collateralDetail.supportingResources[]`. Each item
       carries `resourceContentType` (List 158), `contentAudience` (List 154),
@@ -37,8 +44,9 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
 
   Sub-blocks emit only when their data is present. Missing
   `supportingResources` → no `<SupportingResource>` children. Missing
-  `textContents` → no `<TextContent>` children. Missing `prizes` → no
-  `<Prize>` children. If all three are missing, the
+  `textContents` → no `<TextContent>` children. Missing `citedContents` →
+  no `<CitedContent>` children. Missing `prizes` → no
+  `<Prize>` children. If all four are missing, the
   whole `<CollateralDetail>` is dropped (`build/2` returns `nil` so the
   Product orchestrator can filter it).
   """
@@ -47,6 +55,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
 
   alias Barkpark.Content.LocalizedText
   alias Barkpark.Plugins.OnixEdit.Export.Codelists
+  alias Barkpark.Plugins.OnixEdit.Export.PublishingDetail
 
   @text_content_chain ["nob", "eng", "first-non-empty"]
 
@@ -75,6 +84,14 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
       |> Enum.map(&build_text_content/1)
       |> Enum.reject(&is_nil/1)
 
+    cited_contents =
+      cd
+      |> Map.get("citedContents", [])
+      |> List.wrap()
+      |> Enum.filter(&is_map/1)
+      |> Enum.map(&build_cited_content/1)
+      |> Enum.reject(&is_nil/1)
+
     supporting_resources =
       cd
       |> Map.get("supportingResources", [])
@@ -91,7 +108,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
       |> Enum.map(&build_prize/1)
       |> Enum.reject(&is_nil/1)
 
-    case text_contents ++ supporting_resources ++ prizes do
+    case text_contents ++ cited_contents ++ supporting_resources ++ prizes do
       [] -> nil
       children -> XmlBuilder.element(:CollateralDetail, children)
     end
@@ -117,7 +134,8 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
           text_element,
           maybe_element(:TextAuthor, Map.get(item, "textAuthor")),
           maybe_element(:TextSourceCorporate, Map.get(item, "textSourceCorporate")),
-          maybe_element(:TextSourceTitle, Map.get(item, "textSourceTitle"))
+          # ONIX 3.0 names it SourceTitle; TextSourceTitle is the 2.1 name the XSD refuses.
+          maybe_element(:SourceTitle, Map.get(item, "textSourceTitle"))
         ]
         |> Enum.reject(&is_nil/1)
 
@@ -154,6 +172,51 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
   end
 
   defp build_text_element(_), do: nil
+
+  # ---- CitedContent ---------------------------------------------------------
+
+  # XSD order: CitedContentType, ContentAudience, SourceType, SourceTitle,
+  # ResourceLink, ContentDate. `<CitedContentType>` is mandatory, and the XSD
+  # choice needs a `<SourceTitle>` or a `<ListName>`; the book carries no list
+  # name, so an entry missing its type or its source title is dropped. Type,
+  # source type and date role pass through unchecked; the XSD gate checks
+  # them against Lists 156, 157 and 155.
+  defp build_cited_content(item) when is_map(item) do
+    type = plain_text(Map.get(item, "citedContentType"))
+    title = plain_text(Map.get(item, "sourceTitle"))
+
+    if type && title do
+      audience = content_audience_or_default(Map.get(item, "contentAudience"))
+
+      children =
+        [
+          XmlBuilder.element(:CitedContentType, type),
+          XmlBuilder.element(:ContentAudience, resolve_content_audience(audience)),
+          maybe_element(:SourceType, plain_text(Map.get(item, "sourceType"))),
+          XmlBuilder.element(:SourceTitle, title),
+          maybe_element(:ResourceLink, plain_text(Map.get(item, "resourceLink"))),
+          build_content_date(Map.get(item, "citedDate"))
+        ]
+        |> Enum.reject(&is_nil/1)
+
+      XmlBuilder.element(:CitedContent, children)
+    else
+      nil
+    end
+  end
+
+  # `<ContentDate>` needs both its role and its date; either missing drops it.
+  # Cited content and resource versions share it.
+  defp build_content_date(%{} = content_date) do
+    role = plain_text(Map.get(content_date, "contentDateRole"))
+    date = PublishingDetail.date_element(Map.get(content_date, "date"))
+
+    if role && date do
+      XmlBuilder.element(:ContentDate, [XmlBuilder.element(:ContentDateRole, role), date])
+    end
+  end
+
+  defp build_content_date(_), do: nil
 
   # ---- SupportingResource ---------------------------------------------------
 
@@ -192,20 +255,56 @@ defmodule Barkpark.Plugins.OnixEdit.Export.CollateralDetail do
 
   # ONIX `<ResourceVersion>` mandates both `<ResourceForm>` and `<ResourceLink>`
   # (XSD minOccurs=1). Emitting one without the other is XSD-invalid, so drop the
-  # version entirely unless both are present.
+  # version entirely unless both are present. XSD order: ResourceForm,
+  # ResourceVersionFeature*, ResourceLink, ContentDate (a cover's pixel size,
+  # file size and last-updated date).
   defp build_resource_version(version) when is_map(version) do
     form = Map.get(version, "resourceForm")
     link = Map.get(version, "resourceLink")
 
     if present?(form) and present?(link) do
-      XmlBuilder.element(:ResourceVersion, [
-        XmlBuilder.element(:ResourceForm, resolve_resource_form(form)),
-        XmlBuilder.element(:ResourceLink, link)
-      ])
+      features =
+        version
+        |> Map.get("resourceVersionFeatures", [])
+        |> List.wrap()
+        |> Enum.map(&build_resource_version_feature/1)
+
+      children =
+        [XmlBuilder.element(:ResourceForm, resolve_resource_form(form))]
+        |> Enum.concat(features)
+        |> Enum.concat([
+          XmlBuilder.element(:ResourceLink, link),
+          build_content_date(Map.get(version, "contentDate"))
+        ])
+        |> Enum.reject(&is_nil/1)
+
+      XmlBuilder.element(:ResourceVersion, children)
     else
       nil
     end
   end
+
+  # `<ResourceVersionFeatureType>` is mandatory, so a feature without one is
+  # dropped. Type passes through unchecked; the XSD gate checks it against
+  # List 162.
+  defp build_resource_version_feature(%{} = feature) do
+    case plain_text(Map.get(feature, "resourceVersionFeatureType")) do
+      nil ->
+        nil
+
+      type ->
+        children =
+          [
+            XmlBuilder.element(:ResourceVersionFeatureType, type),
+            maybe_element(:FeatureValue, plain_text(Map.get(feature, "featureValue")))
+          ]
+          |> Enum.reject(&is_nil/1)
+
+        XmlBuilder.element(:ResourceVersionFeature, children)
+    end
+  end
+
+  defp build_resource_version_feature(_), do: nil
 
   # ---- Prize ----------------------------------------------------------------
 

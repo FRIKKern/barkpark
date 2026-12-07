@@ -3,8 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -71,11 +73,13 @@ func objectTable(raw json.RawMessage, width int) ([]string, bool) {
 		}
 		switch t := v.(type) {
 		case string:
-			return t
+			return oneLineCell(t)
 		case bool:
 			return fmt.Sprint(t)
 		case float64:
-			if t == float64(int64(t)) {
+			// Whole numbers print without a ".0", but only inside the int64
+			// range: an overflowing float->int conversion gives a wrong number.
+			if t == math.Trunc(t) && t >= math.MinInt64 && t < math.MaxInt64 {
 				return fmt.Sprint(int64(t))
 			}
 			return fmt.Sprint(t)
@@ -145,6 +149,17 @@ func objectTable(raw json.RawMessage, width int) ([]string, bool) {
 		lines = append(lines, fmt.Sprintf("… +%d more rows", len(rows)-objTableMaxRows))
 	}
 	return lines, true
+}
+
+// oneLineCell keeps a cell on one line: terminal escape codes are dropped and
+// every control or whitespace character (newline, tab, CR) becomes a space.
+func oneLineCell(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			return ' '
+		}
+		return r
+	}, ansi.Strip(s))
 }
 
 func sum(xs []int) int {

@@ -71,7 +71,7 @@ defmodule BarkparkWeb.Studio.StudioLive do
   import BarkparkWeb.Studio.StudioLive.Components
 
   @impl true
-  def mount(_params, _session, socket) do
+  def mount(_params, session, socket) do
     # Airdrop live toast: subscribe the mounted account to its OWN user topic so
     # a grant minted for it while online lands as a flash (see the
     # {:airdrop_granted} handle_info). Only an authenticated User has a stable
@@ -112,6 +112,8 @@ defmodule BarkparkWeb.Studio.StudioLive do
 
     socket =
       socket
+      # A desk-default admin's old-shape document URL opens on the desk.
+      |> BarkparkWeb.Studio.DeskDefault.attach_doc_redirect(session)
       |> reset_read_memo_per_callback()
       # The schema table's version, read at mount and moved by a schema
       # write's broadcast, not once per callback (task-5ebd32518e2aaae4).

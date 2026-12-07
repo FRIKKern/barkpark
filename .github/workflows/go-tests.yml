@@ -85,6 +85,11 @@ on:
       # run the Go suite on THIS PR so the guard catches un-synced drift (the
       # #963→#969 class). Mirrors vendored-assets.yml.
       - "templates/**"
+      # internal/barkui/barkui_test.go regenerates tokens_gen.go from these two
+      # files (the BarkUI sheet and the terminal spec) and fails on drift; an
+      # edit to either with no .go change must dispatch the Go leg.
+      - "api/priv/barkui/tokens.css"
+      - "design/barkui-tui.json"
       # Cross-surface paper-component golden fixtures (internal/pdrender/testdata/
       # *.golden.json). component_golden_test.go asserts the TUI renderer realizes
       # the committed projection; a fixture REGEN (emitter/manifest edit) can change
@@ -396,39 +401,81 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  changes:
-    # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
-    # event, always, so the job behind it always has a defined answer.
+  go-gate:
+    # ── ONE JOB, THE AGGREGATOR'S NAME (the CI fold, task-71872f03e2739f61) ──
     #
-    # It never emits `false` when it cannot tell. On an unresolvable base, a
-    # base with no common ancestor, an unparseable path list or an
-    # uninterpretable verdict it FAILS; on an empty diff — rare but legal — it
-    # dispatches TRUE. That polarity is the whole point: a dispatcher that
-    # "couldn't tell" and emitted false would skip the Go suite and publish a
-    # green aggregator. Never a silent false: fail, or run everything.
-    name: Dispatch (Go paths)
+    # This workflow used to be three jobs on every PR: the `changes`
+    # dispatcher, the `go vet + test` leaf and this `Go gate` aggregator (plus
+    # the main-push reporter, skipped on PRs). The repo runs on a fixed pool of
+    # hosted runner slots and a job waits 15-35 minutes for one, so every job
+    # is a slot and a queue wait of its own. They are now STEPS of this one
+    # job, which publishes the same `Go gate` name. Nothing stopped running:
+    #
+    #   * the DISPATCHER is the ratchet step and the `sets` step below, the
+    #     bodies the `changes` job ran, still against the PR HEAD (D34) from
+    #     their own checkout in `.dispatch/`, deleted before the merge-ref
+    #     checkout the suite runs on;
+    #   * the SUITE (`go vet`, `go test -race`, the pdrender bound, and the
+    #     advisory govulncheck) is steps gated on `steps.sets.outputs.go`, with
+    #     one cached toolchain setup;
+    #   * the AGGREGATOR is the last step, `Decide`, which judges every step
+    #     OUTCOME exactly as it judged every upstream job result.
+    #
+    # `outcome` is read, never `conclusion`: `outcome` is the step's own result
+    # before continue-on-error, the one value continue-on-error cannot launder.
+    #
+    # ── THE AGGREGATOR'S SHAPE — the one name step 3 should pin ─────────────
+    #
+    # Deliberate shape, ported from elixir.yml / cloud.yml because the hazards
+    # are identical:
+    #
+    #   * NO `strategy.matrix`. The published check-run name is then exactly the
+    #     `name:` string below. A matrixed job's name either gains the matrix
+    #     tuple or, if it never STARTED, publishes the literal uninterpolated
+    #     `${{ matrix.x }}` — neither is usable as a pinned context (D20). This
+    #     name is a constant.
+    #
+    #   * The `Decide` step is `if: always()`. Without it, it would be skipped
+    #     whenever an earlier step failed, and its fail-closed reading of a skip
+    #     would be skipped with it.
+    #
+    #   * It ASSERTS on every step outcome instead of echoing them.
+    #     `if: always()` buys the right to decide; it does not decide. A probe
+    #     aggregator that merely printed `needs.will-fail.result` reported
+    #     `success`, and a PR was not stopped by it (D19).
+    #
+    #   * The only continue-on-error step is govulncheck, ADVISORY BY
+    #     CONSTRUCTION (see that step). It is bound to nothing in `Decide`.
+    #
+    # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
+    # dispatcher output that gated that step was literally 'false'. Everything
+    # else — `failure`, `cancelled`, an unrecognised value, an empty string —
+    # is a FAILURE, including a failure of the dispatcher itself.
+    name: Go gate
     runs-on: ubuntu-latest
-    outputs:
-      go: ${{ steps.sets.outputs.go }}
     steps:
-      - uses: actions/checkout@v7
+      # THE DISPATCHER'S CHECKOUT — THE PR HEAD, not the merge ref. With no
+      # `ref:`, checkout lands on `refs/pull/N/merge` — a commit that already
+      # contains main's advance — while `pull_request.base.sha` LAGS the base
+      # branch tip. The three-dot diff below then sweeps in every commit main
+      # gained since that stale base, and a one-file PR dispatches as if it
+      # touched ten (D34). Pinning the head sha makes the diff describe THIS PR
+      # — and it also means the path list parsed below is the list THIS PR
+      # proposes, so a PR that adds a carve-out is dispatched on its own new
+      # carve-out.
+      #
+      # In `.dispatch/` and deleted after the verdict: the suite below keeps
+      # the merge ref, because it must vet the merged result, not the head in
+      # isolation. `github.sha` is the fallback for `push` events, which have
+      # no PR.
+      - name: Check out the PR head for the dispatcher
+        uses: actions/checkout@v7
         with:
-          # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
-          # `refs/pull/N/merge` — a commit that already contains main's advance
-          # — while `pull_request.base.sha` LAGS the base branch tip. The
-          # three-dot diff below then sweeps in every commit main gained since
-          # that stale base, and a one-file PR dispatches as if it touched ten
-          # (D34). Pinning the head sha makes the diff describe THIS PR — and it
-          # also means the path list parsed below is the list THIS PR proposes,
-          # so a PR that adds a carve-out is dispatched on its own new carve-out.
-          #
-          # This job ONLY. `test` deliberately keeps the merge ref: it must vet
-          # the merged result, not the head in isolation. `github.sha` is the
-          # fallback for `push` events, which have no PR.
+          path: .dispatch
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # Full history: the PR base sha must be resolvable locally for the
           # three-dot diff below. A shallow checkout makes `git cat-file -e`
-          # miss it, which this step treats as a hard failure.
+          # miss it, which the `sets` step treats as a hard failure.
           fetch-depth: 0
           filter: blob:none  # task-d58797f4a9e0c1e2: commits/trees/tags only; no old blobs read
 
@@ -439,10 +486,11 @@ jobs:
       # `on.push.paths` list this same job parses two steps down — i.e. it
       # asserts the declaration below is a SUPERSET of what the suite reads.
       #
-      # A red here fails `changes`, which the `Go gate` aggregator treats as a
-      # failure (its allow-set accepts a skip only against a gate value of
-      # literally 'false'). That is the intended polarity: a dispatcher whose
-      # declaration is known to be incomplete must not publish a verdict.
+      # A red here skips the `sets` step below (it carries no `if:`), and
+      # `Decide` treats both as failures (its allow-set accepts a skip only
+      # against a gate value of literally 'false', and these two are gated
+      # NEVER). That is the intended polarity: a dispatcher whose declaration
+      # is known to be incomplete must not publish a verdict.
       #
       # `--selftest` first, on its own line, because the ratchet passing on a
       # clean tree and the ratchet being ALIVE are different facts: a scanner
@@ -485,6 +533,8 @@ jobs:
       # A head that DOES carry the script is unchanged: selftest, then check,
       # both fatal.
       - name: Go cross-tree read ratchet (selftest, then check)
+        id: ratchet
+        working-directory: .dispatch
         env:
           RATCHET: scripts/go-path-escape-check.sh
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -506,8 +556,10 @@ jobs:
           bash "$RATCHET" --selftest
           bash "$RATCHET" --check
 
+
       - id: sets
         name: Compute the changed-path set
+        working-directory: .dispatch
         run: |
           set -euo pipefail
 
@@ -747,27 +799,35 @@ jobs:
           echo "verdict: go=${go}"
           echo "go=${go}" >> "$GITHUB_OUTPUT"
 
-  test:
-    # The expensive leaf. Gated on the dispatcher, so on a PR that touches no Go
-    # it publishes conclusion `skipped` in a couple of seconds and no runner
-    # boots a toolchain. Its name is UNCHANGED — `go vet + test` is what the
-    # fixtures in scripts/main-gate-watch.test.sh and every existing run URL
-    # call it — but it is NOT the name step 3 registers: see THE SKIP SHIM.
-    name: go vet + test
-    needs: changes
-    if: needs.changes.outputs.go == 'true'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
+      # The verdict is in $GITHUB_OUTPUT; the head checkout has done its job.
+      # Deleted so nothing below can read the head where it means the merge
+      # result, and so the merge-ref checkout starts from an empty workspace.
+      - name: Drop the dispatcher checkout
+        if: always()
+        run: rm -rf .dispatch
 
-      - uses: actions/setup-go@v5
+      # ── THE SUITE (was the `go vet + test` job) ──────────────────────────
+      # Gated on the dispatcher, so on a PR that touches no Go none of these
+      # steps runs and no toolchain is set up. The merge ref: the suite must
+      # vet the merged result, not the head in isolation.
+      - name: Checkout
+        if: ${{ !cancelled() && steps.sets.outputs.go == 'true' }}
+        uses: actions/checkout@v7
+
+      - name: Setup Go (module and build cache keyed on go.sum)
+        if: ${{ !cancelled() && steps.sets.outputs.go == 'true' }}
+        uses: actions/setup-go@v5
         with:
           go-version-file: go.mod # honors the pinned toolchain
 
       - name: go vet
+        id: vet
+        if: ${{ !cancelled() && steps.sets.outputs.go == 'true' }}
         run: go vet ./...
 
       - name: go test (race detector)
+        id: race
+        if: ${{ !cancelled() && steps.sets.outputs.go == 'true' }}
         run: go test -race ./...
 
       # The pdrender limit docs carry a 1 s render-time bound, a claim about
@@ -776,6 +836,8 @@ jobs:
       # holds only a 5 s backstop; this run holds the 1 s bound
       # (task-bfaa6c61e434767c).
       - name: go test (pdrender render-time bound, no race detector)
+        id: pdrender
+        if: ${{ !cancelled() && steps.sets.outputs.go == 'true' }}
         run: go test -count=1 -v -run '^TestLimitDocsRenderWithinTheirBound$' ./internal/pdrender/
 
       # ── govulncheck — ADVISORY BY CONSTRUCTION, and this comment is the
@@ -807,14 +869,13 @@ jobs:
       #      anticipate (a `go install` that cannot reach proxy.golang.org, a
       #      toolchain mismatch) cannot fail the job.
       # STEP-level `continue-on-error` does NOT make this job `continue-on-error`
-      # — the job's conclusion is unchanged, so the `Go gate` aggregator below
-      # still reads `needs.test.result == success` exactly as it did before this
-      # step existed, and its "no job here carries continue-on-error" invariant
-      # (which is about JOBS, and about laundering a FAILURE into a green
-      # `needs` result) is untouched. Nothing is added to any `needs:` list.
+      # — the job's conclusion is unchanged, and this step's outcome is bound
+      # to NOTHING in `Decide` below, so it can neither red `Go gate` nor be
+      # laundered into a green it did not earn.
       #
       # NO NEW REQUIRED CONTEXT. This publishes no check-run name of its own; it
-      # is a step inside `go vet + test`. `.github/required-checks.json` is not
+      # is a step inside `Go gate` (inside the `go vet + test` job until the CI
+      # fold). `.github/required-checks.json` is not
       # edited by the change that added this.
       #
       # `-scan symbol` (the DEFAULT), not `-scan module`. Module mode reports
@@ -831,6 +892,7 @@ jobs:
       # go.mod's version (1.25.0 at the time of writing) while a developer's box
       # runs whatever it runs. Do not reconcile a local run against this one.
       - name: govulncheck (advisory — reports, never blocks)
+        if: ${{ !cancelled() && steps.sets.outputs.go == 'true' }}
         continue-on-error: true
         run: |
           set +e
@@ -857,7 +919,8 @@ jobs:
           #
           # Removing the matcher costs nothing: `go vet` and `go test -race` are
           # EARLIER steps in this same job, so it has already done its real work
-          # by the time control reaches here, and it is re-registered per job.
+          # by the time control reaches here. Only `Decide` runs after it, and
+          # Decide prints no file:line:col text.
           # This is scoped to this step, not disabled for the workflow.
           echo "::remove-matcher owner=go::"
           go install golang.org/x/vuln/cmd/govulncheck@latest
@@ -893,45 +956,16 @@ jobs:
           echo "::warning title=govulncheck: ${n_total} called vulnerability finding(s)::ADVISORY, does not block. ${n_std} of them are Go STANDARD LIBRARY findings, cleared by bumping the toolchain in go.mod, not by editing this repo. Toolchain: $(go env GOVERSION), scan=symbol. Full report in this step's log."
           exit 0
 
-  go-gate:
-    # ── THE AGGREGATOR — the one name step 3 should pin ─────────────────────
-    #
-    # Deliberate shape, ported from elixir.yml / cloud.yml because the hazards
-    # are identical:
-    #
-    #   * NO `strategy.matrix`. The published check-run name is then exactly the
-    #     `name:` string below. A matrixed job's name either gains the matrix
-    #     tuple or, if it never STARTED, publishes the literal uninterpolated
-    #     `${{ matrix.x }}` — neither is usable as a pinned context (D20). This
-    #     name is a constant.
-    #
-    #   * `if: always()`. Without it this job would itself be `skipped` whenever
-    #     an upstream failed — publishing a PASSING context out of a failed run.
-    #
-    #   * It ASSERTS on every upstream result instead of echoing them.
-    #     `if: always()` buys the right to decide; it does not decide. A probe
-    #     aggregator that merely printed `needs.will-fail.result` reported
-    #     `success`, and a PR was not stopped by it (D19).
-    #
-    #   * EVERY job in this workflow is in `needs`, and no job here carries
-    #     `continue-on-error`, so none can launder a failure into
-    #     `needs.<job>.result == success`. If one ever gains that flag it must
-    #     come OUT of this needs set in the same commit.
-    #
-    # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
-    # dispatcher output that gated that job was literally 'false'. Everything
-    # else — `failure`, `cancelled`, an unrecognised value, an empty string —
-    # is a FAILURE, including a failure of the dispatcher itself.
-    name: Go gate
-    if: always()
-    needs: [changes, test]
-    runs-on: ubuntu-latest
-    steps:
       - name: Decide (fail-closed over every upstream result)
+        id: decide
+        if: always()
         env:
-          R_CHANGES: ${{ needs.changes.result }}
-          R_TEST: ${{ needs.test.result }}
-          O_GO: ${{ needs.changes.outputs.go }}
+          R_RATCHET: ${{ steps.ratchet.outcome }}
+          R_CHANGES: ${{ steps.sets.outcome }}
+          R_VET: ${{ steps.vet.outcome }}
+          R_RACE: ${{ steps.race.outcome }}
+          R_PDRENDER: ${{ steps.pdrender.outcome }}
+          O_GO: ${{ steps.sets.outputs.go }}
         run: |
           set -euo pipefail
 
@@ -941,23 +975,24 @@ jobs:
           bad=0
 
           # `bad` SAYS THAT something is wrong, never WHICH (D770/D771). The
-          # step LOG names the offending job; the `::error::` is the only line
+          # step LOG names the offending step; the `::error::` is the only line
           # the check-run API carries, so the set behind the bit is collected
           # here and printed there. Appended at EVERY `bad=1` site, so it can
           # never disagree with the verdict. Comma-joined, not space-joined:
-          # job names contain spaces.
+          # step labels contain spaces.
           reds=""
 
           # D377 tally: did anything SUBSTANTIVE actually run? `bad` answers "is
           # anything wrong"; it cannot answer "was anything tested". Only
-          # PATH-GATED jobs count — the dispatcher carries the gate value NEVER
-          # and runs on every head, so it can distinguish nothing.
+          # PATH-GATED steps count — the dispatcher and its read ratchet carry
+          # the gate value NEVER and run on every head, so they can distinguish
+          # nothing.
           dispatched=0
           not_dispatched=""
 
-          # decide <job-name> <result> <gate-value>
-          #   gate-value is the dispatcher output that gated the job, or the
-          #   literal string NEVER for jobs that must always run. A skip is
+          # decide <label> <outcome> <gate-value>
+          #   gate-value is the dispatcher output that gated the step, or the
+          #   literal string NEVER for steps that must always run. A skip is
           #   accepted only against a gate-value of exactly 'false'.
           decide() {
             local job="$1" result="$2" gate="$3"
@@ -970,8 +1005,8 @@ jobs:
                   echo "  ok      ${job}: skipped — dispatcher said this path set was not touched (gate='false')"
                 else
                   echo "  FAIL    ${job}: skipped, but its gate is '${gate}', not 'false'."
-                  echo "          A skip here does NOT mean 'not needed'. It means the job never ran —"
-                  echo "          most often because an upstream FAILED. Refusing to green this"
+                  echo "          A skip here does NOT mean 'not needed'. It means the step never ran —"
+                  echo "          most often because an earlier step FAILED. Refusing to green this"
                   echo "          aggregator on it."
                   bad=1
                   reds="${reds:+${reds}, }${job}"
@@ -984,14 +1019,13 @@ jobs:
                 ;;
               cancelled)
                 # Split out of the `failure` arm (D57). Both are RED and both
-                # stay red — a cancelled upstream tested nothing, and D12 says a
+                # stay red — a cancelled step tested nothing, and D12 says a
                 # non-pass is a non-pass. What this arm buys is SAYING WHICH:
                 # this fleet force-pushes stacked branches daily and this
                 # workflow cancels in-progress runs on non-main refs, so a
-                # superseded head is the COMMON way an upstream ends up
-                # cancelled, and reading a diff that is fine is the wrong
-                # response.
-                echo "  FAIL    ${job}: CANCELLED — this job did not fail, it never finished."
+                # superseded head is the COMMON way a step ends up cancelled,
+                # and reading a diff that is fine is the wrong response.
+                echo "  FAIL    ${job}: CANCELLED — this step did not fail, it never finished."
                 echo "          Nothing was tested, so this aggregator is RED (D12): a non-pass"
                 echo "          is a non-pass and will not be laundered into green."
                 echo "          But do NOT go read the diff — a cancellation is almost always"
@@ -1004,13 +1038,13 @@ jobs:
                 reds="${reds:+${reds}, }${job} (cancelled, not failed)"
                 ;;
               '')
-                echo "  FAIL    ${job}: EMPTY result — this job is not in the aggregator's needs set,"
+                echo "  FAIL    ${job}: EMPTY outcome — this step is not bound in Decide's env,"
                 echo "          or the run object is malformed. Cannot tell, therefore red."
                 bad=1
                 reds="${reds:+${reds}, }${job}"
                 ;;
               *)
-                echo "  FAIL    ${job}: unrecognised result '${result}'. Cannot tell, therefore red."
+                echo "  FAIL    ${job}: unrecognised outcome '${result}'. Cannot tell, therefore red."
                 bad=1
                 reds="${reds:+${reds}, }${job}"
                 ;;
@@ -1024,13 +1058,17 @@ jobs:
           }
 
           # The dispatcher itself may never skip: without it there is no gate
-          # value, so nothing downstream can be judged.
-          decide "changes (dispatcher)"  "${R_CHANGES}" "NEVER"
-          decide "go vet + test"         "${R_TEST}"    "${O_GO}"
+          # value, so nothing downstream can be judged. Its read ratchet runs on
+          # every event too.
+          decide "go cross-tree read ratchet"  "${R_RATCHET}"  "NEVER"
+          decide "changes (dispatcher)"        "${R_CHANGES}"  "NEVER"
+          decide "go vet"                      "${R_VET}"      "${O_GO}"
+          decide "go test -race"               "${R_RACE}"     "${O_GO}"
+          decide "pdrender render-time bound"  "${R_PDRENDER}" "${O_GO}"
 
           echo
           if [ "$bad" -ne 0 ]; then
-            echo "::error::Go gate: at least one upstream job is not in the allow-set (see above). NOT IN THE ALLOW-SET: ${reds}"
+            echo "::error::Go gate: at least one upstream step is not in the allow-set (see above). NOT IN THE ALLOW-SET: ${reds}"
             exit 1
           fi
 
@@ -1041,12 +1079,12 @@ jobs:
           # reach the check-run API (0 of 32 check-runs on a sampled sha
           # returned a non-null summary); a bare ::notice:: does, measured on
           # probe/elixir-gate-annotation, run 31055317124. ONE notice, never one
-          # per skipped job — GitHub caps annotations at 10 per level per step
+          # per skipped step — GitHub caps annotations at 10 per level per step
           # and truncates the rest silently.
           if [ "$dispatched" -eq 0 ]; then
             echo "::notice title=Go gate: green — nothing ran::NO GO JOB RAN on this head.%0AGo gate is green because this diff touched none of the path globs declared in go-tests.yml on.push.paths, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0ARead it as 'no Go job executed', never as 'the Go suite passed'."
           fi
-          echo "Go gate: every upstream job either succeeded or was legitimately not dispatched."
+          echo "Go gate: every upstream step either succeeded or was legitimately not dispatched."
 
   report-main-failure:
     # ── THE RED THAT REACHES A HUMAN ─────────────────────────────────────────
@@ -1145,9 +1183,10 @@ jobs:
             required roster is deliberately NOT enumerated here: that spec is
             the single owner of it, and a copy in prose goes stale.)
 
-            Read the aggregator's "Decide (fail-closed over every upstream
-            result)" step: it names whether `go vet + test` or the `changes`
-            dispatcher is out of the allow-set.
+            Read the `Go gate` job's "Decide (fail-closed over every upstream
+            result)" step: it names which step (the dispatcher, its read
+            ratchet, go vet, go test -race or the pdrender bound) is out of
+            the allow-set.
             This issue is idempotent per key: an ongoing failure appends a
             comment rather than opening a new issue. CLOSE IT once main is green
             again — the next main-push failure opens a fresh one.

@@ -165,9 +165,6 @@ defmodule BarkparkWeb.BulldocsEmailController do
     [workspace_id: ws_id, project_id: paper && paper.project_id, published_only: true]
   end
 
-  # The paper's workspace theme identity, defaulting through the seeded Default
-  # workspace (mirrors email_task_scope's fail-closed fallback). Absent/unknown
-  # → the default theme, keeping the byte stream unchanged.
   # The renderer's own words (form Yes/No, task status, "Watch the video") in
   # the language of the workspace that owns the paper (task-8e96278fc4ee7097).
   defp email_locale(paper) do
@@ -177,6 +174,8 @@ defmodule BarkparkWeb.BulldocsEmailController do
     |> Barkpark.Tenancy.workspace_locale()
   end
 
+  # The paper's workspace theme, or the seeded Default workspace's theme for
+  # older papers without a workspace. Missing and unknown choices use Neutral.
   defp email_theme(paper) do
     ws_id =
       (paper && paper.workspace_id) ||

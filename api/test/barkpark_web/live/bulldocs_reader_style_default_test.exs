@@ -21,8 +21,8 @@ defmodule BarkparkWeb.BulldocsReaderStyleDefaultTest do
        explicit non-article marker (`email`) render the same `<main>` open tag
        and the same `#paper-body` bytes as before this row (goldens captured on
        the pre-change base).
-    3. The email delivery path is byte-identical — `GET /papers/:slug/email`
-       for the style-less and the article paper matches the pre-change golden.
+    3. Email delivery uses the default workspace palette. The style-less and
+       article papers each match their Neutral email golden.
 
   Regenerate goldens ONLY on a tree whose reader/email output is meant to move:
   `REGEN_READER_STYLE_GOLDENS=1 mix test <this file>`.
@@ -147,7 +147,7 @@ defmodule BarkparkWeb.BulldocsReaderStyleDefaultTest do
     end
   end
 
-  describe "email delivery is byte-identical to before" do
+  describe "email delivery uses the default workspace palette" do
     for style <- [nil, "article"] do
       @style style
       test "GET /papers/:slug/email for style=#{inspect(@style)}", %{conn: _conn} do

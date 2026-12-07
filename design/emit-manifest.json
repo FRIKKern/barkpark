@@ -15,6 +15,7 @@
     "api/priv/barkui/tokens.css#BarkUI sheet": "c15c81a49ceb4f83626f1bb271021cf6d34df200fbc4a829eea2cf23af0a88cd",
     "api/priv/static/assets/bp-graph.js#bp-graph palette (1/4)": "50af139633f57cbf0ec9670f0dc2d37ca7e681d46764974f1014a042ba168a22",
     "apps/mobile/src/papers/portabledoc/blocks/status-vocab.gen.ts#mobile status vocabulary": "55b5be377acdae12c6ada4b2cc925c0cb261cb7992398803637cfd4b7c90f64a",
+    "cloud/priv/static/__preview__/mock.js#cloud preview theme ids": "bfe1138a6d52627bc6e278e7138b4f789bab43517441fe097cabc4b7732c4009",
     "cloud/priv/static/app.css#cloud SPA": "f00480522cb0bc5c86804314b56004245435f76bf4163d92b9be8a92ea1cce22",
     "cloud/priv/static/app.js#cloud SPA audit action labels": "9bb5ac720fa502d9459f0915165f1fdee4a5d21feb64a6835fc641fb6e28c7de",
     "cloud/priv/static/app.js#cloud SPA theme ids": "bfe1138a6d52627bc6e278e7138b4f789bab43517441fe097cabc4b7732c4009",

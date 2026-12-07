@@ -45,7 +45,7 @@ import { seedLocalFor, seedingScenarios, seedInjectTag, scenarioFromUrl, SEED_GL
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const MOCK_SRC = fs.readFileSync(path.join(HERE, "mock.js"), "utf8");
 
-const ACCENTS = ["evergreen", "ember", "fjord", "charple", "iris"];
+const ACCENTS = ["neutral", "evergreen", "ember", "fjord", "charple", "iris"];
 
 // Run mock.js's pre-paint half exactly as a browser would, and report what a
 // shot of the first frame would see.
@@ -204,13 +204,12 @@ test("identity-iris differs from shell-root at every accent EXCEPT iris, where t
     const root = boot({ scen: "shell-root", accent, seed: seedLocalFor("shell-root") ?? undefined });
     (iris.attr === root.attr ? agrees : differs).push(accent);
   }
-  // Four, not five: at ?accent=iris shell-root IS iris, so identity coincidence
-  // there is the correct answer and not evidence of the overwrite.
-  assert.deepEqual(differs, ["evergreen", "ember", "fjord", "charple"]);
+  // At ?accent=iris the shell and the scenario legitimately agree.
+  assert.deepEqual(differs, ["neutral", "evergreen", "ember", "fjord", "charple"]);
   assert.deepEqual(agrees, ["iris"]);
 });
 
-test("CONTROL: with the overwrite restored, identity-iris matches shell-root at ALL FIVE accents", () => {
+test("CONTROL: with the overwrite restored, identity-iris matches shell-root at every accent", () => {
   const src = overwriteRestored();
   for (const accent of ACCENTS) {
     const iris = boot({ scen: "identity-iris", accent, seed: seedLocalFor("identity-iris"), src });

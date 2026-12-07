@@ -60,6 +60,7 @@ ui-combobox-list:not(:defined) {
   height: calc(var(--ui-spacing) * 9);
   padding-inline: calc(var(--ui-spacing) * 3);
   border: 1px solid var(--bark-combobox-edge);
+  --bark-corner-edge: var(--bark-combobox-edge);
   border-radius: var(--ui-radius);
   background: var(--bark-combobox-bg);
   color: var(--bark-combobox-fg);
@@ -89,6 +90,7 @@ ui-combobox-list:not(:defined) {
 
   &:hover:not([data-disabled], [data-readonly]) {
     border-color: var(--bark-combobox-hover-edge);
+    --bark-corner-edge: var(--bark-combobox-hover-edge);
   }
 }
 

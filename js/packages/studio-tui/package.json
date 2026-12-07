@@ -1,0 +1,25 @@
+{
+  "name": "@barkpark/studio-tui",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Barkpark Studio in a terminal, 1:1 with the web Studio, on tui and @barkpark/tui-kit. Not published.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "start": "node src/studio.ts --demo",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@barkpark/tui-kit": "workspace:*",
+    "tui": "0.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "^5.6.0",
+    "vitest": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -99,6 +99,8 @@ export const ARTIFACTS = [
   { name: "cloud SPA", path: "cloud/priv/static/app.css", kind: "css", build: cloudBlock },
   { name: "cloud SPA theme ids", path: "cloud/priv/static/app.js", kind: "css",
     markerBegin: BP_THEMES_MARKER_BEGIN, markerEnd: BP_THEMES_MARKER_END, build: bpThemesList },
+  { name: "cloud preview theme ids", path: "cloud/priv/static/__preview__/mock.js", kind: "css",
+    markerBegin: BP_THEMES_MARKER_BEGIN, markerEnd: BP_THEMES_MARKER_END, build: bpThemesList },
   { name: "cloud SPA audit action labels", path: "cloud/priv/static/app.js", kind: "css",
     markerBegin: ACTION_LABELS_MARKER_BEGIN, markerEnd: ACTION_LABELS_MARKER_END, build: auditActionLabels },
   { name: "paper-surface", path: "api/assets/paper-editor/src/paper-surface/01-components-generated-theme.css", kind: "css", build: paperBlock },

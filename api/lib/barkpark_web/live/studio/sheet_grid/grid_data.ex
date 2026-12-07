@@ -81,6 +81,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridData do
       )
 
     {spans, covered} = merge_maps(tab, cols, rows)
+    {spans, covered} = filter_merge_repair(spans, covered, filter_active, visible_rows)
     # Conditional-formatting styles for the LIVE grid (CF-C stage A). Parse the
     # tab's `cond_formats` once through the ONE kernel, then precompute a
     # {c, r} -> CF style map over the OCCUPIED cells only (CF-D8: blank cells
@@ -385,6 +386,37 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridData do
         end
       else
         cov
+      end
+    end)
+  end
+
+  # Filter merge repair: with a live filter the BODY draws only `visible_rows`,
+  # but `merge_maps/3` spans and covers over the FULL logical grid. A rowspan
+  # left at full height would reach over later VISIBLE rows (a hidden row
+  # inside the merge is not drawn), and a merge whose anchor row is hidden
+  # leaves its covered rows a <td> short; either way HTML slot-filling shifts
+  # cells under the wrong column header. So: a visible anchor's rowspan shrinks
+  # to the visible rows it covers; a hidden anchor's span drops and its covered
+  # cells on visible rows are freed (rendered as plain cells, like
+  # `release_boundary_covered/3`). No filter: the output is untouched.
+  defp filter_merge_repair(spans, covered, false, _visible_rows), do: {spans, covered}
+
+  defp filter_merge_repair(spans, covered, true, visible_rows) do
+    shown = MapSet.new(visible_rows)
+
+    Enum.reduce(spans, {spans, covered}, fn {{c1, r1} = anchor, {w, h}}, {sp, cov} ->
+      if MapSet.member?(shown, r1) do
+        visible_h = Enum.count(r1..(r1 + h - 1), &MapSet.member?(shown, &1))
+        {Map.put(sp, anchor, {w, visible_h}), cov}
+      else
+        rows_shown = Enum.filter(r1..(r1 + h - 1), &MapSet.member?(shown, &1))
+
+        cov =
+          for c <- c1..(c1 + w - 1), r <- rows_shown, reduce: cov do
+            acc -> MapSet.delete(acc, {c, r})
+          end
+
+        {Map.delete(sp, anchor), cov}
       end
     end)
   end

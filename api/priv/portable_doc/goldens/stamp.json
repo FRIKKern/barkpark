@@ -82,7 +82,7 @@
     "blocks/video.golden.json": "ed58b7c02665275ccd2c4386808226783c2b567dd0cdfe63bf6a9cdf4c574182",
     "canvas-forbidden-classes.json": "89f29c11c518f4bdf664b12856c0131ec05abb25fb7f666b08ac12e6a0e75076",
     "css/code-tokens.css": "c2228bc03e6b4a8184341ea54249fb715507a6b9886c209b470bf3c5d910689c",
-    "css/paper-surface.css": "c334ebacf2ad57942a26b373b55f1e02bc85f6a0a5661d38508937e458f906c0",
+    "css/paper-surface.css": "acb2f033296869e13727f002013afb1303fc60445c9b544c39f69fbeaccde81c",
     "email.html": "d1bbb210a0004a821e7351f207c6e93ddf71fc12d72c090de5d8fe2fa8a291d7",
     "fragments.json": "039b56eef3d20802952b44f28e8ab5bcbae63ad383ff1f32096249faf2bee574",
     "from-markdown/diagram-caption.json": "46b100c61c1247460535c89d08caa0ba6a55a77e649d7b95362dc143867ab0ca",
@@ -170,12 +170,12 @@
     "ops/patch-table-structure.json": "c31a68e9c2610ab655b8fb3c41a513590e9f8234e70ffefb57ed327b7697fd0b",
     "ops/remove-block.json": "61837d01ff16bbdaf1acf8adb46e4045ecfe93666f8e6af00c54975d0bce2d3a",
     "ops/replace-block.json": "6d080b29f857c6f4803206bf5528ff6c26636b951537d57517f8cc64eeefc8b2",
-    "pages/dark-en.html": "7c480cdb6b7f34287d91b43a6ea5057aa69de3bd269a0d253f28a1f3da9cbe7f",
-    "pages/dark-nb-NO.html": "86af79dd36dea7836628ce24500819286566d99cf9ef1240e573dec39b3be023",
-    "pages/light-en.html": "de7e55515804efe8ce8ac20da92ed367f18e37848ba029bcb02a1a4dc3859f3b",
-    "pages/light-nb-NO.html": "ea0ec0f17e7a042425b6b28422f789c6dfa516ca7c4fc97b633f0a39521f5d45"
+    "pages/dark-en.html": "489a646cdb6d431881edc73fbc3fb231adf2a5e21a42efb5bb9820bbe755d809",
+    "pages/dark-nb-NO.html": "a0f8b9cd9cf6c2d032deefc557096960d6946c4e1ad618cef955189cb48f6893",
+    "pages/light-en.html": "81d1fb82b986d9c78b8962e95449e195f57c700e69da996d7eb20cdeba553311",
+    "pages/light-nb-NO.html": "0d778293eac98cc39e6ed34bcf9ac0300209a5ebf406019af7bf16abcadb3248"
   },
-  "gettext_sha256": "f575d267cbda4df5be5fbabbda4c5dbea58e3b83b153486a527a1a5e7e98d3af",
+  "gettext_sha256": "5ccd5baf97fd7c028ad6a1d8207f2d72f4efb0b6e26992d56340e5d7a1d19811",
   "inputs": [
     "lib/mix/tasks/barkpark.portable_doc.gen_golden_email.ex",
     "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex",
@@ -186,6 +186,6 @@
     "test/support/fixtures/portable-doc-limits.json"
   ],
   "inputs_sha256": "0648d300e378ecc17b34ddab73b0d52288793f4496e265688d12df3c17dcac07",
-  "render_version": "7a0f5348112bfc0f5e6e0eec29df9131ed964516a80f4312b8d418beb0222376",
-  "stylesheet_sha256": "2c4e6c236de276d47b285258d0800aba079c05de4b4934cfda1c111baf5bd01d"
+  "render_version": "db9edef6c1a3db4655359c8fd14cec07c3710599715fe24f5d76e2380a7c5700",
+  "stylesheet_sha256": "fbf268027121cbaef9e6964830d6e5b83a3ee1f8b9f9ad24314f19afd391be75"
 }

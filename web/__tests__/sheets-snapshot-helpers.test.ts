@@ -23,6 +23,15 @@ test("looksNumericDisplay rejects non-numeric text", () => {
   }
 });
 
+test("looksNumericDisplay accepts a kroner suffix, as NOK/SEK/DKK cells are formatted", () => {
+  for (const s of ["1,234.50 kr", "-12.00 kr", "0.50 kr"]) {
+    assert.equal(looksNumericDisplay(s), true, `expected ${s} to read numeric`);
+  }
+  for (const s of ["12 kroner", "kr"]) {
+    assert.equal(looksNumericDisplay(s), false, `expected ${s} to read non-numeric`);
+  }
+});
+
 test("truncationNotice returns the note for a clipped snapshot", () => {
   assert.equal(
     truncationNotice({ rows: [["a"], ["b"], ["c"]], truncated: true, total_rows: 30000 }),

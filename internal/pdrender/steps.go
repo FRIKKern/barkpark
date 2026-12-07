@@ -6,7 +6,7 @@ import (
 
 // ── steps ────────────────────────────────────────────────────────────────────
 // Mirrors compose_block(steps) (compose.ex): a numbered procedure. `steps` is
-// a list of `{title, blocks}` — each step's title renders as a bold numbered
+// a list of `{title, children}` (or legacy `blocks`) — each step's title renders as a bold numbered
 // header ("1. Title"), then its nested blocks recurse through the registry
 // (the columns/terminal precedent), indented two columns under the header.
 // A step with neither a title nor any blocks is dropped; empty/missing
@@ -32,7 +32,7 @@ func (sr stepsRenderer) Render(b Block, ctx RenderCtx) []string {
 			continue
 		}
 		title := sanitizeText(attrStr(m, "title"))
-		blocks := slotBlocks(m["blocks"])
+		blocks := slotBlocks(stepChildren(m))
 		if title == "" && len(blocks) == 0 {
 			continue
 		}
@@ -49,4 +49,13 @@ func (sr stepsRenderer) Render(b Block, ctx RenderCtx) []string {
 		}
 	}
 	return out
+}
+
+// stepChildren mirrors compose.ex container_children/1: a step's `children`
+// win whenever the key holds a value (an empty list included), else `blocks`.
+func stepChildren(m map[string]any) any {
+	if c, ok := m["children"]; ok && c != nil {
+		return c
+	}
+	return m["blocks"]
 }

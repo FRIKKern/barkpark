@@ -697,15 +697,7 @@ defmodule Barkpark.Tenancy do
   # design/emit.mjs derives by looping `design/themes/*.json` (charter D33: adding
   # theme N+1 = one new file, and every generated surface — including this one —
   # grows by exactly one id). It is a COMPILE-TIME generated module, not a runtime
-  # read of the asset files, so validation still never depends on shipped assets
-  # being present; a workspace pinned to a since-removed theme degrades to the
-  # default (workspace_theme/1), not a 500.
-  #
-  # The DEFAULT is neutral, ink on paper: what a workspace with no pick (and a
-  # page outside any workspace) draws. The BASE is evergreen: the palette every
-  # surface's bare `:root` declarations carry, so a page with no data-bp-theme
-  # attribute draws it. The two differ, so the default is always stamped and
-  # only the base is left to the bare declarations (BarkparkWeb.Layouts).
+  # read of assets. The layouts stamp Neutral when no workspace theme is set.
   @default_theme "neutral"
   @base_theme "evergreen"
 
@@ -725,11 +717,8 @@ defmodule Barkpark.Tenancy do
   @doc """
   Resolve a workspace's theme id from its `settings` bag.
 
-  Returns the stored `settings["theme"]` when it is a KNOWN theme id, else the
-  default (`"neutral"`). Guards a `nil` workspace and a workspace whose
-  `settings` is nil/not-a-map (a legacy row read before the column backfilled)
-  → the default. A workspace that picked a theme keeps it; only a workspace
-  with no pick moves to the default.
+  Returns the stored `settings["theme"]` when known. An absent workspace,
+  legacy settings, or an unknown theme falls back to Neutral.
   """
   @spec workspace_theme(Workspace.t() | nil) :: String.t()
   def workspace_theme(%Workspace{settings: settings}) when is_map(settings) do

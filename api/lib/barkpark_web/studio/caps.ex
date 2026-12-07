@@ -106,6 +106,8 @@ defmodule BarkparkWeb.Studio.Caps do
   import Phoenix.LiveView, only: [attach_hook: 4, put_flash: 3]
   import Ecto.Query, only: [from: 2]
 
+  require Logger
+
   alias Barkpark.Access
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
@@ -192,9 +194,15 @@ defmodule BarkparkWeb.Studio.Caps do
   # presence meta, for the other sessions on that paper to draw.
   # `desk-item-copy` writes nothing either: it answers the browser with an
   # item of the open document's array, read from this socket's own editor
-  # buffer (`Handlers.ArrayItems.copy/2`), for the clipboard. So does
-  # `desk-doc-copy`, with the open document (`Desk.DocClip`).
-  @read_events ~w(airdrop-open airdrop-create paper-selection desk-item-copy desk-doc-copy)
+  # buffer (`Handlers.ArrayItems.copy/2`), for the clipboard. So do
+  # `desk-doc-copy` (`Desk.DocClip`) and `desk-field-copy` (`Desk.FieldActions`);
+  # each rechecks the live viewer in its own handler and catches store outages
+  # cleanly without crashing the LiveView.
+  # `desk-presence-field` is the desk's `paper-selection` for a form: the
+  # path of the field this socket's user has focused, put into its own
+  # presence meta (`LiveRefresh.put_field/2`), for the others' who-is-here.
+  @read_events ~w(airdrop-open airdrop-create paper-selection desk-item-copy desk-doc-copy
+                  desk-field-copy desk-presence-field)
 
   # Admin (tenant-control): the network-shares panel + per-item share popover,
   # plus STRUCTURAL mutation — schema-declared doc actions and bulk
@@ -239,6 +247,7 @@ defmodule BarkparkWeb.Studio.Caps do
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add
     paper-insert-master paper-detach-master paper-pin-master
+    desk-comment-post
   )
 
   @doc """
@@ -596,12 +605,21 @@ defmodule BarkparkWeb.Studio.Caps do
   `caps_authorization_parity_test.exs`).
   """
   @spec admin?(Phoenix.LiveView.Socket.t()) :: boolean
-  def admin?(socket) do
-    ws = socket.assigns[:current_workspace]
+  def admin?(socket), do: admin_seat?(socket.assigns)
+
+  @doc """
+  `admin?/1` for an assigns map that is not on a socket: a conn's assigns
+  with `:current_workspace` set to the workspace in question. The landing
+  redirects use it to ask "would the desk admit this caller?" with the same
+  answer the desk's mount gate gives (`BarkparkWeb.Studio.DeskDefault`).
+  """
+  @spec admin_seat?(map()) :: boolean
+  def admin_seat?(assigns) when is_map(assigns) do
+    ws = assigns[:current_workspace]
     ws_id = ws && Map.get(ws, :id)
 
-    token_admin_seat?(socket.assigns[:api_token], ws_id) or
-      account_admin_seat?(socket.assigns[:current_user], ws_id)
+    token_admin_seat?(assigns[:api_token], ws_id) or
+      account_admin_seat?(assigns[:current_user], ws_id)
   end
 
   # The token arm of `admin?/1`. Unlike `derive/1` this one holds no loaded row,
@@ -742,10 +760,50 @@ defmodule BarkparkWeb.Studio.Caps do
           {:halt, deny(socket)}
         end
     end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
+      )
+
+      {:halt, deny_store_unavailable(event, socket)}
+
+    error in [Ecto.QueryError] ->
+      if event in ["bulk-publish", "bulk-unpublish"] do
+        Logger.warning(
+          "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
+        )
+
+        {:halt, deny_store_unavailable(event, socket)}
+      else
+        reraise error, __STACKTRACE__
+      end
   end
+
+  defp deny_store_unavailable(event, socket)
+       when event in ["bulk-publish", "bulk-unpublish"] do
+    if Map.has_key?(socket.assigns, :desk_bulk) do
+      BarkparkWeb.Studio.Desk.Bulk.store_unavailable(socket, event)
+    else
+      deny_unavailable(socket)
+    end
+  end
+
+  defp deny_store_unavailable(_event, socket), do: deny_unavailable(socket)
 
   defp deny(socket),
     do: put_flash(socket, :error, "You don't have access to do that.")
+
+  defp deny_unavailable(socket),
+    do:
+      put_flash(
+        socket,
+        :error,
+        Gettext.gettext(
+          BarkparkWeb.Gettext,
+          "Could not verify access right now. Retry in a moment."
+        )
+      )
 
   defp deny_publish(socket),
     do:

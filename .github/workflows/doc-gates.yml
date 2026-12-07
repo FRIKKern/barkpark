@@ -131,6 +131,8 @@ on:
       - "design/themes/**"
       # BarkUI's own skins (neutral), read by the BarkUI sheet's emitter alone.
       - "design/barkui-skins/**"
+      # the dog family marks: the charts, their emitter, the check and the drawn files.
+      - "design/marks/**"
       # theme-system Wave 4 (D24) — the N-theme emission proof + its fixture theme.
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
@@ -548,6 +550,8 @@ on:
       - "design/themes/**"
       # BarkUI's own skins (neutral), read by the BarkUI sheet's emitter alone.
       - "design/barkui-skins/**"
+      # the dog family marks: the charts, their emitter, the check and the drawn files.
+      - "design/marks/**"
       # theme-system Wave 4 (D24) — the N-theme emission proof + its fixture theme.
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
@@ -1380,6 +1384,12 @@ jobs:
           # web arm runs in the web suite (this job is Node 20, which cannot
           # execute TypeScript) and the enrolment arm here reds if it is unhooked.
           node design/ladder-refusal-conformance.test.mjs
+
+          # The dog family marks (design/marks/): one head, one tongue stitch under
+          # the jaw, poses apart, the tongue and the tile's dark-mode ring at 3:1,
+          # and design/marks/out/ exactly what design/marks/emit.mjs draws.
+          node design/marks/check.mjs
+          node design/marks/check.test.mjs
 
 
       # Studio literal-color gate (unified-aesthetic W2.6). Studio chrome

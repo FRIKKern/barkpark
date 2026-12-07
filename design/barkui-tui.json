@@ -1,0 +1,41 @@
+{
+  "_note": "BarkUI in a terminal: the one design both terminal kits draw from. Colours are not here: they come from the BarkUI sheet (api/priv/barkui/tokens.css, emitted from design/tokens.json), which both kits read. This file holds what a cell grid adds on top of the sheet: the knit corners drawn in quadrant glyphs, the roles a terminal screen paints, and the footer rule. internal/barkui/gen turns the sheet and this file into internal/barkui/tokens_gen.go; the TypeScript kit reads the same two files.",
+  "defaultSkin": "neutral",
+  "defaultCorner": "soft",
+  "tongue": "#e5577a",
+  "_tongueNote": "The one colour the brand allows outside data and state: the dog mark's tongue.",
+  "roles": {
+    "ground": "background",
+    "ink": "foreground",
+    "quiet": "muted-foreground",
+    "line": "highlight",
+    "row": "highlight",
+    "focus": "ring-border",
+    "edge": "input",
+    "action": "primary",
+    "onAction": "primary-foreground",
+    "danger": "danger-text"
+  },
+  "_rolesNote": "ground is the page; ink the words; quiet the muted words (4.5:1); line a divider; row a highlighted row's fill (a quiet fill, never an edge bar); focus the ring and the focused pane's edge; edge the 3:1 edge of anything a person operates; action the main action's fill. line takes the highlight fill, not the sheet's border: a 1px web hairline in a whole cell reads as nothing on a dark ground.",
+  "footer": {
+    "key": "ink",
+    "keyBold": true,
+    "words": "quiet",
+    "separator": "  "
+  },
+  "knit": {
+    "_note": "Each row is [lead, run, tail]: the run repeats to fill the width between lead and tail. side is [left, right] on the rows between, in the first and last column (both kits). edged is a thin edge; soft and stitch notch the corner (the corner cell empty, the edges one cell short), the web's stepped silhouette in cells, and focus draws the same silhouette solid; filled is a box of fill whose caps are half rows.",
+    "edged": {
+      "square": { "top": ["┌", "─", "┐"], "side": ["│", "│"], "bottom": ["└", "─", "┘"] },
+      "stitch": { "top": [" ", "─", " "], "side": ["│", "│"], "bottom": [" ", "─", " "] },
+      "soft": { "top": [" ", "─", " "], "side": ["│", "│"], "bottom": [" ", "─", " "] },
+      "round": { "top": [" ▁▄", "─", "▄▁ "], "side": ["▏", "▕"], "bottom": [" ▔▀", "─", "▀▔ "] }
+    },
+    "filled": {
+      "square": { "top": ["▗", "▄", "▖"], "side": ["▐", "▌"], "bottom": ["▝", "▀", "▘"] },
+      "stitch": { "top": [" ", "▄", " "], "side": ["▐", "▌"], "bottom": [" ", "▀", " "] },
+      "soft": { "top": [" ▗", "▄", "▖ "], "side": [" ", " "], "bottom": [" ▝", "▀", "▘ "] },
+      "round": { "top": ["  ", "▄", "  "], "side": [" ", " "], "bottom": ["  ", "▀", "  "] }
+    }
+  }
+}

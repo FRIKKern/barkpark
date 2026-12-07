@@ -90,6 +90,16 @@ func (m *model) openDiffView() {
 	m.diffOpen = true
 }
 
+// fieldDiffRows picks the rows for one changed field. A text of several lines
+// shows only the lines that differ plus a count of the lines both sides share;
+// a one-line value, or a side that is empty, shows both sides whole.
+func fieldDiffRows(oldV, newV string) []docdiff.Row {
+	if oldV != "" && newV != "" && (strings.Contains(oldV, "\n") || strings.Contains(newV, "\n")) {
+		return docdiff.LineRows(oldV, newV)
+	}
+	return docdiff.FieldRows(oldV, newV)
+}
+
 // buildDiffLines renders the per-field diff rows. The draft side reads
 // getFieldValue (dirty-aware); the published side reads the fetched twin.
 func (m *model) buildDiffLines(pub *Doc) []string {
@@ -120,10 +130,13 @@ func (m *model) buildDiffLines(pub *Doc) []string {
 		}
 		lines = append(lines, editorLabelStyle.Render(strings.ToUpper(field.Title)))
 		// The rows come from internal/docdiff, which `bp doc diff` also uses.
-		for _, row := range docdiff.FieldRows(oldV, newV) {
+		for _, row := range fieldDiffRows(oldV, newV) {
 			style := diffAddStyle
-			if row.Sign == '-' {
+			switch row.Sign {
+			case '-':
 				style = diffDelStyle
+			case ' ':
+				style = dimStyle
 			}
 			lines = append(lines, style.Render(row.Format()))
 		}

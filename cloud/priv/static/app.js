@@ -6659,12 +6659,9 @@
 
   // ------------------------------------------------- theme IDENTITY (data-bp-theme)
   // The identity picker mirrors toggleTheme() one axis over: it swaps the whole
-  // palette (neutral / evergreen / ember / …) via [data-bp-theme], which the
-  // emitted per-theme CSS blocks in app.css re-skin every var off. Nothing picked
-  // yet, or an unknown id (stale localStorage, a retired theme), lands on the
-  // default, neutral (ink on paper), which has its own emitted blocks; the bare
-  // declarations in app.css stay the evergreen fallback.
-  var BP_THEME_DEFAULT = "neutral";
+  // palette via [data-bp-theme]. A missing or retired choice uses the first
+  // generated identity (Neutral). Bare CSS declarations still carry Evergreen.
+  var BP_THEME_DEFAULT = BP_THEMES[0];
   function normalizeBpTheme(id) {
     return BP_THEMES.indexOf(id) === -1 ? BP_THEME_DEFAULT : id;
   }
@@ -6676,7 +6673,7 @@
     return t;
   }
   function initBpTheme() {
-    applyBpTheme(localStorage.getItem(BP_THEME) || BP_THEME_DEFAULT);
+    applyBpTheme(localStorage.getItem(BP_THEME));
   }
   function selectBpTheme(id) {
     var t = normalizeBpTheme(id);
@@ -6706,7 +6703,7 @@
     sel.innerHTML = bpThemeOptions().map(function (o) {
       return '<option value="' + esc(o.id) + '">' + esc(o.label) + "</option>";
     }).join("");
-    var active = normalizeBpTheme(localStorage.getItem(BP_THEME) || BP_THEME_DEFAULT);
+    var active = normalizeBpTheme(localStorage.getItem(BP_THEME));
     sel.value = active;
   }
 

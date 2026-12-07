@@ -29,7 +29,10 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
       `<ProductAvailability>` (defaults to `20` "Available"), a
       `<SupplyDate>` per `supplyDates[]` entry, and
       `<Price>` for each `prices[]` entry. PriceType defaults to `02` (RRP
-      including tax) and CurrencyCode defaults to `NOK` when omitted.
+      including tax) and CurrencyCode defaults to `NOK` when omitted;
+      `priceQualifier` (List 59), `priceStatus` (List 61) and a `taxRate`
+      with a percent or an amount (`<Tax>`, TaxType List 171, default `01`)
+      are written when present.
 
   ## Synthesized Supplier when `productSupplies` is absent
 
@@ -63,6 +66,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
   @default_agent_role "07"
   @default_unpriced_item_type "01"
   @default_market_publishing_status "04"
+  @default_tax_type "01"
 
   @doc """
   Build a list of `<ProductSupply>` elements (zero-or-more) from a book document.
@@ -353,13 +357,65 @@ defmodule Barkpark.Plugins.OnixEdit.Export.ProductSupply do
       {:ok, type_code} = Codelists.price_type(type)
       {:ok, currency_code} = Codelists.currency_code(currency)
 
-      XmlBuilder.element(:Price, [
-        XmlBuilder.element(:PriceType, type_code),
-        XmlBuilder.element(:PriceAmount, price_amount_string(amount)),
-        XmlBuilder.element(:CurrencyCode, currency_code)
-      ])
+      # XSD order: PriceType, PriceQualifier, …, PriceStatus, PriceAmount,
+      # Tax, CurrencyCode. The optional ones are left out when blank, so a
+      # price without them renders exactly as before.
+      children =
+        [
+          XmlBuilder.element(:PriceType, type_code),
+          price_code(price, "priceQualifier", :PriceQualifier, &Codelists.price_qualifier/1),
+          price_code(price, "priceStatus", :PriceStatus, &Codelists.price_status/1),
+          XmlBuilder.element(:PriceAmount, price_amount_string(amount)),
+          build_tax(Map.get(price, "taxRate")),
+          XmlBuilder.element(:CurrencyCode, currency_code)
+        ]
+        |> Enum.reject(&is_nil/1)
+
+      XmlBuilder.element(:Price, children)
     end
   end
+
+  defp price_code(price, key, tag, resolve) do
+    case presence(Map.get(price, key)) do
+      nil ->
+        nil
+
+      code ->
+        {:ok, c} = resolve.(code)
+        XmlBuilder.element(tag, c)
+    end
+  end
+
+  # XSD: `TaxType?, (TaxRatePercent, TaxableAmount?, TaxAmount? |
+  # TaxableAmount?, TaxAmount)`. Written only when a percent or a tax amount
+  # is present; a 0% rate is a value, not a blank. TaxType (List 171)
+  # defaults to `01` (VAT), the only tax a Norwegian book price carries.
+  defp build_tax(tax) when is_map(tax) do
+    percent = tax_value(Map.get(tax, "taxRatePercent"))
+    taxable = tax_value(Map.get(tax, "taxableAmount"))
+    tax_amount = tax_value(Map.get(tax, "taxAmount"))
+
+    if percent || tax_amount do
+      type = presence(Map.get(tax, "taxRateType")) || @default_tax_type
+      {:ok, type_code} = Codelists.tax_type(type)
+
+      XmlBuilder.element(
+        :Tax,
+        [
+          XmlBuilder.element(:TaxType, type_code),
+          maybe_element(:TaxRatePercent, percent),
+          maybe_element(:TaxableAmount, taxable),
+          maybe_element(:TaxAmount, tax_amount)
+        ]
+        |> Enum.reject(&is_nil/1)
+      )
+    end
+  end
+
+  defp build_tax(_), do: nil
+
+  defp tax_value(v) when is_number(v), do: price_amount_string(v)
+  defp tax_value(v), do: presence(v)
 
   # ---- MarketDate / SupplyDate ----------------------------------------------
 

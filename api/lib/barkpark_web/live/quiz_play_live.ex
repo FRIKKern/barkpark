@@ -85,9 +85,14 @@ defmodule BarkparkWeb.QuizPlayLive do
     do: {:noreply, assign(socket, tally: tally)}
 
   # Live-edit (P4): the host changed the quiz in Studio — swap the question
-  # under the player without a reconnect; clear their pick for the new question.
-  def handle_info({:quiz, _pin, {:question_updated, question}}, socket),
-    do: {:noreply, assign(socket, question: question, picked: nil)}
+  # under the player without a reconnect. The room keeps every answer whose
+  # choice survived the edit, so the phone keeps that pick too and clears it
+  # only when its choice is gone.
+  def handle_info({:quiz, _pin, {:question_updated, question}}, socket) do
+    picked = socket.assigns.picked
+    kept? = Enum.any?(question.choices, &(&1.id == picked))
+    {:noreply, assign(socket, question: question, picked: if(kept?, do: picked))}
+  end
 
   # The host started (or restarted) the question: answers were cleared, so the
   # phone clears its pick and opens the buttons again.

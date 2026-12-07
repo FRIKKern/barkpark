@@ -103,7 +103,8 @@ defmodule BarkparkWeb.Plugs.PluginRouteGuard do
     :ingest,
     :public_root,
     :public_api,
-    :github_webhook
+    :github_webhook,
+    :browser_root
   ]
 
   @private_key :barkpark_plugin_route
@@ -123,6 +124,9 @@ defmodule BarkparkWeb.Plugs.PluginRouteGuard do
   """
   @spec private_key() :: atom()
   def private_key, do: @private_key
+
+  @doc "Every `scope:` tag the guard knows, in lockstep with the router macro."
+  def scopes, do: @scopes
 
   @doc """
   Normalises one `Barkpark.Plugin.route_spec()` into its comparable identity.

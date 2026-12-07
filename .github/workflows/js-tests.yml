@@ -33,6 +33,8 @@ on:
       # these two entries it passed the Elixir gate and never rendered a single
       # JS block. The mirrors agreeing is not the renderer agreeing.
       - "api/lib/barkpark/portable_doc/**"
+      - "api/priv/barkui/**"
+      - "design/barkui-tui.json"
       - "api/priv/portable_doc/**"
       - "api/test/support/fixtures/pd-parity/**"
       - "api/test/support/fixtures/nested-list-carriers.json"
@@ -89,6 +91,8 @@ on:
       # these two entries it passed the Elixir gate and never rendered a single
       # JS block. The mirrors agreeing is not the renderer agreeing.
       - "api/lib/barkpark/portable_doc/**"
+      - "api/priv/barkui/**"
+      - "design/barkui-tui.json"
       - "api/priv/portable_doc/**"
       - "api/test/support/fixtures/pd-parity/**"
       - "api/test/support/fixtures/nested-list-carriers.json"
@@ -175,6 +179,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: "The Node pin above satisfies engines.node and the root vitest config can load under it (task-a9c4b827881d71bd)"
         run: node scripts/check-node-floor.mjs --selftest && node scripts/check-node-floor.mjs
+
+      # @barkpark/tui-kit's skins and part words are generated from api/priv/barkui/tokens.css and
+      # js/packages/barkui/parts/*/part.json (gen.mjs). turbo's cache and the PR's package scope cannot
+      # be trusted to re-run a test whose sources sit outside the package, so the drift check runs here,
+      # every time, outside turbo. The api/priv/barkui/** path above dispatches this job on a token change.
+      - name: "tui-kit token drift (UNCACHED — gen.mjs --check reads api/priv/barkui, design/barkui-tui.json and packages/barkui, outside turbo's view)"
+        run: node packages/tui-kit/gen.mjs --check
 
       # COVERAGE for the `size` and `test` steps below, in front of both
       # (task-3cd40ebba5ab106a, task-d4c973367c0d1a76). `turbo run <task>`

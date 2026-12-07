@@ -139,9 +139,12 @@ defmodule BarkparkWeb.Studio.DeskEditorBuildTest do
       assert Enum.count(tables, &(&1 == "documents")) == 2,
              "only the document and its draft: #{inspect(Enum.frequencies(tables))}"
 
-      # 9 on S1, + 1 for LiveScope's seat re-check (task-37f642733136b783).
-      assert length(tables) <= 11,
-             "#{length(tables)} queries per click (15 before S1, 11 before the schema watch, 10 with the seat re-check): #{inspect(Enum.frequencies(tables))}"
+      # 9 on S1, + 1 for LiveScope's seat re-check (task-37f642733136b783),
+      # + 1 for scheduled publish lookup, + 2 for DeskLive.follow's viewer
+      # check on final-document chains (#35937 round 5); + 1 spare for a
+      # heartbeat `pulse_events` write.
+      assert length(tables) <= 14,
+             "#{length(tables)} queries per click (15 before S1, 11 before the schema watch, 13 with final-doc viewer check): #{inspect(Enum.frequencies(tables))}"
     end
   end
 

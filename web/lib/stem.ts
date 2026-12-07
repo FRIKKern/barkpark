@@ -40,7 +40,10 @@ export function stemToken(raw: string): string {
   // companies -> company, libraries -> library (consonant + ies).
   if (/[bcdfghjklmnpqrstvwxyz]ies$/.test(t)) return t.slice(0, -3) + "y";
   // boxes -> box, classes -> class, watches -> watch, dishes -> dish (sibilant + es).
-  if (/(s|x|z|ch|sh)es$/.test(t)) return t.slice(0, -2);
+  if (/(ss|x|zz|ch|sh)es$/.test(t)) return t.slice(0, -2);
+  // cases -> case, databases -> database, sizes -> size: a single s or z before
+  // es belongs to a singular ending in e, so drop only the s.
+  if (/[sz]es$/.test(t)) return t.slice(0, -1);
   // Keep -ss (class, process) and vowel+s (bus, gas, virus, analysis, basis) — those
   // are usually singular or already a stem; folding them is the foot-gun.
   if (/ss$/.test(t) || /[aeiou]s$/.test(t)) return t;

@@ -73,8 +73,10 @@ Env keys follow the **starter convention** (`BARKPARK_API_URL`,
 surfaces.
 
 An optional **`theme`** field (search-template W2) pins a shipped palette for
-the deploy: `charple | ember | evergreen | fjord | iris` — surfaced at runtime as the
-`data-bp-theme` default (a visitor's own picker choice still wins).
+the deploy: `charple | ember | evergreen | fjord`. It sets the runtime
+`data-bp-theme` default until a visitor picks a theme. The search starters’
+environment override can use any shipped palette:
+`charple | ember | evergreen | fjord | iris | neutral`.
 
 ## Retrofitted manifests
 

@@ -115,7 +115,7 @@ function matchSnippet(hit: FindHit, terms: string[]): string | null {
   }
   // Earliest STEM match (so "operators" finds "operator's" in the body).
   const stems = queryStems(clean);
-  const wordRe = /[A-Za-z0-9_'’]+/g;
+  const wordRe = /[\p{L}\p{M}\p{N}_'’]+/gu;
   let m: RegExpExecArray | null;
   while ((m = wordRe.exec(body)) !== null) {
     if (stems.has(stemToken(m[0]))) {

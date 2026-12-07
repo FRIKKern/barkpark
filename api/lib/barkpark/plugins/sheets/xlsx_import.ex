@@ -31,11 +31,14 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     * number formats → `"fmt"` hints via `Barkpark.Plugins.Sheets.Fmt`
     * column widths → `"col_widths"` (px ≈ width-units × 7, the xlsx
       character-width convention; the export half divides by the same
-      factor, so widths round-trip exactly)
+      factor, so widths round-trip exactly; a `<col>` run marked
+      `customWidth="0"` or `"false"` — LibreOffice's default-width runs —
+      is skipped, so only columns the user resized are stored)
     * row heights → `"row_heights"` (px = round(pt ÷ 0.75), the point↔px
-      convention at 96dpi; ONLY `<row>`s carrying `customHeight="1"` are
-      read — an auto-fit row without it keeps our default, a documented
-      drop; the export half multiplies by 0.75, so heights round-trip)
+      convention at 96dpi; ONLY `<row>`s carrying `customHeight="1"` (or
+      `"true"`, as LibreOffice writes it) are read — an auto-fit row
+      without it keeps our default, a documented drop; the export half
+      multiplies by 0.75, so heights round-trip)
     * merged ranges → tab `"merges"` (`["A1:B2", …]`), sanitized: each
       range clips to the tab's occupied bounds, then drops when its
       clipped area exceeds `Barkpark.Plugins.Sheets.merge_area_cap/0`
@@ -465,6 +468,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     style = (xf && xf.style) || %{}
 
     {v, t, fmt} = convert_value(cell.value, fmt, date_base)
+    cur = if fmt == "currency", do: xf && Map.get(xf, :cur)
 
     built =
       %{}
@@ -472,6 +476,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       |> maybe_put("t", t)
       |> maybe_put("f", strip_xlfn(formula_override || normalize_formula(cell.formula)))
       |> maybe_put("fmt", fmt)
+      |> maybe_put("cur", cur)
       |> put_unless_empty("s", style)
 
     if built == %{}, do: nil, else: built
@@ -664,7 +669,7 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     if String.starts_with?(t, "xl/"), do: t, else: "xl/" <> t
   end
 
-  # styles.xml → cellXfs as a list of %{fmt:, style:} (indexed by the
+  # styles.xml → cellXfs as a list of %{fmt:, cur:, style:} (indexed by the
   # worksheet cells' `s` attribute).
   defp parse_styles(nil), do: []
 
@@ -686,10 +691,15 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
       for fill <- root |> child_named("fills") |> children_named("fill"), do: fill_bg(fill)
 
     for xf <- root |> child_named("cellXfs") |> children_named("xf") do
-      %{
-        fmt: Fmt.classify(attr(xf, "numFmtId"), custom_formats),
-        style: xf_style(xf, fonts, fills)
-      }
+      num_fmt_id = attr(xf, "numFmtId")
+      fmt = Fmt.classify(num_fmt_id, custom_formats)
+
+      # A currency cell keeps its kr/€/£ as "cur"; builtin ids are all "$".
+      cur =
+        if fmt == "currency" and is_binary(num_fmt_id),
+          do: Fmt.currency_code(custom_formats[num_fmt_id])
+
+      %{fmt: fmt, cur: cur, style: xf_style(xf, fonts, fills)}
     end
   end
 
@@ -787,9 +797,11 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
     # 2_000_000_000) would build a ~2-billion-entry map here — a whole-BEAM
     # OOM bomb that runs before the cell_cap. Clamp both ends to the Excel
     # grid; `Kernel.max(min)` keeps a hostile `max < min` from producing a
-    # descending range.
+    # descending range. A run marked `customWidth` "0"/"false" is a
+    # default-width span (LibreOffice writes `min=1 max=1025`), not a resize.
     col_widths =
       for col <- root |> child_named("cols") |> children_named("col"),
+          attr(col, "customWidth") not in ["0", "false"],
           w = to_num(attr(col, "width")),
           w != nil and w > 0,
           min = to_int(attr(col, "min")),
@@ -805,11 +817,12 @@ defmodule Barkpark.Plugins.Sheets.XlsxImport do
           do: {Integer.to_string(i), round(w * @px_per_width_unit)}
 
     # One `<row>` per element (no min/max span), so no OOM bomb like `<col>`:
-    # only rows carrying an explicit `customHeight="1"` are read (an auto-fit
+    # only rows carrying an explicit `customHeight` of "1" or "true" (the
+    # boolean's other spelling, which LibreOffice writes) are read (an auto-fit
     # height is a documented drop); the key clamps to the grid, points → px.
     row_heights =
       for row <- rows,
-          attr(row, "customHeight") == "1",
+          attr(row, "customHeight") in ["1", "true"],
           ht = to_num(attr(row, "ht")),
           ht != nil and ht > 0,
           r = to_int(attr(row, "r")),

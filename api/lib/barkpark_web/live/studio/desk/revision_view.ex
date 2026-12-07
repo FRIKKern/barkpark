@@ -30,6 +30,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     goes with the revision.
   - A revision that is not the open document's, or that cannot be read,
     is not shown: the pane says so, as TanStack's does.
+  - A viewer the write tier denies sees the revision redacted, as the
+    editor shows it the draft (`ViewerClamp`).
   - Only a document the form edits shows one. A sheet's grid and a paper's
     canvas are their own editors (LiveComponents, whose events never pass
     the page's guard): for those the revision is not shown, the pane's note
@@ -48,6 +50,8 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Phoenix.LiveView.JS
 
   alias Barkpark.Content
@@ -55,6 +59,7 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc """
   Reads the revision the last pane names, when it is the edited document;
@@ -66,39 +71,54 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
     found? = is_map(socket.assigns[:editor_doc])
     form? = socket.assigns[:editor_view] in [nil, :form]
 
-    case socket.assigns[:desk_revision] do
-      %{id: ^rev} when is_binary(rev) ->
-        socket
-
-      # No document (not found): the Studio's own note says so, not this.
-      _ when is_binary(rev) and not found? ->
+    cond do
+      # No revision named, no document found, or a sheet/paper whose own editor
+      # cannot be replaced by a locked form (`PaneComponent.left_out/1`).
+      not is_binary(rev) or not found? or not form? ->
         assign(socket, :desk_revision, nil)
 
-      # A sheet's grid or a paper's canvas is its own editor, which a locked
-      # form cannot stand in for: its revision is not shown here, and the
-      # pane says so over the live editor (`PaneComponent.left_out/1`).
-      _ when is_binary(rev) and not form? ->
-        assign(socket, :desk_revision, nil)
+      true ->
+        viewer = ViewerClamp.viewer(socket)
+        key = {dataset, type, id, rev, viewer}
 
-      _ when is_binary(rev) ->
-        assign(socket, :desk_revision, read(socket, rev, dataset, type, id))
+        case socket.assigns[:desk_revision] do
+          %{key: ^key} ->
+            socket
 
-      _ ->
-        assign(socket, :desk_revision, nil)
+          _ ->
+            assign(socket, :desk_revision, read(socket, key, rev, dataset, type, id, viewer))
+        end
     end
   end
 
   def load(socket), do: assign(socket, :desk_revision, nil)
 
-  defp read(socket, rev_id, dataset, type, id) do
+  @doc "`load/1` only while a revision is shown, for every answer the editor gives."
+  def follow(%{assigns: %{desk_revision: %{}}} = socket), do: load(socket)
+  def follow(socket), do: socket
+
+  defp read(socket, key, rev_id, dataset, type, id, viewer) do
     with {:ok, rev} <- Content.get_revision(rev_id, dataset, ScopeHelpers.scope_opts(socket)),
          true <- rev.type == type and Content.published_id(rev.doc_id) == Content.published_id(id),
          %{} = doc <- socket.assigns[:editor_doc] do
-      shown = %{doc | title: rev.title, content: rev.content || %{}}
       schema = socket.assigns[:editor_schema]
-      %{id: rev_id, at: rev.inserted_at, doc: shown, form: Content.doc_to_form(shown, schema)}
+      # A viewer reads it as the editor shows it: redacted (`ViewerClamp`).
+      shown =
+        ViewerClamp.for_viewer(
+          %{doc | title: rev.title, content: rev.content || %{}},
+          schema,
+          viewer
+        )
+
+      %{
+        key: key,
+        id: rev_id,
+        at: rev.inserted_at,
+        doc: shown,
+        form: Content.doc_to_form(shown, schema)
+      }
     else
-      _ -> %{id: rev_id, missing: true}
+      _ -> %{key: key, id: rev_id, missing: true}
     end
   end
 
@@ -109,16 +129,52 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   def missing?(assigns), do: match?(%{missing: true}, assigns[:desk_revision])
 
   @doc """
+  Re-clamps a cached `desk_revision` assign through `viewer` when the desk
+  transitions to a restricted viewer so no writer-era private revision values
+  remain cached or renderable.
+  """
+  def clamp_for_viewer(
+        %{doc: %{} = doc} = rev,
+        schema,
+        %Barkpark.Content.CallerContext{} = viewer
+      ) do
+    clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+    rev = %{rev | doc: clamped, form: Content.doc_to_form(clamped, schema)}
+
+    case rev[:key] do
+      {dataset, type, id, rev_id, _old_viewer} ->
+        %{rev | key: {dataset, type, id, rev_id, viewer}}
+
+      _ ->
+        rev
+    end
+  end
+
+  def clamp_for_viewer(rev, _schema, _viewer), do: rev
+
+  @doc """
   The page's assigns for drawing the Studio's form over the revision: its
   values, no findings, no change bars, the classic form with every field
   and no dialog.
   """
   def shell_assigns(%{desk_revision: %{doc: doc, form: form}} = assigns) do
+    schema = assigns[:editor_schema]
+
+    {doc, form} =
+      case assigns[:desk_viewer] do
+        %Barkpark.Content.CallerContext{} = viewer ->
+          clamped = ViewerClamp.for_viewer(doc, schema, viewer)
+          {clamped, Content.doc_to_form(clamped, schema)}
+
+        _ ->
+          {doc, form}
+      end
+
     assigns
     |> assign(
       editor_doc: doc,
       editor_form: form,
-      editor_schema: locked(assigns[:editor_schema]),
+      editor_schema: locked(schema),
       editor_mode: :classic,
       validation_errors: %{},
       validation_warnings: %{},
@@ -212,7 +268,20 @@ defmodule BarkparkWeb.Studio.Desk.RevisionView do
   change it is told of), the newest revision of a deleted open document is
   read, for its restore; `nil` while it is not deleted.
   """
-  def on_info(:desk_refresh, socket), do: assign(socket, :desk_gone_latest, latest(socket))
+  def on_info(:desk_refresh, socket) do
+    socket = assign(socket, :desk_gone_latest, latest(socket))
+    if is_map(socket.assigns[:desk_revision]), do: load(socket), else: socket
+  rescue
+    # The database is out: the restore keeps what it had, the page stays up,
+    # and the next tick reads again.
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk: latest revision for deleted document was not read again: #{Exception.message(error)}"
+      )
+
+      socket
+  end
+
   def on_info(_message, socket), do: socket
 
   @doc "The newest revision of the deleted open document that is the document itself."

@@ -94,7 +94,7 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
   rescue
     # The database is out: the panel keeps its list, the page stays up, and
     # the next tick reads again.
-    error in [DBConnection.ConnectionError, Postgrex.Error] ->
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("desk: incoming references were not read again: #{Exception.message(error)}")
       {:cont, socket}
   end
@@ -238,7 +238,8 @@ defmodule BarkparkWeb.Studio.Desk.IncomingRefs do
   defp row_path(row, chain, index, base) do
     next = %{kind: :doc, id: row.from_doc_id, type: row.type}
     next = if row[:via_field] in [nil, ""], do: next, else: Map.put(next, :path, row.via_field)
-    Panes.open_after(chain, index, next, base)
+    # The published perspective goes along (`Panes.in_perspective/2`).
+    chain |> Panes.open_after(index, next, base) |> Panes.in_perspective(chain)
   end
 
   defp row_title(row), do: DocTitle.shown(row.title) || gettext("Untitled")

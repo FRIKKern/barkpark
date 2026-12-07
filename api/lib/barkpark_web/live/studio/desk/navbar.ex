@@ -19,12 +19,17 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   menu there (styles.css `@media (max-width: 899px)`). Those copies carry no
   `data-test-id`: the page's tab set stays one of each.
 
+  The row is no landmark of its own: the bar around it is the desk's one
+  navigation (`<nav class="navbar">`, as TanStack's), and a navigation inside
+  it would nest one landmark in another.
+
   The layout draws this only where `:desk_base` is set; every other page keeps
   `Nav.studio_tabs/1`.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.StudioComponents.Nav
 
@@ -36,12 +41,16 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   attr :ops?, :boolean, default: true
   attr :workspace_id, :string, default: nil
 
+  attr :desk_uri, :string,
+    default: nil,
+    doc: "the page's URL: the desk's tools keep its perspective"
+
   def tabs(assigns) do
     {main, more} = split(assigns)
     assigns = assign(assigns, main: main, more: more)
 
     ~H"""
-    <div class="studio-bar-tabs dk-nav" role="navigation" aria-label={gettext("Studio sections")}>
+    <div class="studio-bar-tabs dk-nav">
       <a
         :for={tab <- @main}
         href={tab.href}
@@ -141,10 +150,21 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       test_id: nil
     }
 
-    case Enum.split_with(main, &(&1.href == assigns.desk_base)) do
-      {[structure], rest} -> {[structure, tool | rest], more}
-      _ -> {[tool | main], more}
-    end
+    main =
+      case Enum.split_with(main, &(&1.href == assigns.desk_base)) do
+        {[structure], rest} -> [structure, tool | rest]
+        _ -> [tool | main]
+      end
+
+    {Enum.map(main, &in_perspective(&1, assigns)), more}
+  end
+
+  # The desk's own tools (Structure, Vision) keep the page's perspective, as
+  # the TanStack Studio's tool links (`Navbar.tsx`).
+  defp in_perspective(%{href: href} = tab, assigns) do
+    if href in [assigns.desk_base, vision_path(assigns)],
+      do: %{tab | href: Panes.keep_perspective(href, Panes.perspective(assigns[:desk_uri]))},
+      else: tab
   end
 
   @doc "The desk's Vision tool, beside the desk: `…/studio/_desk/_tools/vision`."

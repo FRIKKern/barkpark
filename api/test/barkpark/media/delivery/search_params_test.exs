@@ -35,6 +35,19 @@ defmodule Barkpark.Media.Delivery.SearchParamsTest do
     refute "not_a_real_facet" in opts[:facets]
   end
 
+  describe "limit bounds" do
+    test "a zero limit is floored at one, as the document route does" do
+      # A page of zero has no next cursor, so a paging client reads it as the end.
+      assert MediaSearchParams.parse(%{"limit" => "0"})[:limit] == 1
+    end
+
+    test "the ceiling and the default still hold" do
+      assert MediaSearchParams.parse(%{"limit" => "600"})[:limit] == 500
+      assert MediaSearchParams.parse(%{"limit" => "20"})[:limit] == 20
+      assert MediaSearchParams.parse(%{})[:limit] == 50
+    end
+  end
+
   describe "offset ceiling" do
     # `Delivery.Search.paginate_ids/2` issues `LIMIT limit + offset + 20` with NO
     # SQL OFFSET and drops `offset` rows IN THE BEAM, so an unclamped offset is a

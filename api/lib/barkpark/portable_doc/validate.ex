@@ -12,9 +12,11 @@ defmodule Barkpark.PortableDoc.Validate do
   The checks come from `priv/portable_doc/spec/blocks.schema.json`, the schema
   the JS validator reads, compiled once at build time by
   `Barkpark.PortableDoc.Validate.Schema`. A schema keyword the walk cannot follow
-  fails the build. Two checks are Barkpark's own: `portable_text_block`
-  (`portable_text_block?/1`, which `Content.Validation` uses too) and
-  `duplicate_block_id`.
+  fails the build. Three checks are Barkpark's own: `portable_text_block`
+  (`portable_text_block?/1`, which `Content.Validation` uses too),
+  `duplicate_block_id`, and the rules of a section's `layout.mode: "place"` the
+  schema cannot state (`Barkpark.PortableDoc.Validate.PlaceLayout`, after the
+  section's schema errors, with the shared codes).
 
   Two depth limits, each `too_deep` at the first path past it: blocks nest at
   most `max_depth/0` (100) block levels, and any JSON value at most
@@ -33,6 +35,7 @@ defmodule Barkpark.PortableDoc.Validate do
   """
 
   alias Barkpark.PortableDoc.Spec
+  alias Barkpark.PortableDoc.Validate.PlaceLayout
   alias Barkpark.PortableDoc.Validate.Schema
   alias Barkpark.PortableDoc.Validate.ValueDepth
 
@@ -165,7 +168,8 @@ defmodule Barkpark.PortableDoc.Validate do
         _ -> ids
       end
 
-    check_node(value, schema.root, path, depth + 1, schema, {errors, ids})
+    {errors, ids} = check_node(value, schema.root, path, depth + 1, schema, {errors, ids})
+    {Enum.reverse(PlaceLayout.errors(value, path), errors), ids}
   end
 
   defp check_node(value, node, path, depth, schema, acc) do
