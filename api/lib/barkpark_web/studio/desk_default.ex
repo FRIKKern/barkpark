@@ -27,7 +27,8 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   off until "Try the new desk" clears it.
   """
 
-  import Phoenix.LiveView, only: [attach_hook: 4, detach_hook: 3, push_navigate: 2, redirect: 2]
+  import Phoenix.LiveView,
+    only: [attach_hook: 4, connected?: 1, detach_hook: 3, push_navigate: 2, redirect: 2]
 
   alias Barkpark.Tenancy.Workspace
   alias BarkparkWeb.Studio.Caps
@@ -265,6 +266,7 @@ defmodule BarkparkWeb.Studio.DeskDefault do
     socket = detach_hook(socket, @doc_hook, :handle_params)
 
     with false <- params["classic"] == "1",
+         false <- params["classic"] == "0" and head_dead_render?(socket),
          [_ | _] = segments <- params["path"],
          dataset when is_binary(dataset) <- params["dataset"],
          {:ok, to} <-
@@ -280,6 +282,9 @@ defmodule BarkparkWeb.Studio.DeskDefault do
       _ -> {:cont, socket}
     end
   end
+
+  defp head_dead_render?(socket),
+    do: not connected?(socket) and BarkparkWeb.Plugs.Head.head_request?()
 
   defp navigate_local(socket, target) do
     if Phoenix.URL.classify_local_path(target) == :ok do

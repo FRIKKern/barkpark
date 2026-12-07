@@ -312,41 +312,82 @@ defmodule BarkparkWeb.Studio.DeskDefaultClassicTest do
     end
   end
 
-  test "HEAD requests with ?classic=1 or ?classic=0 return 200 and never mutate Classic session state",
+  test "all 12 HEAD toggle combinations return 200 and never mutate Classic session state",
        ctx do
-    # HEAD ?classic=1 when Classic is unset: 200 (not 302), Classic remains unset.
-    head_set = head(ctx.admin, ctx.studio <> "?classic=1")
-    assert head_set.status == 200
-    assert Plug.Conn.get_resp_header(head_set, "location") == []
-    refute DeskDefault.classic?(get_session(head_set), ctx.ws)
+    routes = [ctx.studio, ctx.desk, ctx.doc]
+    toggles = ["?classic=1", "?classic=0"]
+    unset_conn = follow(ctx.admin, ctx.desk)
 
-    assert {:error, {:live_redirect, %{to: to}}} = live(recycle(head_set), ctx.doc)
+    # 6 combinations with Classic unset: every {studio, desk, doc} x {?classic=1, ?classic=0}
+    # returns 200, empty Location, zero Set-Cookie writes, and leaves Classic unset.
+    for path <- routes, toggle <- toggles do
+      res = head(unset_conn, path <> toggle)
+
+      assert res.status == 200,
+             "expected 200 for HEAD #{path}#{toggle} (Classic unset), got #{res.status}"
+
+      assert Plug.Conn.get_resp_header(res, "location") == []
+      assert Plug.Conn.get_resp_header(res, "set-cookie") == []
+      refute DeskDefault.classic?(get_session(res), ctx.ws)
+      refute BarkparkWeb.Plugs.Head.head_request?()
+    end
+
+    # Follow-up navigation after HEAD ?classic=1 on studio and doc still routes to Desk.
+    for path <- [ctx.studio, ctx.doc] do
+      res = head(unset_conn, path <> "?classic=1")
+      assert {:error, {:live_redirect, %{to: to}}} = live(recycle(res), ctx.doc)
+      assert to == "#{ctx.desk}/post;#{ctx.id}"
+    end
+
+    # 6 combinations with Classic set: enable Classic via a real GET (and follow the
+    # redirect as a browser does so the session already carries its CSRF token), then
+    # verify every {studio, desk, doc} x {?classic=1, ?classic=0} returns 200, empty
+    # Location, zero Set-Cookie writes, and keeps Classic set.
+    classic_conn = ctx.admin |> follow(ctx.studio <> "?classic=1") |> follow(ctx.studio)
+
+    for path <- routes, toggle <- toggles do
+      res = head(classic_conn, path <> toggle)
+
+      assert res.status == 200,
+             "expected 200 for HEAD #{path}#{toggle} (Classic set), got #{res.status}"
+
+      assert Plug.Conn.get_resp_header(res, "location") == []
+      assert Plug.Conn.get_resp_header(res, "set-cookie") == []
+      assert DeskDefault.classic?(get_session(res), ctx.ws)
+      refute BarkparkWeb.Plugs.Head.head_request?()
+    end
+
+    # Follow-up navigation after HEAD ?classic=0 on desk and doc still stays in Classic Studio.
+    for path <- [ctx.desk, ctx.doc] do
+      res = head(classic_conn, path <> "?classic=0")
+      assert {:ok, _view, _html} = live(recycle(res), ctx.doc)
+    end
+
+    # Plain HEAD <doc> (no ?classic= query, Classic unset) still matches GET <doc>:
+    # 302 -> /_desk/post;<id> without setting Classic or writing a session cookie.
+    plain_head = head(unset_conn, ctx.doc)
+    assert plain_head.status == 302
+    assert redirected_to(plain_head) == "#{ctx.desk}/post;#{ctx.id}"
+    assert Plug.Conn.get_resp_header(plain_head, "set-cookie") == []
+    refute DeskDefault.classic?(get_session(plain_head), ctx.ws)
+    refute BarkparkWeb.Plugs.Head.head_request?()
+
+    # Real GET <doc>?classic=0 (Classic unset) still strips classic and redirects cleanly to Desk.
+    get_clear = get(unset_conn, ctx.doc <> "?classic=0")
+    assert redirected_to(get_clear) == ctx.doc
+    refute DeskDefault.classic?(get_session(get_clear), ctx.ws)
+
+    assert {:error, {:live_redirect, %{to: to}}} =
+             live(recycle(get_clear), redirected_to(get_clear))
+
     assert to == "#{ctx.desk}/post;#{ctx.id}"
 
-    # HEAD on a doc route with ?classic=1 also stays read-only (200, no session mutation).
-    head_doc_set = head(ctx.admin, ctx.doc <> "?classic=1")
-    assert head_doc_set.status == 200
-    assert Plug.Conn.get_resp_header(head_doc_set, "location") == []
-    refute DeskDefault.classic?(get_session(head_doc_set), ctx.ws)
-
-    assert {:error, {:live_redirect, %{to: to2}}} = live(recycle(head_doc_set), ctx.doc)
-    assert to2 == "#{ctx.desk}/post;#{ctx.id}"
-
-    # Enable Classic via a real GET, then verify HEAD ?classic=0 on desk and doc routes
-    # returns 200 and does not clear Classic.
-    classic_conn = follow(ctx.admin, ctx.studio <> "?classic=1")
-
-    head_clear_desk = head(classic_conn, ctx.desk <> "?classic=0")
-    assert head_clear_desk.status == 200
-    assert Plug.Conn.get_resp_header(head_clear_desk, "location") == []
-    assert DeskDefault.classic?(get_session(head_clear_desk), ctx.ws)
-    assert {:ok, _view, _html} = live(recycle(head_clear_desk), ctx.doc)
-
-    head_clear_doc = head(classic_conn, ctx.doc <> "?classic=0")
-    assert head_clear_doc.status == 200
-    assert Plug.Conn.get_resp_header(head_clear_doc, "location") == []
-    assert DeskDefault.classic?(get_session(head_clear_doc), ctx.ws)
-    assert {:ok, _view, _html} = live(recycle(head_clear_doc), ctx.doc)
+    # Stale HEAD process flag (e.g. if an earlier HEAD raised before before_send) is cleared
+    # on the next non-HEAD request.
+    _unreturned_head = Plug.Test.conn(:head, ctx.doc) |> BarkparkWeb.Plugs.Head.call([])
+    assert BarkparkWeb.Plugs.Head.head_request?()
+    _next_get = Plug.Test.conn(:get, ctx.doc) |> BarkparkWeb.Plugs.Head.call([])
+    refute BarkparkWeb.Plugs.Head.head_request?()
   end
 
   test "valid queries containing /%09 or %5C redirect 302 cleanly without 500 in DeskClassic and doc_redirect",
