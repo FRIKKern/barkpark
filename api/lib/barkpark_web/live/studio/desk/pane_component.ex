@@ -18,6 +18,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias Barkpark.Content
   alias Barkpark.Content.TitleDerivation
   alias Barkpark.Structure
+  alias BarkparkWeb.LiveAuth
   alias BarkparkWeb.PreviewDay
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.BulkBar
@@ -37,6 +38,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PaneBuilder
+  alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.AsyncResult
 
@@ -93,7 +95,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
+          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -387,7 +389,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
         <FocusMode.button :if={@focus} id={"#{@id}-focus"} index={@index} on={@focus.on} />
         <.link
           :if={@index > 0}
-          patch={Panes.close_from(@panes, @index, @base)}
+          patch={@panes |> Panes.close_from(@index, @base) |> Panes.in_perspective(@panes)}
           class={["dk-close", @pane.kind == :doc && "icon-btn"]}
           aria-label={gettext("Close %{title}", title: title(assigns))}
         >
@@ -510,7 +512,11 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
                     <span :if={!ref.type} class="dk-ref-missing">{ref.title}</span>
                     <.link
                       :if={ref.type}
-                      patch={Panes.open_after(@panes, @index, ref_pane(ref, field.path), @base)}
+                      patch={
+                        @panes
+                        |> Panes.open_after(@index, ref_pane(ref, field.path), @base)
+                        |> Panes.in_perspective(@panes)
+                      }
                       class="dk-ref ref-box ref-row"
                       aria-current={selected?(@panes, @index, ref_pane(ref, field.path)) && "true"}
                       data-desk-ref
@@ -630,10 +636,8 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   defp selected?(panes, index, next), do: same?(Enum.at(panes, index + 1), next)
 
   # A row opens its pane in the page's perspective (`Panes.with_perspective/2`).
-  defp row_href(panes, index, next, base) do
-    perspective = if match?(%{perspective: :published}, Enum.at(panes, index)), do: :published
-    panes |> Panes.open_after(index, next, base) |> Panes.keep_perspective(perspective)
-  end
+  defp row_href(panes, index, next, base),
+    do: panes |> Panes.open_after(index, next, base) |> Panes.in_perspective(panes)
 
   # Whether the list's "Create new" is offered: its read is in and allows it.
   defp creatable?(%{data: data}), do: data.ok? and data.result[:creatable] == true
@@ -773,7 +777,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     data =
       case assigns.node do
         nil -> %{title: title(assigns), note: gettext("This list is not on the desk.")}
-        node -> %{title: title(assigns), entries: node_entries(node)}
+        node -> %{title: title(assigns), entries: node_entries(node, link_opts(assigns))}
       end
 
     assign(socket, :data, AsyncResult.ok(data))
@@ -855,9 +859,18 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # one, titled or not. One made-up divider stays: the one that closes a
   # titled section (Sanity's Settings: its title, its singletons, then a
   # plain line before the next row).
+  #
+  # A plugin link's row is a plain link to the plugin's page, as the old
+  # Studio's (`PaneBuilder.list_items/2`): its flat href made canonical for
+  # the scope (`Paths.plugin_link_href/2`), and left out for a viewer the
+  # page's `:ops` gate would bounce (`LiveAuth.ops_gated_path?/1`).
   @doc false
-  def node_entries(node) do
+  def node_entries(node, opts \\ []) do
+    prefix = Keyword.get(opts, :scope_prefix, "")
+    ops? = Keyword.get(opts, :ops?, true)
+
     node
+    |> Map.update!(:items, fn items -> Enum.reject(items || [], &bounced_link?(&1, ops?)) end)
     |> Tree.rows()
     |> Enum.map_reduce(false, fn
       %{type: :divider, title: title}, _in_titled when is_binary(title) ->
@@ -866,12 +879,24 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       %{type: :divider} = item, in_titled ->
         {if(in_titled or not synthesized_divider?(item), do: :divider), false}
 
+      %{type: :plugin_link} = item, in_titled ->
+        href = Paths.plugin_link_href(prefix, item.filter)
+        {%{title: item.title || item.id, next: nil, href: href}, in_titled}
+
       item, in_titled ->
         {%{title: item.title || item.id, next: Tree.opens(item)}, in_titled}
     end)
     |> elem(0)
     |> Enum.reject(&is_nil/1)
   end
+
+  defp bounced_link?(%{type: :plugin_link, filter: href}, false),
+    do: LiveAuth.ops_gated_path?(href)
+
+  defp bounced_link?(_item, _ops?), do: false
+
+  defp link_opts(assigns),
+    do: [scope_prefix: assigns[:scope_prefix] || "", ops?: assigns[:ops?] != false]
 
   defp synthesized_divider?(%{type: :divider, title: nil, id: "div-" <> n}),
     do: n != "" and String.match?(n, ~r/^\d+$/)
@@ -893,9 +918,25 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
     read(pane, node, dataset, scope, provisional, viewer)
   end
 
-  defp read(%{kind: :list, type: type, search: q}, node, dataset, scope, provisional, _viewer)
+  defp read(
+         %{kind: :list, type: type, search: q} = pane,
+         node,
+         dataset,
+         scope,
+         provisional,
+         _viewer
+       )
        when is_binary(q),
-       do: ListSearch.read(type, q, node, dataset, scope, provisional)
+       do:
+         ListSearch.read(
+           type,
+           q,
+           node,
+           dataset,
+           scope,
+           provisional,
+           pane[:perspective] || :drafts
+         )
 
   defp read(%{kind: :list, type: type} = pane, node, dataset, scope, provisional, _viewer) do
     rows = pane[:query] && Rows.read(type, pane.query, dataset, scope, node)

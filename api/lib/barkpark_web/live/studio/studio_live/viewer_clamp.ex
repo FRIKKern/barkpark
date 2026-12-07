@@ -16,11 +16,15 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   hold on a writer's saves: a form redacted under it was saved after Stay,
   and the save deleted the private fields from the stored document.
 
-  Three forms are drawn this way:
+  Five forms are drawn this way:
 
     * the Studio's editor (`Shared.rebuild_panes/1`, `editor/2`);
     * the desk's published view (`Desk.PublishedView`, `doc/3`);
-    * an old revision on the desk (`Desk.RevisionView`, `doc/3`).
+    * an old revision on the desk (`Desk.RevisionView`, `doc/3`);
+    * another writer's save taken into the open editor
+      (`Handlers.Lifecycle.doc_updated/2`, `doc/3`);
+    * the document read anew for Beta blocks (`Shared.Paper.sync_editor_blocks/2`,
+      `doc/3`), which the mode switch calls before it checks Beta is allowed.
 
   A desk pane's read and a hover's read-ahead (`Desk.PaneComponent.read/5`)
   run outside the socket's process, so they take `viewer/1`'s answer
@@ -58,6 +62,8 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
     if viewer?(socket), do: redact(doc, schema, socket), else: doc
   end
 
+  def doc(doc, _schema, _socket), do: doc
+
   @doc """
   Who a read outside the socket's process redacts for (a desk pane's read,
   a hover's read-ahead): `nil` for a write-capable socket, else the viewer's
@@ -72,9 +78,14 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
 
   def for_viewer(%{} = doc, schema, %Content.CallerContext{} = viewer) do
     content =
-      Content.Envelope.redact(doc.content || %{}, schema, viewer, Map.get(doc, :owner_id))
+      Content.Envelope.redact(
+        Map.get(doc, :content) || %{},
+        schema,
+        viewer,
+        Map.get(doc, :owner_id)
+      )
 
-    %{doc | content: content}
+    Map.put(doc, :content, content)
   end
 
   # Not write-capable, read fresh (`Caps.derive/1`); the leave hold is not asked.
