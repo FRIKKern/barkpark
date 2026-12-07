@@ -504,8 +504,6 @@
   function watchEarlyIdentity(box) {
     stopWatchingEarlyIdentity();
     if (!early || window.BarkparkDeskComments || !window.MutationObserver || !box) return;
-    var identity = box.querySelector("[data-desk-comment-identity]");
-    if (!identity) return;
     earlyIdentityObserver = new window.MutationObserver(function () {
       if (window.BarkparkDeskComments || !early) {
         stopWatchingEarlyIdentity();
@@ -524,7 +522,12 @@
         resetEarlyStale(liveBox || box);
       }
     });
-    earlyIdentityObserver.observe(identity, { attributes: true, attributeFilter: ["value"] });
+    earlyIdentityObserver.observe(box, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["value"],
+    });
     for (var p = box.parentNode; p && p.nodeType === 1; p = p.parentNode) {
       earlyIdentityObserver.observe(p, { childList: true });
     }
@@ -627,7 +630,9 @@
 
   window.document.addEventListener("keydown", function (event) {
     if (window.BarkparkDeskComments || !early) return;
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || event.which === 229) {
+      return;
+    }
     var text = event.target;
     if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
     var box = window.document.querySelector("[data-desk-comment-composer]");

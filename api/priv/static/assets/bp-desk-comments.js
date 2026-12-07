@@ -111,8 +111,6 @@
   function watchIdentity(box) {
     stopWatchingIdentity();
     if (!window.MutationObserver || !box) return;
-    var identity = box.querySelector("[data-desk-comment-identity]");
-    if (!identity) return;
     identityObserver = new window.MutationObserver(function () {
       if (!box.isConnected) {
         stopWatchingIdentity();
@@ -126,7 +124,12 @@
         resetStaleComposer(liveBox || box);
       }
     });
-    identityObserver.observe(identity, { attributes: true, attributeFilter: ["value"] });
+    identityObserver.observe(box, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["value"],
+    });
     for (var p = box.parentNode; p && p.nodeType === 1; p = p.parentNode) {
       identityObserver.observe(p, { childList: true });
     }
@@ -258,7 +261,9 @@
 
   doc.addEventListener("keydown", function (event) {
     var text = event.target;
-    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || event.which === 229) {
+      return;
+    }
     if (!text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
     var box = composer();
     if (!box) {

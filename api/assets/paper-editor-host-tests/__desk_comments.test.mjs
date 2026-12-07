@@ -1768,6 +1768,140 @@ assert.deepEqual(bubbleSubmits[1], {
     assert.equal(envEnter.subTextarea.value, "", "15o: unbound Enter clears textarea");
     assert.equal(envEnter.subTextarea.readOnly, true, "15o: unbound Enter restores readOnly");
   }
+
+  // 15p. P2: IME candidate confirmation (compositionend + keydown Enter with isComposing:false, keyCode:229)
+  //      must neither cancel the key event nor submit in both early-only and loaded handlers.
+  for (const mode of ["early", "loaded"]) {
+    const envIme = createDelayedLoadEnv();
+    envIme.subWin.eval(mode === "early" ? FIELD_ACTIONS_SRC : COMMENTS_SRC);
+    envIme.subClick(envIme.subTitleBtn);
+    envIme.subType("日本語");
+
+    const CompEvent = envIme.subWin.CompositionEvent || envIme.subWin.Event;
+    envIme.subTextarea.dispatchEvent(new CompEvent("compositionend", { bubbles: true, data: "日本語" }));
+
+    const imeEnter = new envIme.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: false,
+      keyCode: 229,
+      bubbles: true,
+      cancelable: true,
+    });
+    envIme.subTextarea.dispatchEvent(imeEnter);
+    assert.equal(imeEnter.defaultPrevented, false, `15p (${mode}): IME keyCode 229 Enter is not canceled`);
+    assert.equal(envIme.subSubmits.length, 0, `15p (${mode}): IME keyCode 229 Enter does not submit`);
+    assert.equal(envIme.subComposer.matches(":popover-open"), true, `15p (${mode}): IME Enter keeps composer open`);
+    assert.equal(envIme.subTextarea.value, "日本語", `15p (${mode}): IME Enter preserves textarea text`);
+
+    const plainEnter = new envIme.subWin.KeyboardEvent("keydown", {
+      key: "Enter",
+      isComposing: false,
+      keyCode: 13,
+      bubbles: true,
+      cancelable: true,
+    });
+    envIme.subTextarea.dispatchEvent(plainEnter);
+    assert.equal(plainEnter.defaultPrevented, true, `15p (${mode}): plain Enter after IME cancels key event`);
+    assert.equal(envIme.subSubmits.length, 1, `15p (${mode}): plain Enter after IME submits once`);
+    assert.deepEqual(envIme.subSubmits[0], {
+      _bp_doc: "doc-a",
+      field: "title",
+      message: "日本語",
+    });
+  }
+
+  // 15q. P3: Replacing only [data-desk-comment-identity] inside composer (Doc A -> Doc B)
+  //      immediately closes, clears, and locks (readOnly) the stale composer in early-only,
+  //      loaded, and post-handoff paths while preserving Doc A's draft and leaking zero observers.
+  {
+    const trackObservers = (win) => {
+      const OrigMO = win.MutationObserver;
+      const active = new Set();
+      win.MutationObserver = class TrackedIdentityReplaceMO extends OrigMO {
+        observe(target, opts) {
+          active.add(this);
+          return super.observe(target, opts);
+        }
+        disconnect() {
+          active.delete(this);
+          return super.disconnect();
+        }
+      };
+      return active;
+    };
+
+    const replaceIdentityNode = (env, identity) => {
+      const oldId = env.subComposer.querySelector("[data-desk-comment-identity]");
+      const freshId = env.subDoc.createElement("input");
+      freshId.type = "hidden";
+      freshId.name = "_bp_doc";
+      freshId.setAttribute("value", identity);
+      freshId.value = identity;
+      freshId.setAttribute("data-desk-comment-identity", "");
+      oldId.replaceWith(freshId);
+      return freshId;
+    };
+
+    for (const mode of ["early", "loaded", "handoff"]) {
+      const envRep = createDelayedLoadEnv();
+      const activeMO = trackObservers(envRep.subWin);
+      if (mode === "loaded") {
+        envRep.subWin.eval(COMMENTS_SRC);
+      } else {
+        envRep.subWin.eval(FIELD_ACTIONS_SRC);
+      }
+      envRep.subClick(envRep.subTitleBtn);
+      envRep.subType(`Doc A draft (${mode})`);
+      if (mode === "handoff") {
+        envRep.subWin.eval(COMMENTS_SRC);
+      }
+      assert.equal(activeMO.size, 1, `15q (${mode}): single identity observer active while open`);
+      assert.equal(envRep.subTextarea.readOnly, false, `15q (${mode}): textarea unlocked while open`);
+
+      replaceIdentityNode(envRep, "doc-b");
+      await Promise.resolve();
+      await Promise.resolve();
+
+      assert.equal(envRep.subComposer.matches(":popover-open"), false, `15q (${mode}): replacing identity node closes composer`);
+      assert.equal(envRep.subTextarea.value, "", `15q (${mode}): replacing identity node clears textarea`);
+      assert.equal(envRep.subTextarea.readOnly, true, `15q (${mode}): replacing identity node locks readOnly`);
+      assert.equal(envRep.subTextarea.hasAttribute("readonly"), true, `15q (${mode}): replacing identity node sets readonly attr`);
+      assert.equal(envRep.subFieldInput.value, "", `15q (${mode}): replacing identity node clears field input`);
+      assert.equal(envRep.subTitleBtn.style.getPropertyValue("anchor-name"), "", `15q (${mode}): replacing identity node clears anchor`);
+      assert.equal(activeMO.size, 0, `15q (${mode}): replacing identity node disconnects observer cleanly`);
+
+      // Doc B opens empty, Doc A draft stays preserved:
+      envRep.subClick(envRep.subTitleBtn);
+      assert.equal(envRep.subTextarea.value, "", `15q (${mode}): Doc B Title opens empty`);
+      assert.equal(activeMO.size, 1, `15q (${mode}): observer re-arms on Doc B`);
+
+      // Toggle close disconnects cleanly:
+      envRep.subComposer.hidePopover();
+      const toggleClose = new envRep.subWin.Event("toggle");
+      toggleClose.newState = "closed";
+      envRep.subComposer.dispatchEvent(toggleClose);
+      assert.equal(activeMO.size, 0, `15q (${mode}): zero leaked observers after toggle close`);
+
+      // Switch back to Doc A via identity node replacement and verify draft preserved:
+      replaceIdentityNode(envRep, "doc-a");
+      envRep.subClick(envRep.subTitleBtn);
+      assert.equal(envRep.subTextarea.value, `Doc A draft (${mode})`, `15q (${mode}): Doc A draft preserved`);
+      assert.equal(activeMO.size, 1, `15q (${mode}): observer active on Doc A reopen`);
+
+      // Ancestor removal disconnects cleanly:
+      envRep.subComposer.hidePopover();
+      const panel = envRep.subDoc.createElement("div");
+      panel.appendChild(envRep.subComposer);
+      envRep.subDoc.body.appendChild(panel);
+      envRep.subClick(envRep.subTitleBtn);
+      assert.equal(envRep.subComposer.matches(":popover-open"), true, `15q (${mode}): composer open inside ancestor panel`);
+      assert.equal(activeMO.size, 1, `15q (${mode}): observer armed inside ancestor panel`);
+      panel.remove();
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.equal(activeMO.size, 0, `15q (${mode}): zero leaked observers after ancestor removal`);
+    }
+  }
 }
 
 // 16. P3-1: Removing an open composer or closing via toggle disconnects identityObserver cleanly.
