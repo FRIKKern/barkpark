@@ -1686,4 +1686,282 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              %{"public" => "Edited Note 1", "secret" => "Secret 1"}
            ]
   end
+
+  test "P2 #11: promotion aligns local/remote unkeyed deletions with visible edits and anchors remote keyed insertions across local reorders",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_align_#{n}"
+    doc_id = "dhr-p2-align-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Align Merge #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "items",
+              "title" => "Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "title" => "Label", "type" => "string"},
+                    %{
+                      "name" => "secret_item",
+                      "title" => "Secret Item",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "notes",
+              "title" => "Notes",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "plain_note",
+                  "fields" => [
+                    %{"name" => "public", "title" => "Public", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "notes2",
+              "title" => "Notes2",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "rich_note",
+                  "fields" => [
+                    %{"name" => "heading", "title" => "Heading", "type" => "string"},
+                    %{"name" => "body", "title" => "Body", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "notes3",
+              "title" => "Notes3",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "single_note",
+                  "fields" => [
+                    %{"name" => "public", "title" => "Public", "type" => "string"},
+                    %{
+                      "name" => "secret",
+                      "title" => "Secret",
+                      "type" => "string",
+                      "private" => true
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    base_items = [
+      %{"_key" => "a", "_type" => "row", "label" => "Row A", "secret_item" => "Sec A"},
+      %{"_key" => "d", "_type" => "row", "label" => "Row D", "secret_item" => "Sec D"},
+      %{"_key" => "e", "_type" => "row", "label" => "Row E", "secret_item" => "Sec E"},
+      %{"_key" => "f", "_type" => "row", "label" => "Row F", "secret_item" => "Sec F"}
+    ]
+
+    base_notes = [
+      %{"public" => "Alpha note", "secret" => "Secret 0"},
+      %{"public" => "Beta note", "secret" => "Secret 1"}
+    ]
+
+    base_notes2 = [
+      %{"heading" => "Alpha", "body" => "First", "secret" => "Secret 0"},
+      %{"heading" => "Beta", "body" => "Second", "secret" => "Secret 1"}
+    ]
+
+    base_notes3 = [
+      %{"public" => "Alpha note", "secret" => "Secret 0"},
+      %{"public" => "Beta note", "secret" => "Secret 1"}
+    ]
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Align Doc",
+          "items" => base_items,
+          "notes" => base_notes,
+          "notes2" => base_notes2,
+          "notes3" => base_notes3
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Align Doc",
+          "content" => %{
+            "items" => base_items,
+            "notes" => base_notes,
+            "notes2" => base_notes2,
+            "notes3" => base_notes3
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-desk-form-box]") end)
+
+    # Local pending edits before demotion:
+    # 1. `items`: reorder `[a, d, e, f]` -> `[d, a, e, f]`
+    # 2. `notes`: delete `n0` locally and edit `n1` locally
+    # 3. `notes2`: edit `n1.body` locally
+    # 4. `notes3`: edit `n1.public` locally
+    :sys.replace_state(view.pid, fn state ->
+      updated_form =
+        state.socket.assigns.editor_form
+        |> Map.put("items", [
+          %{"_key" => "d", "_type" => "row", "label" => "Row D", "secret_item" => "Sec D"},
+          %{"_key" => "a", "_type" => "row", "label" => "Row A", "secret_item" => "Sec A"},
+          %{"_key" => "e", "_type" => "row", "label" => "Row E", "secret_item" => "Sec E"},
+          %{"_key" => "f", "_type" => "row", "label" => "Row F", "secret_item" => "Sec F"}
+        ])
+        |> Map.put("notes", [
+          %{"public" => "Beta note edited", "secret" => "Secret 1"}
+        ])
+        |> Map.put("notes2", [
+          %{"heading" => "Alpha", "body" => "First", "secret" => "Secret 0"},
+          %{"heading" => "Beta", "body" => "Second local", "secret" => "Secret 1"}
+        ])
+        |> Map.put("notes3", [
+          %{"public" => "Alpha note", "secret" => "Secret 0"},
+          %{"public" => "Beta note local", "secret" => "Secret 1"}
+        ])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: updated_form,
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["items", "notes", "notes2", "notes3"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    assert %CallerContext{is_admin: false} = :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    # Remote session updates stored draft before `:doc_updated` arrives:
+    # 1. `items`: insert `b` between `e` and `f` -> `[a, d, e, b, f]`
+    # 2. `notes`: update `n1.secret` to `"Updated Secret 1"` while `n0` remains `"Secret 0"`
+    # 3. `notes2`: delete `n0` AND change `n1.heading` to `"Beta remote"`
+    # 4. `notes3`: delete `n0` AND change `n1.public` to `"Beta note remote"`
+    {:ok, stored_draft} =
+      Content.get_document(Content.draft_id(doc_id), type, @dataset, c.scope)
+
+    stored_draft
+    |> Ecto.Changeset.change(
+      content: %{
+        "items" => [
+          %{"_key" => "a", "_type" => "row", "label" => "Row A", "secret_item" => "Sec A"},
+          %{"_key" => "d", "_type" => "row", "label" => "Row D", "secret_item" => "Sec D"},
+          %{"_key" => "e", "_type" => "row", "label" => "Row E", "secret_item" => "Sec E"},
+          %{"_key" => "b", "_type" => "row", "label" => "Row B", "secret_item" => "Sec B"},
+          %{"_key" => "f", "_type" => "row", "label" => "Row F", "secret_item" => "Sec F"}
+        ],
+        "notes" => [
+          %{"public" => "Alpha note", "secret" => "Secret 0"},
+          %{"public" => "Beta note", "secret" => "Updated Secret 1"}
+        ],
+        "notes2" => [
+          %{"heading" => "Beta remote", "body" => "Second", "secret" => "Secret 1"}
+        ],
+        "notes3" => [
+          %{"public" => "Beta note remote", "secret" => "Secret 1"}
+        ]
+      }
+    )
+    |> Repo.update!()
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    # P2 #3: `[d, a, e, b, f]` (remote insertion `b` anchored before `f` across local reorder).
+    assert restored.editor_form["items"] == [
+             %{"_key" => "d", "_type" => "row", "label" => "Row D", "secret_item" => "Sec D"},
+             %{"_key" => "a", "_type" => "row", "label" => "Row A", "secret_item" => "Sec A"},
+             %{"_key" => "e", "_type" => "row", "label" => "Row E", "secret_item" => "Sec E"},
+             %{"_key" => "b", "_type" => "row", "label" => "Row B", "secret_item" => "Sec B"},
+             %{"_key" => "f", "_type" => "row", "label" => "Row F", "secret_item" => "Sec F"}
+           ]
+
+    # P2 #1: local delete `n0` + edit `n1` attaches `n1`'s updated secret, NOT `n0`'s.
+    assert restored.editor_form["notes"] == [
+             %{"public" => "Beta note edited", "secret" => "Updated Secret 1"}
+           ]
+
+    # P2 #2 (multi-field): remote delete `n0` + visible edit on `n1` merges into ONE row.
+    assert restored.editor_form["notes2"] == [
+             %{"heading" => "Beta remote", "body" => "Second local", "secret" => "Secret 1"}
+           ]
+
+    # P2 #2 (single-field): remote delete `n0` + visible edit on `n1` merges into ONE row.
+    assert restored.editor_form["notes3"] == [
+             %{"public" => "Beta note local", "secret" => "Secret 1"}
+           ]
+  end
 end
