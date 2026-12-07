@@ -95,12 +95,21 @@ doc.body.innerHTML = `<div id="desk-panes">
           </li>
         </ol>`)}
         ${field("meta", `<div class="bp-field-body">
-          <div class="bp-subfield" id="sub-meta-label">
-            <input type="text" id="f-meta-label" name="doc[meta].label" />
+          <div class="bp-obj-tabs" role="tablist">
+            <button type="button" class="bp-obj-tab" id="tab-meta-gen" role="tab" data-group="gen" aria-selected="true">Gen</button>
+            <button type="button" class="bp-obj-tab" id="tab-meta-seo" role="tab" data-group="seo" aria-selected="false">SEO</button>
           </div>
-          <div class="bp-subfield" id="sub-meta-slug">
-            <input type="text" id="f-meta-slug" name="doc[meta].slug" />
+          <div class="bp-subfield" id="sub-meta-label" data-group="gen"><input type="text" id="f-meta-label" name="doc[meta].label" /></div>
+          <div class="bp-subfield" id="sub-meta-slug" data-group="gen"><input type="text" id="f-meta-slug" name="doc[meta].slug" /></div>
+          <div class="bp-subfield" id="sub-meta-seo" data-group="seo" hidden><input type="text" id="f-meta-seo" name="doc[meta].seo" /></div>
+        </div>`)}
+        ${field("blurb", `<div class="localized">
+          <div class="lang-tabs" role="tablist">
+            <button type="button" role="tab" id="blurb-tab-en" aria-selected="true" aria-controls="blurb-panel-en">en</button>
+            <button type="button" role="tab" id="blurb-tab-nb" aria-selected="false" aria-controls="blurb-panel-nb">nb</button>
           </div>
+          <div role="tabpanel" id="blurb-panel-en" aria-labelledby="blurb-tab-en"><textarea id="blurb.en" name="doc[blurb].en"></textarea></div>
+          <div role="tabpanel" id="blurb-panel-nb" aria-labelledby="blurb-tab-nb" hidden><textarea id="blurb.nb" name="doc[blurb].nb"></textarea></div>
         </div>`)}
         ${field("nested", `<details id="outer-det">
           <summary>Outer</summary>
@@ -155,8 +164,12 @@ const rects = new Map([
   ["link-0-extra-sub", { top: 920, bottom: 950, left: 130, right: 420 }],
   ["link-0-child-row", { top: 690, bottom: 720, left: 130, right: 420 }],
   ["f-meta", { top: 200, bottom: 310, left: 0, right: 400 }],
+  ["tab-meta-seo", { top: 202, bottom: 222, left: 90, right: 160 }],
   ["sub-meta-label", { top: 210, bottom: 240, left: 20, right: 330 }],
   ["sub-meta-slug", { top: 250, bottom: 280, left: 20, right: 330 }],
+  ["sub-meta-seo", { top: 290, bottom: 315, left: 20, right: 330 }],
+  ["blurb-tab-nb", { top: 322, bottom: 342, left: 70, right: 120 }],
+  ["blurb.nb", { top: 348, bottom: 380, left: 20, right: 330 }],
   ["f-nested", { top: 200, bottom: 320, left: 0, right: 400 }],
   ["outer-det", { top: 215, bottom: 245, left: 16, right: 345 }],
   ["inner-det", { top: 255, bottom: 285, left: 24, right: 335 }],
@@ -170,6 +183,9 @@ const rects = new Map([
   ["f-body", { top: 900, bottom: 1200, left: 0, right: 400 }],
 ]);
 window.Element.prototype.getBoundingClientRect = function () {
+  if (this.closest && this.closest("[hidden]")) {
+    return { top: 0, left: 0, bottom: 0, right: 0, width: 0, height: 0 };
+  }
   const key = this.hasAttribute("data-desk-presence-dialog-layer") ? this.parentElement?.id : this.id;
   const r = rects.get(key) || {};
   const top = r.top ?? 0, left = r.left ?? 0;
@@ -349,6 +365,32 @@ assert.equal(fieldStack().style.top, `${255 - 50}px`);
 $("inner-det").setAttribute("open", "");
 $("outer-det").removeAttribute("open");
 
+// Inactive object tab (`[data-group][hidden]`) and localized `[role="tabpanel"][hidden]`
+// anchor on their visible tab button (no false `"above"` hint from a 0x0 hidden box),
+// and switching tabs redraws live to move presence onto the revealed field.
+say([P("1", "Ada", "meta.seo")]);
+await wait(40);
+assert.equal(layer.querySelectorAll(".presence-hint").length, 0, "inactive object tab never creates a false above hint");
+assert.equal(fieldStack().style.left, `${160 - 10}px`, "inactive object tab anchors on its visible tab button");
+assert.equal(fieldStack().style.top, `${202 - 50}px`);
+$("tab-meta-gen").setAttribute("aria-selected", "false");
+$("tab-meta-seo").setAttribute("aria-selected", "true");
+$("sub-meta-seo").hidden = false;
+await wait(40);
+assert.equal(fieldStack().style.left, `${330 - 10}px`, "selecting object tab moves stack onto revealed subfield");
+assert.equal(fieldStack().style.top, `${290 - 50}px`);
+$("sub-meta-seo").hidden = true;
+$("tab-meta-seo").setAttribute("aria-selected", "false");
+$("tab-meta-gen").setAttribute("aria-selected", "true");
+say([P("1", "Ada", "blurb.nb")]);
+await wait(40);
+assert.equal(layer.querySelectorAll(".presence-hint").length, 0, "inactive tabpanel creates no false above hint");
+assert.equal(fieldStack().style.left, `${120 - 10}px`, "inactive tabpanel anchors on its [role=tab] button");
+$("blurb-panel-nb").hidden = false;
+await wait(40);
+assert.equal(fieldStack().style.left, `${330 - 10}px`, "revealing tabpanel moves stack onto the input");
+$("blurb-panel-nb").hidden = true;
+
 // Collapsed `<fieldset data-collapsible>` anchors on the fieldset (ignoring hidden
 // field actions inside) and redraws live when `aria-expanded` toggles.
 say([P("1", "Ada", "seoTitle")]);
@@ -397,6 +439,25 @@ assert.equal(dlgLayer.querySelector(".presence-hint.below"), dlgBelow, "dialog h
 scrolled.length = 0;
 dlgBelow.click();
 assert.deepEqual(scrolled, [["link-0-extra-sub", { block: "center" }]]);
+
+// Collaborator updates inside the dialog preserve keyboard focus on a focused hint button
+// when another collaborator enters/leaves a visible field or joins the same hint.
+say([P("2", "Grace", 'links[_key=="l1"].note')]);
+await wait(40);
+const focusedHint = dlgLayer.querySelector(".presence-hint.below");
+let hintBlurs = 0;
+focusedHint.addEventListener("blur", () => { hintBlurs++; });
+focusedHint.focus();
+assert.equal(doc.activeElement, focusedHint);
+say([P("1", "Ada", 'links[_key=="l1"].url'), P("2", "Grace", 'links[_key=="l1"].note')]);
+await wait(40);
+assert.equal(dlgLayer.querySelector(".presence-hint.below"), focusedHint, "focused dialog hint reused in place");
+assert.equal(doc.activeElement, focusedHint, "collaborator entering visible field does not steal hint focus");
+assert.equal(hintBlurs, 0, "reused focused hint emits no spurious blur");
+say([P("1", "Ada", 'links[_key=="l1"].url'), P("2", "Grace", 'links[_key=="l1"].note'), P("3", "Alan", 'links[_key=="l1"].extra')]);
+await wait(40);
+assert.equal(dlgLayer.querySelector(".presence-hint.below"), focusedHint, "hint reused when another collaborator joins it");
+assert.equal(doc.activeElement, focusedHint, "focus stays on hint when its avatar stack updates");
 
 // Closing the dialog redraws live, removes the stale dialog layer, and moves presence back to the row.
 $("link-0-dialog").removeAttribute("open");

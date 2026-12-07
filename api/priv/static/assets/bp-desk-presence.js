@@ -169,7 +169,16 @@
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["data-desk-path", "data-pane", "data-desk-others", "open", "aria-expanded"],
+    attributeFilter: [
+      "data-desk-path",
+      "data-pane",
+      "data-desk-others",
+      "open",
+      "aria-expanded",
+      "hidden",
+      "aria-selected",
+      "aria-hidden",
+    ],
   });
 
   document.addEventListener("focusin", soon);
@@ -205,6 +214,15 @@
     return !(legend && legend.contains(el));
   }
 
+  function isHidden(node) {
+    if (node.hidden || (node.hasAttribute && node.hasAttribute("hidden"))) return true;
+    return !!(
+      node.getAttribute &&
+      node.getAttribute("role") === "tabpanel" &&
+      node.getAttribute("aria-hidden") === "true"
+    );
+  }
+
   function openDialogOf(el, pane) {
     for (var node = el; node && node !== pane; node = node.parentElement) {
       if (node.tagName === "DIALOG" && isOpen(node)) return node;
@@ -212,19 +230,49 @@
     return null;
   }
 
-  // Outermost closed `<dialog>`, `<details>`, or collapsed `<fieldset data-collapsible>`
-  // ancestor of `el` within `pane`, so an open inner fold never masks a closed outer one.
+  // Outermost closed `<dialog>`, `<details>`, collapsed `<fieldset data-collapsible>`,
+  // or hidden tab/panel ancestor of `el` within `pane`, so an open inner fold never
+  // masks a closed outer one.
   function outermostClosed(el, pane) {
     var closed = null;
     for (var node = el; node && node !== pane; node = node.parentElement) {
       if (
         ((node.tagName === "DIALOG" || node.tagName === "DETAILS") && !isOpen(node)) ||
-        isClosedFieldset(node, el)
+        isClosedFieldset(node, el) ||
+        isHidden(node)
       ) {
         closed = node;
       }
     }
     return closed;
+  }
+
+  function tabAnchorOf(node, pane, bound) {
+    var root = bound || pane;
+    var group = node.getAttribute && node.getAttribute("data-group");
+    if (group && node.parentElement) {
+      var tabs = node.parentElement.querySelectorAll(":scope > .bp-obj-tabs > .bp-obj-tab");
+      for (var i = 0; i < tabs.length; i++) {
+        if (tabs[i].getAttribute("data-group") === group && !isHidden(tabs[i]) && root.contains(tabs[i])) {
+          return tabs[i];
+        }
+      }
+    }
+    var labelledBy = node.getAttribute && node.getAttribute("aria-labelledby");
+    if (labelledBy) {
+      var ids = labelledBy.trim().split(/\s+/);
+      for (var j = 0; j < ids.length; j++) {
+        var ref = ids[j] && document.getElementById(ids[j]);
+        if (ref && root.contains(ref) && ref.getAttribute("role") === "tab" && !isHidden(ref)) return ref;
+      }
+    }
+    if (node.id) {
+      var controls = root.querySelectorAll('[role="tab"][aria-controls]');
+      for (var k = 0; k < controls.length; k++) {
+        if (controls[k].getAttribute("aria-controls") === node.id && !isHidden(controls[k])) return controls[k];
+      }
+    }
+    return null;
   }
 
   function closestIn(el, selector, bound) {
@@ -255,12 +303,22 @@
   function anchorOf(el, path, pane) {
     var closed = outermostClosed(el, pane);
     if (closed) {
+      var outerDlg = openDialogOf(closed, pane);
       if (closed.tagName === "DIALOG") {
-        var outerDlg = openDialogOf(closed, pane);
         return (
           closestIn(closed, ".bp-array-row, li", outerDlg) ||
           closestIn(closed, ".editor-field", outerDlg) ||
           (outerDlg ? closed.parentElement || el : el)
+        );
+      }
+      if (isHidden(closed)) {
+        var tab = tabAnchorOf(closed, pane, outerDlg);
+        if (tab) return tab;
+        return (
+          (closed.parentElement &&
+            (closestIn(closed.parentElement, ".bp-array-row, li", outerDlg) ||
+              closestIn(closed.parentElement, ".editor-field", outerDlg))) ||
+          null
         );
       }
       return closed;
@@ -331,6 +389,7 @@
 
   var drawn = new WeakMap(); // layer -> what it shows, to skip a redraw that changes nothing
   var targets = new WeakMap(); // hint button -> current scroll target
+  var hintMeta = new WeakMap(); // hint button -> {kind, box}
 
   function dialogLayer(dlg) {
     for (var i = 0; i < dlg.children.length; i++) {
@@ -346,6 +405,31 @@
   function clearLayer(layer) {
     if (layer.firstChild) layer.textContent = "";
     drawn.delete(layer);
+  }
+
+  function makeHint(s, node) {
+    var hint = document.createElement("button");
+    hint.type = "button";
+    hint.appendChild(document.createTextNode(""));
+    hint.addEventListener("click", function () {
+      var target = targets.get(hint);
+      if (target) target.scrollIntoView({block: "center"});
+    });
+    updateHint(hint, s, node);
+    return hint;
+  }
+
+  function updateHint(hint, s, node) {
+    hint.className = "presence-hint " + s.kind;
+    if (hint.firstChild && hint.firstChild.nodeType === 3) {
+      hint.firstChild.nodeValue = s.kind === "above" ? "\u2191 " : "\u2193 ";
+    }
+    var prev = hint.querySelector(".p-avatars");
+    if (prev) hint.replaceChild(node, prev);
+    else hint.appendChild(node);
+    targets.set(hint, s.el);
+    hintMeta.set(hint, {kind: s.kind, box: s.box});
+    hint.style.transform = s.kind === "below" ? "translate(-50%, -100%)" : "";
   }
 
   function renderLayer(layer, spots, pane) {
@@ -373,30 +457,53 @@
       return;
     }
     drawn.set(layer, sig);
-    layer.textContent = "";
-    parts.forEach(function (q) {
+    var existingHints = [];
+    for (var c = 0; c < layer.children.length; c++) {
+      if (hintMeta.has(layer.children[c])) existingHints.push(layer.children[c]);
+    }
+    var reused = new Set();
+    var nodes = parts.map(function (q) {
       var s = q.s;
-      var node = stack(s.people);
+      var avatars = stack(s.people);
+      var node;
       if (s.kind !== "field") {
-        var hint = document.createElement("button");
-        hint.type = "button";
-        hint.className = "presence-hint " + s.kind;
-        hint.appendChild(document.createTextNode(s.kind === "above" ? "\u2191 " : "\u2193 "));
-        hint.appendChild(node);
-        targets.set(hint, s.el);
-        hint.addEventListener("click", function () {
-          var target = targets.get(hint);
-          if (target) target.scrollIntoView({block: "center"});
-        });
-        if (s.kind === "below") hint.style.transform = "translate(-50%, -100%)";
-        node = hint;
+        var found = null;
+        for (var h = 0; h < existingHints.length; h++) {
+          var cand = existingHints[h];
+          var meta = hintMeta.get(cand);
+          if (!reused.has(cand) && meta && meta.kind === s.kind && meta.box === s.box) {
+            found = cand;
+            break;
+          }
+        }
+        if (found) {
+          reused.add(found);
+          updateHint(found, s, avatars);
+          node = found;
+        } else {
+          node = makeHint(s, avatars);
+        }
       } else {
-        node.style.transform = "translateX(-100%)";
+        avatars.style.transform = "translateX(-100%)";
+        node = avatars;
       }
       node.style.left = q.left + "px";
       node.style.top = q.top + "px";
-      layer.appendChild(node);
+      return node;
     });
+    for (var r = layer.childNodes.length - 1; r >= 0; r--) {
+      if (!reused.has(layer.childNodes[r])) layer.removeChild(layer.childNodes[r]);
+    }
+    var active = document.activeElement;
+    var anchorIdx = active && reused.has(active) ? nodes.indexOf(active) : -1;
+    if (anchorIdx >= 0) {
+      // Keep the focused hint button stationary in the DOM so collaborator
+      // redraws never drop keyboard focus or emit spurious blur/focusout.
+      for (var before = 0; before < anchorIdx; before++) layer.insertBefore(nodes[before], active);
+      for (var after = anchorIdx + 1; after < nodes.length; after++) layer.appendChild(nodes[after]);
+    } else {
+      for (var n = 0; n < nodes.length; n++) layer.appendChild(nodes[n]);
+    }
   }
 
   function draw() {
@@ -463,6 +570,8 @@
   document.addEventListener("scroll", redraw, true);
   document.addEventListener("toggle", redraw, true);
   document.addEventListener("close", redraw, true);
+  document.addEventListener("click", redraw, true);
+  document.addEventListener("change", redraw, true);
   window.addEventListener("resize", redraw);
 
   aim();
