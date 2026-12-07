@@ -71,6 +71,8 @@ export const SURFACE_CASES = FAMILY.map((s) => ({
 // Real states held to their pins (states.mjs, coverage.mjs), in five runs and the narrowed drive's two guards: what the skins draw while a state holds;
 // pending held at rest, in both wide views; what the press steps reach; the rules nothing reads, which only a run of every light can say; and a run of
 // one light, which names none.
+/** Code in the part's demo, made when the part has none. */
+const demoWith = (d, code) => (existsSync(join(d, 'demo.mjs')) ? inDemo(d, code) : writeFileSync(join(d, 'demo.mjs'), `export default function demo(root) {\n${code}\n}\n`))
 const PENDING = inCss('[data-slot="button"][data-pending] { --bark-button-fg: var(--bark-button-bg); }')
 // The rules nothing reads need one part's whole stage read in every light. On CI's runner the button's whole stage read
 // over a case's share (51.1 s, job 137055045043, head fd892b277d) and tabs' under it (36.6 s at most, jobs 137145922899,
@@ -128,7 +130,33 @@ const stateRows = {
     'a run without every light names no rule unread': (p) => !!p?.parts.tabs && !p.parts.tabs.unread,
   },
 }
+// Use the live UI SDK toolbar: a press on Link moves the stop from Bold, while release outside it takes no action.
+const toolbarPress = {
+  part: 'toolbar',
+  only: ['skins'],
+  states: true,
+}
+const toolbarActive = inCss('[data-slot="toolbar-button"]:active:not([data-disabled]) { background-color: var(--ui-muted-pressed); }')
 export const STATE_CASES = [
+  {
+    ...toolbarPress,
+    name: 'a held press on a roving toolbar can show its active look',
+    green: true,
+    plant: toolbarActive,
+    expect: (p) => p?.parts.toolbar.lights.skins.pass === true,
+  },
+  {
+    ...toolbarPress,
+    name: 'a held press on a roving toolbar that changes another attribute stays red',
+    plant: all(
+      toolbarActive,
+      (d) => demoWith(d, "root.querySelector('#toolbar-link').addEventListener('pointerdown', () => root.querySelector('#toolbar-bold').setAttribute('data-demo-seen', ''))"),
+    ),
+    expect: (p) => {
+      const light = p?.parts.toolbar.lights.skins
+      return !!light && !light.pass && light.fails?.some((f) => /real hover and active on button#toolbar-link "Link": button#toolbar-bold "Bold" is left with other attributes .*data-demo-seen.*must leave the stage as it found it/.test(f))
+    },
+  },
   {
     name: 'states, as drawn: a state on any control of its kind, and a box open only while a driven state holds, each fail by name',
     only: ['skins'],
@@ -226,8 +254,6 @@ const boxes = (ids) => (d) => appendFileSync(join(d, 'example.html'), `\n<div da
 const TICK = '<input type="checkbox" id="tabs-tick" aria-label="Tick">'
 const TICK_PIN = '<input type="checkbox" id="tabs-tick-pin" aria-label="Ticked" data-pin="checked">'
 const TICK_ON = '<input type="checkbox" id="tabs-tick-on" aria-label="On" checked>'
-/** Code in the part's demo, made when the part has none. */
-const demoWith = (d, code) => (existsSync(join(d, 'demo.mjs')) ? inDemo(d, code) : writeFileSync(join(d, 'demo.mjs'), `export default function demo(root) {\n${code}\n}\n`))
 /** The tabs part's skins light is off, and one of its reasons matches `re`. */
 const tabsSay = (re) => (p) => {
   const l = p?.parts?.tabs?.lights?.skins

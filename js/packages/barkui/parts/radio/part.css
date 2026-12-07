@@ -15,7 +15,7 @@
 /* Each radio as wide as its words, so the focus ring goes round them and not the whole column. */
 [data-slot="radio-group"] {
   align-items: flex-start;
-  gap: calc(var(--ui-spacing) * 1);
+  gap: calc(var(--ui-spacing) * 2);
 }
 
 [data-slot="radio"] {
