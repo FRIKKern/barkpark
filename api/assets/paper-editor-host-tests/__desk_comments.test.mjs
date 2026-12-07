@@ -22,6 +22,8 @@ const API = path.join(__dirname, "../..");
 const ASSETS = path.join(API, "priv/static/assets");
 const PHOENIX_SRC = fs.readFileSync(path.join(ASSETS, "phoenix.js"), "utf8");
 const LIVE_VIEW_SRC = fs.readFileSync(path.join(ASSETS, "phoenix_live_view.js"), "utf8");
+const FIELD_ACTIONS_SRC = fs.readFileSync(path.join(ASSETS, "bp-desk-field-actions.js"), "utf8");
+const COMMENTS_SRC = fs.readFileSync(path.join(ASSETS, "bp-desk-comments.js"), "utf8");
 const FIELD_COMMENTS_EX = fs.readFileSync(
   path.join(API, "lib/barkpark_web/live/studio/desk/field_comments.ex"),
   "utf8"
@@ -644,6 +646,331 @@ assert.deepEqual(bubbleSubmits[1], {
   field: "title",
   message: "Comment for Doc A",
 });
+
+// 14. P2-1: A successful send (delayed phx:desk:comment-posted) must NOT erase
+//     edits made while the request was pending.
+{
+  // 14a. Event includes detail.message matching the submitted text:
+  dismissComposer();
+  replaceComposer("doc-a");
+  bubbleSubmits.length = 0;
+  clickButton(titleBtn);
+  textarea.focus();
+  typeDraft("First message");
+  composer.querySelector('button[type="submit"]').click();
+  assert.equal(bubbleSubmits.length, 1);
+
+  textarea.focus();
+  typeDraft("Follow-up draft");
+  assert.equal(document.activeElement, textarea);
+
+  window.dispatchEvent(
+    new window.CustomEvent("phx:desk:comment-posted", {
+      detail: { field: "title", identity: "doc-a", message: "First message" },
+    })
+  );
+  flushRaf();
+  assert.equal(textarea.value, "Follow-up draft", "P2-1: textarea keeps follow-up draft");
+  assert.equal(composer.matches(":popover-open"), true, "P2-1: popover stays open on follow-up draft");
+  assert.equal(document.activeElement, textarea, "P2-1: focus is not stolen from follow-up draft");
+
+  clickButton(excerptBtn);
+  clickButton(titleBtn);
+  assert.equal(textarea.value, "Follow-up draft", "P2-1: draft cache keeps follow-up draft across field switch");
+
+  // 14b. Fallback case lacking detail.message where input fired after submit:
+  dismissComposer();
+  replaceComposer("doc-a");
+  bubbleSubmits.length = 0;
+  clickButton(titleBtn);
+  textarea.focus();
+  typeDraft("First message");
+  composer.querySelector('button[type="submit"]').click();
+  assert.equal(bubbleSubmits.length, 1);
+
+  textarea.focus();
+  typeDraft("Follow-up draft");
+  assert.equal(document.activeElement, textarea);
+
+  window.dispatchEvent(
+    new window.CustomEvent("phx:desk:comment-posted", {
+      detail: { field: "title", identity: "doc-a" },
+    })
+  );
+  flushRaf();
+  assert.equal(textarea.value, "Follow-up draft", "P2-1 fallback: textarea keeps follow-up draft without detail.message");
+  assert.equal(composer.matches(":popover-open"), true, "P2-1 fallback: popover stays open without detail.message");
+  assert.equal(document.activeElement, textarea, "P2-1 fallback: focus is not stolen without detail.message");
+
+  clickButton(excerptBtn);
+  clickButton(titleBtn);
+  assert.equal(textarea.value, "Follow-up draft", "P2-1 fallback: draft cache keeps follow-up draft");
+
+  // 14c. Two consecutive in-flight submits ("First" then "Second"):
+  dismissComposer();
+  replaceComposer("doc-a");
+  bubbleSubmits.length = 0;
+  clickButton(titleBtn);
+  textarea.focus();
+  typeDraft("First");
+  composer.querySelector('button[type="submit"]').click();
+  assert.equal(bubbleSubmits.length, 1);
+
+  textarea.focus();
+  typeDraft("Second");
+  composer.querySelector('button[type="submit"]').click();
+  assert.equal(bubbleSubmits.length, 2);
+
+  window.dispatchEvent(
+    new window.CustomEvent("phx:desk:comment-posted", {
+      detail: { field: "title", identity: "doc-a", message: "First" },
+    })
+  );
+  flushRaf();
+  assert.equal(textarea.value, "Second", "P2-1 consecutive: First ack keeps Second in textarea");
+  assert.equal(composer.matches(":popover-open"), true, "P2-1 consecutive: First ack keeps popover open");
+
+  window.dispatchEvent(
+    new window.CustomEvent("phx:desk:comment-posted", {
+      detail: { field: "title", identity: "doc-a", message: "Second" },
+    })
+  );
+  assert.equal(textarea.value, "", "P2-1 consecutive: Second ack clears textarea");
+  assert.equal(composer.matches(":popover-open"), false, "P2-1 consecutive: Second ack closes popover");
+  flushRaf();
+  clickButton(titleBtn);
+  assert.equal(textarea.value, "", "P2-1 consecutive: Second ack clears draft cache");
+}
+
+// 15. P2-2: Opening composer before bp-desk-comments.js loads must adopt and submit
+//     the draft rather than erasing it; fieldless open before any script loads cancels
+//     submit without erasing textarea.value.
+{
+  function createDelayedLoadEnv() {
+    const subDom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
+      pretendToBeVisual: true,
+      runScripts: "outside-only",
+      url: "http://localhost/w/acme/p/web/d/production/studio/_desk/post;post-1",
+    });
+    const subWin = subDom.window;
+    const subDoc = subWin.document;
+    subWin.HTMLElement.prototype.showPopover = function () {
+      this.setAttribute("data-open", "");
+    };
+    subWin.HTMLElement.prototype.hidePopover = function () {
+      this.removeAttribute("data-open");
+    };
+    const subOrigMatches = subWin.Element.prototype.matches;
+    subWin.Element.prototype.matches = function (selector) {
+      if (selector === ":popover-open") return this.hasAttribute("data-open");
+      return subOrigMatches.call(this, selector);
+    };
+    subDoc.body.innerHTML =
+      `<div class="field"><div class="field-comments">` +
+      `<button type="button" id="field-comments-title-button" class="icon-btn comment-add" popovertarget="field-comment-composer" data-desk-comment-field="title" data-desk-comment-title="Title"><svg></svg></button>` +
+      `</div></div>` +
+      composerMarkup("doc-a");
+    const subSubmits = [];
+    subWin.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const fd = new subWin.FormData(event.target);
+      subSubmits.push({
+        _bp_doc: fd.get("_bp_doc"),
+        field: fd.get("field"),
+        message: fd.get("message"),
+      });
+    });
+    const subClick = (target) => {
+      const btn = target.closest("button");
+      const ev = new subWin.MouseEvent("click", { bubbles: true, cancelable: true });
+      target.dispatchEvent(ev);
+      if (!ev.defaultPrevented && btn && btn.hasAttribute("popovertarget")) {
+        const pop = subDoc.getElementById(btn.getAttribute("popovertarget"));
+        if (pop) {
+          if (pop.matches(":popover-open")) pop.hidePopover();
+          else pop.showPopover();
+        }
+      }
+    };
+    return {
+      subWin,
+      subDoc,
+      subSubmits,
+      subClick,
+      subTitleBtn: subDoc.getElementById("field-comments-title-button"),
+      subComposer: subDoc.getElementById("field-comment-composer"),
+      subTextarea: subDoc.querySelector("#field-comment-composer textarea"),
+      subFieldInput: subDoc.querySelector("#field-comment-composer [data-desk-comment-for]"),
+    };
+  }
+
+  // 15a. Delayed bp-desk-comments.js with Send click and Enter:
+  for (const trigger of ["send-click", "enter"]) {
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true, `P2-2 (${trigger}): popover opens natively`);
+    env.subTextarea.focus();
+    env.subTextarea.value = "First draft before load";
+    env.subTextarea.dispatchEvent(new env.subWin.Event("input", { bubbles: true }));
+
+    env.subWin.eval(COMMENTS_SRC);
+
+    if (trigger === "send-click") {
+      env.subComposer.querySelector('button[type="submit"]').click();
+    } else {
+      env.subTextarea.dispatchEvent(
+        new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+      );
+    }
+
+    assert.equal(env.subSubmits.length, 1, `P2-2 (${trigger}): submit reaches bubble listener`);
+    assert.deepEqual(env.subSubmits[0], {
+      _bp_doc: "doc-a",
+      field: "title",
+      message: "First draft before load",
+    });
+    assert.equal(env.subTextarea.value, "First draft before load", `P2-2 (${trigger}): draft not erased`);
+  }
+
+  // 15b. Opened before even bp-desk-field-actions.js loaded (no field set):
+  {
+    const env = createDelayedLoadEnv();
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subComposer.matches(":popover-open"), true);
+    assert.equal(env.subFieldInput.value, "", "fieldless composer has empty field");
+    env.subTextarea.focus();
+    env.subTextarea.value = "Draft typed before any script";
+    env.subTextarea.dispatchEvent(new env.subWin.Event("input", { bubbles: true }));
+
+    env.subWin.eval(COMMENTS_SRC);
+
+    env.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(env.subSubmits.length, 0, "P2-2 fieldless: Send cancels invalid submit");
+    assert.equal(
+      env.subTextarea.value,
+      "Draft typed before any script",
+      "P2-2 fieldless: Send does NOT erase textarea.value"
+    );
+
+    env.subTextarea.dispatchEvent(
+      new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    );
+    assert.equal(env.subSubmits.length, 0, "P2-2 fieldless: Enter cancels invalid submit");
+    assert.equal(
+      env.subTextarea.value,
+      "Draft typed before any script",
+      "P2-2 fieldless: Enter does NOT erase textarea.value"
+    );
+  }
+}
+
+// 16. P3-1: Removing an open composer or closing via toggle disconnects identityObserver cleanly.
+{
+  const OrigMutationObserver = window.MutationObserver;
+  const activeObservers = new Set();
+  let callbackInvocations = 0;
+  window.MutationObserver = class TrackedMutationObserver extends OrigMutationObserver {
+    constructor(cb) {
+      super((records, obs) => {
+        callbackInvocations += 1;
+        return cb(records, obs);
+      });
+    }
+    observe(target, opts) {
+      activeObservers.add(this);
+      return super.observe(target, opts);
+    }
+    disconnect() {
+      activeObservers.delete(this);
+      return super.disconnect();
+    }
+  };
+
+  try {
+    // 16a. Removing open composer from DOM disconnects identityObserver:
+    dismissComposer();
+    replaceComposer("doc-a");
+    clickButton(titleBtn);
+    typeDraft("Draft before removal");
+    assert.equal(activeObservers.size, 1, "P3-1 removal: identityObserver active while open");
+
+    const detachedBox = composer;
+    const detachedIdentity = identityInput;
+    const detachedText = textarea;
+    detachedBox.remove();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    assert.equal(activeObservers.size, 0, "P3-1 removal: identityObserver disconnected when composer removed");
+    const callsAfterRemove = callbackInvocations;
+    detachedIdentity.setAttribute("value", "doc-b");
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(callbackInvocations, callsAfterRemove, "P3-1 removal: detached identity mutation triggers nothing");
+    assert.equal(detachedText.value, "Draft before removal", "P3-1 removal: detached textarea untouched");
+
+    // Re-insert composer and ensure saved draft was NOT deleted by removal:
+    const tpl = document.createElement("template");
+    tpl.innerHTML = composerMarkup("doc-a");
+    composer = tpl.content.firstElementChild;
+    document.body.appendChild(composer);
+    identityInput = composer.querySelector("[data-desk-comment-identity]");
+    fieldInput = composer.querySelector("[data-desk-comment-for]");
+    textarea = composer.querySelector("textarea");
+    clickButton(titleBtn);
+    assert.equal(textarea.value, "Draft before removal", "P3-1 removal: cached draft preserved after DOM removal");
+
+    // 16b. Closing via toggle (newState === "closed") disconnects identityObserver:
+    assert.equal(activeObservers.size, 1, "P3-1 toggle: identityObserver active while open");
+    composer.hidePopover();
+    const toggleClose = new window.Event("toggle");
+    toggleClose.newState = "closed";
+    composer.dispatchEvent(toggleClose);
+
+    assert.equal(activeObservers.size, 0, "P3-1 toggle: identityObserver disconnected on toggle closed");
+    const callsAfterClose = callbackInvocations;
+    identityInput.setAttribute("value", "doc-b");
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(callbackInvocations, callsAfterClose, "P3-1 toggle: identity mutation after close triggers nothing");
+    assert.equal(textarea.value, "Draft before removal", "P3-1 toggle: textarea untouched after close");
+  } finally {
+    window.MutationObserver = OrigMutationObserver;
+  }
+}
+
+// 17. P3-2: Moving focus elsewhere after phx:desk:comment-posted before rAF flushes
+//     must NOT steal focus back to the field button.
+{
+  dismissComposer();
+  replaceComposer("doc-a");
+  bubbleSubmits.length = 0;
+
+  const otherInput = document.createElement("input");
+  otherInput.id = "other-desk-input";
+  document.body.appendChild(otherInput);
+
+  clickButton(titleBtn);
+  textarea.focus();
+  typeDraft("Ready to post");
+  composer.querySelector('button[type="submit"]').click();
+  assert.equal(bubbleSubmits.length, 1);
+
+  window.dispatchEvent(
+    new window.CustomEvent("phx:desk:comment-posted", {
+      detail: { field: "title", identity: "doc-a", message: "Ready to post" },
+    })
+  );
+  assert.equal(composer.matches(":popover-open"), false, "P3-2: popover closed on ack");
+
+  otherInput.focus();
+  assert.equal(document.activeElement, otherInput, "P3-2: user moved focus to other input before rAF");
+
+  flushRaf();
+  assert.equal(document.activeElement, otherInput, "P3-2: rAF does NOT steal focus back to field button");
+  otherInput.remove();
+}
 
 console.log(
   "desk comments: ok (per-field drafts across dismiss, direct switch, DOM replacement, LiveView patch & morph; stale morphed composer blocked on Enter/submit/input/MutationObserver; delayed posted scoped by doc & field without stealing focus; comment-count[popovertarget] opens & anchors)"

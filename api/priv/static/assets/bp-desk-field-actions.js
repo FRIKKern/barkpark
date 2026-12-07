@@ -434,6 +434,45 @@
   });
 
   // A field's Add comment (bp-desk-comments.js) comes with this script: bp-desk.js has no room.
+  // While bp-desk-comments.js is still loading, bind clicks on Add comment buttons so a popover
+  // opened before that script runs keeps its field, label, anchor, and doc identity for adoption.
+  window.document.addEventListener(
+    "click",
+    function (event) {
+      if (window.BarkparkDeskComments) return;
+      var button =
+        event.target && event.target.closest
+          ? event.target.closest(".field-comments > button[popovertarget][data-desk-comment-field]")
+          : null;
+      var box = button && window.document.querySelector("[data-desk-comment-composer]");
+      if (!box) return;
+      var form = box.querySelector("form");
+      var input = box.querySelector("[data-desk-comment-for]");
+      var text = box.querySelector("textarea");
+      var name = button.getAttribute("data-desk-comment-field") || "";
+      if (!name || !input) return;
+      if (box.matches(":popover-open") && (input.value || input.getAttribute("value")) !== name) {
+        box.hidePopover();
+      }
+      input.setAttribute("value", name);
+      input.value = name;
+      if (text && form) {
+        var label = (form.getAttribute("data-desk-label") || "%{field}").replace(
+          "%{field}",
+          button.getAttribute("data-desk-comment-title") || name
+        );
+        text.setAttribute("aria-label", label);
+        text.setAttribute("placeholder", label);
+      }
+      var old = window.document.querySelectorAll("[data-desk-comment-field][style*='--dk-comment']");
+      for (var i = 0; i < old.length; i++) old[i].style.removeProperty("anchor-name");
+      button.style.setProperty("anchor-name", "--dk-comment");
+      var idEl = box.querySelector("[data-desk-comment-identity]");
+      window.__bpDeskCommentOpened = { box: box, doc: idEl ? idEl.value || "" : "", field: name };
+    },
+    true
+  );
+
   var deskRoot = window.document.querySelector("[data-desk-comments]");
   if (deskRoot && !window.BarkparkDeskComments && !window.document.querySelector("script[data-desk-comments]")) {
     var comments = window.document.createElement("script");

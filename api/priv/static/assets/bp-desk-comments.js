@@ -22,6 +22,7 @@
   var ANCHOR = "--dk-comment";
   var doc = window.document;
   var drafts = Object.create(null);
+  var pendingEdited = Object.create(null);
   var activeKey = null;
   var activeDoc = null;
   var activeText = null;
@@ -69,11 +70,15 @@
     if (button) button.style.setProperty("anchor-name", ANCHOR);
   }
 
-  function resetStaleComposer(box) {
+  function stopWatchingIdentity() {
     if (identityObserver) {
       identityObserver.disconnect();
       identityObserver = null;
     }
+  }
+
+  function resetStaleComposer(box) {
+    stopWatchingIdentity();
     var text = box && box.querySelector("textarea");
     if (text) text.value = "";
     if (box && box.matches(":popover-open")) box.hidePopover();
@@ -84,20 +89,64 @@
   }
 
   function watchIdentity(box) {
-    if (identityObserver) {
-      identityObserver.disconnect();
-      identityObserver = null;
-    }
+    stopWatchingIdentity();
     if (!window.MutationObserver || !box) return;
     var identity = box.querySelector("[data-desk-comment-identity]");
     if (!identity) return;
     identityObserver = new window.MutationObserver(function () {
+      if (!box.isConnected) {
+        stopWatchingIdentity();
+        activeKey = null;
+        activeDoc = null;
+        activeText = null;
+        return;
+      }
       var liveBox = composer();
       if (activeDoc !== null && (!liveBox || docKey(liveBox) !== activeDoc)) {
         resetStaleComposer(liveBox || box);
       }
     });
     identityObserver.observe(identity, { attributes: true, attributeFilter: ["value"] });
+    if (box.parentNode) {
+      identityObserver.observe(box.parentNode, { childList: true });
+    }
+  }
+
+  function tryAdoptOpen(box, text) {
+    var field = box && currentField(box);
+    if (!box || !text || !field || activeDoc !== null || !box.matches(":popover-open")) return false;
+    activeDoc = docKey(box);
+    activeKey = draftKey(box, field);
+    activeText = text;
+    watchIdentity(box);
+    if (text.value !== "") saveDraft(activeKey, text.value);
+    return true;
+  }
+
+  function adoptOpenComposer() {
+    var pending = window.__bpDeskCommentOpened;
+    if (pending) delete window.__bpDeskCommentOpened;
+    var box = composer();
+    if (!box || !box.matches(":popover-open")) return;
+    var field = currentField(box) || (pending && pending.box === box ? pending.field : "");
+    var docNow = docKey(box);
+    var text = box.querySelector("textarea");
+    var input = box.querySelector("[data-desk-comment-for]");
+    if (!field || !text) return;
+    if (pending && pending.box === box && pending.doc !== docNow) {
+      if (text.value !== "") saveDraft(pending.doc + "\0" + field, text.value);
+      resetStaleComposer(box);
+      return;
+    }
+    if (input) {
+      input.value = field;
+      input.setAttribute("value", field);
+    }
+    activeDoc = docNow;
+    activeKey = draftKey(box, field);
+    activeText = text;
+    watchIdentity(box);
+    if (text.value !== "") saveDraft(activeKey, text.value);
   }
 
   // Before the browser toggles the composer: open for another field, it is
@@ -131,6 +180,17 @@
     true
   );
 
+  doc.addEventListener(
+    "toggle",
+    function (event) {
+      var box = event.target;
+      if (!box || !box.matches || !box.matches("[data-desk-comment-composer]")) return;
+      if (event.newState === "closed") stopWatchingIdentity();
+      else if (event.newState === "open" && activeDoc !== null) watchIdentity(box);
+    },
+    true
+  );
+
   doc.addEventListener("input", function (event) {
     var text = event.target;
     if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
@@ -146,6 +206,7 @@
     activeDoc = docKey(box);
     activeKey = key;
     activeText = text;
+    if (Object.prototype.hasOwnProperty.call(pendingEdited, key)) pendingEdited[key] = true;
     saveDraft(key, text.value);
   });
 
@@ -154,9 +215,15 @@
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     if (!text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
     var box = composer();
-    if (!box || !boundToActive(box, text)) {
+    if (!box) {
       event.preventDefault();
-      resetStaleComposer(box);
+      return;
+    }
+    if (!boundToActive(box, text) && !tryAdoptOpen(box, text)) {
+      event.preventDefault();
+      if ((activeDoc !== null && docKey(box) !== activeDoc) || currentField(box)) {
+        resetStaleComposer(box);
+      }
       return;
     }
     event.preventDefault();
@@ -170,12 +237,20 @@
       if (!form || !form.matches || !form.matches("[data-desk-comment-composer] form")) return;
       var box = composer();
       var text = box && box.querySelector("textarea");
-      if (!box || !text || !boundToActive(box, text)) {
+      if (!box || !text) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        resetStaleComposer(box);
         return;
       }
+      if (!boundToActive(box, text) && !tryAdoptOpen(box, text)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if ((activeDoc !== null && docKey(box) !== activeDoc) || currentField(box)) {
+          resetStaleComposer(box);
+        }
+        return;
+      }
+      if (text.value.trim()) pendingEdited[activeKey] = false;
     },
     true
   );
@@ -186,34 +261,58 @@
     var name = detail.field;
     var postedDoc = typeof detail.identity === "string" ? detail.identity : box ? docKey(box) : "";
     var postedKey = name ? postedDoc + "\0" + name : null;
-    if (postedKey) delete drafts[postedKey];
-    if (!box) return;
-    var sameDoc = typeof detail.identity !== "string" || docKey(box) === detail.identity;
+    var sameDoc = Boolean(box) && (typeof detail.identity !== "string" || docKey(box) === detail.identity);
     var sameField = sameDoc && (!name || currentField(box) === name);
-    if (!sameField) return;
-    var text = box.querySelector("textarea");
+    var text = box && box.querySelector("textarea");
+    var postedMsg = typeof detail.message === "string" ? detail.message.trim() : null;
+    var savedVal = postedKey && typeof drafts[postedKey] === "string" ? drafts[postedKey].trim() : "";
+    var liveVal = sameField && text ? text.value.trim() : "";
+    var hasUnsentEdits =
+      postedMsg !== null
+        ? (savedVal !== "" && savedVal !== postedMsg) || (liveVal !== "" && liveVal !== postedMsg)
+        : Boolean(postedKey && pendingEdited[postedKey]);
+    if (hasUnsentEdits) return;
+    if (postedKey) {
+      delete pendingEdited[postedKey];
+      delete drafts[postedKey];
+    }
+    if (!box || !sameField) return;
     if (text) text.value = "";
     if (postedKey && activeKey === postedKey) {
-      if (identityObserver) {
-        identityObserver.disconnect();
-        identityObserver = null;
-      }
+      stopWatchingIdentity();
       activeKey = null;
       activeDoc = null;
       activeText = null;
     }
     var wasOpen = box.matches(":popover-open");
-    if (wasOpen) box.hidePopover();
+    var hadFocus = Boolean(doc.activeElement && box.contains(doc.activeElement));
+    if (wasOpen) {
+      stopWatchingIdentity();
+      box.hidePopover();
+    }
+    var afterCloseFocus = doc.activeElement;
     anchorOn(null);
     // After the patch that drew the count in the button's place.
-    if (wasOpen && name) {
+    if (wasOpen && name && (hadFocus || !afterCloseFocus || afterCloseFocus === doc.body || afterCloseFocus === doc.documentElement)) {
       window.requestAnimationFrame(function () {
         var liveBox = composer();
         if (!liveBox || liveBox.matches(":popover-open")) return;
         if (typeof detail.identity === "string" && docKey(liveBox) !== detail.identity) return;
+        var nowFocus = doc.activeElement;
+        if (
+          nowFocus &&
+          nowFocus !== doc.body &&
+          nowFocus !== doc.documentElement &&
+          nowFocus !== afterCloseFocus &&
+          !liveBox.contains(nowFocus)
+        ) {
+          return;
+        }
         var button = doc.getElementById("field-comments-" + name + "-button");
         if (button) button.focus();
       });
     }
   });
+
+  adoptOpenComposer();
 })();
