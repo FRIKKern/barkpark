@@ -11,7 +11,14 @@ import {
   widthOf,
 } from 'tui'
 import { type Common, isClick, isEnter, K, liveState, type Size, typed } from '../common.ts'
-import { fieldDescription, fieldError, fieldLabel, fieldWidth, inputLook } from '../field.ts'
+import {
+  fieldDescription,
+  fieldError,
+  fieldLabel,
+  fieldWidth,
+  indexAtColumn,
+  inputLook,
+} from '../field.ts'
 import { put } from '../paint.ts'
 import { tfTallBox } from './text-field.ts'
 
@@ -188,7 +195,27 @@ export const Textarea = definePrimitive({
         part.state.cursor = next.cursor
         return true
       },
-      mouse: (key) => isClick(key),
+      // A click focuses the textarea and puts the cursor at the clicked line and cell, through the
+      // same scroll drawLines draws with.
+      mouse: (key, part) => {
+        if (!isClick(key) || !key.mouse) return false
+        const props = part.props
+        const rows = props.lines ?? 3
+        const top = part.rect.y + (props.label && !props.boxOnly ? 1 : 0) + 1
+        const row = key.mouse.y - top
+        if (row < 0 || row >= rows) return true
+        const value = props.value
+        const lines = value.split('\n')
+        const { line } = lineCol(value, Math.min(part.state.cursor, value.length))
+        const first = Math.max(0, line - rows + 1)
+        const target = Math.min(lines.length - 1, first + row)
+        part.state.cursor = indexOf(
+          value,
+          target,
+          indexAtColumn(lines[target], key.mouse.x - (part.rect.x + 3)),
+        )
+        return true
+      },
       draw,
     })
     const Still = slot('still', { draw })

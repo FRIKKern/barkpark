@@ -33,7 +33,7 @@ defmodule Barkpark.Content.LiveWriteGateCensusTest do
     "barkpark/content/papers/proposals.ex" =>
       {:drafts_only, "a proposal writes the paper's draft row, never the live one"},
     # Derived data, recomputed from content someone already published.
-    "barkpark/content/papers.ex" =>
+    "barkpark/content/papers/cache_refresh.ex" =>
       {:derived, "refresh_html_cache/3 rewrites the rendered-HTML cache of the stored blocks"},
     "barkpark/content/sheets.ex" =>
       {:derived,
