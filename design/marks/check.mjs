@@ -20,6 +20,22 @@ import { GROUND, HEX_COLOR, ICON_SIZES, INK, OUT, build, cells, crc32, iconCell,
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const ICNS_SIZES = { ic07: 128, ic08: 256, ic09: 512, ic10: 1024 }
+const PNG_COLOR_TYPES = {
+  0: { samples: 1, depths: new Set([1, 2, 4, 8, 16]) },
+  2: { samples: 3, depths: new Set([8, 16]) },
+  3: { samples: 1, depths: new Set([1, 2, 4, 8]) },
+  4: { samples: 2, depths: new Set([8, 16]) },
+  6: { samples: 4, depths: new Set([8, 16]) },
+}
+const ADAM7_PASSES = [
+  [0, 8, 0, 8],
+  [4, 8, 0, 8],
+  [0, 4, 4, 8],
+  [2, 4, 0, 4],
+  [0, 2, 2, 4],
+  [1, 2, 0, 2],
+  [0, 1, 1, 2],
+]
 
 export function lum(h) {
   if (typeof h !== 'string' || !HEX_COLOR.test(h)) return NaN
@@ -40,7 +56,9 @@ export function parsePng(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 8) throw new Error('PNG too short')
   if (!buf.subarray(0, 8).equals(PNG_SIG)) throw new Error('invalid PNG signature')
   const idat = [], meta = []
-  let width = 0, height = 0, sawIhdr = false, sawIend = false, i = 8
+  let width = 0, height = 0, bitDepth = 0, colorType = -1, interlace = 0, samples = 0
+  let sawIhdr = false, sawPlte = false, sawTrns = false, sawIdat = false, idatEnded = false, sawIend = false
+  let i = 8
   while (i < buf.length) {
     if (i + 12 > buf.length) throw new Error(`PNG chunk header truncated at offset ${i}`)
     const len = buf.readUInt32BE(i)
@@ -54,29 +72,105 @@ export function parsePng(buf) {
       if (type !== 'IHDR' || len !== 13) throw new Error(`PNG must start with 13-byte IHDR (got ${type}, ${len} bytes)`)
       width = data.readUInt32BE(0)
       height = data.readUInt32BE(4)
-      if (width < 1 || height < 1) throw new Error(`PNG IHDR has invalid dimensions ${width}x${height}`)
+      if (width < 1 || height < 1 || width > 0x7fffffff || height > 0x7fffffff) {
+        throw new Error(`PNG IHDR has invalid dimensions ${width}x${height}`)
+      }
+      bitDepth = data[8]
+      colorType = data[9]
+      const compression = data[10]
+      const filter = data[11]
+      interlace = data[12]
+      const spec = PNG_COLOR_TYPES[colorType]
+      if (!spec || !spec.depths.has(bitDepth)) {
+        throw new Error(`PNG IHDR has invalid color type ${colorType} / bit depth ${bitDepth}`)
+      }
+      if (compression !== 0) throw new Error(`PNG IHDR has invalid compression method ${compression} (expected 0)`)
+      if (filter !== 0) throw new Error(`PNG IHDR has invalid filter method ${filter} (expected 0)`)
+      if (interlace !== 0 && interlace !== 1) throw new Error(`PNG IHDR has invalid interlace method ${interlace} (expected 0 or 1)`)
+      samples = spec.samples
       sawIhdr = true
-    }
-    if (type === 'IDAT') idat.push(data)
-    else if (type === 'IEND') {
-      if (len !== 0) throw new Error(`PNG IEND must be empty (got ${len} bytes)`)
-      sawIend = true
-      i += 12 + len
-      break
-    } else {
       meta.push(type, data.toString('hex'))
+      i += 12 + len
+      continue
+    }
+    if (type === 'IHDR') throw new Error(`PNG has duplicate IHDR chunk at offset ${i}`)
+    if (type === 'IDAT') {
+      if (idatEnded) throw new Error(`PNG has non-contiguous IDAT chunk at offset ${i}`)
+      sawIdat = true
+      idat.push(data)
+    } else {
+      if (sawIdat) idatEnded = true
+      if (type === 'PLTE') {
+        if (sawPlte) throw new Error(`PNG has duplicate PLTE chunk at offset ${i}`)
+        if (sawTrns) throw new Error(`PNG PLTE chunk at offset ${i} appears after tRNS`)
+        if (sawIdat) throw new Error(`PNG PLTE chunk at offset ${i} appears after IDAT`)
+        if (colorType === 0 || colorType === 4) throw new Error(`PNG PLTE chunk is forbidden for color type ${colorType}`)
+        if (len === 0 || len % 3 !== 0 || len > 256 * 3) throw new Error(`PNG PLTE chunk has invalid length ${len}`)
+        sawPlte = true
+        meta.push(type, data.toString('hex'))
+      } else if (type === 'tRNS') {
+        if (sawTrns) throw new Error(`PNG has duplicate tRNS chunk at offset ${i}`)
+        if (sawIdat) throw new Error(`PNG tRNS chunk at offset ${i} appears after IDAT`)
+        if (colorType === 3 && !sawPlte) throw new Error(`PNG tRNS chunk at offset ${i} appears before PLTE`)
+        if (colorType === 4 || colorType === 6) throw new Error(`PNG tRNS chunk is forbidden for color type ${colorType}`)
+        sawTrns = true
+        meta.push(type, data.toString('hex'))
+      } else if (type === 'IEND') {
+        if (len !== 0) throw new Error(`PNG IEND must be empty (got ${len} bytes)`)
+        sawIend = true
+        i += 12 + len
+        break
+      } else {
+        meta.push(type, data.toString('hex'))
+      }
     }
     i += 12 + len
   }
   if (!sawIhdr) throw new Error('PNG missing IHDR')
   if (!sawIend) throw new Error('PNG missing IEND')
   if (i !== buf.length) throw new Error(`PNG has ${buf.length - i} trailing byte(s) after IEND`)
+  if (colorType === 3 && !sawPlte) throw new Error('PNG indexed-color image missing required PLTE chunk')
   if (!idat.length) throw new Error('PNG missing IDAT')
   let pixels
   try {
     pixels = inflateSync(Buffer.concat(idat))
   } catch (err) {
     throw new Error(`PNG IDAT inflate failed: ${err.message}`)
+  }
+  if (interlace === 0) {
+    const rowBytes = 1 + Math.ceil((width * samples * bitDepth) / 8)
+    const expectedLen = height * rowBytes
+    if (pixels.length !== expectedLen) {
+      throw new Error(`PNG inflated scanline length ${pixels.length} does not match expected ${expectedLen} (${width}x${height})`)
+    }
+    for (let y = 0; y < height; y++) {
+      const filterByte = pixels[y * rowBytes]
+      if (filterByte > 4) throw new Error(`PNG scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
+    }
+  } else {
+    const passes = []
+    let expectedLen = 0
+    for (const [x0, dx, y0, dy] of ADAM7_PASSES) {
+      const passW = Math.ceil((width - x0) / dx)
+      const passH = Math.ceil((height - y0) / dy)
+      if (passW > 0 && passH > 0) {
+        const rowBytes = 1 + Math.ceil((passW * samples * bitDepth) / 8)
+        passes.push([passH, rowBytes])
+        expectedLen += passH * rowBytes
+      }
+    }
+    if (pixels.length !== expectedLen) {
+      throw new Error(`PNG inflated scanline length ${pixels.length} does not match expected ${expectedLen} (${width}x${height} interlaced)`)
+    }
+    let offset = 0
+    for (let p = 0; p < passes.length; p++) {
+      const [passH, rowBytes] = passes[p]
+      for (let y = 0; y < passH; y++) {
+        const filterByte = pixels[offset]
+        if (filterByte > 4) throw new Error(`PNG pass ${p + 1} scanline ${y} has invalid filter byte ${filterByte} (expected 0..4)`)
+        offset += rowBytes
+      }
+    }
   }
   return { width, height, sig: meta.join(':') + '|' + pixels.toString('hex') }
 }
