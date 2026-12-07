@@ -130,7 +130,10 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     assert after_actions == actions
 
     # One composer for the form, beside it, not in it: its text is no field's.
-    assert has_element?(view, "#{@composer}[popover] textarea[name=message][aria-label]")
+    assert has_element?(
+             view,
+             "#{@composer}[popover] textarea#field-comment-composer-message[name=message][phx-update=ignore][aria-label]"
+           )
 
     assert [_] =
              attrs(html, "#{@composer} input[type=hidden][data-desk-comment-identity]", "value")

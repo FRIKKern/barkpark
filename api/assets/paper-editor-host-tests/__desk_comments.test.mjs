@@ -12,15 +12,50 @@
 //
 // Run: node ../paper-editor-host-tests/__desk_comments.test.mjs
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { JSDOM } from "./jsdom.mjs";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const API = path.join(__dirname, "../..");
+const ASSETS = path.join(API, "priv/static/assets");
+const PHOENIX_SRC = fs.readFileSync(path.join(ASSETS, "phoenix.js"), "utf8");
+const LIVE_VIEW_SRC = fs.readFileSync(path.join(ASSETS, "phoenix_live_view.js"), "utf8");
+const FIELD_COMMENTS_EX = fs.readFileSync(
+  path.join(API, "lib/barkpark_web/live/studio/desk/field_comments.ex"),
+  "utf8"
+);
+const composerTextareaMatch = FIELD_COMMENTS_EX.match(
+  /def composer\(assigns\)[\s\S]*?<textarea([\s\S]*?)><\/textarea>/
+);
+assert.ok(composerTextareaMatch, "FieldComments.composer/1 renders a textarea");
+const composerTextareaTemplate = composerTextareaMatch[1];
+const templateHasTextareaId = /id=\{"#\{@id\}-message"\}/.test(composerTextareaTemplate);
+const templateHasPhxIgnore = /phx-update="ignore"/.test(composerTextareaTemplate);
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
   pretendToBeVisual: true,
+  runScripts: "outside-only",
   url: "http://localhost/w/acme/p/web/d/production/studio/_desk/post;post-1",
 });
 const { window } = dom;
 globalThis.window = window;
 globalThis.document = window.document;
+
+window.eval(PHOENIX_SRC);
+const instrumentedLiveView = LIVE_VIEW_SRC.replace(
+  ",ot=dn;",
+  ",ot=dn;window.__bpShippedMorphdom=ot;"
+);
+assert.notEqual(
+  instrumentedLiveView,
+  LIVE_VIEW_SRC,
+  "shipped LiveView bundle exposes vendored morphdom for DOMPatch tests"
+);
+window.eval(instrumentedLiveView);
+const morphdom = window.__bpShippedMorphdom;
+assert.equal(typeof morphdom, "function");
 
 // jsdom has no popover: track open state on the element.
 window.HTMLElement.prototype.showPopover = function () {
@@ -47,12 +82,14 @@ const flushRaf = () => {
 await import("../../priv/static/assets/bp-desk-comments.js");
 
 function composerMarkup(identity) {
+  const idAttr = templateHasTextareaId ? ` id="field-comment-composer-message"` : "";
+  const ignoreAttr = templateHasPhxIgnore ? ` phx-update="ignore"` : "";
   return (
     `<div id="field-comment-composer" popover class="dk-comment-popover" data-desk-comment-composer>` +
     `<form phx-submit="desk-comment-post" class="dk-composer" data-desk-label="Add comment to %{field}">` +
     `<input type="hidden" name="_bp_doc" value="${identity}" data-desk-comment-identity />` +
     `<input type="hidden" name="field" value="" data-desk-comment-for />` +
-    `<textarea name="message" rows="1" aria-label="Add comment"></textarea>` +
+    `<textarea${idAttr} name="message" rows="1" aria-label="Add comment"${ignoreAttr}></textarea>` +
     `<button type="submit" class="icon-btn" aria-label="Send comment"></button>` +
     `</form>` +
     `</div>`
@@ -85,6 +122,54 @@ function replaceComposer(identity) {
   const fresh = tpl.content.firstElementChild;
   composer.replaceWith(fresh);
   composer = fresh;
+  identityInput = composer.querySelector("[data-desk-comment-identity]");
+  fieldInput = composer.querySelector("[data-desk-comment-for]");
+  textarea = composer.querySelector("textarea");
+}
+
+// Applies an in-place LiveView DOMPatch to #field-comment-composer using the
+// repo's bundled morphdom under LiveView's rules:
+// - `id` + `phx-update="ignore"` skips patching the element (preserving value,
+//   aria-label, placeholder across patches even when unfocused).
+// - Focused non-hidden form controls keep their value across patches.
+// - `[data-desk-comment-for]` keeps its client-written `value` (LiveView's
+//   `phx-mounted={JS.ignore_attributes(["value"])}`).
+// - Unfocused non-ignored `<textarea>` is reset to the server's `""`.
+// - `[data-desk-comment-identity]` updates both its `value` attr and `.value`.
+function patchComposerLiveView(identity) {
+  const focused = document.activeElement;
+  const tpl = document.createElement("template");
+  tpl.innerHTML = composerMarkup(identity);
+  const next = tpl.content.firstElementChild;
+  const wasOpen = composer.hasAttribute("data-open");
+  if (wasOpen) next.setAttribute("data-open", "");
+  morphdom(composer, next, {
+    getNodeKey: (node) => node.id,
+    onBeforeElUpdated: (fromEl, toEl) => {
+      if (fromEl.id && fromEl.getAttribute("phx-update") === "ignore") {
+        for (const { name, value } of [...toEl.attributes]) {
+          if (name.startsWith("data-")) fromEl.setAttribute(name, value);
+        }
+        return false;
+      }
+      if (fromEl.hasAttribute("data-desk-comment-for")) {
+        toEl.setAttribute("value", fromEl.getAttribute("value") || "");
+        toEl.value = fromEl.value;
+      }
+      const isFormInput = /^(INPUT|TEXTAREA|SELECT)$/.test(fromEl.tagName);
+      if (focused && fromEl.isSameNode(focused) && isFormInput && fromEl.type !== "hidden") {
+        for (const { name, value } of [...toEl.attributes]) {
+          if (name !== "value") fromEl.setAttribute(name, value);
+        }
+        for (const { name } of [...fromEl.attributes]) {
+          if (name !== "value" && !toEl.hasAttribute(name)) fromEl.removeAttribute(name);
+        }
+        return false;
+      }
+      return true;
+    },
+  });
+  composer = document.getElementById("field-comment-composer");
   identityInput = composer.querySelector("[data-desk-comment-identity]");
   fieldInput = composer.querySelector("[data-desk-comment-for]");
   textarea = composer.querySelector("textarea");
@@ -349,7 +434,218 @@ flushRaf();
 assert.equal(composer.matches(":popover-open"), true, "newly opened Excerpt stays open across rAF");
 assert.equal(document.activeElement, textarea, "rAF does not steal focus when another field was opened");
 
+// 12. P2-1: Same-document LiveView patch after unfocusing textarea (Tab to Send)
+// must preserve the unsent draft and composer textarea attributes.
+dismissComposer();
+replaceComposer("doc-a");
+
+clickButton(titleBtn);
+typeDraft("Draft on Title");
+const sendBtn12 = composer.querySelector('button[type="submit"]');
+sendBtn12.focus();
+assert.equal(document.activeElement, sendBtn12, "Send button has focus (textarea unfocused)");
+
+patchComposerLiveView("doc-a");
+clickButton(excerptBtn);
+clickButton(titleBtn);
+assert.equal(textarea.value, "Draft on Title", "Title draft survives same-document LiveView patch + field switch");
+
+assert.equal(
+  templateHasTextareaId && templateHasPhxIgnore,
+  true,
+  "FieldComments.composer/1 renders textarea#field-comment-composer-message[phx-update=\"ignore\"]"
+);
+assert.equal(
+  textarea.matches('textarea#field-comment-composer-message[phx-update="ignore"]'),
+  true,
+  "rendered composer textarea carries id and phx-update=\"ignore\""
+);
+
+sendBtn12.focus();
+patchComposerLiveView("doc-a");
+assert.equal(textarea.value, "Draft on Title", "same-document LiveView patch keeps unfocused textarea draft");
+assert.equal(textarea.getAttribute("aria-label"), "Add comment to Title", "same-document patch preserves aria-label");
+assert.equal(textarea.getAttribute("placeholder"), "Add comment to Title", "same-document patch preserves placeholder");
+
+// Defense-in-depth: even if an unfocused textarea is wiped to "" without an input event,
+// switching away does not overwrite the cached non-empty draft.
+sendBtn12.focus();
+textarea.value = "";
+clickButton(excerptBtn);
+clickButton(titleBtn);
+assert.equal(textarea.value, "Draft on Title", "unfocused DOM wipe without input does not erase cached draft");
+
+// Deliberate clearing via input still clears the draft and never resurrects it.
+typeDraft("");
+clickButton(excerptBtn);
+clickButton(titleBtn);
+assert.equal(textarea.value, "", "deliberate clear via input stays cleared");
+
+// 13. P2-2: In-place identity morph (Doc A -> Doc B while textarea focused) must never
+// submit Doc A's text under Doc B's identity or overwrite Doc B's draft.
+const bubbleSubmits = [];
+const docBubbleSubmits = [];
+window.addEventListener("submit", (event) => {
+  event.preventDefault();
+  const fd = new window.FormData(event.target);
+  bubbleSubmits.push({
+    _bp_doc: fd.get("_bp_doc"),
+    field: fd.get("field"),
+    message: fd.get("message"),
+  });
+});
+document.addEventListener("submit", (event) => {
+  docBubbleSubmits.push(event);
+});
+
+// 13a. Enter pressed immediately after in-place identity morph:
+dismissComposer();
+replaceComposer("doc-b");
+clickButton(titleBtn);
+typeDraft("");
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+textarea.focus();
+typeDraft("Comment for Doc A");
+assert.equal(document.activeElement, textarea);
+
+patchComposerLiveView("doc-b");
+assert.equal(identityInput.getAttribute("value"), "doc-b");
+assert.equal(identityInput.value, "doc-b");
+assert.equal(textarea.value, "Comment for Doc A", "focused textarea kept stale text across morph");
+
+const enterEvent = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+textarea.dispatchEvent(enterEvent);
+assert.equal(enterEvent.defaultPrevented, true, "Enter on stale morphed composer is prevented");
+assert.equal(bubbleSubmits.length, 0, "0 submit events reach window bubble listener after morphed Enter");
+assert.equal(docBubbleSubmits.length, 0, "0 submit events reach document bubble listener after morphed Enter");
+assert.equal(composer.matches(":popover-open"), false, "stale composer closes on Enter after identity morph");
+assert.equal(textarea.value, "", "stale textarea is cleared after morphed Enter");
+
+clickButton(titleBtn);
+assert.equal(textarea.value, "", "Doc B Title opens empty after morphed Enter");
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Comment for Doc A", "Doc A draft is preserved after morphed Enter");
+
+// 13b. Send button click and form.requestSubmit() immediately after in-place identity morph:
+for (const mode of ["send-click", "requestSubmit"]) {
+  dismissComposer();
+  replaceComposer("doc-a");
+  clickButton(titleBtn);
+  textarea.focus();
+  typeDraft("Comment for Doc A");
+
+  patchComposerLiveView("doc-b");
+  assert.equal(identityInput.value, "doc-b");
+
+  if (mode === "send-click") {
+    composer.querySelector('button[type="submit"]').click();
+  } else {
+    composer.querySelector("form").requestSubmit();
+  }
+
+  assert.equal(bubbleSubmits.length, 0, `0 submits reach window bubble listener on ${mode} after morph`);
+  assert.equal(docBubbleSubmits.length, 0, `0 submits reach document bubble listener on ${mode} after morph`);
+  assert.equal(composer.matches(":popover-open"), false, `composer closes on ${mode} after morph`);
+  assert.equal(textarea.value, "", `stale textarea cleared on ${mode} after morph`);
+
+  clickButton(titleBtn);
+  assert.equal(textarea.value, "", `Doc B Title opens empty after morphed ${mode}`);
+  dismissComposer();
+  replaceComposer("doc-a");
+  clickButton(titleBtn);
+  assert.equal(textarea.value, "Comment for Doc A", `Doc A draft survives morphed ${mode}`);
+}
+
+// Verify capture submit handler explicitly calls preventDefault() + stopImmediatePropagation():
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+textarea.focus();
+typeDraft("Comment for Doc A");
+patchComposerLiveView("doc-b");
+const directSubmit = new window.Event("submit", { bubbles: true, cancelable: true });
+composer.querySelector("form").dispatchEvent(directSubmit);
+assert.equal(directSubmit.defaultPrevented, true, "capture submit handler calls preventDefault()");
+assert.equal(docBubbleSubmits.length, 0, "capture submit handler stops propagation before document bubble");
+assert.equal(bubbleSubmits.length, 0, "capture submit handler stops propagation before window bubble");
+
+// 13c. Input dispatched immediately after in-place identity morph must not overwrite Doc B's draft:
+dismissComposer();
+replaceComposer("doc-b");
+clickButton(titleBtn);
+typeDraft("Existing Doc B Draft");
+dismissComposer();
+
+replaceComposer("doc-a");
+clickButton(titleBtn);
+textarea.focus();
+typeDraft("Comment for Doc A");
+patchComposerLiveView("doc-b");
+assert.equal(identityInput.value, "doc-b");
+
+textarea.value = "Comment for Doc A (extra key)";
+textarea.dispatchEvent(new window.Event("input", { bubbles: true }));
+assert.equal(composer.matches(":popover-open"), false, "input after identity morph closes stale composer");
+assert.equal(textarea.value, "", "input after identity morph clears stale textarea");
+
+clickButton(titleBtn);
+assert.equal(textarea.value, "Existing Doc B Draft", "Doc B draft is NOT overwritten by stale input after morph");
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Comment for Doc A", "Doc A draft remains intact after stale input");
+
+// 13d. MutationObserver microtask on data-desk-comment-identity value change auto-closes stale composer:
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+textarea.focus();
+typeDraft("Comment for Doc A");
+assert.equal(composer.matches(":popover-open"), true);
+
+identityInput.setAttribute("value", "doc-b");
+identityInput.value = "doc-b";
+await Promise.resolve();
+await Promise.resolve();
+
+assert.equal(composer.matches(":popover-open"), false, "MutationObserver auto-closes stale composer on identity attr change");
+assert.equal(textarea.value, "", "MutationObserver clears stale textarea on identity attr change");
+assert.equal(titleBtn.style.getPropertyValue("anchor-name"), "", "MutationObserver clears anchor on identity attr change");
+
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+assert.equal(textarea.value, "Comment for Doc A", "MutationObserver keeps Doc A saved draft intact");
+
+// 13e. Legitimate Enter and Send click on Doc A DO reach bubble-phase submit with expected payload:
+dismissComposer();
+replaceComposer("doc-a");
+clickButton(titleBtn);
+textarea.focus();
+typeDraft("Comment for Doc A");
+
+const legitEnter = new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+textarea.dispatchEvent(legitEnter);
+assert.equal(bubbleSubmits.length, 1, "legitimate Enter reaches bubble-phase submit");
+assert.deepEqual(bubbleSubmits[0], {
+  _bp_doc: "doc-a",
+  field: "title",
+  message: "Comment for Doc A",
+});
+
+composer.querySelector('button[type="submit"]').click();
+assert.equal(bubbleSubmits.length, 2, "legitimate Send click reaches bubble-phase submit");
+assert.deepEqual(bubbleSubmits[1], {
+  _bp_doc: "doc-a",
+  field: "title",
+  message: "Comment for Doc A",
+});
+
 console.log(
-  "desk comments: ok (per-field drafts across dismiss, direct switch, DOM replacement & morph; delayed posted scoped by doc & field without stealing focus; comment-count[popovertarget] opens & anchors)"
+  "desk comments: ok (per-field drafts across dismiss, direct switch, DOM replacement, LiveView patch & morph; stale morphed composer blocked on Enter/submit/input/MutationObserver; delayed posted scoped by doc & field without stealing focus; comment-count[popovertarget] opens & anchors)"
 );
 process.exit(0);

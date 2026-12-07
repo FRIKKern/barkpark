@@ -126,11 +126,12 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         <input type="hidden" name={@key} value={@identity} data-desk-comment-identity />
         <input type="hidden" name="field" value="" phx-mounted={JS.ignore_attributes(["value"])} data-desk-comment-for />
         <textarea
+          id={"#{@id}-message"}
           name="message"
           rows="1"
           autofocus
           aria-label={gettext("Add comment")}
-          phx-mounted={JS.ignore_attributes(["aria-label", "placeholder"])}
+          phx-update="ignore"
         ></textarea>
         <button type="submit" class="icon-btn" aria-label={gettext("Send comment")} title={gettext("Send comment")}>
           <svg width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l13 6-13 6 2-6zM8.5 12.5h11" /></svg>

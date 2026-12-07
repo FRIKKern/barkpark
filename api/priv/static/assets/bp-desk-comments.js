@@ -23,7 +23,9 @@
   var doc = window.document;
   var drafts = Object.create(null);
   var activeKey = null;
+  var activeDoc = null;
   var activeText = null;
+  var identityObserver = null;
 
   function composer() {
     return doc.querySelector("[data-desk-comment-composer]");
@@ -46,8 +48,10 @@
   function boundToActive(box, text) {
     return (
       Boolean(activeKey) &&
+      activeDoc !== null &&
       text === activeText &&
       box.matches(":popover-open") &&
+      docKey(box) === activeDoc &&
       currentField(box) !== "" &&
       draftKey(box, currentField(box)) === activeKey
     );
@@ -65,6 +69,37 @@
     if (button) button.style.setProperty("anchor-name", ANCHOR);
   }
 
+  function resetStaleComposer(box) {
+    if (identityObserver) {
+      identityObserver.disconnect();
+      identityObserver = null;
+    }
+    var text = box && box.querySelector("textarea");
+    if (text) text.value = "";
+    if (box && box.matches(":popover-open")) box.hidePopover();
+    anchorOn(null);
+    activeKey = null;
+    activeDoc = null;
+    activeText = null;
+  }
+
+  function watchIdentity(box) {
+    if (identityObserver) {
+      identityObserver.disconnect();
+      identityObserver = null;
+    }
+    if (!window.MutationObserver || !box) return;
+    var identity = box.querySelector("[data-desk-comment-identity]");
+    if (!identity) return;
+    identityObserver = new window.MutationObserver(function () {
+      var liveBox = composer();
+      if (activeDoc !== null && (!liveBox || docKey(liveBox) !== activeDoc)) {
+        resetStaleComposer(liveBox || box);
+      }
+    });
+    identityObserver.observe(identity, { attributes: true, attributeFilter: ["value"] });
+  }
+
   // Before the browser toggles the composer: open for another field, it is
   // closed first, so this click opens it for that one.
   doc.addEventListener(
@@ -78,10 +113,12 @@
       var text = box.querySelector("textarea");
       var name = button.getAttribute("data-desk-comment-field");
       var nextKey = draftKey(box, name);
-      if (boundToActive(box, text)) saveDraft(activeKey, text.value);
+      if (boundToActive(box, text) && text.value !== "") saveDraft(activeKey, text.value);
       if (box.matches(":popover-open") && activeKey !== nextKey) box.hidePopover();
+      activeDoc = docKey(box);
       activeKey = nextKey;
       activeText = text;
+      watchIdentity(box);
       var saved = drafts[nextKey] || "";
       if (text.value !== saved) text.value = saved;
       input.setAttribute("value", name);
@@ -99,9 +136,14 @@
     if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
     var box = composer();
     if (!box) return;
+    if (activeDoc !== null && docKey(box) !== activeDoc) {
+      resetStaleComposer(box);
+      return;
+    }
     var field = currentField(box);
     var key = field ? draftKey(box, field) : null;
     if (!key) return;
+    activeDoc = docKey(box);
     activeKey = key;
     activeText = text;
     saveDraft(key, text.value);
@@ -111,9 +153,32 @@
     var text = event.target;
     if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
     if (!text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
+    var box = composer();
+    if (!box || !boundToActive(box, text)) {
+      event.preventDefault();
+      resetStaleComposer(box);
+      return;
+    }
     event.preventDefault();
     if (text.value.trim() && text.form) text.form.requestSubmit();
   });
+
+  doc.addEventListener(
+    "submit",
+    function (event) {
+      var form = event.target;
+      if (!form || !form.matches || !form.matches("[data-desk-comment-composer] form")) return;
+      var box = composer();
+      var text = box && box.querySelector("textarea");
+      if (!box || !text || !boundToActive(box, text)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        resetStaleComposer(box);
+        return;
+      }
+    },
+    true
+  );
 
   window.addEventListener("phx:desk:comment-posted", function (event) {
     var box = composer();
@@ -129,7 +194,12 @@
     var text = box.querySelector("textarea");
     if (text) text.value = "";
     if (postedKey && activeKey === postedKey) {
+      if (identityObserver) {
+        identityObserver.disconnect();
+        identityObserver = null;
+      }
       activeKey = null;
+      activeDoc = null;
       activeText = null;
     }
     var wasOpen = box.matches(":popover-open");
