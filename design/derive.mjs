@@ -303,6 +303,11 @@ export function mixOklch(a, b, pctA) {
 //    and literal var() passthrough.
 // ─────────────────────────────────────────────────────────────────────────────
 const chan255 = (c) => Math.round(Math.min(1, Math.max(0, c)) * 255);
+
+/** The 8-bit sRGB colour a screen paints, as channels in 0..1. */
+export const paint = (color) => parseColor(color).map((channel) => chan255(channel) / 255);
+export const paintedContrast = (fg, bg) => contrast(paint(fg), paint(bg));
+export const paintedOklch = (color) => srgbToOklch(paint(color));
 /** Trim a number to ≤2 decimals, dropping trailing zeros (46.00→"46", 3.90→"3.9"). */
 const num = (x) => String(Math.round(x * 100) / 100);
 
@@ -817,14 +822,16 @@ function onTintTextII(c, mode, fillSlot, outSlot, misses) {
   const fill = parseColor(c.resolve(`${fillSlot}.${mode}`));
   const a = SOFT_ALPHA[mode];
   // Measured as the browser paints it: both colours rounded to 8-bit sRGB.
-  const q = (rgb) => rgb.map((ch) => Math.round(ch * 255) / 255);
   // A tint sits on the page (bg) AND on panels (muted-surface: the chat mode
   // toggle, tool rows), so the voice must clear AA over both composited tints.
   const tints = ["bg", "muted-surface"].map((g) => {
     const ground = parseColor(c.resolve(`${g}.${mode}`));
-    return q(fill.map((ch, i) => ch * a + ground[i] * (1 - a)));
+    return paint(fill.map((ch, i) => ch * a + ground[i] * (1 - a)));
   });
-  const seen = (triplet) => Math.min(...tints.map((t) => contrast(q(parseColor(triplet)), t)));
+  const seen = (triplet) => {
+    const text = paint(triplet);
+    return Math.min(...tints.map((tint) => contrast(text, tint)));
+  };
   const step = relLum(parseColor(c.resolve(`bg.${mode}`))) > 0.5 ? -0.5 : 0.5;
   let l = p.l;
   let out = hslFormat(p);

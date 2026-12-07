@@ -19,7 +19,7 @@ import { DEFAULT_THEME } from "./emit/source.mjs";
 import { computeMirror } from "./paper-editor-mirror.mjs";
 import { softSides } from "./emit/barkui-surfaces.mjs";
 import { stepsFor } from "./emit/barkui-states.mjs";
-import { contrast, hexToRgb, hslToHex, maxChroma, oklchToSrgb, parseColor, rgbToHex, srgbToOklch, toHslTriplet } from "./derive.mjs";
+import { contrast, maxChroma, oklchToSrgb, paint, paintedContrast, paintedOklch, toHslTriplet } from "./derive.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const read = (p) => JSON.parse(readFileSync(join(here, p), "utf8"));
@@ -408,17 +408,15 @@ test("BarkUI sheet: every skin carries exactly the table's names, each a light-d
   assert.equal(compared, themes.length * (2 * Object.keys({ ...BARKUI_SOURCES, ...BARKUI_PRIMARY_SOURCES }).length + Object.keys(BARKUI_LIGHT_SOURCES).length));
 });
 
-// `hsl(H S% L%)` or `hsl(H S% L% / a)` -> sRGB 0..255 and alpha.
+// `hsl(H S% L%)` or `hsl(H S% L% / a)` -> painted sRGB 0..1 and alpha.
 function hslRgba(value) {
   const m = /^hsl\(([\d.]+ [\d.]+% [\d.]+%)(?: \/ ([\d.]+))?\)$/.exec(value);
   assert.ok(m, `not an hsl() value: ${value}`);
-  return { rgb: hexToRgb(hslToHex(m[1])), a: m[2] === undefined ? 1 : Number(m[2]) };
+  return { rgb: paint(m[1]), a: m[2] === undefined ? 1 : Number(m[2]) };
 }
-// WCAG contrast of `fg` drawn over `ground` (an opaque colour), alpha composited.
-function contrastOver(fg, ground) {
-  const f = hslRgba(fg), g = hslRgba(ground);
-  const mixed = f.rgb.map((c, i) => Math.round(c * f.a + g.rgb[i] * (1 - f.a)));
-  return contrast(rgbToHex(mixed), rgbToHex(g.rgb));
+// Composite a painted translucent colour over a painted opaque ground.
+function composite({ rgb, a }, ground) {
+  return rgb.map((c, i) => c * a + ground[i] * (1 - a));
 }
 
 // The focus ring (css/base.css) is drawn offset: a 2px gap in the ground, a 2px
@@ -440,26 +438,25 @@ test("BarkUI sheet: the focus ring is the skin's primary, its edge 3:1 off every
   eachSurface((at, mode, s, get) => {
     // The mode's primary: inverse is the other mode's base, so its own primary.
     // Painted to 8 bits, as a screen shows it; a colour under 0.02 OKLCH chroma is a grey, its hue noise.
-    const ok = (c) => srgbToOklch(parseColor(c).map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255) / 255));
-    const p = ok(get("primary")), e = ok(get("ring-border")), turn = Math.abs(e.h - p.h) % 360;
+    const primary = get("primary"), ringBorder = get("ring-border"), ring = hslRgba(get("ring"));
+    const p = paintedOklch(primary), e = paintedOklch(ringBorder), turn = Math.abs(e.h - p.h) % 360;
     const keeps = p.C < 0.02 ? e.C < 0.02 : Math.min(turn, 360 - turn) <= 1;
     if (get("ring-border") !== get("primary") && !keeps) misses.push(`${at}: --ui-ring-border is ${get("ring-border")}, neither the primary ${get("primary")} nor it walked with its hue held`);
     if (get("ring-border") !== get("primary") && Math.abs(e.C - p.C) > 0.03) misses.push(`${at}: the walked focus edge's chroma ${e.C.toFixed(3)} is more than 0.03 off the primary's ${p.C.toFixed(3)}`);
     const grounds = [["ground", get("background")], ...DEPTHS.map(([n, k]) => [`depth ${n}`, get(`depth-${k}`)])];
     const edge = [], halo = [], apart = [];
     for (const [where, g] of grounds) {
-      const e = contrastOver(get("ring-border"), g), h = contrastOver(get("ring"), g);
-      const f = hslRgba(get("ring")), b = hslRgba(g);
-      const haloRgb = rgbToHex(f.rgb.map((c, i) => Math.round(c * f.a + b.rgb[i] * (1 - f.a))));
-      const eh = contrast(rgbToHex(hslRgba(get("ring-border")).rgb), haloRgb);
+      const haloRgb = composite(ring, paint(g));
+      const e = paintedContrast(ringBorder, g), h = paintedContrast(haloRgb, g);
+      const eh = paintedContrast(ringBorder, haloRgb);
       edge.push(e); halo.push(h); apart.push(eh);
       if (e < 3) misses.push(`${at} on ${where}: edge ${e.toFixed(2)}:1 off the ground, under 3`);
       if (eh < 3) misses.push(`${at} on ${where}: edge ${eh.toFixed(2)}:1 off the halo, under 3`);
       if (!(h > 1.1 && h < 1.7)) misses.push(`${at} on ${where}: halo ${h.toFixed(2)}:1 off the ground, outside 1.1..1.7`);
     }
-    const gap = contrastOver(get("primary"), get("background"));
+    const gap = paintedContrast(primary, get("background"));
     if (gap < 3) misses.push(`${at}: the gap is ${gap.toFixed(2)}:1 off the primary fill, under 3`);
-    rows.push(`${at}: edge vs ground ${lo(edge)} to ${hi(edge)}, edge vs halo ${lo(apart)} to ${hi(apart)}, halo ${lo(halo)} to ${hi(halo)}, gap vs primary fill ${gap.toFixed(2)}, edge vs primary fill ${contrastOver(get("ring-border"), get("primary")).toFixed(2)}`);
+    rows.push(`${at}: edge vs ground ${lo(edge)} to ${hi(edge)}, edge vs halo ${lo(apart)} to ${hi(apart)}, halo ${lo(halo)} to ${hi(halo)}, gap vs primary fill ${gap.toFixed(2)}, edge vs primary fill ${paintedContrast(ringBorder, primary).toFixed(2)}`);
   });
   for (const r of rows) t.diagnostic(r);
   assert.deepEqual(misses, []);
@@ -492,30 +489,39 @@ test("BarkUI sheet: the surface and depth rules point the names parts read at on
   }
 });
 
+test("BarkUI sheet: contrast rejects a grey that falls below AA when painted", () => {
+  const grey = "hsl(0 0% 46.5%)", white = "#ffffff";
+  assert.ok(contrast(grey, white) >= 4.5, "the unrounded fixture must clear AA");
+  const ratio = paintedContrast(grey, white);
+  assert.ok(ratio < 4.5, `painted grey on white reads ${ratio.toFixed(3)}:1, expected under 4.5:1`);
+});
+
 test("BarkUI sheet: every surface reads in every skin and mode, raised and sunken differ from base, depth steps are ordered", () => {
   const sheet = ARTIFACTS.find((a) => a.path === BARKUI_PATH);
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
   const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
-  const L = (v) => srgbToOklch(v).L;
+  const L = (v) => paintedOklch(v).L;
+  // Adjacent negative rungs can coincide once both paint black.
+  const below = (a, b) => a < b || (a === 0 && b === 0);
   for (const { name } of themes) {
     const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
     for (const mode of ["light", "dark"]) {
       const get = (n) => arms(v[n])[mode];
       for (const s of SURFACES) {
         const bg = get(`--bark-${s}-background`);
-        const fg = contrast(get(`--bark-${s}-foreground`), bg);
-        const quiet = contrast(get(`--bark-${s}-muted-foreground`), bg);
+        const fg = paintedContrast(get(`--bark-${s}-foreground`), bg);
+        const quiet = paintedContrast(get(`--bark-${s}-muted-foreground`), bg);
         assert.ok(fg >= 4.5, `${name}/${mode}/${s}: foreground ${fg.toFixed(2)} under 4.5`);
         assert.ok(quiet >= 4.5, `${name}/${mode}/${s}: muted foreground ${quiet.toFixed(2)} under 4.5`);
         const d = Object.fromEntries(DEPTHS.map(([, k]) => [k, L(get(`--bark-${s}-depth-${k}`))]));
         const g = L(bg), e = 1e-6;
-        assert.ok(d.m2 < d.m1 && d.m1 < g, `${name}/${mode}/${s}: negative depths not below the ground in order`);
+        assert.ok(below(d.m2, d.m1) && below(d.m1, g), `${name}/${mode}/${s}: negative depths not below the ground in order`);
         assert.ok(g <= d["1"] + e && d["1"] <= d["2"] + e && d["2"] <= d["3"] + e, `${name}/${mode}/${s}: positive depths out of order`);
       }
       const base = get("--bark-base-background");
-      assert.notEqual(get("--bark-raised-background"), base, `${name}/${mode}: raised equals base`);
-      assert.notEqual(get("--bark-sunken-background"), base, `${name}/${mode}: sunken equals base`);
+      assert.notDeepEqual(paint(get("--bark-raised-background")), paint(base), `${name}/${mode}: raised equals base`);
+      assert.notDeepEqual(paint(get("--bark-sunken-background")), paint(base), `${name}/${mode}: sunken equals base`);
       assert.ok(L(get("--bark-sunken-background")) < L(base), `${name}/${mode}: sunken is not below base`);
       // Inverse is the other mode's base: a dark band on a light page and the reverse.
       const other = mode === "light" ? "dark" : "light";
@@ -551,23 +557,23 @@ test("BarkUI sheet: every declared value is a colour pair, a colour or a pointer
 // status fill and its onStatus foreground. onStatus is warm white for every
 // tone, so on light fills (warning, info in light) and every dark-mode fill it
 // is under 4.5:1. That is the colour source's to fix; until then each pair is
-// held at its own measured value (rounded down), so no single pair can fall
+// held at its own painted contrast (rounded down to the hundredth), so no single pair can fall
 // unseen. Generated once from the colour source; task-3daddf3c246e3d19 will
 // replace this table with 4.5.
 const SOURCE_TONE_FLOORS = {
   "evergreen/light": { success: 4.5, warning: 3.88, danger: 4.5, info: 3.67 },
-  "evergreen/dark": { success: 2.22, warning: 1.93, danger: 3.19, info: 3.67 },
+  "evergreen/dark": { success: 2.23, warning: 1.93, danger: 3.2, info: 3.67 },
   // neutral pins evergreen's state colours, so its pairs are evergreen's.
   "neutral/light": { success: 4.5, warning: 3.88, danger: 4.5, info: 3.67 },
-  "neutral/dark": { success: 2.22, warning: 1.93, danger: 3.19, info: 3.67 },
+  "neutral/dark": { success: 2.23, warning: 1.93, danger: 3.2, info: 3.67 },
   "charple/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "charple/dark": { success: 2.37, warning: 2.52, danger: 2.62, info: 2.5 },
+  "charple/dark": { success: 2.37, warning: 2.53, danger: 2.62, info: 2.5 },
   "ember/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
   "ember/dark": { success: 2.37, warning: 2.52, danger: 2.62, info: 2.5 },
   "fjord/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "fjord/dark": { success: 2.39, warning: 2.51, danger: 2.58, info: 2.49 },
+  "fjord/dark": { success: 2.39, warning: 2.5, danger: 2.57, info: 2.49 },
   "iris/light": { success: 4.5, warning: 4.5, danger: 4.5, info: 4.5 },
-  "iris/dark": { success: 2.35, warning: 2.53, danger: 2.64, info: 2.5 },
+  "iris/dark": { success: 2.35, warning: 2.54, danger: 2.64, info: 2.51 },
 };
 
 // Studio draws its main action in ink (design/emit/vocab.mjs inkPalette), as
@@ -583,7 +589,6 @@ test("Studio's ink fill is BarkUI's ink: fill, label, hover and pressed, in ever
   const themes = loadThemes();
   const rules = cssRules(sheet.build(themes));
   const studio = cssRules(build("layouts/root.html.heex", themes));
-  const px = (c) => parseColor(c).map((x) => Math.round(Math.min(1, Math.max(0, x)) * 255)).join(",");
   let compared = 0;
   for (const { name } of themes) {
     const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
@@ -594,8 +599,8 @@ test("Studio's ink fill is BarkUI's ink: fill, label, hover and pressed, in ever
       assert.equal(resolveStudio(sv, "--primary-fg"), ground, `${name}/${mode}: Studio's --primary-fg is not BarkUI's ground --bark-base-background`);
       const steps = stepsFor("primary", ink, ground);
       assert.ok(steps, `${name}/${mode}: BarkUI has no steps for an ink fill`);
-      assert.equal(px(resolveStudio(sv, "--primary-hover")), px(steps[0]), `${name}/${mode}: Studio's --primary-hover is not BarkUI's hover step of the ink`);
-      assert.equal(px(resolveStudio(sv, "--primary-pressed")), px(steps[1]), `${name}/${mode}: Studio's --primary-pressed is not BarkUI's pressed step of the ink`);
+      assert.deepEqual(paint(resolveStudio(sv, "--primary-hover")), paint(steps[0]), `${name}/${mode}: Studio's --primary-hover is not BarkUI's hover step of the ink`);
+      assert.deepEqual(paint(resolveStudio(sv, "--primary-pressed")), paint(steps[1]), `${name}/${mode}: Studio's --primary-pressed is not BarkUI's pressed step of the ink`);
       compared += 4;
     }
   }
@@ -637,7 +642,7 @@ test("BarkUI sheet: tones and fills read on every surface, in every skin and mod
           ]),
         ];
         for (const [fg, ground, floor, what] of pairs) {
-          const c = contrast(fg, ground);
+          const c = paintedContrast(fg, ground);
           assert.ok(c >= floor, `${at}: ${what} is ${c.toFixed(2)}, under ${floor}`);
         }
       }
@@ -679,9 +684,9 @@ test("BarkUI sheet: every tone's soft fill keeps its tone, is visibly tinted, an
   eachSurface((at, mode, s, get) => {
     const bg = get("background");
     for (const t of TONES) {
-      const soft = get(`${t}-soft`), o = srgbToOklch(soft), tone = srgbToOklch(get(t));
+      const soft = get(`${t}-soft`), o = paintedOklch(soft), tone = paintedOklch(get(t));
       const dh = Math.min(Math.abs(o.h - tone.h), 360 - Math.abs(o.h - tone.h));
-      const label = contrast(get(`${t}-text`), soft), step = contrast(soft, bg);
+      const label = paintedContrast(get(`${t}-text`), soft), step = paintedContrast(soft, bg);
       if (o.C < SOFT_CHROMA) misses.push(`${at}: ${t}-soft has chroma ${o.C.toFixed(3)}, under ${SOFT_CHROMA}`);
       if (o.L < SOFT_LIGHTNESS) misses.push(`${at}: ${t}-soft has lightness ${o.L.toFixed(3)}, under ${SOFT_LIGHTNESS}`);
       if (dh > SOFT_HUE) misses.push(`${at}: ${t}-soft is ${dh.toFixed(1)} degrees off the ${t} hue, over ${SOFT_HUE}`);
@@ -699,9 +704,9 @@ test("BarkUI sheet: every tone's soft fill keeps its tone, is visibly tinted, an
 test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
   eachSurface((at, mode, s, get) => {
     const muted = get("muted");
-    const quiet = contrast(get("muted-foreground"), muted), loud = contrast(get("foreground"), muted);
+    const quiet = paintedContrast(get("muted-foreground"), muted), loud = paintedContrast(get("foreground"), muted);
     assert.ok(loud >= 1.2 * quiet, `${at}: muted-foreground ${quiet.toFixed(2)}:1 is not clearly weaker than the foreground ${loud.toFixed(2)}:1 on the muted fill`);
-    const vsPrimary = contrast(get("primary"), muted);
+    const vsPrimary = paintedContrast(get("primary"), muted);
     assert.ok(vsPrimary >= 3, `${at}: the muted fill is ${vsPrimary.toFixed(2)}:1 from --ui-primary, under 3`);
   });
 });
@@ -724,12 +729,12 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
   eachSurface((at, mode, s, get) => {
     const base = get("background", "base");
     if (s === "sunken") {
-      const r = contrast(get("rim"), base);
+      const r = paintedContrast(get("rim"), base);
       assert.ok(r >= RIM_STEP, `${at}: rim is ${r.toFixed(3)}:1 off the base ground, under ${RIM_STEP}`);
     }
     const floor = s === "sunken" ? SUNKEN_STEP : s === "raised" && mode === "dark" ? DARK_RAISED_STEP : 0;
     if (!floor) return;
-    const step = contrast(get("background"), base);
+    const step = paintedContrast(get("background"), base);
     assert.ok(step >= floor, `${at}: ground is ${step.toFixed(3)}:1 from base, under ${floor}`);
   });
 });
@@ -753,33 +758,34 @@ test("BarkUI sheet: raised and sunken stand off base; a sunken well has a rim, w
 //   - A fill that stands 3:1 off its ground at rest still does in both states.
 const STATE = { step: 1.12, stepL: 0.03, ground: 1.1, hue: 1, softC: 0.016, greyGain: 0.002, neutral: 0.02 };
 const STATE_FILLS = [["primary", "primary-foreground", "primary"], ["muted", "foreground", "muted"], ...TONES.map((t) => [`${t}-soft`, `${t}-text`, "soft"])];
-const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
 const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 test("BarkUI sheet: every control fill has a visible hover and pressed state that keeps its label, colour and ground", () => {
   const misses = [];
   eachSurface((at, mode, s, get) => {
-    const bg = paint(get("background"));
+    const bg = get("background");
     for (const [f, lab, kind] of STATE_FILLS) {
-      const fills = ["", "-hover", "-pressed"].map((x) => paint(get(`${f}${x}`)));
-      const [rest] = fills, label = paint(get(lab));
-      const o = fills.map((c) => srgbToOklch(c)), g = fills.map((c) => contrast(c, bg));
+      const fills = ["", "-hover", "-pressed"].map((x) => get(`${f}${x}`));
+      const [rest] = fills, label = get(lab);
+      const o = fills.map((c) => paintedOklch(c)), g = fills.map((c) => paintedContrast(c, bg));
       const miss = (m) => misses.push(`${at}: ${f} ${m}`);
       const grey = kind === "muted" || (kind === "primary" && o[0].C < STATE.neutral);
       for (const k of [1, 2]) {
         const n = k === 1 ? "hover" : "pressed";
-        if (contrast(fills[k], fills[k - 1]) < STATE.step) miss(`${n} is ${contrast(fills[k], fills[k - 1]).toFixed(3)}:1 off the state before, under ${STATE.step}`);
+        const step = paintedContrast(fills[k], fills[k - 1]), words = paintedContrast(label, fills[k]);
+        if (step < STATE.step) miss(`${n} is ${step.toFixed(3)}:1 off the state before, under ${STATE.step}`);
         if (Math.abs(o[k].L - o[k - 1].L) < STATE.stepL) miss(`${n} is ${Math.abs(o[k].L - o[k - 1].L).toFixed(3)} lightness off the state before, under ${STATE.stepL}`);
         if (g[k] < STATE.ground) miss(`${n} is ${g[k].toFixed(3)}:1 off the ground, under ${STATE.ground}`);
         if (g[0] >= 3 && g[k] < 3) miss(`${n} is ${g[k].toFixed(2)}:1 off the ground, under 3`);
-        if (contrast(label, fills[k]) < 4.5) miss(`${lab} on ${n} is ${contrast(label, fills[k]).toFixed(2)}, under 4.5`);
+        if (words < 4.5) miss(`${lab} on ${n} is ${words.toFixed(2)}, under 4.5`);
         if (!grey && hueOff(o[k].h, o[0].h) > STATE.hue) miss(`${n} is ${hueOff(o[k].h, o[0].h).toFixed(1)} degrees off the fill's hue`);
         if (kind === "soft" && o[k].C < STATE.softC) miss(`${n} has chroma ${o[k].C.toFixed(4)}, under ${STATE.softC}`);
         if (grey && o[k].C > o[0].C + STATE.greyGain) miss(`${n} gains chroma ${(o[k].C - o[0].C).toFixed(4)}`);
       }
-      if (contrast(label, rest) < 4.5) miss(`${lab} on rest is ${contrast(label, rest).toFixed(2)}, under 4.5`);
+      const wordsOnRest = paintedContrast(label, rest);
+      if (wordsOnRest < 4.5) miss(`${lab} on rest is ${wordsOnRest.toFixed(2)}, under 4.5`);
       if (Math.sign(o[1].L - o[0].L) !== Math.sign(o[2].L - o[1].L)) miss("hover and pressed move in different directions");
       if (g[1] < g[0]) {
-        const end = contrast(rest, contrast(rest, [0, 0, 0]) >= contrast(bg, [0, 0, 0]) ? [1, 1, 1] : [0, 0, 0]);
+        const end = paintedContrast(rest, paintedContrast(rest, [0, 0, 0]) >= paintedContrast(bg, [0, 0, 0]) ? [1, 1, 1] : [0, 0, 0]);
         if (end >= STATE.step ** 2) miss(`moves toward its ground with ${end.toFixed(3)}:1 of room away from it`);
         if (g[2] < 3) miss(`moves toward its ground and ends ${g[2].toFixed(2)}:1 off it, under 3`);
       }
@@ -803,10 +809,10 @@ test("BarkUI sheet: primary is the skin's own colour on every surface, the groun
     if (get("primary") !== `hsl(${slot[name][from]})`) misses.push(`${at}: --ui-primary is ${get("primary")}, not the skin's primary hsl(${slot[name][from]})`);
     const ground = get("background", s === "raised" || s === "sunken" ? "base" : s);
     if (get("primary-foreground") !== ground) misses.push(`${at}: --ui-primary-foreground is ${get("primary-foreground")}, not the ground ${ground}`);
-    const bg = paint(get("background")), fill = paint(get("primary")), on = paint(get("primary-foreground"));
-    const off = contrast(fill, bg), words = contrast(on, fill);
-    const [hover, pressed] = ["-hover", "-pressed"].map((x) => contrast(on, paint(get(`primary${x}`))));
-    const offGround = contrast(paint(get("primary-pressed")), bg);
+    const bg = get("background"), fill = get("primary"), on = get("primary-foreground");
+    const off = paintedContrast(fill, bg), words = paintedContrast(on, fill);
+    const [hover, pressed] = ["-hover", "-pressed"].map((x) => paintedContrast(on, get(`primary${x}`)));
+    const offGround = paintedContrast(get("primary-pressed"), bg);
     if (off < 3) misses.push(`${at}: the primary fill is ${off.toFixed(2)}:1 off the ground, under 3`);
     if (Math.min(words, hover, pressed) < 4.5) misses.push(`${at}: words on the primary fill read ${Math.min(words, hover, pressed).toFixed(2)}:1, under 4.5`);
     rows.push(`${at}: primary vs ground ${off.toFixed(2)}, words on primary ${words.toFixed(2)} (hover ${hover.toFixed(2)}, pressed ${pressed.toFixed(2)}), pressed vs ground ${offGround.toFixed(2)}`);
@@ -824,9 +830,9 @@ test("BarkUI sheet: primary is the skin's own colour on every surface, the groun
 test("BarkUI sheet: the highlighted row is a quiet step at the primary's hue, grey under ink", (t) => {
   const misses = [], rows = [];
   eachSurface((at, mode, s, get) => {
-    const bg = paint(get("background")), hl = paint(get("highlight")), p = srgbToOklch(paint(get("primary")));
-    const o = srgbToOklch(hl), grey = srgbToOklch(paint(get("muted-pressed")));
-    const step = contrast(hl, bg), dL = Math.abs(o.L - srgbToOklch(bg).L), words = contrast(paint(get("foreground")), hl);
+    const bg = get("background"), hl = get("highlight"), p = paintedOklch(get("primary"));
+    const o = paintedOklch(hl), grey = paintedOklch(get("muted-pressed"));
+    const step = paintedContrast(hl, bg), dL = Math.abs(o.L - paintedOklch(bg).L), words = paintedContrast(get("foreground"), hl);
     if (step < STATE.step || dL < STATE.stepL) misses.push(`${at}: the highlight stands ${step.toFixed(3)}:1 and ${dL.toFixed(3)} lightness off the ground, under one step`);
     if (words < 4.5) misses.push(`${at}: the foreground reads ${words.toFixed(2)}:1 on the highlight, under 4.5`);
     if (p.C < STATE.neutral) {
@@ -858,8 +864,8 @@ test("BarkUI sheet: a soft state moving away from its solid keeps its hue within
   const misses = [];
   eachSurface((at, mode, s, get) => {
     for (const t of TONES) {
-      const o = ["", "-hover", "-pressed"].map((x) => srgbToOklch(paint(get(`${t}-soft${x}`))));
-      const solid = srgbToOklch(paint(get(t)));
+      const o = ["", "-hover", "-pressed"].map((x) => paintedOklch(get(`${t}-soft${x}`)));
+      const solid = paintedOklch(get(t));
       const miss = (m) => misses.push(`${at}: ${t}-soft ${m}`);
       const ruled = (l) => {
         const frac = Math.min(1, (l - o[0].L) / (solid.L - o[0].L));
@@ -892,10 +898,10 @@ test("BarkUI sheet: a soft state moving away from its solid keeps its hue within
 // step rule (stepsFor), which the states test holds.
 test("BarkUI sheet: on each ground the muted and soft fills sit on one side, away from the label only where all of them fit", () => {
   const misses = [];
-  const side = (c, g) => Math.sign(contrast(paint(c), [0, 0, 0]) - contrast(paint(g), [0, 0, 0]));
+  const side = (c, g) => Math.sign(paintedContrast(c, [0, 0, 0]) - paintedContrast(g, [0, 0, 0]));
   eachSurface((at, mode, s, get) => {
     const ground = get("background"), labelSide = side(get("foreground"), ground);
-    const mirror = (c) => { const o = srgbToOklch(c); return `hsl(${toHslTriplet(oklchToSrgb(2 * srgbToOklch(ground).L - o.L, o.C, o.h))})`; };
+    const mirror = (c) => { const o = paintedOklch(c); return `hsl(${toHslTriplet(oklchToSrgb(2 * paintedOklch(ground).L - o.L, o.C, o.h))})`; };
     const fills = [["muted", "muted", get("muted"), (c) => mirror(c)], ...TONES.map((t) => [`${t}-soft`, "soft", get(`${t}-soft`), (c) => softSides(get(t), ground).find((x) => x && side(x, ground) === -side(c, ground)), get(t)])];
     const sides = fills.map(([, , c]) => side(c, ground));
     if (new Set(sides).size !== 1 || sides[0] === 0) { misses.push(`${at}: the fills sit on sides ${sides.join(" ")}`); return; }
@@ -923,14 +929,15 @@ test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
     const [name] = at.split("/");
     const from = s === "inverse" ? (mode === "light" ? "dark" : "light") : mode;
     const block = ruleFor(studio, from === "light" ? `html[data-bp-theme="${name}"]` : `html[data-bp-theme="${name}"][data-theme="dark"]`);
-    const bg = paint(get("background"));
+    const bg = get("background");
     for (const t of TONES) {
-      const text = paint(get(`${t}-text`));
-      const src = paint(resolveStudio(block.vars, TONE_TEXT_SOURCES[t]));
-      const a = srgbToOklch(src), b = srgbToOklch(text);
+      const text = get(`${t}-text`);
+      const src = resolveStudio(block.vars, TONE_TEXT_SOURCES[t]);
+      const a = paintedOklch(src), b = paintedOklch(text);
       if (hueOff(a.h, b.h) > 1) misses.push(`${at}: ${t}-text is ${hueOff(a.h, b.h).toFixed(2)} degrees off Studio's`);
       if (b.C < a.C * TONE_TEXT_CHROMA) misses.push(`${at}: ${t}-text keeps ${(b.C / a.C).toFixed(2)} of Studio's chroma`);
-      if (contrast(text, bg) < contrast(src, bg) - 0.005) misses.push(`${at}: ${t}-text reads ${contrast(text, bg).toFixed(2)} on the ground, under Studio's ${contrast(src, bg).toFixed(2)}`);
+      const words = paintedContrast(text, bg), sourceWords = paintedContrast(src, bg);
+      if (words < sourceWords - 0.005) misses.push(`${at}: ${t}-text reads ${words.toFixed(2)} on the ground, under Studio's ${sourceWords.toFixed(2)}`);
     }
   });
   assert.deepEqual(misses, []);
@@ -953,8 +960,8 @@ test("BarkUI sheet: the control edge stands at 3:1 on every surface and stays qu
       for (const s of SURFACES) {
         const get = (r) => arms(v[`--bark-${s}-${r}`])[mode];
         const at = `${name}/${mode}/${s}`;
-        const edge = contrast(get("input"), get("background"));
-        const text = contrast(get("foreground"), get("background"));
+        const edge = paintedContrast(get("input"), get("background"));
+        const text = paintedContrast(get("foreground"), get("background"));
         assert.ok(edge >= 3, `${at}: --ui-input is ${edge.toFixed(2)}:1 on its ground, under 3`);
         assert.ok(text >= 1.5 * edge, `${at}: --ui-input ${edge.toFixed(2)}:1 is too close to the foreground's ${text.toFixed(2)}:1`);
         checked++;

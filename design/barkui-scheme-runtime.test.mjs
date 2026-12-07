@@ -29,7 +29,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARTIFACTS, loadThemes } from "./emit.mjs";
 import { barkuiSkins } from "./emit/barkui.mjs";
-import { srgbToOklch } from "./derive.mjs";
+import { paintedOklch } from "./derive.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SHEET = readFileSync(join(REPO, "api/priv/barkui/tokens.css"), "utf8");
@@ -198,7 +198,7 @@ test("BarkUI sheet: surfaces and depth nest inside skin, scheme and each other",
   const bg = (skin, s, mode) => sheetValue(skin, `--bark-${s}-background`, mode);
   const fg = (skin, s, mode) => sheetValue(skin, `--bark-${s}-foreground`, mode);
   // The inverse band on a light page must be a dark ground with light text.
-  assert.ok(srgbToOklch(bg(def, "inverse", "light")).L < 0.4 && srgbToOklch(fg(def, "inverse", "light")).L > 0.7,
+  assert.ok(paintedOklch(bg(def, "inverse", "light")).L < 0.4 && paintedOklch(fg(def, "inverse", "light")).L > 0.7,
     "the default skin's inverse band on a light page is not dark with light text");
   const list = [
     ["raised under ember in a dark page", { "data-color-scheme": "dark" },
