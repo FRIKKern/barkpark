@@ -223,7 +223,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
        |> load_inspectors()
        |> BarkparkWeb.Studio.Desk.FieldPath.follow()}
     rescue
-      error in [DBConnection.ConnectionError, Postgrex.Error] ->
+      error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
         Logger.warning(
           "desk: the editor could not read #{inspect(target)}: #{Exception.message(error)}"
         )

@@ -5853,4 +5853,499 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     assert restored.desk_viewer == nil
     assert restored.editor_form["groups"] == [bg_renamed, bg, bg]
   end
+
+  test "P2 #32: remote swap of identical-after-redaction unkeyed rows does not apply row A's held edit to row B",
+       c do
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher
+    alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
+
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_redacted_swap_#{n}"
+    doc_id = "dhr-p2-redacted-swap-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Redacted Swap #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "rows",
+              "title" => "Rows",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "public", "type" => "string"},
+                    %{"name" => "secret", "type" => "string", "private" => true}
+                  ]
+                }
+              ]
+            },
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{"name" => "secret_parent", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    row_a = %{"public" => "Same", "secret" => "Secret A"}
+    row_b = %{"public" => "Same", "secret" => "Secret B"}
+    row_a_edited = %{"public" => "Edited A", "secret" => "Secret A"}
+
+    child_a1 = %{"public" => "Same Child", "secret" => "Child Secret A1"}
+    child_a2 = %{"public" => "Same Child", "secret" => "Child Secret A2"}
+    child_b1 = %{"public" => "Same Child", "secret" => "Child Secret B1"}
+
+    group_a = %{
+      "name" => "Same Group",
+      "secret_parent" => "Parent Secret A",
+      "entries" => [child_a1, child_a2]
+    }
+
+    group_b = %{
+      "name" => "Same Group",
+      "secret_parent" => "Parent Secret B",
+      "entries" => [child_b1]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Redacted Swap",
+          "content" => %{"rows" => [row_a, row_b], "groups" => [group_a, group_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Redacted Swap",
+          "content" => %{"rows" => [row_a, row_b], "groups" => [group_a, group_b]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    # Local writer holds an unsaved edit on row A and a child edit inside group A (no local reorder).
+    group_a_edited =
+      Map.put(group_a, "entries", [
+        Map.put(child_a1, "public", "Edited Child A1"),
+        child_a2
+      ])
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form:
+            state.socket.assigns.editor_form
+            |> Map.put("rows", [row_a_edited, row_b])
+            |> Map.put("groups", [group_a_edited, group_b]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["rows", "groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    demoted_html = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+    refute inspect(demoted[:editor_form]) =~ "Secret"
+    refute demoted_html =~ "Secret"
+
+    # While demoted, another writer swaps the two identical-after-redaction rows
+    # `[row_a, row_b]` -> `[row_b, row_a]` AND `[group_a, group_b]` -> `[group_b, group_a]`.
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Redacted Swap",
+          "content" => %{"rows" => [row_b, row_a], "groups" => [group_b, group_a]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    remote_html = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+    assert after_remote.desk_row_tags.local_base_indices[["rows"]] == [1, 0]
+    assert after_remote.desk_row_tags.local_base_indices[["groups"]] == [1, 0]
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+    refute inspect(after_remote.editor_form) =~ "Secret"
+    refute remote_html =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    # Row A's held edit MUST stay on row A ("Secret A") and MUST NOT be applied to row B ("Secret B").
+    restored_rows = restored.editor_form["rows"]
+    assert Enum.find(restored_rows, &(&1["secret"] == "Secret A")) == row_a_edited
+    assert Enum.find(restored_rows, &(&1["secret"] == "Secret B")) == row_b
+
+    # Same for nested unkeyed parent swap: group A's child edit stays on group A, never group B.
+    restored_groups = restored.editor_form["groups"]
+
+    assert Enum.find(restored_groups, &(&1["secret_parent"] == "Parent Secret A")) ==
+             group_a_edited
+
+    assert Enum.find(restored_groups, &(&1["secret_parent"] == "Parent Secret B")) == group_b
+
+    # Fail-closed check: when two identical-after-redaction rows cannot be matched
+    # (either raw_new_base is absent OR both hidden secrets changed during a swap),
+    # map_rebased_indices and rebase MUST NOT falsely pair 0 -> 0 / 1 -> 1.
+    salt = :crypto.strong_rand_bytes(32)
+    vis = [%{"public" => "Same"}, %{"public" => "Same"}]
+
+    old_tags = %{
+      salt: salt,
+      doc_stamp: :old,
+      base_tags: %{["rows"] => RowDigest.tag_list([row_a, row_b], vis, salt)},
+      shallow_tags: %{["rows"] => RowDigest.shallow_tag_list([row_a, row_b], vis, salt)},
+      local_base_indices: %{["rows"] => [0, 1]},
+      remote_base_indices: %{}
+    }
+
+    assert RowMatcher.map_rebased_indices(vis, vis, nil, ["rows"], old_tags) == %{}
+
+    mutated_raw = [
+      %{"public" => "Same", "secret" => "Secret B New"},
+      %{"public" => "Same", "secret" => "Secret A New"}
+    ]
+
+    assert RowMatcher.map_rebased_indices(vis, vis, mutated_raw, ["rows"], old_tags) == %{}
+
+    {:ok, schema} = Content.resolve_schema(type, @dataset, c.scope)
+
+    old_doc = %{
+      doc_id: doc_id,
+      title: "Redacted Swap",
+      status: "draft",
+      rev: "r1",
+      content: %{"rows" => vis}
+    }
+
+    new_doc = %{
+      doc_id: doc_id,
+      title: "Redacted Swap",
+      status: "draft",
+      rev: "r2",
+      content: %{"rows" => vis}
+    }
+
+    raw_new_doc = %{
+      doc_id: doc_id,
+      title: "Redacted Swap",
+      status: "draft",
+      rev: "r2",
+      content: %{"rows" => mutated_raw}
+    }
+
+    local_form = %{"rows" => [%{"public" => "Edited A"}, %{"public" => "Same"}]}
+
+    rebased_fail_closed =
+      RowTags.rebase(
+        old_tags,
+        old_doc,
+        new_doc,
+        schema,
+        MapSet.new(["rows"]),
+        raw_new_doc,
+        local_form
+      )
+
+    assert rebased_fail_closed.local_base_indices[["rows"]] == [:new, :dropped]
+    assert rebased_fail_closed.remote_base_indices[["rows"]] == MapSet.new([0, 1])
+
+    merged_fail_closed =
+      BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge.merge_list(
+        mutated_raw,
+        vis,
+        local_form["rows"],
+        vis,
+        ["rows"],
+        rebased_fail_closed
+      )
+
+    assert Enum.find(merged_fail_closed, &(&1["secret"] == "Secret B New")) ==
+             %{"public" => "Same", "secret" => "Secret B New"}
+
+    assert Enum.find(merged_fail_closed, &(&1["secret"] == "Secret A New")) ==
+             %{"public" => "Same", "secret" => "Secret A New"}
+  end
+
+  test "P2 #33: failed permission refresh on desk patch and live refresh drops writer-era titles, warm pane data, and privileged state",
+       c do
+    alias BarkparkWeb.Studio.Desk.HoverRead
+
+    n = System.unique_integer([:positive])
+    secret_title = "FailClosedPrivateTitle#{n}"
+    secret_email = "FailClosedSecretEmail#{n}"
+    target_type = "dhr_p2_fc_t_#{n}"
+    story_type = "dhr_p2_fc_s_#{n}"
+    target_id = "dhr-p2-fc-t-#{n}"
+    story_id = "dhr-p2-fc-s-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => target_type,
+          "title" => "FC Author #{n}",
+          "visibility" => "public",
+          "fields" => [%{"name" => "title", "title" => "Name", "type" => "string"}]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => story_type,
+          "title" => "FC Story #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true},
+            %{"name" => "bio", "title" => "Bio", "type" => "string"},
+            %{"name" => "email", "title" => "Email", "type" => "string", "private" => true},
+            %{
+              "name" => "author",
+              "title" => "Author",
+              "type" => "reference",
+              "to" => [target_type]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        target_type,
+        %{"doc_id" => target_id, "title" => "Ada"},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        story_type,
+        %{
+          "doc_id" => story_id,
+          "title" => secret_title,
+          "bio" => "Public FC bio",
+          "email" => secret_email,
+          "author" => %{"_ref" => target_id, "_type" => "reference"}
+        },
+        @dataset,
+        c.scope
+      )
+
+    # 1. Desk patch path: writer hovers a document (populating warm pane data & doc_titles),
+    #    loses write access, and the store lookup in `fresh_viewer/2` errors during patch.
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{story_type}")
+
+    assert eventually(fn ->
+             has_element?(view, ~s([data-pane-index="1"] a[data-desk-row]))
+           end)
+
+    view
+    |> element("#desk-panes")
+    |> render_hook("warm", %{"href" => "#{c.base}/#{story_type};#{story_id}"})
+
+    render_async(view, 5_000)
+
+    before_assigns = :sys.get_state(view.pid).socket.assigns
+    assert before_assigns.desk_viewer == nil
+    assert inspect(before_assigns.warm) =~ secret_email
+    assert before_assigns.doc_titles[story_id] == secret_title
+
+    # Demote writer and simulate store outage on DeskLive's `fresh_viewer/2` lookup
+    # (as when LiveScope's seat check passes before a transient store failure on
+    # `Caps.derive/1`, or when `handle_params/3` runs directly via `desk-leave-go`).
+    demote!(c)
+    {:ok, dead} = dead_pool()
+    on_exit(fn -> Repo.stop_export_pool(dead) end)
+
+    :sys.replace_state(view.pid, fn state ->
+      Repo.put_dynamic_repo(dead)
+
+      %{
+        state
+        | socket: Phoenix.Component.assign(state.socket, :live_scope_admitted_at_mount, true)
+      }
+    end)
+
+    doc_chain_path =
+      "#{c.base}/#{story_type};#{story_id};#{target_id},type=#{target_type},parentRefPath=author"
+
+    patched_html =
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(self(), {:patched_html, render_patch(view, doc_chain_path)})
+      end)
+      |> then(fn _log ->
+        assert_received {:patched_html, html}
+        html
+      end)
+
+    assert Process.alive?(view.pid)
+
+    after_assigns = :sys.get_state(view.pid).socket.assigns
+    # Must fail closed: never retain nil (writer) viewer, stale titles, or warm pane data.
+    assert %CallerContext{is_admin: false} = after_assigns.desk_viewer
+    assert after_assigns.viewer_recheck_pending == true
+    assert after_assigns.doc_titles == %{}
+    assert after_assigns.warm == %{}
+
+    story_view = Enum.find(after_assigns.desk_panes, &(&1.pane[:id] == story_id))
+    assert story_view != nil
+
+    assert HoverRead.pane_data(after_assigns.warm, story_view.key, after_assigns.desk_viewer) ==
+             nil
+
+    refute story_view.title =~ secret_title
+    refute (after_assigns.titles[story_view.id] || "") =~ secret_title
+    refute (after_assigns.page_title || "") =~ secret_title
+    story_pane_html = view |> element(~s([data-pane-index="2"])) |> render()
+    refute story_pane_html =~ secret_title
+    refute story_pane_html =~ secret_email
+    refute patched_html =~ secret_email
+
+    # 2. LiveRefresh path: writer has the document open in the editor, loses write access,
+    #    and `:desk_refresh` encounters a permission lookup error -> fails closed too.
+    GenServer.stop(view.pid)
+    promote!(c)
+    {:ok, view2, _} = live(c.conn, "#{c.base}/#{story_type};#{story_id}")
+    assert eventually(fn -> has_element?(view2, "[data-pane-editing] #editor-form") end)
+
+    writer_before = :sys.get_state(view2.pid).socket.assigns
+    assert writer_before.desk_viewer == nil
+    assert writer_before.page_title == secret_title
+    assert render(view2) =~ secret_email
+
+    demote!(c)
+    page_repo(view2, dead)
+
+    send(view2.pid, {
+      :document_changed,
+      %{
+        type: story_type,
+        doc_id: story_id,
+        workspace_id: c.ws.id,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    refreshed_html =
+      ExUnit.CaptureLog.capture_log(fn ->
+        send(view2.pid, :desk_refresh)
+        send(self(), {:refreshed_html, render(view2)})
+      end)
+      |> then(fn _log ->
+        assert_received {:refreshed_html, html}
+        html
+      end)
+
+    assert Process.alive?(view2.pid)
+    refreshed_assigns = :sys.get_state(view2.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = refreshed_assigns.desk_viewer
+    assert refreshed_assigns.viewer_recheck_pending == true
+    assert refreshed_assigns.doc_titles == %{}
+    assert refreshed_assigns.warm == %{}
+    refute (refreshed_assigns.page_title || "") =~ secret_title
+    editor_pane_html = view2 |> element("[data-pane-editing]") |> render()
+    refute editor_pane_html =~ secret_title
+    refute editor_pane_html =~ secret_email
+    refute refreshed_html =~ secret_email
+
+    # Recovery: once the store is back, refresh resolves the real demoted viewer cleanly.
+    page_repo(view2, Repo)
+    send(view2.pid, :desk_refresh)
+    recovered_html = render(view2)
+    recovered_assigns = :sys.get_state(view2.pid).socket.assigns
+    assert %CallerContext{is_admin: false, user_id: uid} = recovered_assigns.desk_viewer
+    assert uid == c.user.id
+    assert recovered_assigns.viewer_recheck_pending == false
+    refute view2 |> element("[data-pane-editing]") |> render() =~ secret_title
+    refute recovered_html =~ secret_email
+  end
 end

@@ -169,24 +169,28 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowProvenance do
   defp rebase_prov_entry(
          path,
          new_p,
-         {old_v, new_v, _raw_v, _local_v} = vals,
+         {old_v, new_v, raw_v, _local_v} = vals,
          old_prov,
          old_rem,
          tags,
          {acc_l, acc_r}
        ) do
     cond do
+      is_list(old_v) and is_list(new_v) ->
+        if RowDigest.list_unchanged?(old_v, new_v, raw_v, path, tags) do
+          {put_if_list(acc_l, new_p, old_prov), put_if_nonempty_set(acc_r, new_p, old_rem)}
+        else
+          case RowMatcher.rebase_list_provenance(vals, path, old_prov, old_rem, tags) do
+            {:ok, new_prov, new_rem} ->
+              {Map.put(acc_l, new_p, new_prov), put_if_nonempty_set(acc_r, new_p, new_rem)}
+
+            :skip ->
+              {acc_l, acc_r}
+          end
+        end
+
       old_v == new_v ->
         {put_if_list(acc_l, new_p, old_prov), put_if_nonempty_set(acc_r, new_p, old_rem)}
-
-      is_list(old_v) and is_list(new_v) ->
-        case RowMatcher.rebase_list_provenance(vals, path, old_prov, old_rem, tags) do
-          {:ok, new_prov, new_rem} ->
-            {Map.put(acc_l, new_p, new_prov), put_if_nonempty_set(acc_r, new_p, new_rem)}
-
-          :skip ->
-            {acc_l, acc_r}
-        end
 
       true ->
         {acc_l, acc_r}

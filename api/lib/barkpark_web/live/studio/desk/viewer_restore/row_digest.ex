@@ -220,6 +220,55 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
     end)
   end
 
+  @doc "Returns `true` when `old_l == new_l` and underlying hidden fields are provably unchanged."
+  def list_unchanged?(old_l, new_l, raw_l, path, tags)
+      when is_list(old_l) and is_list(new_l) and old_l == new_l do
+    if old_l == [] or RowTags.unique_keyed_map_list?(old_l) do
+      true
+    else
+      salt = is_map(tags) && tags[:salt]
+      old_full = is_map(tags) && get_in(tags, [:base_tags, path])
+      old_shallow = is_map(tags) && get_in(tags, [:shallow_tags, path])
+
+      if is_binary(salt) and is_list(raw_l) and length(raw_l) == length(new_l) do
+        new_full = tag_list(raw_l, new_l, salt)
+        new_shallow = shallow_tag_list(raw_l, new_l, salt)
+
+        cond do
+          is_list(old_full) ->
+            old_full == new_full and (is_nil(old_shallow) or old_shallow == new_shallow)
+
+          is_list(new_full) ->
+            Enum.all?(new_full, &is_nil/1)
+
+          true ->
+            false
+        end
+      else
+        not restricted_tags?(old_full, old_shallow) or length(Enum.uniq(old_l)) == length(old_l)
+      end
+    end
+  end
+
+  def list_unchanged?(_old_l, _new_l, _raw_l, _path, _tags), do: false
+
+  @doc "Returns `true` when `old_v`/`new_v` has restricted HMAC tags or duplicate visible rows."
+  def restricted_or_ambiguous_list?(old_v, new_v, raw_v, path, tags)
+      when is_list(old_v) and is_list(new_v) do
+    salt = is_map(tags) && tags[:salt]
+    old_full = is_map(tags) && get_in(tags, [:base_tags, path])
+    old_shallow = is_map(tags) && get_in(tags, [:shallow_tags, path])
+
+    new_full =
+      if is_binary(salt) and is_list(raw_v) and length(raw_v) == length(new_v),
+        do: tag_list(raw_v, new_v, salt)
+
+    restricted_tags?(old_full, old_shallow) or restricted_tags?(new_full, nil) or
+      length(Enum.uniq(old_v)) < length(old_v) or length(Enum.uniq(new_v)) < length(new_v)
+  end
+
+  def restricted_or_ambiguous_list?(_old_v, _new_v, _raw_v, _path, _tags), do: false
+
   @doc """
   Rebases stored `base_tags` and `shallow_tags` entries for `path` -> `new_p`
   across a remote frame, recomputing from `(raw_v, new_v, salt)` whenever the
@@ -275,8 +324,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
        else: acc_b
   end
 
-  defp rebase_base_entry(new_p, val, old_v, new_v, _raw_v, _salt, acc_b) when old_v == new_v,
-    do: Map.put(acc_b, new_p, val)
+  defp rebase_base_entry(new_p, val, old_v, new_v, _raw_v, _salt, acc_b) when old_v == new_v do
+    if safe_blind_carry?(old_v, val, nil), do: Map.put(acc_b, new_p, val), else: acc_b
+  end
 
   defp rebase_base_entry(_new_p, _val, _old_v, _new_v, _raw_v, _salt, acc_b), do: acc_b
 
@@ -294,10 +344,24 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   end
 
   defp rebase_shallow_entry(new_p, val, old_v, new_v, _raw_v, _salt, _acc_b, acc_s)
-       when old_v == new_v,
-       do: Map.put(acc_s, new_p, val)
+       when old_v == new_v do
+    if safe_blind_carry?(old_v, nil, val), do: Map.put(acc_s, new_p, val), else: acc_s
+  end
 
   defp rebase_shallow_entry(_new_p, _val, _ov, _nv, _rv, _salt, _acc_b, acc_s), do: acc_s
+
+  defp safe_blind_carry?(old_v, full_tags, shallow_tags) when is_list(old_v) do
+    RowTags.unique_keyed_map_list?(old_v) or not restricted_tags?(full_tags, shallow_tags) or
+      length(Enum.uniq(old_v)) == length(old_v)
+  end
+
+  defp safe_blind_carry?(_old_v, _full_tags, _shallow_tags), do: true
+
+  defp restricted_tags?(full_tags, shallow_tags) do
+    (is_list(full_tags) and Enum.any?(full_tags, &is_binary/1)) or
+      (is_list(shallow_tags) and
+         Enum.any?(extract_restricted_tags(shallow_tags) || [], &is_binary/1))
+  end
 
   defp restricted_diff(raw_map, clamped_map) when is_map(raw_map) and is_map(clamped_map) do
     Enum.reduce(raw_map, %{}, fn {k, raw_v}, acc ->

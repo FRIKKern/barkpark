@@ -177,13 +177,15 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
             {panes, :error, assign(updated, :viewer_recheck_pending, true)}
           end
 
-        # The store cannot say who the viewer is (it is down). Skip document
-        # pane refreshes so no read runs for a viewer not asked; non-doc panes
-        # still refresh, and the desk stays mounted. Preserve the pending
-        # viewer recheck so the next `:desk_refresh` retries cleanly.
+        # The store cannot say who the viewer is (it is down). Fail closed by
+        # dropping writer-era viewer state and skipping document pane refreshes
+        # so no read runs for a viewer not asked; non-doc panes still refresh,
+        # and the desk stays mounted with a pending recheck for the next refresh.
         :error ->
           {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), :error,
-           assign(socket, :viewer_recheck_pending, true)}
+           socket
+           |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
+           |> assign(:viewer_recheck_pending, true)}
       end
     else
       {panes, :unasked, socket}
@@ -226,7 +228,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         end
 
       :error ->
-        assign(socket, :viewer_recheck_pending, true)
+        socket
+        |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
+        |> assign(:viewer_recheck_pending, true)
     end
   end
 
@@ -679,6 +683,9 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         |> assign(:desk_panes, views)
         |> assign(:titles, titles)
         |> assign(:doc_titles, %{})
+        |> assign(:warm, %{})
+        |> assign(:warm_next, nil)
+        |> assign(:desk_opened, %{})
         |> assign(:desk_gone, gone)
         |> assign(:desk_bulk_confirm, nil)
         |> EditorHost.clamp_for_viewer(viewer)

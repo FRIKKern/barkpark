@@ -252,18 +252,19 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # frame — with cached writer titles.
     previous_viewer = socket.assigns[:desk_viewer]
 
-    {viewer, viewer_rechecked?} =
+    {viewer, viewer_rechecked?, viewer_failed?} =
       if reads_doc?(panes) do
         case fresh_viewer(socket, "desk patch") do
-          {:ok, fresh} -> {fresh, true}
-          :error -> {previous_viewer, false}
+          {:ok, fresh} -> {fresh, true, false}
+          :error -> {Barkpark.Content.CallerContext.anonymous(), false, true}
         end
       else
-        {nil, false}
+        {nil, false, false}
       end
 
     viewer_restricted? = not is_nil(viewer)
     viewer_changed? = viewer_rechecked? and viewer != previous_viewer
+    drop_writer_state? = viewer_restricted? and (viewer_failed? or viewer != previous_viewer)
 
     views =
       for {{pane, node}, index} <- panes |> Enum.zip(nodes) |> Enum.with_index() do
@@ -280,10 +281,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
     views = Enum.map(views, &Map.put(&1, :follows, leader(&1, views)))
     base = Paths.studio_path(socket.assigns.scope_prefix, ["_desk"], dataset)
     # A pane that stays does not read again, so the title it read is kept here.
-    # Drop cached document pane titles on transition to a restricted viewer so
-    # neither FocusMode breadcrumbs nor page_title reuse a writer's title.
+    # Drop cached document pane titles on transition to a restricted viewer (or
+    # a failed permission lookup) so neither FocusMode breadcrumbs nor
+    # page_title reuse a writer's title.
     keep_ids =
-      if viewer_changed? and viewer_restricted?,
+      if drop_writer_state?,
         do: for(%{id: id, pane: pane} <- views, pane.kind != :doc, do: id),
         else: Enum.map(views, & &1.id)
 
@@ -309,12 +311,12 @@ defmodule BarkparkWeb.Studio.DeskLive do
     socket = LiveRefresh.subscribe(socket, dataset)
 
     desk_gone =
-      if viewer_changed? and viewer_restricted?,
+      if drop_writer_state?,
         do: LiveRefresh.sanitize_gone(socket.assigns.desk_gone),
         else: socket.assigns.desk_gone
 
     desk_bulk_confirm =
-      if viewer_changed? and viewer_restricted?,
+      if drop_writer_state?,
         do: nil,
         else: socket.assigns.desk_bulk_confirm
 
@@ -333,8 +335,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
         desk_tool: nil,
         vision_datasets: [],
         titles: titles,
-        doc_titles:
-          if(viewer_changed? and viewer_restricted?, do: %{}, else: socket.assigns.doc_titles),
+        doc_titles: if(drop_writer_state?, do: %{}, else: socket.assigns.doc_titles),
+        warm: if(drop_writer_state?, do: %{}, else: socket.assigns.warm),
+        warm_next: if(drop_writer_state?, do: nil, else: socket.assigns.warm_next),
+        desk_opened: if(drop_writer_state?, do: %{}, else: socket.assigns.desk_opened),
         desk_gone: desk_gone,
         desk_bulk_confirm: desk_bulk_confirm,
         page_title: titles[last.id] || kept_last_title || last.title
@@ -349,6 +353,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     socket =
       cond do
+        viewer_failed? ->
+          socket
+          |> assign(:viewer_recheck_pending, true)
+          |> EditorHost.clamp_for_viewer(viewer)
+
         viewer_changed? and viewer_restricted? ->
           socket
           |> assign(:viewer_recheck_pending, false)
@@ -492,7 +501,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
               {:noreply, hovered |> assign(:warm_out, key) |> start_async({:warm, key}, read)}
 
             :error ->
-              {:noreply, socket}
+              {:noreply, assign(socket, warm: %{}, warm_next: nil)}
           end
       end
     else

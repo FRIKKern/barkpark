@@ -45,7 +45,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         prefer_old = locally_edited_old_indices(prov, old_v, local_v)
         old_to_new = map_rebased_indices(old_v, new_v, raw_v, path, tags, prefer_old)
 
-        if is_list(prov) and (map_size(old_to_new) > 0 or old_v == [] or new_v == []) do
+        if is_list(prov) and
+             (map_size(old_to_new) > 0 or old_v == [] or new_v == [] or
+                RowDigest.restricted_or_ambiguous_list?(old_v, new_v, raw_v, path, tags)) do
           {:ok, remap_prov(prov, old_to_new, old_v, local_v),
            compute_remote_inserted(old_to_new, old_rem, length(new_v))}
         else
@@ -71,7 +73,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
         tags
       ) do
     cond do
-      old_l == new_l ->
+      RowDigest.list_unchanged?(old_l, new_l, raw_l, old_prefix, tags) ->
         {:ok, Enum.at(new_l, old_bi), old_bi}
 
       is_binary(key) and RowTags.unique_keyed_map_list?(new_l) ->
@@ -102,7 +104,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowRebaseMatch do
   def map_rebased_indices(old_l, new_l, raw_l, old_prefix, tags, prefer_old)
       when is_list(old_l) and is_list(new_l) do
     cond do
-      old_l == new_l ->
+      RowDigest.list_unchanged?(old_l, new_l, raw_l, old_prefix, tags) ->
         for i <- 0..(length(old_l) - 1)//1, into: %{}, do: {i, i}
 
       RowTags.unique_keyed_map_list?(old_l) and RowTags.unique_keyed_map_list?(new_l) ->
