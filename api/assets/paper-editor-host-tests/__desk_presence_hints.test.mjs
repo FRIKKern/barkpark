@@ -19,10 +19,18 @@
 // - names are text, never markup; a list that changes nothing draws nothing.
 //
 // Runs the TRACKED static asset api/priv/static/assets/bp-desk-presence.js
-// under jsdom. jsdom lays nothing out: each box is given its rectangle.
+// under jsdom (each box is given its rectangle) and verifies open-dialog focus
+// preservation across Barkpark's shipped phoenix_live_view.js DOMPatch in real
+// headless Chromium.
 //
 // Run: node ../paper-editor-host-tests/__desk_presence_hints.test.mjs
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import http from "node:http";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { JSDOM } from "./jsdom.mjs";
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
@@ -492,5 +500,317 @@ pane.setAttribute("data-desk-others", "{not json");
 await wait(40);
 assert.equal(layer.childNodes.length, 0, "unreadable data draws nothing");
 
-console.log("desk presence hints: ok");
 window.close();
+
+// Real Chromium regression: Barkpark's shipped phoenix_live_view.js DOMPatch
+// running a presence-only patch while a hint button inside an open `<dialog>`
+// has keyboard focus keeps the dialog open, preserves the client-only dialog
+// layer and exact hint button node (`===`), keeps `document.activeElement` on
+// that exact button, and emits zero `blur` and zero `focusout` events.
+function findChrome() {
+  if (process.env.BP_CHROME && existsSync(process.env.BP_CHROME)) return process.env.BP_CHROME;
+  const appBin = "Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing";
+  for (const root of [
+    join(homedir(), "Library/Caches/ms-playwright"),
+    join(homedir(), ".cache/ms-playwright"),
+    join(homedir(), ".cache/puppeteer"),
+  ]) {
+    if (!existsSync(root)) continue;
+    const stack = [root];
+    while (stack.length) {
+      const dir = stack.pop();
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (existsSync(join(p, appBin))) return join(p, appBin);
+          stack.push(p);
+        } else if (
+          entry.name === "chrome-headless-shell" ||
+          (entry.name === "Chromium" && p.includes("Chromium.app"))
+        ) {
+          return p;
+        }
+      }
+    }
+  }
+  for (const p of [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+  ]) {
+    if (existsSync(p)) return p;
+  }
+  return null;
+}
+
+async function verifyDialogFocusAcrossLiveViewDOMPatch() {
+  const chrome = findChrome();
+  assert.ok(chrome, "Chromium executable required for LiveView DOMPatch dialog focus test (set BP_CHROME)");
+
+  const assetsDir = join(dirname(fileURLToPath(import.meta.url)), "../../priv/static/assets");
+  const liveViewJs = readFileSync(join(assetsDir, "phoenix_live_view.js"), "utf8");
+  const presenceJs = readFileSync(join(assetsDir, "bp-desk-presence.js"), "utf8");
+  const htmlAttr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+  const initialOthers = JSON.stringify([P("2", "Grace", 'links[_key=="l1"].note')]);
+  const nextOthers = JSON.stringify([
+    P("1", "Ada", 'links[_key=="l1"].url', "#e5484d"),
+    P("2", "Grace", 'links[_key=="l1"].note'),
+  ]);
+  const thirdOthers = JSON.stringify([
+    P("1", "Ada", 'links[_key=="l1"].url', "#e5484d"),
+    P("2", "Grace", 'links[_key=="l1"].note'),
+    P("3", "Alan", 'links[_key=="l1"].extra', "#12a594"),
+  ]);
+
+  const s0 = `<div id="desk-panes"><section id="desk-pane-2-doc" data-pane="doc:post-03" data-pane-editing data-desk-others="`;
+  const s1 = `">
+    <div id="desk-pane-2-presence" class="dk-presence-layer" phx-update="ignore" data-desk-presence-layer></div>
+    <div id="scroller" style="height: 300px; overflow-y: auto;">
+      <form id="editor-form">
+        <div class="editor-field field" id="f-links">
+          <ol class="bp-array-rows">
+            <li class="bp-array-row dk-array-row" id="link-0" data-row-key="l1" data-item-path="links[_key==&quot;l1&quot;]">
+              <dialog id="link-0-dialog" class="dk-item-dialog" data-desk-item-dialog phx-mounted="[[&quot;ignore_attrs&quot;,{&quot;attrs&quot;:[&quot;open&quot;]}]]" style="width: 400px; height: 220px; padding: 0; position: fixed; top: 40px; left: 40px;">
+                <header class="dk-item-head" style="height: 30px;">Head</header>
+                <div id="link-0-body" class="dk-item-body" style="height: 180px; overflow-y: auto;">
+                  <input type="hidden" name="doc[links][0]._key" value="l1" />
+                  <div class="bp-subfield" id="link-0-url-sub" style="height: 60px;">
+                    <input type="text" id="links[_key==&quot;l1&quot;].url" name="doc[links][0].url" />
+                  </div>
+                  <div style="height: 400px;">spacer</div>
+                  <div class="bp-subfield" id="link-0-note-sub" style="height: 60px;">
+                    <input type="text" id="links[_key==&quot;l1&quot;].note" name="doc[links][0].note" />
+                  </div>
+                  <div class="bp-subfield" id="link-0-extra-sub" style="height: 60px;">
+                    <input type="text" id="links[_key==&quot;l1&quot;].extra" name="doc[links][0].extra" />
+                  </div>
+                </div>`;
+  const s2 = `</dialog>
+            </li>
+          </ol>
+        </div>
+      </form>
+    </div>
+  </section></div>`;
+
+  const html = `<!doctype html><html><head><style>
+.dk-presence-layer { position: absolute; inset: 0; pointer-events: none; }
+.presence-hint { position: absolute; pointer-events: auto; }
+dialog[open] { display: flex; flex-direction: column; }
+</style></head><body>
+<div id="phx-root" data-phx-session="s" data-phx-static="st" data-phx-main>${s0}${htmlAttr(initialOthers)}${s1}${s2}</div>
+<pre id="out">pending</pre>
+<script src="/phoenix_live_view.js"></script>
+<script src="/bp-desk-presence.js"></script>
+<script>
+(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  try {
+    let diffHandler = null;
+    let resolveJoined;
+    const joined = new Promise((r) => { resolveJoined = r; });
+    class FakeChannel {
+      constructor() { this.state = "joined"; }
+      on(ev, cb) { if (ev === "diff") diffHandler = cb; }
+      onError() {}
+      onClose() {}
+      join() {
+        return {
+          receive(status, cb) {
+            if (status === "ok") {
+              setTimeout(() => {
+                cb({
+                  rendered: {
+                    s: [${JSON.stringify(s0)}, ${JSON.stringify(s1)}, ${JSON.stringify(s2)}],
+                    0: ${JSON.stringify(htmlAttr(initialOthers))},
+                    1: ""
+                  },
+                  liveview_version: "1.1.0"
+                });
+                resolveJoined();
+              }, 0);
+            }
+            return this;
+          }
+        };
+      }
+      push() { return { receive() { return this; } }; }
+      leave() {}
+    }
+    class FakeSocket {
+      constructor() { this._connected = false; }
+      connect() {}
+      onOpen(cb) { this._connected = true; cb(); }
+      onError() {}
+      onClose() {}
+      onMessage() {}
+      isConnected() { return this._connected; }
+      channel() { return new FakeChannel(); }
+      protocol() { return "ws"; }
+      endPointURL() { return "ws://localhost/live"; }
+    }
+    const liveSocket = new LiveView.LiveSocket("/live", FakeSocket, {
+      dom: { onBeforeElUpdated: () => {} }
+    });
+    liveSocket.connect();
+    await joined;
+
+    const dlg = document.getElementById("link-0-dialog");
+    dlg.showModal();
+    await wait(50);
+    window.BarkparkDeskPresence.draw();
+
+    const layerBefore = dlg.querySelector("[data-desk-presence-dialog-layer]");
+    const hintBefore = layerBefore && layerBefore.querySelector(".presence-hint.below");
+    let blurs = 0;
+    let focusouts = 0;
+    hintBefore.addEventListener("blur", () => { blurs++; });
+    hintBefore.addEventListener("focusout", () => { focusouts++; });
+    hintBefore.focus();
+    const activeBeforeIsHint = document.activeElement === hintBefore;
+
+    // Presence-only LiveView DOMPatch (another collaborator enters a visible field in the dialog).
+    diffHandler({ 0: ${JSON.stringify(htmlAttr(nextOthers))} });
+    const immediateAfterPatch = {
+      dialogOpen: dlg.open,
+      sameLayer: dlg.querySelector("[data-desk-presence-dialog-layer]") === layerBefore,
+      sameHint: layerBefore.querySelector(".presence-hint.below") === hintBefore,
+      activeIsOriginalHint: document.activeElement === hintBefore,
+      activeTag: document.activeElement && document.activeElement.tagName,
+      blurs,
+      focusouts
+    };
+
+    await wait(50);
+    window.BarkparkDeskPresence.draw();
+    const afterRedraw = {
+      dialogOpen: dlg.open,
+      sameLayer: dlg.querySelector("[data-desk-presence-dialog-layer]") === layerBefore,
+      sameHint: layerBefore.querySelector(".presence-hint.below") === hintBefore,
+      activeIsOriginalHint: document.activeElement === hintBefore,
+      fieldAvatars: [...layerBefore.querySelectorAll(":scope > .p-avatars .p-avatar")].map((a) => a.title),
+      blurs,
+      focusouts
+    };
+
+    // Second LiveView DOMPatch: another collaborator joins the focused hint AND
+    // the server appends a new sibling element inside the open dialog.
+    diffHandler({ 0: ${JSON.stringify(htmlAttr(thirdOthers))}, 1: "<div class=\\"server-footer\\">Saved</div>" });
+    await wait(50);
+    window.BarkparkDeskPresence.draw();
+    const afterSiblingPatch = {
+      dialogOpen: dlg.open,
+      sameLayer: dlg.querySelector("[data-desk-presence-dialog-layer]") === layerBefore,
+      sameHint: layerBefore.querySelector(".presence-hint.below") === hintBefore,
+      activeIsOriginalHint: document.activeElement === hintBefore,
+      hintAvatars: [...hintBefore.querySelectorAll(".p-avatar")].map((a) => a.title),
+      hasFooter: !!dlg.querySelector(".server-footer"),
+      blurs,
+      focusouts
+    };
+
+    dlg.close();
+    await wait(50);
+    window.BarkparkDeskPresence.draw();
+    const closedCleaned = dlg.querySelector("[data-desk-presence-dialog-layer]") === null;
+
+    document.getElementById("out").textContent = "BP_RESULT=" + JSON.stringify({
+      activeBeforeIsHint,
+      immediateAfterPatch,
+      afterRedraw,
+      afterSiblingPatch,
+      closedCleaned
+    });
+  } catch (e) {
+    document.getElementById("out").textContent = "BP_ERROR=" + (e && e.stack ? e.stack : String(e));
+  }
+})();
+</script></body></html>`;
+
+  const server = http.createServer((req, res) => {
+    if (req.url === "/phoenix_live_view.js") {
+      res.writeHead(200, { "content-type": "application/javascript" });
+      res.end(liveViewJs);
+    } else if (req.url === "/bp-desk-presence.js") {
+      res.writeHead(200, { "content-type": "application/javascript" });
+      res.end(presenceJs);
+    } else {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end(html);
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  let domOut;
+  try {
+    const { port } = server.address();
+    domOut = await new Promise((resolve, reject) => {
+      execFile(
+        chrome,
+        [
+          "--headless",
+          "--disable-gpu",
+          "--no-sandbox",
+          "--virtual-time-budget=3000",
+          "--dump-dom",
+          `http://127.0.0.1:${port}/`,
+        ],
+        { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
+        (err, stdout, stderr) => {
+          if (err) reject(new Error(`${err.message}\n${stderr || ""}`));
+          else resolve(stdout);
+        }
+      );
+    });
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+
+  const match = domOut.match(/<pre id="out">BP_RESULT=(\{.*?\})<\/pre>/s);
+  if (!match) {
+    const errMatch = domOut.match(/<pre id="out">(.*?)<\/pre>/s);
+    assert.fail(`Chromium DOMPatch test failed: ${errMatch ? errMatch[1] : domOut.slice(0, 500)}`);
+  }
+  const result = JSON.parse(
+    match[1]
+      .replaceAll("&quot;", '"')
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&")
+  );
+
+  assert.equal(result.activeBeforeIsHint, true, "dialog hint button receives focus before LiveView patch");
+  assert.equal(result.immediateAfterPatch.dialogOpen, true, "dialog stays open across LiveView DOMPatch");
+  assert.equal(result.immediateAfterPatch.sameLayer, true, "dialogLayer node survives LiveView DOMPatch");
+  assert.equal(result.immediateAfterPatch.sameHint, true, "focused hint button node survives LiveView DOMPatch");
+  assert.equal(
+    result.immediateAfterPatch.activeIsOriginalHint,
+    true,
+    `document.activeElement stays exact original hint button across DOMPatch (got ${result.immediateAfterPatch.activeTag})`
+  );
+  assert.equal(result.immediateAfterPatch.blurs, 0, "zero blur events fire during LiveView DOMPatch");
+  assert.equal(result.immediateAfterPatch.focusouts, 0, "zero focusout events fire during LiveView DOMPatch");
+
+  assert.equal(result.afterRedraw.dialogOpen, true, "dialog stays open after presence redraw");
+  assert.equal(result.afterRedraw.sameLayer, true, "same dialogLayer node reused after redraw");
+  assert.equal(result.afterRedraw.sameHint, true, "same hint button node reused after redraw");
+  assert.equal(result.afterRedraw.activeIsOriginalHint, true, "document.activeElement stays exact original hint button after redraw");
+  assert.deepEqual(result.afterRedraw.fieldAvatars, ["Ada"], "new visible field collaborator renders in dialog layer");
+  assert.equal(result.afterRedraw.blurs, 0, "zero blur events after redraw");
+  assert.equal(result.afterRedraw.focusouts, 0, "zero focusout events after redraw");
+
+  assert.equal(result.afterSiblingPatch.dialogOpen, true, "dialog stays open when server adds a sibling node");
+  assert.equal(result.afterSiblingPatch.sameLayer, true, "dialogLayer preserved even when server appends a sibling div");
+  assert.equal(result.afterSiblingPatch.sameHint, true, "focused hint button preserved across sibling-adding DOMPatch");
+  assert.equal(result.afterSiblingPatch.activeIsOriginalHint, true, "focus stays on exact original hint button across sibling patch");
+  assert.deepEqual(result.afterSiblingPatch.hintAvatars, ["Grace", "Alan"], "focused hint updates its avatar stack in place");
+  assert.equal(result.afterSiblingPatch.hasFooter, true, "server-added dialog sibling renders normally");
+  assert.equal(result.afterSiblingPatch.blurs, 0, "zero blur events across second LiveView DOMPatch");
+  assert.equal(result.afterSiblingPatch.focusouts, 0, "zero focusout events across second LiveView DOMPatch");
+  assert.equal(result.closedCleaned, true, "closing dialog cleans up the dialog presence layer");
+}
+
+await verifyDialogFocusAcrossLiveViewDOMPatch();
+console.log("desk presence hints: ok");

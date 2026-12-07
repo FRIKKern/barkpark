@@ -390,14 +390,27 @@
   var drawn = new WeakMap(); // layer -> what it shows, to skip a redraw that changes nothing
   var targets = new WeakMap(); // hint button -> current scroll target
   var hintMeta = new WeakMap(); // hint button -> {kind, box}
+  var dialogLayerSeq = 0;
 
   function dialogLayer(dlg) {
     for (var i = 0; i < dlg.children.length; i++) {
       if (dlg.children[i].hasAttribute("data-desk-presence-dialog-layer")) return dlg.children[i];
     }
     var layer = document.createElement("div");
+    var id = dlg.id ? dlg.id + "-presence-layer" : "dk-presence-dialog-layer-" + ++dialogLayerSeq;
+    while (document.getElementById(id)) {
+      id = (dlg.id || "dk-presence-dialog") + "-presence-layer-" + ++dialogLayerSeq;
+    }
+    layer.id = id;
     layer.className = "dk-presence-layer";
+    layer.setAttribute("phx-update", "ignore");
     layer.setAttribute("data-desk-presence-dialog-layer", "");
+    // Preserve this client-only overlay across LiveView DOMPatch morphs of the
+    // open dialog: LiveView's onBeforeNodeDiscarded keeps [data-phx-teleported]
+    // nodes in place, and the unique id prevents morphdom from matching it with
+    // any sibling added by a server patch.
+    var viewEl = dlg.closest && dlg.closest("[data-phx-session]");
+    layer.setAttribute("data-phx-teleported", (viewEl && viewEl.id) || "1");
     dlg.appendChild(layer);
     return layer;
   }
