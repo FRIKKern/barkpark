@@ -14,6 +14,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   opaque 32-byte HMAC-SHA256 keyed by the per-socket random salt.
   """
 
+  alias BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset
   alias BarkparkWeb.Studio.Desk.ViewerRestore.RowTags
 
   @doc """
@@ -145,80 +146,31 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   end
 
   @doc """
-  Computes child-subset overlap between an old parent row at `old_bi` in `old_l`
-  and a candidate `(new_item, raw_item)` when two parents tie on shallow
-  own-fields. Prefers authoritative child HMAC multiset overlap when the old
-  parent has private child tags; falls back to visible child multiset overlap
-  only when the old parent has no private child tags.
+  Computes frequency maps `{b_own, t_own, b_rest, t_rest}` across full shallow
+  tag lists so matchers can distinguish unique vs shared shallow tags.
   """
-  def child_subset_score(old_l, old_bi, new_item, raw_item, old_prefix, tags)
-      when is_list(old_l) and is_map(new_item) do
-    old_item = Enum.at(old_l, old_bi)
-    salt = is_map(tags) && tags[:salt]
-    base_tags = if is_map(tags), do: tags[:base_tags] || %{}, else: %{}
-    parent_prefixes = candidate_parent_prefixes(old_l, old_item, old_bi, old_prefix)
-
-    {has_hmac?, hmac_overlap} =
-      Enum.reduce(base_tags, {false, 0}, fn {path, old_child_tags}, {seen_hmac, total} ->
-        case relative_child_path(path, parent_prefixes) do
-          {:ok, rel_path} when is_list(old_child_tags) ->
-            old_non_nil = Enum.filter(old_child_tags, &is_binary/1)
-
-            if old_non_nil == [] do
-              {seen_hmac, total}
-            else
-              overlap =
-                child_hmac_overlap(old_non_nil, new_item, raw_item, rel_path, salt)
-
-              {true, total + overlap}
-            end
-
-          _ ->
-            {seen_hmac, total}
-        end
-      end)
-
-    cond do
-      has_hmac? -> {:hmac, hmac_overlap}
-      restricted_child_diff?(old_bi, old_prefix, new_item, raw_item, tags) -> {:hmac, 0}
-      true -> {:visible, visible_child_overlap(old_item, new_item)}
-    end
+  def shallow_tag_counts(b_sh, t_sh) when is_list(b_sh) and is_list(t_sh) do
+    {tag_counts(extract_own_tags(b_sh)), tag_counts(extract_own_tags(t_sh)),
+     tag_counts(extract_restricted_tags(b_sh)), tag_counts(extract_restricted_tags(t_sh))}
   end
 
-  def child_subset_score(_old_l, _old_bi, _new_item, _raw_item, _old_prefix, _tags),
-    do: {:visible, 0}
+  def shallow_tag_counts(_b_sh, _t_sh), do: nil
 
   @doc """
-  Breaks ties within `{key => old_idxs}` / `{key => new_idxs}` shallow-field
-  groups using `child_subset_score/6`, adding mutually-unique strict winners to
-  `{m, uo, un}`.
+  Returns `true` when either row's shallow own-field tag is shared across
+  multiple rows in the full base/target lists, or both rows share a non-unique
+  shallow restricted-field tag.
   """
-  def match_child_subset_groups(state, o_groups, n_groups, {old_l, new_l, raw_l, prefix, tags}) do
-    Enum.reduce(o_groups, state, fn {k, old_idxs}, {acc_m, acc_uo, acc_un} ->
-      case Map.get(n_groups, k) do
-        new_idxs when is_list(new_idxs) and new_idxs != [] ->
-          picks =
-            for oi <- old_idxs,
-                best_ni = unique_best_child(oi, new_idxs, old_l, new_l, raw_l, prefix, tags),
-                is_integer(best_ni),
-                do: {oi, best_ni}
-
-          ni_counts = Enum.frequencies_by(picks, &elem(&1, 1))
-
-          Enum.reduce(picks, {acc_m, acc_uo, acc_un}, fn {oi, ni}, {m, uo, un} ->
-            if Map.get(ni_counts, ni) == 1 and not MapSet.member?(uo, oi) and
-                 not MapSet.member?(un, ni) do
-              {Map.put(m, oi, ni), MapSet.put(uo, oi), MapSet.put(un, ni)}
-            else
-              {m, uo, un}
-            end
-          end)
-
-        _ ->
-          {acc_m, acc_uo, acc_un}
-      end
-    end)
+  def shared_shallow_tag?({bo, br}, {to, tr}, {b_own, t_own, b_rest, t_rest}) do
+    shared_own_tag?(bo, to, b_own, t_own) or shared_pair_tag?(br, tr, b_rest, t_rest)
   end
+
+  def shared_shallow_tag?(_bs, _ts, _counts), do: false
+
+  defdelegate child_subset_score(old_l, old_bi, new_item, raw_item, old_prefix, tags),
+    to: RowChildSubset
+
+  defdelegate match_child_subset_groups(state, o_groups, n_groups, ctx), to: RowChildSubset
 
   @doc "Returns `true` when `old_l == new_l` and underlying hidden fields are provably unchanged."
   def list_unchanged?(old_l, new_l, raw_l, path, tags)
@@ -290,29 +242,6 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
     {next_b, next_s}
   end
 
-  defp unique_best_child(oi, new_idxs, old_l, new_l, raw_l, old_prefix, tags) do
-    scored =
-      for ni <- new_idxs do
-        raw_item = if is_list(raw_l), do: Enum.at(raw_l, ni)
-
-        {_kind, count} =
-          child_subset_score(old_l, oi, Enum.at(new_l, ni), raw_item, old_prefix, tags)
-
-        {ni, count}
-      end
-
-    max_count = scored |> Enum.map(&elem(&1, 1)) |> Enum.max(fn -> 0 end)
-
-    if max_count > 0 do
-      case Enum.filter(scored, fn {_ni, c} -> c == max_count end) do
-        [{best_ni, _}] -> best_ni
-        _ -> nil
-      end
-    else
-      nil
-    end
-  end
-
   defp rebase_base_entry(new_p, _val, _old_v, new_v, raw_v, salt, acc_b)
        when is_list(new_v) and is_list(raw_v) and length(new_v) == length(raw_v) and
               is_binary(salt) do
@@ -363,20 +292,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
          Enum.any?(extract_restricted_tags(shallow_tags) || [], &is_binary/1))
   end
 
-  defp restricted_child_diff?(old_bi, old_prefix, new_item, raw_item, tags) do
-    old_full = is_map(tags) && get_in(tags, [:base_tags, old_prefix])
-    old_rest = is_map(tags) && extract_restricted_tags(get_in(tags, [:shallow_tags, old_prefix]))
+  defp shared_own_tag?(bo, to, b_own, t_own),
+    do: (is_binary(bo) and (b_own[bo] || 0) > 1) or (is_binary(to) and (t_own[to] || 0) > 1)
 
-    old_child? =
-      is_list(old_full) and is_binary(Enum.at(old_full, old_bi)) and
-        not (is_list(old_rest) and is_binary(Enum.at(old_rest, old_bi)))
-
-    new_child? =
-      is_map(raw_item) and
-        restricted_diff(raw_item, new_item) != shallow_restricted_diff(raw_item, new_item)
-
-    old_child? or new_child?
-  end
+  defp shared_pair_tag?(b_tag, t_tag, b_counts, t_counts),
+    do:
+      is_binary(b_tag) and b_tag == t_tag and
+        ((b_counts[b_tag] || 0) > 1 or (t_counts[t_tag] || 0) > 1)
 
   defp restricted_diff(raw_map, clamped_map, skip_children? \\ false)
        when is_map(raw_map) and is_map(clamped_map) do
@@ -408,79 +330,4 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   defp child_array?([]), do: true
   defp child_array?(list) when is_list(list), do: Enum.all?(list, &is_map/1)
   defp child_array?(_other), do: false
-
-  defp candidate_parent_prefixes(old_l, old_item, old_bi, old_prefix) do
-    idx_prefix = old_prefix ++ [{:idx, old_bi}]
-
-    case old_item do
-      %{"_key" => k} when is_binary(k) ->
-        key_prefix = old_prefix ++ [{:key, k}]
-
-        if RowTags.unique_keyed_map_list?(old_l),
-          do: [key_prefix, idx_prefix],
-          else: [idx_prefix, key_prefix]
-
-      _ ->
-        [idx_prefix]
-    end
-  end
-
-  defp relative_child_path(path, parent_prefixes) when is_list(path) do
-    Enum.find_value(parent_prefixes, :error, fn prefix ->
-      if List.starts_with?(path, prefix) do
-        rel = Enum.drop(path, length(prefix))
-        if rel != [] and Enum.all?(rel, &is_binary/1), do: {:ok, rel}
-      end
-    end)
-  end
-
-  defp relative_child_path(_path, _prefixes), do: :error
-
-  defp child_hmac_overlap(old_non_nil, new_item, raw_item, rel_path, salt)
-       when is_binary(salt) and is_map(raw_item) do
-    new_child = map_path_get(new_item, rel_path)
-    raw_child = map_path_get(raw_item, rel_path)
-
-    case tag_list(raw_child, new_child, salt) do
-      new_tags when is_list(new_tags) ->
-        multiset_overlap(old_non_nil, Enum.filter(new_tags, &is_binary/1))
-
-      _ ->
-        0
-    end
-  end
-
-  defp child_hmac_overlap(_old_non_nil, _new_item, _raw_item, _rel_path, _salt), do: 0
-
-  defp map_path_get(val, []), do: val
-  defp map_path_get(%{} = map, [k | rest]), do: map_path_get(Map.get(map, k), rest)
-  defp map_path_get(_val, _path), do: nil
-
-  defp visible_child_overlap(old_item, new_item) when is_map(old_item) and is_map(new_item) do
-    Enum.reduce(old_item, 0, fn {k, old_v}, acc ->
-      new_v = Map.get(new_item, k)
-
-      cond do
-        is_list(old_v) and old_v != [] and Enum.all?(old_v, &is_map/1) and is_list(new_v) ->
-          acc + multiset_overlap(old_v, new_v)
-
-        is_map(old_v) and is_map(new_v) ->
-          acc + visible_child_overlap(old_v, new_v)
-
-        true ->
-          acc
-      end
-    end)
-  end
-
-  defp visible_child_overlap(_old_item, _new_item), do: 0
-
-  defp multiset_overlap(list_a, list_b) do
-    counts_a = Enum.frequencies(list_a)
-    counts_b = Enum.frequencies(list_b)
-
-    Enum.reduce(counts_a, 0, fn {val, ca}, acc ->
-      acc + min(ca, Map.get(counts_b, val, 0))
-    end)
-  end
 end

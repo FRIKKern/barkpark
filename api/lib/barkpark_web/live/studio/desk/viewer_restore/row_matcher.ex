@@ -59,7 +59,15 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
     tag_pairs = full_pairs ++ own_pairs ++ rest_pairs
 
     {exact_pairs, used_b, used_t} =
-      lock_exact_matches(base_list, target_list, used_b, used_t, b_tags, t_tags)
+      lock_exact_matches(
+        base_list,
+        target_list,
+        used_b,
+        used_t,
+        b_tags,
+        t_tags,
+        shallow_pair
+      )
 
     rem_b = for bi <- 0..(m - 1)//1, not MapSet.member?(used_b, bi), do: bi
     rem_t = for ti <- 0..(n - 1)//1, not MapSet.member?(used_t, ti), do: ti
@@ -121,11 +129,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   defp lock_unique_tags(_b_tags, _t_tags, used_b, used_t), do: {[], used_b, used_t}
 
-  defp lock_exact_matches(base_list, target_list, used_b, used_t, b_tags, t_tags) do
+  defp lock_exact_matches(
+         base_list,
+         target_list,
+         used_b,
+         used_t,
+         b_tags,
+         t_tags,
+         {b_shallow, t_shallow}
+       ) do
     t_indexed = Enum.with_index(target_list)
     tagged? = is_list(b_tags) and is_list(t_tags)
     b_counts = if tagged?, do: Enum.frequencies(base_list)
     t_counts = if tagged?, do: Enum.frequencies(target_list)
+    sh_counts = if tagged?, do: RowDigest.shallow_tag_counts(b_shallow, t_shallow)
 
     {pairs, ub, ut} =
       base_list
@@ -135,17 +152,17 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
           {acc, ub, ut}
         else
           bt = tagged? && Enum.at(b_tags, bi)
+          bs = (tagged? and is_list(b_shallow)) && Enum.at(b_shallow, bi)
 
           candidates =
             for {t_item, ti} <- t_indexed,
                 t_item == b_item and not MapSet.member?(ut, ti) and
                   exact_tag_compatible?(
                     tagged?,
-                    bt,
-                    tagged? && Enum.at(t_tags, ti),
+                    {bt, tagged? && Enum.at(t_tags, ti)},
+                    {bs, (tagged? and is_list(t_shallow)) && Enum.at(t_shallow, ti)},
                     b_item,
-                    b_counts,
-                    t_counts
+                    {b_counts, t_counts, sh_counts}
                   ),
                 do: ti
 
@@ -159,11 +176,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
     {Enum.reverse(pairs), ub, ut}
   end
 
-  defp exact_tag_compatible?(false, _bt, _tt, _item, _b_counts, _t_counts), do: true
-  defp exact_tag_compatible?(true, bt, bt, _item, _b_counts, _t_counts), do: true
+  defp exact_tag_compatible?(false, _tags, _sh, _item, _counts), do: true
+  defp exact_tag_compatible?(true, {bt, bt}, _sh, _item, _counts), do: true
 
-  defp exact_tag_compatible?(true, _bt, _tt, item, b_counts, t_counts) do
-    Map.get(b_counts, item) == 1 and Map.get(t_counts, item) == 1
+  defp exact_tag_compatible?(true, _tags, {bs, ts}, item, {b_counts, t_counts, sh_counts}) do
+    Map.get(b_counts, item) == 1 and Map.get(t_counts, item) == 1 and
+      not RowDigest.shared_shallow_tag?(bs, ts, sh_counts)
   end
 
   @doc """
@@ -275,7 +293,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
     tagged? = is_list(b_tags) and is_list(t_tags)
     b_vis_counts = if tagged?, do: Enum.frequencies(base_list)
     t_vis_counts = if tagged?, do: Enum.frequencies(target_list)
-    shallow_counts = shallow_tag_counts(b_shallow, t_shallow)
+    shallow_counts = RowDigest.shallow_tag_counts(b_shallow, t_shallow)
 
     raw_by_t =
       for ti <- rem_t, into: %{} do
@@ -293,7 +311,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
             ambiguous_tag_mismatch? =
               tagged? and bonus == 0.0 and (is_binary(bt) or is_binary(tt)) and bt != tt and
                 (Map.get(b_vis_counts, b_item, 0) > 1 or Map.get(t_vis_counts, t_item, 0) > 1 or
-                   shared_shallow_tag?(bs, ts, shallow_counts))
+                   RowDigest.shared_shallow_tag?(bs, ts, shallow_counts))
 
             sim =
               if ambiguous_tag_mismatch?,
@@ -339,15 +357,6 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   defp has_tag_conflict?(_rem_b, _rem_t, _b_tags, _t_tags), do: false
 
-  defp shallow_tag_counts(b_sh, t_sh) when is_list(b_sh) and is_list(t_sh) do
-    {RowDigest.tag_counts(RowDigest.extract_own_tags(b_sh)),
-     RowDigest.tag_counts(RowDigest.extract_own_tags(t_sh)),
-     RowDigest.tag_counts(RowDigest.extract_restricted_tags(b_sh)),
-     RowDigest.tag_counts(RowDigest.extract_restricted_tags(t_sh))}
-  end
-
-  defp shallow_tag_counts(_b_sh, _t_sh), do: nil
-
   defp tag_match_bonus(bt, tt, _bs, _ts, _counts) when is_binary(bt) and bt == tt, do: 5000.0
 
   defp tag_match_bonus(_bt, _tt, {bo, br}, {to, tr}, {b_own, t_own, b_rest, t_rest}) do
@@ -362,17 +371,6 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
 
   defp unique_tag?(b_tag, t_tag, b_counts, t_counts),
     do: is_binary(b_tag) and b_tag == t_tag and b_counts[b_tag] == 1 and t_counts[t_tag] == 1
-
-  defp shared_shallow_tag?({bo, br}, {to, tr}, {b_own, t_own, b_rest, t_rest}) do
-    shared_tag?(bo, to, b_own, t_own) or shared_tag?(br, tr, b_rest, t_rest)
-  end
-
-  defp shared_shallow_tag?(_bs, _ts, _counts), do: false
-
-  defp shared_tag?(b_tag, t_tag, b_counts, t_counts),
-    do:
-      is_binary(b_tag) and b_tag == t_tag and
-        ((b_counts[b_tag] || 0) > 1 or (t_counts[t_tag] || 0) > 1)
 
   # When a list was shortened (deletion occurred), NEVER break an exact content-similarity
   # tie between multiple base rows via index bias unless a preference (locally edited base row
