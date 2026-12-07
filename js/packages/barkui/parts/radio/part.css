@@ -5,9 +5,9 @@
    its label. The group keeps one Tab stop, and the arrow keys move the choice and pass a disabled option.
    The ring and its dot are the radio's ::before, one graphic: a circle on --ui-background with the text field's
    --ui-input edge, and, checked, a --ui-primary edge round a --ui-primary dot. Under the pointer the empty ring's
-   edge darkens, and a checked one takes --ui-primary-hover; pressed, the sheet's pressed fills. Read-only keeps
-   its choice but is drawn on --ui-muted with a --ui-foreground dot, so it does not look like a ring a press
-   changes; disabled is UI SDK's, faded. Invalid takes the text field's danger edge, checked or not.
+   edge darkens, and a checked one takes --ui-primary-hover; pressed, the sheet's pressed fills. Read-only uses
+   --ui-muted for the fill and --ui-foreground for both the selected ring and dot so the whole mark reads as one.
+   Disabled is UI SDK's, faded. Invalid takes the text field's danger edge, checked or not.
    At phone width the radio keeps UI SDK's 44px touch height whatever the pointer.
    The look keys only on what UI SDK writes: data-checked, data-readonly and data-disabled on a radio, data-invalid
    on its group, and on :hover and :active. */
@@ -79,6 +79,7 @@
 
   &[data-readonly][data-checked] {
     --bark-radio-dot: var(--ui-foreground);
+    --bark-radio-edge: var(--ui-foreground);
   }
 
   &:hover:not([data-disabled], [data-readonly]) {
