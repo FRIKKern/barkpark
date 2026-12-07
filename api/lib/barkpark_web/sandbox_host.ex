@@ -42,6 +42,11 @@ defmodule BarkparkWeb.SandboxHost do
   """
 
   @label ~r/\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z/
+  # Final DNS label that WHATWG URL parsers treat as an IPv4 number ("ends in a
+  # number" checker: all ASCII digits, or `0x` followed by zero or more hex
+  # digits). Prefixing `<label>.media.` onto such a host produces an invalid
+  # browser URL (`ERR_INVALID_URL`).
+  @numeric_tld ~r/\A(?:[0-9]+|0x[0-9a-f]*)\z/
 
   @type match :: {:page, String.t()} | :parent | :other | :nomatch
 
@@ -72,6 +77,7 @@ defmodule BarkparkWeb.SandboxHost do
 
   defp derived do
     with host when is_binary(host) <- studio_host(),
+         true <- derivable_host?(host),
          t = "{label}.media." <> host,
          s when is_binary(s) <- suffix(t) do
       t
@@ -272,10 +278,43 @@ defmodule BarkparkWeb.SandboxHost do
 
   defp normalize(host), do: host |> String.downcase() |> String.trim_trailing(".")
 
-  # At least two labels, each a valid DNS label, so a template can never make
-  # the suffix a bare TLD (`{label}.com`) and swallow unrelated hosts.
+  # Reject IP literals (IPv4 dotted-quad/shorthand, bare or bracketed IPv6) and
+  # hosts whose final label is a WHATWG numeric/hex TLD before deriving
+  # `{label}.media.<host>`, so IP-literal deployments (e.g. embedded `PHX_HOST=127.0.0.1`)
+  # warn cleanly and leave the sandbox host family off.
+  defp derivable_host?(host) when is_binary(host) do
+    normalized = normalize(host)
+
+    normalized != "" and
+      not ip_literal?(normalized) and
+      not numeric_tld?(normalized |> String.split(".") |> List.last())
+  end
+
+  defp ip_literal?(host) when is_binary(host) do
+    candidate = host |> normalize() |> unwrap_brackets()
+    match?({:ok, _}, :inet.parse_address(String.to_charlist(candidate)))
+  end
+
+  defp unwrap_brackets("[" <> rest) do
+    if String.ends_with?(rest, "]"),
+      do: binary_part(rest, 0, byte_size(rest) - 1),
+      else: "[" <> rest
+  end
+
+  defp unwrap_brackets(host), do: host
+
+  defp numeric_tld?(label) when is_binary(label), do: Regex.match?(@numeric_tld, label)
+
+  # At least two labels, each a valid DNS label, and never an IP literal or a
+  # WHATWG numeric-ending suffix (`{label}.media.127.0.0.1`, `{label}.media.0x7f000001`),
+  # so a template can never make the suffix a bare TLD (`{label}.com`) or an
+  # invalid browser hostname.
   defp valid_suffix?(suffix) do
     labels = String.split(suffix, ".")
-    length(labels) >= 2 and Enum.all?(labels, &Regex.match?(@label, &1))
+
+    length(labels) >= 2 and
+      Enum.all?(labels, &Regex.match?(@label, &1)) and
+      not ip_literal?(suffix) and
+      not numeric_tld?(List.last(labels))
   end
 end

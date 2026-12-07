@@ -1,6 +1,7 @@
 defmodule BarkparkWeb.SandboxHostTest do
   @moduledoc "The sandbox host family matcher (`BarkparkWeb.SandboxHost`)."
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
 
   alias BarkparkWeb.SandboxHost
 
@@ -13,6 +14,14 @@ defmodule BarkparkWeb.SandboxHostTest do
     assert SandboxHost.suffix("{label}.com") == nil
     assert SandboxHost.suffix("media.{label}.example.com") == nil
     assert SandboxHost.suffix("{label}.bad_label.example.com") == nil
+    assert SandboxHost.suffix("{label}.media.127.0.0.1") == nil
+    assert SandboxHost.suffix("{label}.127.0.0.1") == nil
+    assert SandboxHost.suffix("{label}.media.10.0.0.1") == nil
+    assert SandboxHost.suffix("{label}.media.::1") == nil
+    assert SandboxHost.suffix("{label}.media.[::1]") == nil
+    assert SandboxHost.suffix("{label}.media.0x7f000001") == nil
+    assert SandboxHost.suffix("{label}.media.example.123") == nil
+    assert SandboxHost.suffix("{label}.media.127.0.0.1.nip.io") == "media.127.0.0.1.nip.io"
     assert SandboxHost.suffix(nil) == nil
   end
 
@@ -56,7 +65,19 @@ defmodule BarkparkWeb.SandboxHostTest do
 
   describe "validate!/3 (the boot check)" do
     test "a template that does not parse refuses the boot" do
-      for bad <- ["{LABEL}.media.x.com", "*.media.x.com", "{label}.com", "media.{label}.x.com"] do
+      for bad <- [
+            "{LABEL}.media.x.com",
+            "*.media.x.com",
+            "{label}.com",
+            "media.{label}.x.com",
+            "{label}.media.127.0.0.1",
+            "{label}.127.0.0.1",
+            "{label}.media.10.0.0.1",
+            "{label}.media.::1",
+            "{label}.media.[::1]",
+            "{label}.media.0x7f000001",
+            "{label}.media.example.123"
+          ] do
         assert_raise ArgumentError, ~r/not a host template/, fn ->
           SandboxHost.validate!(bad, "guerrilla.barkpark.cloud", [])
         end
@@ -97,6 +118,7 @@ defmodule BarkparkWeb.SandboxHostTest do
     setup do
       prior_env = System.get_env("BARKPARK_SANDBOX_HOST")
       prior_cfg = Application.fetch_env(:barkpark, :sandbox_host)
+      prior_endpoint = Application.get_env(:barkpark, BarkparkWeb.Endpoint)
 
       on_exit(fn ->
         if prior_env,
@@ -107,9 +129,17 @@ defmodule BarkparkWeb.SandboxHostTest do
           {:ok, v} -> Application.put_env(:barkpark, :sandbox_host, v)
           :error -> Application.delete_env(:barkpark, :sandbox_host)
         end
+
+        Application.put_env(:barkpark, BarkparkWeb.Endpoint, prior_endpoint)
       end)
 
       :ok
+    end
+
+    defp put_endpoint_host(host) do
+      endpoint = Application.get_env(:barkpark, BarkparkWeb.Endpoint, [])
+      url = endpoint |> Keyword.get(:url, []) |> Keyword.put(:host, host)
+      Application.put_env(:barkpark, BarkparkWeb.Endpoint, Keyword.put(endpoint, :url, url))
     end
 
     test "the env var wins, `off` turns it off, then config, then the endpoint host" do
@@ -133,6 +163,43 @@ defmodule BarkparkWeb.SandboxHostTest do
     test "boot_check! refuses an explicit template that does not parse" do
       System.put_env("BARKPARK_SANDBOX_HOST", "*.media.example.com")
       assert_raise ArgumentError, fn -> SandboxHost.boot_check!() end
+
+      System.put_env("BARKPARK_SANDBOX_HOST", "{label}.media.127.0.0.1")
+      assert_raise ArgumentError, ~r/not a host template/, fn -> SandboxHost.boot_check!() end
+    end
+
+    test "IP-literal and numeric-TLD endpoint hosts disable derived sandbox hosts and warn" do
+      System.delete_env("BARKPARK_SANDBOX_HOST")
+      Application.delete_env(:barkpark, :sandbox_host)
+
+      for host <- ["127.0.0.1", "10.0.0.1", "::1", "[::1]", "0x7f000001", "example.123"] do
+        put_endpoint_host(host)
+
+        assert SandboxHost.template() == nil, "expected nil template for PHX_HOST=#{host}"
+        assert SandboxHost.suffix() == nil, "expected nil suffix for PHX_HOST=#{host}"
+        assert SandboxHost.host_for("abc") == nil, "expected nil host_for for PHX_HOST=#{host}"
+
+        log =
+          capture_log(fn ->
+            assert SandboxHost.boot_check!() == nil
+          end)
+
+        assert log =~ "gives no usable sandbox host family",
+               "expected boot_check! warning for PHX_HOST=#{host}, got: #{inspect(log)}"
+      end
+    end
+
+    test "valid domain and localhost endpoint hosts derive the sandbox family" do
+      System.delete_env("BARKPARK_SANDBOX_HOST")
+      Application.delete_env(:barkpark, :sandbox_host)
+
+      for host <- ["localhost", "guerrilla.barkpark.cloud", "127.0.0.1.nip.io"] do
+        put_endpoint_host(host)
+
+        assert SandboxHost.template() == "{label}.media." <> host
+        assert SandboxHost.host_for("abc") == "abc.media." <> host
+        assert SandboxHost.boot_check!() == "{label}.media." <> host
+      end
     end
   end
 
