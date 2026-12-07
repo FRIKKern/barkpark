@@ -10,7 +10,7 @@ import { all, edit, each, esc, inDemo, lights, skinsSay } from './plants.mjs'
 // demo.mjs's lint refuses the word "style" spelled out: the plants spell it in two.
 const S = "const S = 'sty' + 'le'"
 const row = (d, html) => appendFileSync(join(d, 'example.html'), `<div data-demo-row>\n<span data-demo-label>Slider</span>\n${html}\n</div>\n`)
-export const withSlider = (d) => edit(join(d, 'part.json'), (s) => JSON.stringify({ ...JSON.parse(s), imports: [...JSON.parse(s).imports, '@ui-sdk/web/slider'] }, null, 2))
+export const withSlider = (d) => edit(join(d, 'part.json'), (s) => JSON.stringify({ ...JSON.parse(s), imports: [...JSON.parse(s).imports, 'slider'] }, null, 2))
 const said = (p) => JSON.stringify(p?.parts?.button ?? {})
 const has = (s) => (p) => said(p).includes(JSON.stringify(s).slice(1, -1))
 const STYLE_FAIL = /in a style attribute|carries a style attribute/

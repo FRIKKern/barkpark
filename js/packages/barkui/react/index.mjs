@@ -1,11 +1,11 @@
 // UI SDK's entries register their elements when a browser registry exists.
-import '@ui-sdk/web/button'
-import '@ui-sdk/web/field'
-import '@ui-sdk/web/input'
-import '@ui-sdk/web/select'
-import '@ui-sdk/web/dialog'
-import '@ui-sdk/web/menu'
-import '@ui-sdk/web/tabs'
+import '../sdk/action/button.mjs'
+import '../sdk/form/field.mjs'
+import '../sdk/form/input.mjs'
+import '../sdk/form/select.mjs'
+import '../sdk/overlay/dialog.mjs'
+import '../sdk/overlay/menu.mjs'
+import '../sdk/navigation/tabs.mjs'
 
 export {
   Button,
