@@ -40,9 +40,20 @@ function escapeRegExp(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Unicode-aware, so Norwegian words (blåbær, ærlig) stay whole. Built with
+// RegExp() because \p{…} and lookbehind postdate the ES2017 target.
+const NOT_WORD_CHARS = new RegExp("[^\\p{L}\\p{M}\\p{N}-]+", "u");
+const CANDIDATE_WORD = new RegExp("^\\p{L}[\\p{L}\\p{M}\\p{N}-]*$", "u");
+
 /** Split free text into lowercased word tokens (letters/digits/hyphen). */
 function words(text: string): string[] {
-  return text.toLowerCase().split(/[^a-z0-9-]+/).filter(Boolean);
+  return text.toLowerCase().split(NOT_WORD_CHARS).filter(Boolean);
+}
+
+/** True when `term` stands as a whole word in `text` (\b is ASCII-only). */
+function containsWord(text: string, term: string): boolean {
+  const edge = "[\\p{L}\\p{M}\\p{N}_]";
+  return new RegExp(`(?<!${edge})${escapeRegExp(term)}(?!${edge})`, "u").test(text);
 }
 
 export interface SuggestArgs {
@@ -80,14 +91,14 @@ export function suggestCorrection({
     .map((h) => `${h.title} ${h.excerpt ?? ""}`)
     .join(" ")
     .toLowerCase();
-  if (new RegExp(`\\b${escapeRegExp(term)}\\b`).test(resultText)) return null;
+  if (containsWord(resultText, term)) return null;
 
   // Candidate corrections, weighted: popular successful queries rank above
   // incidental words pulled from the result titles/excerpts.
   const candidates = new Map<string, number>();
   const consider = (w: string, weight: number) => {
     const k = w.toLowerCase();
-    if (k.length >= MIN_LEN && /^[a-z][a-z0-9-]*$/.test(k)) {
+    if (k.length >= MIN_LEN && CANDIDATE_WORD.test(k)) {
       candidates.set(k, Math.max(candidates.get(k) ?? 0, weight));
     }
   };

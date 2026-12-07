@@ -78,6 +78,28 @@ defmodule Barkpark.Content.CodelistsTest do
       # fra is the only translation; default chain (nob, eng) misses
       assert %{label: "Français"} = Codelists.lookup("onixedit", "onixedit:language", "fra")
     end
+
+    test "with no preferred match, the lowest language code wins in lookup/4 and tree/3" do
+      {:ok, _} =
+        Codelists.register("onixedit", "onixedit:fallback-order", %{
+          issue: "1",
+          values: [
+            %{
+              code: "X",
+              translations: [
+                %{language: "swe", label: "Svenska"},
+                %{language: "dan", label: "Dansk"}
+              ]
+            }
+          ]
+        })
+
+      assert %{label: "Dansk"} =
+               Codelists.lookup("onixedit", "onixedit:fallback-order", "X", languages: ["nob"])
+
+      assert [%{value: "X", label: "Dansk"}] =
+               Codelists.tree("onixedit", "onixedit:fallback-order", languages: ["nob"])
+    end
   end
 
   describe "tree/2 — hierarchical lookup" do

@@ -313,6 +313,22 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
 
       assert map_size(hd(content["tabs"])["col_widths"]) == max_col
     end
+
+    test "a customWidth=\"false\" default-width <col> run is skipped" do
+      # LibreOffice writes default-width runs like this one; only the
+      # resized column is stored.
+      {:ok, binary} = XlsxExport.to_binary(%{})
+
+      content =
+        binary
+        |> patch_cols(
+          ~s(<cols><col min="1" max="1025" width="11.5" customWidth="false"/>) <>
+            ~s(<col min="2" max="2" width="20" customWidth="true"/></cols>)
+        )
+        |> import!()
+
+      assert hd(content["tabs"])["col_widths"] == %{"2" => 140}
+    end
   end
 
   # Rebuild an exported package with a <cols> block spliced in before
@@ -592,6 +608,20 @@ defmodule Barkpark.Plugins.Sheets.XlsxRoundtripTest do
         |> import!()
 
       assert hd(content["tabs"])["row_heights"] == %{"2" => 40}
+    end
+
+    test "a LibreOffice customHeight=\"true\" row height imports; \"false\" drops" do
+      # xsd:boolean also spells true as "true", which LibreOffice writes.
+      binary =
+        [%Sheet{name: "H", rows: [["a"], ["b"]], row_heights: %{2 => 30}}]
+        |> write_xlsx()
+
+      spell = fn to -> rewrite_sheet1(binary, &String.replace(&1, ~s(customHeight="1"), to)) end
+      as_true = spell.(~s(customHeight="true"))
+      as_false = spell.(~s(customHeight="false"))
+
+      assert hd(import!(as_true)["tabs"])["row_heights"] == %{"2" => 40}
+      refute Map.has_key?(hd(import!(as_false)["tabs"]), "row_heights")
     end
   end
 

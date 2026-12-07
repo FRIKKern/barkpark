@@ -798,8 +798,10 @@ defmodule Barkpark.Content.Codelists do
   defp pick_translation(translations, languages) do
     by_language = Map.new(translations, &{&1.language, &1})
 
+    # Translations load with no ORDER BY, so the fallback takes the lowest
+    # language code rather than whatever row order Postgres returns.
     Enum.find_value(languages, fn lang -> Map.get(by_language, lang) end) ||
-      List.first(translations)
+      Enum.min_by(translations, & &1.language)
   end
 
   defp build_tree(values, translations_by_value, languages) do

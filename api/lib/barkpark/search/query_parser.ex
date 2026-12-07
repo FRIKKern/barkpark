@@ -17,7 +17,7 @@ defmodule Barkpark.Search.QueryParser do
 
   def parse(query) when is_binary(query) do
     raw = String.trim(query)
-    {phrases, rest} = extract_phrases(raw)
+    {phrases, phrase_excludes, rest} = extract_phrases(raw)
     tokens = tokenize(rest)
 
     {excludes, includes} =
@@ -26,9 +26,12 @@ defmodule Barkpark.Search.QueryParser do
         _ -> false
       end)
 
+    # A trailing `*` on an exclude is dropped: excludes match by substring, so
+    # `-draft*` already leaves out every `draft…` and a literal star never matches.
     excludes =
-      Enum.map(excludes, fn "-" <> t -> String.trim(t) end)
+      Enum.map(excludes, fn "-" <> t -> t |> String.trim() |> String.trim_trailing("*") end)
       |> Enum.reject(&(&1 == ""))
+      |> then(&(phrase_excludes ++ &1))
 
     {prefixes, terms} =
       Enum.map(includes, &String.trim/1)
@@ -66,19 +69,22 @@ defmodule Barkpark.Search.QueryParser do
     %{raw: raw, terms: [], phrases: [], excludes: [], prefixes: []}
   end
 
+  # A `-` that starts a token, right before the quote, makes the phrase an
+  # exclude: `-"press release"` leaves out that phrase rather than requiring it.
   defp extract_phrases(query) do
-    regex = ~r/"([^"]*)"/
+    regex = ~r/((?<!\S)-)?"([^"]*)"/
 
-    phrases =
+    {excluded, required} =
       Regex.scan(regex, query)
-      |> Enum.map(fn [_, phrase] -> String.trim(phrase) end)
-      |> Enum.reject(&(&1 == ""))
+      |> Enum.map(fn [_, dash, phrase] -> {dash == "-", String.trim(phrase)} end)
+      |> Enum.reject(fn {_, phrase} -> phrase == "" end)
+      |> Enum.split_with(fn {excluded?, _} -> excluded? end)
 
     rest =
       Regex.replace(regex, query, " ")
       |> String.trim()
 
-    {phrases, rest}
+    {Enum.map(required, &elem(&1, 1)), Enum.map(excluded, &elem(&1, 1)), rest}
   end
 
   defp tokenize(rest) do

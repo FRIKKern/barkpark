@@ -31,6 +31,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
   alias BarkparkWeb.Studio.StudioLive.MergedRows
   alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper, WallText}
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @doc false
   def maybe_open_shares(socket, %{"shares" => "open"}) do
@@ -655,6 +656,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             editor_doc: saved_doc,
             editor_is_draft: Content.draft?(saved_doc.doc_id),
             editor_form: form,
+            desk_row_tags: nil,
             save_status: "Saved",
             # Kept when a hold puts its own status over "Saved" (`DocUndo`).
             editor_write_landed: true,
@@ -1521,41 +1523,6 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     Path.field_at(fields, path, socket.assigns[:editor_form] || %{})
   end
 
-  # THE EDITOR CLAMP FOR A NON-EDITING VIEWER (task-df2ea2e004ff4caf).
-  #
-  # `PaneBuilder` builds the editor straight off the stored `%Document{}`:
-  # `doc` and `form` (`Content.doc_to_form/2`) carry every field, private ones
-  # included. An anonymous mount of a `:docs`-shared desk grades `:share_read`
-  # and gets the FULL Studio UI, so a `private` / `owner_only` / `readable_by`
-  # field rendered into the form for anyone holding the share — while the same
-  # document through the share's JSON door was redacted.
-  #
-  # Same predicate as the paper reader clamp (`Paper.write_denied?/1`): a
-  # socket the write tier denies is a viewer, and its document goes through the
-  # one field-visibility chokepoint (`Envelope.redact/4`) before the form is
-  # derived from it. A write-capable socket keeps the raw read, because an
-  # editor's form must hold every field it will save back.
-  defp redact_editor_for_viewer(%{doc: %{} = doc} = editor, socket) do
-    if Paper.write_denied?(socket) do
-      schema = editor[:schema]
-
-      content =
-        Content.Envelope.redact(
-          doc.content || %{},
-          schema,
-          Content.CallerContext.from_conn(socket),
-          Map.get(doc, :owner_id)
-        )
-
-      doc = %{doc | content: content}
-      %{editor | doc: doc, form: (schema && Content.doc_to_form(doc, schema)) || %{}}
-    else
-      editor
-    end
-  end
-
-  defp redact_editor_for_viewer(editor, _socket), do: editor
-
   @doc """
   The document types an internal link in a Portable Text body of `schema` may
   point at (task-088575052b459f3e): the `to` of the `internalLink` reference on
@@ -1622,7 +1589,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         PaneBuilder.build(socket.assigns.dataset, socket.assigns.nav_path, build_opts ++ desk)
       end)
 
-    editor = editor |> NewDoc.editor(socket) |> redact_editor_for_viewer(socket)
+    # A viewer's editor is drawn redacted (`ViewerClamp`, task-df2ea2e004ff4caf).
+    editor = editor |> NewDoc.editor(socket) |> ViewerClamp.editor(socket)
 
     # A content plugin's schema chrome reads in the Studio language
     # (task-0ded99e28e620ba5), and a list of one plain member reads as it.

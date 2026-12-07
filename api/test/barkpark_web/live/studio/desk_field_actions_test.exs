@@ -359,5 +359,12 @@ defmodule BarkparkWeb.Studio.DeskFieldActionsTest do
       assert FieldClip.as_text(%{"_type" => "x", "b" => 2, "a" => ["one", nil, %{"c" => true}]}) ==
                "one, true, 2"
     end
+
+    test "the words write a whole float as its digits, not 1.5e3" do
+      assert FieldClip.as_text(1500.0) == "1500"
+      assert FieldClip.as_text(%{w: 2.0, h: 1.5}) == "1.5, 2"
+      assert FieldClip.as_text(0.1) == "0.1"
+      assert FieldClip.as_text([3, 2.5e20]) == "3, 2.5e20"
+    end
   end
 end

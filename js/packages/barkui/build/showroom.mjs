@@ -62,7 +62,7 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
   writeFileSync(join(out, 'reference.html'), '<!doctype html><html><head><link rel="stylesheet" href="fonts/fonts.css"></head><body></body></html>\n')
 
   const layered = [
-    '@layer ui-sdk, bark-base, bark-parts, bark-focus;',
+    '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
     readFileSync(join(uiSdkDir, 'browser', 'web.css'), 'utf8'),
     readFileSync(join(root, 'css', 'base.css'), 'utf8'),
     ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`),

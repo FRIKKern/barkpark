@@ -193,8 +193,18 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
       assert Fmt.num_format("currency", "EUR") == "€#,##0.00"
       assert Fmt.num_format("currency", "GBP") == "£#,##0.00"
       assert Fmt.num_format("currency", "NOK") == "#,##0.00\" kr\""
-      assert Fmt.num_format("currency", "SEK") == "#,##0.00\" kr\""
-      assert Fmt.num_format("currency", "DKK") == "#,##0.00\" kr\""
+      assert Fmt.num_format("currency", "SEK") == "#,##0.00 [$kr-41D]"
+      assert Fmt.num_format("currency", "DKK") == "#,##0.00 [$kr-406]"
+    end
+
+    test "currency_code/1 reads each export format back to its own code" do
+      for code <- Fmt.currency_codes() -- ["USD"] do
+        assert Fmt.currency_code(Fmt.num_format("currency", code)) == code
+      end
+
+      assert Fmt.currency_code("$#,##0.00") == nil
+      assert Fmt.currency_code("[$kr-414] #,##0.00") == "NOK"
+      assert Fmt.currency_code(nil) == nil
     end
 
     test "nil / unrecognized cur is the pre-existing canonical $ format" do
@@ -225,6 +235,9 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
       assert Fmt.classify(10, %{}) == "percent"
       assert Fmt.classify(14, %{}) == "date"
       assert Fmt.classify(22, %{}) == "datetime"
+      assert Fmt.classify(41, %{}) == "thousands"
+      assert Fmt.classify(42, %{}) == "currency"
+      assert Fmt.classify(43, %{}) == "thousands"
       assert Fmt.classify(44, %{}) == "currency"
     end
 
@@ -274,6 +287,18 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
       assert Fmt.classify_format("[$kr-414] #,##0.00") == "currency"
     end
 
+    test "a bare [$-xxxx] locale tag is not a currency symbol" do
+      assert Fmt.classify_format("[$-409]mmmm d, yyyy") == "date"
+      assert Fmt.classify_format("[$-F800]dddd, mmmm dd, yyyy") == "date"
+      assert Fmt.classify_format("[$kr-414] #,##0.00") == "currency"
+      assert Fmt.classify_format("[$$-409]#,##0.00") == "currency"
+    end
+
+    test "scientific format → nil (general)" do
+      assert Fmt.classify_format("0.00E+00") == nil
+      assert Fmt.classify_format("##0.0E-0") == nil
+    end
+
     test "bracket color prefix [Red] does not misclassify as date; 0.00 still → fixed" do
       assert Fmt.classify_format("[Red]0.00") == "fixed"
     end
@@ -287,6 +312,19 @@ defmodule Barkpark.Plugins.Sheets.FmtTest do
     test "time-only (h but no y/d) → datetime (model has no time-only type)" do
       assert Fmt.classify_format("hh:mm") == "datetime"
       assert Fmt.classify_format("h:mm:ss") == "datetime"
+    end
+
+    test "elapsed [h]/[m]/[s] sections and mm:ss read as time → datetime" do
+      assert Fmt.classify_format("[h]:mm") == "datetime"
+      assert Fmt.classify_format("[h]:mm:ss") == "datetime"
+      assert Fmt.classify_format("mm:ss") == "datetime"
+      assert Fmt.classify_format("[mm]:ss") == "datetime"
+      assert Fmt.classify_format("[Red]0.00") == "fixed"
+      assert Fmt.classify_format("0.00E+00") == nil
+    end
+
+    test "custom [h]:mm:ss classifies the same as builtin id 46" do
+      assert Fmt.classify(164, %{"164" => "[h]:mm:ss"}) == Fmt.classify(46, %{})
     end
 
     test "thousands detected via #,## pattern" do

@@ -256,4 +256,55 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridDataTest do
       assert socket.assigns.cf_styles == %{{1, 1} => %{"bg" => "#ff0000"}}
     end
   end
+
+  describe "derive_grid/1 merges under a filter" do
+    # A1:A3 merged; column B drives the filter (B > 3).
+    defp merged(b1, b2, b3) do
+      %{
+        "tabs" => [
+          %{
+            "name" => "S",
+            "cells" => %{
+              "A1" => %{"v" => "m"},
+              "B1" => %{"v" => b1},
+              "B2" => %{"v" => b2},
+              "B3" => %{"v" => b3}
+            },
+            "merges" => ["A1:A3"]
+          }
+        ]
+      }
+    end
+
+    @gt3 %{filters: %{2 => %{"op" => "gt", "value" => 3}}}
+
+    test "a hidden row inside the merge shrinks the rowspan to the visible rows" do
+      socket = derive(merged(5, 1, 9), @gt3)
+
+      assert socket.assigns.visible_rows |> Enum.take(2) == [1, 3]
+      assert socket.assigns.spans[{1, 1}] == {1, 2}
+      assert MapSet.member?(socket.assigns.covered, {1, 3})
+    end
+
+    test "a hidden anchor row frees the merge's covered cells on visible rows" do
+      socket = derive(merged(1, 5, 9), @gt3)
+
+      assert socket.assigns.visible_rows |> Enum.take(2) == [2, 3]
+      refute Map.has_key?(socket.assigns.spans, {1, 1})
+
+      for r <- socket.assigns.visible_rows,
+          do: refute(MapSet.member?(socket.assigns.covered, {1, r}))
+    end
+
+    test "an unfiltered grid keeps the full merge output" do
+      content = merged(1, 5, 9)
+      socket = derive(content)
+      [tab] = content["tabs"]
+
+      assert {socket.assigns.spans, socket.assigns.covered} ==
+               GridData.merge_maps(tab, socket.assigns.cols, socket.assigns.rows)
+
+      assert socket.assigns.spans[{1, 1}] == {1, 3}
+    end
+  end
 end

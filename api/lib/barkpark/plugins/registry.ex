@@ -477,6 +477,9 @@ defmodule Barkpark.Plugins.Registry do
   @spec collect_content_renderer(String.t(), map(), map()) :: {:ok, iodata()} | :none
   defdelegate collect_content_renderer(doc_type, content, ctx \\ %{}), to: PluginCallbacks
 
+  @spec collect_sandbox_host_handler() :: module() | nil
+  defdelegate collect_sandbox_host_handler, to: PluginCallbacks
+
   @spec collect_test_connection(plugin_name :: String.t() | atom(), settings :: map()) ::
           Barkpark.Plugin.test_connection_result() | {:error, :plugin_not_found}
   defdelegate collect_test_connection(plugin_name, settings), to: PluginCallbacks

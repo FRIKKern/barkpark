@@ -23,7 +23,7 @@ func wrapLines(s string, width int) []string {
 }
 
 // ── heading ─────────────────────────────────────────────────────────────────
-// Mirrors compose_block(heading) + heading_style/2. Level clamps to 1..3.
+// Mirrors compose_block(heading) + heading_style/2. Levels 4..6 draw as L3.
 // L1: uppercase + the heading style + an underline hairline rule beneath.
 // L2: bold accent. L3: bold dim. (Terminal "size" = weight/case/rule.)
 type headingRenderer struct{ ir InlineRenderer }
@@ -59,13 +59,19 @@ func (h headingRenderer) Render(b Block, ctx RenderCtx) []string {
 	return lines
 }
 
-// headingLevel clamps to 1..3, defaulting to 2 (matches heading_level/1).
+// headingLevel maps a heading's level onto the terminal's three styles. The
+// web render keeps 1..6 (compose.ex heading_level/1); here 4..6 share the L3
+// style so they never draw louder than an L3 above them. Anything else falls
+// back to 2, as heading_level/1 does.
 func headingLevel(m map[string]any) int {
 	l := attrInt(m, "level", 2)
-	if l < 1 || l > 3 {
-		return 2
+	switch {
+	case l >= 1 && l <= 3:
+		return l
+	case l >= 4 && l <= 6:
+		return 3
 	}
-	return l
+	return 2
 }
 
 // ── paragraph ─────────────────────────────────────────────────────────────────
@@ -74,33 +80,60 @@ func headingLevel(m map[string]any) int {
 type paragraphRenderer struct{ ir InlineRenderer }
 
 func (p paragraphRenderer) Render(b Block, ctx RenderCtx) []string {
-	content := attrSlice(b.Attrs, "content")
-	if len(content) == 0 {
-		if text, ok := b.Attrs["text"].(string); ok {
-			content = []any{text}
-		}
-	}
-	inline := p.ir.Inline(content, ctx)
+	inline := p.ir.Inline(proseContent(b.Attrs), ctx)
 	if inline == "" {
 		return nil
 	}
 	return wrapLines(inline, ctx.Width)
 }
 
+// proseContent is the inline body paragraph, ingress and pullquote share,
+// as the web's paragraph_inline does: a non-empty `content` array first, else a
+// non-blank string `text` as one run, else nothing.
+func proseContent(attrs map[string]any) []any {
+	if content := attrSlice(attrs, "content"); len(content) > 0 {
+		return content
+	}
+	if text, ok := attrs["text"].(string); ok && text != "" {
+		return []any{text}
+	}
+	return nil
+}
+
+// blankInline reports whether rendered inline output shows no visible text:
+// empty or only Unicode White_Space once the styling escapes are gone. It is
+// the terminal twin of walk.ex's blank_paragraph_children?/1, which drops a
+// role paragraph (eyebrow, byline, ingress, pullquote) whose text trims to "".
+func blankInline(s string) bool {
+	return strings.TrimSpace(ansi.Strip(s)) == ""
+}
+
 // ── list ──────────────────────────────────────────────────────────────────────
 // Mirrors the email-branch list compose: per item a literal prefix ("N. " when
 // ordered, "• " otherwise) + the inline-rendered item, with a HANGING INDENT so
 // wrapped continuation lines align under the item text rather than the bullet.
+// A checklist (`task` true) draws "☐ " or "☑ " instead, never a number, and a
+// done item's text dim and struck through, as walk.ex's email list_item does.
 type listRenderer struct{ ir InlineRenderer }
 
 func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 	ordered := attrBool(b.Attrs, "ordered") || b.Type == "ordered-list" || b.Type == "numbered_list"
+	task := attrBool(b.Attrs, "task")
 	items := attrSlice(b.Attrs, "items")
 	start := listStart(b.Attrs)
 	var out []string
 	for i, item := range items {
 		prefix := "• "
-		if ordered {
+		done := false
+		switch {
+		case task:
+			record, _ := item.(map[string]any)
+			done = attrBool(record, "checked")
+			prefix = "☐ "
+			if done {
+				prefix = "☑ "
+			}
+		case ordered:
 			prefix = itoa(start+i) + ". "
 		}
 		indent := lipgloss.Width(prefix)
@@ -111,6 +144,9 @@ func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 		styled := lr.ir.Inline(itemNodes(item), ctx)
 		wrapped := wrapLines(styled, bodyWidth)
 		for j, line := range wrapped {
+			if done {
+				line = restyleLine(line, ctx.Theme.Dim.Strikethrough(true))
+			}
 			if j == 0 {
 				out = append(out, ctx.Theme.Dim.Render(prefix)+line)
 			} else {
@@ -149,6 +185,18 @@ func (lr listRenderer) Render(b Block, ctx RenderCtx) []string {
 		return []string{""}
 	}
 	return out
+}
+
+// restyleLine draws an already-styled line in st. st opens the line and opens
+// again after every SGR reset an inner run ends with, so a marked run inside a
+// done checklist item stays struck through. A profile that draws no styles
+// renders st as nothing, and the line comes back as it was.
+func restyleLine(line string, st lipgloss.Style) string {
+	open, end, ok := strings.Cut(st.Render("x"), "x")
+	if !ok || open == "" {
+		return line
+	}
+	return open + strings.ReplaceAll(line, "\x1b[0m", "\x1b[0m"+open) + end
 }
 
 // listStart is an ordered list's first number: the block's integer `start`, else
@@ -270,8 +318,14 @@ func decodeInlineJSON(s string) ([]any, bool) {
 // Mirrors compose_block(callout) + the walk callout/3: a left-bar "▌ " + tinted
 // body per tone (info/success/warning/danger/neutral), with an optional bold
 // title run-in. Children render at ctx.Width-4 (bar + space + trailing room);
-// below MinWidth the chrome is dropped and the body renders flat.
-type calloutRenderer struct{ ir InlineRenderer }
+// below MinWidth the chrome is dropped and the body renders flat. After the
+// first line come the blocks of slots.body, each through the registry behind
+// the same bar (Render.Callout.compose/2); with a body, an empty first line is
+// left out. The callout holds a Registry back-reference like card.
+type calloutRenderer struct {
+	ir  InlineRenderer
+	reg *Registry
+}
 
 func (cr calloutRenderer) Render(b Block, ctx RenderCtx) []string {
 	tone := attrStrDefault(b.Attrs, "tone", "info")
@@ -292,18 +346,40 @@ func (cr calloutRenderer) Render(b Block, ctx RenderCtx) []string {
 	head.WriteString(cr.ir.Inline(content, ctx))
 	body := head.String()
 
+	var bodyBlocks []Block
+	if cr.reg != nil {
+		bodyBlocks = slotBlocks(cardSlots(b.Attrs)["body"])
+	}
+	// The web render drops the empty first line when a body exists.
+	showHead := len(bodyBlocks) == 0 || ansi.Strip(body) != ""
+
 	const chrome = 4 // "▌ " bar (2) + breathing room (2)
 	inner := ctx.Width - chrome
 	if inner < MinWidth {
 		// Drop the box; render the tinted body flat at full width.
-		styled := bodyStyle.Render(ansi.Strip(body)) // re-tint, drop nested styles
-		return wrapLines(styled, ctx.Width)
+		var out []string
+		if showHead {
+			styled := bodyStyle.Render(ansi.Strip(body)) // re-tint, drop nested styles
+			out = wrapLines(styled, ctx.Width)
+		}
+		childCtx := ctx.Deeper()
+		for _, blk := range bodyBlocks {
+			out = append(out, cr.reg.Render(blk, childCtx)...)
+		}
+		return out
 	}
 
-	wrapped := wrapLines(body, inner)
+	var lines []string
+	if showHead {
+		lines = wrapLines(body, inner)
+	}
+	childCtx := ctx.Deeper().WithWidth(inner)
+	for _, blk := range bodyBlocks {
+		lines = append(lines, cr.reg.Render(blk, childCtx)...)
+	}
 	bar := barStyle.Render("▌")
-	out := make([]string, 0, len(wrapped))
-	for _, line := range wrapped {
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
 		out = append(out, bar+" "+line)
 	}
 	return out

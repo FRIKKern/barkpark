@@ -269,6 +269,73 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "editions" do
+    @edition_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "a second revised edition writes EditionType REV and EditionNumber 2 in XSD order and passes the XSD" do
+      doc =
+        @edition_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("editionType", "REV")
+        |> Map.put("editionNumber", "2")
+        |> Map.put("editionVersionNumber", "1")
+        |> Map.put("editionStatement", "Second edition, revised")
+        |> Map.put("languages", [%{"languageRole" => "01", "languageCode" => "nob"}])
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<EditionType>REV</EditionType><EditionNumber>2</EditionNumber>" <>
+                 "<EditionVersionNumber>1</EditionVersionNumber>" <>
+                 "<EditionStatement>Second edition, revised</EditionStatement>"
+
+      at = fn tag -> bin |> :binary.match(tag) |> elem(0) end
+      {last_contributor, _} = bin |> :binary.matches("</Contributor>") |> List.last()
+
+      assert last_contributor < at.("<EditionType>")
+      assert at.("</EditionStatement>") < at.("<Language>")
+      refute bin =~ "<NoEdition"
+    end
+
+    test "noEdition true writes NoEdition and passes the XSD" do
+      doc =
+        @edition_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("noEdition", true)
+
+      assert {:ok, bin} = Export.to_string(doc)
+
+      assert bin =~ "<NoEdition/>"
+      refute bin =~ "<EditionType>"
+      refute bin =~ "<EditionNumber>"
+    end
+
+    test "a version number without an edition number is skipped" do
+      bin = descriptive_detail_xml(Map.put(minimal_book(), "editionVersionNumber", "3"))
+
+      refute bin =~ "<EditionVersionNumber>"
+    end
+
+    test "an unknown list-21 edition type refuses with invalid_code" do
+      doc = Map.put(minimal_book(), "editionType", "XXX")
+
+      assert {:error, {:invalid_code, detail}} = Export.to_iodata(doc)
+      assert detail["codelist"] == "edition_type"
+      assert detail["code"] == "XXX"
+    end
+
+    test "no edition fields write nothing" do
+      bin = descriptive_detail_xml(minimal_book())
+
+      refute bin =~ "Edition"
+    end
+  end
+
   describe "languages and extents" do
     @full_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
 
@@ -317,6 +384,183 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
     end
   end
 
+  describe "product form features" do
+    @feature_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "ProductFormFeature sits right after ProductFormDetail and passes the XSD" do
+      doc =
+        @feature_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("productFormFeatures", [
+          %{"productFormFeatureType" => "09", "productFormFeatureValue" => "52"},
+          %{
+            "productFormFeatureType" => "15",
+            "productFormFeatureValue" => "101A",
+            "productFormFeatureDescription" => "EPUB 3"
+          }
+        ])
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<ProductFormDetail>B102</ProductFormDetail>" <>
+                 "<ProductFormFeature><ProductFormFeatureType>09</ProductFormFeatureType>" <>
+                 "<ProductFormFeatureValue>52</ProductFormFeatureValue></ProductFormFeature>" <>
+                 "<ProductFormFeature><ProductFormFeatureType>15</ProductFormFeatureType>" <>
+                 "<ProductFormFeatureValue>101A</ProductFormFeatureValue>" <>
+                 "<ProductFormFeatureDescription>EPUB 3</ProductFormFeatureDescription>" <>
+                 "</ProductFormFeature><TitleDetail>"
+    end
+
+    test "a feature with no type is skipped" do
+      doc =
+        Map.put(minimal_book(), "productFormFeatures", [
+          %{"productFormFeatureValue" => "52"},
+          %{"productFormFeatureType" => "", "productFormFeatureDescription" => "Large print"}
+        ])
+
+      refute descriptive_detail_xml(doc) =~ "<ProductFormFeature"
+    end
+  end
+
+  describe "e-book technical protection and usage constraints" do
+    @epub_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "a watermarked e-book with a 10 percent print limit sits before TitleDetail and passes the XSD" do
+      doc =
+        @epub_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.merge(%{
+          "productForm" => "ED",
+          "productFormDetail" => "E101",
+          "epubTechnicalProtection" => "02",
+          "epubUsageConstraints" => [
+            %{
+              "epubUsageType" => "02",
+              "epubUsageStatus" => "02",
+              "epubUsageLimit" => %{"quantity" => "10", "epubUsageUnit" => "05"}
+            },
+            %{"epubUsageType" => "06", "epubUsageStatus" => "03"}
+          ]
+        })
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<ProductFormDetail>E101</ProductFormDetail>" <>
+                 "<EpubTechnicalProtection>02</EpubTechnicalProtection>" <>
+                 "<EpubUsageConstraint><EpubUsageType>02</EpubUsageType>" <>
+                 "<EpubUsageStatus>02</EpubUsageStatus>" <>
+                 "<EpubUsageLimit><Quantity>10</Quantity><EpubUsageUnit>05</EpubUsageUnit>" <>
+                 "</EpubUsageLimit></EpubUsageConstraint>" <>
+                 "<EpubUsageConstraint><EpubUsageType>06</EpubUsageType>" <>
+                 "<EpubUsageStatus>03</EpubUsageStatus></EpubUsageConstraint><TitleDetail>"
+    end
+
+    test "a constraint without a status and a limit without a unit are skipped" do
+      doc =
+        Map.put(minimal_book(), "epubUsageConstraints", [
+          %{"epubUsageType" => "02"},
+          %{
+            "epubUsageType" => "06",
+            "epubUsageStatus" => "02",
+            "epubUsageLimit" => %{"quantity" => "3"}
+          }
+        ])
+
+      xml = descriptive_detail_xml(doc)
+
+      assert xml =~ "<EpubUsageType>06</EpubUsageType>"
+      refute xml =~ "<EpubUsageType>02</EpubUsageType>"
+      refute xml =~ "<EpubUsageLimit"
+    end
+  end
+
+  describe "audiences" do
+    @audience_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "audience code, age range and description follow Subject in XSD order and pass the XSD" do
+      doc =
+        @audience_book_path
+        |> File.read!()
+        |> Jason.decode!()
+        |> Map.put("audienceCodes", [%{"audienceCodeType" => "01", "audienceCodeValue" => "01"}])
+        |> Map.put("audienceRanges", [
+          %{
+            "audienceRangeQualifier" => "17",
+            "audienceRangePrecision" => "03",
+            "audienceRangeValue" => "6"
+          },
+          %{
+            "audienceRangeQualifier" => "17",
+            "audienceRangePrecision" => "04",
+            "audienceRangeValue" => "9"
+          }
+        ])
+        |> Map.put("audienceDescription", "Children learning to read")
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(doc)
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<Audience><AudienceCodeType>01</AudienceCodeType>" <>
+                 "<AudienceCodeValue>01</AudienceCodeValue></Audience>"
+
+      assert flat =~
+               "<AudienceRange><AudienceRangeQualifier>17</AudienceRangeQualifier>" <>
+                 "<AudienceRangePrecision>03</AudienceRangePrecision><AudienceRangeValue>6</AudienceRangeValue>" <>
+                 "<AudienceRangePrecision>04</AudienceRangePrecision><AudienceRangeValue>9</AudienceRangeValue>" <>
+                 "</AudienceRange>"
+
+      assert flat =~ "<AudienceDescription>Children learning to read</AudienceDescription>"
+
+      at = fn tag -> bin |> :binary.match(tag) |> elem(0) end
+      {last_subject, _} = bin |> :binary.matches("</Subject>") |> List.last()
+
+      assert last_subject < at.("<Audience>")
+      assert at.("<Audience>") < at.("<AudienceRange>")
+      assert at.("<AudienceRange>") < at.("<AudienceDescription>")
+      assert at.("</AudienceDescription>") < at.("</DescriptiveDetail>")
+    end
+
+    test "an unknown list-29 audience code type refuses with invalid_code" do
+      doc =
+        Map.put(minimal_book(), "audienceCodes", [
+          %{"audienceCodeType" => "99", "audienceCodeValue" => "01"}
+        ])
+
+      assert {:error, {:invalid_code, detail}} = Export.to_iodata(doc)
+      assert detail["codelist"] == "audience_code_type"
+      assert detail["code"] == "99"
+    end
+
+    test "type 01 resolves its value through list 28" do
+      doc =
+        Map.put(minimal_book(), "audienceCodes", [
+          %{"audienceCodeType" => "01", "audienceCodeValue" => "99"}
+        ])
+
+      assert {:error, {:invalid_code, detail}} = Export.to_iodata(doc)
+      assert detail["codelist"] == "audience_code_value"
+    end
+
+    test "no audience fields emit no audience elements" do
+      bin = descriptive_detail_xml(minimal_book())
+
+      refute bin =~ "<Audience"
+    end
+  end
+
   describe "informal xmllint sanity (formal XSD gate is WI5)" do
     @tag :xmllint
     test "minimal-book ONIXMessage is well-formed per xmllint --noout" do
@@ -355,6 +599,47 @@ defmodule Barkpark.Plugins.OnixEdit.Export.DescriptiveDetailTest do
           {output, exit_code} = System.cmd(bin_path, ["--noout", path], stderr_to_stdout: true)
           assert exit_code == 0, "xmllint --noout failed: " <> output
       end
+    end
+  end
+
+  describe "contributor name identifiers" do
+    @isni_book_path Path.expand("../../../../fixtures/onix/full-book.json", __DIR__)
+
+    test "an ISNI writes NameType and NameIdentifier after ContributorRole, before PersonName, and passes the XSD" do
+      book = @isni_book_path |> File.read!() |> Jason.decode!()
+      [first | rest] = book["contributors"]
+
+      first =
+        Map.merge(first, %{
+          "nameType" => "00",
+          "nameIdentifiers" => [%{"nameIdType" => "16", "idValue" => "0000000121032683"}]
+        })
+
+      # Export.to_string validates against the ONIX 3.0 XSD before it returns :ok.
+      assert {:ok, bin} = Export.to_string(Map.put(book, "contributors", [first | rest]))
+
+      flat = String.replace(bin, ~r/>\s+</, "><")
+
+      assert flat =~
+               "<ContributorRole>A01</ContributorRole><NameType>00</NameType>" <>
+                 "<NameIdentifier><NameIDType>16</NameIDType>" <>
+                 "<IDValue>0000000121032683</IDValue></NameIdentifier>" <>
+                 "<PersonName>Knut Hamsun</PersonName>"
+    end
+
+    test "an identifier without a type or a value is skipped" do
+      [contributor] = minimal_book()["contributors"]
+
+      contributor =
+        Map.put(contributor, "nameIdentifiers", [
+          %{"nameIdType" => "16"},
+          %{"idValue" => "0000000121032683"}
+        ])
+
+      bin = descriptive_detail_xml(Map.put(minimal_book(), "contributors", [contributor]))
+
+      refute bin =~ "<NameIdentifier>"
+      refute bin =~ "<NameType>"
     end
   end
 end

@@ -1,5 +1,7 @@
 package pdrender
 
+import "strings"
+
 // ── blockquote ─────────────────────────────────────────────────────────
 // Mirrors compose_block(blockquote) (compose.ex): a semantic attributed
 // quotation, distinct from `pullquote`. The body reads a `content` inline
@@ -44,22 +46,30 @@ func (br blockquoteRenderer) Render(b Block, ctx RenderCtx) []string {
 
 // blockquoteNodes picks the quote body: a `content` inline-node array when
 // present, else a bare `text` string wrapped as one node (the paragraph/heading
-// authoring shape). nil → the empty state.
+// authoring shape). Only a string `text` counts, as paragraph_inline/1 takes
+// only a binary: a numeric `text` is no body. nil → the empty state.
 func blockquoteNodes(m map[string]any) []any {
 	if c := attrSlice(m, "content"); len(c) > 0 {
 		return c
 	}
-	if t := attrStr(m, "text"); t != "" {
+	if t, ok := m["text"].(string); ok && t != "" {
 		return []any{t}
 	}
 	return nil
 }
 
-// blockquoteCite reads the optional attribution — `cite` preferred, then
-// `attribution`. Empty when neither is a non-blank string.
+// blockquoteCite mirrors blockquote_cite/1 (compose.ex): take `cite ||
+// attribution` (Elixir `||` skips only nil and false, so a `cite` of "" wins
+// over `attribution`), then keep it only when it is a non-blank string. A
+// number, a blank string or anything else gives "" — no dangling dash line.
 func blockquoteCite(m map[string]any) string {
-	if c := attrStr(m, "cite"); c != "" {
-		return c
+	v := m["cite"]
+	if v == nil || v == false {
+		v = m["attribution"]
 	}
-	return attrStr(m, "attribution")
+	s, ok := v.(string)
+	if !ok || strings.TrimSpace(s) == "" {
+		return ""
+	}
+	return s
 }

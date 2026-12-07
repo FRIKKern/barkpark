@@ -43,7 +43,7 @@ import (
 type paperDocCache struct {
 	ds *DataStore
 
-	// pages memoises one QueryResult per type for the cache's lifetime.
+	// pages memoises one QueryPage per type for the cache's lifetime.
 	pages map[string]paperCachedPage
 
 	// index is the id→doc map shared by paperValueResolver and paperRefResolver,
@@ -94,8 +94,12 @@ func (c *paperDocCache) page(typeName string) ([]Doc, bool) {
 	if p, ok := c.pages[typeName]; ok {
 		return p.docs, p.failed
 	}
-	docs, outcome := c.ds.QueryResult(typeName, "")
-	p := paperCachedPage{docs: docs, failed: outcome.Failed()}
+	// QueryResult sends no limit, so the server's 100-row default page used to
+	// apply and a reference past row 100 rendered as a plain miss. Ask for
+	// docListMax rows instead; a page that still has more is an incomplete
+	// read, so a miss against it raises the pane's incomplete-render notice.
+	docs, hasMore, outcome := c.ds.QueryPage(typeName, "", docListMax, nil)
+	p := paperCachedPage{docs: docs, failed: outcome.Failed() || hasMore}
 	if c.pages == nil {
 		c.pages = map[string]paperCachedPage{}
 	}

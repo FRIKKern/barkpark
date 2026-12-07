@@ -81,6 +81,24 @@ defmodule Barkpark.Quiz.ContentTest do
       assert tl.("-5") == 20
       assert tl.(nil) == 20
       assert tl.(%{"seconds" => 30}) == 20
+      assert tl.(3600) == 3600
+      assert tl.(10_000_000) == 20
+      assert tl.("10000000") == 20
+      assert tl.(3600.5) == 20
+    end
+
+    test "only a choice whose correct is boolean true is the answer" do
+      content = %{
+        "choices" => [
+          %{"id" => "a", "label" => "Oslo", "correct" => "false"},
+          %{"id" => "b", "label" => "Bergen", "correct" => true}
+        ]
+      }
+
+      assert Content.to_question(content, "q").answer == "b"
+
+      content = %{"choices" => [%{"id" => "a", "label" => "Oslo", "correct" => "true"}]}
+      assert Content.to_question(content, "q").answer == nil
     end
 
     test "uses title when prompt is absent" do

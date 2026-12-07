@@ -62,6 +62,7 @@
 
   &[data-invalid] {
     border-color: var(--bark-danger-text);
+    --bark-corner-edge: var(--bark-danger-text);
   }
 
   &[data-disabled] {

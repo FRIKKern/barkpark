@@ -23,6 +23,7 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
   @button ~s(#{@pane} .pane-header button.validation-btn[aria-label="Validation"])
   @panel ~s(#{@pane} aside.inspector.validation[aria-label="Validation"])
   @publish ~s(#{@pane} .doc-footer button[data-desk-publish])
+  @tip ~s(#{@pane} .doc-footer span.publish-tip)
   @inspect_param "inspect=sanity%2Fstructure%2Fvalidation"
   @blocked "There are validation errors that need to be fixed before this document can be published"
 
@@ -69,6 +70,12 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
               "type" => "number",
               "group" => "meta",
               "validation" => %{"min" => 0, "max" => 5}
+            },
+            %{
+              "name" => "summary",
+              "title" => "Summary",
+              "type" => "string",
+              "group" => ["meta", "content"]
             },
             %{
               "name" => "limit",
@@ -265,6 +272,16 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     assert_push_event(view, "desk-goto-field", %{path: "rating", item: nil})
   end
 
+  # Summary is in Meta first and in Content too: the Content tab it opens
+  # on is one of its groups, so the tab stays (rating, only in Meta, moves).
+  test "a reload with path= for a field also in the shown group keeps the tab", c do
+    view = open(c, draft(c, "reload-multi", %{"summary" => "x"}), path_param("summary"))
+
+    assert has_element?(view, ~s(#{@pane} [role="tab"][aria-selected="true"]), "Content")
+    assert has_element?(view, ~s(#{@pane} [id="summary"]))
+    assert_push_event(view, "desk-goto-field", %{path: "summary", item: nil})
+  end
+
   test "a reload with path= into an array item names its row for the jump", c do
     links = [%{"_key" => "l0", "kind" => "externalLink"}, %{"_key" => "l1"}]
 
@@ -317,7 +334,7 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     # A closed array row is opened, and nothing hidden is asked to focus.
     assert js =~ "details.bp-array-item"
     assert js =~ "getClientRects"
-    # Under 600 px the panel covers the form (see the next test).
+    # Under 600 px the panel hides the form (see the next test).
     assert js =~ "(max-width: 599px)"
   end
 
@@ -340,6 +357,34 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
     assert js =~ "active !== document.body && shown(active)"
     # The pick no longer clicks the panel's close.
     refute js =~ ~s|panel().querySelector("[data-desk-validation-close]")|
+  end
+
+  # Under 600 px the open panel hides the form, as TanStack's column rule
+  # does (task-e100a1a76df6b399): the desk's panel was an opaque layer over
+  # a form still drawn, so Tab and Shift+Tab reached fields the user could
+  # not see. The document's dialogs and the Inspect layer stay. The rule is
+  # a stylesheet the page draws with the panel; the real-Chrome run at
+  # 390 px is in the PR.
+  test "under 600 px the open panel hides the form, never the document's dialogs", c do
+    view = open(c, draft(c, "narrow-form", %{"rating" => 9}), ",#{@inspect_param}")
+    html = render(view)
+
+    # Inside the panel's own narrow block, right after its full-width rule.
+    hide =
+      ".dk .dk-edit-body:has(> .dk-inspector.validation) > " <>
+        ":not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }"
+
+    assert html =~
+             ~r/@media \(max-width: 599px\) \{\s+[^}]+\}\s+\.dk \.dk-edit-body > \.dk-inspector\.validation \{ left: 0;[^}]+\}\s+#{Regex.escape(hide)}/
+
+    # The holder that rule keeps: the delete, unpublish and discard dialogs.
+    assert has_element?(view, ~s(#{@pane} .dk-edit-body > div[id$="-dialogs"][data-desk-dialogs]))
+    # The form it hides is the edit body's own child.
+    assert has_element?(view, ~s(#{@pane} .dk-edit-body > fieldset #editor-form))
+
+    # Closed, the panel's rules are gone with it, and the form shows.
+    shut = open(c, draft(c, "narrow-shut", %{"rating" => 9}))
+    refute render(shut) =~ "dk-inspector.validation) > :not("
   end
 
   test "a screen reader hears the errors: how many, the first, that Publish is blocked", c do
@@ -415,12 +460,15 @@ defmodule BarkparkWeb.Studio.DeskValidationPanelTest do
 
   test "an error greys Publish out and says why; a warning does not", c do
     blocked = open(c, draft(c, "blocked", %{"rating" => 9}))
-    assert has_element?(blocked, ~s(#{@publish}[disabled][title="#{@blocked}"]))
+    assert has_element?(blocked, ~s(#{@publish}[disabled]))
+    # Sanity's tooltip says why (TanStack's `span.publish-tip`), not a title.
+    assert has_element?(blocked, ~s(#{@tip}[data-tip="#{@blocked}"] > button[data-desk-publish]))
+    refute has_element?(blocked, ~s(#{@publish}[title]))
 
     warned = open(c, draft(c, "warned", %{"excerpt" => "longer than ten"}))
     assert has_element?(warned, ~s(#{@button}[data-level="warning"]))
     refute has_element?(warned, ~s(#{@publish}[disabled]))
-    refute has_element?(warned, ~s(#{@publish}[title]))
+    refute has_element?(warned, ~s(#{@tip}[data-tip]))
 
     warned |> element(@button) |> render_click()
     assert has_element?(warned, ~s(#{@panel} button.problem[data-level="warning"]))

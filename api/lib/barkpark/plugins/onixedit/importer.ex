@@ -27,10 +27,29 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   """
 
   import SweetXml
+  require Record
 
-  # `<Language>` / `<Extent>` children, in XSD order (see put_composites/4).
+  Record.defrecordp(
+    :xml_element,
+    :xmlElement,
+    Record.extract(:xmlElement, from_lib: "xmerl/include/xmerl.hrl")
+  )
+
+  Record.defrecordp(
+    :xml_text,
+    :xmlText,
+    Record.extract(:xmlText, from_lib: "xmerl/include/xmerl.hrl")
+  )
+
+  # Elements inside an XHTML `<Text>` that start a new line in the imported text.
+  @text_block_tags ~w(p div li ul ol br h1 h2 h3 h4 h5 h6 blockquote dt dd tr)
+  # Marks a line break while walking markup; NUL can never occur in XML text.
+  @text_break <<0>>
+
+  # `<Language>` / `<Extent>` / `<ProductFormFeature>` children, in XSD order (see put_composites/4).
   @language_children ~w(LanguageRole LanguageCode CountryCode RegionCode ScriptCode)
   @extent_children ~w(ExtentType ExtentValue ExtentValueRoman ExtentUnit)
+  @product_form_feature_children ~w(ProductFormFeatureType ProductFormFeatureValue ProductFormFeatureDescription)
 
   # ONIX 3.0 reference messages declare `xmlns="http://ns.editeur.org/onix/3.0/reference"`
   # as the default namespace on `<ONIXMessage>`. Threading namespace bindings
@@ -395,6 +414,13 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
         acc
         |> put_scalar(dd, "ProductForm", "productForm")
         |> put_product_form_detail(dd)
+        |> put_composites(
+          xpath(dd, ~x"./ProductFormFeature"l),
+          "productFormFeatures",
+          @product_form_feature_children
+        )
+        |> put_epub_technical_protection(dd)
+        |> put_epub_usage_constraints(dd)
         |> put_title_details(dd)
         |> put_contributors(dd)
         |> put_composites(xpath(dd, ~x"./Language"l), "languages", @language_children)
@@ -409,6 +435,48 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
       [one] -> Map.put(acc, "productFormDetail", one)
       many -> Map.put(acc, "productFormDetail", many)
     end
+  end
+
+  # One code, as book.json declares it; several stay a list so none is lost.
+  defp put_epub_technical_protection(acc, dd_node) do
+    case xpath(dd_node, ~x"./EpubTechnicalProtection/text()"ls) do
+      [] -> acc
+      [one] -> Map.put(acc, "epubTechnicalProtection", one)
+      many -> Map.put(acc, "epubTechnicalProtection", many)
+    end
+  end
+
+  # `<EpubUsageLimit>` becomes the `epubUsageLimit` composite; several stay a list.
+  defp put_epub_usage_constraints(acc, dd_node) do
+    constraints =
+      dd_node
+      |> xpath(~x"./EpubUsageConstraint"l)
+      |> Enum.map(fn node ->
+        limits =
+          node
+          |> xpath(~x"./EpubUsageLimit"l)
+          |> Enum.map(fn limit ->
+            %{}
+            |> put_scalar(limit, "Quantity", "quantity")
+            |> put_scalar(limit, "EpubUsageUnit", "epubUsageUnit")
+          end)
+          |> Enum.reject(&empty_map?/1)
+
+        %{}
+        |> put_scalar(node, "EpubUsageType", "epubUsageType")
+        |> put_scalar(node, "EpubUsageStatus", "epubUsageStatus")
+        |> maybe_put(
+          "epubUsageLimit",
+          case limits do
+            [] -> nil
+            [one] -> one
+            many -> many
+          end
+        )
+      end)
+      |> Enum.reject(&empty_map?/1)
+
+    if constraints == [], do: acc, else: Map.put(acc, "epubUsageConstraints", constraints)
   end
 
   defp put_title_details(acc, dd_node) do
@@ -437,7 +505,26 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     %{}
     |> put_scalar(node, "TitleElementLevel", "titleElementLevel")
     |> put_scalar(node, "TitleText", "titleText")
+    |> put_prefixed_title(node)
     |> put_scalar(node, "Subtitle", "subtitle")
+  end
+
+  # ONIX 3.0 may split a title into <TitlePrefix> (or <NoPrefix/>) plus
+  # <TitleWithoutPrefix> instead of <TitleText>. Join them so the book
+  # still has a titleText: "The" + "Hobbit" → "The Hobbit".
+  defp put_prefixed_title(%{"titleText" => _} = acc, _node), do: acc
+
+  defp put_prefixed_title(acc, node) do
+    case text_at(node, build_text_xpath("TitleWithoutPrefix")) do
+      "" ->
+        acc
+
+      rest ->
+        case text_at(node, build_text_xpath("TitlePrefix")) do
+          "" -> Map.put(acc, "titleText", rest)
+          prefix -> Map.put(acc, "titleText", prefix <> " " <> rest)
+        end
+    end
   end
 
   defp put_contributors(acc, dd_node) do
@@ -472,8 +559,26 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     %{}
     |> put_scalar(node, "SequenceNumber", "sequenceNumber")
     |> put_scalar(node, "ContributorRole", "contributorRole")
+    |> put_scalar(node, "NameType", "nameType")
+    |> maybe_put("nameIdentifiers", name_identifiers(node))
     |> maybe_put("personName", if(empty_map?(person_name), do: nil, else: person_name))
     |> maybe_put("corporateName", if(empty_map?(corporate_name), do: nil, else: corporate_name))
+  end
+
+  defp name_identifiers(node) do
+    node
+    |> xpath(~x"./NameIdentifier"l)
+    |> Enum.map(fn id ->
+      %{}
+      |> put_scalar(id, "NameIDType", "nameIdType")
+      |> put_scalar(id, "IDTypeName", "idTypeName")
+      |> put_scalar(id, "IDValue", "idValue")
+    end)
+    |> Enum.reject(&empty_map?/1)
+    |> case do
+      [] -> nil
+      ids -> ids
+    end
   end
 
   # `<Language>` / `<Extent>`: each child element becomes its camelCase key
@@ -558,6 +663,12 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
           |> Enum.map(&parse_text_content/1)
           |> Enum.reject(&empty_map?/1)
 
+        cited_contents =
+          cd
+          |> xpath(~x"./CitedContent"l)
+          |> Enum.map(&parse_cited_content/1)
+          |> Enum.reject(&empty_map?/1)
+
         supporting_resources =
           cd
           |> xpath(~x"./SupportingResource"l)
@@ -573,6 +684,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
         block =
           %{}
           |> maybe_put("textContents", if(text_contents == [], do: nil, else: text_contents))
+          |> maybe_put("citedContents", if(cited_contents == [], do: nil, else: cited_contents))
           |> maybe_put(
             "supportingResources",
             if(supporting_resources == [], do: nil, else: supporting_resources)
@@ -584,15 +696,7 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp parse_text_content(node) do
-    text_value = text_at(node, ~x"./Text/text()"s)
-    text_lang = text_at(node, ~x"./Text/@language"s)
-
-    text_map =
-      cond do
-        text_value == "" -> nil
-        text_lang == "" -> %{"first-non-empty" => text_value}
-        true -> %{text_lang => text_value}
-      end
+    text_map = text_map(node)
 
     %{}
     |> put_scalar(node, "TextType", "textType")
@@ -600,7 +704,65 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> maybe_put("text", text_map)
     |> put_scalar(node, "TextAuthor", "textAuthor")
     |> put_scalar(node, "TextSourceCorporate", "textSourceCorporate")
+    # ONIX 2.1 `TextSourceTitle` from older feeds; ONIX 3.0 `SourceTitle` wins when both are sent.
     |> put_scalar(node, "TextSourceTitle", "textSourceTitle")
+    |> put_scalar(node, "SourceTitle", "textSourceTitle")
+  end
+
+  # ONIX 3.0 repeats `<Text language="..">` once per language, so every
+  # `<Text>` becomes one key of the map. A `<Text>` with no language goes
+  # under "first-non-empty"; the first text sent for a key wins.
+  defp text_map(node) do
+    map =
+      node
+      |> xpath(~x"./Text"l)
+      |> Enum.reduce(%{}, fn text_el, acc ->
+        case {text_string(text_el), text_at(text_el, ~x"./@language"s)} do
+          {"", _lang} -> acc
+          {value, ""} -> Map.put_new(acc, "first-non-empty", value)
+          {value, lang} -> Map.put_new(acc, lang, value)
+        end
+      end)
+
+    if map == %{}, do: nil, else: map
+  end
+
+  # The whole string value of one `<Text>`, not only its first text node, so an
+  # XHTML text (`<p>One.</p><p>Two.</p>`) or inline markup (`<em>`) keeps
+  # every word. Plain text comes back byte for byte; markup collapses
+  # whitespace and puts each block element on its own line.
+  defp text_string(text_el) do
+    content = xml_element(text_el, :content)
+
+    if Enum.any?(content, fn child -> Record.is_record(child, :xmlElement) end) do
+      markup_text(content)
+    else
+      content |> Enum.map(&markup_segment/1) |> IO.iodata_to_binary()
+    end
+  end
+
+  defp markup_text(content) do
+    content
+    |> Enum.map(&markup_segment/1)
+    |> IO.iodata_to_binary()
+    |> String.split(@text_break)
+    |> Enum.map(&(&1 |> String.replace(~r/\s+/u, " ") |> String.trim()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.join("\n")
+  end
+
+  defp markup_segment(xml_text(value: value)), do: to_string(value)
+
+  defp markup_segment(xml_element(name: name, content: content)) do
+    inner = Enum.map(content, &markup_segment/1)
+    if text_block_tag?(name), do: [@text_break, inner, @text_break], else: inner
+  end
+
+  defp markup_segment(_other), do: []
+
+  defp text_block_tag?(name) do
+    local = name |> Atom.to_string() |> String.split(":") |> List.last() |> String.downcase()
+    local in @text_block_tags
   end
 
   defp parse_supporting_resource(node) do
@@ -617,6 +779,27 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
     |> maybe_put("resourceVersions", if(versions == [], do: nil, else: versions))
   end
 
+  defp parse_cited_content(node) do
+    cited_date =
+      case xpath(node, ~x"./ContentDate"o) do
+        nil ->
+          nil
+
+        date_node ->
+          %{}
+          |> put_scalar(date_node, "ContentDateRole", "contentDateRole")
+          |> maybe_put("date", presence(compact_to_iso(text_at(date_node, ~x"./Date/text()"s))))
+      end
+
+    %{}
+    |> put_scalar(node, "CitedContentType", "citedContentType")
+    |> put_scalar(node, "ContentAudience", "contentAudience")
+    |> put_scalar(node, "SourceType", "sourceType")
+    |> put_scalar(node, "SourceTitle", "sourceTitle")
+    |> put_scalar(node, "ResourceLink", "resourceLink")
+    |> maybe_put("citedDate", if(empty_map?(cited_date), do: nil, else: cited_date))
+  end
+
   defp parse_prize(node) do
     %{}
     |> put_scalar(node, "PrizeName", "prizeName")
@@ -628,9 +811,27 @@ defmodule Barkpark.Plugins.OnixEdit.Importer do
   end
 
   defp parse_resource_version(node) do
+    features =
+      node
+      |> xpath(~x"./ResourceVersionFeature"l)
+      |> Enum.map(fn feature_node ->
+        %{}
+        |> put_scalar(feature_node, "ResourceVersionFeatureType", "resourceVersionFeatureType")
+        |> put_scalar(feature_node, "FeatureValue", "featureValue")
+      end)
+      |> Enum.reject(&empty_map?/1)
+
+    # The book keeps one `contentDate`; the first `<ContentDate>` wins.
+    content_date =
+      node
+      |> parse_dates(~x"./ContentDate"l, "ContentDateRole", "contentDateRole")
+      |> List.first()
+
     %{}
     |> put_scalar(node, "ResourceForm", "resourceForm")
+    |> maybe_put("resourceVersionFeatures", if(features == [], do: nil, else: features))
     |> put_scalar(node, "ResourceLink", "resourceLink")
+    |> maybe_put("contentDate", content_date)
   end
 
   # ── PublishingDetail ────────────────────────────────────────────────────

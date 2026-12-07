@@ -437,6 +437,45 @@ func TestRefPickerWindowsLongList(t *testing.T) {
 	}
 }
 
+// A schema with its own status field (post: draft | published | archived)
+// puts that CONTENT value in Doc.Status, so the row dot must come from the
+// publish state, as the document list does: an archived published post shows
+// the filled published dot, an archived drafts. one the hollow draft dot.
+func TestSearchAndRefPickerDotsShowPublishState(t *testing.T) {
+	published := Doc{ID: "post-1", Title: "Shipped", Type: "post", Status: "archived",
+		Values: map[string]string{"status": "archived"},
+		Extra:  map[string]json.RawMessage{"_draft": json.RawMessage("false")}}
+	draft := Doc{ID: "drafts.post-2", Title: "Pending", Type: "post", Status: "archived",
+		Values: map[string]string{"status": "archived"}}
+
+	row := func(out, title string) string {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, title) {
+				return line
+			}
+		}
+		t.Fatalf("no row for %q in:\n%s", title, out)
+		return ""
+	}
+	check := func(where, out string) {
+		t.Helper()
+		if l := row(out, "Shipped"); !strings.Contains(l, "●") {
+			t.Errorf("%s: archived published post must show the filled dot: %q", where, l)
+		}
+		if l := row(out, "Pending"); !strings.Contains(l, "○") {
+			t.Errorf("%s: drafts. post must show the hollow dot: %q", where, l)
+		}
+	}
+
+	m := model{width: 120, height: 40, searchQuery: "q", searchHits: []Doc{published, draft}}
+	check("search", m.renderSearchResults(120, 40))
+
+	m = model{width: 120, height: 40, refPicker: refPickerState{
+		active: true, fieldName: "related", refType: "post", items: []Doc{published, draft},
+	}}
+	check("ref picker", m.renderRefPicker(120, 40))
+}
+
 // ─── Help-bar hints ──────────────────────────────────────────────────────────
 
 func TestHelpBarSearchHintOnPanes(t *testing.T) {

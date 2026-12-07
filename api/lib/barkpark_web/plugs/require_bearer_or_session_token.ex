@@ -17,7 +17,7 @@ defmodule BarkparkWeb.Plugs.RequireBearerOrSessionToken do
 
   The cookie/session branch is a CSRF surface: a logged-in user's session
   cookie alone would otherwise authorize destructive POST/DELETE driven by
-  a cross-site `<form>` or `<img>`. SameSite=Lax + the DatasetCors allowlist
+  a cross-site `<form>` or `<img>`. SameSite=Strict + the DatasetCors allowlist
   mitigate it, but defense-in-depth was missing. So the session branch now
   additionally requires an `x-requested-with` header. That header cannot be
   set by a simple cross-site form/image submit, and a cross-origin `fetch`

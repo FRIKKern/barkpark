@@ -12,7 +12,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { copyAs } from '../check/copy.mjs'
 import { MOST_PARTS } from '../check/jobs.mjs'
 import { FAST_TESTS } from './fast-tests.mjs'
@@ -121,4 +121,5 @@ export function main(argv, { walkAll = walk, log = console.log } = {}) {
   return found.length ? 1 : 0
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exit(main(process.argv.slice(2)))
+const entry = process.argv[1]
+if (entry && existsSync(entry) && fileURLToPath(import.meta.url) === realpathSync(entry)) process.exit(main(process.argv.slice(2)))

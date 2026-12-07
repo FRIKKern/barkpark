@@ -42,6 +42,12 @@
 #     variable inside its decide body. Adding the channel and forgetting the
 #     aggregator is the SECOND failure direction, and it is the one that turns
 #     a refusal into a pass.
+#     THE FOLDED SHAPE (task-71872f03e2739f61): a workflow whose aggregator is
+#     the LAST STEP of the same job (security.yml since the CI fold) has no
+#     downstream job to publish to. There, every channelled step must carry an
+#     `id:` and the same job must bind THAT step's output
+#     (`V_<SLUG>: ${{ steps.<id>.outputs.verdict }}` — run-instrument.sh writes
+#     `verdict=` to the calling step's own outputs) AND read the variable.
 #
 # A3. DENOMINATOR. A zero over an empty scan is indistinguishable from a zero
 #     over a clean workflow. The check prints what it scanned — workflows,
@@ -235,6 +241,9 @@ exemption_reason() {  # $1 = wf basename, $2 = job, $3 = script basename
 #   INVOKE <line> <job> <script-rel> <through-runner:0|1>
 # and one record per job that owns at least one runner-channelled step:
 #   CHANNELJOB <job>
+# and one record per runner-channelled call site, naming its step's `id:`
+# (empty when the step has none):
+#   CHANNELSTEP <job> <step-id>
 # A YAML comment line (first non-space char `#`) is not an invocation — that is
 # how the prose-vs-code distinction is drawn on this side too.
 scan_workflow() {
@@ -263,9 +272,16 @@ scan_workflow() {
       # top-level job key: exactly two spaces of indent, `name:` shape
       if (raw ~ /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/) {
         job = raw; sub(/^  /, "", job); sub(/:.*$/, "", job)
+        sid = ""
         next
       }
       if (t ~ /^#/) next                    # a comment is prose, never a call
+      # the step boundary and its id (a step item is `      - `; its keys sit
+      # two columns deeper, or on the item line itself)
+      if (raw ~ /^      - /) sid = ""
+      if (raw ~ /^(      - |        )id:[ \t]*[A-Za-z0-9_-]+[ \t]*$/) {
+        sid = raw; sub(/^.*id:[ \t]*/, "", sid); sub(/[ \t]*$/, "", sid)
+      }
 
       # A single `run:` line can name TWO scripts — the wrapper and the
       # instrument it wraps — so walk every reference on the line, not the
@@ -280,6 +296,7 @@ scan_workflow() {
         if (!invoked(substr(raw, 1, length(raw) - length(rest) - length(s)))) continue
         printf "INVOKE %d %s %s %d\n", NR, job, s, through
         if (through) printf "CHANNELJOB %s\n", job
+        if (through) printf "CHANNELSTEP %s %s\n", job, (sid == "" ? "-" : sid)
       }
       prev2 = prev; prev = raw
     }
@@ -291,9 +308,22 @@ scan_workflow() {
 # is both bound to a `V_*` env in some job and mentioned in that job's body.
 scan_bindings() {
   awk '
-    { line[NR] = $0 }
+    { line[NR] = $0
+      if ($0 ~ /^  [A-Za-z0-9_-]+:[ \t]*(#.*)?$/) { cj = $0; sub(/^  /, "", cj); sub(/:.*$/, "", cj) }
+      jobat[NR] = cj }
     END {
       for (i = 1; i <= NR; i++) {
+        # THE FOLDED SHAPE: a step verdict bound in its own job.
+        if (match(line[i], /V_[A-Z0-9_]+:[ \t]*\$\{\{[ \t]*steps\.[A-Za-z0-9_-]+\.outputs\.verdict/)) {
+          v = line[i]; sub(/^[ \t]*/, "", v); var = v; sub(/:.*$/, "", var)
+          sd = line[i]; sub(/^.*steps\./, "", sd); sub(/\.outputs\.verdict.*$/, "", sd)
+          used = 0
+          for (k = i + 1; k <= NR; k++)
+            if (line[k] ~ ("[$][{]" var "([:}]|-)") || line[k] ~ ("[$]" var "([^A-Za-z0-9_]|$)")) { used = 1; break }
+          if (used) printf "STEPBOUND %s %s\n", jobat[i], sd
+          else printf "STEPUNUSED %s %s %s\n", jobat[i], sd, var
+          continue
+        }
         if (match(line[i], /V_[A-Z0-9_]+:[ \t]*\$\{\{[ \t]*needs\.[A-Za-z0-9_-]+\.outputs\.verdict/)) {
           v = line[i]; sub(/^[ \t]*/, "", v); var = v; sub(/:.*$/, "", var)
           j = line[i]; sub(/^.*needs\./, "", j); sub(/\.outputs\.verdict.*$/, "", j)
@@ -377,6 +407,29 @@ run_check() {
     # A2
     local bound; bound="$(scan_bindings < "$wfpath")"
     for job in $chan_jobs; do
+      if ! declares_verdict "$wfpath" "$job" \
+         && printf '%s\n' "$bound" | grep -Eq "^STEP(BOUND|UNUSED) $job "; then
+        # THE FOLDED SHAPE: no job output; every channelled STEP must be bound
+        # by id inside this job and read.
+        local csid
+        for csid in $(awk -v j="$job" '$1=="CHANNELSTEP" && $2==j {print $3}' "$tmp.scan" | sort -u); do
+          if [ "$csid" = "-" ]; then
+            printf '  FAIL    %s: job `%s` channels a refusal from a step with NO `id:`, so no\n' "$base" "$job"
+            printf '          `steps.<id>.outputs.verdict` can carry it to the Decide step.\n'
+            echo 1 >> "$tmp"
+          elif printf '%s\n' "$bound" | grep -q "^STEPBOUND $job $csid\$"; then
+            printf '  ok      %s: job `%s` step `%s` verdict is bound in this job and read\n' "$base" "$job" "$csid"
+          elif printf '%s\n' "$bound" | grep -q "^STEPUNUSED $job $csid "; then
+            printf '  FAIL    %s: job `%s` step `%s` verdict is bound to a V_* env the decide body never reads.\n' "$base" "$job" "$csid"
+            echo 1 >> "$tmp"
+          else
+            printf '  FAIL    %s: job `%s` step `%s` channels a refusal but no step in the job binds\n' "$base" "$job" "$csid"
+            printf '          it as `V_<SLUG>: ${{ steps.%s.outputs.verdict }}`.\n' "$csid"
+            echo 1 >> "$tmp"
+          fi
+        done
+        continue
+      fi
       if ! declares_verdict "$wfpath" "$job"; then
         printf '  FAIL    %s: job `%s` channels a refusal but declares no `outputs.verdict`.\n' "$base" "$job"
         printf '          The capture at the call site has nowhere to go.\n'
@@ -582,6 +635,40 @@ FIX
   else
     bad "RED (unread verdict): expected rc 1, got rc=$rc"; printf '%s\n' "$out" | sed 's/^/       /'
   fi
+
+  # ── THE FOLDED SHAPE (task-71872f03e2739f61): one job, the verdict bound
+  #    from the channelled STEP's own outputs and read by the last step.
+  cat > "$d/repo/.github/workflows/fix.yml" <<'FIX'
+name: fix
+on: [push]
+jobs:
+  gate:
+    name: Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe
+        id: probe
+        run: bash scripts/run-instrument.sh probe -- bash scripts/probe.sh
+      - name: Decide
+        env:
+          V_PROBE: ${{ steps.probe.outputs.verdict }}
+        run: |
+          echo "verdict: ${V_PROBE:-}"
+FIX
+  out="$(REFUSAL_VOCAB_WORKFLOWS=".github/workflows/fix.yml" bash "$0" --root "$d/repo" 2>&1)"; rc=$?
+  if [ "$rc" -eq 0 ]; then ok "FOLDED: a channelled step bound by id in its own job and read is GREEN"
+  else bad "FOLDED: expected rc 0, got $rc"; printf '%s\n' "$out" | sed 's/^/       /'; fi
+  sed -i.bak 's/echo "verdict: ${V_PROBE:-}"/echo "nothing to see"/' "$d/repo/.github/workflows/fix.yml"
+  out="$(REFUSAL_VOCAB_WORKFLOWS=".github/workflows/fix.yml" bash "$0" --root "$d/repo" 2>&1)"; rc=$?
+  if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'never reads'; then
+    ok "FOLDED RED: a step verdict bound and never read is caught"
+  else bad "FOLDED RED (unread): expected rc 1, got rc=$rc"; printf '%s\n' "$out" | sed 's/^/       /'; fi
+  sed -i.bak 's/        id: probe/        id: probe2/' "$d/repo/.github/workflows/fix.yml"
+  sed -i.bak 's/echo "nothing to see"/echo "verdict: ${V_PROBE:-}"/' "$d/repo/.github/workflows/fix.yml"
+  out="$(REFUSAL_VOCAB_WORKFLOWS=".github/workflows/fix.yml" bash "$0" --root "$d/repo" 2>&1)"; rc=$?
+  if [ "$rc" -eq 1 ] && printf '%s\n' "$out" | grep -q 'no step in the job binds'; then
+    ok "FOLDED RED: a channelled step whose own id is not the one bound is caught"
+  else bad "FOLDED RED (wrong id): expected rc 1, got rc=$rc"; printf '%s\n' "$out" | sed 's/^/       /'; fi
 
   # ── A3: the denominator refuses rather than greening on an empty scan.
   cat > "$d/repo/.github/workflows/fix.yml" <<'FIX'

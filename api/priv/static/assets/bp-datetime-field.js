@@ -30,8 +30,9 @@
  *
  * In the desk the picker is a text box ("2026-09-06 11:00",
  * `Fields.DeskDatetime`, the TanStack Studio's DateTimeInput); the hook's
- * text mode commits a typed date on Enter or blur, marks a typo, and stores
- * the instant as toISOString writes it. The hidden input is the same.
+ * text mode commits a typed date on Enter or blur, marks a typo, stores
+ * the instant as toISOString writes it, and opens the calendar
+ * (bp-desk-datepicker.js). The hidden input is the same.
  *
  * Loaded with `defer` at the bottom of <body> (never <head>, Golden Rule 4);
  * the inline Hooks map delegates to `window.BarkparkDatetimeFieldHook` once it
@@ -105,6 +106,24 @@
     }
   }
 
+  // The calendar (bp-desk-datepicker.js), loaded once from the address the
+  // desk's date-time gives, as bp-desk.js loads its other parts. A click on
+  // "Open calendar" before it has arrived does nothing; a failed load is
+  // tried again by the next field that mounts.
+  var loadPicker = function (el) {
+    var src = el.getAttribute("data-picker-js");
+    var doc = el.ownerDocument;
+    if (!src || root.BarkparkDatePicker || doc.querySelector("script[data-desk-datepicker]")) return;
+    var script = doc.createElement("script");
+    script.src = src;
+    script.async = true;
+    script.setAttribute("data-desk-datepicker", "");
+    script.addEventListener("error", function () {
+      script.remove();
+    });
+    doc.head.appendChild(script);
+  };
+
   var Hook = {
     mounted: function () {
       var self = this;
@@ -148,11 +167,14 @@
 
     // The desk's box: typing stays in the box (the form posts nothing); Enter
     // or leaving the box commits it when it reads as a date (empty clears),
-    // else the box is marked and says the format. The instant is stored as
-    // the TanStack Studio stores it (toISOString).
+    // else the box is marked and says the format. The calendar button opens
+    // the picker (bp-desk-datepicker.js); a picked day commits at once. The
+    // instant is stored as the TanStack Studio stores it (toISOString).
     _mountText: function () {
       var self = this;
       var text = this._text();
+      loadPicker(this.el);
+      var button = this.el.querySelector("button[data-datetime-open]");
       var error = this.el.querySelector("[data-datetime-error]");
       var strings = stringsOf(this.el);
       text.placeholder = (strings.example || "e.g. %{example}").replace(
@@ -197,8 +219,8 @@
         mark(false);
         self._set(d.toISOString());
       };
-      // Only the hidden input's own event reaches the form: the box is
-      // nameless.
+      // Only the hidden input's own event reaches the form: the box's and
+      // the calendar's controls (month, year, time) are nameless.
       var onInput = function (e) {
         if (e.target === self._hidden()) return;
         e.stopPropagation();
@@ -216,15 +238,37 @@
       var onOut = function (e) {
         if (e.target === text) commit();
       };
+      var onClick = function () {
+        var picker = root.BarkparkDatePicker;
+        var hidden = self._hidden();
+        if (!picker || !hidden) return;
+        var stored = hidden.value ? new Date(hidden.value) : null;
+        picker.toggle({
+          box: text.parentNode,
+          host: text.parentNode.parentNode,
+          button: button,
+          value: stored && !isNaN(stored.getTime()) ? stored : null,
+          locale: self.el.getAttribute("data-locale") || "en",
+          strings: strings,
+          onPick: function (d) {
+            self._typed = false;
+            mark(false);
+            self._set(d.toISOString());
+          }
+        });
+      };
       this.el.addEventListener("input", onInput);
       this.el.addEventListener("change", onInput);
       this.el.addEventListener("keydown", onKey);
       this.el.addEventListener("focusout", onOut);
+      if (button) button.addEventListener("click", onClick);
       this._offText = function () {
         self.el.removeEventListener("input", onInput);
         self.el.removeEventListener("change", onInput);
         self.el.removeEventListener("keydown", onKey);
         self.el.removeEventListener("focusout", onOut);
+        if (button) button.removeEventListener("click", onClick);
+        if (root.BarkparkDatePicker && root.BarkparkDatePicker.isOpen()) root.BarkparkDatePicker.close(false);
       };
     },
 

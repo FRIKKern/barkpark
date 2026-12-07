@@ -56,6 +56,10 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
   attr :api_token, :any, default: nil
   attr :workspace, :any, default: nil
 
+  attr :desk_uri, :string,
+    default: nil,
+    doc: "the page's URL: the desk's tools keep its perspective"
+
   @doc "The menu button and its drawer."
   def drawer(assigns) do
     {main, more} = Navbar.split(assigns)

@@ -519,6 +519,21 @@ check("rebaseFormula: a zero delta (paste in place) returns the formula unchange
   assert.equal(F.rebaseFormula("=A1+B2*C3", 0, 0), "=A1+B2*C3");
 });
 
+check("quoted tab name is one non-ref token: rebase, normalize and hues leave it alone", () => {
+  const t = F.tokenize("='Q1'!B2");
+  assert.equal(t.find((x) => x.text === "'Q1'").type, "sheet");
+  assert.equal(t.map((x) => x.text).join(""), "='Q1'!B2");
+  assert.equal(F.rebaseFormula("='Q1'!B2", 1, 0), "='Q1'!C2");
+  assert.equal(F.rebaseFormula("='It''s A1'!A1", 0, 1), "='It''s A1'!A2"); // '' escape
+  assert.equal(F.normalizeFormula("='q1'!b2"), "='q1'!B2");
+  const m = F.refColorIndex("='Q1'!B2");
+  assert.equal(m["Q1"], undefined);
+  assert.equal(m["B2"], 0);
+  assert.equal(Object.keys(m).length, 1);
+  // an unclosed quote is a lone char; what follows still tokenizes
+  assert.equal(F.tokenize("='Q1").find((x) => x.text === "Q1").type, "ref");
+});
+
 if (failures > 0) {
   console.log(`\n${failures} FAILURE(S)`);
   process.exit(1);

@@ -23,6 +23,7 @@
   --bark-toolbar-text: 0.875rem;
 
   border: 1px solid transparent;
+  --bark-corner-edge: transparent;
   background-color: transparent;
   color: var(--ui-foreground);
   font-size: var(--bark-toolbar-text);
@@ -47,5 +48,6 @@
 
 [data-slot="toolbar"] [data-slot="toggle"][data-pressed] {
   border-color: var(--ui-foreground);
+  --bark-corner-edge: var(--ui-foreground);
   background-color: var(--ui-muted);
 }

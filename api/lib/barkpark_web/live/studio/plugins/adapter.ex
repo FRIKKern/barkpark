@@ -127,7 +127,7 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
           row_mounts: RowMounts.drawn(assigns),
           id_base: id_base,
           # The desk's titles of the items' reference targets (`Desk.ItemRefs`).
-          ref_titles: Map.get(assigns, :desk_item_refs) || %{}
+          ref_titles: visible_ref_titles(assigns)
         })
 
       "codelist" ->
@@ -164,6 +164,14 @@ defmodule BarkparkWeb.Studio.Plugins.Adapter do
     # `StudioComponents.Editor.studio_field_renderer/1`).
     ~H""
   end
+
+  defp visible_ref_titles(%{desk_viewer: %Barkpark.Content.CallerContext{} = viewer} = assigns) do
+    if Map.get(assigns, :desk_item_ref_viewer) == viewer,
+      do: Map.get(assigns, :desk_item_refs) || %{},
+      else: %{}
+  end
+
+  defp visible_ref_titles(assigns), do: Map.get(assigns, :desk_item_refs) || %{}
 
   # ─── plugin owner resolution ────────────────────────────────────────────
 

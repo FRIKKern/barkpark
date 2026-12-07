@@ -146,12 +146,15 @@ defmodule Barkpark.Pulse.MetricsTest do
       # against a zero buffer this assertion would pass under EITHER predicate
       # and control nothing. With 777 pending, reverting the predicate to
       # `rem(state.ticks, 30) == 0` reds this test.
+      #
+      # The control is this process's own buffer: a flush resets it to 0. The
+      # durable meter is global, and the app's supervised sampler can flush
+      # into it at any moment (the sandbox is shared), so reading the meter
+      # here raced that writer and reddened main with no change to this code.
       pid = start_metrics!()
-      before = Barkpark.Pulse.cost_nanos()
       :sys.replace_state(pid, &%{&1 | cost_pending_nanos: 777})
       GenServer.call(pid, :sample_now)
 
-      assert Barkpark.Pulse.cost_nanos() == before
       assert :sys.get_state(pid).cost_pending_nanos >= 777
     end
 

@@ -5,6 +5,20 @@
 # names a real PR head actually renders must agree. This workflow fails when they
 # do not, and — the part that matters — it fails when it cannot SEE one of them.
 #
+# AMENDED 2026-12-06 (task-71872f03e2739f61): THIS FILE HAS NO pull_request ARM.
+# Every check it ran on a pull request now runs as a step of the `PR meta
+# gates` job in pr-meta.yml, which is path-unfiltered and already boots on
+# every PR: the inputs dispatcher, the hermetic spec gate (the same three step
+# names, so the main-red breaker there still compares a PR against THIS file's
+# push runs), the four shape lints, the never-cancels gate and the stale-tree
+# check. Five runner boots per PR push are gone. What stays here is exactly
+# what ran on push to main, nightly and on dispatch: the spec gate, the shape
+# lints, the never-cancels gate and the live-API drift audit. The dispatcher
+# answered `true` on every non-PR event and the stale-tree job was PR-only,
+# so both left with the pull_request arm. Prose below that speaks of this
+# file rendering on every pull request describes the arm as it was; that
+# property now belongs to pr-meta.yml.
+#
 # THE TOOLCHAIN'S TWO JOBS, SPLIT ON WHETHER THEY NEED A CREDENTIAL (wave 10)
 #
 #   `Required-check spec gate`          Hermetic: no network, no token, no
@@ -110,7 +124,6 @@
 name: required-checks-drift
 
 on:
-  pull_request:
   push:
     branches: [main]
     # PATHS-FILTERED ON THE push ARM ONLY (2026-09-10, task-7ef9d81ed33d2b9c).
@@ -175,172 +188,18 @@ concurrency:
   # landing between two merges must not lose its reading to an eviction. The
   # per-sha shape is the same trade the collapse rejects elsewhere, kept here on
   # purpose; the other five harness workflows carry the marker, this one does not.
+  # 2026-12-06: the stale-tree check moved to pr-meta.yml (PR-only, it never
+  # ran on main) and its wiring test went with it. The per-sha group stays: it
+  # still gives every main sha its own spec-gate and shape verdict.
   group: required-checks-drift-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
   # Mirror elixir.yml: cancel superseded PR runs, never cancel main.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  # ── THE VENUE RULE, AND WHY IT IS A JOB-LEVEL `if:` AND NOT A PATHS FILTER ──
-  #
-  # MEASURED (20 recent pull_request runs, compute derived from job steps, not
-  # from the job's wall clock which on a saturated queue is mostly waiting):
-  #
-  #     Required-check spec gate                       4.58 min/exec
-  #     Required-check spec drift (advisory)           3.16 min/exec
-  #     Every workflow job has runs-on+steps or uses   0.17 min/exec
-  #
-  # Across 1,227 PR pushes in 2026-08-30..09-02 that is on the order of 3,500
-  # job-minutes for a question that does not change with the PR: "has the
-  # required-checks roster moved?" is about the repo's state. Asking it 1,227
-  # times a window gets the same answer 1,227 times.
-  #
-  # THE HEADER'S NO-FILTER RULE STANDS AND IS NOT BEING BROKEN. It says a
-  # workflow-level `on:.paths` key emits NO check run on a PR that misses the
-  # paths, and an absent context routes to `is expected.` forever. That is true,
-  # and it is why there is still no `on:.paths` key here. A job-level `if:` is a
-  # different mechanism: the job still RENDERS, with conclusion `skipped`, so
-  # the name never goes absent and the deadlock the header warns about cannot
-  # occur. That distinction is the whole reason this shape is legal.
-  #
-  # `workflow-job-shape` WAS unconditioned until 2026-12-04; it is now gated on
-  # the `shape` step below (owner rule 2026-12-02: a PR starts only the jobs its
-  # diff can reach). Its subject is the whole workflow tree, and a PR can only
-  # change that tree by editing a file under .github/workflows (or the ledger
-  # and lint scripts the step also lists), so every PR that can break a shape
-  # still runs it on its own head. A tree already broken on main is caught by
-  # main's own push run, which always sets shape=true. The one thing given up:
-  # a red `changes` dispatcher now skips this job too, and that red is itself
-  # visible on the PR.
-  changes:
-    # No `if:`, no paths filter, no matrix — it runs on every event so the jobs
-    # behind it always have a defined answer. Never a silent false: on an
-    # unresolvable base it FAILS rather than dispatching false, because a
-    # dispatcher that "could not tell" and emitted false would skip the gate
-    # and publish a quiet green.
-    name: Dispatch (required-checks inputs)
-    runs-on: ubuntu-latest
-    outputs:
-      touched: ${{ steps.sets.outputs.touched }}
-      shape: ${{ steps.shape.outputs.shape }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # THE PR HEAD, not the merge ref — the same reason elixir.yml's
-          # dispatcher documents: the merge ref already contains main's
-          # advance, so a three-dot diff against a lagging base sweeps in
-          # everything main gained and the condition never fires narrowly.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          # FULL HISTORY, BLOBLESS. These two options are ORTHOGONAL and this
-          # job needs both — DEPTH and FILTER are different axes, and confusing
-          # them is exactly how this was first written and reverted (run
-          # 33691239048, three of four dispatchers red on `PR base <sha> and
-          # HEAD share NO common ancestor`).
-          #
-          # `fetch-depth: 0` — REQUIRED, do not drop it. The PR base sha must be
-          # resolvable locally for the three-dot diff below, and a three-dot
-          # diff resolves the MERGE BASE; a shallow history cannot compute one,
-          # and this step treats an unresolvable base as a hard failure rather
-          # than emit a verdict. Dropping this line does NOT leave "whatever the
-          # filter gives you": actions/checkout then applies its DEFAULT depth
-          # of 1, and a depth-1 clone — blobless or not — has no merge base.
-          # `fetch-depth: 2` does not rescue it either; that trick works on jobs
-          # sitting on `refs/pull/N/merge`, where HEAD^1 IS the base, and this
-          # job deliberately is not one of those (see the `ref:` note above).
-          #
-          # `filter: blob:none` — the actual saving, and it is NOT shallowness.
-          # A blobless partial clone fetches every commit and every tree and
-          # omits only blob CONTENTS. `git diff --name-only` reads trees, not
-          # blobs, so the commit graph, the merge base and the path set below
-          # are unchanged BY CONSTRUCTION rather than by benchmark.
-          #
-          # THE DERIVATION, NOT A BARE NUMBER — a committed figure with no
-          # command attached is exactly the thing that silently rots. Re-run it:
-          #     bash scripts/dispatch-blobless-proof.sh
-          # It clones this repo both ways at FULL depth, compares the three-dot
-          # changed-path sets by SORTED CHECKSUM, and refuses to report a pass
-          # if a sample is empty on both sides (two empty sets match, which
-          # would be vacuous). Read 2026-09-03: full clone 138 s / .git 791 MB,
-          # blobless 34 s / .git 189 MB, 5 sampled PRs IDENTICAL on both sides.
-          fetch-depth: 0
-          filter: blob:none
-      - id: sets
-        name: Does this PR touch what this workflow tests?
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "touched=true" >> "$GITHUB_OUTPUT"
-            echo "not a pull_request event — the gate runs unconditionally"
-            exit 0
-          fi
-          base="${{ github.event.pull_request.base.sha }}"
-          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
-            echo "base sha $base is not resolvable locally — REFUSING to guess" >&2
-            exit 1
-          fi
-          files="$(git diff --name-only "$base"...HEAD)"
-          if [ -z "$files" ]; then
-            echo "touched=true" >> "$GITHUB_OUTPUT"
-            echo "empty diff — dispatching TRUE rather than skipping a gate"
-            exit 0
-          fi
-          # THE WORKFLOW TREE IS ONE OF THIS GATE'S OWN INPUTS (task-2e28697e29983544).
-          # This alternation used to be exactly the spec file, its scripts, and
-          # THIS workflow — and the census clause in required-checks-verify.sh
-          # reads .github/workflows/ ENTIRE, because a rendered check-run name
-          # comes from a job's `name:`, wherever that job lives. So a PR adding a
-          # job to any OTHER workflow never fired this gate, the name landed on
-          # main unaccounted, and main's own advisory run went red for it after
-          # the fact: #17079 and #17081 put three names in on 2026-09-09 that way
-          # (Filebase aesthetics critic …, pipefail scan …, pipefail SIGPIPE scan)
-          # and neither PR was ever asked the question. A gate whose dispatcher
-          # omits one of its own inputs cannot see that input change.
-          #
-          # BOTH SPELLINGS. GitHub reads .yml AND .yaml out of this directory,
-          # and §3c of scripts/required-checks.test.sh indexes both; a predicate
-          # that matched only .yml would re-open this hole for a .yaml file.
-          #
-          # A HERE-STRING, NEVER `printf … | grep -q`. Under `set -o pipefail`
-          # grep -q closes the pipe on its first match, printf takes SIGPIPE, and
-          # the pipeline returns 141 — a TRUE match reported as a false one, which
-          # here means `touched=false`: the gate skips and publishes a quiet green.
-          # That is the exact defect scripts/pipefail-sigpipe-scan.sh hunts, and
-          # widening the pattern above makes the match — hence the race — common
-          # rather than rare.
-          if grep -qE '^(\.github/required-checks\.json|scripts/required-checks[.-].*|\.github/workflows/.*\.ya?ml)$' <<<"$files"; then
-            echo "touched=true" >> "$GITHUB_OUTPUT"
-            echo "this PR edits the required-checks spec, its scripts, or a workflow that can change the rendered name set — running the gate"
-          else
-            echo "touched=false" >> "$GITHUB_OUTPUT"
-            echo "no required-checks input touched — the gate is skipped on this PR"
-          fi
-          head -50 <<<"$files"
-
-      # The workflow-tree inputs of `workflow-job-shape` (2026-12-04, owner
-      # rule 2026-12-02: a PR starts only the jobs its diff can reach). That
-      # job's subject is the .github/workflows tree, and only a PR that edits
-      # the tree, the ledger it reads or one of its four scripts can change
-      # its verdict. Same polarity as `sets`: anything unreadable is TRUE.
-      - id: shape
-        name: Does this PR touch the workflow tree or its shape lints?
-        run: |
-          set -euo pipefail
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
-            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "not a pull_request event — the shape lints run"; exit 0
-          fi
-          base="${{ github.event.pull_request.base.sha }}"
-          if ! files="$(git diff --name-only "$base"...HEAD)" || [ -z "$files" ]; then
-            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "diff unreadable or empty — the shape lints run"; exit 0
-          fi
-          if grep -qE '^(\.github/workflows/.*|\.github/required-checks\.json|scripts/(workflow-job-shape-check|workflow-errexit-capture-check|unaccounted-workflow-ratchet|workflow-run-block-length-check)\.sh)$' <<<"$files"; then
-            echo "shape=true" >> "$GITHUB_OUTPUT"; echo "this PR edits the workflow tree or a shape lint — the shape lints run"
-          else
-            echo "shape=false" >> "$GITHUB_OUTPUT"; echo "no workflow file and no shape lint touched — the shape lints are skipped on this PR"
-          fi
-
   # ── the hermetic half (see the header: not a required context today) ────────
   # Unmatrixed (one job, one rendered name — no `(27.0, 1.18.1)` tuple to pin),
-  # and its name is stable. It IS dispatcher-gated: `needs: changes` plus
-  # `if: needs.changes.outputs.touched == 'true'` below, added deliberately by
+  # and its name is stable. It WAS dispatcher-gated on PRs: `needs: changes` plus
+  # `if: needs.changes.outputs.touched == 'true'` (both gone with the PR arm), added deliberately by
   # #15663 after measuring 4.58 min/exec across 1,227 PR pushes in a 4-day
   # window for a question that does not vary with the PR ("has the required-set
   # roster moved?"). So it does NOT run on every PR: on a PR that touches none
@@ -362,8 +221,6 @@ jobs:
   # call with a measured cost, not a comment's assertion.
   spec-gate:
     name: Required-check spec gate
-    needs: changes
-    if: needs.changes.outputs.touched == 'true'
     runs-on: ubuntu-latest
     steps:
       # actions/checkout is REQUIRED, not incidental: §13's prose ratchet runs
@@ -522,12 +379,8 @@ jobs:
   # name; registering it is a branch-protection change and a lead call.
   workflow-job-shape:
     name: Every workflow job has runs-on+steps or uses
-    # Runs on every main push and on every PR that edits the workflow tree,
-    # the ledger or a shape lint (the `shape` step of `changes`); a PR that
-    # edits none of them cannot change this job's verdict. Skipped, it still
-    # renders (job-level `if:`), so the name never goes absent.
-    needs: changes
-    if: needs.changes.outputs.shape == 'true'
+    # Runs on every main push, nightly and on dispatch. Its pull request run
+    # is the `Workflow job shape:` steps of pr-meta.yml's `PR meta gates`.
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -712,136 +565,18 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/required-context-never-cancels-check.sh
 
-  # ── stale-tree regression check (task-e75a5acd30825d77, C1) ─────────────────
-  #
-  # WHY IT LIVES HERE AND NOT IN ITS OWN WORKFLOW. Its subject is the WHOLE tree
-  # of the head — "does this commit silently revert files nobody edited?" — so no
-  # diff-derived path predicate can bound it: the paths it must inspect are, by
-  # construction, the ones the PR's author never touched. That is the same
-  # argument that made this file the unfiltered home of `workflow-job-shape`, and
-  # it is why the check is a job HERE rather than a twelfth pull_request workflow
-  # boot. `on:` above carries no `paths:` key and gains none.
-  #
-  # THE JOB-LEVEL `if:` IS NOT A PATHS FILTER. On `push: main` and on the nightly
-  # schedule there is no head-vs-base pair to compare (the base IS the head), so
-  # the script would compare main with itself and print a vacuous OK. The job
-  # still RENDERS on those events with conclusion `skipped`, so the check name is
-  # never ABSENT — the deadlock this file's header warns about cannot occur.
-  #
-  # NOT a required context, and deliberately not proposed as one: arm (a) cannot
-  # tell an intentional delete from a stale-tree delete (the script's own header
-  # says so), so its red is a question, not a verdict.
-  #
-  # IT IS NOT IN THE REQUIRED SET, AND IT DOES CARRY AN EXCLUSION ROW. Checked
-  # against .github/required-checks.json, not assumed:
-  #     "context": "Head does not silently revert main (stale tree)",
-  #     "reason":  "S7 EXCLUDED BY DECISION: required-checks-drift.yml job
-  #                 `stale-tree` — … unregistered by decision, not by oversight"
-  # That row is hand-reasoned and must SURVIVE a regeneration — required-checks
-  # .json's `gofmt drift ceiling (blocking)` row records four names that
-  # "have SILENTLY LEFT this list on regeneration". The sibling
-  # `Every workflow job has runs-on+steps or uses` carries an S7 row too (same
-  # file, the entry immediately above this one); the earlier claim here that
-  # neither name had a row was wrong on both counts.
-  stale-tree:
-    name: Head does not silently revert main (stale tree)
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      # THE PR HEAD, never the merge ref, and `fetch-depth: 0`.
-      #
-      # The merge ref's merge-base against origin/main IS main's tip, which makes
-      # arm (a) vacuous — a stale tree checked out as a merge commit reports a
-      # clean OK. The head sha is the commit whose TREE is under suspicion.
-      #
-      # Depth: the script walks up to WALK_CAP=200 ancestor commits PER PATH for
-      # arm (b'), and arm (a) reads `git log <merge-base>..<base>` — a shallow
-      # checkout gives it neither, and a truncated history can only make it MISS.
-      # `fetch-depth: 0` is the only honest depth here.
-      #
-      # BLOBLESS, NOT SHALLOW (task-866fda6aaa3240f1; wave 3 of
-      # scripts/dispatch-blobless-proof.sh). `filter: blob:none` keeps every
-      # commit and tree, so the depth argument above is untouched; it only
-      # defers file CONTENTS. The script reads trees, not contents:
-      # `rev-parse <sha>:<path>` (a blob id, read from a tree), `diff
-      # --name-only`/`--diff-filter`, and `log -- <path>`. A blob it does need
-      # is fetched on demand, so a verdict cannot change, only its cost. The
-      # full checkout measured 27-33 s on every PR head.
-      - name: Checkout the PR head (full history — the check walks ancestors)
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}
-          fetch-depth: 0
-          filter: blob:none
-
-      - name: Fetch the base branch so the merge-base resolves
-        id: s1
-        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
-        env:
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          set -euo pipefail
-          git fetch --no-tags --prune origin "+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}"
-          git rev-parse --verify "origin/${BASE_BRANCH}^{commit}"
-
-      # SELFTEST FIRST, same discipline as every other guard in this file: the
-      # steady state of this check is OK, which is also what a broken script
-      # prints. The harness builds fixture repos reproducing the #15930 shape and
-      # asserts RED on the stale squash, GREEN after the honest rebuild, and reds
-      # under two mutants (arm (a) dropped, arm (b') dropped).
-      - name: Prove the stale-tree check can fail (fixture repos, no network)
-        id: s2
-        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/stale-tree-regression-check.test.sh
-
-      # rc 2 is CANNOT READ — a ref did not resolve and NOTHING was compared. It
-      # must never read as the clean rc 0: a checkout that lost the base is an
-      # unmeasured head, not a green one.
-      - name: This head does not revert what the base landed
-        id: s3
-        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
-        env:
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          set -uo pipefail
-          rc=0
-          bash scripts/stale-tree-regression-check.sh "origin/${BASE_BRANCH}" HEAD || rc=$?
-          if [ "$rc" -eq 2 ]; then
-            echo "::error::CANNOT READ — the base ref or the merge-base did not resolve, so NOTHING was compared. This is not a clean reading."
-            exit 1
-          fi
-          if [ "$rc" -eq 1 ]; then
-            echo "::error::This head deletes or reverts work the base landed after the merge-base (see the RED lines above). If that is deliberate, say so in the PR; if it is not, rebuild the head as an honest patch: git diff <old-base>..<head> -- <the paths you meant> | git apply --3way"
-          fi
-          exit "$rc"
-
-      # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
-      # Every gate step above ran with continue-on-error; this step owns the
-      # job's verdict. A red that main's newest completed run already carries
-      # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
-      # red stands (exit 1). Never on push to main; never a required context.
-      - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
-        if: always()
-        env:
-          STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Fetch the base branch so the merge-base resolves\", \"s2\": \"Prove the stale-tree check can fail (fixture repos, no network)\", \"s3\": \"This head does not revert what the base landed\"}"
-          JOB_NAME: "Head does not silently revert main (stale tree)"
-          WORKFLOW_FILE: required-checks-drift.yml
-          GITHUB_TOKEN: ${{ github.token }}
-        # absolute path: jobs with defaults.run.working-directory (api/) ran the
-        # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
-        run: bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
-
   # ── the advisory half ───────────────────────────────────────────────────────
+  #
+  # MAIN AND NIGHTLY, NOT PR (owner rule 2026-12-02: a PR gates on fast,
+  # crucial checks; slow suites run on main and are fixed forward). This job
+  # is continue-on-error, so on a PR it could only ever annotate, and its live
+  # API proof takes 10-26 min. The PR keeps `Required-check spec gate` (the
+  # hermetic suite and the floor, which reds a lost or added required
+  # context). The push arm (same input paths) and the nightly schedule still
+  # run this job. Skipped, it still renders (job-level `if:`).
   required-checks-drift:
     name: Required-check spec drift (advisory)
-    needs: changes
-    if: needs.changes.outputs.touched == 'true'
+    if: github.event_name != 'pull_request'
     continue-on-error: true
     runs-on: ubuntu-latest
     steps:

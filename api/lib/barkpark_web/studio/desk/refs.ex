@@ -17,6 +17,7 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
 
   alias Barkpark.Content
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @type target :: %{
           required(:id) => String.t(),
@@ -116,16 +117,21 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
   The targets of every reference field of `doc`, by field name, in stored
   order. A target that cannot be read (deleted, or outside the caller's
   scope) keeps its id and has no type.
+
+  `scope` may carry `viewer:` (`ViewerClamp.viewer/1`): each target is then
+  clamped for that viewer before its title is derived, so a private title or
+  preview-title source does not appear on a reference card.
   """
   @spec resolve(map(), map(), String.t(), keyword()) :: %{optional(String.t()) => [target()]}
   def resolve(doc, schema, dataset, scope) do
+    {viewer, scope} = Keyword.pop(scope, :viewer)
     ids_by_field = ids(doc, schema)
 
     found = lookup(ids_by_field |> Map.values() |> List.flatten() |> Enum.uniq(), dataset, scope)
     schemas = schemas(found, dataset, scope)
 
     Map.new(ids_by_field, fn {name, ids} ->
-      {name, Enum.map(ids, &target(&1, found[&1], schemas))}
+      {name, Enum.map(ids, &target(&1, found[&1], schemas, viewer))}
     end)
   end
 
@@ -156,12 +162,14 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
   @doc """
   The title of each of the documents `ids` (published ids), as `resolve/4`
   names a target: an id that cannot be read is its own title. One query.
+  `scope` may carry `viewer:`, as `resolve/4` does.
   """
   @spec titles([String.t()], String.t(), keyword()) :: %{optional(String.t()) => String.t()}
   def titles(ids, dataset, scope) do
+    {viewer, scope} = Keyword.pop(scope, :viewer)
     found = lookup(ids, dataset, scope)
     schemas = schemas(found, dataset, scope)
-    Map.new(ids, fn id -> {id, target(id, found[id], schemas).title} end)
+    Map.new(ids, fn id -> {id, target(id, found[id], schemas, viewer).title} end)
   end
 
   @doc "The type of the document `id`, whatever it is, or nil when it cannot be read."
@@ -182,17 +190,18 @@ defmodule BarkparkWeb.Studio.Desk.Refs do
     Map.new(ids, fn id -> {id, rows["drafts." <> id] || rows[id]} end)
   end
 
-  defp target(id, nil, _schemas), do: %{id: id, type: nil, title: id}
+  defp target(id, nil, _schemas, _viewer), do: %{id: id, type: nil, title: id}
 
-  defp target(id, doc, schemas) do
+  defp target(id, doc, schemas, viewer) do
+    schema = schemas[doc.type]
+    doc = ViewerClamp.for_viewer(doc, schema, viewer)
+
     title =
-      TitleDerivation.preview_title(doc, schemas[doc.type]) ||
+      TitleDerivation.preview_title(doc, schema) ||
         if(is_binary(doc.title) and String.trim(doc.title) != "", do: doc.title, else: id)
 
     # The type's name and icon, for a reference drawn as TanStack's card: the
     # document icon for a type that has none, as a desk row.
-    schema = schemas[doc.type]
-
     %{
       id: id,
       type: doc.type,

@@ -108,14 +108,18 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
       assert b1["v"] == "#NAME?"
     end
 
-    test "a per-cell currency (cur) exports with its OWN format code, not the bare $ canonical (task-4fb1d8de887d8bc6)" do
+    test "a per-cell currency (cur) survives the export -> import round trip" do
       content = %{
         "tabs" => [
           %{
             "name" => "Budsjett",
             "cells" => %{
               "A1" => %{"v" => 1234.5, "fmt" => "currency", "cur" => "NOK"},
-              "A2" => %{"v" => 1234.5, "fmt" => "currency"}
+              "A2" => %{"v" => 1234.5, "fmt" => "currency"},
+              "A3" => %{"v" => 1234.5, "fmt" => "currency", "cur" => "EUR"},
+              "A4" => %{"v" => 1234.5, "fmt" => "currency", "cur" => "GBP"},
+              "A5" => %{"v" => 1234.5, "fmt" => "currency", "cur" => "SEK"},
+              "A6" => %{"v" => 1234.5, "fmt" => "currency", "cur" => "DKK"}
             }
           }
         ]
@@ -127,14 +131,20 @@ defmodule Barkpark.Plugins.Sheets.XlsxExportTest do
       a1 = get_in(imported, ["tabs", Access.at(0), "cells", "A1"])
       a2 = get_in(imported, ["tabs", Access.at(0), "cells", "A2"])
 
-      # The round-trip classifier has no "cur" slot (a documented lossy edge —
-      # Fmt's own moduledoc), but BOTH cells still classify back to
-      # "currency": the NOK format's quoted " kr" suffix and the plain "$"
-      # one are both members of `Fmt.classify_format/1`'s currency-symbol set.
+      # Both classify back to "currency"; the NOK cell keeps its "cur", the
+      # plain "$" one stays without (implicit USD).
       assert a1["fmt"] == "currency"
       assert a2["fmt"] == "currency"
+      assert a1["cur"] == "NOK"
+      refute Map.has_key?(a2, "cur")
       assert a1["v"] == 1234.5
       assert a2["v"] == 1234.5
+
+      for {ref, cur} <- [{"A3", "EUR"}, {"A4", "GBP"}, {"A5", "SEK"}, {"A6", "DKK"}] do
+        cell = get_in(imported, ["tabs", Access.at(0), "cells", ref])
+        assert cell["fmt"] == "currency"
+        assert cell["cur"] == cur
+      end
     end
 
     test "date cell encodes without error and the value survives as a date" do
