@@ -17,6 +17,7 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
   alias Barkpark.Accounts
   alias Barkpark.Content
   alias Barkpark.Content.{Document, Papers}
+  alias Barkpark.Content.Papers.CacheRefresh
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.{Role, RolePermission}
@@ -147,6 +148,17 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
       assert after_read.content["body_html"] == @stale
       assert after_read.content["secret"] == @secret
       assert after_read.content["blocks"] == para("DRAFTPARA")
+    end
+
+    test "CacheRefresh.refresh/3 returns the write outcome instead of a sentinel :ok", c do
+      stored = stale_with_secret!(c.draft)
+
+      assert {:ok, %Document{} = updated} =
+               CacheRefresh.refresh(stored, para("DRAFTPARA"), @dataset)
+
+      assert updated.content["body_html"] =~ "DRAFTPARA"
+      assert CacheRefresh.refresh(stored, para("DIFFERENT"), @dataset) == :skipped
+      assert CacheRefresh.refresh(%Document{}, para("DRAFTPARA"), @dataset) == :skipped
     end
   end
 

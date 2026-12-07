@@ -23,7 +23,9 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
 
   Best-effort by construction: this runs inside a READ. A concurrent write, a
   stale rev, or no database at all must never turn a servable paper into an
-  error, so every failure is swallowed and the caller serves its blocks
+  error, so `refresh/3` catches them and returns the honest write outcome
+  (`{:ok, %Document{}}`, `:skipped`, or `{:error, reason}`) rather than a
+  sentinel `:ok`; the read caller (`Papers.reader_html/3`) serves its blocks
   regardless.
   """
 
@@ -33,25 +35,33 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
   alias Barkpark.PortableDoc.{Projection, Render}
   alias Barkpark.Repo
 
-  @doc "Refresh `paper`'s stored cache from the stored row. Always `:ok`."
-  @spec refresh(term(), list(), String.t()) :: :ok
+  @doc """
+  Refresh `paper`'s stored cache from the stored row.
+
+  Returns the write outcome — `{:ok, %Document{}}` when updated, `:skipped`
+  when `paper` is not persisted, absent in its scope, or its stored blocks
+  differ from `blocks`, and `{:error, reason}` on a failed write or DB error —
+  never a bare `:ok` (pds-bl-sentinel-ok-returner-population).
+  """
+  @spec refresh(term(), list(), String.t()) ::
+          {:ok, %Document{}} | :skipped | {:error, term()}
   def refresh(%Document{id: id} = paper, blocks, dataset) when not is_nil(id) do
     try do
       with %Document{} = stored <- stored_row(paper),
            content = stored.content || %{},
            true <- Projection.read_blocks(content) == blocks do
         write(stored, content, blocks, dataset)
+      else
+        _ -> :skipped
       end
     rescue
-      _ -> :error
+      e -> {:error, e}
     catch
-      _, _ -> :error
+      kind, reason -> {:error, {kind, reason}}
     end
-
-    :ok
   end
 
-  def refresh(_paper, _blocks, _dataset), do: :ok
+  def refresh(_paper, _blocks, _dataset), do: :skipped
 
   # The row by id, in the handed doc's own tenancy. A paper with no workspace
   # is a shared-layer row, and `:shared_only` reads exactly that layer.

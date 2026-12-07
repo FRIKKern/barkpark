@@ -311,7 +311,7 @@ defmodule Barkpark.Content.Papers do
 
           {:stale, rendered} ->
             # A held managed instance serves the derived HTML without persisting it (C083).
-            Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :ok)
+            Door.admit_or_skip(fn -> CacheRefresh.refresh(paper, blocks, dataset) end, :skipped)
             {:blocks, blocks, rendered}
 
           :divergent ->
