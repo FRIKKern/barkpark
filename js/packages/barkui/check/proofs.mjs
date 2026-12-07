@@ -54,10 +54,8 @@ export async function open(ctx, { width = 1440, height = 900, js = true, mobile 
   // A blank page in the same context, where things are drawn alone for reference (see drawn.mjs). It opens before the
   // census is set, which is given both pages (docs/PARTS.md "The top layer").
   const ref = await context.newPage()
-  // An empty page beside the showroom that loads its faces (build/showroom.mjs writes it), so a label drawn alone
-  // is drawn in the face the page draws it in.
+  // The reference page links the same faces as the showroom. It loads them as labels are laid out (drawn.mjs).
   await limit(ref.goto(new URL('reference.html', ctx.url).href), 15000, 'opening the reference page')
-  await ref.evaluate(() => Promise.all([...document.fonts].map((f) => f.load())))
   // What can enter the top layer is watched from the first frame (layers.mjs census).
   page.barkCensus = await installCensus(page, [page, ref], { script: js })
   // The placement fails for this part, from the census's world (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
