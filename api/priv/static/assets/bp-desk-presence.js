@@ -199,16 +199,43 @@
     var hosts = pane.querySelectorAll("[data-field]");
     for (var i = 0; i < hosts.length; i++) if (hosts[i].getAttribute("data-field") === path) return hosts[i];
     if (path.indexOf("[") < 0) return null;
+    var items = pane.querySelectorAll("[data-item-path]");
+    for (var m = 0; m < items.length; m++) if (items[m].getAttribute("data-item-path") === path) return items[m];
     var inputs = pane.querySelectorAll(FIELD);
     for (var j = 0; j < inputs.length; j++) if (toPath(inputs[j].getAttribute("name"), pane) === path) return inputs[j];
     return null;
+  }
+
+  // Where a matched element anchors: a top-level field uses its `.editor-field`;
+  // a nested/array path anchors to its rendered subfield or row (`.bp-subfield`,
+  // `.bp-array-row`, or the element itself) rather than climbing to the outer
+  // array container. Inside a closed `<dialog>` or `<details>`, anchor to its
+  // visible row instead of the hidden input inside.
+  function anchorOf(el, path) {
+    var dlg = el.closest && el.closest("dialog");
+    if (dlg && !(dlg.open || dlg.hasAttribute("open"))) {
+      return dlg.closest(".bp-array-row, li") || dlg.closest(".editor-field") || el;
+    }
+    if (path.indexOf("[") >= 0 || path.indexOf(".") >= 0) {
+      var det = el.closest && el.closest("details");
+      if (det && !det.hasAttribute("open")) {
+        return det.closest(".bp-array-row, li") || det.closest(".editor-field") || det;
+      }
+      var nested = el.closest && el.closest(".bp-subfield, .bp-array-row");
+      if (nested) return nested;
+      if (el.tagName === "INPUT" && el.getAttribute("type") === "hidden") {
+        return (el.closest && el.closest("li")) || el.parentElement || el;
+      }
+      return el;
+    }
+    return (el.closest && el.closest(".editor-field")) || el;
   }
 
   // The field `path` is shown on; past a place not drawn, the one around it.
   function placeOf(pane, path) {
     while (path) {
       var el = named(pane, path);
-      if (el) return el.closest(".editor-field") || el;
+      if (el) return anchorOf(el, path);
       var cut = Math.max(path.lastIndexOf("."), path.lastIndexOf("["));
       path = cut > 0 ? path.slice(0, cut) : "";
     }
@@ -252,6 +279,7 @@
   }
 
   var drawn = null; // what the layer shows, to skip a redraw that changes nothing
+  var targets = new WeakMap(); // hint button -> current scroll target
 
   function draw() {
     var pane = editing();
@@ -290,7 +318,12 @@
     var sig = JSON.stringify(parts.map(function (q) {
       return [q.s.kind, q.left, q.top, q.s.people.map(function (p) { return [p.k, p.n, p.c, p.i]; })];
     }));
-    if (sig === drawn && layer.childNodes.length === parts.length) return;
+    if (sig === drawn && layer.childNodes.length === parts.length) {
+      parts.forEach(function (q, i) {
+        if (q.s.kind !== "field") targets.set(layer.childNodes[i], q.s.el);
+      });
+      return;
+    }
     drawn = sig;
     layer.textContent = "";
     parts.forEach(function (q) {
@@ -302,8 +335,10 @@
         hint.className = "presence-hint " + s.kind;
         hint.appendChild(document.createTextNode(s.kind === "above" ? "\u2191 " : "\u2193 "));
         hint.appendChild(node);
+        targets.set(hint, s.el);
         hint.addEventListener("click", function () {
-          s.el.scrollIntoView({block: "center"});
+          var target = targets.get(hint);
+          if (target) target.scrollIntoView({block: "center"});
         });
         if (s.kind === "below") hint.style.transform = "translate(-50%, -100%)";
         node = hint;

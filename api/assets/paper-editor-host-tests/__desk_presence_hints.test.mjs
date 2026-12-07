@@ -6,9 +6,11 @@
 //
 // - an avatar stack at the right of the label of the field each is in;
 // - a field scrolled out of view: a `.presence-hint.above` / `.below` pill at
-//   that edge of the scroller, which scrolls to the field;
-// - a block of a rich text (`body[_key=="p5"]`) is shown on its field, a
-//   row's field on its input (by `_key`);
+//   that edge of the scroller, which scrolls to the field (updating its scroll
+//   target even when the pill signature stays the same);
+// - a block of a rich text (`body[_key=="p5"]`) is shown on its field, while
+//   distinct array rows anchor to their rendered subfield/row (by `_key`), not
+//   the outer array container;
 // - one avatar per person, at most 3, a counter of the rest first;
 // - names are text, never markup; a list that changes nothing draws nothing.
 //
@@ -37,11 +39,47 @@ doc.body.innerHTML = `<div id="desk-panes">
     <div id="layer" class="dk-presence-layer" data-desk-presence-layer></div>
     <div id="scroller" style="overflow-y: auto">
       <form id="editor-form">
+        ${field("kicker", '<input type="text" id="kicker" name="doc[kicker]" />')}
         ${field("excerpt", '<textarea id="excerpt" name="doc[excerpt]"></textarea>')}
         ${field("title", '<input type="text" id="title" name="doc[title]" />')}
-        ${field("rows", `<ul>
-          <li><input type="hidden" name="doc[rows][0]._key" value="k1" />
-          <input type="text" id="row-0-rt" name="doc[rows][0].rt" /></li></ul>`)}
+        ${field("rows", `<ol class="bp-array-rows">
+          <li class="bp-array-row" id="row-0" data-row-key="k1">
+            <input type="hidden" name="doc[rows][0]._key" value="k1" />
+            <div class="bp-subfield" id="sub-row-0-rt"><input type="text" id="row-0-rt" name="doc[rows][0].rt" /></div>
+          </li>
+          <li class="bp-array-row" id="row-1" data-row-key="k2">
+            <input type="hidden" name="doc[rows][1]._key" value="k2" />
+            <div class="bp-subfield" id="sub-row-1-rt"><input type="text" id="row-1-rt" name="doc[rows][1].rt" /></div>
+          </li>
+          <li class="bp-array-row" id="row-2" data-row-key="k3">
+            <input type="hidden" name="doc[rows][2]._key" value="k3" />
+            <div class="bp-subfield" id="sub-row-2-rt"><input type="text" id="row-2-rt" name="doc[rows][2].rt" /></div>
+          </li>
+        </ol>`)}
+        ${field("links", `<ol class="bp-array-rows">
+          <li class="bp-array-row dk-array-row" id="link-0" data-row-key="l1" data-item-path='links[_key=="l1"]'>
+            <dialog id="link-0-dialog" class="dk-item-dialog">
+              <input type="hidden" name="doc[links][0]._key" value="l1" />
+              <div class="bp-subfield" id="link-0-url-sub">
+                <input type="text" id='links[_key=="l1"].url' name="doc[links][0].url" />
+              </div>
+            </dialog>
+          </li>
+          <li class="bp-array-row dk-array-row" id="link-1" data-row-key="l2" data-item-path='links[_key=="l2"]'>
+            <dialog id="link-1-dialog" class="dk-item-dialog">
+              <input type="hidden" name="doc[links][1]._key" value="l2" />
+              <div class="bp-subfield" id="link-1-url-sub">
+                <input type="text" id='links[_key=="l2"].url' name="doc[links][1].url" />
+              </div>
+            </dialog>
+          </li>
+        </ol>`)}
+        ${field("bare", `<ul>
+          <li><input type="hidden" name="doc[bare][0]._key" value="b1" />
+          <input type="text" id="bare-0-val" name="doc[bare][0].val" /></li>
+          <li><input type="hidden" name="doc[bare][1]._key" value="b2" />
+          <input type="text" id="bare-1-val" name="doc[bare][1].val" /></li>
+        </ul>`)}
         ${field("body", '<div data-field="body"><input type="hidden" name="doc[body]" /></div>')}
       </form>
     </div>
@@ -52,11 +90,21 @@ const $ = (id) => doc.getElementById(id);
 const rects = new Map([
   ["layer", { top: 50, left: 10 }],
   ["scroller", { top: 100, bottom: 500, left: 0, right: 400 }],
+  ["f-kicker", { top: -320, bottom: -280, left: 0, right: 400 }],
   ["f-excerpt", { top: -200, bottom: -150, left: 0, right: 400 }],
   ["f-title", { top: 120, bottom: 160, left: 0, right: 400 }],
   ["a-title", { top: 120, bottom: 140, left: 370, right: 390 }],
-  ["f-rows", { top: 200, bottom: 260, left: 0, right: 400 }],
+  ["f-rows", { top: 200, bottom: 1360, left: 0, right: 400 }],
   ["a-rows", { top: 200, bottom: 220, left: 360, right: 380 }],
+  ["sub-row-0-rt", { top: 220, bottom: 250, left: 20, right: 350 }],
+  ["sub-row-1-rt", { top: 270, bottom: 300, left: 20, right: 350 }],
+  ["sub-row-2-rt", { top: 1300, bottom: 1340, left: 20, right: 350 }],
+  ["f-links", { top: 320, bottom: 420, left: 0, right: 400 }],
+  ["link-0", { top: 330, bottom: 365, left: 20, right: 360 }],
+  ["link-1", { top: 375, bottom: 410, left: 20, right: 360 }],
+  ["f-bare", { top: 430, bottom: 490, left: 0, right: 400 }],
+  ["bare-0-val", { top: 440, bottom: 460, left: 20, right: 340 }],
+  ["bare-1-val", { top: 465, bottom: 485, left: 20, right: 340 }],
   ["f-body", { top: 900, bottom: 1200, left: 0, right: 400 }],
 ]);
 window.Element.prototype.getBoundingClientRect = function () {
@@ -79,16 +127,26 @@ say([P("1", "Ada", "title"), P("2", "Grace", 'body[_key=="p5"]'), P("3", "Alan",
 await import("../../priv/static/assets/bp-desk-presence.js");
 assert.equal(typeof window.BarkparkDeskPresence.draw, "function", "bp-desk-presence.js loaded");
 
-// The place of a path: its field; a block of a rich text, its field.
+// The place of a path: top-level fields anchor to `.editor-field`; array rows
+// anchor to their own rendered subfield/row, not the outer array container.
 const placeOf = (path) => window.BarkparkDeskPresence.placeOf(pane, path)?.id;
 assert.equal(placeOf("title"), "f-title");
 assert.equal(placeOf('body[_key=="p5"]'), "f-body", "a block of the body is shown on the body");
-assert.equal(placeOf('rows[_key=="k1"].rt'), "f-rows", "a row's field, by its key");
 assert.equal(placeOf("excerpt.x"), "f-excerpt", "a place not drawn: the one around it");
+assert.equal(placeOf('rows[_key=="k1"].rt'), "sub-row-0-rt", "row 0 subfield anchors to its own subfield");
+assert.equal(placeOf('rows[_key=="k2"].rt'), "sub-row-1-rt", "row 1 subfield anchors distinctly from row 0");
+assert.equal(placeOf('bare[_key=="b1"].val'), "bare-0-val", "bare row input anchors to itself, not outer array");
+assert.equal(placeOf('bare[_key=="b2"].val'), "bare-1-val", "second bare row input anchors distinctly");
+assert.equal(placeOf('links[_key=="l1"].url'), "link-0", "closed item dialog anchors to its visible row");
+assert.equal(placeOf('links[_key=="l2"].url'), "link-1", "second closed item dialog anchors to its own row");
+$("link-0-dialog").setAttribute("open", "");
+assert.equal(placeOf('links[_key=="l1"].url'), "link-0-url-sub", "open item dialog anchors to the subfield inside");
+$("link-0-dialog").removeAttribute("open");
 assert.equal(placeOf("nothing"), undefined);
 
 // In view: a stack left of the field's actions. Below and above: the pills.
 const fieldStack = () => layer.querySelector(":scope > .p-avatars");
+const fieldStacks = () => [...layer.querySelectorAll(":scope > .p-avatars")];
 assert.ok(fieldStack(), "an avatar stack on the field in view");
 assert.equal(fieldStack().style.left, `${370 - 4 - 10}px`);
 assert.equal(fieldStack().style.top, `${120 - 50}px`);
@@ -117,6 +175,26 @@ say([P("1", "Ada", "title"), P("2", "Grace", 'body[_key=="p5"]'), P("3", "Alan",
 await wait(40);
 assert.equal(layer.firstChild, kept, "an unchanged list is not drawn again");
 
+// Moving between two below-viewport fields (or two above-viewport fields) keeps
+// the pill's visual signature identical, yet updates its click scroll target.
+const belowBtn = layer.querySelector(".presence-hint.below");
+const aboveBtn = layer.querySelector(".presence-hint.above");
+say([P("1", "Ada", "title"), P("2", "Grace", 'rows[_key=="k3"].rt'), P("3", "Alan", "kicker")]);
+await wait(40);
+assert.equal(layer.querySelector(".presence-hint.below"), belowBtn, "below button reused when signature unchanged");
+assert.equal(layer.querySelector(".presence-hint.above"), aboveBtn, "above button reused when signature unchanged");
+scrolled.length = 0;
+belowBtn.click();
+aboveBtn.click();
+assert.deepEqual(
+  scrolled,
+  [
+    ["sub-row-2-rt", { block: "center" }],
+    ["f-kicker", { block: "center" }],
+  ],
+  "reused hint buttons scroll to the new below/above targets, never stale ones"
+);
+
 // One avatar per person, at most 3: five people in a field are a counter of 3, then the last two.
 say(["Ada", "Grace", "Alan", "Barbara", "Edsger"].map((n, i) => P(String(i), n, "title")).concat([P("0", "Ada", "title")]));
 await wait(40);
@@ -125,11 +203,33 @@ assert.deepEqual([...fieldStack().querySelectorAll(".p-avatar")].map((a) => a.te
 assert.equal(fieldStack().querySelector(".more").title, "Ada, Grace, Alan");
 assert.equal(fieldStack().getAttribute("aria-label"), "Ada, Grace, Alan, Barbara, Edsger");
 
-// A row's field, by its key.
-say([P("1", "Ada", 'rows[_key=="k1"].rt')]);
+// Distinct array rows get separate avatar stacks at their own positions (not merged on the array wrapper).
+say([P("1", "Ada", 'rows[_key=="k1"].rt'), P("2", "Grace", 'rows[_key=="k2"].rt')]);
 await wait(40);
-assert.equal(fieldStack().style.left, `${360 - 4 - 10}px`);
-assert.equal(fieldStack().style.top, `${200 - 50}px`);
+assert.equal(fieldStacks().length, 2, "two distinct array rows draw two separate avatar stacks");
+assert.deepEqual(
+  fieldStacks().map((s) => ({
+    left: s.style.left,
+    top: s.style.top,
+    who: [...s.querySelectorAll(".p-avatar")].map((a) => a.title),
+  })),
+  [
+    { left: `${350 - 10}px`, top: `${220 - 50}px`, who: ["Ada"] },
+    { left: `${350 - 10}px`, top: `${270 - 50}px`, who: ["Grace"] },
+  ]
+);
+
+// Distinct closed-dialog desk array rows also anchor separately at each row's position.
+say([P("1", "Ada", 'links[_key=="l1"].url'), P("2", "Grace", 'links[_key=="l2"].url')]);
+await wait(40);
+assert.equal(fieldStacks().length, 2, "two distinct closed-dialog rows draw separate stacks");
+assert.deepEqual(
+  fieldStacks().map((s) => ({ left: s.style.left, top: s.style.top })),
+  [
+    { left: `${360 - 10}px`, top: `${330 - 50}px` },
+    { left: `${360 - 10}px`, top: `${375 - 50}px` },
+  ]
+);
 
 // A name is text: markup in it is never drawn.
 say([P("1", '<img src=x id="evil">', "title", "red;background:url(x)")]);
