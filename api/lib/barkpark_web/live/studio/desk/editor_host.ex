@@ -46,6 +46,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.NewDoc
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.PresenceOthers
   alias BarkparkWeb.Studio.Desk.PublishedCanvas
   alias BarkparkWeb.Studio.Desk.PublishedView
   alias BarkparkWeb.Studio.Desk.Refs
@@ -758,6 +759,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       data-pane={"doc:#{@view.pane.id}"}
       data-pane-editing
       data-desk-path={@view.pane[:path]}
+      data-desk-others={PresenceOthers.encode(assigns)}
       data-desk-focused={assigns[:desk_focus] == @view.index}
       data-desk-document={document_node?(@view.pane)}
       data-desk-save={BarkparkWeb.Studio.StudioLive.RefusedSave.token(assigns)}
@@ -966,6 +968,10 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       </div>
       <%!-- `pane-body` and `doc-form` are the names the TanStack specs know
             the document's form region by. --%>
+      <%!-- `bp-desk-presence.js` draws the others here (`data-desk-others`,
+            `PresenceOthers`): an avatar on the field each is in, and an
+            above/below hint for one scrolled out of view. --%>
+      <div id={"#{@view.id}-presence"} class="dk-presence-layer" phx-update="ignore" data-desk-presence-layer></div>
       <div id={"#{@view.id}-body"} class="pane-body doc-form dk-edit-body" style="flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; overflow: hidden">
         <%!-- Sanity's Inspect (Ctrl+Alt+I), TanStack's place for it: a layer
               over this pane's form only, under its header and over its
