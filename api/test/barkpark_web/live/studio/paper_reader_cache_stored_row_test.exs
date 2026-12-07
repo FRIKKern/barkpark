@@ -31,6 +31,11 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
       %{"id" => "p-1", "type" => "paragraph", "content" => [%{"type" => "text", "value" => text}]}
     ]
 
+  # A heading whose `text` is a number: the renderer writes `1` and `1.0`
+  # differently, though `1 == 1.0`.
+  defp numbered(n),
+    do: para("DRAFTPARA") ++ [%{"id" => "h-1", "type" => "heading", "level" => 2, "text" => n}]
+
   defp row(doc_id),
     do:
       Repo.one!(
@@ -160,6 +165,45 @@ defmodule BarkparkWeb.Studio.PaperReaderCacheStoredRowTest do
       assert CacheRefresh.refresh(stored, para("DIFFERENT"), @dataset) == :skipped
       assert CacheRefresh.refresh(%Document{}, para("DRAFTPARA"), @dataset) == :skipped
     end
+
+    test "a stale struct (text 1) never stamps its HTML onto a newer row (text 1.0)", c do
+      # The read's snapshot: blocks hold the integer 1, the cache is stale.
+      stale_with_secret!(c.draft)
+      old = set_blocks!(c.draft, numbered(1))
+
+      # A write since: the same blocks with the float 1.0 (`1 == 1.0`), new rev.
+      newer = set_blocks!(c.draft, numbered(1.0))
+      refute newer.rev == old.rev
+
+      # Loose equality and an unchecked rev wrote `1` HTML onto the `1.0` row.
+      assert {:ok, _} = Papers.reader_html(old, @dataset)
+      assert CacheRefresh.refresh(old, numbered(1), @dataset) == :skipped
+      assert row(c.draft).content["body_html"] == @stale
+
+      # Same rev, blocks only `==`: still not the stored blocks.
+      assert CacheRefresh.refresh(newer, numbered(1), @dataset) == :skipped
+      assert row(c.draft).content["body_html"] == @stale
+
+      # The newer row's own read is not poisoned, and refreshes its cache.
+      assert {:ok, html} = Papers.reader_html(row(c.draft), @dataset)
+      refute row(c.draft).content["body_html"] == @stale
+      assert {:ok, ^html} = Papers.reader_html(row(c.draft), @dataset)
+    end
+  end
+
+  # Replace the stored blocks under a fresh `rev`, as a real write would.
+  defp set_blocks!(doc_id, blocks) do
+    row = row(doc_id)
+    content = Map.put(row.content || %{}, "blocks", blocks)
+    rev = :crypto.strong_rand_bytes(16) |> Base.encode16(case: :lower)
+    # `force_change`: Ecto drops a `:map` change that is `==` the old value,
+    # and `1.0 == 1`.
+    row
+    |> Ecto.Changeset.change(rev: rev)
+    |> Ecto.Changeset.force_change(:content, content)
+    |> Repo.update!()
+
+    row(doc_id)
   end
 
   test "drafts perspective: a viewer cut to read-only re-reads the paper; the draft row keeps its private field",

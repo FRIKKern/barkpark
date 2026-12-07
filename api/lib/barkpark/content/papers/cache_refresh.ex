@@ -21,6 +21,14 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
   a difference means the caller's view is not the row (redacted, or older than
   a write since). Then nothing is written.
 
+  Byte-identical means `===`, not `==`: `1 == 1.0`, yet the renderer emits
+  different text for each, so a loose match let an older struct (`1`) stamp
+  its HTML onto a newer row (`1.0`), whose next read then saw a divergent
+  cache and refused (`:ambiguous_source`). For the same reason the reloaded
+  row must still be the revision the read classified as stale (its `rev`
+  equals the handed doc's), the HTML is rendered from the STORED blocks, and
+  the optimistic lock on that `rev` still catches a write after the reload.
+
   Best-effort by construction: this runs inside a READ. A concurrent write, a
   stale rev, or no database at all must never turn a servable paper into an
   error, so `refresh/3` catches them and returns the honest write outcome
@@ -39,8 +47,8 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
   Refresh `paper`'s stored cache from the stored row.
 
   Returns the write outcome — `{:ok, %Document{}}` when updated, `:skipped`
-  when `paper` is not persisted, absent in its scope, or its stored blocks
-  differ from `blocks`, and `{:error, reason}` on a failed write or DB error —
+  when `paper` is not persisted, absent in its scope, no longer at `paper`'s
+  `rev`, or its stored blocks are not exactly (`===`) `blocks`, and `{:error, reason}` on a failed write or DB error —
   never a bare `:ok` (pds-bl-sentinel-ok-returner-population).
   """
   @spec refresh(term(), list(), String.t()) ::
@@ -48,9 +56,11 @@ defmodule Barkpark.Content.Papers.CacheRefresh do
   def refresh(%Document{id: id} = paper, blocks, dataset) when not is_nil(id) do
     try do
       with %Document{} = stored <- stored_row(paper),
+           true <- stored.rev === paper.rev,
            content = stored.content || %{},
-           true <- Projection.read_blocks(content) == blocks do
-        write(stored, content, blocks, dataset)
+           stored_blocks = Projection.read_blocks(content),
+           true <- stored_blocks === blocks do
+        write(stored, content, stored_blocks, dataset)
       else
         _ -> :skipped
       end
