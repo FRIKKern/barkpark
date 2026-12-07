@@ -42,6 +42,7 @@ defmodule BarkparkWeb.Plugs.Idempotency do
 
   alias Barkpark.Content.Errors
   alias Barkpark.Idempotency
+  alias BarkparkWeb.MutateController
 
   @methods ~w(POST PUT PATCH DELETE)
 
@@ -161,11 +162,26 @@ defmodule BarkparkWeb.Plugs.Idempotency do
     |> halt()
   end
 
-  defp replay_body(%{private: %{idempotency_replay_body: filter}} = conn, cached)
-       when cached.status in 200..299,
-       do: filter.(conn, cached.body)
+  defp replay_body(conn, cached) when cached.status in 200..299 do
+    if mutate_route?(conn), do: MutateController.replay_body(conn, cached.body), else: cached.body
+  end
 
   defp replay_body(_conn, cached), do: cached.body
+
+  defp mutate_route?(%{private: %{phoenix_controller: controller, phoenix_action: action}}),
+    do: controller == MutateController and action == :mutate
+
+  # Phoenix sets the controller private fields after the router pipeline runs.
+  defp mutate_route?(%{private: %{phoenix_router: router}} = conn) do
+    path = Enum.map(conn.path_info, &URI.decode/1)
+
+    match?(
+      %{plug: MutateController, plug_opts: :mutate},
+      Phoenix.Router.route_info(router, conn.method, path, conn.host)
+    )
+  end
+
+  defp mutate_route?(_conn), do: false
 
   # We hold the claim. On the way out: cache the response (status < 500), or
   # release the reservation (5xx / no response) so a retry can re-claim. The

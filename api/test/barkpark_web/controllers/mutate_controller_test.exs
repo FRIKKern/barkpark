@@ -42,15 +42,19 @@ defmodule BarkparkWeb.MutateControllerTest do
     |> put_req_header("content-type", "application/json")
   end
 
-  test "a pre-rollout idempotency replay honors returnDocuments=false", %{write_token: token} do
+  test "pre-rollout idempotency replays omit documents only on success with returnDocuments=false",
+       %{write_token: token} do
     {workspace, project} = TenancyFixtures.ensure_default_scope!()
     prefix = "/w/#{workspace.slug}/p/#{project.slug}"
     write_scope = [workspace_id: workspace.id, project_id: project.id]
 
-    for {path, query, body_params, flag} <- [
-          {"/v1/data/mutate/test", "?returnDocuments=false", %{}, "false"},
-          {prefix <> "/v1/data/mutate/test", "", %{"returnDocuments" => false}, false},
-          {prefix <> "/v2025-02-19/data/mutate/test", "?returnDocuments=false", %{}, "false"}
+    for {path, query, body_params, flag, status} <- [
+          {"/v1/data/mutate/test", "?returnDocuments=false", %{}, "false", 200},
+          {prefix <> "/v1/data/mutate/test", "", %{"returnDocuments" => false}, false, 200},
+          {prefix <> "/v2025-02-19/data/mutate/test", "?returnDocuments=false", %{}, "false",
+           200},
+          {"/v1/data/mutate/test", "?returnDocuments=true", %{}, "true", 200},
+          {"/v1/data/mutate/test", "?returnDocuments=false", %{}, "false", 422}
         ] do
       id = "legacy-replay-#{System.unique_integer([:positive])}"
       body = Map.put(body_params, "mutations", [%{"create" => %{"_id" => id, "_type" => "post"}}])
@@ -60,9 +64,12 @@ defmodule BarkparkWeb.MutateControllerTest do
       result = %{"id" => "drafts." <> id, "operation" => "create"}
       expected = %{"transactionId" => "legacy-tx", "results" => [result]}
       cached = %{expected | "results" => [Map.put(result, "document", %{"_id" => result["id"]})]}
+      raw = Jason.encode!(cached)
+      content_length = Integer.to_string(byte_size(raw))
 
-      Idempotency.store(hash, scope, 200, Jason.encode!(cached), [
-        {"content-type", "application/json"}
+      Idempotency.store(hash, scope, status, raw, [
+        {"content-type", "application/json"},
+        {"content-length", content_length}
       ])
 
       replay =
@@ -72,7 +79,15 @@ defmodule BarkparkWeb.MutateControllerTest do
         |> post(path <> query, Jason.encode!(body))
 
       assert get_resp_header(replay, "idempotency-replay") == ["true"]
-      assert json_response(replay, 200) == expected
+
+      if status == 200 and flag in [false, "false"] do
+        assert json_response(replay, 200) == expected
+        assert get_resp_header(replay, "content-length") == []
+      else
+        assert response(replay, status) == raw
+        assert get_resp_header(replay, "content-length") == [content_length]
+      end
+
       assert {:error, :not_found} = Content.get_document(id, "post", "test", write_scope)
 
       assert {:error, :not_found} =

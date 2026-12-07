@@ -3028,12 +3028,10 @@ defmodule BarkparkWeb.Router do
   end
 
   # ── Mutations — token + idempotency dedup ──────────────────────────────
-  @mutate_replay_private %{idempotency_replay_body: &BarkparkWeb.MutateController.replay_body/2}
-
   scope "/v1/data", BarkparkWeb do
     pipe_through([:api, :require_token, :flat_within_quota, :require_write, :idempotent])
 
-    post("/mutate/:dataset", MutateController, :mutate, private: @mutate_replay_private)
+    post("/mutate/:dataset", MutateController, :mutate)
     # One PortableDoc block op on any document type: the HTTP twin of the call
     # Studio's block editor makes in-process (docs/contracts/product-era.md).
     post("/doc/:dataset/:type/:doc_id/ops", DocumentOpsController, :apply_op)
@@ -4031,13 +4029,10 @@ defmodule BarkparkWeb.Router do
   scope "/w/:workspace_slug/p/:project_slug", BarkparkWeb do
     pipe_through(:scoped_mutate)
 
-    post("/v1/data/mutate/:dataset", MutateController, :mutate, private: @mutate_replay_private)
+    post("/v1/data/mutate/:dataset", MutateController, :mutate)
     # @sanity/client's writes and client.action() (task-c6cbf346a07ff01e, sanity-mutate.md):
     # Sanity's exact-id semantics; no CORS here (an owner decision, task-5e59bca0170d8eda).
-    post("/v:api_version/data/mutate/:dataset", MutateController, :mutate,
-      private: @mutate_replay_private
-    )
-
+    post("/v:api_version/data/mutate/:dataset", MutateController, :mutate)
     post("/v:api_version/data/actions/:dataset", SanityActionsController, :create)
     post("/v1/data/doc/:dataset/:type/:doc_id/ops", DocumentOpsController, :apply_op)
     post("/v1/data/disconnect/:dataset/:doc_id", DisconnectController, :create)
