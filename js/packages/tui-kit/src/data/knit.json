@@ -1,0 +1,15 @@
+{
+  "generatedBy": "gen.mjs from design/barkui-tui.json; do not edit",
+  "edged": {
+    "square": { "top": ["┌", "─", "┐"], "side": ["│", "│"], "bottom": ["└", "─", "┘"] },
+    "stitch": { "top": [" ", "─", " "], "side": ["│", "│"], "bottom": [" ", "─", " "] },
+    "soft": { "top": [" ", "─", " "], "side": ["│", "│"], "bottom": [" ", "─", " "] },
+    "round": { "top": [" ▁▄", "─", "▄▁ "], "side": ["▏", "▕"], "bottom": [" ▔▀", "─", "▀▔ "] }
+  },
+  "filled": {
+    "square": { "top": ["▗", "▄", "▖"], "side": ["▐", "▌"], "bottom": ["▝", "▀", "▘"] },
+    "stitch": { "top": [" ", "▄", " "], "side": ["▐", "▌"], "bottom": [" ", "▀", " "] },
+    "soft": { "top": [" ▗", "▄", "▖ "], "side": [" ", " "], "bottom": [" ▝", "▀", "▘ "] },
+    "round": { "top": ["  ", "▄", "  "], "side": [" ", " "], "bottom": ["  ", "▀", "  "] }
+  }
+}

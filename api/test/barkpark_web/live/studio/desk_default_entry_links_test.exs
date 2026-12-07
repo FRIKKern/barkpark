@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
   """
   use BarkparkWeb.ConnCase, async: false
 
+  import Barkpark.AccountsFixtures, only: [register_user: 2]
   import Phoenix.LiveViewTest
 
   alias Barkpark.{Auth, Repo, Tenancy}
@@ -28,8 +29,10 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
     {:ok, conn: conn, ws: ws, studio: studio, desk: studio <> "/_desk"}
   end
 
-  defp desk_default!(ws) do
-    ws |> Ecto.Changeset.change(settings: %{"desk_default" => true}) |> Repo.update!()
+  defp desk_default!(ws, value \\ true) do
+    ws
+    |> Ecto.Changeset.change(settings: Map.put(ws.settings || %{}, "desk_default", value))
+    |> Repo.update!()
   end
 
   defp seated(ctx, permissions, role) do
@@ -118,5 +121,58 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
            )
 
     refute has_element?(view, ~s(a[data-test-id="try-desk"]))
+  end
+
+  describe "flat pages (two workspaces, opposite desk_default flags)" do
+    defp dual_admin_conn(ctx) do
+      n = System.unique_integer([:positive])
+      password = "correct-horse-battery"
+      user = register_user("ddl-dual-#{n}@example.com", password)
+      default_ws = Tenancy.get_default_workspace()
+      {:ok, _} = TenancyAuth.create_membership(default_ws.id, user.id, "admin", "user")
+      {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, user.id, "admin", "user")
+
+      conn =
+        post(ctx.conn, "/login/account", %{"email" => user.email, "password" => password})
+
+      {recycle(conn), default_ws}
+    end
+
+    test "flat /studio/styleguide keeps bare /studio/:dataset so Default's flag cannot bypass a second workspace's off flag",
+         ctx do
+      {conn, default_ws} = dual_admin_conn(ctx)
+      desk_default!(default_ws, true)
+      desk_default!(ctx.ws, false)
+
+      {:ok, view, _html} = live(conn, "/studio/styleguide")
+      href = structure_href(view)
+      assert href == "/studio/#{@dataset}"
+      assert redirected_to(get(conn, href)) == ctx.studio
+    end
+
+    test "flat /studio/styleguide bare /studio/:dataset still opens the desk when the destination workspace has desk_default on",
+         ctx do
+      {conn, default_ws} = dual_admin_conn(ctx)
+      desk_default!(default_ws, false)
+      desk_default!(ctx.ws, true)
+
+      {:ok, view, _html} = live(conn, "/studio/styleguide")
+      href = structure_href(view)
+      assert href == "/studio/#{@dataset}"
+      assert redirected_to(get(conn, href)) == ctx.desk
+    end
+
+    test "default_top_menu_entries/5 never appends /_desk without a canonical scope prefix" do
+      [structure | _] =
+        BarkparkWeb.StudioComponents.Nav.default_top_menu_entries(
+          @dataset,
+          "",
+          true,
+          "/studio/styleguide",
+          true
+        )
+
+      assert structure.path == "/studio/#{@dataset}"
+    end
   end
 end

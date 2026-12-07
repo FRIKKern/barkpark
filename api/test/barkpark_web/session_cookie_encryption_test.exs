@@ -19,7 +19,7 @@ defmodule BarkparkWeb.SessionCookieEncryptionTest do
   end
 
   defp session_cookie(conn) do
-    %{value: value} = conn.resp_cookies["_barkpark_key"]
+    %{value: value} = conn.resp_cookies[BarkparkWeb.Endpoint.session_key()]
     value
   end
 
@@ -57,7 +57,7 @@ defmodule BarkparkWeb.SessionCookieEncryptionTest do
 
     conn =
       build_conn()
-      |> put_req_cookie("_barkpark_key", cookie)
+      |> put_req_cookie(BarkparkWeb.Endpoint.session_key(), cookie)
       |> get("/studio/styleguide")
 
     # The admin-gated Studio page renders for the signed-in browser.
@@ -80,7 +80,10 @@ defmodule BarkparkWeb.SessionCookieEncryptionTest do
       |> Plug.Conn.send_resp(200, "")
       |> session_cookie()
 
-    conn = build_conn() |> put_req_cookie("_barkpark_key", legacy) |> get("/studio/styleguide")
+    conn =
+      build_conn()
+      |> put_req_cookie(BarkparkWeb.Endpoint.session_key(), legacy)
+      |> get("/studio/styleguide")
 
     # Turned away exactly like a browser with no cookie at all.
     bare = get(build_conn(), "/studio/styleguide")

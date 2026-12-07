@@ -123,7 +123,8 @@ class BpReferencePicker extends HTMLElement {
     // The desk sends the targets it reads for the open document, at once and
     // again when one of them changes: the card follows (a rename elsewhere).
     if (this._box) {
-      this._onTargets = (e) => this._followTargets((e.detail && e.detail.refs) || []);
+      this._onTargets = (e) =>
+        this._followTargets((e.detail && e.detail.refs) || [], !!(e.detail && e.detail.reset));
       window.addEventListener("phx:desk:ref-targets", this._onTargets);
       // Escape hides an unavailable card's tip until the pointer or the focus
       // comes back to its icon (TanStack's `Unavailable`).
@@ -137,16 +138,47 @@ class BpReferencePicker extends HTMLElement {
 
   // Only the target this field holds now: an answer for a value replaced or
   // cleared meanwhile is dropped. `_served` keeps a slower read of the same
-  // document (the mount's own) from painting an older title over it.
-  _followTargets(refs) {
+  // document (the mount's own) from painting an older title over it. When the
+  // server sends an empty target list or omits this field's entry (for example
+  // after demotion when reference resolution fails), clear any cached title so
+  // a mounted card never retains writer-era text.
+  _followTargets(refs, reset = false) {
     const field = this.getAttribute("data-input-id");
     const held = this._value || (this._prior && this._prior.value);
-    const ref = refs.find((r) => r && r.path === field && r.id === held && (r.missing === true || typeof r.title === "string"));
-    if (!field || !held || !ref) return;
+    if (!field || !held) return;
+    const list = Array.isArray(refs) ? refs : [];
+    const ref = list.find(
+      (r) =>
+        r &&
+        r.path === field &&
+        r.id === held &&
+        (r.missing === true || typeof r.title === "string")
+    );
+    if (!ref) {
+      if (!reset && list.some((r) => r && r.path === field && r.id !== held)) return;
+      if (this._missing === held) this._missing = null;
+      this._served = held;
+      if (this._prior && !this._value) {
+        this._prior.title = "";
+        this._prior.type = "";
+        return;
+      }
+      this._selectedTitle = "";
+      this._selectedType = "";
+      this._paintSelected();
+      return;
+    }
     // No document holds the id: the card says so (odd-refs.spec.ts J27). A
     // later answer with a title (the document came back) draws it again.
     if (ref.missing === true) {
       this._missing = held;
+      this._served = held;
+      this._selectedTitle = "";
+      this._selectedType = "";
+      if (this._prior && !this._value) {
+        this._prior.title = "";
+        this._prior.type = "";
+      }
       if (this._value === held) this._render();
       return;
     }

@@ -82,6 +82,9 @@ defmodule Barkpark.Content.CallerContext do
     }
   end
 
+  # A service token's `admin` permission is graded apart from its seat in the
+  # workspace. A surface that has already found that seat read-only clamps
+  # it with `without_admin/1` (`ViewerClamp.context/1`, #35937 round 3).
   def from_token(%{id: id, permissions: perms}, _opts) when is_list(perms) do
     %__MODULE__{
       principal_type: :api_token,
@@ -192,6 +195,15 @@ defmodule Barkpark.Content.CallerContext do
   end
 
   defp user_roles(_uid, _ws_id), do: []
+
+  @doc """
+  The same principal with admin visibility withdrawn: `is_admin: false`, so
+  `Envelope.redact/4` grades it field by field. For a caller whose seat in
+  the acting workspace has been found to confer no admin (a read-only seat),
+  whatever its token's permissions say. Only ever narrows.
+  """
+  @spec without_admin(t()) :: t()
+  def without_admin(%__MODULE__{} = ctx), do: %{ctx | is_admin: false}
 
   @doc "Keyword opts for threading into `Content` read/write calls."
   @spec to_opts(t()) :: keyword()

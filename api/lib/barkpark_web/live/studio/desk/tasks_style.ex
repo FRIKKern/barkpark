@@ -61,6 +61,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksStyle do
       .dk .task-row { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; }
       .dk .task-state { flex: none; display: grid; place-items: center; width: 19px; height: 19px; color: var(--dk-icon-muted); }
       .dk [data-done] > .task-state { color: var(--dk-published); }
+      .dk button.task-status { padding: 0; border: 0; border-radius: 50%; background: none; font: inherit; cursor: pointer; }
+      .dk button.task-status:hover { color: var(--dk-fg); }
+      .dk .task-refusal { margin: 8px 12px; color: var(--dk-danger-text); overflow-wrap: anywhere; }
       .dk .task-circle { box-sizing: border-box; width: 13px; height: 13px; border: 1.2px solid currentColor; border-radius: 50%; }
       .dk .task-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
       .dk .task-title { padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; font-weight: 600; line-height: 19px; text-align: left; color: var(--dk-fg-header); overflow-wrap: anywhere; cursor: pointer; }
