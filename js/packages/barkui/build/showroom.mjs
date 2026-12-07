@@ -2,12 +2,13 @@
 // from disk with no server and no network. Every part comes from discovery;
 // nothing here names a part.
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, existsSync, copyFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import * as esbuild from 'esbuild'
 import { lintPartCss, inPartsLayer } from './css-lint.mjs'
 import { discoverParts, hashFiles, partsDir } from './parts.mjs'
 import { renderPage } from './page.mjs'
+import { installedUiSdkVersion, readWebCss } from '../sdk/assets.mjs'
+import { registrationImports } from '../sdk/registrations.mjs'
 
 export const root = join(import.meta.dirname, '..')
 export const outDir = join(root, 'dist', 'showroom')
@@ -15,9 +16,7 @@ export const proofPath = join(root, 'dist', 'proof.json')
 // The one source of the skins. Copied into dist at build time, never committed twice.
 export const tokensPath = join(root, '..', '..', '..', 'api', 'priv', 'barkui', 'tokens.css')
 
-const require = createRequire(import.meta.url)
-const uiSdkDir = dirname(require.resolve('@ui-sdk/web/package.json'))
-export const uiSdkVersion = JSON.parse(readFileSync(join(uiSdkDir, 'package.json'), 'utf8')).version
+export const uiSdkVersion = installedUiSdkVersion()
 
 /** Skin names, read from the sheet itself. */
 export function skinNames(tokensCss) {
@@ -27,11 +26,13 @@ export function skinNames(tokensCss) {
 /** What every part's look and proof also rest on; a proof is stale when this moves. */
 export function foundationHash() {
   const check = readdirSync(join(root, 'check')).filter((f) => f.endsWith('.mjs') && f !== 'shots.mjs')
+  const sdk = readdirSync(join(root, 'sdk')).filter((f) => f.endsWith('.mjs'))
   return hashFiles([
     ['tokens.css', readFileSync(tokensPath)],
     ['base.css', readFileSync(join(root, 'css', 'base.css'))],
     ['ui-sdk', uiSdkVersion],
     ['sheet-waits.mjs', readFileSync(join(root, 'build', 'sheet-waits.mjs'))],
+    ...sdk.map((f) => [`sdk/${f}`, readFileSync(join(root, 'sdk', f))]),
     ...check.map((f) => [`check/${f}`, readFileSync(join(root, 'check', f))]),
   ])
 }
@@ -57,7 +58,7 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
 
   const layered = [
     '@layer ui-sdk, bark-base, bark-parts, bark-corner, bark-focus;',
-    readFileSync(join(uiSdkDir, 'browser', 'web.css'), 'utf8'),
+    readWebCss(),
     readFileSync(join(root, 'css', 'base.css'), 'utf8'),
     ...parts.map((p) => `/* parts/${p.name}/part.css */\n${inPartsLayer(p.css)}`),
   ].join('\n')
@@ -66,10 +67,9 @@ export async function buildShowroom({ dir = partsDir, out = outDir, proof: proof
 
   // Classic script so the page runs from file://. Part imports first, so every
   // element is defined before the controls and demos run.
-  const imports = [...new Set(parts.flatMap((p) => p.json.imports))]
   const demos = bare ? [] : parts.filter((p) => p.demo)
   const entry = [
-    ...imports.map((i) => `import ${JSON.stringify(i)}`),
+    ...registrationImports(parts),
     ...demos.map((p, i) => `import demo${i} from ${JSON.stringify(p.demo)}`),
     ...demos.map((p, i) => `demo${i}(document.querySelector(${JSON.stringify(`[data-part="${p.name}"]`)}))`),
     `import ${JSON.stringify(join(root, 'build', 'controls.mjs'))}`,

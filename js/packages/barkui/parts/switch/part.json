@@ -2,7 +2,7 @@
   "name": "switch",
   "family": "form",
   "element": "ui-switch",
-  "imports": ["@ui-sdk/web/switch", "@ui-sdk/web/field"],
+  "imports": ["switch", "field"],
   "summary": "Turns a setting on or off as soon as it changes: a track and its thumb, named by its label, with read-only, disabled, required and invalid.",
   "notCovered": [
     {

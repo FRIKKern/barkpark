@@ -2,7 +2,7 @@
   "name": "trigger-menu",
   "family": "overlay",
   "element": "ui-trigger-menu",
-  "imports": ["@ui-sdk/web/field", "@ui-sdk/web/trigger-menu"],
+  "imports": ["field", "trigger-menu"],
   "summary": "An editor's slash menu: typing / in the Note opens the block kinds over the page at the caret, in two groups, and typing on narrows them, with an empty line when nothing matches; the arrows move the highlight, which stops on the disabled Video, where Enter chooses nothing; Enter on another kind chooses it and takes the typed / out of the Note, and Escape closes the list with the typed text kept, focus staying in the Note throughout. A status says, for screen readers, when the list opens and which keys to use, and the text box takes the textarea's invalid, read-only and disabled looks.",
   "layers": [
     { "box": "#trigger-menu-blocks-content", "open": { "click": "#trigger-menu-note", "keys": ["/"] }, "close": { "keys": ["Backspace"] } }

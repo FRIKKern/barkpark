@@ -6,7 +6,7 @@
 // The pictures show one part's section of the showroom (PICTURED), never the
 // whole page, so the stamp covers only what draws that section: the part's own
 // folder, the sheet, the base styles, the page code that lays a section out,
-// the page's controls, the UI SDK version, and the picture script itself. Another part's folder is
+// the page's controls, the button's SDK seam, the UI SDK version, and the picture script itself. Another part's folder is
 // not in it, so adding a part leaves the pictures true. The check's own code is
 // not in it either: the pictures show the lights of the run they were taken
 // after, and the showroom says when a light rests on code that changed.
@@ -39,7 +39,11 @@ export function readPending(path = pendingPath) {
   return { stamp, task, lines: lines.length }
 }
 
-const SHARED = ['css/base.css', 'build/page.mjs', 'build/showroom.mjs', 'build/showroom.css', 'build/controls.mjs', 'build/sheet-waits.mjs', 'build/pictures.mjs']
+const SHARED = [
+  'css/base.css', 'build/page.mjs', 'build/showroom.mjs', 'build/showroom.css',
+  'build/controls.mjs', 'build/sheet-waits.mjs', 'build/pictures.mjs',
+  'sdk/action.mjs', 'sdk/assets.mjs', 'sdk/registrations.mjs',
+]
 
 /** Every file the stamp reads, as [name, path]: the pictured part's folder, then the shared files and the sheet. */
 export function stampedFiles(partsDir = defaultParts) {

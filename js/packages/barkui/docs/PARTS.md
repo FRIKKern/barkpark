@@ -1,13 +1,13 @@
 <!-- doc-tier: human | canonical-for: barkui-parts | budget: 7500tok -->
 # The part folder and the check
 
-BarkUI is one look for UI SDK's parts (`@ui-sdk/web`, pinned to `0.1.0-beta.10`). It reads only the
+BarkUI is one look for UI SDK's parts ([version pin and upgrade drill](decisions/0005-ui-sdk-behind-a-seam.md)). It reads only the
 `--ui-*` and `--bark-*` variables of `api/priv/barkui/tokens.css`, the one source of the skins.
 Private; not published.
 
 ```
 parts/<name>/
-  part.json     name (= folder), family, element, imports, summary; optional paint (selector -> variable
+  part.json     name (= folder), family, element, imports (BarkUI behavior names), summary; optional paint (selector -> variable
                 per property: a wrong entry turns "every skin" off, and with none the trace still holds every
                 colour to one skin variable); optional textOnly (selectors of controls that draw no
                 boundary, such as a ghost button); optional layers (each box the part opens in the top
@@ -36,8 +36,10 @@ parts/<name>/
 
 Adding a part is adding a folder, up to 40 parts (`MOST_PARTS` in `check/jobs.mjs`). The build, the
 check and the tests find parts by reading `parts/`, and no script writes a tracked file when one lands.
-By hand, outside its folder, a part adds only a changeset (`js/.changeset/`, which every change to a
-package carries). Once a job holding it has been timed on CI's hosted runner, that reading may go into
+By hand, outside its folder, a part adds only a changeset when it uses registered behaviors
+(`js/.changeset/`, which every change to a package carries). Register a new UI SDK behavior in the
+matching family under `sdk/`. A part can use behaviors from more than one family.
+Once a job holding it has been timed on CI's hosted runner, that reading may go into
 `check/capacity.mjs` and `node check/capacity.mjs` rewrites the passage on capacity below; no test asks
 for it. Past that, the line after that passage says what else changes.
 
@@ -53,7 +55,7 @@ neither base.css nor a part mixes a tint of its own.
   edge is at least 3:1 on every Tab stop on the base surface), light and dark (the same, in dark), a
   390px window read in full in every skin, scheme and surface, printed and seen with no script (see
   "What part.css may condition on" for which light crosses what). The page shows a light only when the
-  last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check
+  last run passed and proved it for the same part folder, tokens, base styles, UI SDK version, SDK seam and check
   code. It exits non-zero on an incomplete folder, a failed step, an unlit light, any page error or
   network request, a step (5s) or part (120s for each part running at the same time) past its time
   limit, or more parts than one CI job holds (see "How many parts the check holds"). `node check/run.mjs
@@ -66,7 +68,7 @@ neither base.css nor a part mixes a tint of its own.
   their pins, only when its plant is there; the check itself always reads all three.
 - In CI (`.github/workflows/barkui.yml`, which runs on every change) the showroom check and the
   selftest run only when a change touches `js/packages/barkui/**` (either side of a move), the sheet
-  (`api/priv/barkui/**`), `barkui.yml` itself or `js/package.json`, or changes lines of
+  (`api/priv/barkui/**`), `barkui.yml` itself, `js/package.json` or the catalog in `js/pnpm-workspace.yaml`, or changes lines of
   `js/pnpm-lock.yaml` that name one of BarkUI's own dependencies (a Playwright bump brings a new
   Chromium), and whenever the changed files cannot be worked out. The check runs as one job per group
   of parts, the selftest as six jobs of its own ("BarkUI selftest, views" runs `--job views`,
@@ -80,7 +82,8 @@ neither base.css nor a part mixes a tint of its own.
   brings a sheet of its own to read named boxes open, in the open job. Each selftest job reports, by
   name, every case it ran and every case that held, and the closing check is red, naming the case,
   unless the jobs together ran every case of the list once and each held (`check/selftest-report.mjs`). On any other
-  change only the plan and the closing check run. The fast tests run with
+  change only the plan and the closing check run. The plan checks SDK imports across the repository on every run.
+  The fast tests run with
   the rest of the js suite (`js-tests.yml`).
 - `build/sheet-waits.mjs` lists the contrast the tokens sheet does not deliver yet, each wait bound to one
   skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below). Today

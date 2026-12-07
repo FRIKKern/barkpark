@@ -2,7 +2,7 @@
   "name": "tooltip",
   "family": "overlay",
   "element": "ui-tooltip",
-  "imports": ["@ui-sdk/web/tooltip"],
+  "imports": ["tooltip"],
   "summary": "Names a button in a short label over the page, with its key shortcut where it has one: shown at once when the button takes focus by Tab or comes under the pointer (the showroom sets UI SDK's open delay to 0, delay=\"0\", since a layer must be open once its input settles), and hidden by Escape with focus kept on the button, or when focus or the pointer moves on.",
   "layers": [
     { "box": "#tooltip-bold-content", "open": { "hover": "#tooltip-bold-trigger" }, "close": { "leave": true } },
