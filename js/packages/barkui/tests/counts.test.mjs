@@ -1,7 +1,7 @@
 // The walk of every part count (tests/counts.mjs) is not one of the fast tests, so these hold what makes it run: the
 // package script, CI's step, and the rule that decides when a pull request needs it.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -155,15 +155,19 @@ describe('the walk of every part count', () => {
       for (const d of ['tests', 'check']) cpSync(join(pkgDir, d), join(at, d), { recursive: true })
       writeFileSync(join(at, 'package.json'), readFileSync(join(pkgDir, 'package.json')))
       const code = readFileSync(join(pkgDir, 'tests/counts.mjs'), 'utf8')
-      const cli = (args, src = code) => {
-        writeFileSync(join(at, 'tests/counts.mjs'), src)
-        const r = spawnSync(process.execPath, [join(at, 'tests/counts.mjs'), ...args], { cwd: root, encoding: 'utf8' })
+      const script = join(at, 'tests/counts.mjs')
+      const linkedScript = join(root, 'barkui-counts.mjs')
+      symlinkSync(script, linkedScript)
+      const cli = (args, src = code, entry = script) => {
+        writeFileSync(script, src)
+        const r = spawnSync(process.execPath, [entry, ...args], { cwd: root, encoding: 'utf8' })
         return r.status === 0 && r.stdout.includes('counts: skipped') ? 'skipped' : r.status !== 0 && !r.stdout.includes('skipped') ? 'walked' : `unclear: ${r.status} ${r.stdout}`
       }
       // A change only in another package: skipped. A file of this package moved out of it: walked.
       put('js/packages/core/src/index.ts', 'export const a = 1\n')
       git('commit', '-q', '-am', 'core only')
       expect(cli(['--since', 'HEAD~1'])).toBe('skipped')
+      expect(cli(['--since', 'HEAD~1'], code, linkedScript)).toBe('skipped')
       git('mv', 'js/packages/barkui/docs/PARTS.md', 'js/packages/core/zz-PARTS.md')
       git('commit', '-q', '-m', 'move out')
       expect(cli(['--since', 'HEAD~1'])).toBe('walked')

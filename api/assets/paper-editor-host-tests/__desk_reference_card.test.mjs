@@ -189,7 +189,8 @@ try {
 
   // ── The desk's targets (EditorHost pushes desk:ref-targets) ───────────────
   // With no event the card is right by its own read (above: "Ola Berg").
-  const targets = (refs) => window.dispatchEvent(new window.CustomEvent("phx:desk:ref-targets", { detail: { refs } }));
+  const targets = (refs, options = {}) =>
+    window.dispatchEvent(new window.CustomEvent("phx:desk:ref-targets", { detail: { refs, ...options } }));
   const live = mount("desk").picker;
   await tick();
   const liveTitle = () => live.querySelector(".ref-box .t").textContent;
@@ -199,8 +200,15 @@ try {
   assert.equal(live.querySelector("a.ref-preview").textContent, "Ola Berg XAuthor", "and names its link");
   targets([{ path: "author", id: "author-other", title: "Someone else", type: "author" }]);
   assert.equal(liveTitle(), "Ola Berg X", "a target this field does not hold is ignored");
+  live.querySelector('button[aria-label="Reference actions"]').click();
+  live.querySelectorAll('[role="menuitem"]')[1].click();
+  targets([{ path: "reviewer", id: "author-berg", missing: true }]);
+  key(live.querySelector(".bp-ref-search-input"), "Escape");
+  assert.equal(liveTitle(), "Ola Berg X", "another field's update leaves the title cached for Cancel");
   targets([{ path: "reviewer", id: "author-berg", title: "Wrong field", type: "author" }]);
-  assert.equal(liveTitle(), "Ola Berg X", "as is another field's");
+  assert.equal(liveTitle(), "Ola Berg X", "another field's update leaves the displayed title in place");
+  targets([]);
+  assert.equal(liveTitle(), "Ola Berg X", "an empty update leaves the title in place without a reset");
   // The value changed meanwhile (a pick): a late answer for the old id is dropped.
   live.querySelector('button[aria-label="Reference actions"]').click();
   live.querySelectorAll('[role="menuitem"]')[1].click();
@@ -211,12 +219,17 @@ try {
   live.querySelector('[role="option"]').click();
   targets([{ path: "author", id: "author-berg", title: "Late", type: "author" }]);
   assert.equal(liveTitle(), "Ingrid Ness", "a late answer for the replaced value is ignored");
-  // The mount's own read, answering after the desk did, does not paint over it.
   let answer;
   globalThis.fetch = window.fetch = (url, options = {}) =>
     String(url).includes("/v1/data/doc/") ? new Promise((r) => (answer = r)) : fetchMock(url, options);
-  const slow = mount("desk").picker;
+  const pending = mount("desk").picker;
+  targets([{ path: "reviewer", id: "author-berg", title: "Wrong field", type: "author" }]);
+  answer({ ok: true, json: async () => ({ result: { _id: "author-berg", _type: "author", title: "Ola Berg" } }) });
   await tick();
+  assert.equal(pending.querySelector(".ref-box .t").textContent, "Ola Berg", "the mount's read can still paint after another field's update");
+
+  // The mount's own read, answering after the desk did, does not paint over it.
+  const slow = mount("desk").picker;
   targets([{ path: "author", id: "author-berg", title: "Ola Berg, renamed", type: "author" }]);
   answer({ ok: true, json: async () => ({ result: { _id: "author-berg", _type: "author", title: "Ola Berg" } }) });
   await tick();
@@ -229,6 +242,14 @@ try {
   assert.equal(slow.querySelector(".ref-box .t").textContent, "Ola Berg, renamed");
   targets([{ path: "author", id: "author-berg", title: "Back", type: "author" }]);
   assert.equal(slow.querySelector(".ref-box .t").textContent, "Back", "re-attached: it follows again");
+
+  // A failed viewer recheck explicitly clears the active and cached titles.
+  slow.querySelector('button[aria-label="Reference actions"]').click();
+  slow.querySelectorAll('[role="menuitem"]')[1].click();
+  targets([], { reset: true });
+  assert.equal(pending.querySelector(".ref-box .t").textContent, "author-berg", "reset clears the displayed title");
+  key(slow.querySelector(".bp-ref-search-input"), "Escape");
+  assert.equal(slow.querySelector(".ref-box .t").textContent, "author-berg", "reset clears the title that Cancel restores");
 
   // ── Control: outside the desk, the pill with Change and Remove ────────────
   const studio = mount("studio").picker;

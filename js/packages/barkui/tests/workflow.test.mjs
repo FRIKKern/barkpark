@@ -40,6 +40,8 @@ describe('barkui.yml runs the split it is given and closes on one name', () => {
     expect(plan).toContain(`name: "${NAMES.plan}"`)
     expect(plan).not.toMatch(/\n {4}(if|needs):/)
     expect(plan).not.toMatch(/pnpm install|action-setup|npm ci|npm install|playwright install|cache:/)
+    expect(plan).toContain('run: node packages/barkui/check/sdk-imports.mjs')
+    expect(plan).toContain('js/pnpm-workspace\\.yaml$')
     expect(plan).toContain('groups: ${{ steps.split.outputs.groups }}')
     expect(plan).toContain('groups=$(node packages/barkui/check/jobs.mjs --matrix)')
     expect(plan).toContain('\\.github/workflows/barkui\\.yml$')

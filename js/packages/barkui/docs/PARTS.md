@@ -1,13 +1,14 @@
 <!-- doc-tier: human | canonical-for: barkui-parts | budget: 7500tok -->
 # The part folder and the check
 
-BarkUI is one look for UI SDK's parts (`@ui-sdk/web`, pinned to `0.1.0-beta.10`). It reads only the
+BarkUI is one look for UI SDK's parts ([version pin and upgrade drill](decisions/0005-ui-sdk-behind-a-seam.md)). It reads only the
 `--ui-*` and `--bark-*` variables of `api/priv/barkui/tokens.css`, the one source of the skins.
 Private; not published.
 
 ```
 parts/<name>/
-  part.json     name (= folder), family, element, imports, summary; optional paint (selector -> variable
+  part.json     name (= folder), family, element, imports (BarkUI behavior names), summary; optional react
+                (true when the part has a React face); optional paint (selector -> variable
                 per property: a wrong entry turns "every skin" off, and with none the trace still holds every
                 colour to one skin variable); optional textOnly (selectors of controls that draw no
                 boundary, such as a ghost button); optional layers (each box the part opens in the top
@@ -36,8 +37,10 @@ parts/<name>/
 
 Adding a part is adding a folder, up to 40 parts (`MOST_PARTS` in `check/jobs.mjs`). The build, the
 check and the tests find parts by reading `parts/`, and no script writes a tracked file when one lands.
-By hand, outside its folder, a part adds only a changeset (`js/.changeset/`, which every change to a
-package carries). Once a job holding it has been timed on CI's hosted runner, that reading may go into
+By hand, outside its folder, a part adds only a changeset when it uses registered behaviors
+(`js/.changeset/`, which every change to a package carries). Register a new UI SDK behavior in the
+matching family under `sdk/`. A part can use behaviors from more than one family.
+Once a job holding it has been timed on CI's hosted runner, that reading may go into
 `check/capacity.mjs` and `node check/capacity.mjs` rewrites the passage on capacity below; no test asks
 for it. Past that, the line after that passage says what else changes.
 
@@ -53,11 +56,16 @@ neither base.css nor a part mixes a tint of its own.
   edge is at least 3:1 on every Tab stop on the base surface), light and dark (the same, in dark), a
   390px window read in full in every skin, scheme and surface, printed and seen with no script (see
   "What part.css may condition on" for which light crosses what). The page shows a light only when the
-  last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check
+  last run passed and proved it for the same part folder, tokens, base styles, UI SDK version, SDK seam and check
   code. It exits non-zero on an incomplete folder, a failed step, an unlit light, any page error or
   network request, a step (5s) or part (120s for each part running at the same time) past its time
   limit, or more parts than one CI job holds (see "How many parts the check holds"). `node check/run.mjs
   --group k --parts …` is one CI job: it checks only that group's parts, on the page built from all of them.
+- For a part with a React face, the showroom renders the nodes of `example.html` through the
+  package's React components before registering UI SDK. It compares the full node tree and
+  attributes with the printed markup. The browser check reads the React face in every view and
+  runs the same press and accessibility steps on the Web face. The no-script check reads the
+  printed example. Both faces show the same lights from that run.
 - `pnpm run check:selftest` plants breaks in a scratch copy of a part and fails unless the check fails
   for the right reason, naming the planted control. One plant per reading; plants on different controls
   share a run. Breaks in paint go in through a sheet only the selftest can add
@@ -66,7 +74,7 @@ neither base.css nor a part mixes a tint of its own.
   their pins, only when its plant is there; the check itself always reads all three.
 - In CI (`.github/workflows/barkui.yml`, which runs on every change) the showroom check and the
   selftest run only when a change touches `js/packages/barkui/**` (either side of a move), the sheet
-  (`api/priv/barkui/**`), `barkui.yml` itself or `js/package.json`, or changes lines of
+  (`api/priv/barkui/**`), `barkui.yml` itself, `js/package.json` or the catalog in `js/pnpm-workspace.yaml`, or changes lines of
   `js/pnpm-lock.yaml` that name one of BarkUI's own dependencies (a Playwright bump brings a new
   Chromium), and whenever the changed files cannot be worked out. The check runs as one job per group
   of parts, the selftest as six jobs of its own ("BarkUI selftest, views" runs `--job views`,
@@ -80,7 +88,8 @@ neither base.css nor a part mixes a tint of its own.
   brings a sheet of its own to read named boxes open, in the open job. Each selftest job reports, by
   name, every case it ran and every case that held, and the closing check is red, naming the case,
   unless the jobs together ran every case of the list once and each held (`check/selftest-report.mjs`). On any other
-  change only the plan and the closing check run. The fast tests run with
+  change only the plan and the closing check run. The plan checks SDK imports across the repository on every run.
+  The fast tests run with
   the rest of the js suite (`js-tests.yml`).
 - `build/sheet-waits.mjs` lists the contrast the tokens sheet does not deliver yet, each wait bound to one
   skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below). Today
@@ -112,8 +121,9 @@ matches; a rule or a pair nobody judges fails the part by name.
   press is both), or for `:checked` a click there, in the first skin, light, on base at 1440px. Only a
   checkbox or a radio is driven to `:checked`, and only one not checked at rest: one checked at rest is
   read in every view as it stands, and the check puts every box and radio back as it was after a click. A
-  drive is judged, not kept: what it leaves changed in the stage beyond that (an attribute, `indeterminate`, a
-  value, a child or its text, as a demo's handler might) fails the part by name. Every computed property of the control,
+  held press may move a roving group's only Tab stop to the item it focused. The check accepts that pair of
+  `tabindex` changes from 0 to -1 and -1 to 0. Any other change left in the stage, such as an attribute, a
+  value, an `indeterminate` flag, a child or its text, fails the part by name. Every computed property of the control,
   its `::before` and `::after` and everything inside it must then be what the same control shows with
   that state pinned, and nothing from the control up to the stage may change: so the control pinned is
   the control in that state. Its change must also be exactly the change of some pinned row with the same
@@ -511,7 +521,7 @@ On CI's hosted runner one job of the check took 570 s for 5 parts, with 14 parts
 
 In CI the check runs as jobs side by side. `check/jobs.mjs` splits the part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The heaviest parts are spread apart: each part weighs its seconds on CI's hosted runner in one run (`check/part-weights.mjs`, run 47001893253), a part with no reading weighs the median reading, and the parts are dealt out heaviest first (equal weights by name), each to the lightest group by summed weight among those that hold the fewest parts so far (equal loads: the lower group number), each group listing its parts in name order. So the heaviest parts go one to a group before any group takes a second, and a new part never ties them; the plan job names each part with no reading on its log, and its reading is written into `check/part-weights.mjs` by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job builds the page of every part folder, so each folder builds and every id is unique page-wide, and then presses and reads its own parts on a page that prints its group's stages, and the stage that follows each of them there, and loads that page's `barkui.css`, every part's sheet, so each part wears every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with the folder. Each part is read on a copy of that page whose other stages carry `hidden` but the one that follows it (`check/part-page.mjs`): every stage's elements still connect and its demo runs, and only the part's own stage and the one after it are drawn, so a part's time does not grow with the stages beside it; each part's lines give its seconds against its limit, and the job's last lines name every part that used more than two thirds of it. A job's ceiling stays where it is whatever the folder holds. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or any selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
 
-The selftest copies one part, so its time does not grow with the parts folder. It runs as 6 jobs side by side, and one rule in `check/jobs.mjs` (`selftestJob`) puts each case in exactly one: the `views` job runs the cases that read the wide or phone views and drive no states, direct readings among them, but for those that read every surface, which the `surfaces` job runs; the `layers` job the other direct readings and the top layer's cases but for the named boxes read open, which the `open` job runs; the `states` job the states cases that bring a sheet or a part of their own; the `rest` job every other case. A test holds that the jobs together run every case, each once. On CI's hosted runner the selftest's views job took 201 s; it may take at most 1.5 times that, 302 s, 50% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's rest job took 63 s; it may take at most 1.5 times that, 95 s, 16% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's layers job took 133 s; it may take at most 1.5 times that, 200 s, 33% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's surfaces job took 185 s; it may take at most 1.5 times that, 278 s, 46% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's states job took 137 s; it may take at most 1.5 times that, 206 s, 34% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's open job took 108 s; it may take at most 1.5 times that, 162 s, 27% of its 10-minute step in CI, and stops, failing, once it passes that. Each ceiling stays at or under 80% of its step, and no reading makes a job's ceiling higher than the one that stands (views 315 s, rest 252 s, layers 218 s; a job split off another stands under the ceiling of the job it came from): a test holds each reading to it, and a job that would pass it is split again, never given a higher ceiling or a longer step. Every case runs under one limit of 60 s (`CASE_SECONDS`), and none carries its own; each case's reading on CI's hosted runner (`check/case-readings.mjs`) sits under 80% of it, 48 s, and a test names any case that does not. A case that outgrows that share is unfolded into runs, each of its rows in exactly one, never given a longer limit.
+The selftest copies one part, so its time does not grow with the parts folder. It runs as 6 jobs side by side, and one rule in `check/jobs.mjs` (`selftestJob`) assigns each case to one job. The `views` job runs the cases that read the wide or phone views and drive no states, direct readings among them, but for those that read every surface, which the `surfaces` job runs alongside the direct at-rest cases. The `layers` job runs the remaining direct readings and top-layer cases, including skipped captures. The `open` job reads named boxes open with a planted sheet. The `states` job runs the remaining driven state cases. The `rest` job runs every other case. A test holds that the jobs together run every case, each once. On CI's hosted runner the selftest's views job took 201 s; it may take at most 1.5 times that, 302 s, 50% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's rest job took 63 s; it may take at most 1.5 times that, 95 s, 16% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's layers job took 133 s; it may take at most 1.5 times that, 200 s, 33% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's surfaces job took 185 s; it may take at most 1.5 times that, 278 s, 46% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's states job took 137 s; it may take at most 1.5 times that, 206 s, 34% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's open job took 108 s; it may take at most 1.5 times that, 162 s, 27% of its 10-minute step in CI, and stops, failing, once it passes that. Each ceiling stays at or under 80% of its step, and no reading makes a job's ceiling higher than the one that stands (views 315 s, rest 252 s, layers 218 s; a job split off another stands under the ceiling of the job it came from): a test holds each reading to it, and a job that would pass it is split again, never given a higher ceiling or a longer step. Every case runs under one limit of 60 s (`CASE_SECONDS`), and none carries its own; each case's reading on CI's hosted runner (`check/case-readings.mjs`) sits under 80% of it, 48 s, and a test names any case that does not. A case that outgrows that share is unfolded into runs, each of its rows in exactly one, never given a longer limit.
 <!-- /capacity -->
 
 The check runs at most 8 groups (`MOST_GROUPS` in `check/jobs.mjs`), so at most 40 parts, and

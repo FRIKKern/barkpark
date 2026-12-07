@@ -4,10 +4,9 @@
    controls, and they stop on a disabled one, which says it is disabled and takes no press, as UI SDK's toolbar
    pattern asks. Each control holds its own words; the focus ring is base.css's, drawn once for every part.
    At rest a control draws no fill and no edge, so its words are its label. Under the pointer it takes the sheet's
-   hover fill (--ui-muted-hover), and a press looks as the pointer does until it lets go and the control acts: a
-   pointer held down focuses the control, which moves the toolbar's one Tab stop there, so a pressed look of its own
-   would be read as a press that changed the stage. A toggle that is on keeps a faint --ui-muted fill inside a
-   --ui-foreground edge, UI SDK's look, and its hover fill comes over that.
+   hover fill (--ui-muted-hover), and a press uses the same fill until it lets go and the control acts.
+   A toggle that is on keeps a faint --ui-muted fill inside a --ui-foreground edge, UI SDK's look, and its hover
+   fill comes over that.
    The edge is there on every control, transparent when off, so nothing moves when a toggle turns. Disabled is UI
    SDK's, faded, with no hover or pressed fill; on a disabled toolbar every control is disabled and the bar keeps its
    Tab stop. The link is its words, with no underline. The look keys only on what UI SDK writes: data-pressed

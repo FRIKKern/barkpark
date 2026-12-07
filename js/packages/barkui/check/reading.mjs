@@ -97,7 +97,7 @@ async function readNow(page, part, waits, { sel, world, scale, shoot, clip }) {
     const specs = await world((keys) => window.__barkCheck.specs(keys), missing)
     const ref = page.barkRef
     const at = await ref.world(async (list) => {
-      const at = window.__barkCheck.alone(list)
+      const at = await window.__barkCheck.alone(list)
       await window.__barkCheck.frame()
       return at
     }, specs)
