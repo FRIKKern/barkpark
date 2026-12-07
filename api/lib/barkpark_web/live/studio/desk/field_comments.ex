@@ -33,8 +33,6 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
   alias BarkparkWeb.ScopeHelpers
-  alias BarkparkWeb.Studio.Desk.HistoryPanel
-  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias Phoenix.LiveView.JS
@@ -68,14 +66,26 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     ~H"""
     <div class="field-comments" data-has={@count > 0}>
       <button
-        :if={@count > 0}
+        :if={@count > 0 and is_binary(@href)}
         type="button"
         id={"field-comments-#{@name}-button"}
         class="comment-count"
         aria-label={gettext("Open comments")}
         title={ngettext("View comment", "View comments", @count)}
-        phx-click={@href && JS.patch(@href)}
+        phx-click={JS.patch(@href)}
         data-desk-comment-field={@name}
+      ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
+      <button
+        :if={@count > 0 and is_nil(@href)}
+        type="button"
+        id={"field-comments-#{@name}-button"}
+        class="comment-count"
+        popovertarget={@composer}
+        aria-label={gettext("Add comment")}
+        title={gettext("Add comment")}
+        phx-mounted={@keep}
+        data-desk-comment-field={@name}
+        data-desk-comment-title={@title}
       ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
       <button
         :if={@count == 0}
@@ -113,7 +123,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     ~H"""
     <div id={@id} popover class="dk-comment-popover" data-desk-comment-composer>
       <form phx-submit="desk-comment-post" class="dk-composer" data-desk-label={@label}>
-        <input type="hidden" name={@key} value={@identity} />
+        <input type="hidden" name={@key} value={@identity} data-desk-comment-identity />
         <input type="hidden" name="field" value="" phx-mounted={JS.ignore_attributes(["value"])} data-desk-comment-for />
         <textarea
           name="message"
@@ -136,24 +146,13 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   a field with no name.
   """
   @spec of(map(), String.t() | nil) :: map() | nil
-  def of(%{desk_comments: %{on: true, open: open}} = assigns, name) when is_binary(name),
-    do: %{count: Map.get(open, name, 0), href: href(assigns)}
+  def of(%{desk_comments: %{on: true, open: open}}, name) when is_binary(name),
+    do: %{count: Map.get(open, name, 0), href: nil}
 
   def of(_assigns, _name), do: nil
 
   @doc "Whether the open document takes comments: the composer is drawn."
   def on?(assigns), do: match?(%{on: true}, assigns[:desk_comments])
-
-  defp href(%{chain: [_ | _] = chain, base: base} = assigns) do
-    perspective = Panes.perspective(assigns[:desk_uri])
-
-    HistoryPanel.path(chain, length(chain) - 1, base, perspective, %{
-      inspect: "comments",
-      rev: nil
-    })
-  end
-
-  defp href(_assigns), do: nil
 
   # ── Threads ────────────────────────────────────────────────────────────────
 

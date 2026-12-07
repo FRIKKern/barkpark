@@ -21,9 +21,31 @@
 
   var ANCHOR = "--dk-comment";
   var doc = window.document;
+  var drafts = Object.create(null);
+  var activeKey = null;
 
   function composer() {
     return doc.querySelector("[data-desk-comment-composer]");
+  }
+
+  function docKey(box) {
+    var el = box && box.querySelector("[data-desk-comment-identity]");
+    return el ? el.value || "" : "";
+  }
+
+  function currentField(box) {
+    var input = box && box.querySelector("[data-desk-comment-for]");
+    return (input && (input.value || input.getAttribute("value"))) || "";
+  }
+
+  function draftKey(box, field) {
+    return docKey(box) + "\0" + field;
+  }
+
+  function saveDraft(key, value) {
+    if (!key) return;
+    if (value === "") delete drafts[key];
+    else drafts[key] = value;
   }
 
   function anchorOn(button) {
@@ -37,15 +59,19 @@
   doc.addEventListener(
     "click",
     function (event) {
-      var button = event.target.closest ? event.target.closest(".field-comments > .comment-add[data-desk-comment-field]") : null;
+      var button = event.target.closest ? event.target.closest(".field-comments > button[popovertarget][data-desk-comment-field]") : null;
       var box = button && composer();
       if (!box) return;
       var form = box.querySelector("form");
       var input = box.querySelector("[data-desk-comment-for]");
       var text = box.querySelector("textarea");
       var name = button.getAttribute("data-desk-comment-field");
-      if (box.matches(":popover-open") && input.getAttribute("value") !== name) box.hidePopover();
-      if (input.getAttribute("value") !== name) text.value = "";
+      var nextKey = draftKey(box, name);
+      if (activeKey) saveDraft(activeKey, text.value);
+      if (box.matches(":popover-open") && activeKey !== nextKey) box.hidePopover();
+      activeKey = nextKey;
+      var saved = drafts[nextKey] || "";
+      if (text.value !== saved) text.value = saved;
       input.setAttribute("value", name);
       input.value = name;
       var label = (form.getAttribute("data-desk-label") || "%{field}").replace("%{field}", button.getAttribute("data-desk-comment-title") || name);
@@ -55,6 +81,15 @@
     },
     true
   );
+
+  doc.addEventListener("input", function (event) {
+    var text = event.target;
+    if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
+    var box = composer();
+    if (!box) return;
+    var key = activeKey || (currentField(box) ? draftKey(box, currentField(box)) : null);
+    saveDraft(key, text.value);
+  });
 
   doc.addEventListener("keydown", function (event) {
     var text = event.target;
@@ -68,7 +103,11 @@
     var box = composer();
     var name = event.detail && event.detail.field;
     if (!box) return;
-    box.querySelector("textarea").value = "";
+    var postedKey = name ? draftKey(box, name) : null;
+    if (postedKey) delete drafts[postedKey];
+    var text = box.querySelector("textarea");
+    if (text && (!name || currentField(box) === name)) text.value = "";
+    if (postedKey && activeKey === postedKey) activeKey = null;
     if (box.matches(":popover-open")) box.hidePopover();
     anchorOn(null);
     // After the patch that drew the count in the button's place.
