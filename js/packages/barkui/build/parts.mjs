@@ -51,6 +51,8 @@ function readPart(dir, name) {
   for (const name of json.imports) {
     if (!hasBehavior(name)) throw new Error(`${where}: part.json imports unknown BarkUI behavior ${JSON.stringify(name)}; use a name from sdk/`)
   }
+  if (json.react !== undefined && typeof json.react !== 'boolean')
+    throw new Error(`${where}: part.json "react" must be a boolean`)
   if (json.textOnly !== undefined && !(Array.isArray(json.textOnly) && json.textOnly.every((x) => typeof x === 'string' && x)))
     throw new Error(`${where}: part.json "textOnly" must be a list of selectors (controls that draw no boundary)`)
   const steps = (x) => x && typeof x === 'object' && Object.keys(x).every((k) => ['focus', 'click', 'hover', 'leave', 'keys'].includes(k)) && (x.focus || x.click || x.hover || x.leave === true || x.keys?.length) && ['focus', 'click', 'hover'].every((k) => x[k] === undefined || (typeof x[k] === 'string' && x[k])) && (x.leave === undefined || x.leave === true) && (x.keys === undefined || (Array.isArray(x.keys) && x.keys.every((k) => typeof k === 'string' && k)))

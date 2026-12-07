@@ -12,6 +12,7 @@
         "docs/**",
         "parts/**",
         "sdk/**",
+        "react/**",
         "tests/**",
         "README.md",
         "package.json",

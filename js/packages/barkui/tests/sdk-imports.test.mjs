@@ -35,7 +35,7 @@ it('finds literal SDK imports and dependencies in tracked and new files outside 
     write(app, 'export default function Page() {}')
     write(part, '{"imports":["button"]}')
     git('add', app, part)
-    write(`${barkui}/sdk/action.mjs`, `import '${web}/button'`)
+    write(`${barkui}/sdk/action/button.mjs`, `import '${web}/button'`)
     write(barkuiManifest, `{
 ${catalog}
 }`)

@@ -3,6 +3,7 @@
   "family": "form",
   "element": "ui-field",
   "imports": ["field", "input"],
+  "react": true,
   "summary": "One line of text, an input inside its field: label, hint and error, with placeholder, read-only, disabled, required and invalid.",
   "notCovered": [
     {

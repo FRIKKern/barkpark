@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readUiSdkPin, UI_SDK_PACKAGES } from '../sdk/pin.mjs'
+import { families } from '../sdk/registrations.mjs'
 
 const repo = new URL('../../../../', import.meta.url)
 const barkui = 'js/packages/barkui'
@@ -11,7 +12,7 @@ const catalogLines = UI_SDK_PACKAGES.map((name) => `"${name}": "catalog:"`)
 const allowed = [
   'js/pnpm-workspace.yaml',
   'js/pnpm-lock.yaml',
-  ...['action', 'form', 'navigation', 'overlay', 'assets', 'pin'].map((name) => `${barkui}/sdk/${name}.mjs`),
+  ...['assets', 'pin'].map((name) => `${barkui}/sdk/${name}.mjs`),
 ]
 
 export function sdkReferences(dir) {
@@ -21,6 +22,7 @@ export function sdkReferences(dir) {
     '-e', `${scope}/`, '-e', '@barkpark/' + 'ui-sdk',
     '--', '.', ':(exclude,glob,icase)**/*.md',
     ...allowed.map((file) => `:(exclude,literal)${file}`),
+    ...families.map((family) => `:(exclude,glob)${barkui}/sdk/${family}/*.mjs`),
   ], { cwd: dir, encoding: 'utf8' })
   if (result.status === 1) return []
   if (result.status !== 0) throw new Error(result.error?.message ?? result.stderr.trim())

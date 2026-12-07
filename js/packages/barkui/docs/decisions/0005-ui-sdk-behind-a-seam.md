@@ -6,10 +6,10 @@ Date: 2026-11-18 · Status: accepted
 Keeping UI SDK imports behind BarkUI lets apps keep using BarkUI's names between SDK releases.
 Revisit the exact pin when UI SDK promises compatible minor versions.
 
-BarkUI parts list local behavior names in `part.json`. The `sdk/` modules for action, form, navigation,
-and overlay map those names to registrations. The asset reader owns SDK CSS and source paths.
+BarkUI parts list local behavior names in `part.json`. The `sdk/` directories for action, form, navigation
+and overlay hold registrations shared by Web and React. The asset reader owns SDK CSS and source paths.
 The `&ui-sdk` catalog entry in [pnpm-workspace.yaml](../../../../pnpm-workspace.yaml) holds the exact
-version both SDK packages use. The lockfile records the resolved versions.
+version both SDK packages use. The lockfile records both.
 
 The BarkUI CI plan runs `node js/packages/barkui/check/sdk-imports.mjs` on every PR and main push.
 It rejects literal SDK package references in tracked and new unignored source files outside the named
