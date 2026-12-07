@@ -375,7 +375,12 @@ export function installDrawn() {
     const runs = items.filter((t) => t.run)
     const read = items.map((t) => {
       const without = t.kind === 'text' ? glyphs : t.mark ? marks : graphics
-      if (!without) throw new Error(`the check took no capture without the ${t.mark ? 'mark' : t.kind} it reads at ${t.at}`)
+      if (!without) {
+        if (!t.mark && t.kind === 'graphic') {
+          throw new Error(`the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ${t.at}`)
+        }
+        throw new Error(`the check took no capture without the ${t.mark ? 'mark' : t.kind} it reads at ${t.at}`)
+      }
       const r = { t, ...ink(a, without, clip, scale, t.rects, t.holes) }
       if (t.run) r.match = h.match(a, h.rgba(t.draw.ground), clip, scale, t.line, keyed.get(t.key), runs.filter((x) => x !== t).map((x) => x.line))
       if (t.kind === 'text' && pairs.length) r.fits = fitsOf(t, pairs)
