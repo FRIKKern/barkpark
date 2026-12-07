@@ -56,3 +56,43 @@ func TestTocRendererEmptyIsSilent(t *testing.T) {
 		t.Fatalf("empty toc should render nothing, got %d lines", len(lines))
 	}
 }
+
+// TestTocRendererOutOfRangeLevels matches compose.ex toc_level/1: a level
+// below 1 counts as level 1, so a level-0 item no longer drags the shallowest
+// level down and hides a level-2 item at the default depth of 2.
+func TestTocRendererOutOfRangeLevels(t *testing.T) {
+	reg := testRegistry()
+	render := func(items ...any) string {
+		b := Block{Type: "toc", Attrs: map[string]any{"numbered": true, "items": items}}
+		return ansi.Strip(strings.Join(reg.Render(b, RenderCtx{Width: 60, Theme: DarkTheme(), Profile: NoColor}), "\n"))
+	}
+	got := render(
+		map[string]any{"text": "A", "level": 0},
+		map[string]any{"text": "B", "level": 2},
+	)
+	for _, want := range []string{"1 A", "1.1 B"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("toc with levels 0 and 2 missing %q, got %q", want, got)
+		}
+	}
+	neg := render(map[string]any{"text": "A", "level": -3}, map[string]any{"text": "B", "level": 2})
+	one := render(map[string]any{"text": "A", "level": 1}, map[string]any{"text": "B", "level": 2})
+	if neg != one {
+		t.Fatalf("level -3 should render like level 1:\n got %q\nwant %q", neg, one)
+	}
+}
+
+func TestTocLevel(t *testing.T) {
+	cases := []struct {
+		in   any
+		want int
+	}{
+		{2, 2}, {0, 1}, {-3, 1}, {float64(3), 3}, {2.5, 1}, {"4", 4},
+		{"2abc", 2}, {"+2", 2}, {"-1", 1}, {"x", 1}, {" 2", 1}, {nil, 1},
+	}
+	for _, c := range cases {
+		if got := tocLevel(c.in); got != c.want {
+			t.Errorf("tocLevel(%#v) = %d, want %d", c.in, got, c.want)
+		}
+	}
+}

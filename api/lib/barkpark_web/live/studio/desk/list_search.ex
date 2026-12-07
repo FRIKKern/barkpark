@@ -263,7 +263,8 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
     case searching?(socket.assigns) && Enum.at(rows(socket), lit) do
       %{next: %{} = next} ->
-        Phoenix.LiveView.push_patch(socket, to: Panes.open_after(panes, index, next, base))
+        to = panes |> Panes.open_after(index, next, base) |> Panes.in_perspective(panes)
+        Phoenix.LiveView.push_patch(socket, to: to)
 
       _ ->
         socket
@@ -284,16 +285,26 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   @doc """
   The rows of the `type` list whose documents match `q`, best title matches
-  first. Read in the pane's own task, as its other reads are.
+  first, in the page's perspective. Read in the pane's own task, as its
+  other reads are.
   """
-  @spec read(String.t(), String.t(), struct() | nil, String.t(), keyword(), String.t()) :: map()
-  def read(type, q, node, dataset, scope, provisional) do
+  @spec read(
+          String.t(),
+          String.t(),
+          struct() | nil,
+          String.t(),
+          keyword(),
+          String.t(),
+          :drafts | :published
+        ) :: map()
+  def read(type, q, node, dataset, scope, provisional, perspective \\ :drafts) do
     case Content.resolve_schema(type, dataset, scope) do
       {:ok, schema} ->
         opts =
           [
             type: type,
-            perspective: :drafts,
+            # The page's perspective: published versions only at `?perspective=published`.
+            perspective: perspective,
             limit: Rows.page(),
             engine: "postgres",
             suggest: true,
@@ -328,11 +339,12 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
 
   @doc """
   Hits in the TanStack Studio's order: the more search words a title word
-  starts with, the higher; then the newest edit first.
+  starts with, the higher; then the newest edit first. The query splits into
+  words as a title does, so "e-post" looks for "e" and "post".
   """
   @spec rank([map()], String.t()) :: [map()]
   def rank(entries, q) do
-    terms = q |> String.downcase() |> String.split(~r/\s+/u, trim: true)
+    terms = words(q)
 
     entries
     |> Enum.sort_by(& &1.updated, {:desc, DateTime})
@@ -341,9 +353,11 @@ defmodule BarkparkWeb.Studio.Desk.ListSearch do
   end
 
   defp score(title, terms) do
-    words = title |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
+    words = words(title)
     Enum.count(terms, fn t -> Enum.any?(words, &String.starts_with?(&1, t)) end)
   end
+
+  defp words(text), do: text |> String.downcase() |> String.split(~r/[^\p{L}\p{N}]+/u, trim: true)
 
   defp entry(doc, schema) do
     id = Content.published_id(doc.doc_id)

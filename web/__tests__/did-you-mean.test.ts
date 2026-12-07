@@ -76,3 +76,27 @@ test("a popular query outranks an incidental word at the same distance", () => {
 test("returns null when no candidate is within the distance budget", () => {
   assert.equal(suggestCorrection(args({ query: "headless", corpus: ["kubernetes"] })), null);
 });
+
+test("suggests a word with æ, ø or å as the correction", () => {
+  assert.equal(
+    suggestCorrection(args({ query: "blabær", popular: [{ query: "blåbær", count: 4 }] })),
+    "blåbær",
+  );
+});
+
+test("a found term next to æ, ø or å counts as found", () => {
+  // Without a Unicode word edge, "ærlig" is not seen in "vær ærlig" and årlig is offered.
+  assert.equal(
+    suggestCorrection(args({ query: "ærlig", hits: [hit("Vær ærlig")], corpus: ["årlig"] })),
+    null,
+  );
+});
+
+test("a word with æ, ø or å is never split into fragments", () => {
+  // An ASCII-only split cut "grøttkaker" into "gr" and the fragment "ttkaker".
+  assert.equal(suggestCorrection(args({ query: "ttkake", hits: [hit("Grøttkaker")] })), null);
+  assert.equal(
+    suggestCorrection(args({ query: "grottkaker", hits: [hit("Grøttkaker")] })),
+    "grøttkaker",
+  );
+});

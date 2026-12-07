@@ -43,23 +43,22 @@ name: pr-meta
 #
 # WHAT DID **NOT** MOVE, AND WHY (do not "finish the job" without reading this)
 # ----------------------------------------------------------------------------
-#   reland-check.yml           Out-of-fence harnesses parse it BY PATH AND BY JOB
-#                              ID: reland_workflow_sim.py extracts its real `run:`
-#                              blocks out of that filename under that job key, and
-#                              reland_loudfail.test.sh asserts the file is
-#                              readable. Moving the steps here silently blinds a
-#                              mutation harness — the exact class of defect that
-#                              harness exists to catch.
-#   required-checks-drift.yml  Two of its three job names are committed rows in
-#                              .github/required-checks.json `exclusions`, one of
-#                              them carrying a named replacement trigger for its
-#                              own future registration. Folding erases both names
-#                              and the registration path with them. Wave 10 also
-#                              split that workflow on a CREDENTIAL boundary
-#                              (BREAKGLASS_TOKEN vs hermetic); one job re-crosses
-#                              it. And its header designates it the deliberately
-#                              path-unfiltered home of the workflow-job-shape
-#                              ratchet.
+#   reland-check.yml,          BOTH MOVED HERE AFTER ALL, 2026-12-06
+#   required-checks-drift.yml  (task-71872f03e2739f61), and each reason that
+#                              stood here was answered rather than overruled:
+#                              the re-land harnesses (reland_workflow_sim.py,
+#                              reland_loudfail.test.sh, relandcheck-diff-
+#                              producer.test.sh) now read THIS file and job by
+#                              the same step names and ids, and the bodies are
+#                              byte-identical; the drift file keeps its push,
+#                              nightly and dispatch arms, so the spec-gate,
+#                              shape and never-cancels names keep rendering and
+#                              their rows keep their ground; the BREAKGLASS_TOKEN
+#                              job stays there, main-only, so the credential
+#                              split holds; and the shape ratchet still lives in
+#                              a path-unfiltered workflow — this one. The fold
+#                              block at the end of the `pr-meta` job lists every
+#                              step that moved and where from.
 #   compose-smoke.yml,         Already dispatcher+aggregator shaped: one always-on
 #   security.yml,              dispatcher, expensive arms behind a job-level `if:`,
 #   go-tests.yml               an aggregator name that CAN be required. That is the
@@ -121,7 +120,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: pr-meta-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # main-collapse: harness-ok - publishes no context in
+  # .github/required-checks.json's required set, deploys nothing, watches
+  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
+  # reached 116 queued runs and starved every other repo). Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. Only
+  # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
+  # (run_id), so a merge never evicts a nightly or a hand-started run. The long
+  # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
+  group: pr-meta-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
   # never cancel a main run — a cancelled run on main leaves no verdict at all,
   # which reads identically to a clean one.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -130,6 +138,13 @@ jobs:
   pr-meta:
     name: PR meta gates
     runs-on: ubuntu-latest
+    # The union of what the folded jobs had, all read-only: checks and
+    # pull-requests came with required-checks-drift.yml's jobs and the lease
+    # renew; nothing here writes to the repository.
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
     steps:
       # THE MERGE REF, deliberately, and `fetch-depth: 0`.
       #
@@ -161,6 +176,36 @@ jobs:
       # unexecuted.
       - name: Prove the gate can fail (--selftest)
         run: bash scripts/committed-symlink-check.sh --selftest
+
+      # ── task-lease-renew (folded in 2026-12-06, task-71872f03e2739f61) ──────
+      # Was its own job, `Keep the claim alive while this PR is open`, in
+      # task-lease-renew.yml: one more runner boot per PR push for one HTTPS
+      # POST. It runs FIRST here so the claim is renewed as early as this job
+      # starts. The opened/synchronize/reopened arms (this workflow's default
+      # pull_request types) live here; task-lease-renew.yml keeps the
+      # ready_for_review and closed arms and the 20-minute sweep. Same script,
+      # same secret, same env, and still no continue-on-error: every ledger
+      # STATE exits 0 inside the script, and the one arm that can red (a
+      # refused BARKPARK_TASK_TOKEN) must not be laundered. A fork PR gets no
+      # secret, and the script says so and exits 0, exactly as before.
+      - name: Renew (or clear) the lease this PR bought
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        timeout-minutes: 10
+        env:
+          LEDGER_BASE: ${{ vars.BARKPARK_LEDGER_BASE || 'https://guerrilla.barkpark.cloud' }}
+          LEDGER_TOKEN: ${{ secrets.BARKPARK_TASK_TOKEN }}
+          # PR-controlled text arrives via env, never interpolated into the
+          # script body, so it cannot inject shell.
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_ACTION: ${{ github.event.action }}
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          set -uo pipefail
+          bash -n scripts/task-lease-renew.sh
+          rc=0
+          bash scripts/task-lease-renew.sh 2>&1 | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?
+          exit "$rc"
 
       # tooling/status's own tests ran NOWHERE on a pull request (task-ccb1e4f7e7439711):
       # codebase-intel.yml invokes status.mjs on release/schedule/dispatch only, so the
@@ -459,6 +504,655 @@ jobs:
             3) echo "::error title=main-red hold::CANNOT READ — the hold check could not measure (registry unparseable, base ref unresolvable, or an empty diff). This is NOT 'no hold needed'; the cause is printed above."; exit 1 ;;
             *) echo "::error title=main-red hold::unexpected exit ${rc} from scripts/main-red-hold.sh check"; exit 1 ;;
           esac
+
+      # ══ FOLDED IN 2026-12-06 (task-71872f03e2739f61): FEWER JOBS PER PR PUSH ══
+      # The repo runs on a hosted-runner pool shared by every PR, so each job
+      # is a queue slot plus its own checkout. Measured over 30 merged PR heads:
+      # a median of 45 jobs per push, about 31 of them under a minute. The
+      # steps below were seven such jobs in five files; each still runs on
+      # every pull request, under its old job name as a step-name prefix, and
+      # each still reds this job on its own. Every step carries `!cancelled()`
+      # (or `always()`), so one red never hides the verdict of the next.
+      #
+      #   ci.yml                    `Golden Rule 8 observer (selftest)`
+      #   pr-task-gate.yml          `PR task gate self-test`
+      #   required-checks-drift.yml `Required contexts cannot conclude cancelled`,
+      #                             `Dispatch (required-checks inputs)`,
+      #                             `Required-check spec gate`,
+      #                             `Every workflow job has runs-on+steps or uses`,
+      #                             `Head does not silently revert main (stale tree)`
+      #   reland-check.yml          `Re-land advisory (already-landed overlap)`
+      #   task-lease-renew.yml      `Keep the claim alive while this PR is open`
+      #                             (the renew step at the top of this job)
+      #
+      # The push-to-main, nightly and dispatch arms of required-checks-drift.yml
+      # are unchanged and still run their own jobs; that file simply lost its
+      # pull_request trigger. None of these names is in the required set, and
+      # this job publishes no required context, so a red here reports and
+      # holds nothing that it did not hold before.
+
+      # ── Golden Rule 8 observer (selftest), from ci.yml ────────────────────────
+      # The subject is a LOCAL git hook: CI can never observe the violation it
+      # watches for (a branch switch in someone's working copy pushes no ref),
+      # so the only honest CI assertion is that the observer still works. It
+      # runs on every event this workflow fires on, which covers main better
+      # than ci.yml's paths-filtered push arm did.
+      - name: "Golden Rule 8 observer (selftest): the observer must be able to fire, and must stay quiet otherwise"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: bash scripts/main-checkout-branch-guard.sh --selftest
+
+      # The shim must actually reach the guard. A hook that silently exits 0
+      # because it cannot find its script is the quietest possible failure.
+      - name: "Golden Rule 8 observer (selftest): the .githooks/post-checkout shim resolves to the guard"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          test -x .githooks/post-checkout
+          test -x scripts/main-checkout-branch-guard.sh
+          grep -q 'main-checkout-branch-guard.sh' .githooks/post-checkout
+          echo "shim -> guard: OK"
+
+      # ── PR task gate self-test, from pr-task-gate.yml ─────────────────────────
+      # The task gate's own predicate, proven on every PR (charter D26). It is
+      # deliberately NOT in the job that publishes `PR references an active
+      # task`: a red harness must never turn that context into a skipped or
+      # failed conclusion. This job is a different workflow, so it cannot.
+      - name: "PR task gate self-test: hermetic fixtures for the gate predicate and its step bodies"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: bash scripts/pr-task-gate.test.sh
+
+      # ── Required contexts cannot conclude cancelled, from required-checks-drift.yml
+      # The scan is a single PyYAML pass over .github/workflows. It must run on
+      # every pull request: the hazard it forbids arrives by editing a
+      # workflow's `concurrency:` or promoting a new required context, and a
+      # guard that is absent on that PR is worse than a noisy one. The
+      # harness proves itself on planted fixtures before it judges the tree.
+      - name: "Required contexts cannot conclude cancelled: prove the gate on planted fixtures (--selftest)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: bash scripts/required-context-never-cancels-check.sh --selftest
+
+      - name: "Required contexts cannot conclude cancelled: no required context can conclude `cancelled`"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        run: bash scripts/required-context-never-cancels-check.sh
+
+      # ── THE PR HEAD, for the steps that must read it and not the merge ref ────
+      # The checkout above is the MERGE ref. Three folded checks were written
+      # against the PR HEAD and are wrong on the merge ref: the inputs
+      # dispatcher and the re-land advisory diff `<base>...HEAD`, and the
+      # stale-tree check asks whether the HEAD's tree reverts the base. A
+      # detached worktree off this job's full clone gives them that head with
+      # no second clone, and their step bodies stay byte-identical to the ones
+      # their harnesses extract. LFS smudge is skipped: nothing here reads an
+      # LFS payload, and a smudge would spend LFS bandwidth on every PR.
+      - name: "PR head worktree (the dispatcher, stale-tree and re-land steps read the head)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' }}
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GIT_LFS_SKIP_SMUDGE: "1"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/pr-head"
+          git worktree add --detach "$dir" "$HEAD_SHA"
+          got="$(git -C "$dir" rev-parse HEAD)"
+          if [ "$got" != "$HEAD_SHA" ]; then
+            echo "::error::the PR head worktree is at $got, not the event's head $HEAD_SHA — refusing to run head-reading checks on the wrong tree"
+            exit 1
+          fi
+          echo "PR_HEAD_READY=1" >> "$GITHUB_ENV"
+          echo "PR head $HEAD_SHA checked out at $dir"
+
+      # ── Dispatch (required-checks inputs), from required-checks-drift.yml ─────
+      # Two answers, written to the job env (RCD_TOUCHED, RCD_SHAPE) rather than
+      # as step outputs, because a step id here would join the main-red
+      # breaker's gate set below. POLARITY: anything unreadable runs the checks
+      # — the gate steps below test `!= 'false'`, so a dispatcher that died
+      # (or never ran) leaves the variable unset and the checks RUN. Never a
+      # silent skip.
+      #
+      # THE WORKFLOW TREE IS ONE OF THE SPEC GATE'S OWN INPUTS
+      # (task-2e28697e29983544): the census clause in required-checks-verify.sh
+      # reads .github/workflows/ ENTIRE, so a job added to ANY workflow must fire
+      # it. Both .yml and .yaml spellings. A HERE-STRING, never `printf … | grep
+      # -q`: under pipefail grep -q closes the pipe on its first match and the
+      # pipeline returns 141 — a true match reported false, which here would be
+      # RCD_TOUCHED=false and a quiet skip. scripts/required-checks.test.sh §28
+      # lifts the predicate below from THIS file and proves it both ways.
+      - name: "Dispatch (required-checks inputs): does this PR touch what the required-check spec gate tests?"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "base sha $base is not resolvable locally — REFUSING to guess; the spec gate below runs" >&2
+            exit 1
+          fi
+          files="$(git diff --name-only "$base"...HEAD)"
+          if [ -z "$files" ]; then
+            echo "RCD_TOUCHED=true" >> "$GITHUB_ENV"
+            echo "empty diff — dispatching TRUE rather than skipping a gate"
+            exit 0
+          fi
+          if grep -qE '^(\.github/required-checks\.json|scripts/required-checks[.-].*|\.github/workflows/.*\.ya?ml)$' <<<"$files"; then
+            echo "RCD_TOUCHED=true" >> "$GITHUB_ENV"
+            echo "this PR edits the required-checks spec, its scripts, or a workflow that can change the rendered name set — running the spec gate"
+          else
+            echo "RCD_TOUCHED=false" >> "$GITHUB_ENV"
+            echo "no required-checks input touched — the spec gate is skipped on this PR"
+          fi
+          head -50 <<<"$files"
+
+      # The workflow-tree inputs of the shape lints (owner rule 2026-12-02: a
+      # PR starts only the checks its diff can reach). Same polarity: anything
+      # unreadable is TRUE.
+      - name: "Dispatch (required-checks inputs): does this PR touch the workflow tree or its shape lints?"
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base="$BASE_SHA"
+          if ! files="$(git diff --name-only "$base"...HEAD)" || [ -z "$files" ]; then
+            echo "RCD_SHAPE=true" >> "$GITHUB_ENV"; echo "diff unreadable or empty — the shape lints run"; exit 0
+          fi
+          if grep -qE '^(\.github/workflows/.*|\.github/required-checks\.json|scripts/(workflow-job-shape-check|workflow-errexit-capture-check|unaccounted-workflow-ratchet|workflow-run-block-length-check)\.sh)$' <<<"$files"; then
+            echo "RCD_SHAPE=true" >> "$GITHUB_ENV"; echo "this PR edits the workflow tree or a shape lint — the shape lints run"
+          else
+            echo "RCD_SHAPE=false" >> "$GITHUB_ENV"; echo "no workflow file and no shape lint touched — the shape lints are skipped on this PR"
+          fi
+
+      # ── Required-check spec gate, from required-checks-drift.yml ──────────────
+      # Hermetic: no network, no token, no writes. The whole mutation suite
+      # (--hermetic) plus the floor on the committed spec. Same three step
+      # names as the `spec-gate` job that still runs on main, so the breaker
+      # below compares this PR against main's own run of that job
+      # (WORKFLOW_FILE + JOB_NAME). rc 4 is a HOLD, not drift, and says so.
+      # It runs on the merge ref (this job's checkout): the floor's candidate
+      # is the spec as it would exist on main.
+      - name: Prove the toolchain by mutation (hermetic)
+        id: sg1
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_TOUCHED != 'false' }}
+        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          set -euo pipefail
+          rc=0
+          bash scripts/required-checks.test.sh --hermetic || rc=$?
+          if [ "$rc" -eq 4 ]; then
+            echo "::error::HOLD (not drift) — the mutation suite could not READ an input: a producer refused and wrote no spec, so the suite never reached a verdict about the required set. Its tally line above names every BLOCKED site with the producer's own refusal text. Fix the producer; do NOT read this as a claim about this PR's spec."
+            exit 1
+          fi
+          exit "$rc"
+
+      # Full clone here, so no `--depth`: a depth-limited fetch into a complete
+      # repository would graft a shallow boundary under every later step that
+      # walks history. Forced (`+`) for the reason the main-side job records:
+      # main may have moved since the checkout.
+      - name: Fetch the floor's reference (origin/main's committed spec)
+        id: sg2
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_TOUCHED != 'false' }}
+        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          git fetch --no-tags origin +main:refs/remotes/origin/main
+
+      - name: The committed spec holds the floor (contexts, _readme, enforced)
+        id: sg3
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_TOUCHED != 'false' }}
+        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          set -euo pipefail
+          rc=0
+          bash scripts/required-checks-floor.sh .github/required-checks.json || rc=$?
+          case "$rc" in
+            0) ;;
+            1) echo "::error::FLOOR BREACH — this PR's .github/required-checks.json loses a required context, an _readme entry, or the enforced flag. The floor's own output above names each loss."; exit 1 ;;
+            2) echo "::error::FLOOR GROWTH — this PR ADDS required context(s). Every PR in this repo must render them forever, and a job that is green today and paths-filtered tomorrow deadlocks main (D69). CI never passes --acknowledge-growth on its own: a human decides each added name belongs, and says so in the PR."; exit 1 ;;
+            *) echo "::error::the floor could not be evaluated (exit $rc) — an unreadable reference is a refusal, never a pass."; exit 1 ;;
+          esac
+
+      # The three gate steps above are continue-on-error; this step owns their
+      # verdict. A red main's newest run of the same job already carries on the
+      # same step is INHERITED (exit 0 + notice); any other red stands (exit 1).
+      - name: "Decide (main-red breaker — inherited reds are neutral, own reds fail): Required-check spec gate"
+        if: ${{ always() && github.event_name == 'pull_request' && env.RCD_TOUCHED != 'false' }}
+        env:
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          STEP_NAMES: "{\"sg1\": \"Prove the toolchain by mutation (hermetic)\", \"sg2\": \"Fetch the floor's reference (origin/main's committed spec)\", \"sg3\": \"The committed spec holds the floor (contexts, _readme, enforced)\"}"
+          JOB_NAME: "Required-check spec gate"
+          WORKFLOW_FILE: required-checks-drift.yml
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+
+      # ── Head does not silently revert main (stale tree), from required-checks-drift.yml
+      # Its subject is the WHOLE tree of the head — does this commit silently
+      # revert files nobody edited? — so no diff-derived predicate can bound it.
+      # PR only: on a push there is no head-vs-base pair, and the script would
+      # compare main with itself and print a vacuous OK. It reads the PR HEAD
+      # (the worktree above), never the merge ref, whose merge-base against
+      # main IS main's tip and makes arm (a) vacuous. Full history comes from
+      # this job's clone. Selftest first: the steady state is OK, which is also
+      # what a broken script prints. rc 2 is CANNOT READ and never reads as
+      # clean. scripts/stale-tree-ci-wiring.test.sh pins this wiring.
+      - name: Fetch the base branch so the merge-base resolves
+        id: st1
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
+        env:
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          set -euo pipefail
+          git fetch --no-tags --prune origin "+refs/heads/${BASE_BRANCH}:refs/remotes/origin/${BASE_BRANCH}"
+          git rev-parse --verify "origin/${BASE_BRANCH}^{commit}"
+
+      - name: Prove the stale-tree check can fail (fixture repos, no network)
+        id: st2
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/stale-tree-regression-check.test.sh
+
+      - name: This head does not revert what the base landed
+        id: st3
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        continue-on-error: true # main-red breaker: the Decide step below owns the verdict
+        env:
+          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          set -uo pipefail
+          rc=0
+          bash scripts/stale-tree-regression-check.sh "origin/${BASE_BRANCH}" HEAD || rc=$?
+          if [ "$rc" -eq 2 ]; then
+            echo "::error::CANNOT READ — the base ref or the merge-base did not resolve, so NOTHING was compared. This is not a clean reading."
+            exit 1
+          fi
+          if [ "$rc" -eq 1 ]; then
+            echo "::error::This head deletes or reverts work the base landed after the merge-base (see the RED lines above). If that is deliberate, say so in the PR; if it is not, rebuild the head as an honest patch: git diff <old-base>..<head> -- <the paths you meant> | git apply --3way"
+          fi
+          exit "$rc"
+
+      - name: "Decide (main-red breaker — inherited reds are neutral, own reds fail): Head does not silently revert main (stale tree)"
+        if: ${{ always() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        env:
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          STEP_NAMES: "{\"st1\": \"Fetch the base branch so the merge-base resolves\", \"st2\": \"Prove the stale-tree check can fail (fixture repos, no network)\", \"st3\": \"This head does not revert what the base landed\"}"
+          JOB_NAME: "Head does not silently revert main (stale tree)"
+          WORKFLOW_FILE: required-checks-drift.yml
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+
+      # ── Every workflow job has runs-on+steps or uses, from required-checks-drift.yml
+      # Four single PyYAML passes over .github/workflows, each harness proving
+      # itself on planted fixtures before it judges the tree:
+      #   1. every job has runs-on+steps or uses, every step one of run:/uses:
+      #      (a name-only job makes GitHub refuse the WHOLE file at parse time);
+      #   2. no step captures an exit status the runner's `bash -e` already
+      #      killed;
+      #   3. no NEW workflow joins the tree with no required-checks ledger row
+      #      (a ratchet: it refuses growth only);
+      #   4. no `run:` block approaches GitHub's 21000-char max expression
+      #      length (over it, the file is a startup failure with zero jobs).
+      # A broken workflow file cannot lint itself, which is why these live in
+      # an unfiltered workflow. Gated on RCD_SHAPE: only a PR that edits the
+      # workflow tree, the ledger or a shape lint can change the verdict, and
+      # main's own push run of required-checks-drift.yml always runs them.
+      - name: "Workflow job shape: prove the shape checker on planted fixtures (--selftest)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/workflow-job-shape-check.sh --selftest
+
+      - name: "Workflow job shape: every job in .github/workflows has a legal shape"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/workflow-job-shape-check.sh --dir .github/workflows
+
+      - name: "Workflow job shape: prove the errexit-capture checker on planted fixtures (--selftest)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/workflow-errexit-capture-check.sh --selftest
+
+      - name: "Workflow job shape: no workflow captures an exit status the runner's `bash -e` already killed"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/workflow-errexit-capture-check.sh --dir .github/workflows
+
+      - name: "Workflow job shape: prove the unledgered-workflow ratchet on planted fixtures (--selftest)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/unaccounted-workflow-ratchet.sh --selftest
+
+      - name: "Workflow job shape: no NEW workflow joins the tree with no row in the required-checks ledger"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/unaccounted-workflow-ratchet.sh
+
+      - name: "Workflow job shape: prove the run-block length check on planted fixtures (--selftest)"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/workflow-run-block-length-check.sh --selftest
+
+      - name: "Workflow job shape: no `run:` block approaches GitHub's 21000-char max expression length"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && github.event_name == 'pull_request' && env.RCD_SHAPE != 'false' }}
+        run: bash scripts/workflow-run-block-length-check.sh --dir .github/workflows
+
+      # ── Re-land advisory (already-landed overlap), from reland-check.yml ──────
+      # Does this PR touch files a recently-closed task already landed? It reads
+      # each closed task's content.landed.files and flags overlap with the PR's
+      # changed files. ADVISORY: every loud state is a ::warning/::notice plus
+      # an always() summary, never an ::error, because reverts and follow-ups
+      # legitimately re-touch landed files. The steps that could red before can
+      # still red (an unresolvable merge base refuses the two-dot fallback),
+      # and now they red this job rather than their own; nothing else changed.
+      # It reads the PR HEAD (the worktree above), not the merge ref (charter
+      # D34): diffing the merge ref against base.sha would report every file
+      # anyone else landed since this PR branched.
+      #
+      # The step bodies are byte-identical to the ones the harnesses extract BY
+      # NAME AND ID out of this file and job (`pr-meta`):
+      # tooling/task-obsession/reland_workflow_sim.py, reland_loudfail.test.sh
+      # and scripts/relandcheck-diff-producer.test.sh. Rename a step or an id
+      # here and those harnesses must move with it.
+      - name: Compute changed files
+        id: reland_changed
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && env.PR_HEAD_READY == '1' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -uo pipefail
+          # NOT --depth=1. The checkout above has full HEAD history, but
+          # BASE_SHA (the base tip at event time) is usually NOT an ancestor of
+          # HEAD, and a depth-1 fetch of it brings no ancestry — so the
+          # three-dot diff below died `fatal: no merge base` on EVERY PR and the
+          # old silent two-dot fallback re-inflated the set with every file main
+          # gained since the branch point, reversed: the exact inflation the
+          # head-sha checkout pin (charter D34) was supposed to remove.
+          # MEASURED 2026-08-23: run 32643489947 counted 3 files for a 2-file
+          # PR, run 32643498138 counted 9 for an 8-file PR, both logs carrying
+          # `fatal: ...: no merge base` one line above the count.
+          git fetch --no-tags origin "$BASE_SHA" 2>/dev/null || true
+          if ! git merge-base "$BASE_SHA" HEAD >/dev/null 2>&1; then
+            # NO two-dot fallback — measured above, `BASE_SHA HEAD` sweeps in
+            # other people's commits. Same refusal the Elixir dispatcher
+            # documents (elixir.yml `changes` job): a verdict from an unknown
+            # base is worse than no verdict. This job is advisory
+            # (continue-on-error at the job level), so this red reports
+            # without blocking the PR.
+            echo "::error::reland-check: no merge base between BASE_SHA ${BASE_SHA} and HEAD — refusing the two-dot fallback, which scores every file main gained since the branch point. This advisory cannot compute THIS PR's own file set."
+            exit 1
+          fi
+          # THREE false-greens in one producer line, all of them SILENT:
+          #   • `--name-only` QUOTES a path containing `"` (octal-escapes it too
+          #     without core.quotepath=false), so `docs/we"ird.md` reaches the
+          #     scanner as a quoted literal that matches no real file and the
+          #     re-land scan simply never considers it;
+          #   • rename detection prints only the DESTINATION, so a file renamed
+          #     OUT of a watched tree vanishes from the changed set entirely;
+          #   • a newline in a path splits one entry into two.
+          # -z + --no-renames + core.quotepath=false close all three. Same
+          # producer elixir.yml, cloud.yml, console-harness.yml, security.yml and
+          # go-tests.yml carry — ONE shape, not six dialects. pipefail is set
+          # above, so a failure in EITHER half still reaches the refusal below.
+          git -c core.quotepath=false diff -z --name-only --no-renames "${BASE_SHA}...HEAD" \
+            | tr '\0' '\n' > /tmp/changed.txt || {
+            echo "::error::reland-check: three-dot diff against ${BASE_SHA} failed despite a resolvable merge base — refusing to score an empty or partial file set."
+            exit 1
+          }
+          echo "Changed files: $(wc -l < /tmp/changed.txt)"
+
+      - name: Extract the PR's task id (for self/edge suppression)
+        id: ref
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.reland_changed.outcome == 'success' }}
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -uo pipefail
+          # ONE GRAMMAR, ONE TEST SUITE. This step used to carry its own copy of
+          # the trailer regex, and the copy drifted from the gate's in three
+          # measurable ways — so a PR could satisfy pr-task-gate and still be
+          # mis-suppressed here, which is the quiet half of the same
+          # instrument-honesty defect:
+          #   • a trailer quoted INSIDE A FENCED CODE BLOCK matched, because the
+          #     copy allowed leading whitespace. On this fleet's bodies — which
+          #     quote real claimed ids constantly — the example won and the PR's
+          #     OWN task went unsuppressed, so the PR could be reported as
+          #     re-landing its own work while a bystander task was silenced.
+          #   • TWO distinct trailers were resolved BY POSITION (head -1). The
+          #     gate refuses instead, because picking is guessing.
+          #   • a quote-wrapped id was accepted here and rejected by the gate.
+          # The grammar now lives in exactly one place, scripts/pr-task-gate.sh,
+          # where the hermetic harness can reach it. reland-check.yml runs after
+          # actions/checkout, so the script is on disk.
+          #
+          # NEVER LET A PARSE MISS END THE STEP. GitHub runs `run:` bodies under
+          # `bash -e`; an unguarded non-zero would kill this step BEFORE the
+          # overlap check, rendering the job red with nothing checked. rc is
+          # captured, never propagated.
+          # $GITHUB_WORKSPACE, not a bare relative path: the runner sets it to
+          # the checkout root, and tooling/task-obsession/reland_loudfail.test.sh
+          # executes this very body from ITS own directory to prove the step
+          # cannot die. A cwd-relative path would resolve in CI and vanish under
+          # the harness — the extractor would be "missing" in exactly the place
+          # that is supposed to catch it going missing.
+          rc=0
+          task_id="$(bash "${GITHUB_WORKSPACE:-.}/scripts/pr-task-gate.sh" --extract-task-id 2>/tmp/ref.err)" || rc=$?
+          if [ "$rc" != "0" ]; then task_id=""; fi
+          if [ -z "$task_id" ]; then
+            # THE DISTINCTION THIS STEP EXISTS TO MAKE. "I could not parse the
+            # body" and "this PR re-lands landed work" were the same red, which
+            # is how a parse failure got read as a real overlap finding and sent
+            # someone chasing a phantom. They are now different lines.
+            echo "RELAND_TASK_ID_PARSED=0"
+            if [ "$rc" = "4" ]; then
+              # Exit 4 = the extractor found two or more DISTINCT column-0 ids
+              # and refused to pick. The author DID name a task, so do not tell
+              # them to add a trailer they already wrote.
+              echo "::notice title=reland-check: ambiguous task reference::$(tr '\n' ' ' </tmp/ref.err) Self/edge suppression is OFF for this run and the overlap scan still runs below. THIS IS NOT AN OVERLAP FINDING."
+            else
+              echo "::notice title=reland-check: no task id parsed::No line matching '^Task: <id>' at column 0 could be parsed from this PR body. Self/edge suppression is OFF for this run and the overlap scan still runs below. THIS IS NOT AN OVERLAP FINDING and says nothing about whether this PR re-lands landed work."
+            fi
+          else
+            echo "RELAND_TASK_ID_PARSED=1"
+            echo "Task id: ${task_id}"
+          fi
+          echo "task_id=${task_id}" >> "$GITHUB_OUTPUT"
+
+      - name: Fetch the ledger + run the re-land check
+        id: check
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.reland_changed.outcome == 'success' }}
+        working-directory: ${{ runner.temp }}/pr-head
+        env:
+          LEDGER_BASE: ${{ vars.BARKPARK_LEDGER_BASE || 'https://guerrilla.barkpark.cloud' }}
+          LEDGER_TOKEN: ${{ secrets.BARKPARK_TASK_TOKEN }}
+          PR_TASK: ${{ steps.ref.outputs.task_id }}
+        run: |
+          set -uo pipefail
+          # The ledger read is anonymous-capable, but authenticate it anyway: the
+          # token is already in this step's env, and an authenticated read is the
+          # one that survives the task/paper visibility ruling either way.
+          fetch_out="$(python3 tooling/task-obsession/reland_fetch.py \
+            --base "$LEDGER_BASE" --out /tmp/tasks.json \
+            --limit 1000 --max-pages 20 --timeout 20 --token "${LEDGER_TOKEN:-}")"
+          printf '%s\n' "$fetch_out"
+          # NOT `… | sed | head -1`: head closes the pipe, sed dies of SIGPIPE,
+          # `set -o pipefail` above + the runner's default `bash -e {0}` shell
+          # (no `shell:` key here, so -e is on) turns a TRUE read into an abort.
+          get() { local all; all="$(sed -n "s/^$1=//p" <<<"$fetch_out")"; printf '%s\n' "${all%%$'\n'*}"; }
+          status="$(get RELAND_STATUS)"; pages="$(get RELAND_PAGES)"
+          docs="$(get RELAND_DOCS)";     total="$(get RELAND_TOTAL)"
+          truncated="$(get RELAND_TRUNCATED)"; auth="$(get RELAND_AUTH)"
+          note="$(get RELAND_NOTE)"
+          {
+            echo "status=${status:-infra}"
+            echo "pages=${pages:-0}"
+            echo "docs=${docs:-0}"
+            echo "total=${total}"
+            echo "truncated=${truncated:-0}"
+            echo "auth=${auth:-anon}"
+            echo "note=${note}"
+          } >> "$GITHUB_OUTPUT"
+
+          # A fork PR gets no secrets, so the ledger was read anonymously: the
+          # scan is real but its COVERAGE is whatever an unauthenticated reader
+          # sees. Said BEFORE the status gates so a fork is never silent about it.
+          # Distinct from a rotated token, which 401s and lands in `infra` below.
+          if [ "$auth" = "anon" ]; then
+            echo "::notice title=Re-land check read the ledger ANONYMOUSLY::No BARKPARK_TASK_TOKEN (fork PRs get no secrets) — coverage is limited to publicly readable ledger rows, so this scan may be incomplete."
+          fi
+
+          # STATUS FIRST — a fetch that did not happen must never render as a
+          # clean scan. Loud, but still advisory: ::warning, never ::error.
+          #
+          # AND A REFUSED CREDENTIAL GETS ITS OWN SENTENCE. This job reads the
+          # SAME secret the pr-task-gate required check reads, and on
+          # 2026-09-01T20:26Z that secret — then an instance admin token — was
+          # revoked. reland_fetch.py already classifies the answer correctly
+          # (`HTTP 401 from the ledger on page N — the token may have been
+          # rotated`), but that note was then poured into the generic
+          # `DID NOT RUN` warning alongside genuine outages, so the one class of
+          # failure a re-run can never clear read identically to the one a
+          # re-run always clears. This job is ADVISORY, so the remedy is a loud
+          # ::warning that NAMES the secret — never an ::error, which would turn
+          # a rotated token into a blocking red on an advisory check.
+          # Matched with `case`, not grep: this step runs under GitHub's
+          # `bash -e {0}` and a non-matching grep would abort it outright.
+          if [ "$status" = "infra" ]; then
+            case "$note" in
+              *"HTTP 401 from the ledger"*|*"HTTP 403 from the ledger"*)
+                echo "::warning title=BARKPARK_TASK_TOKEN was REFUSED — the re-land scan did not run::The ledger ANSWERED and rejected this job's credential (${note}). This is NOT a ledger outage and re-running will not clear it: fix the repository secret BARKPARK_TASK_TOKEN, which must be a least-privilege app token scoped read,write — never the instance admin token (one was set there and revoked 2026-09-01T20:26Z). No overlap was evaluated; this is advisory and non-blocking either way."
+                ;;
+              *)
+                echo "::warning title=Re-land check DID NOT RUN::${note:-the ledger fetch failed}. This is NOT a clean scan — overlap was not evaluated (advisory, non-blocking)."
+                ;;
+            esac
+            echo "findings=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$status" = "skipped" ]; then
+            echo "::notice title=Re-land check skipped::${note:-not evaluated}."
+            echo "findings=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$truncated" = "1" ]; then
+            echo "::warning title=Re-land check scanned a PARTIAL ledger::walked ${pages} page(s) / ${docs} of ${total:-unknown} tasks — ${note:-page cap reached}. Findings below are incomplete (advisory)."
+          fi
+
+          # Best-effort dependency-edge suppression: needs a read token.
+          deps=()
+          if [ -n "${LEDGER_TOKEN:-}" ] && [ -n "${PR_TASK:-}" ]; then
+            # Status captured FIRST (class C before this change: `if curl …`
+            # could not see a 429 at all); a 429 is backed off by
+            # scripts/lib/bp-curl.sh honouring the response's retry_after.
+            . scripts/lib/bp-curl.sh
+            if bp_curl_body -sS -m 20 -H "Authorization: Bearer ${LEDGER_TOKEN}" \
+                "${LEDGER_BASE%/}/v1/tasks/${PR_TASK}/edges" > /tmp/edges.json 2>/dev/null; then
+              while IFS= read -r dep; do
+                [ -n "$dep" ] && deps+=(--dep "$dep")
+              done < <(python3 -c "import json;[print(e) for e in (lambda d:[x.get('to_id') or x.get('doc_id') for x in (d.get('dependencies') or d.get('edges') or [])])(json.load(open('/tmp/edges.json'))) if e]" 2>/dev/null || true)
+            fi
+          fi
+
+          args=(--files /tmp/changed.txt --tasks /tmp/tasks.json --out /tmp/findings.json --strict)
+          [ -n "${PR_TASK:-}" ] && args+=(--pr-task "$PR_TASK")
+          # `${deps[@]+…}` not `"${deps[@]}"`: an EMPTY array is an unbound
+          # variable under `set -u` on bash < 4.4, which aborts this whole step —
+          # and `continue-on-error` would render that abort as a green check with
+          # no findings written. Same silent-green class this job is fixing.
+          python3 tooling/task-obsession/reland_check.py \
+            "${args[@]}" ${deps[@]+"${deps[@]}"} 2>/tmp/reland.err || true
+          cat /tmp/reland.err
+          # Re-read STATUS from the check itself: `|| true` above means a crash
+          # would otherwise leave the fetch's `ok` standing over an empty result.
+          # Same SIGPIPE shape as `get()` above, on a FILE producer this time:
+          # `sed FILE | head -1` reports 141 under pipefail the moment reland.err
+          # carries a second matching line, and the runner's `bash -e` aborts.
+          first_of() { local all; all="$(sed -n "s/^$1=//p" /tmp/reland.err)"; printf '%s\n' "${all%%$'\n'*}"; }
+          cstatus="$(first_of RELAND_STATUS)"
+          digests="$(first_of RELAND_DIGESTS_SCANNED)"
+          zero="$(first_of RELAND_ZERO_DIGEST)"
+          n="$(first_of RELAND_FINDINGS)"
+          echo "digests=${digests:-0}" >> "$GITHUB_OUTPUT"
+          if [ -z "$cstatus" ]; then
+            echo "status=infra" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Re-land check DID NOT RUN::reland_check.py printed no status (it crashed). This is NOT a clean scan (advisory, non-blocking)."
+            echo "findings=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$cstatus" != "ok" ]; then
+            echo "status=${cstatus}" >> "$GITHUB_OUTPUT"
+            echo "::warning title=Re-land check DID NOT RUN::the fetched payload carried no task ledger. This is NOT a clean scan (advisory, non-blocking)."
+            echo "findings=0" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          if [ "$zero" = "1" ]; then
+            echo "::warning title=Re-land check has NO SIGNAL to read::scanned ${docs} task(s) and not one carries a content.landed digest, so 0 findings means 'nothing to compare against', not 'no overlap'. THIS IS A REGRESSION, NOT THE KNOWN GAP: a closer DOES write content.landed today — a push to main runs .github/workflows/landed-mark.yml -> scripts/landed-mark.sh, and the live ledger carried 16 done rows with content.landed.files when this banner was last re-measured (2026-09-15). A zero here means that path stopped working: landed-mark did not run, could not resolve the PR's Task: trailer, or its ledger write failed. Check the landed-mark runs on main before reading any 0-finding verdict below (advisory, non-blocking)."
+          fi
+          echo "findings=${n:-0}" >> "$GITHUB_OUTPUT"
+
+      - name: Post the advisory (non-blocking)
+        # STATUS before FINDINGS: an infra/skipped run has no findings to post.
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.check.outputs.status == 'ok' && steps.check.outputs.findings != '0' && steps.check.outputs.findings != '' }}
+        env:
+          AUTH: ${{ steps.check.outputs.auth }}
+        run: |
+          set -uo pipefail
+          {
+            echo "## ⚠️ Re-land advisory"
+            echo ""
+            echo "This PR changes files that recently-closed tasks already landed. This is **advisory** — reverts and follow-ups legitimately touch the same files. If this is intentional, add a \`blocks\` dependency edge to the prior task to silence it."
+            echo ""
+            python3 -c 'import json; d=json.load(open("/tmp/findings.json")); [print("- task **%s** already landed: %s" % (f["task"], ", ".join("`%s`" % x for x in f["overlap"]))) for f in d["findings"]]'
+            if [ "${AUTH:-}" = "anon" ]; then
+              echo ""
+              echo "> **Read ANONYMOUSLY — this list may be incomplete.** \`BARKPARK_TASK_TOKEN\` was not available (fork PRs get no secrets), so only ledger rows visible to an unauthenticated reader were scanned. Re-run this check on a branch in the base repo for the full picture."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=Re-land advisory::${{ steps.check.outputs.findings }} recently-closed task(s) already landed files this PR changes. Advisory only — see the job summary."
+
+      - name: What this check actually did (always)
+        if: ${{ always() && github.event_name == 'pull_request' }}
+        env:
+          STATUS: ${{ steps.check.outputs.status }}
+          PAGES: ${{ steps.check.outputs.pages }}
+          DOCS: ${{ steps.check.outputs.docs }}
+          TOTAL: ${{ steps.check.outputs.total }}
+          TRUNCATED: ${{ steps.check.outputs.truncated }}
+          DIGESTS: ${{ steps.check.outputs.digests }}
+          FINDINGS: ${{ steps.check.outputs.findings }}
+          AUTH: ${{ steps.check.outputs.auth }}
+          NOTE: ${{ steps.check.outputs.note }}
+        run: |
+          set -uo pipefail
+          # The honest states, spelled out: this job is advisory, so its green
+          # conclusion carries no information — this table is the signal.
+          case "${STATUS:-infra}" in
+            ok) verdict="scanned the ledger" ;;
+            infra) verdict="**DID NOT RUN** — this is not a clean scan" ;;
+            skipped) verdict="deliberately not evaluated" ;;
+            *) verdict="**unknown** (the check printed no status)" ;;
+          esac
+          {
+            echo "### Re-land check: ${verdict}"
+            echo ""
+            echo "| | |"
+            echo "|---|---|"
+            echo "| status | \`${STATUS:-infra}\` |"
+            echo "| ledger pages walked | ${PAGES:-0} |"
+            echo "| tasks scanned | ${DOCS:-0}${TOTAL:+ of ${TOTAL}} |"
+            echo "| truncated | ${TRUNCATED:-0} |"
+            echo "| land digests found | ${DIGESTS:-0} |"
+            echo "| findings | ${FINDINGS:-0} |"
+            echo "| ledger read as | \`${AUTH:-anon}\` |"
+            echo "| changed files | $(wc -l < /tmp/changed.txt 2>/dev/null || echo '?') |"
+            [ -n "${NOTE:-}" ] && echo "| note | ${NOTE} |"
+            if [ "${DIGESTS:-0}" = "0" ] && [ "${STATUS:-}" = "ok" ] && [ "${DOCS:-0}" != "0" ]; then
+              echo ""
+              echo "> **0 findings here means \"nothing to compare against\"**, not \"no overlap\": no scanned task carries a \`content.landed\` digest. **This is a REGRESSION, not the known gap.** A closer writes \`content.landed\` today: a push to main runs \`.github/workflows/landed-mark.yml\` → \`scripts/landed-mark.sh\`, which stamps the merge sha and file list onto the row the \`Task:\` trailer names. Re-measured 2026-09-15 against the live ledger: 8935 published tasks, **16 done rows carrying \`content.landed.files\`**, all stamped 2026-09-13 or later. A zero here therefore means that path broke — landed-mark did not run on main, could not resolve the trailer, or its ledger write failed. **Chase the landed-mark runs on main**; do not read this as the historical never-built gap (\`arpss-reland-check-zero-landed-signal\`, done; build-out \`arpss-reland-teach-closer-landed\`)."
+            fi
+            if [ "${AUTH:-}" = "anon" ]; then
+              echo ""
+              echo "> Read **anonymously** — \`BARKPARK_TASK_TOKEN\` was unavailable (fork PRs get no secrets), so coverage is whatever an unauthenticated reader can see."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   # ── VENUE MOVE 2026-09-09 (task-33742276cf0a35b1) ──────────────────────────
   # The filebase critic used to be five steps inside `pr-meta` above. MEASURED

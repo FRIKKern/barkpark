@@ -8,6 +8,8 @@ defmodule Barkpark.Content.PatchPath do
       seo.metaTitle                 a key inside the `seo` object
       body[_key=="b1"].text         a field of the array item whose `_key` is b1
       tags[0]   tags[-1]            an array item by index (negative counts from the end)
+      tags[1:3] tags[-2:] tags[:2]  a slice of items, end exclusive (either end open
+                                    or negative); only as the last segment
 
   Keys without `.` or `[` keep the old top-level meaning, so existing patches
   are unchanged.
@@ -18,9 +20,16 @@ defmodule Barkpark.Content.PatchPath do
   miss is visible); walking a key into a string, number or list is refused,
   as is a path that does not parse. `unset` on an array item removes the item.
   `insert` places items `before`/`after` an array item, or `replace`s it.
+  A range as the last segment: `unset` removes the slice, `insert` `replace`
+  swaps it for the items, `before` anchors on its first item and `after` on
+  its last.
   """
 
-  @type segment :: {:key, String.t()} | {:keyed, String.t()} | {:index, integer()}
+  @type segment ::
+          {:key, String.t()}
+          | {:keyed, String.t()}
+          | {:index, integer()}
+          | {:range, integer() | nil, integer() | nil}
   @type error :: {:error, String.t()}
 
   @doc "True when `key` is a path rather than a plain top-level field name."
@@ -57,9 +66,11 @@ defmodule Barkpark.Content.PatchPath do
   defp parse_rest("[" <> rest, acc, path) do
     with [selector, rest] <- String.split(rest, "]", parts: 2),
          {:ok, seg} <- parse_selector(String.trim(selector)) do
-      parse_rest(rest, [seg | acc], path)
+      if match?({:range, _, _}, seg) and rest != "",
+        do: bad(path, "a range `[from:to]` must be the last segment"),
+        else: parse_rest(rest, [seg | acc], path)
     else
-      _ -> bad(path, ~s(a `[...]` selector must be `_key=="…"` or an integer index))
+      _ -> bad(path, ~s(a `[...]` selector must be `_key=="…"`, an integer index or a range))
     end
   end
 
@@ -77,9 +88,18 @@ defmodule Barkpark.Content.PatchPath do
       m = Regex.run(~r/^_key\s*==\s*"([^"]*)"$/, sel) -> {:ok, {:keyed, Enum.at(m, 1)}}
       m = Regex.run(~r/^_key\s*==\s*'([^']*)'$/, sel) -> {:ok, {:keyed, Enum.at(m, 1)}}
       Regex.match?(~r/^-?\d+$/, sel) -> {:ok, {:index, String.to_integer(sel)}}
+      m = Regex.run(~r/^(-?\d+)?\s*:\s*(-?\d+)?$/, sel) -> {:ok, range(m)}
       true -> :error
     end
   end
+
+  defp range([_ | ends]) do
+    [from, to] = Enum.map(ends ++ List.duplicate("", 2 - length(ends)), &bound/1)
+    {:range, from, to}
+  end
+
+  defp bound(""), do: nil
+  defp bound(n), do: String.to_integer(n)
 
   defp bad(path, why), do: {:error, "path #{inspect(path)} is not valid: #{why}"}
 
@@ -103,19 +123,23 @@ defmodule Barkpark.Content.PatchPath do
   @doc """
   Apply `fun` to the value at `segs`. `fun` receives `{:ok, value}` or
   `:absent` and returns `{:put, value}`, `:delete` or `:keep`. Missing map keys
-  on the way down are created as empty objects when `create?` is true.
+  on the way down are created as empty objects when `create?` is true. A key
+  stored as null, with a key step after it, reads as a missing key: created
+  when `create?` is true (Sanity's `set` builds the object there), unmatched
+  when false. `:absent_only` creates missing keys but refuses a walk through
+  null, as before.
   """
-  @spec update(term(), [segment], boolean(), (term() -> term())) ::
+  @spec update(term(), [segment], boolean() | :absent_only, (term() -> term())) ::
           {:ok, term()} | :unmatched | error
   def update(data, [seg], _create?, fun), do: update_leaf(data, seg, fun)
 
   def update(data, [seg | rest], create?, fun) do
-    case locate(data, seg) do
+    case locate_for_update(data, seg, rest, create?) do
       {:ok, child} ->
         with {:ok, new_child} <- update(child, rest, create?, fun),
              do: replace_child(data, seg, new_child)
 
-      :absent_key when create? ->
+      :absent_key when create? != false ->
         with {:ok, new_child} <- update(%{}, rest, create?, fun),
              do: replace_child(data, seg, new_child)
 
@@ -127,6 +151,16 @@ defmodule Barkpark.Content.PatchPath do
     end
   end
 
+  # A key stored as null reads as a missing key when a key step follows it.
+  defp locate_for_update(data, seg, [{:key, _} | _], create?) when create? != :absent_only do
+    case locate(data, seg) do
+      {:ok, nil} -> :absent_key
+      other -> other
+    end
+  end
+
+  defp locate_for_update(data, seg, _rest, _create?), do: locate(data, seg)
+
   defp update_leaf(data, {:key, k}, fun) when is_map(data) do
     current = if Map.has_key?(data, k), do: {:ok, Map.fetch!(data, k)}, else: :absent
 
@@ -135,6 +169,29 @@ defmodule Barkpark.Content.PatchPath do
       :delete -> {:ok, Map.delete(data, k)}
       :keep -> {:ok, data}
       {:error, _} = e -> e
+    end
+  end
+
+  defp update_leaf(data, {:range, _, _} = seg, fun) when is_list(data) do
+    case slice_bounds(data, seg) do
+      nil ->
+        :unmatched
+
+      {from, to} ->
+        {before, rest} = Enum.split(data, from)
+        {slice, after_} = Enum.split(rest, to - from)
+
+        result =
+          Enum.reduce_while(slice, {:ok, []}, fn item, {:ok, acc} ->
+            case fun.({:ok, item}) do
+              {:put, v} -> {:cont, {:ok, [v | acc]}}
+              :delete -> {:cont, {:ok, acc}}
+              :keep -> {:cont, {:ok, [item | acc]}}
+              {:error, _} = e -> {:halt, e}
+            end
+          end)
+
+        with {:ok, kept} <- result, do: {:ok, before ++ Enum.reverse(kept) ++ after_}
     end
   end
 
@@ -157,7 +214,8 @@ defmodule Barkpark.Content.PatchPath do
 
   @doc """
   Insert `items` relative to the array item at `segs` (`:before`, `:after`) or
-  in its place (`:replace`). The last segment must select an array item.
+  in its place (`:replace`). The last segment must select an array item. On an
+  empty array, `:before`/`:after` index 0 or -1 puts `items` in it.
   """
   @spec insert(term(), [segment], :before | :after | :replace, list()) ::
           {:ok, term()} | :unmatched | error
@@ -168,17 +226,22 @@ defmodule Barkpark.Content.PatchPath do
       {:error, "an insert path must end in an array item selector such as [_key==\"…\"] or [-1]"}
     else
       update_container(data, parent_segs, fn
+        # Sanity's first append into an empty array: after [-1] or before [0].
+        [] when position != :replace and last in [{:index, 0}, {:index, -1}] ->
+          {:ok, items}
+
         list when is_list(list) ->
-          case item_index(list, last) do
+          case slice_bounds(list, last) do
             nil ->
               :unmatched
 
-            i ->
-              {before, [item | after_]} = Enum.split(list, i)
+            {from, to} ->
+              {before, rest} = Enum.split(list, from)
+              {slice, after_} = Enum.split(rest, to - from)
 
               case position do
-                :before -> {:ok, before ++ items ++ [item | after_]}
-                :after -> {:ok, before ++ [item | items] ++ after_}
+                :before -> {:ok, before ++ items ++ slice ++ after_}
+                :after -> {:ok, before ++ slice ++ items ++ after_}
                 :replace -> {:ok, before ++ items ++ after_}
               end
           end
@@ -236,7 +299,27 @@ defmodule Barkpark.Content.PatchPath do
     if idx >= 0 and idx < n, do: idx, else: nil
   end
 
-  defp item_index(_list, {:key, _}), do: nil
+  defp item_index(_list, _seg), do: nil
+
+  # The `{from, to}` item span (end exclusive) a selector covers, or nil when
+  # it covers no item. Range ends clamp to the list, as a slice does.
+  defp slice_bounds(list, {:range, from, to}) do
+    n = length(list)
+    from = clamp(from, 0, n)
+    to = clamp(to, n, n)
+    if from < to, do: {from, to}
+  end
+
+  defp slice_bounds(list, seg) do
+    case item_index(list, seg) do
+      nil -> nil
+      i -> {i, i + 1}
+    end
+  end
+
+  defp clamp(nil, default, _n), do: default
+  defp clamp(i, _default, n) when i < 0, do: max(n + i, 0)
+  defp clamp(i, _default, n), do: min(i, n)
 
   defp not_a_container(data, {:key, k}),
     do: {:error, "cannot read field #{inspect(k)} inside #{kind(data)}"}

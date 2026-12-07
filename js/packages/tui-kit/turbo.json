@@ -1,0 +1,23 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "test": {
+      "inputs": [
+        "src/**",
+        "test/**",
+        "showroom/**",
+        "*.ts",
+        "gen.mjs",
+        "package.json",
+        "vitest.config.ts",
+        "$TURBO_ROOT$/../api/priv/barkui/**",
+        "$TURBO_ROOT$/../design/barkui-tui.json",
+        "$TURBO_ROOT$/packages/barkui/parts/**",
+        "$TURBO_ROOT$/packages/barkui/package.json"
+      ]
+    },
+    "typecheck": {
+      "inputs": ["src/**", "test/**", "showroom/**", "*.ts", "tsconfig*.json", "$TURBO_ROOT$/tsconfig.base.json"]
+    }
+  }
+}

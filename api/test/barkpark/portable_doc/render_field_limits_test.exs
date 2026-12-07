@@ -418,20 +418,20 @@ defmodule Barkpark.PortableDoc.RenderFieldLimitsTest do
       end
     end
 
-    # task-a6a57717506de979: a list item draws only its list children, and keeps
-    # the notice block too; a stored "capped": true does not make a paragraph draw.
+    # task-a6a57717506de979: a list item shows the notice in its item, and draws
+    # a stored paragraph it holds as well.
     test "list: a block at the validator's depth shows the notice in its item" do
       list = &%{"type" => "list", "items" => [%{"children" => [&1]}]}
       deepest = nest(list, Validate.max_depth())
 
       stored =
-        list.(%{"type" => "paragraph", "text" => "stored", "capped" => true})
+        list.(%{"type" => "paragraph", "text" => "stored"})
         |> Jason.encode!()
         |> Jason.decode!()
 
       for style <- [:article, :email] do
         assert Render.render_block(deepest, %{style: style}) =~ @too_deep
-        refute Render.render_block(stored, %{style: style}) =~ "stored"
+        assert Render.render_block(stored, %{style: style}) =~ "stored"
       end
     end
 

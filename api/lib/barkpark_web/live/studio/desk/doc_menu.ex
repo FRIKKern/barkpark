@@ -2,11 +2,11 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   @moduledoc """
   The edit pane's "…" menu, Sanity's document actions: Publish or Unpublish,
   History, Incoming references (the header's menu; it opens the inspector,
-  `IncomingRefs`), Discard draft (Sanity's "Discard changes": a draft over a
-  published document), Duplicate and Delete, as the Studio offers them for
+  `IncomingRefs`), Discard changes (Sanity's name; the Studio's "Discard
+  draft": a draft over a published document), Duplicate and Delete, as the Studio offers them for
   the open document (`DocActions.resolved_doc_actions/1`, so a singleton has
   no Unpublish, Duplicate or Delete, and a plugin's resolver applies). Discard
-  asks first: the Studio's own dialog, with the published version kept. Each item
+  asks first (`DiscardDialog`), with the published version kept. Each item
   sends the Studio's own event to the page, which hands it to the editor
   (`EditorHost`): nothing here writes.
 
@@ -23,6 +23,8 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   list's "List options" is: Enter or a click opens it, Escape or a click
   outside closes it and the focus goes back to the button. `bp-desk.js` focuses the first item on open, keeps
   `aria-expanded` on the button and moves the focus with the arrow keys.
+
+  After Publish, "Schedule publish…" (`SchedulePublish`), the desk's own.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
@@ -30,6 +32,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   alias Barkpark.Content.PreviewLocations
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.Menu
+  alias BarkparkWeb.Studio.Desk.SchedulePublish
   alias BarkparkWeb.Studio.StudioLive.DocActions
 
   @typedoc "One menu item: what it is called, and what it sends or opens."
@@ -50,7 +53,10 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   def items(%{editor_doc: %{}} = assigns) do
     actions = DocActions.resolved_doc_actions(with_twin(assigns))
     admin? = Caps.admin_affordance?(assigns[:caps])
-    for(action <- actions, item = item(action, assigns, admin?), do: item) ++ mode_items(assigns)
+
+    for(action <- actions, item = item(action, assigns, admin?), do: item)
+    |> SchedulePublish.with_item(assigns)
+    |> Kernel.++(mode_items(assigns))
   end
 
   def items(_assigns), do: []
@@ -115,8 +121,13 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
         _ -> action["name"]
       end
 
-    %{label: action["label"], name: action["name"], event: event}
+    %{label: label(action), name: action["name"], event: event}
   end
+
+  # Sanity's name for it, as the TanStack Studio's menu says it
+  # (`DiscardDialog`); the old Studio's toolbar keeps "Discard draft".
+  defp label(%{"name" => "discard-draft"}), do: gettext("Discard changes")
+  defp label(action), do: action["label"]
 
   defp href(href, assigns) when is_binary(href) do
     PreviewLocations.interpolate(
@@ -268,6 +279,7 @@ defmodule BarkparkWeb.Studio.Desk.DocMenu do
   # Each action's glyph, as the TanStack Studio's menus draw them (Sanity's
   # names; Barkpark's own glyph wins where it has one, `desk_icon/1`).
   defp icon("publish"), do: "publish"
+  defp icon("schedule-publish"), do: "calendar"
   defp icon("unpublish"), do: "unpublish"
   defp icon("show-history"), do: "restore"
   defp icon("discard-draft"), do: "reset"

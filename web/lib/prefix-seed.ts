@@ -70,13 +70,12 @@ export interface PrefixSeed {
  * browse seed the JSON serializes at ~10–20 KB — bundled, not lazy-loaded. */
 export const MAX_PER_PREFIX = 20;
 
-/** Word-token boundary — alphanumerics in, everything else out. Latin-only is
- * fine for the demo corpus; the seed is a best-effort head-start, not the
- * authoritative search. */
+/** Word-token boundary — Unicode letters and digits in, everything else out,
+ * so "Ørnen" indexes "ø"/"ør" rather than losing its first letter. */
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{N}]+/u)
     .filter((t) => t.length > 0);
 }
 

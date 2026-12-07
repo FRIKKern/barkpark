@@ -23,6 +23,26 @@ defmodule Barkpark.Search.QueryParserTest do
     assert parsed.excludes == ["wright"]
   end
 
+  test "a leading hyphen before a quoted phrase excludes the phrase" do
+    parsed = QueryParser.parse(~s(news -"press release"))
+    assert parsed.phrases == []
+    assert parsed.excludes == ["press release"]
+    assert parsed.terms == ["news"]
+  end
+
+  test "a hyphen inside a word does not turn the next phrase into an exclude" do
+    parsed = QueryParser.parse(~s(co-"op guide"))
+    assert parsed.phrases == ["op guide"]
+    assert parsed.excludes == []
+  end
+
+  test "a trailing star on an exclude is dropped" do
+    parsed = QueryParser.parse("guide -draft*")
+    assert parsed.excludes == ["draft"]
+    assert parsed.terms == ["guide"]
+    assert parsed.prefixes == []
+  end
+
   test "parses trailing star prefix tokens" do
     parsed = QueryParser.parse("phoe* guide")
     assert parsed.prefixes == ["phoe"]

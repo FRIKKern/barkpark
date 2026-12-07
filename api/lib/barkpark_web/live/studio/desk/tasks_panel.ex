@@ -20,15 +20,26 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   task is done (or on the tab, when the task is not listed there). The previous and next buttons stay focusable at
   the ends (`aria-disabled`), so the focus stays on them.
 
+  While open it is live, as TanStack's: a task saved elsewhere reads the list
+  and the open task again (`refresh/0`, sent by `DeskLive`).
+
   The open state is `DeskLive`'s (`:desk_tasks_open?`), so the navbar's
   button shows `aria-pressed`; the list and the view are this component's.
   """
   use Phoenix.LiveComponent
   use Gettext, backend: BarkparkWeb.Gettext
 
+  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Search
+  alias BarkparkWeb.Studio.Desk.TaskStatus
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias Phoenix.LiveView.JS
+
+  @doc """
+  Asks the open sidebar to read again: a task was saved elsewhere. Several
+  changes in a burst are one read (`DeskLive` waits a moment first).
+  """
+  def refresh, do: send_update(__MODULE__, id: "dk-tasks", refresh: true)
 
   @doc "The navbar's Tasks button. Under 900 px it gives way to the drawer's."
   attr :open, :boolean, default: false
@@ -42,7 +53,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       aria-label={gettext("Tasks")}
       data-tip={gettext("Tasks")}
       aria-pressed={to_string(@open)}
-      aria-controls="dk-tasks"
+      aria-controls={@open && "dk-tasks"}
       phx-click="desk-tasks-toggle"
     >
       <BarkparkWeb.Icons.desk_icon name="checkmark-circle" size={21} />
@@ -70,22 +81,55 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   @impl true
   def mount(socket) do
-    {:ok, assign(socket, tab: "all", task: nil, walk: [], back_to: nil, lists: %{})}
+    {:ok, assign(socket, tab: "all", task: nil, walk: [], back_to: nil, lists: %{}, refusal: nil)}
   end
 
+  # A task saved elsewhere (`DeskLive`, `refresh/0`): read the list and the
+  # open task again. A refresh never moves the focus; a task that is gone
+  # from the desk's scope goes back to the list.
   @impl true
+  def update(%{refresh: true}, socket) do
+    socket = socket |> assign(back_to: nil) |> load()
+
+    case socket.assigns.task do
+      nil ->
+        {:ok, socket}
+
+      %{doc_id: id} ->
+        case TasksRead.get(id, read_opts(socket)) do
+          nil -> {:ok, assign(socket, task: nil, back_to: :tab)}
+          task -> {:ok, assign(socket, task: task)}
+        end
+    end
+  end
+
   def update(assigns, socket) do
     target_moved? = Map.get(socket.assigns, :target, :unset) != assigns[:target]
+    # A live patch to another dataset, workspace or project: the rows read
+    # under the old one are not this desk's (task-5316f30cfdb0835b).
+    scope_moved? = scope_moved?(socket.assigns, assigns)
 
     socket =
       assign(
         socket,
-        Map.take(assigns, [:id, :dataset, :workspace_id, :project_id, :target, :base, :root])
+        Map.take(assigns, [
+          :id,
+          :dataset,
+          :workspace_id,
+          :project_id,
+          :target,
+          :base,
+          :root,
+          :actor,
+          :write_authz
+        ])
       )
+      |> assign(:perspective, assigns[:perspective] || :drafts)
 
     socket =
       cond do
         socket.assigns.lists == %{} -> load(socket)
+        scope_moved? -> socket |> assign(task: nil, walk: [], back_to: nil) |> load()
         target_moved? and socket.assigns.tab == "document" -> load(socket)
         true -> socket
       end
@@ -96,6 +140,24 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   @impl true
   def handle_event("tab", %{"tab" => tab}, socket) when tab in ["all", "document"] do
     {:noreply, socket |> assign(tab: tab, task: nil, back_to: nil) |> load()}
+  end
+
+  # "Change status", in a row or in the task's view (`TaskStatus`).
+  def handle_event("status", %{"id" => id}, socket) when is_binary(id) do
+    %{assigns: assigns} = socket
+
+    case TaskStatus.toggle(id, assigns[:actor], assigns[:write_authz], read_opts(socket)) do
+      :ok ->
+        socket = socket |> assign(refusal: nil) |> load()
+
+        case socket.assigns.task do
+          %{doc_id: ^id} -> {:noreply, show(socket, id, socket.assigns.walk)}
+          _ -> {:noreply, socket}
+        end
+
+      {:error, words} ->
+        {:noreply, assign(socket, refusal: {id, words})}
+    end
   end
 
   def handle_event("open", %{"id" => id}, socket) when is_binary(id) do
@@ -124,9 +186,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   defp show(socket, id, walk) do
     case TasksRead.get(id, read_opts(socket)) do
       nil -> socket
-      task -> assign(socket, task: task, walk: walk)
+      task -> assign(socket, task: task, walk: walk, refusal: keep_refusal(socket, id))
     end
   end
+
+  defp keep_refusal(%{assigns: %{refusal: {id, _} = refusal}}, id), do: refusal
+  defp keep_refusal(_socket, _id), do: nil
 
   defp load(socket) do
     lists = TasksRead.list(socket.assigns.tab, read_opts(socket))
@@ -136,6 +201,13 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       if socket.assigns.back_to in [nil, :tab] or listed?, do: socket.assigns.back_to, else: :tab
 
     assign(socket, lists: lists, back_to: back_to)
+  end
+
+  # Only the keys this update carries: an update without them moves nothing.
+  defp scope_moved?(had, given) do
+    Enum.any?([:dataset, :workspace_id, :project_id], fn key ->
+      Map.has_key?(given, key) and Map.get(had, key) != Map.fetch!(given, key)
+    end)
   end
 
   defp read_opts(socket) do
@@ -152,9 +224,24 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     ~H"""
     <aside id={@id} class="tasks-panel" aria-label={gettext("Tasks")}>
       <%= if @task do %>
-        <.task_view task={@task} walk={@walk} base={@base} root={@root} myself={@myself} />
+        <.task_view
+          task={@task}
+          walk={@walk}
+          base={@base}
+          root={@root}
+          perspective={@perspective}
+          refusal={@refusal}
+          myself={@myself}
+        />
       <% else %>
-        <.task_list tab={@tab} lists={@lists} target={@target} back_to={@back_to} myself={@myself} />
+        <.task_list
+          tab={@tab}
+          lists={@lists}
+          target={@target}
+          back_to={@back_to}
+          refusal={@refusal}
+          myself={@myself}
+        />
       <% end %>
     </aside>
     """
@@ -164,6 +251,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   attr :lists, :map, required: true
   attr :target, :string, default: nil
   attr :back_to, :any, default: nil
+  attr :refusal, :any, default: nil
   attr :myself, :any, required: true
 
   defp task_list(assigns) do
@@ -186,6 +274,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       >{label}</button>
     </div>
     <div id="dk-tasks-body" class="tasks-body" role="tabpanel" aria-labelledby={"dk-tasks-tab-" <> @tab}>
+      <.refusal refusal={@refusal} />
       <div :if={@empty?} class="tasks-empty">
         <h3>{empty(@tab, @target) |> elem(0)}</h3>
         <p>{empty(@tab, @target) |> elem(1)}</p>
@@ -229,10 +318,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   defp row(assigns) do
     ~H"""
     <li class="task-row" data-done={@task.status == "done"}>
-      <span class="task-state" aria-hidden="true">
-        <BarkparkWeb.Icons.desk_icon :if={@task.status == "done"} name="checkmark-circle" size={21} />
-        <span :if={@task.status != "done"} class="task-circle"></span>
-      </span>
+      <.toggle task={@task} myself={@myself} />
       <div class="task-text">
         <button
           id={"dk-task-" <> @task.doc_id}
@@ -265,7 +351,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
   attr :task, :map, required: true
   attr :walk, :list, required: true
   attr :base, :string, required: true
+  attr :perspective, :atom, default: :drafts
   attr :root, :any, required: true
+  attr :refusal, :any, default: nil
   attr :myself, :any, required: true
 
   defp task_view(assigns) do
@@ -306,12 +394,10 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
     </header>
     <div class="tasks-body task-form">
       <div class="task-view-title" data-done={@task.status == "done"}>
-        <span class="task-state" aria-hidden="true">
-          <BarkparkWeb.Icons.desk_icon :if={@task.status == "done"} name="checkmark-circle" size={21} />
-          <span :if={@task.status != "done"} class="task-circle"></span>
-        </span>
+        <.toggle task={@task} myself={@myself} />
         <h3>{@task.title || @task.doc_id}</h3>
       </div>
+      <.refusal refusal={@refusal} />
       <p :if={@task.description} class="task-description">{@task.description}</p>
       <dl class="task-facts">
         <dt>{gettext("Status")}</dt>
@@ -326,10 +412,45 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
         <dt>{gettext("Task id")}</dt>
         <dd><code>{@task.doc_id}</code></dd>
       </dl>
-      <.link patch={Search.href(@base, @root, %{type: "task", id: @task.doc_id})} class="task-open">
+      <.link
+        patch={@base |> Search.href(@root, %{type: "task", id: @task.doc_id}) |> Panes.keep_perspective(@perspective)}
+        class="task-open"
+      >
         {gettext("Open the task to edit it")}
       </.link>
     </div>
+    """
+  end
+
+  attr :task, :map, required: true
+  attr :myself, :any, required: true
+
+  # TanStack's StatusToggle: an empty circle while not done, a check when done.
+  defp toggle(assigns) do
+    ~H"""
+    <button
+      type="button"
+      class="task-status task-state"
+      role="checkbox"
+      aria-checked={to_string(@task.status == "done")}
+      aria-label={gettext("Change status")}
+      data-tip={gettext("Change status")}
+      phx-click="status"
+      phx-value-id={@task.doc_id}
+      phx-target={@myself}
+    >
+      <BarkparkWeb.Icons.desk_icon :if={@task.status == "done"} name="checkmark-circle" size={21} />
+      <span :if={@task.status != "done"} class="task-circle"></span>
+    </button>
+    """
+  end
+
+  attr :refusal, :any, default: nil
+
+  # A verb's refusal, in the API's words (`TaskStatus`).
+  defp refusal(assigns) do
+    ~H"""
+    <p :if={@refusal} class="task-refusal" role="alert">{elem(@refusal, 1)}</p>
     """
   end
 

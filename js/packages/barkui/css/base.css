@@ -1,13 +1,23 @@
 /* BarkUI base: plain HTML looks right with no class and no script.
    Everything reads UI SDK's --ui-* names and the sheet's --bark-* names.
    Layers, first to last: ui-sdk (UI SDK's own sheet), bark-base, bark-parts,
-   bark-focus. The tokens sheet is unlayered, so its values win over every layer. */
+   bark-corner, bark-focus. The tokens sheet is unlayered, so its values win over every layer. */
 @layer bark-base {
   /* Shape the tokens sheet does not set yet. UI SDK's default radius is 0;
-     this is BarkUI's until the sheet carries one (it wins when it does). */
+     this is BarkUI's until the sheet carries one (it wins when it does). A knit box (bark-corner, below) takes 0
+     whatever the radius: its corner is the knit cut. */
   :root {
     --ui-radius: 0.375rem;
   }
+
+  /* The knit corner: one token, --bark-corner, how far a box's corner steps in, in 2px stitches, and one switch,
+     data-corner on <html> or on any element (the nearest wins). soft is the default. --bark-corner-step is the
+     stitch the switch sets beside it; square sets both to 0, so the shape is the plain box. */
+  :root,
+  [data-corner="soft"] { --bark-corner: 4px; --bark-corner-step: 2px; }
+  [data-corner="stitch"] { --bark-corner: 2px; --bark-corner-step: 2px; }
+  [data-corner="round"] { --bark-corner: 6px; --bark-corner-step: 2px; }
+  [data-corner="square"] { --bark-corner: 0px; --bark-corner-step: 0px; }
 
   *, *::before, *::after { box-sizing: border-box; }
 
@@ -43,23 +53,331 @@
   }
 }
 
-/* One focus ring for every part, drawn once, in the last layer so no part's
-   own box-shadow can cover it: a 2px gap in the ground (--ui-background), a 2px
-   edge in --ui-ring-border, then the pale --ui-ring halo outside. The gap keeps
-   the edge off a filled control; the edge reads against the ground. The
-   transparent outline sits on the edge and shows in forced-colours mode.
-   UI SDK's slider takes focus on a range input it hides inside each thumb:
-   the ring is drawn on the thumb a person sees, and the transparent outline
-   takes the place of UI SDK's own 4px ring there, so one ring shows. */
+/* The knit corner on the boxes a person presses or types in: buttons, the text boxes, the select's trigger, the
+   segmented control's chip, the bar controls and the menus' items. The box is cut in 2px stitches (--bark-corner deep), and the edge is
+   stitched along the cut in the box's own edge colour, --bark-corner-edge, which each such part sets beside its
+   border (the --ui-input edge where it does not). A clip also cuts whatever is drawn outside the box, so the focus
+   ring on these boxes is drawn inside, along the same cut (bark-focus, below). In forced colours there is no clip,
+   so the plain box and its outline show. */
+@layer bark-corner {
+  :where(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="password-input-control"],
+  [data-slot="password-input-toggle"],
+  [data-slot="select-trigger"],
+  [data-slot="combobox-input"],
+  [data-slot="autocomplete-input"],
+  [data-slot="command-input"],
+  [data-slot="trigger-menu-input"],
+  [data-slot="segmented-control-indicator"],
+  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toolbar"] [data-slot="toolbar-button"],
+  [data-slot="toolbar"] [data-slot="toolbar-link"],
+  [data-slot="menubar"] [data-slot="menu-trigger"],
+  [data-slot="menu-item"]
+  ) {
+    --bark-corner-ink: linear-gradient(var(--bark-corner-edge, var(--ui-input)) 0 0);
+    border-radius: 0;
+    clip-path: polygon(
+      0 var(--bark-corner),
+      var(--bark-corner-step) var(--bark-corner),
+      var(--bark-corner-step) var(--bark-corner-step),
+      var(--bark-corner) var(--bark-corner-step),
+      var(--bark-corner) 0,
+      calc(100% - var(--bark-corner)) 0,
+      calc(100% - var(--bark-corner)) var(--bark-corner-step),
+      calc(100% - var(--bark-corner-step)) var(--bark-corner-step),
+      calc(100% - var(--bark-corner-step)) var(--bark-corner),
+      100% var(--bark-corner),
+      100% calc(100% - var(--bark-corner)),
+      calc(100% - var(--bark-corner-step)) calc(100% - var(--bark-corner)),
+      calc(100% - var(--bark-corner-step)) calc(100% - var(--bark-corner-step)),
+      calc(100% - var(--bark-corner)) calc(100% - var(--bark-corner-step)),
+      calc(100% - var(--bark-corner)) 100%,
+      var(--bark-corner) 100%,
+      var(--bark-corner) calc(100% - var(--bark-corner-step)),
+      var(--bark-corner-step) calc(100% - var(--bark-corner-step)),
+      var(--bark-corner-step) calc(100% - var(--bark-corner)),
+      0 calc(100% - var(--bark-corner))
+    );
+    background-image: var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink),
+      var(--bark-corner-ink);
+    background-position: left var(--bark-corner) top 1px,
+      left 2px top 2px,
+      left 2px top 2px,
+      left 1px top var(--bark-corner),
+      right var(--bark-corner) top 1px,
+      right 2px top 2px,
+      right 2px top 2px,
+      right 1px top var(--bark-corner),
+      left var(--bark-corner) bottom 1px,
+      left 2px bottom 2px,
+      left 2px bottom 2px,
+      left 1px bottom var(--bark-corner),
+      right var(--bark-corner) bottom 1px,
+      right 2px bottom 2px,
+      right 2px bottom 2px,
+      right 1px bottom var(--bark-corner);
+    background-size: 1px 1px,
+      max(0px, calc(var(--bark-corner) - 2px)) 1px,
+      1px max(0px, calc(var(--bark-corner) - 2px)),
+      1px 1px,
+      1px 1px,
+      max(0px, calc(var(--bark-corner) - 2px)) 1px,
+      1px max(0px, calc(var(--bark-corner) - 2px)),
+      1px 1px,
+      1px 1px,
+      max(0px, calc(var(--bark-corner) - 2px)) 1px,
+      1px max(0px, calc(var(--bark-corner) - 2px)),
+      1px 1px,
+      1px 1px,
+      max(0px, calc(var(--bark-corner) - 2px)) 1px,
+      1px max(0px, calc(var(--bark-corner) - 2px)),
+      1px 1px;
+    background-repeat: no-repeat;
+    background-origin: border-box;
+  }
+
+  @media (forced-colors: active) {
+    :where(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="password-input-control"],
+  [data-slot="password-input-toggle"],
+  [data-slot="select-trigger"],
+  [data-slot="combobox-input"],
+  [data-slot="autocomplete-input"],
+  [data-slot="command-input"],
+  [data-slot="trigger-menu-input"],
+  [data-slot="segmented-control-indicator"],
+  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toolbar"] [data-slot="toolbar-button"],
+  [data-slot="toolbar"] [data-slot="toolbar-link"],
+  [data-slot="menubar"] [data-slot="menu-trigger"],
+  [data-slot="menu-item"]
+    ) { clip-path: none; }
+  }
+}
+
+/* One focus ring for every part, drawn once, in the last layer so no part's own box-shadow can cover it: a 2px gap
+   in the ground (--ui-background), then a 2px edge in --ui-ring-border round it, one shape that follows the box's
+   own outline (its radius). The gap keeps the edge off a filled control; the edge reads against the ground. No
+   outline and no halo: a second shape round the first reads as two rings. In forced colours a system-colour outline
+   takes its place (below). UI SDK's slider takes focus on a range input it hides inside each thumb: the ring is
+   drawn on the thumb a person sees, and UI SDK's own 4px outline there is put out, so one ring shows. */
 @layer bark-focus {
   [data-slot]:focus-visible,
   [data-slot="slider-thumb"]:has(> ui-slider-thumb-input > input[type="range"]:focus-visible) {
-    outline: 2px solid transparent;
-    outline-offset: 2px;
+    outline: none;
     box-shadow:
       0 0 0 2px var(--ui-background),
-      0 0 0 4px var(--ui-ring-border),
-      0 0 0 8px var(--ui-ring);
+      0 0 0 4px var(--ui-ring-border);
+  }
+
+  /* The same ring on a knit box, in the box's own knit silhouette. The clip would cut a ring drawn outside, and a
+     shadow inside is a plain rectangle that the step does not follow, so the ring is the box's own edge, thickened:
+     the edge turns --bark-ring-edge (--ui-ring-border; the danger colour on an invalid box, which stays red with
+     focus) and a 2px band of it runs along every side and every step of the cut, inside the clip, and a 2px band of
+     the ground (--ui-background) runs inside that, the gap the edge is measured against. Each band is one 2px strip
+     per side of the clip polygon (bark-corner, above), placed from the same --bark-corner and --bark-corner-step, so
+     the ring's outside is the cut exactly, in every corner mode, and nothing of the rest look's stitched edge shows
+     beside it. tests/knit.test.mjs draws these strips and the polygon and holds them to one shape. */
+  :is(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="password-input-control"],
+  [data-slot="password-input-toggle"],
+  [data-slot="select-trigger"],
+  [data-slot="combobox-input"],
+  [data-slot="autocomplete-input"],
+  [data-slot="command-input"],
+  [data-slot="trigger-menu-input"],
+  [data-slot="segmented-control-indicator"],
+  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toolbar"] [data-slot="toolbar-button"],
+  [data-slot="toolbar"] [data-slot="toolbar-link"],
+  [data-slot="menubar"] [data-slot="menu-trigger"],
+  [data-slot="menu-item"]
+  ):focus-visible {
+    --bark-ring-edge: var(--ui-ring-border);
+    --bark-ring-ink: linear-gradient(var(--bark-ring-edge) 0 0);
+    --bark-gap-ink: linear-gradient(var(--ui-background) 0 0);
+    border-color: var(--bark-ring-edge);
+    box-shadow: none;
+    background-image:
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-ring-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink),
+      var(--bark-gap-ink);
+    background-position:
+      left -2px top calc(var(--bark-corner) - 2px),
+      left calc(var(--bark-corner-step) - 2px) top calc(var(--bark-corner-step) - 2px),
+      left calc(var(--bark-corner-step) - 2px) top calc(var(--bark-corner-step) - 2px),
+      left calc(var(--bark-corner) - 2px) top -2px,
+      left -2px bottom calc(var(--bark-corner) - 2px),
+      left calc(var(--bark-corner-step) - 2px) bottom calc(var(--bark-corner-step) - 2px),
+      left calc(var(--bark-corner-step) - 2px) bottom calc(var(--bark-corner-step) - 2px),
+      left calc(var(--bark-corner) - 2px) bottom -2px,
+      right -2px top calc(var(--bark-corner) - 2px),
+      right calc(var(--bark-corner-step) - 2px) top calc(var(--bark-corner-step) - 2px),
+      right calc(var(--bark-corner-step) - 2px) top calc(var(--bark-corner-step) - 2px),
+      right calc(var(--bark-corner) - 2px) top -2px,
+      right -2px bottom calc(var(--bark-corner) - 2px),
+      right calc(var(--bark-corner-step) - 2px) bottom calc(var(--bark-corner-step) - 2px),
+      right calc(var(--bark-corner-step) - 2px) bottom calc(var(--bark-corner-step) - 2px),
+      right calc(var(--bark-corner) - 2px) bottom -2px,
+      left -2px top calc(var(--bark-corner) - 2px),
+      right -2px top calc(var(--bark-corner) - 2px),
+      left calc(var(--bark-corner) - 2px) top -2px,
+      left calc(var(--bark-corner) - 2px) bottom -2px,
+      left 0px top var(--bark-corner),
+      left var(--bark-corner-step) top var(--bark-corner-step),
+      left var(--bark-corner-step) top var(--bark-corner-step),
+      left var(--bark-corner) top 0px,
+      left 0px bottom var(--bark-corner),
+      left var(--bark-corner-step) bottom var(--bark-corner-step),
+      left var(--bark-corner-step) bottom var(--bark-corner-step),
+      left var(--bark-corner) bottom 0px,
+      right 0px top var(--bark-corner),
+      right var(--bark-corner-step) top var(--bark-corner-step),
+      right var(--bark-corner-step) top var(--bark-corner-step),
+      right var(--bark-corner) top 0px,
+      right 0px bottom var(--bark-corner),
+      right var(--bark-corner-step) bottom var(--bark-corner-step),
+      right var(--bark-corner-step) bottom var(--bark-corner-step),
+      right var(--bark-corner) bottom 0px,
+      left 0px top var(--bark-corner),
+      right 0px top var(--bark-corner),
+      left var(--bark-corner) top 0px,
+      left var(--bark-corner) bottom 0px;
+    background-size:
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      4px calc(100% - 2 * var(--bark-corner) + 4px),
+      4px calc(100% - 2 * var(--bark-corner) + 4px),
+      calc(100% - 2 * var(--bark-corner) + 4px) 4px,
+      calc(100% - 2 * var(--bark-corner) + 4px) 4px,
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner) - var(--bark-corner-step) + 4px),
+      calc(var(--bark-corner) - var(--bark-corner-step) + 4px) 4px,
+      4px calc(var(--bark-corner-step) + 4px),
+      4px calc(100% - 2 * var(--bark-corner)),
+      4px calc(100% - 2 * var(--bark-corner)),
+      calc(100% - 2 * var(--bark-corner)) 4px,
+      calc(100% - 2 * var(--bark-corner)) 4px;
+    background-repeat: no-repeat;
+    background-origin: border-box;
+
+    &:is([data-invalid], [aria-invalid="true"]) { --bark-ring-edge: var(--bark-danger-text); }
+  }
+
+  /* Forced colours: no clip, no gradients and no shadow are drawn, so a system-colour outline marks focus on every
+     part, off the box a little so it never sits on its edge. */
+  @media (forced-colors: active) {
+    [data-slot]:focus-visible,
+    [data-slot="slider-thumb"]:has(> ui-slider-thumb-input > input[type="range"]:focus-visible) {
+      outline: 2px solid Highlight;
+      outline-offset: 2px;
+    }
+
+    :is(
+  [data-slot="button"],
+  [data-slot="input"],
+  [data-slot="textarea"],
+  [data-slot="password-input-control"],
+  [data-slot="password-input-toggle"],
+  [data-slot="select-trigger"],
+  [data-slot="combobox-input"],
+  [data-slot="autocomplete-input"],
+  [data-slot="command-input"],
+  [data-slot="trigger-menu-input"],
+  [data-slot="segmented-control-indicator"],
+  [data-slot="toolbar"] [data-slot="toggle"],
+  [data-slot="toolbar"] [data-slot="toolbar-button"],
+  [data-slot="toolbar"] [data-slot="toolbar-link"],
+  [data-slot="menubar"] [data-slot="menu-trigger"],
+  [data-slot="menu-item"]
+    ):focus-visible { background-image: none; }
   }
 }
 

@@ -35,23 +35,30 @@ name: compose-smoke
 # name, which is why this file never spells it: skipping the image build would
 # be the D4 anti-pattern inside the D1 gate.
 #
+# THE PR SCOPE IS NOT THAT HATCH (2026-12-04). On a pull request whose diff
+# reaches this gate's subject but not the image/stack surface, the dispatcher's
+# `image` output skips the build and boot steps and says so in a ::notice. The
+# image is still built and booted on every main sha; nothing here can skip it
+# there. See THE PR SCOPE in the dispatcher.
+#
 # Jobs:
-#   0. changes       — the DISPATCHER. Always runs. Computes the changed-path
-#                      set and emits the one boolean the arms are gated on.
-#   1. refusal-arm   — gated. `scripts/compose-smoke.sh refusal`.
-#   2. green-arm     — gated. census + blessing grep + `compose-smoke.sh green`.
-#   3. compose-gate  — the AGGREGATOR, literal name `Compose smoke`: the one
-#                      name that CAN be required. Registration itself is a
-#                      separate HUMAN GATE (task shb-bl-register-compose-smoke)
-#                      — this workflow only makes the name registrable-shaped.
+#   compose-gate — ONE job, literal name `Compose smoke`: the AGGREGATOR and
+#                  the one name that CAN be required. Registration itself is a
+#                  separate HUMAN GATE (task shb-bl-register-compose-smoke) —
+#                  this workflow only makes the name registrable-shaped. Its
+#                  steps: the DISPATCHER (`sets`, always runs), the arms
+#                  (census + blessing grep + `compose-smoke.sh green` +
+#                  `compose-smoke.sh refusal`, gated), the main-red breaker
+#                  and `Decide`. Three jobs until the CI fold
+#                  (task-71872f03e2739f61); see the job's own header.
 #
 # ── WHY THERE IS NO `on: … paths:` FILTER HERE ───────────────────────────────
 # A workflow-level paths filter emits NO check run at all on a non-matching PR,
 # so a required context pointing at this workflow would report "expected"
 # forever and DEADLOCK every unrelated PR (honest-gates D18). The filter lives
 # DOWN in the dispatcher instead: it always runs, the expensive arms carry a
-# job-level `if:`, every job publishes a check run on every PR, and the
-# aggregator decides whether a skip was legitimate. Same topology as cloud.yml.
+# step-level `if:`, the one job publishes its check run on every PR, and the
+# Decide step decides whether a skip was legitimate.
 
 on:
   pull_request:
@@ -81,29 +88,58 @@ concurrency:
   group: compose-smoke-${{ github.ref == 'refs/heads/main' && 'main' || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+
 jobs:
-  changes:
-    # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
-    # event, always, so the jobs behind it always have a defined answer.
+  compose-gate:
+    # ── ONE JOB, THE AGGREGATOR'S NAME (the CI fold, task-71872f03e2739f61) ──
     #
-    # It never emits `false` when it cannot tell. On an unresolvable base, a
-    # base with no common ancestor, or an uninterpretable verdict it FAILS; on
-    # an empty diff — rare but legal — it dispatches TRUE. Never a silent
-    # false: fail, or run everything. (Idiom copied from cloud.yml's
-    # dispatcher; the path set here is inline because this workflow's set is
-    # small and owned by this one gate.)
-    name: Dispatch (compose-smoke paths)
+    # This workflow used to be three jobs on a PR that reached its subject and
+    # two on every other PR: the `changes` dispatcher, the `green-arm` smoke
+    # job and this `Compose smoke` aggregator. The repo runs on a fixed pool of
+    # hosted runner slots and a job waits 15-35 minutes for one, so every job
+    # is a slot and a queue wait of its own. They are now STEPS of this one
+    # job, which publishes the same `Compose smoke` name. Nothing stopped
+    # running:
+    #
+    #   * the DISPATCHER is the `sets` step below, the body the `changes` job
+    #     ran, still against the PR HEAD (D34) from its own checkout in
+    #     `.dispatch/`, deleted before the merge-ref checkout the arms run on;
+    #   * the ARMS (census, blessing grep, green boot, refusal boot) are the
+    #     same steps with the same names, ids and main-red breaker, gated on
+    #     `steps.sets.outputs.smoke` (and the boots on `image`, THE PR SCOPE);
+    #   * the AGGREGATOR is the last step, `Decide (fail-closed …)`, which
+    #     judges the dispatcher's outcome and the breaker's outcome exactly as
+    #     it judged the two upstream job results.
+    #
+    # The breaker's JOB_NAME is now `Compose smoke`: the breaker asks main
+    # about the job it runs in. Until main carries this shape, a PR red on an
+    # arm reads OWNERSHIP-UNDETERMINED and stays red (fail-closed).
+    #
+    # Shape ported from cloud.yml's `cloud-gate` because the hazards are
+    # identical: NO matrix (the published name must be the constant below),
+    # the Decide step runs `if: always()` (else an earlier failure skips it),
+    # and it ASSERTS on every outcome instead of echoing them. It reads
+    # `outcome`, never `conclusion`: the arms are continue-on-error and their
+    # conclusion is always `success`; the breaker's Decide step owns their
+    # verdict, and that step is NOT continue-on-error.
+    #
+    # Registration as a required check is deliberately NOT done here — that is
+    # the human-gate task shb-bl-register-compose-smoke, after this name has
+    # rendered on ≥2 settled heads.
+    name: Compose smoke
     runs-on: ubuntu-latest
-    outputs:
-      smoke: ${{ steps.sets.outputs.smoke }}
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      # THE DISPATCHER'S CHECKOUT — THE PR HEAD, not the merge ref: with no
+      # `ref:` the three-dot diff below sweeps in every commit main gained
+      # since the PR's stale base and a one-file PR dispatches as if it touched
+      # ten (honest-gates D34). In `.dispatch/` and deleted after the verdict:
+      # the arms keep the merge ref, they must test the merged result.
+      # `github.sha` is the fallback for push events.
+      - name: Check out the PR head for the dispatcher
+        uses: actions/checkout@v7
         with:
-          # THE PR HEAD, not the merge ref: with no `ref:` the three-dot diff
-          # below sweeps in every commit main gained since the PR's stale base
-          # and a one-file PR dispatches as if it touched ten (honest-gates
-          # D34). This job ONLY — the arms keep the merge ref: they must test
-          # the merged result. `github.sha` is the fallback for push events.
+          path: .dispatch
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # FULL HISTORY, BLOBLESS. These two options are ORTHOGONAL and this
           # job needs both — DEPTH and FILTER are different axes, and confusing
@@ -139,8 +175,18 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
+      # event, always, so the steps behind it always have a defined answer.
+      #
+      # It never emits `false` when it cannot tell. On an unresolvable base, a
+      # base with no common ancestor, or an uninterpretable verdict it FAILS; on
+      # an empty diff — rare but legal — it dispatches TRUE. Never a silent
+      # false: fail, or run everything. (Idiom copied from cloud.yml's
+      # dispatcher; the path set here is inline because this workflow's set is
+      # small and owned by this one gate.)
       - id: sets
         name: Compute the changed-path set
+        working-directory: .dispatch
         run: |
           set -euo pipefail
 
@@ -208,16 +254,46 @@ jobs:
           # census's roots from env-census.py's own `--root` choices — so
           # adding a third root, or re-narrowing this line, reds by name
           # instead of going quietly blind again.
+          # `^design/` and `^tooling/pds/` (2026-12-04) are COPY sources of
+          # api/Dockerfile that this set used to miss; harmless while the arm ran
+          # on every PR, a hole once the PR scope below narrows it. The harness
+          # now derives every COPY source from api/Dockerfile and reds when one
+          # is not dispatched (scripts/compose-smoke-dispatch.test.sh, part 6).
+          #
           # `VERSION` is in the set because it is a BUILD INPUT to the image,
           # not documentation: api/Dockerfile COPYs it and Barkpark.BuildInfo
           # reads it at compile time as the tier that gives a `.git`-less build
           # a real release (task-2ab4f5f0a07e887a). Without this alternative a
           # PR that edits ONLY VERSION skips the one gate that checks what the
           # image reports.
-          if printf '%s\n' "$changed" | grep -qE '^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/|^cloud/'; then
+          if printf '%s\n' "$changed" | grep -qE '^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/|^cloud/|^design/|^tooling/pds/'; then
             smoke=true
           else
             smoke=false
+          fi
+
+          # THE PR SCOPE (owner rule 2026-12-02: slow suites run on main and
+          # are fixed forward; a PR waits only on fast, crucial checks). The
+          # predicate above is this gate's SUBJECT and stays whole, and so does
+          # `smoke`: the arm still starts on every PR that reaches it and still
+          # runs the env census and the blessing grep (seconds, no image). Push
+          # to main returned before this point, so every main sha also builds
+          # the image and boots it. On a pull request only the ~4-minute image
+          # build and the two boot arms are narrowed (output `image`), to the
+          # surface the image and the stack are BUILT and BOOTED from: the
+          # compose files, their env template and the Dockerfile's ignore file,
+          # VERSION, the Dockerfiles and entrypoint, api/config, api/rel,
+          # api/priv (migrations and seeds run at boot), api/assets (read at
+          # compile time), mix.exs/mix.lock, the boot modules, the scrub file
+          # the build copies, cloud/config, design/ and tooling/pds/ (both
+          # COPYed into the image), and this gate's own scripts and workflow.
+          # A plain api/lib or cloud/lib edit is booted by main: api/lib is the
+          # ONE COPY source the PR scope exempts, by name, in the harness.
+          IMAGE_SURFACE_ERE='^(VERSION|docker-compose\.yml|\.env\.example|scripts/compose-smoke\.sh|scripts/env-census\.py|\.github/workflows/compose-smoke\.yml)$|^api/(Dockerfile|Dockerfile\.dockerignore|entrypoint\.sh|mix\.exs|mix\.lock)$|^api/(config|rel|priv|assets)/|^api/lib/barkpark/(application|release)\.ex$|^cloud/(Dockerfile|docker-compose\.yml|mix\.exs|mix\.lock|priv/secret-scrub\.exs)$|^cloud/config/|^design/|^tooling/pds/'
+          if [ "$smoke" = "true" ] && ! grep -Eq -- "$IMAGE_SURFACE_ERE" <<<"$changed"; then
+            echo "PR scope: the diff reaches this gate's subject but not the image or stack surface — the census and blessing grep run here; the image build and boot arms run on main."
+            echo "::notice title=Compose smoke: image build deferred to main::This PR reaches the compose-smoke subject but not the image/stack surface, so the census and blessing grep ran here and the image build and boot arms were SKIPPED. This is the PR scope (owner rule 2026-12-02), not the forbidden skip-the-image hatch: every main sha still builds and boots the image."
+            echo "image=false" >> "$GITHUB_OUTPUT"
           fi
 
           case "${smoke}" in
@@ -231,17 +307,20 @@ jobs:
           echo "verdict: smoke=${smoke}"
           echo "smoke=${smoke}" >> "$GITHUB_OUTPUT"
 
-  green-arm:
-    # Build → boot → healthy → in-container probes. Also carries the two cheap
-    # truth checks (they fail fast, before the ~2-5 min image build): the env
-    # census over both runtime roots and the D23 blessing-word grep.
-    name: Smoke arms (census, green boot, refusal boot — one image build)
-    needs: changes
-    if: needs.changes.outputs.smoke == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v7
+      # The verdict is in $GITHUB_OUTPUT; the head checkout has done its job.
+      # Deleted so nothing below can read the head where it means the merge
+      # result (and so it never lands in the image's build context).
+      - name: Drop the dispatcher checkout
+        if: always()
+        run: rm -rf .dispatch
+
+      # ── THE ARMS (was the `green-arm` job, `Smoke arms (…)`) ─────────────
+      # Build → boot → healthy → in-container probes. Also carries the two cheap
+      # truth checks (they fail fast, before the ~2-5 min image build): the env
+      # census over both runtime roots and the D23 blessing-word grep.
+      - name: Checkout
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' }}
+        uses: actions/checkout@v7
       # ── RUNNER HARDWARE CENSUS (task-f21e6a627ca13ef8) ─────────────────────
       # The green and refusal arms die intermittently at BEAM boot with
       # `sys_sigaltstack(): Failed to set alternate signal stack` (musl runtime
@@ -261,22 +340,28 @@ jobs:
       # a run on such a host proves the glibc base by its numbers, not by the
       # absence of a crash. Both are Linux-only reads; `|| true` still covers them.
       - name: Runner hardware census (sigaltstack correlation)
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' }}
         run: |
           { grep -m1 'model name' /proc/cpuinfo; uname -r; nproc; getconf MINSIGSTKSZ; LD_SHOW_AUXV=1 /bin/true | grep AT_MINSIGSTKSZ; } || true
       - name: Env census (both runtime roots)
         id: s1
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/compose-smoke.sh census
       - name: Blessing-word grep (D23 — hedge word is "experimental")
         id: s2
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/compose-smoke.sh blessing-grep
       - name: Green arm (compose up → healthy → exec wget /api/schemas + /login)
         id: s3
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -292,6 +377,9 @@ jobs:
       # green build just produced (task-3713272ca8fd3110: one build per fire).
       - name: Refusal arm (container exit + log anchor, never HTTP)
         id: s4
+        # Built and booted on every main sha; on a PR only when the diff
+        # reaches the image/stack surface (the dispatcher's `image` output).
+        if: ${{ !cancelled() && steps.sets.outputs.smoke == 'true' && steps.sets.outputs.image != 'false' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -302,42 +390,27 @@ jobs:
       # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
       # red stands (exit 1). Never on push to main; never a required context.
       - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
-        if: always()
+        id: breaker
+        if: ${{ always() && steps.sets.outputs.smoke == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
           STEP_NAMES: "{\"s1\": \"Env census (both runtime roots)\", \"s2\": \"Blessing-word grep (D23 \u2014 hedge word is \\\"experimental\\\")\", \"s3\": \"Green arm (compose up \u2192 healthy \u2192 exec wget /api/schemas + /login)\", \"s4\": \"Refusal arm (container exit + log anchor, never HTTP)\"}"
-          JOB_NAME: "Smoke arms (census, green boot, refusal boot — one image build)"
+          JOB_NAME: "Compose smoke"
           WORKFLOW_FILE: compose-smoke.yml
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
         run: bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
-
-  compose-gate:
-    # ── THE AGGREGATOR — the one name that should carry branch protection ──
-    # Shape ported verbatim from cloud.yml's `cloud-gate` because the hazards
-    # are identical: NO matrix (the published name must be the constant below),
-    # `if: always()` (else an upstream failure skips this job and publishes a
-    # green required context), it ASSERTS on every upstream result instead of
-    # echoing them, and EVERY job in this workflow is in `needs` — none of
-    # them carries `continue-on-error`, so none can launder a failure into
-    # `needs.<job>.result == success`. If one ever gains it, it must come OUT
-    # of this needs set in the same commit.
-    #
-    # Registration as a required check is deliberately NOT done here — that is
-    # the human-gate task shb-bl-register-compose-smoke, after this name has
-    # rendered on ≥2 settled heads.
-    name: Compose smoke
-    if: always()
-    needs: [changes, green-arm]
-    runs-on: ubuntu-latest
-    steps:
       - name: Decide (fail-closed over every upstream result)
+        id: decide
+        if: always()
         env:
-          R_CHANGES: ${{ needs.changes.result }}
-          R_GREEN: ${{ needs.green-arm.result }}
-          O_SMOKE: ${{ needs.changes.outputs.smoke }}
+          R_CHANGES: ${{ steps.sets.outcome }}
+          # The arms' verdict, as the main-red breaker's Decide step owns it.
+          # The arm steps themselves are continue-on-error and are not bound.
+          R_GREEN: ${{ steps.breaker.outcome }}
+          O_SMOKE: ${{ steps.sets.outputs.smoke }}
         run: |
           set -euo pipefail
 
@@ -349,8 +422,8 @@ jobs:
           not_dispatched=""
 
           # decide <job-name> <result> <gate-value>
-          #   gate-value is the dispatcher output that gated the job, or the
-          #   literal string NEVER for jobs that must always run. A skip is
+          #   gate-value is the dispatcher output that gated the step, or the
+          #   literal string NEVER for steps that must always run. A skip is
           #   accepted only against a gate-value of exactly 'false'.
           decide() {
             local job="$1" result="$2" gate="$3"
@@ -394,11 +467,11 @@ jobs:
           # The dispatcher itself may never skip: without it there are no gate
           # values, so nothing downstream can be judged.
           decide "changes (dispatcher)" "${R_CHANGES}" "NEVER"
-          decide "green-arm"            "${R_GREEN}"   "${O_SMOKE}"
+          decide "smoke arms (breaker)" "${R_GREEN}"   "${O_SMOKE}"
 
           echo
           if [ "$bad" -ne 0 ]; then
-            echo "::error::Compose smoke: at least one upstream job is not in the allow-set (see above). This is the aggregator; it is RED on purpose."
+            echo "::error::Compose smoke: at least one upstream step is not in the allow-set (see above). This is the aggregator; it is RED on purpose."
             exit 1
           fi
 
@@ -407,4 +480,4 @@ jobs:
           if [ "$dispatched" -eq 0 ]; then
             echo "::notice title=Compose smoke: green — nothing ran::NOTHING RAN on this head.%0ACompose smoke is green because this diff touched none of its declared path sets, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0ARead it as 'no compose-smoke job executed', never as 'the compose stack passed'."
           fi
-          echo "Compose smoke: every upstream job either succeeded or was legitimately not dispatched."
+          echo "Compose smoke: every upstream step either succeeded or was legitimately not dispatched."

@@ -1,7 +1,8 @@
 // A control's boundary, whatever token draws it. installBoundary runs inside the
 // check's isolated world after installHelpers (it is serialised, so it may not
 // reach anything outside its own body) and adds its readers to the helper object.
-export function installBoundary() {
+// `rows` is check/highlight.mjs ROWS: how a highlighted row is read (docs/PARTS.md "Highlighted rows").
+export function installBoundary(rows = { step: Infinity, stepL: Infinity, roles: [] }) {
   const h = window.__barkCheck
   // Everything a person can operate: native controls, links, anything with a control's role or a tabindex.
   const ROLES = ['button', 'checkbox', 'radio', 'switch', 'tab', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'option', 'slider', 'spinbutton', 'combobox', 'textbox', 'searchbox', 'link', 'treeitem']
@@ -68,13 +69,23 @@ export function installBoundary() {
 
   /** What marks where each control is: the best of its fill and its drawn edge (border, outline, inset ring),
       against the ground next to it. A control part.json calls text-only is left out only when, at rest, it
-      draws no fill and no edge of its own; one that does is held to 3:1 like any other and named. */
+      draws no fill and no edge of its own; one that does is held to 3:1 like any other and named. A control
+      whose ground cannot be read (effectiveBg gives no colour: behind an open box, with no capture there or a
+      sample outside it) is read no further and is red by name, in `unread` (or, a highlighted row, in the
+      highlight's fails): no comparison with that ground can hold, so none passes in silence. */
   const boundaries = (root, textOnly = []) => {
     const all = controls(root)
     const bare = []
     const misnamed = []
     const read = []
+    const unread = []
+    const highlight = { quiet: [], fails: [] }
     for (const el of all) {
+      if (h.effectiveBg(el.parentElement).some(Number.isNaN)) {
+        if (isRow(el)) highlight.fails.push(`the ground under the highlighted row at ${h.describe(el)} could not be read, so its highlight cannot be measured against its list`)
+        else unread.push(h.describe(el))
+        continue
+      }
       const called = textOnly.some((sel) => el.matches(sel))
       const drawn = called ? atRest(el, (x) => marks(x).filter(([, r]) => r > 1.05)) : null
       if (called && !drawn.length) {
@@ -82,17 +93,149 @@ export function installBoundary() {
         continue
       }
       const [by, ratio] = best(marks(el))
-      read.push({ at: h.describe(el), by, ratio })
+      const row = isRow(el) ? rowReading(el, [by, ratio], fadeOver(el)) : null
+      if (row) {
+        highlight.fails.push(...row.fails)
+        if (row.quiet) highlight.quiet.push(row.quiet)
+        if (row.read) read.push(row.read)
+      } else read.push({ at: h.describe(el), by, ratio })
       if (called) misnamed.push({ at: h.describe(el), by: best(drawn)[0], ratio: best(drawn)[1] })
     }
     h.state.bare = bare
     return {
       read,
+      unread,
       misnamed,
+      highlight,
       bare: textOnly.map((selector) => ({ selector, controls: bare.filter((el) => el.matches(selector)).map((el) => h.describe(el)) })),
       count: all.length,
     }
   }
 
-  Object.assign(h, { CONTROLS, FIELDS, controls, boundaries })
+  // Highlighted rows (docs/PARTS.md "Highlighted rows"). A row is an option or a menu item that UI SDK marks
+  // data-highlighted. Its highlight is a quiet fill one step off its list, and nothing else: no bar on an edge (the
+  // owner, 2026-12-04). Where the keys put focus on the row, base.css's ring marks it too; where focus stays in a
+  // text box, the box points at the row with aria-activedescendant (the keys' drive below holds that).
+  const fmt = (n) => n.toFixed(2)
+  const isRow = (el) => rows.roles.includes(el.getAttribute('role')) && el.hasAttribute('data-highlighted')
+  const ids = (el, attr) => (el.getAttribute(attr) ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean)
+  const over = (top, under) => top.slice(0, 3).map((c, i) => c * top[3] + under[i] * (1 - top[3])).concat(1)
+  /** OKLCH lightness of an sRGB colour (0 to 255). */
+  const okL = ([r, g, b]) => {
+    const f = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+    const [R, G, B] = [f(r), f(g), f(b)]
+    const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B)
+    const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B)
+    const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B)
+    return 0.2104542553 * l + 0.793617785 * m - 0.004072077 * s
+  }
+  const SIDES = ['top', 'right', 'bottom', 'left']
+  /** Whether a box draws its edge on side `d`: a width, a style and a colour that shows. */
+  const edgeOn = (st, d) => parseFloat(st.getPropertyValue(`border-${d}-width`)) > 0 && st.getPropertyValue(`border-${d}-style`) !== 'none' && h.rgba(st.getPropertyValue(`border-${d}-color`))[3] > 0
+  /** A bar on a highlighted row, by name: a ::before or ::after that paints a fill, an edge or a shadow, or an edge
+      the row draws on its left or right side alone. A highlighted row is its quiet fill and nothing else. */
+  const barsOf = (el) => {
+    const at = h.describe(el)
+    const fails = []
+    for (const p of ['::before', '::after']) {
+      const ps = getComputedStyle(el, p)
+      if (/^(none|normal)$/.test(ps.content) || ps.display === 'none' || ps.visibility === 'hidden') continue
+      if (h.rgba(ps.backgroundColor)[3] > 0 || SIDES.some((d) => edgeOn(ps, d)) || ps.boxShadow !== 'none')
+        fails.push(`highlighted row at ${at} draws a bar in its ${p}: a highlighted row is its quiet fill alone`)
+    }
+    const s = getComputedStyle(el)
+    const on = SIDES.filter((d) => edgeOn(s, d))
+    if (on.length && on.every((d) => d === 'left' || d === 'right') && on.length < 2)
+      fails.push(`highlighted row at ${at} draws a bar on its ${on[0]} edge alone: a highlighted row is its quiet fill alone`)
+    return fails
+  }
+  /** A highlighted row's reading, given the best of its fill and edge (`best`), or null when it is read as any
+      control: { read } joins the 3:1 boundary, { quiet } the highlight line, `fails` by name. Its list ground has
+      been read (boundaries: a ground that cannot be read is red by name before any reading). */
+  const rowReading = (el, [by, ratio], fade) => {
+    const at = h.describe(el)
+    const bars = barsOf(el)
+    if (ratio >= 3) return bars.length ? { fails: bars, read: { at, by, ratio } } : null
+    const s = getComputedStyle(el)
+    const ground = h.effectiveBg(el.parentElement)
+    const c = h.rgba(s.backgroundColor)
+    c[3] *= fade
+    const step = h.against(s.backgroundColor, ground, fade)
+    const dL = Math.abs(okL(over(c, ground)) - okL(ground))
+    const fails = step < rows.step || dL < rows.stepL ? [`highlighted row ${fmt(step)}:1 off its list at ${at} by its fill, lightness ${dL.toFixed(3)} apart, needs ${rows.step}:1 and ${rows.stepL} lightness (one step)`] : []
+    return { fails: [...bars, ...fails], quiet: { at, ratio: step } }
+  }
+  /** Whether the highlight moves anything: each highlighted row the check may let go (one not live: outside an open
+      box, without focus, pointed at by no aria-activedescendant) is read with and without data-highlighted, and
+      its box and every line of its text must stand where they stood, to 0.5px. Read once per surface at 1440px and
+      at 390px (proofs.mjs keyFails): a skin and a scheme change no layout. */
+  const moves = (root) => {
+    const pointed = new Set([...document.querySelectorAll('[aria-activedescendant]')].flatMap((b) => ids(b, 'aria-activedescendant')))
+    const list = [...root.querySelectorAll('[data-highlighted]')].filter((el) => isRow(el) && el.getClientRects().length && !el.closest(h.TOP) && el !== document.activeElement && !pointed.has(el))
+    if (!list.length) return []
+    const boxes = () =>
+      list.map((el) => {
+        const r = el.getBoundingClientRect()
+        const lines = []
+        const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+          if (!n.textContent.trim()) continue
+          const range = document.createRange()
+          range.selectNodeContents(n)
+          for (const x of range.getClientRects()) lines.push([x.left, x.top, x.width, x.height])
+        }
+        return { box: [r.left, r.top, r.width, r.height], lines }
+      })
+    const lit = boxes()
+    h.restyle('a highlight let go for a reading of its box', () => list.forEach((el) => el.removeAttribute('data-highlighted')))
+    let rest
+    try {
+      rest = boxes()
+    } finally {
+      h.restyle('a highlight let go for a reading of its box', () => list.forEach((el) => el.setAttribute('data-highlighted', '')))
+    }
+    const NAMES = ['x', 'y', 'width', 'height']
+    const fails = []
+    list.forEach((el, i) => {
+      const [a, b] = [lit[i], rest[i]]
+      const off = (p, q) => p.findIndex((v, k) => Math.abs(v - q[k]) > 0.5)
+      const k = off(a.box, b.box)
+      if (k >= 0) return void fails.push(`highlighted row at ${h.describe(el)} moves when highlighted: its box ${NAMES[k]} ${fmt(b.box[k])} at rest, ${fmt(a.box[k])} highlighted`)
+      if (a.lines.length !== b.lines.length) return void fails.push(`highlighted row at ${h.describe(el)} moves its text when highlighted: ${b.lines.length} line box(es) at rest, ${a.lines.length} highlighted`)
+      for (let j = 0; j < a.lines.length; j++) {
+        const m = off(a.lines[j], b.lines[j])
+        if (m >= 0) return void fails.push(`highlighted row at ${h.describe(el)} moves its text when highlighted: text ${NAMES[m]} ${fmt(b.lines[j][m])} at rest, ${fmt(a.lines[j][m])} highlighted`)
+      }
+    })
+    return fails
+  }
+  /** The keys' drive (proofs.mjs keyFails): `mark` notes the rows highlighted now; `look` names each row highlighted
+      since, where focus is, and whether a text box drives it. */
+  const keyMark = (root) => void (h.state.keyBefore = new Set([...root.querySelectorAll('[data-highlighted]')].filter(isRow)))
+  const keyLook = (root) => {
+    const focus = document.activeElement
+    const before = h.state.keyBefore ?? new Set()
+    const out = []
+    // A row the press highlighted, or the row focus is on or points at now (a list of one keeps its highlight).
+    const pointedNow = focus?.matches?.('input, textarea') ? ids(focus, 'aria-activedescendant')[0] : null
+    for (const el of root.querySelectorAll('[data-highlighted]')) {
+      if (!isRow(el) || off(el) || (before.has(el) && el !== focus && el !== pointedNow)) continue
+      const onRow = focus === el || el.contains(focus)
+      const box = focus?.matches?.('input, textarea') ? focus : null
+      const driven = !!box && ids(box, 'aria-activedescendant')[0] === el && ids(box, 'aria-controls').some((list) => list.contains(el))
+      out.push({ at: h.describe(el), slot: el.dataset.slot ?? '', focus: h.describe(focus), onRow, driven })
+    }
+    return out
+  }
+  /** The live text boxes of a stage, by index among its inputs and textareas: not inert, not pinned, not disabled or
+      read-only, shown. */
+  const liveBoxes = (root) => [...root.querySelectorAll('input, textarea')].flatMap((el, i) => (el.closest('[inert]') || el.hasAttribute('data-pin') || el.disabled || el.readOnly || !el.getClientRects().length ? [] : [i]))
+  const focusBox = ([root, i]) => {
+    const el = root.querySelectorAll('input, textarea')[i]
+    el.focus({ preventScroll: true })
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+    return h.describe(el)
+  }
+
+  Object.assign(h, { CONTROLS, FIELDS, controls, boundaries, moves, keyMark, keyLook, liveBoxes, focusBox })
 }

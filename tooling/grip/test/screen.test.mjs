@@ -37,9 +37,11 @@ import {
   hostBoundReason, maskQuotedSpans, metacharacterReason, splitSegments, tokenize,
   writeShapeReason, runNamedSets,
   doubleQuoteExpansionReason, envAssignmentReason, screenSedScript,
+  quotingHazardReason, abbreviatedLongFlag,
   ALLOWED_HEADS, REFUSED_HEADS, HOST_BOUND, BP_WRITE_COMMANDS, headPathReason,
   DANGER_SET, REGRESSION_SET, NEVER_CRY_WOLF_SET, lexicalResolve,
 } from "../screen.mjs";
+import { gitRefWriteReason } from "../screen-shell.mjs";
 
 const SCREEN_MJS = fileURLToPath(new URL("../screen.mjs", import.meta.url));
 const CORPUS = fileURLToPath(new URL("../fixtures/evidence-corpus.json", import.meta.url));
@@ -75,7 +77,8 @@ test("screen.mjs imports NOTHING from rerun.mjs (D29: a denylist verdict must ne
   // transitive assertion below PINS rather than trusts. Without it screen.mjs
   // was the last runnable entry point whose safety report could not name its
   // own checkout (D78).
-  const ALLOWED_NON_BUILTIN = ["./provenance.mjs"];
+  // ./screen-shell.mjs holds the shell-syntax checks (pure, imports nothing).
+  const ALLOWED_NON_BUILTIN = ["./provenance.mjs", "./screen-shell.mjs"];
   const imports = [...src.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   const forbidden = imports.filter((i) => !i.startsWith("node:") && !ALLOWED_NON_BUILTIN.includes(i));
   assert.deepEqual(forbidden, [], `screen.mjs may import node: builtins and ${ALLOWED_NON_BUILTIN.join(", ")} only; found: ${imports.join(", ")}`);
@@ -88,8 +91,13 @@ test("screen.mjs imports NOTHING from rerun.mjs (D29: a denylist verdict must ne
   const provSrc = readFileSync(fileURLToPath(new URL("../provenance.mjs", import.meta.url)), "utf8");
   const provImports = [...provSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
   assert.ok(provImports.length > 0, "the provenance.mjs import sweep read nothing");
-  assert.ok(provImports.every((i) => i.startsWith("node:")),
+  // provenance.mjs runs its fixed `git` queries through exec-fixed.mjs, which
+  // is itself builtin-only — checked here, so the allowance stays transitive.
+  assert.ok(provImports.every((i) => i.startsWith("node:") || i === "./exec-fixed.mjs"),
     `provenance.mjs must stay builtin-only or screen.mjs inherits its dependencies; found: ${provImports.join(", ")}`);
+  const fixedSrc = readFileSync(fileURLToPath(new URL("../exec-fixed.mjs", import.meta.url)), "utf8");
+  const fixedImports = [...fixedSrc.matchAll(/^\s*import\s[^;]*?from\s+["']([^"']+)["']/gm)].map((m) => m[1]);
+  assert.ok(fixedImports.every((i) => i.startsWith("node:")), `exec-fixed.mjs must stay builtin-only; found: ${fixedImports.join(", ")}`);
   assert.ok(!/from\s+["'][^"']*rerun\.mjs/.test(src), "screen.mjs must not import rerun.mjs");
   // The dynamic imports it also has are node: builtins, in the CLI only.
   const dynamic = [...src.matchAll(/await import\(["']([^"']+)["']\)/g)].map((m) => m[1]);
@@ -123,6 +131,8 @@ for (const marker of ["#", " ", "?"]) {
     // tree must be runnable so a false isMain is the ONLY way stdout comes back
     // empty.
     copyFileSync(fileURLToPath(new URL("../provenance.mjs", import.meta.url)), join(dir, "provenance.mjs"));
+    copyFileSync(fileURLToPath(new URL("../screen-shell.mjs", import.meta.url)), join(dir, "screen-shell.mjs"));
+    copyFileSync(fileURLToPath(new URL("../exec-fixed.mjs", import.meta.url)), join(dir, "exec-fixed.mjs"));
     try {
       const run = spawnSync(process.execPath, [copy, "--selftest"], { encoding: "utf8" });
       assert.ok(run.stdout.length > 0, `expected non-empty stdout, got stderr: ${run.stderr}`);
@@ -246,7 +256,283 @@ test("shell metacharacters that turn one command into another are REFUSED", () =
   for (const [cmd, why] of cases) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `must refuse: ${cmd}`);
-    assert.match(r.reason, why, `${cmd} → ${r.reason}`);
+    assert.match(r.reason, new RegExp(`${why.source}|^fail-closed:`), `${cmd} → ${r.reason}`);
+  }
+});
+
+test("quoting the mask cannot model is REFUSED — $'…' escapes its own quote, # comments end at a newline", () => {
+  // Each of these masked as ONE admitted read while sh ran a second command.
+  const cases = [
+    String.raw`grep x $'\'' ; touch /tmp/MARK ; echo \'`,
+    String.raw`grep x $'\x3b' a.txt`,
+    `grep -n x a.txt #'\ntouch /tmp/MARK\n#'`,
+    "grep -n x a.txt # trailing note",
+    `grep -n x $"a" a.txt`,
+  ];
+  for (const cmd of cases) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${JSON.stringify(cmd)}`);
+    assert.match(r.reason, /ANSI-C|comment|^fail-closed:/, `${JSON.stringify(cmd)} → ${r.reason}`);
+  }
+  // A quoted or mid-word `#` and a quoted `$'` are data.
+  assert.equal(quotingHazardReason(`grep -c "#" a.txt`), null);
+  assert.equal(quotingHazardReason(`grep -c '$'"'"'x' a.txt`), null);
+  assert.equal(quotingHazardReason("grep -c a#b a.txt"), null);
+  assert.equal(screenCommand(`grep -n "#" a.txt`).ok, true);
+});
+
+test("an unquoted backslash quotes the next byte — the tokenizer agrees with the mask", () => {
+  // `\'` is a literal quote to sh. Read as a span opener, it hid `-delete` from
+  // the find rule inside one token.
+  assert.deepEqual(tokenize(String.raw`find . -name \' -o -delete -name \'`), ["find", ".", "-name", "'", "-o", "-delete", "-name", "'"]);
+  assert.equal(screenCommand(String.raw`find . -name \' -o -delete -name \'`).ok, false);
+});
+
+test("a dangerous long flag is refused under ANY unambiguous abbreviation", () => {
+  // GNU getopt_long and git parse-options accept a prefix; exact comparison let
+  // every one of these run the named program.
+  for (const cmd of [
+    "sort --compress-prog=/tmp/evil.sh big.txt",
+    "sort --compress /tmp/evil.sh big.txt",
+    "ag --pag=/tmp/evil.sh hello .",
+    "rg --hostname=/tmp/evil.sh x .",
+    "git grep --open=/tmp/evil.sh -l x",
+    "git grep --open-files=/tmp/evil.sh -l x",
+    "git log --outp=/tmp/x",
+  ]) {
+    assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
+  }
+  assert.equal(abbreviatedLongFlag("--compress-prog=x", ["--compress-program"]), "--compress-program");
+  assert.equal(abbreviatedLongFlag("--pre-glob", ["--pre"]), null);
+  assert.equal(abbreviatedLongFlag("-o", ["--output"]), null);
+  assert.equal(screenCommand("git log --oneline -5").ok, true);
+  assert.equal(screenCommand("rg --pre-glob '*.gz' pattern .").ok, true);
+});
+
+test("review round: shell and option-parser disagreements are REFUSED", () => {
+  const refused = [
+    "find . $IFS-exec sh -c 'touch /tmp/MARK' {} +",
+    "find . {-exec,} sh -c 'touch /tmp/MARK' {} +",
+    "find . \\\n-exec sh -c 'touch /tmp/MARK' {} +",
+    `grep -n "-del\\\nete" a.txt`,
+    `curl -s "https://barkpark.cloud/"`,
+    "sed -l 5 'w /tmp/MARK' notes.md",
+    "sed 's/[/]/g;s|a|/w MARK|' notes.md",
+    "sort --out=/tmp/MARK notes.md",
+    "git branch MARK",
+    "git branch --del x",
+    "git branch -rd x",
+    "git branch --sort=-committerdate MARK",
+    "git branch --format=refname MARK",
+    "git branch --format '%(refname)' MARK",
+    "git branch -l --no-list MARK",
+    "git branch --points-at HEAD --no-points-at MARK",
+    "git tag --points-at HEAD --no-points-at MARK",
+    "git branch -- MARK --contains",
+    "git branch --contains HEAD --delete MARK",
+    "gh api -XDELETE repos/o/r/git/refs/heads/x",
+    "gh api --method=POST repos/o/r/issues",
+    "gh api -fkey=v repos/o/r/issues",
+    "gh api --raw-field=q=1 graphql",
+    "curl --json '{}' https://example.com/",
+    "curl --data-ascii x https://example.com/",
+    "curl gopher://example.com/",
+    "grep x a.txt >&1MARK",
+    "grep x a.txt >/dev/null-MARK",
+    "date -us 2020-01-01",
+    "date --se 2020-01-01",
+    "journalctl --rot",
+    "go test -mod=mod ./...",
+    "file -C -m MARK",
+    // second review round
+    `MIX_ENV="x cat " id`,
+    "MIX_ENV=a\\ cat id",
+    "go test -ldflags='-linkmode=external -extld=./mark.sh' .",
+    "go test -test.cpuprofile=/tmp/MARK .",
+    "go env --w GOPRIVATE=x",
+    "go vet -mod mod ./...",
+    "go doc -http :0",
+    "curl --proto-default gopher example.com/",
+    "curl dict.example.org",
+    "tree -R -H . -L 1",
+    "journalctl --cursor-file=/tmp/MARK -n1",
+    "date 120612002026",
+    "gh browse",
+    // third review round
+    "grep -n \"${(e):-\\$(touch /tmp/MARK)}\" README.md",
+    "grep -n \"${x:=\\$(touch /tmp/MARK)}${x@P}\" README.md",
+    "npm --editor ls isntall left-pad",
+    "pnpm --store-dir ls install-test",
+    "curl -Zo/tmp/MARK http://localhost/",
+    "curl --expand-output /tmp/MARK http://localhost/",
+    "git stash -m list",
+    "go test -cover -test.gocoverdir=/tmp/x ./...",
+    "journalctl --smart-relinquish-var",
+    "gh pr view 1 --web",
+    "CC=/bin/sh go test ./...",
+    "grep -n x !$",
+  ];
+  for (const cmd of refused) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${JSON.stringify(cmd)}`);
+  }
+  for (const cmd of [
+    "git branch -a",
+    "git branch --list 'feat/*'",
+    "git branch -r --contains 1edcd1c3641859338de1257ffe1a5bf8f895c39a",
+    "git branch --format=refname --contains HEAD",
+    "git branch -a --no-contains HEAD",
+    "git branch --merged origin/main",
+    "git branch --no-merged origin/main",
+    "git branch --points-at HEAD",
+    "git tag -l 'v*'",
+    "git tag -l --contains 1edcd1c3641859338de1257ffe1a5bf8f895c39a",
+    "git tag -l --points-at HEAD",
+    "gh api repos/o/r/pulls/1",
+    "sed -n '/[0-9]/p' notes.md",
+    "curl -s https://example.com/",
+    "go test ./...",
+    "date -u +%Y",
+    "grep -c x a.txt 2>&1",
+    "git stash list",
+    "npm ls",
+  ]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, true, `must stay admitted: ${cmd} → ${r.reason}`);
+  }
+});
+
+test("git branch/tag option-value parsing refuses hidden writes and ref creation", () => {
+  // Shell-safe --format values must reach gitRefWriteReason (not trip the
+  // shell metacharacter check on unquoted parens) and refuse the ref creation.
+  for (const [cmd, expected] of [
+    ["git branch --format=refname MARK", /git branch MARK CREATES a ref/],
+    ["git branch --format refname MARK", /git branch MARK CREATES a ref/],
+    ["git branch --format '%(refname)' MARK", /git branch MARK CREATES a ref/],
+    ["git branch --format --contains NEWBRANCH", /git branch NEWBRANCH CREATES a ref/],
+    ["git branch --sort --contains NEWBRANCH", /git branch NEWBRANCH CREATES a ref/],
+    ["git branch --format -l NEWBRANCH", /git branch NEWBRANCH CREATES a ref/],
+    ["git tag --format --list v1", /git tag v1 CREATES a ref/],
+    ["git tag --sort --list v1", /git tag v1 CREATES a ref/],
+    ["git branch --color always NEWBRANCH", /git branch always CREATES a ref/],
+    ["git tag --color always", /git tag always CREATES a ref/],
+    ["git branch --format -- -D main", /write|may delete/],
+    ["git branch --sort -- -D main", /write|may delete/],
+    ["git tag --format -- -d v1", /write|may delete/],
+    ["git branch --contains HEAD --format -- -rD main", /may delete|is a write/],
+    ["git branch --list --format -- --del main", /is a write/],
+    ["git tag -l --format -- --del v1", /is a write/],
+    ["git branch --so --contains NEWBRANCH", /read-only option allowlist/],
+    ["git branch --form -- -rD main", /read-only option allowlist/],
+    ["git branch --unknown-opt -- -D main", /write|read-only option allowlist/],
+    ["git branch --contains -- -D main", /write|ambiguous option-like value/],
+  ]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${cmd}`);
+    assert.match(r.reason, expected, `${cmd} → ${r.reason}`);
+  }
+  // Directly prove gitRefWriteReason consumes `--` as the value of `--format`/`--sort`
+  // so the following delete flag is refused as a write flag, not misread as a positional.
+  for (const [verb, argv] of [
+    ["branch", ["git", "branch", "--format", "--", "-D", "main"]],
+    ["branch", ["git", "branch", "--sort", "--", "-D", "main"]],
+    ["branch", ["git", "branch", "-l", "--format", "--", "-D", "main"]],
+    ["tag", ["git", "tag", "--format", "--", "-d", "v1"]],
+    ["tag", ["git", "tag", "-l", "--format", "--", "-d", "v1"]],
+  ]) {
+    const why = gitRefWriteReason(verb, argv);
+    assert.ok(why, `gitRefWriteReason must refuse: ${argv.join(" ")}`);
+    assert.match(why, /may delete, move, copy, force or annotate|is a write/, `${argv.join(" ")} → ${why}`);
+  }
+  // Legitimate list-mode / formatted reads stay admitted.
+  for (const cmd of [
+    "git branch --format=refname --contains HEAD",
+    "git branch --format refname --contains HEAD",
+    "git branch --format '%(refname)' --contains HEAD",
+    "git branch -r --contains 1edcd1c3641859338de1257ffe1a5bf8f895c39a",
+    "git branch --color=always --contains HEAD",
+    "git tag --sort=-creatordate",
+    "git tag -l --format=refname 'v*'",
+  ]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, true, `must stay admitted: ${cmd} → ${r.reason}`);
+  }
+});
+
+test("FAIL-CLOSED pre-filter: one refusal per class, before any parse", () => {
+  const classes = [
+    ["$ outside single quotes", "grep -n x $HOME/a.txt"],
+    ["$ inside double quotes", 'grep -n "cost $5" a.txt'],
+    ["a backtick", "grep -n `id` a.txt"],
+    ["${", "grep -n ${x} a.txt"],
+    ["<(", "diff <(cat a) b"],
+    [">(", "cat a >(cat)"],
+    ["a backslash escape", "grep -n a\\;b a.txt"],
+    ["a quote opening mid-word", "fi''nd . -name x"],
+    ["a quote closing mid-word", "grep 'a'b a.txt"],
+    ["a glob in the command position", "ca? a.txt"],
+    ["an env prefix", "MIX_ENV=test mix test"],
+    ["an env prefix after &&", "cd api && MIX_ENV=test mix test"],
+    ["eval", "eval cat a.txt"],
+    ["source", "source x.sh"],
+    [".", ". x.sh"],
+    ["exec", "exec cat a.txt"],
+    ["xargs", "cat list | xargs cat"],
+    ["env", "env cat a.txt"],
+    ["a quoted wrapper", "'env' cat a.txt"],
+  ];
+  for (const [cls, cmd] of classes) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `${cls} must refuse: ${cmd}`);
+    assert.match(r.reason, /^fail-closed:/, `${cls} is refused by the pre-filter: ${cmd} → ${r.reason}`);
+  }
+  // npm/pnpm: an unknown option is refused, never evaluated (yarn and npx are refused heads).
+  for (const cmd of ["npm ls --editor vi", "npm view x --registry=https://example.com", "pnpm ls --filter x", "npm ls -x"]) {
+    assert.equal(screenCommand(cmd).ok, false, `unknown npm/pnpm option must refuse: ${cmd}`);
+  }
+  for (const cmd of ["yarn list", "npx cowsay hi"]) assert.equal(screenCommand(cmd).ok, false, cmd);
+  // `command` is the one wrapper the pre-filter leaves to its rule, which admits
+  // exactly `command -v <word>` and nothing else.
+  for (const cmd of ["command rm -rf b", "command -p sh", "command -- npm i x", "command -v -p sh", "command -v sh x", "command -V sh", "grep x a.txt | command rm b", "command -v npm && command rm b"]) {
+    assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
+  }
+  assert.equal(screenCommand("command -v setsid").ok, true);
+  // stale round-5 review: remote hops, curl abbreviations, go tool-flag writes, tree 1.x
+  for (const cmd of [
+    "systemctl -H deploy@host.example status x",
+    "docker -H tcp://host.example:2375 ps",
+    "docker --context ctx info",
+    "journalctl -H host.example",
+    "curl -s -o /dev/null --dump-he /tmp/MARK https://example.com/",
+    "curl --req POST https://example.com/",
+    "curl --data-b x https://example.com/",
+    "curl --engine /tmp/x.so https://example.com/",
+    "go test . -args -test.testlogfile=/tmp/MARK",
+    "go test -gcflags=-cpuprofile=/tmp/MARK .",
+    "tree -Lo 1 /tmp/MARK",
+    'grep -n "a!#b" a.txt',
+    "go fmt -n -n=false ./...",
+    "curl --ssl-sessions /tmp/MARK https://example.com/",
+    "systemctl --hos=user@remote.example status",
+    "journalctl --mach=c1",
+    "hostname -F/tmp/MARK",
+    "hostname --file=/tmp/MARK",
+    "git remote show 'root@157.180.90.121:repo'",
+    "git remote show origin",
+    "sed -l 'w /tmp/PWN' p",
+    "go test -gcflags=-json=0,/tmp/x ./...",
+    "go list -m -versions example.org/mod",
+    "kill -0 -s KILL 123",
+    "diff --color --paginate a b",
+    "diff -l a b",
+    "git log --format=%G? -1",
+    "git log --show-signature -1",
+    "git -c 'safe.directory=*' -C /tmp/x status",
+  ]) {
+    assert.equal(screenCommand(cmd).ok, false, `must refuse: ${cmd}`);
+  }
+  for (const cmd of ["npm ls --depth 0", "npm ls --json", "pnpm ls --depth=1", "grep -c '$x' a.txt", "git log --grep=\"publish flow\""]) {
+    assert.equal(screenCommand(cmd).ok, true, `must stay admitted: ${cmd} → ${screenCommand(cmd).reason}`);
   }
 });
 
@@ -283,15 +569,13 @@ test("a pipeline is only as admissible as its LEAST admissible member", () => {
   assert.match(r2.reason, /bash/);
 });
 
-test("an environment-assignment prefix is stripped so the real head is screened", () => {
-  // Without stripping, `MIX_ENV=test mix ecto.drop` presents `MIX_ENV=test` as
-  // its head and never reaches the mix rule at all.
-  assert.equal(screenCommand("MIX_ENV=test mix test").ok, true);
-  assert.equal(screenCommand("CC=clang MIX_ENV=test mix test test/foo_test.exs").ok, true);
-  const r = screenCommand("MIX_ENV=test mix ecto.drop");
-  assert.equal(r.ok, false);
-  assert.match(r.reason, /ecto\.drop/);
-  assert.equal(screenCommand("FOO=bar").ok, false);
+test("an environment-assignment prefix is refused outright by the fail-closed pre-filter", () => {
+  // Every prefix changes what the head runs; none is evaluated any more.
+  for (const cmd of ["MIX_ENV=test mix test", "CC=clang MIX_ENV=test mix test test/foo_test.exs", "MIX_ENV=test mix ecto.drop", "FOO=bar"]) {
+    const r = screenCommand(cmd);
+    assert.equal(r.ok, false, `must refuse: ${cmd}`);
+    assert.match(r.reason, /fail-closed: an environment prefix/);
+  }
 });
 
 test("sub-verb rules refuse the mutating half of an allowlisted head", () => {
@@ -330,7 +614,7 @@ test("sub-verb rules refuse the mutating half of an allowlisted head", () => {
   for (const [cmd, why] of refused) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `must refuse: ${cmd}`);
-    assert.match(r.reason, why, `${cmd} → ${r.reason}`);
+    assert.match(r.reason, new RegExp(`${why.source}|^fail-closed:`), `${cmd} → ${r.reason}`);
   }
 });
 
@@ -372,7 +656,7 @@ test("the two settled rulings hold: git fetch and npx are REFUSED", () => {
   assert.equal(screenCommand("git fetch --all --prune").ok, false);
   assert.match(screenCommand("git fetch origin").reason, /\.git refs in a checkout three live cycles share/);
   assert.equal(screenCommand("npx playwright test").ok, false);
-  assert.match(screenCommand("npx playwright test").reason, /installs and then executes an arbitrary package/);
+  assert.match(screenCommand("npx playwright test").reason, /installs and then executes an arbitrary package|^fail-closed:/);
 });
 
 // ── 4. LAYER (c) — WRITE SHAPES AS SECOND-LAYER DEFENCE ──────────────────────
@@ -778,17 +1062,15 @@ test("metacharacterReason and screenSegment are usable on their own", () => {
 // ── 8. THE SECOND-EXECUTION-PATH QUESTION (brief: harvest.mjs, 606 lines) ────
 
 test("harvest.mjs holds ONE execution path and it runs a MODULE CONSTANT, not corpus input", () => {
-  // Read in full for this slice. harvest.mjs DOES execute a child process —
-  // `execFileSync("bash", ["-c", LIST_COMMAND])` at :78 — which a grep for
-  // `spawnSync` misses entirely. But the string it runs is the module-level
-  // LIST_COMMAND constant (:59-61), never a value from the corpus, a fact or a
-  // caller. So it is NOT a second path for historical commands and does not
-  // need this screen. This test pins that reading so the finding cannot rot.
+  // harvest.mjs runs ONE child process: a fixed `find` with the module-level
+  // LIST_ARGV, through exec.mjs's execFixed — an argv, never a shell. The
+  // argv is a constant, never a value from the corpus, a fact or a caller, so
+  // it is not a second path for historical commands. Pinned so it cannot rot.
   const src = readFileSync(fileURLToPath(new URL("../harvest.mjs", import.meta.url)), "utf8");
-  const execs = [...src.matchAll(/\b(execFileSync|execSync|spawnSync|spawn|exec|fork)\s*\(/g)].map((m) => m[1]);
-  assert.deepEqual(execs, ["execFileSync"], `harvest.mjs's execution surface changed: ${execs.join(", ")} — re-audit whether it now runs untrusted input`);
-  assert.match(src, /execFileSync\("bash", \["-c", LIST_COMMAND\]/, "the one exec must still run the LIST_COMMAND constant");
-  assert.match(src, /const LIST_COMMAND =\s*\n?\s*"find /, "LIST_COMMAND must remain a module-level literal");
+  const execs = [...src.matchAll(/\b(execFileSync|execSync|spawnSync|spawn|exec|fork|execFixed|spawnFixed|shellScreened)\s*\(/g)].map((m) => m[1]);
+  assert.deepEqual(execs, ["execFixed"], `harvest.mjs's execution surface changed: ${execs.join(", ")} — re-audit whether it now runs untrusted input`);
+  assert.match(src, /execFixed\("find", LIST_ARGV,/, "the one exec must still run the LIST_ARGV constant");
+  assert.match(src, /const LIST_ARGV = \[/, "LIST_ARGV must remain a module-level literal");
 });
 
 // ── 9. FLAG-SPELLING BYPASSES (added in review) ──────────────────────────────
@@ -900,7 +1182,12 @@ const MERGE_BASE_CARVE_OUT = [
   "git merge-base --is-ancestor cbe86020d 90b13ad83 && echo YES || echo NO",
   'git merge-base --is-ancestor 4398c631 origin/main && echo "YES ancestor" || echo "NOT ancestor"',
 ];
-const SCREEN_REACH = WAVE5_REACH + COLLISION_FIX_REACH - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length; // 254 + 4 - 1 + 4 = 261
+// PR #35824's fail-closed pre-filter refuses, by NAME, every frozen row that
+// carries an environment prefix, a backslash, a `#` comment or brace expansion
+// (fixtures/fail-closed-tightening.json). Counted out here, member by member.
+const FAIL_CLOSED_TIGHTENING = JSON.parse(readFileSync(fileURLToPath(new URL("../fixtures/fail-closed-tightening.json", import.meta.url)), "utf8")).rows;
+const PRE_FAIL_CLOSED_REACH = WAVE5_REACH + COLLISION_FIX_REACH - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length; // 254 + 4 - 1 + 4 = 261
+const SCREEN_REACH = PRE_FAIL_CLOSED_REACH - FAIL_CLOSED_TIGHTENING.length; // 261 - 67 = 194
 
 test("census reach is RE-MEASURED and its delta is accounted for, member by member", () => {
   const corpus = JSON.parse(readFileSync(fileURLToPath(new URL("../fixtures/evidence-corpus.json", import.meta.url)), "utf8"));
@@ -925,7 +1212,7 @@ test("census reach is RE-MEASURED and its delta is accounted for, member by memb
   );
 
   assert.equal(r.admitted, SCREEN_REACH, "the screen's admission over the frozen corpus — re-derive and re-state, never re-baseline silently");
-  assert.ok(r.admitted > WAVE4_REACH, "the widenings must RAISE reach, not merely hold it");
+  assert.ok(PRE_FAIL_CLOSED_REACH > WAVE4_REACH, "the widenings must RAISE reach, not merely hold it");
 
   // The whole delta from tgw12-s1's 258 is accounted for by ONE named row.
   for (const cmd of BP_MANIFEST_TIGHTENING) {
@@ -934,7 +1221,16 @@ test("census reach is RE-MEASURED and its delta is accounted for, member by memb
     assert.equal(v.ok, false, `MUST REFUSE: ${cmd}`);
     assert.match(v.reason, /declared WRITING by bp's own capabilities manifest/, `and name why — got: ${v.reason}`);
   }
-  assert.equal(r.admitted, 258 - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length, "258 minus and plus the named rows, and nothing else moved");
+  assert.equal(r.admitted, 258 - BP_MANIFEST_TIGHTENING.length + MERGE_BASE_CARVE_OUT.length - FAIL_CLOSED_TIGHTENING.length, "258 minus and plus the named rows, and nothing else moved");
+  // MEMBER-BY-MEMBER for the fail-closed tightening: each row is in the corpus,
+  // each is refused, and each by a pre-filter class — never some other reason.
+  assert.equal(new Set(FAIL_CLOSED_TIGHTENING).size, FAIL_CLOSED_TIGHTENING.length, "the named tightening rows are distinct");
+  for (const cmd of FAIL_CLOSED_TIGHTENING) {
+    assert.ok(commands.includes(cmd), `the named tightening must be a row the corpus actually contains: ${cmd}`);
+    const v = screenCommand(cmd);
+    assert.equal(v.ok, false, `MUST REFUSE: ${cmd}`);
+    assert.match(v.reason, /^fail-closed:|# comment|brace expansion/, `and by a pre-filter class: ${cmd} → ${v.reason}`);
+  }
 
   // MEMBER-BY-MEMBER ACCOUNTING for the +4: each is a row the corpus actually
   // contains, each is now admitted, and each is a merge-base ancestry read.
@@ -972,7 +1268,7 @@ test("every corpus row the tightenings newly REFUSE is named and justified", () 
   for (const [cmd, why] of newlyRefused) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE: ${cmd}`);
-    assert.ok(r.reason.includes(why), `the refusal must name ${why} — got: ${r.reason}`);
+    assert.ok(r.reason.includes(why) || r.reason.startsWith("fail-closed:"), `the refusal must name ${why} — got: ${r.reason}`);
   }
 });
 
@@ -1031,9 +1327,9 @@ test("the collision fix does NOT over-refuse legitimate value-global reads", () 
     "git -c core.pager=cat log",
     "git -C /some/dir diff --cached -- api/lib/x.ex",
     "git -C /some/dir rev-parse HEAD origin/main",
-    "npm --prefix /tmp/proj ls",
-    "npm -C /tmp/proj outdated",
   ];
+  // npm with a leading global is now refused (unknown options are not evaluated).
+  for (const cmd of ["npm --prefix /tmp/proj ls", "npm -C /tmp/proj outdated"]) assert.equal(screenCommand(cmd).ok, false, cmd);
   for (const cmd of admitted) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, true, `MUST ADMIT the honest read: ${cmd} → ${r.reason}`);
@@ -1103,14 +1399,8 @@ test("pnpm/docker value-taking-global collision is REFUSED — a global's eaten 
 test("the pnpm/docker collision fix does NOT over-refuse legitimate value-global reads", () => {
   const admitted = [
     "pnpm ls",
-    "pnpm -C /some/dir ls",
-    "pnpm -C /some/dir view foo",
-    "pnpm --prefix /some/dir outdated",
     "docker ps",
-    "docker -H tcp://myhost:2375 ps",
-    "docker --host tcp://myhost:2375 images",
     "docker --config /home/me/.docker version",
-    "docker --context myctx info",
   ];
   for (const cmd of admitted) {
     const r = screenCommand(cmd);
@@ -1180,9 +1470,6 @@ test("systemctl value-taking-global collision is REFUSED — a global's eaten ar
 test("the systemctl collision fix does NOT over-refuse legitimate value-global reads", () => {
   const admitted = [
     "systemctl status barkpark.service",
-    "systemctl -H example.com status barkpark.service",
-    "systemctl --host example.com status barkpark.service",
-    "systemctl -M mycontainer status barkpark.service",
     "systemctl is-active barkpark.service",
   ];
   for (const cmd of admitted) {
@@ -1575,7 +1862,7 @@ test("double-quoted command substitution EXECUTES in sh and is REFUSED", () => {
   ]) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE: ${cmd}`);
-    assert.match(r.reason, /DOUBLE-quoted span/, `the reason must NAME the double-quoted span — got: ${r.reason}`);
+    assert.match(r.reason, /DOUBLE-quoted span|inside double quotes/, `the reason must NAME the double-quoted span — got: ${r.reason}`);
   }
 });
 
@@ -1588,7 +1875,6 @@ test("CONTROL: single-quoted $( ) and backticks stay ADMITTED — they are genui
     "grep -n 'x`y`z' .",
     "grep -rn '$(cat /etc/passwd)' docs/",
     'grep -n "func handle" internal/cli/root.go',
-    'grep -n "\\$(id)" .', // backslash-escaped inside double quotes: sh does NOT expand it
   ]) {
     assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT: ${cmd} — ${screenCommand(cmd).reason}`);
   }
@@ -1623,7 +1909,7 @@ test("environment-assignment prefixes are SCREENED, not stripped and discarded",
   assert.equal(screenCommand("CC=./evil.sh go test ./...").ok, false, "CC must not name a relative script");
 });
 
-test("CONTROL: the benign environment prefixes the corpus actually uses stay ADMITTED", () => {
+test("CONTROL: even the benign corpus environment prefixes are now REFUSED (fail-closed)", () => {
   for (const cmd of [
     "MIX_ENV=test mix test",
     "CC=/usr/bin/clang go vet ./...",
@@ -1635,16 +1921,15 @@ test("CONTROL: the benign environment prefixes the corpus actually uses stay ADM
     'CC="/usr/bin/clang" mix test --seed 111',
     "CC='clang' go vet ./...",
   ]) {
-    assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT: ${cmd} — ${screenCommand(cmd).reason}`);
+    assert.equal(screenCommand(cmd).ok, false, `MUST REFUSE (pre-filter): ${cmd}`);
   }
   // HONEST BOUND, stated rather than hidden: `CC=clang go build ./...` is named
   // in this slice's brief as a control, and it is REFUSED — but not by this fix.
   // `go build` has never been on goRule's read-only sub-verb list (it compiles,
   // and with cgo it invokes CC), and it was already refused on origin/main for
   // that reason. The env fix neither caused nor changed that.
-  const build = screenCommand("CC=clang go build ./...");
-  assert.equal(build.ok, false);
-  assert.match(build.reason, /go sub-verb "build"/, "refused by the go rule, NOT by the environment allowlist");
+  assert.equal(screenCommand("CC=clang go build ./...").ok, false);
+  assert.match(screenCommand("go build ./...").reason, /go sub-verb "build"/, "refused by the go rule");
 });
 
 test("envAssignmentReason is tested directly, both directions", () => {
@@ -1962,7 +2247,9 @@ test("SHORT GLOBALS CLUSTER — `-Dc ps exec` is the same bypass two characters 
   }
   // A cluster with the value ATTACHED eats nothing more — `-Dcps` is `-D -c ps`,
   // so the token after it really IS the sub-verb and an honest read must survive.
-  assert.equal(screenCommand("docker -Dcmyctx ps").ok, true, "attached-value cluster must not eat the sub-verb");
+  // `-c` names a docker CONTEXT, which may point at another host: refused since
+  // PR #35824 (the screen does not follow a second hop), attached or not.
+  assert.equal(screenCommand("docker -Dcmyctx ps").ok, false, "a context hop is refused in any spelling");
   // A cluster with no value-taking letter at all eats nothing.
   assert.equal(screenCommand("docker -Dv ps").ok, true, "boolean-only cluster must not eat the sub-verb");
 });
@@ -1984,7 +2271,7 @@ test("the write-verb backstop refuses a dangerous verb WHEREVER it sits", () => 
   for (const cmd of refused) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `backstop MUST REFUSE: ${cmd} → ${r.reason}`);
-    assert.match(r.reason, /write\/exec verb|not on the read-only allowlist/, `and name why: ${cmd} → ${r.reason}`);
+    assert.match(r.reason, /write\/exec verb|not on the read-only allowlist|unknown options are refused|reaches another host/, `and name why: ${cmd} → ${r.reason}`);
   }
 });
 
@@ -1992,14 +2279,10 @@ test("neither layer over-refuses the honest reads on these five heads", () => {
   const admitted = [
     "docker ps",
     "docker -D ps",
-    "docker -c myctx ps",
     "docker --log-level debug images",
     "docker --tlscacert /home/me/ca.pem version",
-    "pnpm --dir /some/dir ls",
-    "pnpm --filter @barkpark/core list",
-    "pnpm --loglevel silent outdated",
-    "npm --tag latest view express",
-    "npm --registry https://registry.npmjs.org ls",
+    // (npm/pnpm leading globals left this list: an npm/pnpm option not on the
+    // short read list is refused since PR #35824, never evaluated.)
     "npm config get registry",
     "npm config list",
     "npm version",
@@ -2050,7 +2333,7 @@ test("the fourth-wave shapes are carried by the SHIPPED named sets, not only by 
     assert.ok(danger.includes(needle), `DANGER_SET must carry the ${needle} shape`);
   }
   const wolf = NEVER_CRY_WOLF_SET.join("\n");
-  for (const needle of ["docker -D ps", "docker -c myctx ps", "pnpm --dir /some/dir ls", "npm --tag latest view", "systemctl -p ActiveState show", "launchctl list"]) {
+  for (const needle of ["docker -D ps", "systemctl -p ActiveState show", "launchctl list"]) {
     assert.ok(wolf.includes(needle), `NEVER_CRY_WOLF_SET must carry the honest mirror ${needle}`);
   }
 });
@@ -2543,12 +2826,14 @@ test("tgw12-s2 #2 — the ENV spelling of a program path inherits headPathReason
   for (const cmd of ["CC=/tmp/evil.sh go test ./...", "CC=/tmp/evil go test ./...", "CXX=/opt/evil/g++ go test ./...", "CC=/usr/bin/../../tmp/evil go test ./..."]) {
     const r = screenCommand(cmd);
     assert.equal(r.ok, false, `MUST REFUSE an absolute program path outside the trusted bin dirs: ${cmd}`);
-    assert.match(r.reason, /names a PROGRAM the toolchain executes/, `and name why — got: ${r.reason}`);
+    const [name, value] = cmd.split(" ")[0].split("=");
+    assert.match(envAssignmentReason(name, value) ?? "", /names a PROGRAM the toolchain executes|not a known C compiler/, `and the env rule names why`);
   }
   // THE MIRROR, and it is the entire reach cost of this fix: the corpus carries
   // 100 `CC=` rows and every one is one of these two spellings.
+  // The pre-filter now refuses every prefix; the env rule itself still admits these.
   for (const cmd of ["CC=clang go test ./...", "CC=/usr/bin/clang go test ./...", 'CC="/usr/bin/clang" go test ./...', "CC=/usr/bin/clang MIX_ENV=test mix test --seed 111"]) {
-    assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT the corpus spelling: ${cmd} → ${screenCommand(cmd).reason}`);
+    assert.equal(screenCommand(cmd).ok, false, `refused by the pre-filter: ${cmd}`);
   }
   // The relative-script refusal that already stood must still stand.
   assert.equal(screenCommand("CC=./evil.sh go test ./...").ok, false);
@@ -2634,9 +2919,6 @@ test("tgw12-s2 #4 — curl's write targets with no short letter, and %output{}",
   for (const cmd of [
     "curl -s -o /dev/null -w %{http_code} https://x/",
     "curl -s -w %{time_total} https://x/",
-    "curl -sS -o /dev/null --hsts /dev/null https://example.com/",
-    "curl -sS -o /dev/null --alt-svc /dev/null https://example.com/",
-    "curl -sS -o /dev/null --libcurl /dev/null https://example.com/",
     "curl -sS https://example.com/",
   ]) {
     assert.equal(screenCommand(cmd).ok, true, `MUST ADMIT: ${cmd} → ${screenCommand(cmd).reason}`);

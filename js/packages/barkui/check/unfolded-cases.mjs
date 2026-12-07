@@ -12,24 +12,22 @@ import { all, both, drawnOff, DRAWN, each, edit, esc, failedSay, inCss, inDemo, 
 // reads base). A row that names a surface is held in that surface's run, with its plant; a row that names no surface
 // is held in every run, on that run's own read, and each of those rows has a plant on each surface that must be red
 // there, so it is known to read that surface: N of M, M the plant list's length.
-// Fields in UI SDK's own look: a placeholder in the waited pair (muted text on the field's background) in an input
-// and in a textarea, elements that draw no children, and one on another ground. fjord light's primary is planted
-// worse below, so the waited ones are red there by design. The planted field and the planted label are the plants of
-// the rows every surface holds; those rows read every other field and element.
+// Fields in UI SDK's own look: a placeholder in muted text on the field's background in an input and in a textarea,
+// elements that draw no children, and one on another ground. The planted field and the planted label are the plants
+// of the rows every surface holds; those rows read every other field and element.
 const FIELDS = (d) =>
   edit(join(d, 'example.html'), (s) =>
-    `${s}\n<div data-demo-row>\n  <span data-demo-label>Fields</span>\n  <input id="button-ph-waited" data-slot="input" placeholder="Waited">\n  <input id="button-ph-other" data-slot="input" placeholder="Other ground">\n  <textarea id="button-ph-area" data-slot="textarea" placeholder="Waited, in a textarea"></textarea>\n  <input id="button-ph-planted" data-slot="input" placeholder="Planted">\n  <span id="button-grown">Grown</span>\n</div>\n`)
+    `${s}\n<div data-demo-row>\n  <span data-demo-label>Fields</span>\n  <input id="button-ph-muted" data-slot="input" placeholder="Muted">\n  <input id="button-ph-other" data-slot="input" placeholder="Other ground">\n  <textarea id="button-ph-area" data-slot="textarea" placeholder="Muted, in a textarea"></textarea>\n  <input id="button-ph-planted" data-slot="input" placeholder="Planted">\n  <span id="button-grown">Grown</span>\n</div>\n`)
 const PLACEHOLDER = (ids) => new RegExp(`at (${ids}) ""::placeholder`)
 const GROWN = /a reader put a child into (\S+)/
 /** The rows, each with the surface it names (none: every surface's run holds it) and its plant. */
 const SURFACE_ROWS = {
   'a label gone on raised': { on: 'raised', css: '.sr-stage[data-surface="raised"] #button-secondary { --bark-button-fg: var(--bark-button-bg); }', holds: both(new RegExp(`on raised: .*${DRAWN} at button#button-secondary`)) },
   'a label gone on inverse': { on: 'inverse', css: '.sr-stage[data-surface="inverse"] #button-secondary { --bark-button-fg: var(--bark-button-bg); }', holds: both(new RegExp(`on inverse: .*${DRAWN} at button#button-secondary`)) },
-  'a second skin short on primary': { on: 'primary', css: 'html[data-skin="evergreen"][data-color-scheme="dark"] .sr-stage[data-surface="primary"] [data-demo-label] { color: var(--ui-border); }', holds: says('schemes', /evergreen dark on primary: drawn text [\d.]+:1 at span/) },
-  'the waited pair worse than recorded': { on: 'primary', css: 'html[data-skin="fjord"][data-color-scheme="light"] .sr-stage[data-surface="primary"] { --ui-muted-foreground: var(--ui-border); }', holds: says('skins', /fjord light on primary: drawn text [\d.]+:1 at span .*, under the 3\.75:1 its wait on the sheet records/) },
-  'a placeholder on another ground stays red': { on: 'primary', css: '#button-ph-other { background: var(--ui-muted); }', holds: says('skins', /on primary: drawn text [\d.]+:1 at input#button-ph-other ""::placeholder/) },
-  'a placeholder in the waited pair is let through by its wait, in an input and in a textarea': {
-    holds: (p) => !['skins', 'schemes'].some((l) => reasons(p, l).some((f) => PLACEHOLDER('input#button-ph-waited|textarea#button-ph-area').test(f) && !/fjord light/.test(f))),
+  'a second skin short on inverse': { on: 'inverse', css: 'html[data-skin="evergreen"][data-color-scheme="dark"] .sr-stage[data-surface="inverse"] [data-demo-label] { color: var(--ui-border); }', holds: says('schemes', /evergreen dark on inverse: drawn text [\d.]+:1 at span/) },
+  'a placeholder on another ground stays red': { on: 'sunken', css: '#button-ph-other { background: var(--ui-primary); }', holds: says('skins', /on sunken: drawn text [\d.]+:1 at input#button-ph-other ""::placeholder/) },
+  'a placeholder in muted text on its field reads, in an input and in a textarea': {
+    holds: (p) => !['skins', 'schemes'].some((l) => reasons(p, l).some((f) => PLACEHOLDER('input#button-ph-muted|textarea#button-ph-area').test(f))),
     plant: (s) => ({
       css: `.sr-stage[data-surface="${s}"] #button-ph-planted { --ui-muted-foreground: var(--ui-border); }`,
       red: (p) => ['skins', 'schemes'].some((l) => reasons(p, l).some((f) => f.includes(` on ${s}: `) && PLACEHOLDER('input#button-ph-planted').test(f))),
@@ -138,8 +136,7 @@ export const STATE_CASES = [
       inCss('#button-after:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); --bark-button-hover-edge: var(--bark-button-hover-bg); }'),
       // A later control reached by structure alone.
       inCss('[data-demo-row]:nth-child(4) > ui-button:nth-child(3) > [data-slot="button"]:hover { --bark-button-hover-fg: var(--bark-button-hover-bg); }'),
-      // The round-10 review's: a token colour on hover that computes like the pin in light and draws about 2:1 in dark.
-      inCss('#button-save:hover { color: var(--bark-success-foreground); }'),
+      inCss('#button-save:hover { color: var(--bark-selftest-hover-fg); }'),
       // A box no layer names, open only while the pointer is on the Duplicate button (a driven state).
       (d) => appendFileSync(join(d, 'example.html'), '\n<div data-demo-row><div id="button-hover-tip" popover="manual">Shown on hover</div></div>\n'),
       (d) => inDemo(d, "{ const b = root.querySelector('#button-after'), t = root.querySelector('#button-hover-tip'); b.addEventListener('mouseenter', () => t.showPopover()); b.addEventListener('mouseleave', () => t.hidePopover()) }"),
@@ -148,6 +145,8 @@ export const STATE_CASES = [
       // Beyond the walls (this sheet is the selftest's own, and never pinned): the round-8 review's two hover rules,
       // the first kept off the save button, which the dark-only plant above needs proven and held.
       '[data-slot="button"][data-variant="solid"]:HOVER:not([data-disabled], #button-save) { --bark-button-hover-fg: var(--bark-button-hover-bg); }',
+      // The live hover matches its pin in light. In dark, its text takes the hover fill's colour.
+      '#button-save { --bark-selftest-hover-fg: light-dark(var(--bark-button-hover-fg), var(--bark-button-hover-bg)); }',
       'ui-button:hover > #button-destructive { --bark-button-hover-fg: var(--bark-button-hover-bg); --bark-button-hover-edge: var(--bark-button-hover-bg); }',
       UNREAD_PLANT,
     ].join('\n'),

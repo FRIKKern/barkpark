@@ -373,15 +373,24 @@ const NEUTRAL_RUNGS = [
   { slot: "muted-text", t: 0.55, C: 0.015 },
 ];
 
-function neutralLadder(bg, ink, accentHue) {
+function neutralLadder(bg, ink, accentHue, flat = false) {
   const bgO = srgbToOklch(bg),
     inkO = srgbToOklch(ink);
   const out = {};
   for (const { slot, t, C } of NEUTRAL_RUNGS) {
     const L = bgO.L + (inkO.L - bgO.L) * t;
-    out[slot] = oklchToSrgb(L, C, accentHue);
+    out[slot] = flat ? oklchToSrgb(L, 0, 0) : oklchToSrgb(L, C, accentHue);
   }
   return out;
+}
+
+// A skin's `tint`. Absent, the grey ladder is hue-tinted toward the accent (the
+// five themes). "none" sets the ladder's OKLCH chroma to 0, so every rung is a
+// true grey, "0 0% L%" (BarkUI's neutral skin). Any other value is refused.
+function isFlat(spec) {
+  if (spec.tint === undefined) return false;
+  if (spec.tint === "none") return true;
+  throw new Error(`derive: tint ${JSON.stringify(spec.tint)} is not a tint; leave it out or write "none"`);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -501,6 +510,7 @@ function chromeLadder(bg, ink) {
 // ─────────────────────────────────────────────────────────────────────────────
 export function deriveSpine(spec, opts = {}) {
   const { onMiss = defaultOnMiss } = opts;
+  const flat = isFlat(spec);
   const out = {};
   const misses = [];
   const put = (slot, mode, rgb) => {
@@ -537,7 +547,7 @@ export function deriveSpine(spec, opts = {}) {
     out[`accent-ring.${mode}`] = ramp.ring;
 
     // Neutral ladder — hue-tinted, per-rung chroma schedule.
-    const neut = neutralLadder(bg, ink, accentHue);
+    const neut = neutralLadder(bg, ink, accentHue, flat);
     for (const slot of Object.keys(neut)) put(slot, mode, neut[slot]);
 
     // Chrome ladder — 8<16<22<55 (+ oklch muted-fg).
@@ -713,12 +723,13 @@ const STUDIO_II = {
   // (0.14051 + 0.0445 = 0.18501, the committed 0.185 byte); only dark.C is consumed.
   "border-subtle":  { light: { L: 0.960, C: 0.005 }, dark: { L: 0.185, C: 0.008 } },
 };
-const neutralII = (skin, mode, spec) => oklchHsl(spec.L, spec.C, accentHueOf(skin, mode));
+// `c.flat` (tint: none) sets chroma to 0: a true grey at the rung's lightness.
+const neutralII = (c, mode, spec) => (c.flat ? oklchHsl(spec.L, 0, 0) : oklchHsl(spec.L, spec.C, accentHueOf(c.skin, mode)));
 // bg-relative dark elevation rung — L rides the theme's OWN dark-bg lightness so a
 // raised surface / subtle hairline sits a CONSTANT OKLCH-L step above the ground on
 // every theme (evergreen, ember, fjord), C/hue staying chrome-neutral toward accent.
-const raisedDark = (skin, dL, C) =>
-  oklchHsl(srgbToOklch(skin.dark.bg).L + dL, C, accentHueOf(skin, "dark"));
+const raisedDark = (c, dL, C) =>
+  c.flat ? oklchHsl(srgbToOklch(c.skin.dark.bg).L + dL, 0, 0) : oklchHsl(srgbToOklch(c.skin.dark.bg).L + dL, C, accentHueOf(c.skin, "dark"));
 
 // CLI chrome gray ramp — the theme ink mixed over the theme bg in gamma sRGB
 // (the frozen zinc hexes evergreen pins; a fresh theme's chrome carries its tint).
@@ -940,7 +951,7 @@ function buildFormulas() {
   M((m) => [`bg.${m}`, (c) => c.skin[m].bg]);
   M((m) => [`text.${m}`, (c) => c.skin[m].ink]);
   F["surface.light"] = (c) => c.skin.light.bg; // paper-flat page bg
-  F["surface.dark"] = (c) => neutralII(c.skin, "dark", NEUTRAL_II["surface"].dark);
+  F["surface.dark"] = (c) => neutralII(c, "dark", NEUTRAL_II["surface"].dark);
   // ring — a mid-L brand tone (light) / the brand dark accent (dark).
   F["ring.light"] = (c) => { const p = hslParse(c.skin.light.accent); return hslFormat({ ...p, l: Math.min(62, p.l + 8) }); };
   F["ring.dark"] = (c) => c.skin.dark.accent;
@@ -957,19 +968,19 @@ function buildFormulas() {
 
   // — CSS neutral rungs: hue-tinted ladder re-hued toward the accent (D14ii) —
   for (const role of ["muted-surface", "muted-text", "border"])
-    M((m) => [`${role}.${m}`, (c) => neutralII(c.skin, m, NEUTRAL_II[role][m])]);
-  F["studioChrome.bg-accent.light"] = (c) => neutralII(c.skin, "light", STUDIO_II["bg-accent"].light);
-  F["studioChrome.bg-accent.dark"] = (c) => neutralII(c.skin, "dark", STUDIO_II["bg-accent"].dark);
+    M((m) => [`${role}.${m}`, (c) => neutralII(c, m, NEUTRAL_II[role][m])]);
+  F["studioChrome.bg-accent.light"] = (c) => neutralII(c, "light", STUDIO_II["bg-accent"].light);
+  F["studioChrome.bg-accent.dark"] = (c) => neutralII(c, "dark", STUDIO_II["bg-accent"].dark);
   F["studioChrome.border-muted.light"] = () => "var(--border)";
-  F["studioChrome.border-muted.dark"] = (c) => neutralII(c.skin, "dark", STUDIO_II["border-muted"].dark);
-  F["studioChrome.fg-dim.light"] = (c) => neutralII(c.skin, "light", STUDIO_II["fg-dim"].light);
-  F["studioChrome.fg-dim.dark"] = (c) => neutralII(c.skin, "dark", STUDIO_II["fg-dim"].dark);
-  F["studioChrome.fg-accent.light"] = (c) => neutralII(c.skin, "light", STUDIO_II["fg-accent"].light);
+  F["studioChrome.border-muted.dark"] = (c) => neutralII(c, "dark", STUDIO_II["border-muted"].dark);
+  F["studioChrome.fg-dim.light"] = (c) => neutralII(c, "light", STUDIO_II["fg-dim"].light);
+  F["studioChrome.fg-dim.dark"] = (c) => neutralII(c, "dark", STUDIO_II["fg-dim"].dark);
+  F["studioChrome.fg-accent.light"] = (c) => neutralII(c, "light", STUDIO_II["fg-accent"].light);
   F["studioChrome.fg-accent.dark"] = () => "var(--text)";
-  F["studioChrome.surface-raised.light"] = (c) => neutralII(c.skin, "light", STUDIO_II["surface-raised"].light);
-  F["studioChrome.surface-raised.dark"] = (c) => raisedDark(c.skin, 0.0695, STUDIO_II["surface-raised"].dark.C);
-  F["studioChrome.border-subtle.light"] = (c) => neutralII(c.skin, "light", STUDIO_II["border-subtle"].light);
-  F["studioChrome.border-subtle.dark"] = (c) => raisedDark(c.skin, 0.0445, STUDIO_II["border-subtle"].dark.C);
+  F["studioChrome.surface-raised.light"] = (c) => neutralII(c, "light", STUDIO_II["surface-raised"].light);
+  F["studioChrome.surface-raised.dark"] = (c) => raisedDark(c, 0.0695, STUDIO_II["surface-raised"].dark.C);
+  F["studioChrome.border-subtle.light"] = (c) => neutralII(c, "light", STUDIO_II["border-subtle"].light);
+  F["studioChrome.border-subtle.dark"] = (c) => raisedDark(c, 0.0445, STUDIO_II["border-subtle"].dark.C);
 
   // — onStatus: the text on a filled status chip, the same on-accent flip as
   // primary-fg: warm-white when it clears AA 4.5 on the fill, else a near-ink
@@ -1149,7 +1160,7 @@ export function derive(theme) {
   // shipping a failing colour. Part F asserts a committed theme's misses are all
   // declared in its `_aaExceptions`; the bare-skin tests assert the reporting path.
   const misses = [];
-  const ctx = { skin, resolve, misses };
+  const ctx = { skin, flat: isFlat(theme), resolve, misses };
   const values = {};
   for (const slot of SLOTS) values[slot] = resolve(slot);
   const pinned = SLOTS.filter((s) => Object.prototype.hasOwnProperty.call(O, s));

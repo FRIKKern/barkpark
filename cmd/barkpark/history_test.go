@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -151,5 +153,134 @@ func TestOpenHistoryViewEmptyAndError(t *testing.T) {
 	}
 	if !strings.Contains(m.status, "history failed") {
 		t.Errorf("status should surface the error, got %q", m.status)
+	}
+}
+
+// restoreServer serves one draft post, its history, and the revision restore
+// route. Every restore POST is captured; restoreStatus picks its answer.
+func restoreServer(t *testing.T, restoreStatus *int, restores *[]*http.Request, bodies *[][]byte) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/restore"):
+			b, _ := io.ReadAll(r.Body)
+			*restores = append(*restores, r)
+			*bodies = append(*bodies, b)
+			w.WriteHeader(*restoreStatus)
+			if *restoreStatus != http.StatusOK {
+				_, _ = w.Write([]byte(`{"error":{"code":"forbidden","message":"this token cannot write"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"restored":true,"document":` + postDocJSON + `}`))
+		case strings.Contains(r.URL.Path, "/v1/data/history/"):
+			_, _ = w.Write([]byte(historyJSON))
+		case strings.Contains(r.URL.Path, "/v1/data/query/"):
+			_, _ = w.Write([]byte(`{"result":{"documents":[` + postDocJSON + `]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+}
+
+// historyOnPost opens the editor on drafts.post-1 and its history list.
+func historyOnPost(t *testing.T, srvURL string) model {
+	t.Helper()
+	m := listModel(t, srvURL, "post")
+	m.selectAndOpenDoc("drafts.post-1", "post")
+	m.openHistoryView()
+	if !m.historyOpen {
+		t.Fatalf("setup: history should open (status %q)", m.status)
+	}
+	m.historyCursor = 1 // the "Older" revision
+	return m
+}
+
+// R then R restores the highlighted revision with one POST to the revision
+// restore route, closes the list and lands on the draft. R then j disarms.
+func TestHistoryRestoreRevisionDoublePress(t *testing.T) {
+	status := http.StatusOK
+	var restores []*http.Request
+	var bodies [][]byte
+	srv := restoreServer(t, &status, &restores, &bodies)
+	defer srv.Close()
+	m := historyOnPost(t, srv.URL)
+
+	m = press(t, m, "R")
+	if !m.historyRestoreArmed || len(restores) != 0 {
+		t.Fatalf("first R must arm without a request (armed=%v posts=%d)", m.historyRestoreArmed, len(restores))
+	}
+	m = press(t, m, "j") // the last row already: the cursor stays on "Older"
+	if m.historyRestoreArmed || len(restores) != 0 {
+		t.Fatalf("j must disarm without a request (armed=%v posts=%d)", m.historyRestoreArmed, len(restores))
+	}
+	m = press(t, m, "R")
+	m = press(t, m, "esc")
+	if m.historyRestoreArmed || !m.historyOpen || len(restores) != 0 {
+		t.Fatalf("esc must only disarm (armed=%v open=%v posts=%d)", m.historyRestoreArmed, m.historyOpen, len(restores))
+	}
+
+	m = press(t, m, "R")
+	m = press(t, m, "R")
+	if len(restores) != 1 {
+		t.Fatalf("R R must post one restore, got %d", len(restores))
+	}
+	want := "/revision/" + m.ds.Dataset + "/826b13de-3fd6-487a-991e-ad1fd275a829/restore"
+	if !strings.HasSuffix(restores[0].URL.Path, want) {
+		t.Errorf("restore path = %q, want suffix %q", restores[0].URL.Path, want)
+	}
+	var body struct {
+		Type string `json:"type"`
+	}
+	if err := json.Unmarshal(bodies[0], &body); err != nil || body.Type != "post" {
+		t.Errorf("restore body must name the type, got %s (%v)", bodies[0], err)
+	}
+	if m.historyOpen || !m.showEditor || m.selectedDoc == nil || m.selectedDoc.ID != "drafts.post-1" {
+		t.Errorf("after restore: list closed, editor on the draft (open=%v editor=%v doc=%+v)", m.historyOpen, m.showEditor, m.selectedDoc)
+	}
+	if !strings.Contains(m.status, "restored") || m.statusErr {
+		t.Errorf("status should confirm the restore, got %q (err=%v)", m.status, m.statusErr)
+	}
+}
+
+// Unsaved edits refuse the restore with a status and send nothing.
+func TestHistoryRestoreRefusesUnsavedEdits(t *testing.T) {
+	status := http.StatusOK
+	var restores []*http.Request
+	var bodies [][]byte
+	srv := restoreServer(t, &status, &restores, &bodies)
+	defer srv.Close()
+	m := historyOnPost(t, srv.URL)
+	m.dirty = true
+	m.dirtyValues = map[string]string{"title": "Unsaved"}
+
+	m = press(t, m, "R")
+	m = press(t, m, "R")
+	if m.historyRestoreArmed || len(restores) != 0 {
+		t.Fatalf("dirty edits must refuse (armed=%v posts=%d)", m.historyRestoreArmed, len(restores))
+	}
+	if !strings.Contains(m.status, "unsaved") || !m.statusErr {
+		t.Errorf("status should name the unsaved edits, got %q", m.status)
+	}
+}
+
+// A refused restore (403) says so and leaves the list open.
+func TestHistoryRestoreForbiddenShowsFailure(t *testing.T) {
+	status := http.StatusForbidden
+	var restores []*http.Request
+	var bodies [][]byte
+	srv := restoreServer(t, &status, &restores, &bodies)
+	defer srv.Close()
+	m := historyOnPost(t, srv.URL)
+
+	m = press(t, m, "R")
+	m = press(t, m, "R")
+	if len(restores) != 1 {
+		t.Fatalf("want one restore attempt, got %d", len(restores))
+	}
+	if !strings.Contains(m.status, "restore failed") || !m.statusErr {
+		t.Errorf("status should say the restore failed, got %q", m.status)
+	}
+	if !m.historyOpen {
+		t.Error("a refused restore must leave the history list open")
 	}
 }

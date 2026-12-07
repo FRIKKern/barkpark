@@ -154,10 +154,18 @@ jobs:
       - name: Install (pinned via lockfile)
         run: npm ci
 
+      # MAIN, NOT PR (owner rule 2026-12-02: a PR gates on fast,
+      # crucial checks; slow suites run on main and are fixed forward). These
+      # two steps are ~17 of this job's ~17.5 min and neither is a required
+      # context. On a PR they run only with the `full-ci` label (add it, then
+      # push). The bundle-freshness, conformance and pack steps below stay on
+      # every PR, and every push to main still runs all of it.
       - name: Smoke + unit suites
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         run: npm test
 
       - name: Barkpark host-only editor assertions
+        if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
         run: |
           node ../paper-editor-host-tests/__array_focus.test.mjs
           node ../paper-editor-host-tests/__form_remote_values.test.mjs
@@ -197,9 +205,13 @@ jobs:
           node ../paper-editor-host-tests/__card_title_contextual_inline.test.mjs
           node ../paper-editor-host-tests/__collection_focus.test.mjs
           node ../paper-editor-host-tests/__desk_codelist_keys.test.mjs
+          node ../paper-editor-host-tests/__desk_comments.test.mjs
+          node ../paper-editor-host-tests/__desk_datepicker.test.mjs
+          node ../paper-editor-host-tests/__desk_datetime_text.test.mjs
           node ../paper-editor-host-tests/__desk_drawer_tab_trap.test.mjs
           node ../paper-editor-host-tests/__desk_lang_tabs_keys.test.mjs
           node ../paper-editor-host-tests/__desk_leave.test.mjs
+          node ../paper-editor-host-tests/__desk_toast.test.mjs
           node ../paper-editor-host-tests/__desk_navbar_menu_keys.test.mjs
           node ../paper-editor-host-tests/__desk_field_actions.test.mjs
           node ../paper-editor-host-tests/__desk_focus_after_delete.test.mjs
@@ -211,10 +223,14 @@ jobs:
           node ../paper-editor-host-tests/__desk_locked_value.test.mjs
           node ../paper-editor-host-tests/__desk_new_doc_search.test.mjs
           node ../paper-editor-host-tests/__desk_open_focus.test.mjs
+          node ../paper-editor-host-tests/__desk_presence_field.test.mjs
+          node ../paper-editor-host-tests/__desk_presence_hints.test.mjs
           node ../paper-editor-host-tests/__desk_reference_card.test.mjs
           node ../paper-editor-host-tests/__desk_reference_search_order.test.mjs
+          node ../paper-editor-host-tests/__desk_reference_unavailable.test.mjs
           node ../paper-editor-host-tests/__desk_rejoin_words.test.mjs
           node ../paper-editor-host-tests/__desk_revision_focus.test.mjs
+          node ../paper-editor-host-tests/__desk_row_window.test.mjs
           node ../paper-editor-host-tests/__desk_search_light.test.mjs
           node ../paper-editor-host-tests/__desk_slice_keys.test.mjs
           node ../paper-editor-host-tests/__desk_slice_layout.test.mjs
@@ -364,6 +380,30 @@ jobs:
           node ../paper-editor-host-tests/hosts-e12-baseline.test.mjs
           node ../paper-editor-host-tests/__rig_rule.test.mjs
 
+
+      # THE SAFETY SUBSET, ON EVERY PR. The two steps above skip on a PR, but
+      # these suites guard unsafe URLs (javascript:, data:, vbscript:), untrusted
+      # clipboard slices, refused links and hostile strings, so they never leave
+      # the PR. They are a few seconds each; the full steps run them again on
+      # main and with `full-ci`, so this step only runs when those are skipped.
+      - name: Editor URL, paste and link safety tests (every PR)
+        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
+        run: |
+          node src/canvas/__safe_url_paint.test.mjs
+          node src/canvas/__clipboard_slice_untrusted.test.mjs
+          node src/canvas/__caret_link_mounted.test.mjs
+          node src/canvas/__host_commands_mounted.test.mjs
+          node src/canvas/__internal_link_mounted.test.mjs
+          node src/canvas/__media_picker_hook_mounted.test.mjs
+          node ../paper-editor-host-tests/__rte_link_refused.test.mjs
+          node ../paper-editor-host-tests/__paper_anchor.test.mjs
+          node ../paper-editor-host-tests/__paper_hooks_strings.test.mjs
+          node ../paper-editor-host-tests/__picker_reference_strings.test.mjs
+          node src/canvas/__wikilink_live_title_mounted.test.mjs
+          node src/canvas/__html_table_paste.test.mjs
+          node src/canvas/__interaction_plane_boundary.test.mjs
+          node src/canvas/__canvas_endstate_boundary.test.mjs
+          node ../paper-editor-host-tests/__asset_explorer_filmstrip_names.test.mjs
       - name: PortableDoc conformance (editor canvas vs the golden pack)
         run: node ../paper-editor-host-tests/__conformance.mjs
 

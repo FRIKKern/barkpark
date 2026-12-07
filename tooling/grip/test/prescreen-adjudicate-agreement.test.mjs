@@ -38,6 +38,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { screenCommand, DANGER_SET, REGRESSION_SET, NEVER_CRY_WOLF_SET } from "../screen.mjs";
 import { classifySafety, blankSearchTerms } from "../rerun.mjs";
+import { screenForExecution } from "../screen-allow.mjs";
 
 // The seven commands MEASURED to disagree on origin/main, in the direction that
 // hurts. Six is the floor the row asks for; these are the whole observed set.
@@ -121,13 +122,15 @@ test("CONTROL: the fixture really does exercise the rule — remove the blanking
 test("the OTHER direction is bounded and named, not silently widened", () => {
   const all = [...new Set([...DANGER_SET, ...REGRESSION_SET, ...NEVER_CRY_WOLF_SET])];
   const WRITE_REASON = /\bWRITES?\b|writes a file|overwrites|mutates|mutation|write shape|write verb|deletes/i;
+  // runRerun now ALSO gates on screenForExecution (PR #35824), so rerun.mjs's
+  // denylist blind spot no longer reaches a spawn: a command the screen
+  // refuses as a write is one runRerun refuses too. Was a ceiling of 39
+  // (classifySafety alone); it is now ZERO by construction, and pinned.
+  const ranByRerun = (c) => classifySafety(c).safe && screenForExecution(c).ok;
   const admittedByRerunOnly = all.filter((c) => {
     const s = screenCommand(c);
-    return !s.ok && WRITE_REASON.test(s.reason) && classifySafety(c).safe;
+    return !s.ok && WRITE_REASON.test(s.reason) && ranByRerun(c);
   });
-  // 39 measured on origin/main and unchanged by this PR. This is a CEILING: it
-  // may shrink freely, and a rise means somebody widened rerun.mjs's blind spot.
-  assert.ok(admittedByRerunOnly.length <= 39,
-    `rerun.mjs now admits ${admittedByRerunOnly.length} commands screen refuses as writes, up from the measured 39: ` +
-      admittedByRerunOnly.join(" | "));
+  assert.deepEqual(admittedByRerunOnly, [],
+    `runRerun would run commands the screen refuses as writes: ${admittedByRerunOnly.join(" | ")}`);
 });

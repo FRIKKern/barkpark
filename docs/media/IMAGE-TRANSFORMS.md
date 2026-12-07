@@ -1,7 +1,7 @@
 <!-- doc-tier: agent | canonical-for: media-image-transforms | budget: 1300tok -->
 # Image transforms
 
-Barkpark stores an image once and makes each size, crop and format on first request, cached on disk, like Sanity.
+Barkpark stores an image once and makes each size, crop and format on first request, cached on disk.
 
 ## Upload
 
@@ -26,7 +26,7 @@ Anonymous reads need the scope's `:media` share: [PUBLIC-MEDIA.md](PUBLIC-MEDIA.
 | `crop` | `center`, `focalpoint`, `top`, `bottom`, `left`, `right` (comma list), or `entropy`, `attention` | Which part `fit=crop` and `fit=min` keep. |
 | `rect` | `left,top,width,height` | Pixel area of the original to cut first. |
 | `fp-x`, `fp-y` | 0 to 1 | Focal point, fractions of the image after `rect`. Implies `crop=focalpoint`. |
-| `fm` | `jpg` (`pjpg`), `png`, `webp`, `avif` | Output format. Default: the source's (`gif` gives `png`). |
+| `fm` | `jpg` (`pjpg`), `png`, `webp`, `avif` | Output format. Default: the source's (`gif` gives `png`; TIFF, HEIC, AVIF `jpg`, `png` with alpha). |
 | `auto` | `format` | Serve AVIF or WebP when `Accept` allows it; see AVIF. |
 | `q` | 1 to 100 | Quality, default 75, rounded to a multiple of 5. |
 
@@ -42,13 +42,13 @@ Also: `dpr` 1–5 multiplies `w`/`h`; `blur` 0–2000 (σ = blur/10 px); `bg` he
 
 ## AVIF
 
-AVIF uses libvips effort 1 of 0 to 9; `Transform.avif_quality/1` maps `q` (75 gives 55) so an AVIF is no larger than WebP at the same `q`. `auto=format` picks AVIF only when output megapixels times the node's measured AVIF ms per megapixel fits 1500 ms; else WebP, cached as usual. `fm=avif` always gets AVIF. Settings: `Barkpark.Media.Transform` moduledoc. Bench: `api/bench/image_transform_bench.exs`.
+AVIF uses libvips effort 1 of 0 to 9; `Transform.avif_quality/1` maps `q` (75 gives 55) so an AVIF is no larger than WebP at the same `q`. `auto=format` picks AVIF only when output megapixels times the node's measured AVIF ms per megapixel fits 1500 ms, else WebP. `fm=avif` always gets AVIF.
 
 ## Crop and hotspot
 
-The asset's stored focal point, `mediaAsset.focalPoint` `{x, y}` as fractions, applies when a URL uses `fit=crop` or `fit=min` without `crop` or `fp-x`/`fp-y`.
+The asset's stored focal point, `mediaAsset.focalPoint` `{x, y}` as fractions, applies to `fit=crop` or `fit=min` without `crop` or `fp-x`/`fp-y`.
 
-A Sanity-shaped image value stores `crop` `{top, bottom, left, right}` and `hotspot` `{x, y, width, height}` as fractions of the original. With the original's `width` W and `height` H, a consumer builds the URL like this:
+A Sanity-shaped image value stores `crop` `{top, bottom, left, right}` and `hotspot` `{x, y, width, height}` as fractions of the original. With the original's size W x H, the URL takes:
 
 - `rect` = `round(left*W), round(top*H), round((1-left-right)*W), round((1-top-bottom)*H)`
 - `fp-x` = `(hotspot.x - left) / (1 - left - right)`, `fp-y` = `(hotspot.y - top) / (1 - top - bottom)`
@@ -61,7 +61,9 @@ A Sanity-shaped image value stores `crop` `{top, bottom, left, right}` and `hots
 - `w`, `h` cap at 4096; above 100 they round up to a multiple of 10. An asset keeps at most 100 cached transforms; past that a new one is 429 `transform_variant_limit`. Config: `Barkpark.Media.Transform` (`max_dimension`, `dimension_step`, `max_variants_per_asset`).
 - Access is the original's check (`:original`). The asset's watermark profile applies.
 
-Errors: 400 `invalid_transform_param` (`details.param`), 400 `not_transformable` (not png, jpeg, gif or webp; an SVG is served as is unless `fm` is set), 400 `transforms_unsupported` (ImageMagick on Windows), 404, 403, 429 `transform_variant_limit`.
+Sources: PNG, JPEG, GIF, WebP, AVIF, TIFF, HEIC (if libvips has HEVC). TIFF and HEIF: page 1 only, refused undecoded past 12000 px a side, 60 MP or 100 MB.
+
+Errors: 400 `invalid_transform_param` (`details.param`), 400 `not_transformable` (not a source above; past a cap, `details.limit`; SVG as is unless `fm`), 400 `transforms_unsupported` (ImageMagick on Windows), 404, 403, 429.
 
 ## Named presets
 

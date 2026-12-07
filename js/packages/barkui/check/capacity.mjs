@@ -13,7 +13,7 @@ import { PART_READINGS } from './part-weights.mjs'
 
 export const INPUT = {
   // How many parts run at once: small and fixed, so this machine and the hosted runner both hold.
-  AT_ONCE: 3,
+  AT_ONCE: 2,
   // The steps' limits in .github/workflows/barkui.yml. A check that outgrows a job is split across more jobs,
   // and so is a selftest that outgrows its ceiling; no step grows.
   STEP_MINUTES: 15,

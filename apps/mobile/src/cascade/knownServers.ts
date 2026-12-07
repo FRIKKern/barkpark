@@ -112,7 +112,8 @@ export function mergeAliases(
  * Derive a short handle from a server URL (deriveName port): localhost family
  * → "local"; a bare IP verbatim; otherwise the first meaningful DNS label
  * with a leading "api"/"www" dropped. Uniqueness against `others` is by a
- * -2/-3… suffix (deriveUniqueName port, case-insensitive).
+ * -2/-3… suffix (deriveUniqueName port, case-insensitive); a second local
+ * server with a port is "local-<port>" first.
  */
 export function deriveName(server: string): string {
   const host = hostOf(server)
@@ -136,6 +137,15 @@ export function deriveUniqueName(server: string, others: ServerEntry[]): string 
   const taken = new Set(others.map((e) => displayName(e).toLowerCase()))
   const base = deriveName(server)
   if (!taken.has(base.toLowerCase())) return base
+  // Localhost family: prefer "local-<port>" over a bare ordinal when "local"
+  // is already claimed and this server carries a port.
+  if (base === 'local') {
+    const p = portOf(server)
+    if (p !== '') {
+      const cand = `local-${p}`
+      if (!taken.has(cand.toLowerCase())) return cand
+    }
+  }
   for (let n = 2; ; n++) {
     const cand = `${base}-${n}`
     if (!taken.has(cand.toLowerCase())) return cand
@@ -164,6 +174,25 @@ function hostOf(server: string): string {
   const colon = rest.lastIndexOf(':')
   if (colon >= 0 && /^\d+$/.test(rest.slice(colon + 1))) rest = rest.slice(0, colon)
   return rest
+}
+
+/** The port after the host ("" when none); a bracketed IPv6 host keeps its colons. */
+function portOf(server: string): string {
+  let rest = server.trim()
+  const i = rest.indexOf('://')
+  if (i >= 0) rest = rest.slice(i + 3)
+  const j = rest.search(/[/?#]/)
+  if (j >= 0) rest = rest.slice(0, j)
+  const at = rest.lastIndexOf('@')
+  if (at >= 0) rest = rest.slice(at + 1)
+  if (rest.startsWith('[')) {
+    const close = rest.indexOf(']')
+    if (close < 0) return ''
+    const after = rest.slice(close + 1)
+    return after.startsWith(':') ? after.slice(1) : ''
+  }
+  const colon = rest.lastIndexOf(':')
+  return colon >= 0 ? rest.slice(colon + 1) : ''
 }
 
 function isIPv4(s: string): boolean {

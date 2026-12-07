@@ -22,12 +22,23 @@
 # It reads the YAML, never a copy of it, and every case takes a FILE argument so
 # the mutants below are the same code path as the real check.
 #
+# MOVED 2026-12-06 (task-71872f03e2739f61). The check used to be its own job,
+# `stale-tree`, in required-checks-drift.yml. It is now a STEP GROUP of the
+# `pr-meta` job in pr-meta.yml (one runner boot per PR push saved), so this
+# harness finds it there: the group is the gate steps between the previous
+# breaker Decide step of the job (or the job's start) and the Decide step whose
+# JOB_NAME is the old job name — that Decide still compares against main's
+# runs of required-checks-drift.yml. What used to be the job-level `if:` is now
+# a `github.event_name == 'pull_request'` clause on every step of the group,
+# and the per-sha concurrency clause is gone: the check never ran on main, and
+# pr-meta.yml's own group is the main-collapse form its header documents.
+#
 # Exit: 0 all cases pass · 1 a case failed · 2 the harness could not measure.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WF="$ROOT/.github/workflows/required-checks-drift.yml"
-JOB_ID="stale-tree"
+WF="$ROOT/.github/workflows/pr-meta.yml"
+JOB_ID="pr-meta"
 JOB_NAME="Head does not silently revert main (stale tree)"
 
 command -v python3 >/dev/null || { echo "HARNESS-UNAVAILABLE: python3 missing" >&2; exit 2; }
@@ -66,12 +77,8 @@ elif isinstance(trig.get('pull_request'), dict) and 'paths' in trig['pull_reques
 conc = doc.get('concurrency')
 if not isinstance(conc, dict) or 'group' not in conc:
     bad.append("no workflow-level concurrency group")
-else:
-    g, c = str(conc['group']), str(conc.get('cancel-in-progress'))
-    if 'github.sha' not in g or 'github.ref' not in g:
-        bad.append("concurrency group is not the canonical per-sha-on-main/per-ref-on-PR form: %s" % g)
-    if c.strip().lower() == 'true':
-        bad.append("cancel-in-progress is a literal true — that self-cancels the suite dark on main")
+elif str(conc.get('cancel-in-progress')).strip().lower() == 'true':
+    bad.append("cancel-in-progress is a literal true — that self-cancels the workflow dark on main")
 
 job = (doc.get('jobs') or {}).get(job_id)
 if not isinstance(job, dict):
@@ -80,38 +87,56 @@ if not isinstance(job, dict):
         print("WIRING-FAIL: " + b)
     sys.exit(1)
 
-if job.get('name') != job_name:
-    bad.append("job `%s` renders as %r, not %r — the check-run name IS the job name" % (job_id, job.get('name'), job_name))
-if 'if' not in job:
-    bad.append("job `%s` has no job-level `if:` — it would run on push/schedule where head==base and print a vacuous OK" % job_id)
+PR = "github.event_name == 'pull_request'"
 
-steps = job.get('steps') or []
+def is_decide(st):
+    body = str(st.get('run') or '')
+    return 'main-red-breaker.sh' in body and 'STEP_OUTCOMES' in (st.get('env') or {})
+
+steps = [st for st in (job.get('steps') or []) if isinstance(st, dict)]
+decide_i = None
+for i, st in enumerate(steps):
+    if is_decide(st) and (st.get('env') or {}).get('JOB_NAME') == job_name:
+        decide_i = i
+        break
+start = 0
+if decide_i is not None:
+    for i in range(decide_i - 1, -1, -1):
+        if is_decide(steps[i]):
+            start = i + 1
+            break
+group = steps[start:decide_i] if decide_i is not None else []
+
 gate_ids = []
-decide = None
-for st in steps:
-    if not isinstance(st, dict):
-        continue
+runs = 0
+for st in group:
     body = st.get('run')
     if body is None:
         continue
-    if 'main-red-breaker.sh' in body and st.get('if') is not None:
-        decide = st
-        continue
+    runs += 1
     if ARM not in body.splitlines()[0]:
         bad.append("step %r does not START with the breaker-capture exec line" % st.get('name'))
     if st.get('continue-on-error') is not True:
         bad.append("step %r is not continue-on-error: true — the Decide step cannot own the verdict" % st.get('name'))
+    if PR not in str(st.get('if') or ''):
+        bad.append("step %r has no pull_request guard in its `if:` — it would run on push/schedule where head==base and print a vacuous OK" % st.get('name'))
     if st.get('id'):
         gate_ids.append(st['id'])
 
-if decide is None:
-    bad.append("no main-red-breaker Decide step — the %d continue-on-error gate step(s) make this job green no matter what" % len(gate_ids))
+if decide_i is None:
+    bad.append("no main-red-breaker Decide step with JOB_NAME %r — the stale-tree gate steps would be continue-on-error with nobody owning the verdict" % job_name)
 else:
+    decide = steps[decide_i]
     env = decide.get('env') or {}
-    if str(decide.get('if')).strip() != 'always()':
-        bad.append("the Decide step is not `if: always()`")
-    if env.get('JOB_NAME') != job_name:
-        bad.append("Decide JOB_NAME %r != the job's rendered name %r" % (env.get('JOB_NAME'), job_name))
+    cond = str(decide.get('if') or '')
+    if runs == 0 or not any('stale-tree-regression-check.sh' in str(st.get('run') or '') for st in group):
+        bad.append("the Decide step for %r owns no stale-tree gate step" % job_name)
+    if 'always()' not in cond:
+        bad.append("the Decide step is not `always()`")
+    if PR not in cond:
+        bad.append("the Decide step has no pull_request guard in its `if:`")
+    if env.get('WORKFLOW_FILE') != 'required-checks-drift.yml':
+        bad.append("Decide WORKFLOW_FILE %r is not required-checks-drift.yml — the breaker would compare against a workflow that never ran this job on main" % env.get('WORKFLOW_FILE'))
     try:
         names = json.loads(env.get('STEP_NAMES', ''))
     except Exception:
@@ -137,7 +162,7 @@ echo "== stale-tree CI wiring =="
 out="$(wiring_check "$WF" 2>&1)"
 rc=$?
 if [ "$rc" -eq 0 ]; then
-  ok "1) the shipped wiring passes every clause (job + if: + concurrency + breaker arm + Decide)"
+  ok "1) the shipped wiring passes every clause (step group + pull_request guards + concurrency + breaker arm + Decide)"
 else
   no "1) the shipped wiring is NOT clean:"
   printf '%s\n' "$out"
@@ -190,12 +215,10 @@ PY
 # THE ONE THAT MATTERS: delete the Decide step. Three continue-on-error gate
 # steps with no Decide step is a job that cannot fail.
 mutate "3) Decide step deleted" \
-  "i = s.index('  stale-tree:')
-j = s.index('  # ── the advisory half')
-blk = s[i:j]
-k = blk.index('      - name: Decide (main-red breaker')
-assert blk.count('- name: Decide (main-red breaker') == 1, 'anchor is not unique in the job'
-s = s[:i] + blk[:k] + s[j:]" \
+  "k = s.index('JOB_NAME: \"Head does not silently revert main (stale tree)\"')
+a = s.rindex('      - name: \"Decide (main-red breaker', 0, k)
+b = s.index('\n      - ', k)
+s = s[:a] + s[b + 1:]" \
   "no main-red-breaker Decide step"
 
 mutate "4) breaker-capture exec line dropped from a gate step" \
@@ -204,11 +227,14 @@ s = s.replace('          if [ -z \"\${BREAKER_CAPTURE_ARMED:-}\" ] && [ -f \"\$G
 assert s != old, 'anchor drifted'" \
   "does not START with the breaker-capture exec line"
 
-mutate "5) job-level if: deleted" \
-  "old = s
-s = s.replace(\"    if: github.event_name == 'pull_request'\n\", '', 1)
-assert s != old, 'anchor drifted'" \
-  "has no job-level \`if:\`"
+mutate "5) the pull_request guard dropped from the stale-tree Decide step" \
+  "k = s.index('JOB_NAME: \"Head does not silently revert main (stale tree)\"')
+a = s.rindex('      - name: \"Decide (main-red breaker', 0, k)
+old = s[a:k]
+new = old.replace(\"always() && github.event_name == 'pull_request' && \", 'always() && ', 1)
+assert new != old, 'anchor drifted'
+s = s[:a] + new + s[k:]" \
+  "the Decide step has no pull_request guard"
 
 mutate "6) a workflow-level pull_request paths: filter added" \
   "old = s

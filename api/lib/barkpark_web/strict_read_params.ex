@@ -1,9 +1,9 @@
 defmodule BarkparkWeb.StrictReadParams do
   @moduledoc """
-  Refuses malformed `?limit`, `?offset` and `?expand` on the document read
-  routes — `GET /v1/data/query/…`, `GET /v1/data/doc/…` and
-  `GET /v1/data/history/…` — with the §9 `malformed` 400 that names the
-  parameter (owner ruling #53, 2026-10-03; task-cf3ace9b87b9f98d and
+  Refuses malformed `?limit`, `?offset`, `?expand`, `?fields` and `?order` on
+  the document read routes — `GET /v1/data/query/…`, `GET /v1/data/doc/…`,
+  `GET /v1/data/history/…` and `GET /v1/data/related/…` (`?limit` only) —
+  with the §9 `malformed` 400 that names the parameter (owner ruling #53, 2026-10-03; task-cf3ace9b87b9f98d and
   task-e47dff813dab414f).
 
   Before this, `?limit=abc` answered 200 with the default page (100 on query,
@@ -61,6 +61,48 @@ defmodule BarkparkWeb.StrictReadParams do
       "?#{key}= must be a whole number; received #{inspect(value)}",
       %{parameter: key, received: value, expected: "integer"},
       "Send ?#{key}= as a whole number (out-of-range values are clamped), or leave it out for the default."
+    )
+  end
+
+  @doc """
+  The 400 for the first of `keys` that is present but not an integer, or `nil`
+  when all are well-formed, so an action can check it in one `with` step.
+  """
+  @spec refuse_malformed_int(Plug.Conn.t(), map(), [String.t()]) :: nil | Plug.Conn.t()
+  def refuse_malformed_int(conn, params, keys) do
+    case malformed_int(params, keys) do
+      nil -> nil
+      bad -> refuse_int(conn, bad)
+    end
+  end
+
+  @doc """
+  The first of `keys` whose value is present but not a single string, as
+  `{key, value}`, or `nil`. `?fields[]=title` and `?order[]=title:asc` parse
+  as lists, which the query route used to drop silently: whole documents
+  instead of a projection, and the default sort instead of the one asked for.
+  """
+  @spec malformed_shape(map(), [String.t()]) :: nil | {String.t(), term()}
+  def malformed_shape(params, keys) when is_map(params) and is_list(keys) do
+    Enum.find_value(keys, fn key ->
+      case Map.get(params, key) do
+        nil -> nil
+        value when is_binary(value) -> nil
+        other -> {key, other}
+      end
+    end)
+  end
+
+  @doc "Emit the 400 for a list- or map-shaped `?fields` / `?order`."
+  @spec refuse_shape(Plug.Conn.t(), {String.t(), term()}) :: Plug.Conn.t()
+  def refuse_shape(conn, {key, value}) do
+    ErrorResponse.emit_custom(
+      conn,
+      400,
+      "malformed",
+      "?#{key}= must be one comma-separated string; received #{inspect(value)}",
+      %{parameter: key, received: value, expected: "string"},
+      "Send ?#{key}=a,b as one value, not ?#{key}[]=a&#{key}[]=b."
     )
   end
 

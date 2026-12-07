@@ -36,11 +36,15 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   """
   import Phoenix.LiveView, only: [push_event: 3]
 
+  require Logger
+
   alias Barkpark.Content.DraftId
+  alias Barkpark.Content.Envelope
   alias BarkparkWeb.Studio.Desk.FieldClip
   alias BarkparkWeb.Studio.StudioLive
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @open "desk:item-open"
   @copied "desk:field-copied"
@@ -49,7 +53,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   The list after one of this module's actions, or `current` unchanged for
   an index that is not one of its items.
   """
-  @spec apply_op(String.t(), list(), integer(), map(), map(), boolean()) :: list()
+  @spec apply_op(String.t(), list(), integer() | nil, map(), map(), boolean()) :: list()
   def apply_op(action, current, idx, field, params, keyed_parent?)
 
   def apply_op("duplicate_row", current, idx, _field, _params, _keyed?)
@@ -189,11 +193,30 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
   browser named (`field`, its echo), or nothing when the press names no
   item of an array of the open document.
   """
-  def copy(%{"field" => echo, "index" => index} = params, socket) when is_binary(echo) do
+  def copy(params, socket) do
+    if is_map(socket.assigns[:editor_doc]) do
+      case fresh_viewer(socket) do
+        {:ok, viewer} -> copy_for_viewer(params, socket, viewer)
+        :error -> {:noreply, socket}
+      end
+    else
+      {:noreply, socket}
+    end
+  end
+
+  @doc false
+  def copy_for_viewer(%{"field" => echo, "index" => index} = params, socket, viewer)
+      when is_binary(echo) do
     with %{} = doc <- socket.assigns[:editor_doc],
          {field, path} <- key_path(socket, params),
-         list when is_list(list) <-
-           StudioLive.list_value_at(socket.assigns[:editor_form] || %{}, path),
+         form =
+           redacted_form(
+             socket.assigns[:editor_form] || %{},
+             doc,
+             socket.assigns[:editor_schema],
+             viewer
+           ),
+         list when is_list(list) <- StudioLive.list_value_at(form, path),
          idx = Shared.parse_idx(index),
          true <- idx >= 0 and idx < length(list) do
       id = DraftId.published_id(to_string(doc.doc_id))
@@ -211,5 +234,21 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems do
     end
   end
 
-  def copy(_params, socket), do: {:noreply, socket}
+  def copy_for_viewer(_params, socket, _viewer), do: {:noreply, socket}
+
+  defp fresh_viewer(socket) do
+    {:ok, ViewerClamp.viewer(socket)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error] ->
+      Logger.warning(
+        "desk item copy: viewer not asked, the store failed: " <> Exception.message(e)
+      )
+
+      :error
+  end
+
+  defp redacted_form(form, _doc, _schema, nil), do: form
+
+  defp redacted_form(form, doc, schema, viewer),
+    do: Envelope.redact(form, schema, viewer, Map.get(doc, :owner_id))
 end

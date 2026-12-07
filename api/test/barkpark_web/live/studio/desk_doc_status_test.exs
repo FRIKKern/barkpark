@@ -182,7 +182,7 @@ defmodule BarkparkWeb.Studio.DeskDocStatusTest do
           "Publish",
           "History",
           "Diff",
-          "Discard draft",
+          "Discard changes",
           "Duplicate",
           "Open another",
           "View blast radius",

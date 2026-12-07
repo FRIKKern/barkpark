@@ -140,6 +140,14 @@ jobs:
     outputs:
       compile: ${{ steps.sets.outputs.compile }}
       test: ${{ steps.sets.outputs.test }}
+      # The Test matrix and its scope (step `scope` below). test_cells and
+      # test_partitions are two spellings of one number and are only ever
+      # written together, by emit_scope, in one of two pairs: [1,2,3]/3 or
+      # [1]/1. scripts/elixir-path-escape-check.test.sh pins both pairs.
+      test_cells: ${{ steps.scope.outputs.test_cells }}
+      test_partitions: ${{ steps.scope.outputs.test_partitions }}
+      test_mode: ${{ steps.scope.outputs.test_mode }}
+      test_direct: ${{ steps.scope.outputs.test_direct }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -369,6 +377,118 @@ jobs:
             echo "compile=${compile}"
             echo "test=${test}"
           } >> "$GITHUB_OUTPUT"
+
+      # THE PR TEST SCOPE (owner rule 2026-12-02: a merge gate is the fast,
+      # crucial checks; the slow suites run on main and are fixed forward).
+      #
+      # On push to main nothing changes: three cells, the full suite at every
+      # sha, plus elixir-nightly.yml. On a pull request this step may narrow
+      # the Test matrix to ONE cell that runs the PR's own test files, the
+      # test mirroring each changed api/lib file (api/lib/x/y.ex ->
+      # api/test/x/y_test.exs) and the selector's whole ALWAYS set
+      # (`--print-always`: the pinned runtime-edge tests AND every derived
+      # source-scanning census — tenancy, token, authz, secrets). The compile-
+      # closure selection that used to run in three cells on every PR runs on
+      # main; a test it would have caught reds main, and
+      # elixir-main-red-attribution.yml files that red against the merge.
+      #
+      # It narrows ONLY when every changed path is one of: an api/test
+      # *_test.exs file; an api/lib .ex file that has a mirror test and is NOT
+      # a door (`elixir-impacted-tests.sh --is-door`: auth, tokens, tenancy,
+      # write scope — the modules the selector always widens to ALL); or a
+      # path outside the Elixir TEST path set (`elixir-path-escape-check.sh
+      # --match test`, the same classifier `sets` uses). Anything else — a
+      # door, an unmirrored lib file, config, priv, test/support, mix.lock, a
+      # cross-tree read, an unreadable diff, a quoted path, the `full-ci`
+      # label (read when a run starts: push after labelling), or any event
+      # that is not a pull request — keeps today's three cells and the
+      # impacted selector.
+      #
+      # The two outputs that size the matrix are written ONLY by emit_scope,
+      # ONLY as the pairs [1,2,3]/3 and [1]/1, and ONLY from this step;
+      # scripts/elixir-path-escape-check.test.sh pins all four facts.
+      - id: scope
+        name: Which Test cells run (a PR runs its own tests in one cell)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        run: |
+          set -euo pipefail
+          emit_scope() {
+            printf 'test_cells=%s\ntest_partitions=%s\ntest_mode=%s\ntest_direct=%s\n' "$1" "$2" "$3" "$4" >> "$GITHUB_OUTPUT"
+          }
+          full() {
+            echo "test scope: three cells, impacted selector — $1"
+            emit_scope '[1,2,3]' 3 impacted ''
+            exit 0
+          }
+          [ "$EVENT_NAME" = "pull_request" ] || full "event '$EVENT_NAME' is not a pull_request"
+          [ "$FULL_CI" != "true" ] || full "this PR carries the full-ci label"
+          [ -n "${BASE_SHA:-}" ] || full "the PR carries no base sha"
+          tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
+          changed_z="$tmp/elixir-scope-changed.z"
+          others_z="$tmp/elixir-scope-others.z"
+          git -c core.quotepath=false diff -z --name-only --no-renames "${BASE_SHA}...HEAD" >"$changed_z" \
+            || full "the PR diff could not be read"
+          [ -s "$changed_z" ] || full "the PR diff is empty"
+          # Both classifiers are read from the head, so a PR that edits one
+          # tests its own edit. A head whose merge base predates one gets the
+          # base's copy, rooted at this checkout; in neither, three cells.
+          door_sh="scripts/elixir-impacted-tests.sh"
+          match_sh="scripts/elixir-path-escape-check.sh"
+          mkdir -p "$tmp/scope-base/scripts"
+          [ -f "$door_sh" ] || {
+            git show "${BASE_SHA}:scripts/elixir-impacted-tests.sh" >"$tmp/scope-base/$door_sh" 2>/dev/null \
+              || full "$door_sh is in neither the head nor the base"
+            door_sh="$tmp/scope-base/$door_sh"
+          }
+          [ -f "$match_sh" ] || {
+            git show "${BASE_SHA}:scripts/elixir-path-escape-check.sh" >"$tmp/scope-base/$match_sh" 2>/dev/null \
+              || full "$match_sh is in neither the head nor the base"
+            match_sh="$tmp/scope-base/$match_sh"
+          }
+          export BP_IMPACTED_ROOT="$PWD" ELIXIR_PATH_ESCAPE_ROOT="$PWD"
+          : >"$others_z"
+          direct=""
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              *[!A-Za-z0-9_./-]*) full "changed path '$f' holds a character this step does not pass through an output" ;;
+            esac
+            case "$f" in
+              api/test/*_test.exs)
+                t="$f" ;;
+              api/lib/*.ex)
+                [ -f "$f" ] || full "$f is deleted (the selector runs the whole suite for a removed module)"
+                rc=0; bash "$door_sh" --is-door "$f" </dev/null >/dev/null 2>&1 || rc=$?
+                case "$rc" in
+                  1) ;;
+                  0) full "$f is a door (the selector widens a door to the whole suite)" ;;
+                  *) full "the door predicate could not classify $f (rc=$rc)" ;;
+                esac
+                t="api/test/${f#api/lib/}"; t="${t%.ex}_test.exs"
+                [ -f "$t" ] || full "$f has no mirror test at $t"
+                ;;
+              *)
+                printf '%s\0' "$f" >>"$others_z"
+                continue ;;
+            esac
+            [ -f "$t" ] && direct="${direct}${t#api/}"$'\n'
+          done <"$changed_z"
+          if [ -s "$others_z" ]; then
+            reach="$(bash "$match_sh" --match test --null <"$others_z")" \
+              || full "the TEST path-set classifier failed"
+            case "$reach" in
+              false) ;;
+              true) full "a changed path outside api/test and api/lib is in the Elixir TEST path set" ;;
+              *) full "the TEST path-set classifier answered '$reach'" ;;
+            esac
+          fi
+          direct="$(printf '%s' "$direct" | sed '/^$/d' | LC_ALL=C sort -u | tr '\n' ' ' | sed 's/ $//')"
+          [ -n "$direct" ] || full "the diff names no Elixir test this step can run"
+          echo "test scope: ONE cell — this PR's own tests plus the ALWAYS set:"
+          printf '  %s\n' $direct
+          emit_scope '[1]' 1 direct "$direct"
 
   path-escape:
     # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
@@ -1433,7 +1553,12 @@ jobs:
       # Each cell has its own postgres service, so the suffix only has to be
       # consistent within one cell, which it is: DB setup and Test share it.
       MIX_TEST_PARTITION: ${{ matrix.partition }}
-      TEST_PARTITIONS: "3"
+      # From the dispatcher's `scope` step: 3 on main, 1 on a PR that runs its
+      # own tests (see there). Written in the same emit_scope call as the
+      # matrix list below, so the two cannot disagree.
+      TEST_PARTITIONS: ${{ needs.changes.outputs.test_partitions }}
+      TEST_MODE: ${{ needs.changes.outputs.test_mode }}
+      TEST_DIRECT: ${{ needs.changes.outputs.test_direct }}
     strategy:
       fail-fast: false
       matrix:
@@ -1448,9 +1573,10 @@ jobs:
         # scales is to split the FILES across runners. `mix test --partitions`
         # does that deterministically, one cell per partition.
         #
-        # THIS LIST AND `TEST_PARTITIONS` BELOW MUST AGREE. They are not derived
-        # from each other (a matrix cannot read `env`), so `elixir-gate` checks
-        # them. Every cell uploads a record naming its partition and the total
+        # THIS LIST AND `TEST_PARTITIONS` ABOVE MUST AGREE. A matrix cannot
+        # read `env`, so both read the dispatcher outputs that one emit_scope
+        # call writes together (the `scope` step), and `elixir-gate` checks
+        # them anyway. Every cell uploads a record naming its partition and the total
         # it was told, and the gate refuses unless it holds EXACTLY the
         # partitions 1..total. A cell dropped from this list is RED, never a
         # silently smaller suite.
@@ -1463,7 +1589,10 @@ jobs:
         # JOBS were balanced on average and the spread was runner noise.
         # Rebalancing two cells bought nothing; a third cell cuts each one's
         # share of the serial suite from 1/2 to 1/3.
-        partition: [1, 2, 3]
+        #
+        # [1, 2, 3] on main and on a PR the dispatcher could not scope; [1] on
+        # a PR that runs only its own tests (the dispatcher's `scope` step).
+        partition: ${{ fromJSON(needs.changes.outputs.test_cells) }}
     defaults:
       run:
         working-directory: api
@@ -1636,6 +1765,28 @@ jobs:
         if: matrix.partition == 1
         working-directory: .
         run: bash scripts/run-instrument.sh client-ip-resolver -- bash scripts/client-ip-resolver-check.sh
+
+      # ── Studio cookie scope, riding this job (Barkifact P1) ─────────────
+      # STEPS, not a job — the same reasoning as the client-ip guard above.
+      # Barkifact pages run on `<page>.media.<host>`, the same site as Studio,
+      # so the owner's condition is that every Studio cookie is host-only
+      # `__Host-`, Secure, Path=/ and SameSite=Strict, with a check that fails
+      # on any wider one. This is the static half (grep + awk, seconds, no
+      # deps); `test/barkpark_web/studio_cookie_scope_test.exs` reads the real
+      # Set-Cookie headers. --selftest FIRST: it plants twelve wider cookies and
+      # five broken exception conditions and requires each to red, and a clean
+      # tree to pass.
+      - name: The Studio cookie-scope check must be able to fail
+        # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
+        if: matrix.partition == 1
+        working-directory: .
+        run: bash scripts/run-instrument.sh cookie-scope-selftest -- bash scripts/cookie-scope-check.sh --selftest
+
+      - name: Every Studio cookie is host-only __Host- and SameSite=Strict
+        # ONE-TIME: a repo-wide guard, not a test shard. Partition 1 only.
+        if: matrix.partition == 1
+        working-directory: .
+        run: bash scripts/run-instrument.sh cookie-scope -- bash scripts/cookie-scope-check.sh
 
       # ── test-env-leak ratchet, riding this job ───────────────────────────
       # STEPS, not a job — the same reasoning the two ratchets above record.
@@ -1953,6 +2104,25 @@ jobs:
         run: |
           sel="$GITHUB_WORKSPACE/elixir-impacted-selection.txt"
           echo "ALL" >"$sel"
+
+          # A PR the dispatcher scoped to its own tests (TEST_MODE=direct):
+          # those files that exist in this merge tree, plus the selector's
+          # whole ALWAYS set (pins + derived censuses), asserted non-empty.
+          if [ "${TEST_MODE:-}" = "direct" ]; then
+            always="$(bash scripts/elixir-impacted-tests.sh --print-always | sed '/^$/d')" || always=""
+            if [ -z "$always" ]; then
+              echo "::error::test selector: the ALWAYS set is EMPTY or unreadable — refusing a direct selection with no net."
+              exit 1
+            fi
+            : >"$sel"
+            for t in $TEST_DIRECT $always; do
+              if [ -f "api/$t" ]; then printf '%s\n' "$t" >>"$sel"; fi
+            done
+            sort -u -o "$sel" "$sel"
+            echo "selection (direct): $(grep -c . "$sel") of $(find api/test -name '*_test.exs' | wc -l) test files — this PR's own tests and the ALWAYS set; main runs the full suite."
+            cat "$sel"
+            exit 0
+          fi
 
           if [ "${{ github.event_name }}" != "pull_request" ]; then
             echo "event '${{ github.event_name }}' is not a pull_request — the FULL suite runs."

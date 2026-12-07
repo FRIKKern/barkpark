@@ -133,6 +133,7 @@ defmodule Barkpark.Content.SchemaDefinition do
     |> validate_inclusion(:kind, ~w(document object))
     |> validate_no_bare_required()
     |> validate_array_of()
+    |> validate_unique_field_names()
     |> validate_rich_text_formats()
     |> validate_inline_field_names()
     |> validate_visible_when_scopes()
@@ -214,6 +215,22 @@ defmodule Barkpark.Content.SchemaDefinition do
       fields when is_list(fields) ->
         fields
         |> Barkpark.Content.SchemaDefinition.ArrayOfCheck.problems()
+        |> Enum.reduce(changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
+
+      _ ->
+        changeset
+    end
+  end
+
+  # A field name appears once in its list (`UniqueFieldNames`), at any depth:
+  # two `title` fields drew two desk inputs with one id. Only a CHANGED
+  # `fields` list is checked, so an unrelated update to an old row is never
+  # blocked.
+  defp validate_unique_field_names(changeset) do
+    case get_change(changeset, :fields) do
+      fields when is_list(fields) ->
+        fields
+        |> Barkpark.Content.SchemaDefinition.UniqueFieldNames.problems()
         |> Enum.reduce(changeset, fn msg, cs -> add_error(cs, :fields, msg) end)
 
       _ ->

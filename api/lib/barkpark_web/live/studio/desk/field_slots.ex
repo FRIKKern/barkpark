@@ -11,6 +11,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
     (`FieldActions`: copy, paste). Drawn for a field with a name. `of/2`
     is what the shared wrapper is handed: the field and the editor's
     capabilities in one value.
+  - `.field-comments` right after it, with "Add comment" or the count of
+    the field's open threads (`FieldComments`), where the dataset has the
+    comment schema.
 
   And in the field's label, `mark/1`: the mark of a slug already in use
   (`SlugInUse`), TanStack's `ProblemMark` beside the title.
@@ -23,6 +26,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias BarkparkWeb.Studio.Desk.FieldActions
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.SlugInUse
 
@@ -38,7 +42,11 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
     default: nil,
     doc: "where the change bar leads; nil: the field is unchanged"
 
-  @doc "The change bar's place and the Field actions menu, as children of a `.field`."
+  attr :comments, :map,
+    default: nil,
+    doc: "the field's comments (`FieldComments.of/2`); nil draws no Add comment"
+
+  @doc "The change bar's place, Field actions and Add comment, as children of a `.field`."
   def slots(assigns) do
     assigns = assign(assigns, :name, name(assigns.field))
 
@@ -55,6 +63,13 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
     </button>
     <span :if={!@review} class="change-bar" data-desk-change-bar hidden></span>
     <FieldActions.menu :if={@name} name={@name} paste={FieldActions.paste?(@field, @caps)} />
+    <FieldComments.control
+      :if={@name && @comments}
+      name={@name}
+      title={title(@field, @name)}
+      count={@comments.count}
+      href={@comments.href}
+    />
     """
   end
 
@@ -62,6 +77,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
   attr :caps, :any, default: nil
   attr :problem, :map, default: nil
   attr :review, :string, default: nil
+  attr :comments, :map, default: nil
 
   @doc "The mark in the field's label, when its slug is in use."
   def mark(assigns), do: SlugInUse.mark(assigns)
@@ -73,9 +89,14 @@ defmodule BarkparkWeb.Studio.Desk.FieldSlots do
       field: field,
       caps: Map.get(parent_assigns, :caps),
       problem: SlugInUse.problem(parent_assigns, name(field)),
-      review: ReviewChanges.bar(parent_assigns, name(field))
+      review: ReviewChanges.bar(parent_assigns, name(field)),
+      comments: FieldComments.of(parent_assigns, name(field))
     }
   end
+
+  defp title(%{"title" => title}, _name) when is_binary(title) and title != "", do: title
+  defp title(_field, "title"), do: gettext("Title")
+  defp title(_field, name), do: name
 
   defp name(%{"name" => name}) when is_binary(name) and name != "", do: name
   defp name(_field), do: nil

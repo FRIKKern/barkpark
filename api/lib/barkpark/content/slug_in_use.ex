@@ -32,16 +32,26 @@ defmodule Barkpark.Content.SlugInUse do
   @doc """
   Whether a document of `type` other than `id` (its draft or published
   version) holds `value` in its `field`, in `dataset` under `opts`'s read
-  scope.
+  scope. `field` is a top-level name, or the names down to a slug inside
+  objects (`["seo", "slug"]`), which is asked at that path, as Sanity does.
   """
-  @spec taken?(String.t(), String.t(), String.t(), String.t(), String.t(), keyword()) ::
-          boolean()
-  def taken?(type, field, value, id, dataset, opts)
-      when is_binary(type) and is_binary(field) and is_binary(value) and value != "" and
+  @spec taken?(
+          String.t(),
+          String.t() | [String.t(), ...],
+          String.t(),
+          String.t(),
+          String.t(),
+          keyword()
+        ) :: boolean()
+  def taken?(type, field, value, id, dataset, opts) when is_binary(field),
+    do: taken?(type, [field], value, id, dataset, opts)
+
+  def taken?(type, [_ | _] = path, value, id, dataset, opts)
+      when is_binary(type) and is_binary(value) and value != "" and
              is_binary(id) and is_binary(dataset) do
     pub = DraftId.published_id(id)
-    plain = %{field => value}
-    sanity = %{field => %{"current" => value}}
+    plain = nest(path, value)
+    sanity = nest(path, %{"current" => value})
 
     from(d in Document,
       where: d.type == ^type and d.doc_id not in ^[pub, DraftId.draft_id(pub)],
@@ -52,4 +62,7 @@ defmodule Barkpark.Content.SlugInUse do
   end
 
   def taken?(_type, _field, _value, _id, _dataset, _opts), do: false
+
+  # The containment probe for `value` at `path`: %{"seo" => %{"slug" => value}}.
+  defp nest(path, value), do: List.foldr(path, value, &%{&1 => &2})
 end

@@ -127,6 +127,23 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert has_element?(view, @panel)
   end
 
+  # axe's aria-valid-attr-value (J01 J02 in panes-list.spec, F13): aria-controls
+  # names the sidebar only while it is in the page.
+  test "the Tasks button names the sidebar in aria-controls only while it is drawn", c do
+    {:ok, view, _html} = live(c.conn, c.base)
+
+    refute has_element?(view, @panel)
+    refute has_element?(view, @bar <> "[aria-controls]")
+
+    open_sidebar(view)
+    assert has_element?(view, @bar <> ~s([aria-controls="dk-tasks"]))
+    assert has_element?(view, "#dk-tasks")
+
+    view |> element(@bar) |> render_click()
+    refute has_element?(view, @panel)
+    refute has_element?(view, @bar <> "[aria-controls]")
+  end
+
   test "a task's view reads its fields, walks the list, and goes back to its row", c do
     task("dts-a-#{c.n}", "First task", c.scope, %{
       "lifecycle_status" => "blocked",
@@ -374,6 +391,48 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
         render_click(panel, "tab", %{"tab" => tab})
         refute view |> element(@panel) |> render() =~ "Project two"
       end
+    end
+
+    # Review of #27767 r2 (N1), task-5316f30cfdb0835b: a live patch to project
+    # two's desk, the sidebar open, kept project one's rows until a tab switch.
+    test "a patch to project two's desk with the sidebar open lists project two's tasks", c do
+      {:ok, view, _html} = live(c.conn, c.p1_base)
+      open_sidebar(view)
+      assert MapSet.member?(listed(view), "dts-p1-#{c.n}")
+
+      render_patch(view, c.p2_base)
+
+      assert has_element?(view, @panel)
+      assert listed(view) == MapSet.new(["dts-p2-#{c.n}", "dts-p2d-#{c.n}"])
+      refute view |> element(@panel) |> render() =~ "Project one"
+
+      # And back: project one's rows, none of project two's.
+      render_patch(view, c.p1_base)
+      assert listed(view) == MapSet.new(["dts-p1-#{c.n}", "dts-p1b-#{c.n}", "dts-p1d-#{c.n}"])
+    end
+
+    test "a patch to another dataset's desk with the sidebar open lists its tasks", c do
+      {ws_id, proj_id} = c.scope
+      {:ok, _} = Tenancy.get_or_create_dataset(Tenancy.get_project_by_id(proj_id), "staging")
+
+      Repo.insert!(%Document{
+        doc_id: "dts-st-#{c.n}",
+        type: "task",
+        dataset: "staging",
+        status: "published",
+        title: "Staging task",
+        rev: "rev-dts-st-#{c.n}",
+        workspace_id: ws_id,
+        project_id: proj_id,
+        content: %{"lifecycle_status" => "open"}
+      })
+
+      {:ok, view, _html} = live(c.conn, c.p1_base)
+      open_sidebar(view)
+      assert MapSet.member?(listed(view), "dts-p1-#{c.n}")
+
+      render_patch(view, String.replace(c.p1_base, "/d/#{@dataset}/", "/d/staging/"))
+      assert listed(view) == MapSet.new(["dts-st-#{c.n}"])
     end
 
     test "the sidebar lists the ids /v1/tasks gives the same admin", c do

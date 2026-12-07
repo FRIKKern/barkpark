@@ -36,6 +36,7 @@ defmodule Barkpark.Search.Highlighter do
 
   alias Barkpark.Content.CallerContext
   alias Barkpark.Content.Envelope
+  alias Barkpark.Search.Fold
 
   @mark_open "<mark>"
   @mark_close "</mark>"
@@ -236,10 +237,16 @@ defmodule Barkpark.Search.Highlighter do
   defp content_field_visible?(schema, field, ctx),
     do: Envelope.field_readable?(schema, field, ctx)
 
+  # Each typed word also brings the spellings the Norwegian fold matches
+  # (`Fold.variants/1`, the same list the retriever searches with), so a hit
+  # found for "knausgaard" or "nesbo" marks Knausgård or Nesbø too. The
+  # longest-first alternation in highlight_text/2 keeps marks from nesting.
   defp highlight_needles(parsed) do
     (Map.get(parsed, :phrases, []) ++
        Map.get(parsed, :terms, []) ++ Map.get(parsed, :prefixes, []))
     |> Enum.map(&String.downcase/1)
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.flat_map(&Fold.variants/1)
     |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
   end
@@ -274,7 +281,9 @@ defmodule Barkpark.Search.Highlighter do
           |> Enum.map(&Regex.escape/1)
           |> Enum.join("|")
 
-        regex = Regex.compile!("(" <> pattern <> ")", "i")
+        # `u` as well as `i`: without it the case-insensitive match is ASCII
+        # only, so Økonomi passes the downcased filter above but never matches.
+        regex = Regex.compile!("(" <> pattern <> ")", "iu")
 
         regex
         |> Regex.split(text, include_captures: true, trim: false)

@@ -590,3 +590,35 @@ func TestNoteReaderSanitizesSlotAndContentCarriers(t *testing.T) {
 		})
 	}
 }
+
+// TestCardTitleHeadingLevelClampsToTwo mirrors components.ex card_title_level:
+// a title-slot heading at level 4..6 draws in the level 2 style, while a level 3
+// title keeps the level 3 style. Colour is forced on so the styles differ.
+func TestCardTitleHeadingLevelClampsToTwo(t *testing.T) {
+	reg := testRegistry()
+	old := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	t.Cleanup(func() { lipgloss.SetColorProfile(old) })
+	ctx := RenderCtx{Width: 60, Theme: DarkTheme(), Profile: TrueColor}
+
+	card := func(level any) (string, map[string]any) {
+		h := map[string]any{"type": "heading", "level": level, "text": "Title"}
+		b := Block{Type: "card", Attrs: map[string]any{"slots": map[string]any{"title": h}}}
+		return strings.Join(reg.Render(b, ctx), "\n"), h
+	}
+
+	l2, _ := card(2)
+	l3, _ := card(3)
+	if l2 == l3 {
+		t.Fatalf("control: level 2 and level 3 titles must differ under colour, both:\n%q", l2)
+	}
+	for _, level := range []any{4, "5", 6} {
+		got, h := card(level)
+		if got != l2 {
+			t.Errorf("level %v title should render as level 2\n got: %q\nwant: %q", level, got, l2)
+		}
+		if h["level"] != level {
+			t.Errorf("level %v title: the card's own slot block was changed to %v", level, h["level"])
+		}
+	}
+}

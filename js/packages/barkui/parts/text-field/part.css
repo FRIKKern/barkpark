@@ -47,6 +47,7 @@
   height: var(--bark-input-height);
   padding-inline: calc(var(--ui-spacing) * 3);
   border: 1px solid var(--bark-input-edge);
+  --bark-corner-edge: var(--bark-input-edge);
   border-radius: var(--ui-radius);
   background: var(--bark-input-bg);
   color: var(--bark-input-fg);
@@ -76,5 +77,6 @@
 
   &:hover:not([data-disabled], [data-readonly]) {
     border-color: var(--bark-input-hover-edge);
+    --bark-corner-edge: var(--bark-input-hover-edge);
   }
 }

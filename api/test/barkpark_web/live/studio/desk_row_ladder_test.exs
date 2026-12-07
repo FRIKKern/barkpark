@@ -6,8 +6,8 @@ defmodule BarkparkWeb.Studio.DeskRowLadderTest do
   bug) reds here.
 
   The ladder is CSS-rule-level (root.html.heex) — plain=`--fg-muted`,
-  hover=`--bg-muted` fill + title→`--fg`, selected=`--bg-accent` + `--primary`
-  bar + `--fg`, chevrons hover-revealed. These DOM pins assert the CLASS
+  hover=`--bg-muted` fill + title→`--fg`, selected=`--bg-selected` grey fill
+  (`--bg-selected-raised` in the last column) + `--fg`, chevrons hover-revealed. These DOM pins assert the CLASS
   vocabulary each depth renders (the classes the CSS ladder keys on); the AA
   values behind those classes are machine-gated by design/check.mjs Part H, and
   the plugin-link chevron by resolver_outputs_test.exs.

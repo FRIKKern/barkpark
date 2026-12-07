@@ -53,6 +53,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   alias Barkpark.StudioChat.TaskLedgerScope
   alias BarkparkWeb.ChatSendFailure
   alias BarkparkWeb.Studio.{ChatAttachmentChip, ChatHostGate, ChatReopen, ChatSteer}
+  alias BarkparkWeb.Studio.ChatPlanToggle
   alias BarkparkWeb.Studio.CodexFailureLine
   alias BarkparkWeb.Studio.ChatTaskSeam
   alias BarkparkWeb.Studio.ChatToolRenderer
@@ -902,12 +903,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
   # broadcast (a co-viewer's expand is their own). Toggles the plan message id
   # in the `plan_expanded` set.
   def handle_event("plan-toggle", %{"id" => id}, socket) do
-    id = String.to_integer(id)
-    set = socket.assigns.plan_expanded
-
-    next =
-      if MapSet.member?(set, id), do: MapSet.delete(set, id), else: MapSet.put(set, id)
-
+    next = ChatPlanToggle.toggle(socket.assigns.plan_expanded, id)
     {:noreply, assign(socket, plan_expanded: next)}
   end
 
@@ -2596,7 +2592,7 @@ defmodule BarkparkWeb.Studio.ChatLive do
             href={@message.paper_url}
             target="_blank"
             rel="noopener"
-            style="margin-left: 6px; text-decoration: none; color: var(--accent);"
+            style="margin-left: 6px; text-decoration: underline; color: var(--fg);"
           >
             → <%= gettext("published as Paper") %>
           </a>

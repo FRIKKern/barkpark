@@ -18,20 +18,40 @@ defmodule Barkpark.Groq.Evaluator do
   dictionary.
   """
 
-  alias Barkpark.Groq.{Geo, GeoShape, LimitError, PortableText, Pushdown, Source, Values}
+  alias Barkpark.Groq.{
+    Geo,
+    GeoShape,
+    LimitError,
+    PortableText,
+    Pushdown,
+    Source,
+    TextQuery,
+    Values
+  }
 
   defmodule EvalError do
     @moduledoc "A query that parses but cannot be evaluated (an unsupported function, a tuple)."
     defexception [:message]
   end
 
-  defstruct [:source, now: nil, identity: nil, project_id: nil, dataset: nil]
+  defstruct [
+    :source,
+    now: nil,
+    identity: nil,
+    project_id: nil,
+    dataset: nil,
+    delta: false,
+    delta_before: nil,
+    delta_after: nil
+  ]
 
   @type t :: %__MODULE__{}
 
   @doc """
   Evaluates `tree`. Options: `:source` (required), `:now` (`DateTime`, default
-  the current time), `:identity`, `:project_id`, `:dataset`.
+  the current time), `:identity`, `:project_id`, `:dataset`, and for a tree
+  parsed with `mode: :delta` the document's `:before` and `:after` versions
+  (`nil` when it did not exist then).
   """
   @spec evaluate(tuple(), keyword()) :: {:ok, term()} | {:error, String.t()}
   def evaluate(tree, opts) do
@@ -40,7 +60,10 @@ defmodule Barkpark.Groq.Evaluator do
       now: Keyword.get(opts, :now) || DateTime.utc_now(),
       identity: Keyword.get(opts, :identity),
       project_id: Keyword.get(opts, :project_id),
-      dataset: Keyword.get(opts, :dataset)
+      dataset: Keyword.get(opts, :dataset),
+      delta: Keyword.has_key?(opts, :before) or Keyword.has_key?(opts, :after),
+      delta_before: Keyword.get(opts, :before),
+      delta_after: Keyword.get(opts, :after)
     }
 
     Process.put(:groq_memo, %{})
@@ -534,6 +557,9 @@ defmodule Barkpark.Groq.Evaluator do
   defp score_of({:op, "match", l, r}, scope, ctx),
     do: Barkpark.Groq.Match.score(eval(l, scope, ctx), eval(r, scope, ctx))
 
+  defp score_of({:func, "text", "query", [arg]}, scope, ctx),
+    do: TextQuery.score(scope.value, eval(arg, scope, ctx))
+
   defp score_of({:func, "global", "boost", [inner, boost]}, scope, ctx) do
     inner_score = score_of(inner, scope, ctx)
 
@@ -616,19 +642,9 @@ defmodule Barkpark.Groq.Evaluator do
   end
 
   defp func("global", "references", args, scope, ctx) do
-    ids =
-      args
-      |> Enum.flat_map(fn arg ->
-        case eval(arg, scope, ctx) do
-          s when is_binary(s) -> [s]
-          list when is_list(list) -> Enum.filter(list, &is_binary/1)
-          _ -> []
-        end
-      end)
-
-    case ids do
+    case Enum.flat_map(args, &ref_ids(eval(&1, scope, ctx))) do
       [] -> false
-      _ -> references?(scope.value, MapSet.new(ids), ctx)
+      ids -> references?(scope.value, MapSet.new(ids), ctx)
     end
   end
 
@@ -657,9 +673,11 @@ defmodule Barkpark.Groq.Evaluator do
 
   defp func("global", "boost", _args, _scope, _ctx), do: raise(EvalError, "unexpected boost call")
 
+  # `:greek` writes a word-final Σ as ς, as JavaScript's toLowerCase does
+  # in groq-js; the default mode would write σ everywhere.
   defp func(ns, "lower", [arg], scope, ctx) when ns in ["global", "string"] do
     case eval(arg, scope, ctx) do
-      s when is_binary(s) -> String.downcase(s)
+      s when is_binary(s) -> String.downcase(s, :greek)
       _ -> nil
     end
   end
@@ -766,6 +784,10 @@ defmodule Barkpark.Groq.Evaluator do
     end
   end
 
+  # Full-text search over the current document (Barkpark.Groq.TextQuery).
+  defp func("text", "query", [arg], scope, ctx),
+    do: TextQuery.match(scope.value, eval(arg, scope, ctx))
+
   defp func("sanity", "projectId", _args, _scope, ctx), do: ctx.project_id
   defp func("sanity", "dataset", _args, _scope, ctx), do: ctx.dataset
 
@@ -821,6 +843,20 @@ defmodule Barkpark.Groq.Evaluator do
     if kind == "changedAny",
       do: Barkpark.Groq.Diff.changed_any?(sel, lv, rv, test),
       else: Barkpark.Groq.Diff.changed_only?(sel, lv, rv, test)
+  end
+
+  # Delta mode (Parser option `mode: :delta`): the two versions of the document.
+  # Without `:before`/`:after` (a plain query) delta::operation() stays a 422.
+  defp func("global", "before", [], _scope, ctx), do: ctx.delta_before
+  defp func("global", "after", [], _scope, ctx), do: ctx.delta_after
+
+  defp func("delta", "operation", [], _scope, %{delta: true} = ctx) do
+    case {ctx.delta_before, ctx.delta_after} do
+      {nil, nil} -> nil
+      {nil, _} -> "create"
+      {_, nil} -> "delete"
+      _ -> "update"
+    end
   end
 
   defp func("releases", "all", [], _scope, ctx) do
@@ -921,7 +957,8 @@ defmodule Barkpark.Groq.Evaluator do
   defp source_count({:filter, {:everything}, expr}, scope, ctx, cache) do
     resolve = fn outer_expr -> eval(outer_expr, nested(scope, nil), ctx) end
 
-    with :error <- exact_count(expr, resolve, ctx) do
+    with :error <- exact_count(expr, resolve, ctx),
+         :error <- refs_count(expr, resolve, ctx) do
       Source.scan_count(ctx.source, Pushdown.constraints(expr, resolve), cache, fn doc ->
         kept = eval(expr, nested(scope, doc), ctx) === true
         # references?/2 caches per document; a scanned one is not seen again.
@@ -932,6 +969,109 @@ defmodule Barkpark.Groq.Evaluator do
   end
 
   defp source_count(_arg, _scope, _ctx, _cache), do: :error
+
+  # `count(*[rest && references(^...)])` in a projection: when `rest` reads no
+  # `^`, the documents it keeps are the same for every parent. The first
+  # `@refs_index_after` counts of it in a round scan as above, which suits one
+  # parent; after that the documents `rest` keeps are read once, with the ids
+  # each one references, and every later count is a lookup. A set larger than
+  # `@refs_index_max` falls back to the scan per parent.
+  @refs_index_after 4
+  @refs_index_max 1_000
+
+  defp refs_count(expr, resolve, ctx) do
+    with {:ok, args, rest} <- split_refs(expr),
+         {:ok, index} <- refs_index(rest, resolve, ctx) do
+      ids = Enum.flat_map(args, &ref_ids(resolve.(&1)))
+      {:ok, ids |> Enum.flat_map(&Map.get(index, &1, [])) |> Enum.uniq() |> length()}
+    end
+  end
+
+  defp split_refs(expr) do
+    case expr
+         |> and_terms()
+         |> Enum.split_with(&match?({:func, "global", "references", _}, &1)) do
+      {[{:func, _, _, args}], rest} ->
+        if Enum.all?(args, &Pushdown.outer_only?/1) and reads_parent?(args) and
+             not reads_parent?(rest),
+           do: {:ok, args, rest},
+           else: :error
+
+      _ ->
+        :error
+    end
+  end
+
+  defp and_terms({:and, l, r}), do: and_terms(l) ++ and_terms(r)
+  defp and_terms({:group, inner}), do: and_terms(inner)
+  defp and_terms(other), do: [other]
+
+  defp reads_parent?({:parent, _}), do: true
+  defp reads_parent?({:value, _}), do: false
+  defp reads_parent?(t) when is_tuple(t), do: t |> Tuple.to_list() |> reads_parent?()
+  defp reads_parent?(list) when is_list(list), do: Enum.any?(list, &reads_parent?/1)
+  defp reads_parent?(_), do: false
+
+  # Kept in the per-round memo: a count of calls until the index is built,
+  # then `{:ok, index}` or `:error`.
+  defp refs_index(rest, resolve, ctx) do
+    key = {:refs_index, rest}
+    memo = Process.get(:groq_memo, %{})
+
+    case Map.get(memo, key, 0) do
+      n when is_integer(n) and n < @refs_index_after ->
+        Process.put(:groq_memo, Map.put(memo, key, n + 1))
+        :error
+
+      n when is_integer(n) ->
+        index = build_refs_index(rest, resolve, ctx)
+        Process.put(:groq_memo, Map.put(Process.get(:groq_memo, %{}), key, index))
+        index
+
+      index ->
+        index
+    end
+  end
+
+  defp build_refs_index(rest, resolve, ctx) do
+    root = %{value: nil, parent: nil, hidden: false}
+
+    constraints =
+      case rest do
+        [] -> Pushdown.empty()
+        [t | ts] -> ts |> Enum.reduce(t, &{:and, &2, &1}) |> Pushdown.constraints(resolve)
+      end
+
+    keep? = fn doc ->
+      kept = Enum.all?(rest, &(eval(&1, nested(root, doc), ctx) === true))
+      Process.delete({:groq_refs, doc["_id"]})
+      kept
+    end
+
+    case Source.scan_slice(
+           ctx.source,
+           constraints,
+           {:refs_index, rest},
+           keep?,
+           nil,
+           @refs_index_max + 1
+         ) do
+      {:ok, docs} when length(docs) <= @refs_index_max ->
+        index =
+          docs
+          |> Enum.with_index()
+          |> Enum.reduce(%{}, fn {doc, i}, acc ->
+            doc
+            |> ref_set(ctx)
+            |> Enum.reduce(acc, fn ref, acc -> Map.update(acc, ref, [i], &[i | &1]) end)
+          end)
+
+        {:ok, index}
+
+      _ ->
+        :error
+    end
+  end
 
   defp exact_count(expr, resolve, ctx) do
     case Pushdown.exact(expr, resolve) do
@@ -1137,7 +1277,7 @@ defmodule Barkpark.Groq.Evaluator do
           set
 
         _ ->
-          set = doc |> collect_refs(MapSet.new()) |> MapSet.union(bare_refs(doc, ctx))
+          set = ref_set(doc, ctx)
           Process.put({:groq_refs, id}, {doc, set})
           set
       end
@@ -1146,6 +1286,14 @@ defmodule Barkpark.Groq.Evaluator do
   end
 
   defp references?(value, ids, _ctx), do: has_reference?(value, ids)
+
+  # The ids a `references()` argument gives: a string, or the strings in a list.
+  defp ref_ids(s) when is_binary(s), do: [s]
+  defp ref_ids(list) when is_list(list), do: Enum.filter(list, &is_binary/1)
+  defp ref_ids(_), do: []
+
+  defp ref_set(doc, ctx),
+    do: doc |> collect_refs(MapSet.new()) |> MapSet.union(bare_refs(doc, ctx))
 
   defp has_reference?(list, ids) when is_list(list), do: Enum.any?(list, &has_reference?(&1, ids))
 

@@ -756,6 +756,19 @@
         doc.head.appendChild(script);
         return script;
       };
+      // A pane's toast (`.dk-toast`) says `words` for 4 s. Shown first, then
+      // filled: the change is what a screen reader reads.
+      var paneToast = function (toast, words) {
+        window.clearTimeout(hook._toastTimer);
+        if (toast.showPopover && !toast.matches(":popover-open")) toast.showPopover();
+        toast.textContent = words;
+        hook._toastTimer = window.setTimeout(function () {
+          toast.textContent = "";
+          if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
+        }, 4000);
+      };
+      // What an action did, as a toast at the bottom right (bp-desk-toast.js).
+      deskScript("data-desk-toast", window.BarkparkDeskToast);
       var fieldScript = function () {
         return deskScript("data-desk-field-actions", window.BarkparkDeskFieldActions);
       };
@@ -769,11 +782,12 @@
       deskScript("data-desk-codelist", window.BarkparkDeskCodelist);
       // A localized text's language tabs (bp-desk-lang-tabs.js).
       deskScript("data-desk-lang-tabs", window.BarkparkDeskLangTabs);
-      root.bpPush = function (event, payload) { hook.pushEvent(event, payload); };
+      root.bpPush = function (event, payload, reply, to) { to ? hook.pushEventTo(to, event, payload, reply) : hook.pushEvent(event, payload, reply); };
       // The Validation panel's jump to a field (bp-desk-validation.js).
       deskScript("data-desk-validation", window.BarkparkDeskValidation);
       // A list's selection (bp-desk-bulk.js): the modified clicks, Escape, the toast.
       deskScript("data-desk-bulk", window.BarkparkDeskBulk);
+      deskScript("data-desk-row-window", window.BarkparkDeskRowWindow); // a long list's rows near the view
       // An array item's handle, "…" menu and dialog (bp-desk-array-menu.js).
       deskScript("data-desk-array-menu", window.BarkparkDeskArrayMenu);
       // An image's hotspot and crop dialog and its fields (bp-desk-image.js).
@@ -786,8 +800,8 @@
       deskScript("data-desk-locked-value", window.BarkparkDeskLockedValue);
       // A field moved into a revision's disabled fields hands the focus on (bp-desk-revision-focus.js).
       deskScript("data-desk-revision-focus", window.BarkparkDeskRevisionFocus);
-      // The navbar Create new's type search (bp-desk-new-doc.js).
-      deskScript("data-desk-new-doc", window.BarkparkDeskNewDoc);
+      deskScript("data-desk-new-doc", window.BarkparkDeskNewDoc); // the navbar Create new's type search
+      deskScript("data-desk-presence", window.BarkparkDeskPresence); // the field each person is in, sent and focused
       // Vision's query, result tree and Save (bp-desk-vision.js), on its page only.
       if (root.querySelector("[data-desk-vision]")) deskScript("data-desk-vision-js", window.BarkparkDeskVision);
       hook._onFieldAction = function (e) {
@@ -824,14 +838,7 @@
           var menu = item.closest("[data-desk-unavailable]");
           var pane = item.closest("[data-pane-index]");
           var toast = pane && pane.querySelector(".dk-toast");
-          if (!toast || !menu) return;
-          if (toast.showPopover && !toast.matches(":popover-open")) toast.showPopover();
-          toast.textContent = menu.getAttribute("data-desk-unavailable");
-          window.clearTimeout(hook._toastTimer);
-          hook._toastTimer = window.setTimeout(function () {
-            toast.textContent = "";
-            if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
-          }, 4000);
+          if (toast && menu) paneToast(toast, menu.getAttribute("data-desk-unavailable"));
         };
         if (!script) return settle();
         timer = window.setTimeout(settle, 4000);
@@ -1197,6 +1204,7 @@
         var to = Math.min(rows.length - 1, Math.max(0, rows.indexOf(row) + step));
         e.preventDefault();
         if (step !== 1 || !hook._owed || hook._owed.row !== row) hook._forgive();
+        if (window.BarkparkDeskRowWindow && window.BarkparkDeskRowWindow.key(row, step, rows[to] === row)) return; // a long list's ends, rows not drawn
         // J41: past the last row of a list that is reading more (its
         // `.dk-list-more` room is there), the steps are owed and taken once
         // the rows land, as on a loaded list.
@@ -1539,7 +1547,7 @@
           tip.timer = 0;
           if (!anchor.isConnected || tip.path !== window.location.pathname) return hook._hideTip();
           drawTip(root.ownerDocument, anchor, tip.y);
-          hook._tipGone.observe(root, { childList: true, subtree: true });
+          hook._tipGone.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-tip"] });
         }, TIP_DELAY_MS);
       };
       // The pointer or the focus left the control (not for one of its own parts).
@@ -1554,13 +1562,13 @@
         if (e.type === "keydown" && e.key !== "Escape") return;
         if (hook._tip.anchor || e.type !== "keydown") hook._hideTip(true);
       };
-      // The control left the page (its pane closed), or the URL moved on.
+      // The control left the page (its pane closed); new words are drawn (Tip.tsx).
       hook._tipGone = new window.MutationObserver(function () {
-        if (hook._tip.anchor && !hook._tip.anchor.isConnected) hook._hideTip();
+        var a = hook._tip.anchor, line = root.ownerDocument.querySelector("#" + TIP_ID + " .tip-line");
+        if (a && (!a.isConnected || !a.getAttribute("data-tip"))) hook._hideTip();
+        else if (a && line && line.firstChild.nodeValue !== a.getAttribute("data-tip")) drawTip(root.ownerDocument, a, hook._tip.y);
       });
-      hook._tipUrl = function () {
-        if (hook._tip.anchor && hook._tip.path !== window.location.pathname) hook._hideTip();
-      };
+      hook._tipUrl = function () { if (hook._tip.anchor && hook._tip.path !== window.location.pathname) hook._hideTip(); };
       root.addEventListener("pointerover", hook._showTip);
       root.addEventListener("focusin", hook._showTip);
       root.addEventListener("pointerout", hook._leaveTip);
@@ -1636,7 +1644,8 @@
           doc.removeEventListener("pointerdown", interrupt, true);
         };
         var isGone = function (row) {
-          var id = decodeURIComponent(row.getAttribute("href") || "").split(/[;|]/).pop().split(",")[0];
+          // The href may keep the page's ?perspective=published.
+          var id = decodeURIComponent((row.getAttribute("href") || "").split("?")[0]).split(/[;|]/).pop().split(",")[0];
           return id === gone || id === "drafts." + gone;
         };
         doc.addEventListener("keydown", interrupt, true);
@@ -1677,15 +1686,7 @@
         var pane = item.closest("[data-pane-index]");
         var toast = (menu && menu.parentNode.querySelector(".dk-toast")) || (pane && pane.querySelector(".dk-toast"));
         var say = function (ok) {
-          if (!toast) return;
-          window.clearTimeout(hook._toastTimer);
-          // Shown first, then filled: the change is what a screen reader reads.
-          if (toast.showPopover && !toast.matches(":popover-open")) toast.showPopover();
-          toast.textContent = ok ? item.getAttribute("data-desk-copied") : (menu || item).getAttribute("data-desk-copy-failed");
-          hook._toastTimer = window.setTimeout(function () {
-            toast.textContent = "";
-            if (toast.hidePopover && toast.matches(":popover-open")) toast.hidePopover();
-          }, 4000);
+          if (toast) paneToast(toast, ok ? item.getAttribute("data-desk-copied") : (menu || item).getAttribute("data-desk-copy-failed"));
         };
         var fallback = function () {
           var back = root.ownerDocument.activeElement;

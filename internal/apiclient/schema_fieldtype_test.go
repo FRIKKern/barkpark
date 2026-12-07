@@ -20,6 +20,10 @@ func TestParseFieldType(t *testing.T) {
 		"reference": FieldReference,
 		"array":     FieldArray,
 		"number":    FieldNumber,
+		"integer":   FieldNumber,
+		"float":     FieldNumber,
+		// date edits in the string box; its YYYY-MM-DD check rides Field.Kind.
+		"date": FieldString,
 	}
 	for in, want := range scalar {
 		if got := parseFieldType(in); got != want {

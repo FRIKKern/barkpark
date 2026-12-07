@@ -235,3 +235,16 @@ test("toRenderModel: a merge that clips to a single cell is dropped", () => {
   const model = toRenderModel(dense);
   assert.deepEqual(model.merges, []);
 });
+
+test("toRenderModel: an empty tab with frozen rows renders an empty grid with no head", () => {
+  for (const frozen_rows of [1, "2"]) {
+    const model = toRenderModel(densifyTab({ cells: {}, frozen_rows }));
+    assert.equal(model.head, undefined);
+    assert.deepEqual(model.rows, []);
+    assert.deepEqual(model.merges, []);
+  }
+  // Cells that all fail to parse leave the same empty grid.
+  const bad = toRenderModel(densifyTab({ cells: { "not-a-ref": { v: 1 } }, frozen_rows: 1 }));
+  assert.equal(bad.head, undefined);
+  assert.deepEqual(bad.rows, []);
+});

@@ -84,7 +84,8 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
   defp offered?(view, label),
     do: has_element?(view, ~s([data-pane-editing] .pane-header button[aria-label="#{label}"]))
 
-  defp flash?(view, text), do: has_element?(view, "#studio-flash .flash", text)
+  # The desk says it as a toast, through its carrier (Desk.Toasts).
+  defp flash?(view, text), do: has_element?(view, "#dk-flash p", text)
 
   # Poll for a value the view reaches after a message, never right after a send.
   defp eventually(fun) do
@@ -117,7 +118,7 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
         element(view, ~s([data-pane-editing] .pane-header button[aria-label="Publish"]))
       )
 
-      assert flash?(view, "Published")
+      assert_push_event(view, "desk:toast", %{tone: "positive", title: "%{title} was published"})
       assert badge?(view, "published")
       assert offered?(view, "Unpublish")
       {_doc, draft?, published?} = Content.fetch_doc_with_draft(ctx.type, ctx.id, @dataset)
@@ -140,7 +141,7 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
       assert offered?(view, "Publish")
     end
 
-    test "Discard draft opens its dialog inside the desk, and Cancel closes it", ctx do
+    test "Discard changes opens its dialog inside the desk, and Cancel closes it", ctx do
       {:ok, _} =
         Content.upsert_document(
           ctx.type,
@@ -153,9 +154,9 @@ defmodule BarkparkWeb.Studio.DeskEditorLifecycleTest do
       assert offered?(view, "Discard draft")
 
       BarkparkWeb.EditorPost.press(view, "discard-draft", %{})
-      assert has_element?(view, ~s([data-test-id="discard-draft-modal"]))
+      assert has_element?(view, ~s([data-desk-dialog="discard"]))
       render_click(view, "close-discard", %{})
-      refute has_element?(view, ~s([data-test-id="discard-draft-modal"]))
+      refute has_element?(view, ~s([data-desk-dialog="discard"]))
       assert title_shown?(view, "Life draft")
     end
 

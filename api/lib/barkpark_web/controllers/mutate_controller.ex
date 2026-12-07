@@ -14,6 +14,7 @@ defmodule BarkparkWeb.MutateController do
          {:ok, visibility} <- visibility_flag(conn.params["visibility"]),
          {:ok, restore} <- restore_flag(conn.params["restore"]),
          {:ok, mutations} <- apply_if_match_header(conn, mutations),
+         mutations = auto_array_keys(mutations, conn.params["autoGenerateArrayKeys"]),
          {:ok, scope, resolved} <- resolve_write_scope(conn) do
       opts =
         [source: :api, dry_run: dry_run, visibility: visibility, restore: restore] ++
@@ -29,6 +30,7 @@ defmodule BarkparkWeb.MutateController do
 
       case reader_checked(conn, mutations, dataset, opts) do
         {:ok, {tx_id, results}} ->
+          results = drop_documents(results, conn.params["returnDocuments"])
           body = %{transactionId: tx_id, results: results}
           body = if dry_run, do: Map.put(body, :dryRun, true), else: body
 
@@ -92,6 +94,30 @@ defmodule BarkparkWeb.MutateController do
   defp dry_run_flag(flag) when flag in [false, "false"], do: {:ok, false}
   defp dry_run_flag(other), do: {:error, {:invalid_dry_run, other}}
 
+  # `returnDocuments` (@sanity/client's flag), body field or query param. When
+  # false each result is only its id and operation, so a large batch does not
+  # answer with every rendered document. Anything else keeps the default.
+  @omit_document_flags [false, "false"]
+
+  defp drop_documents(results, flag) when flag in @omit_document_flags,
+    do: Enum.map(results, &Map.drop(&1, [:document, "document"]))
+
+  defp drop_documents(results, _flag), do: results
+
+  @doc false
+  def replay_body(%{params: %{"returnDocuments" => flag}}, body)
+      when flag in @omit_document_flags do
+    # A receipt from before returnDocuments was honored can still contain documents.
+    with {:ok, %{"results" => results} = response} when is_list(results) <- Jason.decode(body),
+         filtered when filtered != results <- drop_documents(results, flag) do
+      Jason.encode!(%{response | "results" => filtered})
+    else
+      _ -> body
+    end
+  end
+
+  def replay_body(_conn, body), do: body
+
   # `restore` (task-419052f535f92f4b), body field or query param, off by
   # default. `bp import` sends it so a created document is written as it was
   # exported: the writer adds no schema initial values, layout scaffold or
@@ -111,12 +137,54 @@ defmodule BarkparkWeb.MutateController do
   defp visibility_flag(v) when v in ["async", "deferred"], do: {:ok, :async}
   defp visibility_flag(other), do: {:error, {:invalid_visibility, other}}
 
+  # `autoGenerateArrayKeys` (@sanity/client's flag), body field or query param.
+  # When true, every keyless object in an array of a created document or of a
+  # patch's set/setIfMissing/insert/append/prepend value gets a random `_key`.
+  # A key the client sent stays; a scalar item is never keyed.
+  @keyed_doc_verbs ~w(create createOrReplace createIfNotExists)
+  @keyed_patch_ops ~w(set setIfMissing insert append prepend)
+
+  defp auto_array_keys(mutations, flag) when flag in [true, "true"],
+    do: Enum.map(mutations, &key_mutation/1)
+
+  defp auto_array_keys(mutations, _flag), do: mutations
+
+  defp key_mutation(%{} = mutation) do
+    Map.new(mutation, fn
+      {verb, %{} = doc} when verb in @keyed_doc_verbs ->
+        {verb, key_arrays(doc)}
+
+      {"patch", %{} = patch} ->
+        {"patch",
+         Map.new(patch, fn
+           {op, value} when op in @keyed_patch_ops -> {op, key_arrays(value)}
+           pair -> pair
+         end)}
+
+      pair ->
+        pair
+    end)
+  end
+
+  defp key_mutation(other), do: other
+
+  defp key_arrays(list) when is_list(list), do: Enum.map(list, &key_item/1)
+  defp key_arrays(%{} = map), do: Map.new(map, fn {k, v} -> {k, key_arrays(v)} end)
+  defp key_arrays(value), do: value
+
+  defp key_item(%{} = item), do: item |> key_arrays() |> Map.put_new_lazy("_key", &random_key/0)
+  defp key_item(value), do: key_arrays(value)
+
+  defp random_key, do: :crypto.strong_rand_bytes(6) |> Base.encode16(case: :lower)
+
   # A top-level body key the door does not read used to vanish without a
   # trace — that is how `dryRun` wrote for real before the door honoured it
   # (task-778e3617070bce11). Named in a non-fatal warning, never refused: a
   # 400 here could break clients that send harmless extras.
   # `transactionId`: @sanity/client sends its own; Barkpark mints the id.
-  @known_body_keys ~w(mutations dryRun visibility restore transactionId)
+  # `returnIds`: @sanity/client sends it; every result carries its id anyway.
+  @known_body_keys ~w(mutations dryRun visibility restore transactionId autoGenerateArrayKeys
+                       returnDocuments returnIds)
 
   defp warn_unknown_keys(%{} = body) do
     case body |> Map.keys() |> Enum.reject(&(&1 in @known_body_keys)) |> Enum.sort() do

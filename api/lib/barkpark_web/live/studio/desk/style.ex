@@ -120,6 +120,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .pane-item-chevron svg { width: 21px; height: 21px; }
       /* The rows' containing block: a row's sr-only words (position: absolute) must not escape the pane's scroll area and make the page scroll. */
       .dk .dk-rows { position: relative; padding: 0 12px 12px; }
+      .dk .list-rows[data-windowed] { overflow-anchor: none; }
       .dk .dk-row > .pane-item { box-sizing: border-box; display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 7px 8px; height: 33px; min-height: 33px; border: 0; border-radius: 3px; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); background: none; }
       .dk [data-pane-kind="list"] .dk-row > a.pane-item[data-desk-opens="doc"] { padding: 5px 8px; height: auto; min-height: 49px; }
       /* A row is selected, or loses the selection, in one frame. The Studio's 150 ms background transition (`.pane-item`) ran under a colour that changes at once: white words on a clear row for a frame, then a pale row. A click's dim (`.phx-click-loading`) is no answer here either: `bp-desk.js` selects the row and draws the pane it opens at once. */
@@ -379,9 +380,15 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       .dk .dk-doc > .pane-header .icon-btn:hover { background: var(--dk-head-hover); color: var(--dk-head-hover-fg); }
       .dk .dk-chips { display: flex; align-items: center; gap: 4px; min-width: 0; margin-right: auto; }
       .dk .dk-chips .p-avatars { display: inline-flex; align-items: center; flex: none; margin: 0 6px 0 0; }
-      .dk .dk-chips .p-avatar { box-sizing: border-box; width: 23px; height: 23px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; box-shadow: 0 0 0 2px var(--dk-bg); color: var(--dk-avatar-fg); font-size: 10px; font-weight: 600; line-height: 1; }
-      .dk .dk-chips .p-avatar + .p-avatar { margin-left: -6px; }
-      .dk .dk-chips .p-avatar.more { width: auto; min-width: 23px; padding: 0 6px; border-radius: 12px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: 0 0 0 2px var(--dk-bg), inset 0 0 0 1px var(--dk-border); font-weight: 500; }
+      .dk :is(.dk-chips, .dk-presence-layer) .p-avatar { box-sizing: border-box; width: 23px; height: 23px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; box-shadow: 0 0 0 2px var(--dk-bg); color: var(--dk-avatar-fg); font-size: 10px; font-weight: 600; line-height: 1; }
+      .dk :is(.dk-chips, .dk-presence-layer) .p-avatar + .p-avatar { margin-left: -6px; }
+      .dk :is(.dk-chips, .dk-presence-layer) .p-avatar.more { width: auto; min-width: 23px; padding: 0 6px; border-radius: 12px; background: var(--dk-bg); color: var(--dk-fg); box-shadow: 0 0 0 2px var(--dk-bg), inset 0 0 0 1px var(--dk-border); font-weight: 500; }
+      /* The others in this document (`bp-desk-presence.js`): avatars on their fields, and
+         TanStack's above/below hints. The layer is the origin the script places them from. */
+      .dk .dk-presence-layer { position: absolute; top: 0; left: 0; width: 0; height: 0; z-index: 5; }
+      .dk .dk-presence-layer .p-avatars { position: absolute; display: inline-flex; align-items: center; }
+      .dk .dk-presence-layer .presence-hint { position: absolute; transform: translateX(-50%); display: flex; align-items: center; gap: 4px; padding: 2px 8px 2px 6px; border: 0; border-radius: 12px; background: var(--dk-bg); box-shadow: var(--dk-popover-shadow); font: inherit; font-size: 12px; color: var(--dk-muted); cursor: pointer; white-space: nowrap; }
+      .dk .dk-presence-layer .presence-hint .p-avatars { position: static; }
       .dk .dk-chip { display: inline-flex; align-items: center; gap: 8px; min-width: 0; padding: 3px 10px; border-radius: 999px; font-size: 13px; line-height: 19px; font-weight: 500; white-space: nowrap; color: var(--dk-head-fg); box-shadow: inset 0 0 0 1px var(--dk-chip-ring); }
       .dk .dk-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .dk .dk-chip[data-selected] { color: var(--dk-chip-selected-fg); }
@@ -440,6 +447,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       }
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.BulkBar.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.SlugInUse.css()) %>
+      <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.FieldComments.css()) %>
     </style>
     """
   end

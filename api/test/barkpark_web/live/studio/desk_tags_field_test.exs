@@ -366,4 +366,19 @@ defmodule BarkparkWeb.Studio.DeskTagsFieldTest do
     enter(view, "x")
     assert eventually(fn -> stored(c)["tags"] == ["fixture", "t0", "x"] end)
   end
+
+  test "× on a chip holding a number or true removes it, by index or by what it shows" do
+    alias BarkparkWeb.Components.Fields.TagsField
+
+    assert TagsField.apply_op("remove_tag", ["a", 3, true], %{"value" => "3", "index" => "1"}) ==
+             ["a", true]
+
+    assert TagsField.apply_op("remove_tag", ["a", 3, true], %{"value" => "true"}) == ["a", 3]
+    assert TagsField.apply_op("remove_tag", [3, "x", 3], %{"value" => "3"}) == ["x", 3]
+
+    assert TagsField.apply_op("remove_tag", ["a", 3], %{"value" => "4", "index" => "1"}) == [
+             "a",
+             3
+           ]
+  end
 end

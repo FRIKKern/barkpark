@@ -28,6 +28,7 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { ARTIFACTS, loadThemes } from "./emit.mjs";
+import { barkuiSkins } from "./emit/barkui.mjs";
 import { srgbToOklch } from "./derive.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -45,6 +46,7 @@ function findChrome() {
 }
 
 // The Studio region's --bg for a skin and mode: the string the sheet must resolve to.
+// For a skin of BarkUI's own (no Studio theme), Studio's region is built here from its palette.
 function studioBg(themes) {
   const studio = ARTIFACTS.find((a) => a.path.endsWith("layouts/root.html.heex")).build(themes);
   const bg = (selector) => {
@@ -148,9 +150,11 @@ const skip = !chrome && !process.env.CI ? "no Chrome found; set BARKUI_CHROME to
 
 test("BarkUI sheet: the scheme reaches skins on any element, under both namings, and the system setting is the default", { skip }, async () => {
   assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");
-  const themes = loadThemes();
-  const [def, x] = themes.map((t) => t.name);
-  assert.ok(x, "needs a second skin besides the default");
+  // The default is BarkUI's first skin. The other is a Barkpark theme, so the
+  // cases can name it under Studio's data-bp-theme too.
+  const themes = barkuiSkins();
+  const def = themes[0].name, x = "ember";
+  assert.ok(loadThemes().some((t) => t.name === x), `${x} is not a shipped skin`);
   const want = studioBg(themes);
   // Control: the light and dark grounds must differ, or every case below passes on the wrong mode.
   for (const skin of [def, x]) assert.notEqual(want(skin, "light"), want(skin, "dark"), `${skin}: light and dark --bg are equal`);
@@ -188,7 +192,7 @@ function sheetValue(skin, name, mode) {
 
 test("BarkUI sheet: surfaces and depth nest inside skin, scheme and each other", { skip }, async () => {
   assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");
-  const def = loadThemes()[0].name, x = "ember";
+  const def = barkuiSkins()[0].name, x = "ember";
   assert.ok(loadThemes().some((t) => t.name === x), `${x} is not a shipped skin`);
   const P = '<i class="probe"></i>';
   const bg = (skin, s, mode) => sheetValue(skin, `--bark-${s}-background`, mode);
@@ -205,8 +209,8 @@ test("BarkUI sheet: surfaces and depth nest inside skin, scheme and each other",
       `<div data-surface="raised"><div data-surface="sunken">${P}</div></div>`, bg(x, "sunken", "light")],
     ["inverse band in a light page", { "data-color-scheme": "light" },
       `<section data-surface="inverse">${P}</section>`, bg(def, "inverse", "light"), fg(def, "inverse", "light")],
-    ["primary fill in a dark page", { "data-color-scheme": "dark", "data-skin": x },
-      `<div data-surface="primary">${P}</div>`, bg(x, "primary", "dark"), fg(x, "primary", "dark")],
+    ["inverse band under ember in a dark page", { "data-color-scheme": "dark", "data-skin": x },
+      `<div data-surface="inverse">${P}</div>`, bg(x, "inverse", "dark"), fg(x, "inverse", "dark")],
     ["a skin inside a surface starts on its own base", { "data-color-scheme": "light" },
       `<div data-surface="raised"><div data-skin="${x}">${P}</div></div>`, bg(x, "base", "light")],
     ["depth on a raised panel", { "data-color-scheme": "dark", "data-skin": x },

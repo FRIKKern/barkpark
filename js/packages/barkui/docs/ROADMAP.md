@@ -63,14 +63,14 @@ Done, in progress and open under each milestone, copied from the task board by `
 |---|---|---|---|---|
 | M0.5 | Proof round | 0 | 0 | 1 |
 | M1 | The map | 1 | 0 | 0 |
-| M2 | One skin everywhere | 53 | 0 | 47 |
-| Ready | The showroom and the first six parts | 1 | 0 | 2 |
+| M2 | One skin everywhere | 55 | 0 | 44 |
+| Ready | The showroom and the first six parts | 12 | 0 | 3 |
 | M3 | Editor menus and Barkdown's tree | 0 | 0 | 2 |
 | M4 | Blocks are parts | 0 | 0 | 1 |
 | M5 | Every app wears BarkUI | 0 | 0 | 1 |
 | M6 | Re-imagining | 0 | 0 | 1 |
 | Beside | Groundwork: every shared piece has one source | 1 | 0 | 3 |
 
-Read from the board; numbers last changed on 2026-11-27.
-<!-- stamp: 309102cccd5564ac -->
+Read from the board; numbers last changed on 2026-12-03.
+<!-- stamp: 7ecb25afddad0668 -->
 <!-- board:end -->

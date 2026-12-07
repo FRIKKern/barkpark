@@ -3,7 +3,9 @@
 #
 # Every cap below is BINDING. On overflow the remedy is documented in the
 # failure message: split to the owning contract/runbook or retire content —
-# never raise the cap.
+# never raise the cap. One owner-approved exception: README.md, raised from
+# 7400 to 24000 on 2026-12-01 ("Barkpark's README is the full front door,
+# Exact-style"); it carries the daily News block (up to ~4.3 KB) plus ~20%.
 #
 # bash 3.2 compatible (stock macOS): no associative arrays, no mapfile.
 #
@@ -1185,7 +1187,7 @@ docs/contracts/canonical-impl-markers.md 3000
 docs/contracts/sheets-engine.md 2600
 docs/contracts/document-graph-and-history.md 2600
 docs/contracts/media-http-envelope.md 2600
-README.md 7400
+README.md 24000
 docs/ops/PROD_OPS.md 6000
 docs/ops/merge-gates.md 64000
 docs/ops/branch-protection-and-overrides.md 10400

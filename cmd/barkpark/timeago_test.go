@@ -13,6 +13,7 @@ func TestTimeAgo(t *testing.T) {
 		want string
 	}{
 		{"zero", time.Time{}, ""},
+		{"seconds", now.Add(-10 * time.Second), "just now"},
 		{"minutes", now.Add(-5 * time.Minute), "5m ago"},
 		{"hours", now.Add(-3 * time.Hour), "3h ago"},
 		{"days", now.Add(-48 * time.Hour), "2d ago"},

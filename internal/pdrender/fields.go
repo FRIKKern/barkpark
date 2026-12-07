@@ -1,6 +1,7 @@
 package pdrender
 
 import (
+	"encoding/json"
 	"regexp"
 	"strconv"
 	"strings"
@@ -213,7 +214,7 @@ func (fieldReferenceRenderer) Render(b Block, ctx RenderCtx) []string {
 type fieldImageRenderer struct{}
 
 func (fieldImageRenderer) Render(b Block, ctx RenderCtx) []string {
-	value := sanitizeText(strings.TrimSpace(attrStr(b.Attrs, "value")))
+	value := sanitizeText(mediaFieldURL(b.Attrs["value"]))
 	label := attrStr(b.Attrs, "label")
 
 	var valueLine string
@@ -224,6 +225,31 @@ func (fieldImageRenderer) Render(b Block, ctx RenderCtx) []string {
 	}
 	out := []string{ctx.Theme.FieldLabel.Render(sanitizeText(label))}
 	return append(out, wrapLines(valueLine, ctx.Width)...)
+}
+
+// mediaFieldURL mirrors media_field_url in compose.ex: an image field stores a
+// bare URL (v1) or JSON {"url","assetId"} (v2). A string is trimmed; one that
+// starts with "{" and decodes to an object with a non-empty string url gives
+// that url, else the trimmed text. nil, a number or a bool reads as stringish
+// does; any other value (a map, a list) is empty, so it shows "No image".
+func mediaFieldURL(v any) string {
+	switch x := v.(type) {
+	case string:
+		trimmed := strings.TrimSpace(x)
+		if strings.HasPrefix(trimmed, "{") {
+			var m map[string]any
+			if json.Unmarshal([]byte(trimmed), &m) == nil {
+				if url, ok := m["url"].(string); ok && url != "" {
+					return url
+				}
+			}
+		}
+		return trimmed
+	case nil, bool, float64, int, int64:
+		return toStr(x)
+	default:
+		return ""
+	}
 }
 
 // field-number (B085) → the numeric `value` formatted with `strconv`'s

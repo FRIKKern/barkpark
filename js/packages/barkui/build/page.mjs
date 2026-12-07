@@ -2,7 +2,7 @@
 // arrive from dist/proof.json, written by the check. A light is on only when
 // the last run proved it for this exact part folder and foundation.
 /** The sheet's surfaces; the switch sets data-surface on every part's stage. */
-export const SURFACES = ['base', 'raised', 'sunken', 'primary', 'inverse']
+export const SURFACES = ['base', 'raised', 'sunken', 'inverse']
 
 export const LIGHTS = [
   ['pressed', 'Pressed by real keys'],
@@ -118,6 +118,7 @@ export function renderPage({ parts, proof, skins, foundation, uiSdkVersion }) {
     ${radios('scheme', 'Scheme', ['light', 'dark', 'system'], 'system')}
     ${radios('surface', 'Surface', SURFACES, 'base')}
     ${radios('width', 'Width', ['desktop', 'phone'], 'desktop')}
+    ${radios('corner', 'Corner', ['soft', 'stitch', 'round', 'square'], 'soft')}
   </form>
 </header>
 <div class="sr-body">

@@ -129,6 +129,10 @@ defmodule BarkparkWeb.Studio.Desk.UserMenu do
       %{role: role} when is_binary(role) and role != "" -> String.capitalize(role)
       _ -> nil
     end
+  rescue
+    DBConnection.ConnectionError -> nil
+    Postgrex.Error -> nil
+    Ecto.QueryError -> nil
   end
 
   defp role(_principal, _workspace), do: nil

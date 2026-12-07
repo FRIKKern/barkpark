@@ -15023,6 +15023,16 @@ msgstr ""
 msgid "Could not check which documents refer to them. Retry before unpublishing."
 msgstr ""
 
+#: lib/barkpark_web/live/studio/desk/bulk.ex
+#, elixir-autogen, elixir-format
+msgid "Could not check which documents have changes. Retry before publishing."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/bulk.ex
+#, elixir-autogen, elixir-format
+msgid "Could not check which documents are published. Retry before unpublishing."
+msgstr ""
+
 #: lib/barkpark_web/live/studio/desk/bulk_run.ex
 #, elixir-autogen, elixir-format
 msgid "The document is no longer there"
@@ -15297,6 +15307,16 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/help_menu.ex
 #, elixir-autogen, elixir-format
 msgid "Help and resources"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/help_menu.ex
+#, elixir-autogen, elixir-format
+msgid "Classic Studio"
+msgstr ""
+
+#: lib/barkpark_web/layouts/studio.html.heex
+#, elixir-autogen, elixir-format
+msgid "Try the new desk"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/user_menu.ex
@@ -15723,6 +15743,11 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
 #, elixir-autogen, elixir-format
 msgid "Go to previous task"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/tasks_panel.ex
+#, elixir-autogen, elixir-format
+msgid "Change status"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex
@@ -16178,4 +16203,206 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/paper.ex
 #, elixir-autogen, elixir-format
 msgid "Publish blocked — %{detail}"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "e.g. %{example}"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Not a valid date. Use the format %{format}."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish…"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule publish"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publish the draft of “%{title}” at this time."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Date and time (%{zone})"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Schedule"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Publishes %{date} %{time}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Cancel schedule"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a date and a time."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "Pick a time in the future."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "This document already has a scheduled publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "There is no draft to publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "You cannot schedule a publish."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The publish could not be scheduled."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/schedule_publish.ex
+#, elixir-autogen, elixir-format
+msgid "The schedule could not be cancelled."
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Open calendar"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select date"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Month"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to previous year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Go to next year"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Select time"
+msgstr ""
+
+#: lib/barkpark_web/components/fields/desk_datetime.ex
+#, elixir-autogen, elixir-format
+msgid "Set to current time"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Document unavailable"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "Not found"
+msgstr ""
+
+#: lib/barkpark_web/studio_locale.ex
+#, elixir-autogen, elixir-format
+msgid "The referenced document does not exist (ID: %{id}). You can either remove the reference or replace it with another document."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "Published %{ago}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_footer.ex
+#, elixir-autogen, elixir-format
+msgid "No unpublished changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/doc_menu.ex lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Discard changes?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/discard_dialog.ex
+#, elixir-autogen, elixir-format
+msgid "Are you sure you want to discard all changes since last published?"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "Details"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/toasts.ex
+#, elixir-autogen, elixir-format
+msgid "%{title} was published"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Add comment to %{field}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Open comments"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "View comment"
+msgid_plural "View comments"
+msgstr[0] ""
+msgstr[1] ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Send comment"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/field_comments.ex
+#, elixir-autogen, elixir-format
+msgid "Failed to send."
 msgstr ""

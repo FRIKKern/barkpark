@@ -324,6 +324,92 @@ defmodule Barkpark.Content.Revisions do
     |> owner_filtered(dataset, opts)
   end
 
+  @doc """
+  Document `id` as it was at its revision `rev` (Sanity's history API,
+  `?revision=`): `{:ok, revision, created_at}` or `{:error, :not_found}`.
+
+  Resolves through `get_revision_by_rev/3`, so its scope and owner rule hold.
+  The revision must be of `id`'s own twin: a `drafts.` id answers only the
+  draft's revisions (`status: "draft"`), a published id only the others.
+  `created_at` is the twin's oldest revision.
+  """
+  def document_at_rev(id, rev, dataset, opts \\ []) when is_binary(id) do
+    with {:ok, %Revision{} = r} <- get_revision_by_rev(rev, dataset, opts),
+         true <- r.doc_id == Content.published_id(id) and draft_row?(r) == Content.draft?(id) do
+      {:ok, r, created_at(id, r, dataset, opts)}
+    else
+      _ -> {:error, :not_found}
+    end
+  end
+
+  @doc """
+  Document `id` as it was at `at` (Sanity's history API, `?time=`): the newest
+  revision of `id`'s twin at or before `at`, as `{:ok, revision, created_at}`,
+  or `{:error, :not_found}` when the twin had no revision by then or its newest
+  one ended it (a delete; a discard or publish for a draft; an unpublish for a
+  published document).
+
+  A draft's revisions are the rows with `status: "draft"`, plus the `publish`
+  that ends it; a published document's are the others, plus the `unpublish`
+  that ends it. BPML push rows are skipped, as by `get_revision_by_rev/3`.
+  """
+  def document_at_time(id, %DateTime{} = at, dataset, opts \\ []) when is_binary(id) do
+    id
+    |> twin_revisions(dataset, opts)
+    |> where([r], r.inserted_at <= ^at)
+    |> order_by([r], desc: r.inserted_at, desc: r.id)
+    |> limit(1)
+    |> Repo.one()
+    |> present_in(Content.draft?(id))
+    |> owner_filtered(dataset, opts)
+    |> case do
+      {:ok, r} -> {:ok, r, created_at(id, r, dataset, opts)}
+      error -> error
+    end
+  end
+
+  defp created_at(id, %Revision{inserted_at: at}, dataset, opts) do
+    id
+    |> twin_revisions(dataset, opts)
+    |> where([r], r.inserted_at <= ^at)
+    |> select([r], min(r.inserted_at))
+    |> Repo.one()
+  end
+
+  defp twin_revisions(id, dataset, opts) do
+    workspace_id = Keyword.get(opts, :workspace_id)
+    project_id = Keyword.get(opts, :project_id)
+
+    Revision
+    |> where([r], r.doc_id == ^Content.published_id(id))
+    |> where([r], is_nil(r.action) or r.action not in ^PushRevision.actions())
+    |> of_twin(Content.draft?(id))
+    |> scope_to_dataset(dataset, opts)
+    # global-read: same dataset, workspace and grant clauses as get_revision_by_rev/3; one document's history
+    |> scope_to_workspace_or_global(workspace_id, project_id)
+    |> maybe_scope_to_grants(opts)
+  end
+
+  defp of_twin(query, true),
+    do: where(query, [r], r.status == "draft" or r.action == "publish")
+
+  defp of_twin(query, false),
+    do:
+      where(
+        query,
+        [r],
+        is_nil(r.status) or r.status != "draft" or r.action == "unpublish"
+      )
+
+  defp draft_row?(%Revision{status: status}), do: status == "draft"
+
+  @draft_ends ~w(delete discardDraft publish)
+  @published_ends ~w(delete unpublish)
+
+  defp present_in(%Revision{action: action}, true) when action in @draft_ends, do: nil
+  defp present_in(%Revision{action: action}, false) when action in @published_ends, do: nil
+  defp present_in(rev, _draft?), do: rev
+
   # ── The owner rule on history (OWNER RULING 2026-10-03 #9) ─────────────────
   #
   # A revision carries no `owner_id`, so on an `owner_scoped` type its

@@ -406,6 +406,26 @@ defmodule BarkparkWeb.Studio.DeskListSearchTest do
     assert rows_become(view, ["Zephyr far"]) == ["Zephyr far"], "J24: search reads the whole list"
   end
 
+  test "a hyphenated query ranks the title holding both words first" do
+    old = ~U[2026-01-01 00:00:00Z]
+    new = ~U[2026-06-01 00:00:00Z]
+
+    hits = [
+      %{title: "Postkasse", updated: new},
+      %{title: "E-post rutiner", updated: old}
+    ]
+
+    assert Enum.map(BarkparkWeb.Studio.Desk.ListSearch.rank(hits, "e-post"), & &1.title) ==
+             ["E-post rutiner", "Postkasse"]
+
+    # Whitespace still splits words as before.
+    assert Enum.map(BarkparkWeb.Studio.Desk.ListSearch.rank(hits, "e post"), & &1.title) ==
+             ["E-post rutiner", "Postkasse"]
+
+    assert Enum.map(BarkparkWeb.Studio.Desk.ListSearch.rank(hits, "post"), & &1.title) ==
+             ["Postkasse", "E-post rutiner"]
+  end
+
   test "a save by someone else keeps the list searched", %{conn: conn, base: base} do
     view = open(conn, base)
     type_in(view, "beta")

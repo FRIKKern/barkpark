@@ -4,15 +4,17 @@ name: ci
 # REAL web/ gate: typecheck + the node --test unit suite + lint.
 #
 # Jobs:
-#   0. changes      — the DISPATCHER. Always runs. Computes the changed-path set
-#                     and emits the one boolean the expensive jobs are gated on.
-#   1. path-escape  — the path ratchet + its harness. Unfiltered, blocking.
-#   1b. golden-rule-8-guard — selftest for the LOCAL post-checkout observer of
-#                     Golden Rule 8. Unfiltered; not in the required set.
-#   2. lighthouse   — Lighthouse CI. Gated on the web path set. continue-on-error,
-#                     and therefore deliberately OUTSIDE the aggregator (below).
-#   3. web-checks   — typecheck + unit tests + lint. Gated on the web path set.
-#   4. web-gate     — the AGGREGATOR. The one name that should be REQUIRED.
+#   web-gate — ONE job, published as `Web gate`, the AGGREGATOR and the one
+#              name that should be REQUIRED. Its steps, in order: the
+#              DISPATCHER (`sets`, always runs, computes the changed-path set),
+#              the path ratchet + its harness (unfiltered, blocking), the web
+#              checks (typecheck + unit tests + lint, gated on the web path
+#              set), Lighthouse CI (gated on the same set, continue-on-error,
+#              and therefore deliberately NOT judged), and `Decide`.
+#              These were five jobs until the CI fold (task-71872f03e2739f61);
+#              see the job's own header for why and what did not change.
+#   (moved) the Golden Rule 8 observer selftest runs as steps of pr-meta.yml's
+#              `PR meta gates` job since 2026-12-06, on every PR and every main push.
 #
 # ── THE SKIP SHIM (transplanted from cloud.yml / console-harness.yml) ────────
 #
@@ -102,38 +104,65 @@ on:
       - ".github/workflows/ci.yml"
 
 concurrency:
-  group: ci-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # main-collapse: harness-ok - publishes no context in
+  # .github/required-checks.json's required set, deploys nothing, watches
+  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
+  # reached 116 queued runs and starved every other repo). Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. Only
+  # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
+  # (run_id), so a merge never evicts a nightly or a hand-started run. The long
+  # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
+  group: ci-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
   # Cancel superseded PR runs, but NEVER cancel main: fast push cadence
   # otherwise starves the suite (2026-06-10: 19 consecutive main runs
   # cancelled, zero completions all day). Queued main runs collapse to one.
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  changes:
-    # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
-    # event, always, so the jobs behind it always have a defined answer.
+  web-gate:
+    # ── ONE JOB, THE AGGREGATOR'S NAME (the CI fold, task-71872f03e2739f61) ──
     #
-    # It never emits `false` when it cannot tell. On an unresolvable base, a
-    # base with no common ancestor, or an uninterpretable verdict it FAILS; on
-    # an empty diff — rare but legal — it dispatches TRUE. That polarity is the
-    # whole point: a dispatcher that "couldn't tell" and emitted false would
-    # skip the web suite and publish a green required context.
-    # Never a silent false: fail, or run everything.
-    name: Dispatch (web paths)
+    # This workflow used to be five jobs on a web PR and three on every other
+    # PR: the dispatcher, the path-escape ratchet, the web checks, Lighthouse
+    # and the `Web gate` aggregator. The repo runs on a fixed pool of hosted
+    # runner slots and a job waits 15-35 minutes for one, so every job is a
+    # slot and a queue wait of its own. They are now STEPS of this one job,
+    # which publishes the same `Web gate` name. Nothing stopped running:
+    #
+    #   * the DISPATCHER is the `sets` step below, byte-for-byte the body the
+    #     `changes` job ran. It still reads the PR HEAD (D34), from its own
+    #     checkout in `.dispatch/`, and that checkout is deleted before the
+    #     merge-ref checkout the checks run on;
+    #   * the PATH-ESCAPE RATCHET is two steps, still unfiltered: they run on
+    #     every head, whatever the dispatcher said, and even when it failed;
+    #   * the WEB CHECKS are steps gated on `steps.sets.outputs.web`;
+    #   * LIGHTHOUSE is steps gated the same way, each `continue-on-error`, so
+    #     it stays non-blocking exactly as the job-level flag made it. A red
+    #     Lighthouse step is named in a ::warning:: by the Decide step;
+    #   * the AGGREGATOR is the last step, `Decide`, which judges every step
+    #     OUTCOME exactly as it judged every upstream job result.
+    #
+    # Every step after the dispatcher carries `!cancelled()`, so one failure
+    # does not hide the next: a red ratchet still lets the web suite run, and
+    # the job still fails on any step that failed. `outcome` is read, never
+    # `conclusion`: `outcome` is the step's own result before
+    # continue-on-error, the one value continue-on-error cannot launder.
+    name: Web gate
     runs-on: ubuntu-latest
-    outputs:
-      web: ${{ steps.sets.outputs.web }}
     steps:
-      - uses: actions/checkout@v7
+      # THE DISPATCHER'S CHECKOUT — the PR HEAD, not the merge ref. With no
+      # `ref:`, checkout lands on `refs/pull/N/merge` — a commit that already
+      # contains main's advance — while `pull_request.base.sha` LAGS the base
+      # branch tip. The three-dot diff below then sweeps in every commit main
+      # gained since that stale base, and a one-file PR dispatches as if it
+      # touched ten (honest-gates D34). Pinning the head sha makes the diff
+      # describe THIS PR. In `.dispatch/` and deleted after the verdict, so the
+      # checks below still test the MERGED result from their own checkout.
+      - name: Check out the PR head for the dispatcher
+        uses: actions/checkout@v7
         with:
-          # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
-          # `refs/pull/N/merge` — a commit that already contains main's advance
-          # — while `pull_request.base.sha` LAGS the base branch tip. The
-          # three-dot diff below then sweeps in every commit main gained since
-          # that stale base, and a one-file PR dispatches as if it touched ten
-          # (honest-gates D34). Pinning the head sha makes the diff describe
-          # THIS PR. This job ONLY: every other job here keeps the merge ref,
-          # because they must test the merged result.
+          path: .dispatch
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           # FULL HISTORY, BLOBLESS — two ORTHOGONAL axes, both needed. A
           # three-dot diff resolves a MERGE BASE, and a shallow clone has none
@@ -146,8 +175,18 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
+      # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
+      # event, always, so the steps behind it always have a defined answer.
+      #
+      # It never emits `false` when it cannot tell. On an unresolvable base, a
+      # base with no common ancestor, or an uninterpretable verdict it FAILS; on
+      # an empty diff — rare but legal — it dispatches TRUE. That polarity is the
+      # whole point: a dispatcher that "couldn't tell" and emitted false would
+      # skip the web suite and publish a green context.
+      # Never a silent false: fail, or run everything.
       - id: sets
         name: Compute the changed-path set
+        working-directory: .dispatch
         run: |
           set -euo pipefail
 
@@ -262,8 +301,8 @@ jobs:
           # no such file — says THIS STEP could not measure the question, not
           # that the answer is no. So "could not tell" dispatches TRUE and prints
           # a ::warning:: naming the skew. This does NOT hide a broken script:
-          # the `path-escape` job below is DELIBERATELY UNFILTERED, runs
-          # `--selftest` and the ratchet off the merge ref on every PR, and reds
+          # the path-escape steps below are DELIBERATELY UNFILTERED, run
+          # `--selftest` and the ratchet off the merge ref on every PR, and red
           # the same aggregator.
           #
           # A file redirect, never a pipe: `--match` answers through `grep -Eq`,
@@ -315,87 +354,48 @@ jobs:
           echo "verdict: web=${web}"
           echo "web=${web}" >> "$GITHUB_OUTPUT"
 
-  path-escape:
-    # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher. This
-    # job proves the dispatcher's path set still covers everything the web gate
-    # reads, so gating it on that same set would let it go dark exactly when it
-    # is needed (honest-gates D26: a harness nobody runs is not a ratchet). It
-    # costs a few seconds of bash and python.
-    name: Web path-escape ratchet
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        id: setup
+      # The verdict is in $GITHUB_OUTPUT; the head checkout has done its job.
+      # Deleted so nothing below can read the head where it means the merge
+      # result, and so the merge-ref checkout starts from an empty workspace.
+      - name: Drop the dispatcher checkout
+        if: always()
+        run: rm -rf .dispatch
 
+      # THE MERGE REF — every step below tests the merged result.
+      - name: Checkout
+        id: setup
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@v7
+
+      # ── THE PATH-ESCAPE RATCHET (was the `path-escape` job) ──────────────
+      # DELIBERATELY UNFILTERED — no dispatcher gate. These steps prove the
+      # dispatcher's path set still covers everything the web gate reads, so
+      # gating them on that same set would let them go dark exactly when they
+      # are needed (honest-gates D26: a harness nobody runs is not a ratchet).
+      # They cost a few seconds of bash and python.
+      #
       # Harness FIRST, subject second — the house selftest-first idiom. A gate
       # that cannot be shown to fail is not evidence that nothing failed.
       - name: Harness (the ratchet must be able to fail)
+        id: escape_selftest
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/web-path-escape-check.sh --selftest
 
       - name: Every cross-tree read of the web gate is dispatched on
+        id: escape
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/web-path-escape-check.sh
 
-  golden-rule-8-guard:
-    # DELIBERATELY UNFILTERED, like path-escape above. The subject is a LOCAL
-    # git hook: CI can never observe the violation it watches for (a branch
-    # switch in someone's working copy produces no ref on origin), so the only
-    # thing CI can honestly assert is that the observer still works. That is
-    # exactly the selftest — and a harness nobody runs is not a ratchet.
-    #
-    # NOT in the required set (.github/required-checks.json names only Cloud
-    # gate / Console gate / Elixir gate / PR references an active task), so this
-    # reds its own check run and cannot block a merge.
-    name: Golden Rule 8 observer (selftest)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      # 12 arms in one temp repo: 5 that must FIRE on a branch switch in a
-      # primary checkout (switch / checkout / -b / detached / `git -C`), and 7
-      # that must stay QUIET (worktree add, switches inside a linked worktree,
-      # file checkouts, a re-checkout of main, an unrelated clone). The quiet
-      # arms are the load-bearing ones: a guard that shouts at legitimate work
-      # gets deleted by the next agent, and then it guards nothing.
-      - name: The observer must be able to fire, and must stay quiet otherwise
-        run: bash scripts/main-checkout-branch-guard.sh --selftest
-
-      # The shim must actually reach the guard. A hook that silently exits 0
-      # because it cannot find its script is the quietest possible failure.
-      - name: The .githooks/post-checkout shim resolves to the guard
-        run: |
-          set -euo pipefail
-          test -x .githooks/post-checkout
-          test -x scripts/main-checkout-branch-guard.sh
-          grep -q 'main-checkout-branch-guard.sh' .githooks/post-checkout
-          echo "shim -> guard: OK"
-
-  lighthouse:
-    # Lighthouse against the built web/ app. STILL fail-soft
-    # (continue-on-error: true) — scores are runner-noise sensitive and
-    # lighthouserc.json's assertions are `warn`.
-    #
-    # GATED, BUT NOT AGGREGATED. It carries `continue-on-error: true`, and a
-    # continue-on-error job that exits 1 renders a RED check run while
-    # `needs.<job>.result` reads `success` — measured on a throwaway probe repo
-    # and pinned by scripts/security-gate-shape.test.sh. `success` does not
-    # decompose, so a continue-on-error job inside `web-gate`'s `needs` would
-    # launder its own red into a green gate, unfalsifiably. It is therefore
-    # deliberately ABSENT from that needs set. The job-level `if:` below is
-    # still required: without the workflow-level paths filter this job would
-    # otherwise pay a full Next build on every PR in the repo.
-    name: Lighthouse CI — web/
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
-    continue-on-error: true
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
+      # ── THE WEB CHECKS (was `web/ typecheck + unit tests + lint`) ────────
+      # Real gate (NOT continue-on-error): typecheck + the node --test unit
+      # suite + lint for web/. Before this, web/'s 100+ pure-logic tests and its
+      # types only ran locally / at Vercel build — a broken test or type error
+      # could reach main unnoticed. Node 22 is needed: the suite is `node
+      # --test` over `.ts` files, which relies on type-stripping (default-on
+      # since Node 22.18). Every step is gated on the dispatcher's `web` output.
       - name: Detect web app presence
         id: detect
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
         run: |
           if [ -d web ] && [ -f web/package.json ]; then
             echo "present=true" >> "$GITHUB_OUTPUT"
@@ -403,26 +403,26 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # REFUSE, NEVER ECHO-AND-SUCCEED. This step used to be
-      # `echo "web/ not found — Lighthouse job skipped."` with every real step
-      # gated on `present == 'true'`, so an absent web/ concluded SUCCESS having
-      # measured nothing. The dispatcher said this diff touches the web path
-      # set; a missing web/ therefore contradicts the verdict this job runs on.
+      # REFUSE BY NAME, never echo-and-succeed. This step used to read
+      # `echo "web/ not found — web-checks skipped."` while every real step
+      # carried `if: steps.detect.outputs.present == 'true'`, so an absent web/
+      # concluded SUCCESS having typechecked, tested and linted nothing. The
+      # dispatcher said this diff touches the web path set; a missing web/
+      # contradicts the verdict these steps run on.
       - name: Refuse — dispatched on web paths but web/ is absent
-        if: steps.detect.outputs.present != 'true'
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' && steps.detect.outputs.present != 'true' }}
         run: |
-          echo "::error::Lighthouse CI — web/: the dispatcher resolved web=true for this head, but web/ or web/package.json does not exist. Refusing to conclude success having measured nothing. If web/ was retired, retire this workflow's jobs and their path set in the same commit."
+          echo "::error::Web gate: the dispatcher resolved web=true for this head, but web/ or web/package.json does not exist. Refusing to conclude success having typechecked nothing. If web/ was retired, retire these steps and their path set (scripts/web-path-escape-check.sh) in the same commit."
           exit 1
 
-      # Every step below is UNGATED on purpose. Steps run in order and a failed
-      # step aborts the job, so the refusal above is the only guard needed — and
-      # a guard that cannot be silently satisfied by a missing tree.
       - name: Install pnpm
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
         uses: pnpm/action-setup@v4
         with:
           version: 9
 
       - name: Setup Node (pnpm store cached on the lockfile)
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
         uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -432,34 +432,73 @@ jobs:
             js/pnpm-lock.yaml
             web/pnpm-lock.yaml
 
-      # web's `@barkpark/core` is a file: link whose dist must exist before the
-      # Next build can resolve it. Without this the build errors ("Can't resolve
-      # '@barkpark/core'") and Lighthouse never runs — it had been silently dead
-      # (continue-on-error). Build core first, then install web/ so the link
-      # points at the built package.
+      # web depends on `@barkpark/core` via a `file:../js/packages/core` link,
+      # whose dist must exist for the app to typecheck / for core-importing test
+      # modules (e.g. lib/papers.ts) to load, and for the Lighthouse build to
+      # resolve it. Build it first from the js/ workspace, then install web/ so
+      # the link resolves to the built package.
       - name: Build @barkpark/core (web's linked dependency)
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
         working-directory: js
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter @barkpark/core build
 
-      # web's canonical PortableDoc reader is a `file:../js/packages/react` link
-      # (document-detail.tsx / paper-editor-doc.tsx), so its dist must exist for
-      # the Next build to resolve `@barkpark/react`. Built AFTER core because
-      # react's DTS build imports core's declarations.
+      # web's canonical PortableDoc reader (`@barkpark/react`) is a file: link
+      # whose dist must exist for the app to typecheck and for the renderer-import
+      # test modules (section-grid-render / component-golden-parity) to load
+      # `renderPortableDocument`. Built AFTER core (react's DTS imports core).
       - name: Build @barkpark/react (web's linked dependency)
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
         working-directory: js
         run: pnpm --filter @barkpark/react build
 
       - name: Install web/ deps
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
         working-directory: web
         run: pnpm install --frozen-lockfile
 
-      - name: Build web/
+      - name: Typecheck
+        id: typecheck
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
+        working-directory: web
+        run: pnpm run typecheck
+
+      - name: Unit tests
+        id: unit
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
+        working-directory: web
+        run: pnpm run test
+
+      - name: Lint
+        id: lint
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
+        working-directory: web
+        run: pnpm run lint
+
+      # ── LIGHTHOUSE CI — web/ (was its own job) ───────────────────────────
+      # Lighthouse against the built web/ app. STILL fail-soft: every step
+      # carries `continue-on-error: true` — scores are runner-noise sensitive
+      # and lighthouserc.json's assertions are `warn`. It reuses the pnpm
+      # store, the built core/react and the installed web/ deps from the steps
+      # above instead of paying for its own runner and its own setup.
+      #
+      # NOT JUDGED, ON PURPOSE. It is bound to nothing in Decide, so a
+      # Lighthouse red can never red `Web gate`; the step after these names it
+      # in a ::warning:: instead, which reaches the check-run annotations. If
+      # it ever loses continue-on-error it must gain a `decide` call in Decide
+      # in the same commit.
+      - name: Lighthouse CI — web/ (build)
+        id: lh_build
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' }}
+        continue-on-error: true
         working-directory: web
         run: pnpm run build
 
-      - name: Start web/ (background)
+      - name: Lighthouse CI — web/ (start, background)
+        id: lh_start
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' && steps.lh_build.outcome == 'success' }}
+        continue-on-error: true
         working-directory: web
         run: |
           pnpm run start &
@@ -475,18 +514,23 @@ jobs:
           echo "web server did not start within 120s"
           exit 1
 
-      - name: Run Lighthouse CI
+      - name: Lighthouse CI — web/ (run)
+        id: lh_run
+        if: ${{ !cancelled() && steps.sets.outputs.web == 'true' && steps.lh_start.outcome == 'success' }}
+        continue-on-error: true
         run: pnpm dlx @lhci/cli@latest autorun --config=./lighthouserc.json
 
-      - name: Stop web/
-        if: always()
+      - name: Lighthouse CI — web/ (stop)
+        if: ${{ always() && steps.sets.outputs.web == 'true' }}
+        continue-on-error: true
         run: |
           if [ -f /tmp/web.pid ]; then
             kill "$(cat /tmp/web.pid)" 2>/dev/null || true
           fi
 
-      - name: Upload Lighthouse artifact
-        if: always()
+      - name: Lighthouse CI — web/ (upload artifact)
+        if: ${{ always() && steps.sets.outputs.web == 'true' }}
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: lighthouse-report
@@ -496,149 +540,49 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  # Real gate (NOT continue-on-error): typecheck + the node --test unit suite +
-  # lint for web/. Before this, web/'s 100+ pure-logic tests and its types only
-  # ran locally / at Vercel build — a broken test or type error could land on
-  # main unnoticed. Node 22 is required: the suite is `node --test` over `.ts`
-  # files, which relies on type-stripping (default-on since Node 22.18).
-  #
-  # THE NAME IS FROZEN. `web/ typecheck + unit tests + lint` already has a row
-  # in .github/required-checks.json's `.exclusions`; renaming it would orphan
-  # that row and, once `Web gate` is registered, change a name a reader tracks.
-  # This job is gated by the dispatcher and JUDGED by `web-gate`; it is never
-  # the name to register (a leaf can be legitimately skipped).
-  web-checks:
-    name: web/ typecheck + unit tests + lint
-    needs: changes
-    if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+      # A red Lighthouse step is SAID, where an API can read it, and changes
+      # nothing: it is advisory (see above).
+      - name: Lighthouse CI — web/ (name a non-blocking red)
+        if: ${{ always() && (steps.lh_build.outcome == 'failure' || steps.lh_start.outcome == 'failure' || steps.lh_run.outcome == 'failure') }}
+        run: echo "::warning title=Lighthouse CI — web/ failed (non-blocking)::A Lighthouse step failed. Lighthouse is advisory and does not change Web gate. Read the Lighthouse steps in this job's log."
 
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Detect web app presence
-        id: detect
-        run: |
-          if [ -d web ] && [ -f web/package.json ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      # ── THE VACUOUS GREEN THIS SLICE EXISTS TO REMOVE (defect 2) ──────────
-      # This step used to read `echo "web/ not found — web-checks skipped."`,
-      # and it was the job's ONLY ungated step: all eight real steps carried
-      # `if: steps.detect.outputs.present == 'true'`. With web/ absent the job
-      # therefore concluded SUCCESS having typechecked, tested and linted
-      # nothing — a green identical to a full pass. Dormant on main only because
-      # web/ exists there; a green whose correctness rests on a tree still being
-      # present is not a gate.
+      # ── THE AGGREGATOR — the one name that should carry branch protection ──
       #
-      # REFUSE BY NAME instead. And note the pairing: without it, registering
-      # `Web gate` would simply relocate the vacuity from "web/ absent" to
-      # "web/ untouched", which is why the two halves land together.
-      - name: Refuse — dispatched on web paths but web/ is absent
-        if: steps.detect.outputs.present != 'true'
-        run: |
-          echo "::error::web/ typecheck + unit tests + lint: the dispatcher resolved web=true for this head, but web/ or web/package.json does not exist. Refusing to conclude success having typechecked nothing. If web/ was retired, retire this job and its path set (scripts/web-path-escape-check.sh) in the same commit."
-          exit 1
-
-      # Every step below is UNGATED on purpose: steps run in order and a failed
-      # step aborts the job, so the refusal above already stops an absent-web/
-      # run. A `present == 'true'` guard on each step is what made the whole job
-      # skippable into a green.
-      - name: Install pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
-
-      - name: Setup Node (pnpm store cached on the lockfile)
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-          # cache: pnpm needs pnpm on PATH first, hence pnpm/action-setup runs above
-          cache: pnpm
-          cache-dependency-path: |
-            js/pnpm-lock.yaml
-            web/pnpm-lock.yaml
-
-      # web depends on `@barkpark/core` via a `file:../js/packages/core` link,
-      # whose dist must exist for the app to typecheck / for core-importing test
-      # modules (e.g. lib/papers.ts) to load. Build it first from the js/
-      # workspace, then install web/ so the link resolves to the built package.
-      - name: Build @barkpark/core (web's linked dependency)
-        working-directory: js
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm --filter @barkpark/core build
-
-      # web's canonical PortableDoc reader (`@barkpark/react`) is a file: link
-      # whose dist must exist for the app to typecheck and for the renderer-import
-      # test modules (section-grid-render / component-golden-parity) to load
-      # `renderPortableDocument`. Built AFTER core (react's DTS imports core).
-      - name: Build @barkpark/react (web's linked dependency)
-        working-directory: js
-        run: pnpm --filter @barkpark/react build
-
-      - name: Install web/ deps
-        working-directory: web
-        run: pnpm install --frozen-lockfile
-
-      - name: Typecheck
-        working-directory: web
-        run: pnpm run typecheck
-
-      - name: Unit tests
-        working-directory: web
-        run: pnpm run test
-
-      - name: Lint
-        working-directory: web
-        run: pnpm run lint
-
-  web-gate:
-    # ── THE AGGREGATOR — the one name that should carry branch protection ──
-    #
-    # Deliberate shape, every part of it load-bearing, ported from cloud.yml's
-    # `cloud-gate` because the hazards are identical:
-    #
-    #   * NO `strategy.matrix`. The published check-run name is then exactly the
-    #     `name:` string below — a constant. A matrixed leaf publishes either the
-    #     matrix tuple or, if it never STARTED, the literal uninterpolated
-    #     `${{ matrix.x }}` (D20). That is also why this is a NEW job and never a
-    #     rename of a leaf.
-    #
-    #   * `if: always()`. Without it this job would itself be `skipped` whenever
-    #     an upstream failed — publishing a PASSING context out of a failed run.
-    #
-    #   * It ASSERTS on every upstream result instead of echoing them.
-    #     `if: always()` buys the right to decide; it does not decide. A probe
-    #     aggregator that merely printed `needs.will-fail.result` reported
-    #     `success`, and a PR merged through it (honest-gates D19).
-    #
-    #   * `lighthouse` is NOT in `needs`, and that is the ONE exception a reader
-    #     must not "fix": it carries `continue-on-error: true`, whose red reads
-    #     back as `success` (see that job's own note). A job whose failure is
-    #     invisible cannot be judged, so it is not judged. If it ever loses
-    #     continue-on-error, it must be ADDED here in the same commit — and then
-    #     `decide` below gets a fourth call.
-    #
-    # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
-    # dispatcher output that gated that job was literally 'false'. Everything
-    # else — `failure`, `cancelled`, an unrecognised value, an empty string —
-    # is a FAILURE, including a failure of the dispatcher itself.
-    name: Web gate
-    if: always()
-    needs: [changes, web-checks, path-escape]
-    runs-on: ubuntu-latest
-    steps:
+      # Deliberate shape, every part of it load-bearing, ported from cloud.yml's
+      # `cloud-gate` because the hazards are identical:
+      #
+      #   * NO `strategy.matrix` on this job. The published check-run name is
+      #     then exactly the job's `name:` — a constant. A matrixed job
+      #     publishes either the matrix tuple or, if it never STARTED, the
+      #     literal uninterpolated `${{ matrix.x }}` (D20).
+      #
+      #   * `if: always()`. Without it this step would be skipped whenever an
+      #     earlier step failed, and its fail-closed reading of a skip would be
+      #     skipped with it.
+      #
+      #   * It ASSERTS on every step outcome instead of echoing them.
+      #     `if: always()` buys the right to decide; it does not decide. A probe
+      #     aggregator that merely printed `needs.will-fail.result` reported
+      #     `success`, and a PR merged through it (honest-gates D19).
+      #
+      #   * Lighthouse is NOT judged, and that is the ONE exception a reader
+      #     must not "fix": it is continue-on-error (see its steps).
+      #
+      # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
+      # dispatcher output that gated that step was literally 'false'. Everything
+      # else — `failure`, `cancelled`, an unrecognised value, an empty string —
+      # is a FAILURE, including a failure of the dispatcher itself.
       - name: Decide (fail-closed over every upstream result)
+        id: decide
+        if: always()
         env:
-          R_CHANGES: ${{ needs.changes.result }}
-          R_WEB: ${{ needs.web-checks.result }}
-          R_ESCAPE: ${{ needs.path-escape.result }}
-          O_WEB: ${{ needs.changes.outputs.web }}
+          R_CHANGES: ${{ steps.sets.outcome }}
+          R_HARNESS: ${{ steps.escape_selftest.outcome }}
+          R_ESCAPE: ${{ steps.escape.outcome }}
+          R_TYPECHECK: ${{ steps.typecheck.outcome }}
+          R_UNIT: ${{ steps.unit.outcome }}
+          R_LINT: ${{ steps.lint.outcome }}
+          O_WEB: ${{ steps.sets.outputs.web }}
         run: |
           set -euo pipefail
 
@@ -648,26 +592,26 @@ jobs:
           bad=0
 
           # ── D770/D771 — `bad` SAYS THAT something is wrong, never WHICH ───
-          # The step LOG names the offending job; the `::error::` is the ONLY
+          # The step LOG names the offending step; the `::error::` is the ONLY
           # line the check-run API carries, and so the only line a human at the
           # merge button ever reads. `bad` is a bit; this is the set behind it,
           # appended at EVERY `bad=1` site so it can never disagree with the
           # verdict. DERIVED from `${job}`, never hardcoded. Comma-joined, not
-          # space-joined: job names contain spaces.
+          # space-joined: step labels contain spaces.
           reds=""
 
           # ── D377 tally: did anything SUBSTANTIVE actually run? ────────────
           # `bad` answers "is anything wrong"; it cannot answer "was anything
-          # tested". Only PATH-GATED jobs count: the dispatcher and the ratchet
+          # tested". Only PATH-GATED steps count: the dispatcher and the ratchet
           # carry the gate value NEVER and run on every head, so they are
           # present in a "nothing ran" run exactly as in a full one and can
           # distinguish nothing.
           dispatched=0
           not_dispatched=""
 
-          # decide <job-name> <result> <gate-value>
-          #   gate-value is the dispatcher output that gated the job, or the
-          #   literal string NEVER for jobs that must always run. A skip is
+          # decide <label> <outcome> <gate-value>
+          #   gate-value is the dispatcher output that gated the step, or the
+          #   literal string NEVER for steps that must always run. A skip is
           #   accepted only against a gate-value of exactly 'false'.
           decide() {
             local job="$1" result="$2" gate="$3"
@@ -680,8 +624,8 @@ jobs:
                   echo "  ok      ${job}: skipped — dispatcher said this path set was not touched (gate='false')"
                 else
                   echo "  FAIL    ${job}: skipped, but its gate is '${gate}', not 'false'."
-                  echo "          A skip here does NOT mean 'not needed'. It means the job never ran —"
-                  echo "          most often because an upstream FAILED. Refusing to green a gate on it."
+                  echo "          A skip here does NOT mean 'not needed'. It means the step never ran —"
+                  echo "          most often because an earlier step FAILED. Refusing to green a gate on it."
                   bad=1
                   reds="${reds:+${reds}, }${job}"
                 fi
@@ -692,19 +636,19 @@ jobs:
                 reds="${reds:+${reds}, }${job}"
                 ;;
               '')
-                echo "  FAIL    ${job}: EMPTY result — this job is not in the aggregator's needs set,"
+                echo "  FAIL    ${job}: EMPTY outcome — this step is not bound in Decide's env,"
                 echo "          or the run object is malformed. Cannot tell, therefore red."
                 bad=1
                 reds="${reds:+${reds}, }${job}"
                 ;;
               *)
-                echo "  FAIL    ${job}: unrecognised result '${result}'. Cannot tell, therefore red."
+                echo "  FAIL    ${job}: unrecognised outcome '${result}'. Cannot tell, therefore red."
                 bad=1
                 reds="${reds:+${reds}, }${job}"
                 ;;
             esac
             # Tally, for the D377 notice at the bottom of this step. NEVER-gated
-            # jobs are excluded on purpose (see the declaration above).
+            # steps are excluded on purpose (see the declaration above).
             if [ "$gate" != "NEVER" ]; then
               case "$result" in
                 success) dispatched=$((dispatched + 1)) ;;
@@ -715,13 +659,16 @@ jobs:
 
           # The dispatcher itself may never skip: without it there are no gate
           # values, so nothing downstream can be judged.
-          decide "changes (dispatcher)"  "${R_CHANGES}" "NEVER"
-          decide "path-escape ratchet"   "${R_ESCAPE}"  "NEVER"
-          decide "web-checks"            "${R_WEB}"     "${O_WEB}"
+          decide "changes (dispatcher)"         "${R_CHANGES}"   "NEVER"
+          decide "path-escape harness"          "${R_HARNESS}"   "NEVER"
+          decide "path-escape ratchet"          "${R_ESCAPE}"    "NEVER"
+          decide "web-checks typecheck"         "${R_TYPECHECK}" "${O_WEB}"
+          decide "web-checks unit tests"        "${R_UNIT}"      "${O_WEB}"
+          decide "web-checks lint"              "${R_LINT}"      "${O_WEB}"
 
           echo
           if [ "$bad" -ne 0 ]; then
-            echo "::error::Web gate: at least one upstream job is not in the allow-set (see above). NOT IN THE ALLOW-SET: ${reds}"
+            echo "::error::Web gate: at least one upstream step is not in the allow-set (see above). NOT IN THE ALLOW-SET: ${reds}"
             exit 1
           fi
 
@@ -732,11 +679,11 @@ jobs:
           # the check-run API (0 of 32 check-runs on a sampled sha returned a
           # non-null summary); a bare ::notice:: does (probe
           # probe/elixir-gate-annotation, run 31055317124). ONE notice, never one
-          # per job — GitHub caps annotations at 10 per level per step and
+          # per step — GitHub caps annotations at 10 per level per step and
           # truncates the rest silently. And NO COMMA in the property section:
           # `,` is the workflow-command property separator and would truncate the
           # title at delivery (measured on #9677's head dad4b33bb).
           if [ "$dispatched" -eq 0 ]; then
             echo "::notice title=Web gate: green — nothing ran::NOTHING WEB RAN on this head.%0AWeb gate is green because this diff touched none of its declared path sets, NOT because anything was tested.%0ANot dispatched:${not_dispatched}%0AGreen here means NOT APPLICABLE to this diff. Read it as 'no web job executed', never as 'the web suite passed'."
           fi
-          echo "Web gate: every upstream job either succeeded or was legitimately not dispatched."
+          echo "Web gate: every upstream step either succeeded or was legitimately not dispatched."

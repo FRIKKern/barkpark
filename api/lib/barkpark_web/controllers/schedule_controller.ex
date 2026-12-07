@@ -5,7 +5,8 @@ defmodule BarkparkWeb.ScheduleController do
     * `POST   /v1/data/schedules/:dataset` — `{"id", "type", "publishAt",
       "ifRevisionID"?}` schedules the draft. `ifRevisionID` pins the draft rev.
     * `GET    /v1/data/schedules/:dataset` — `?id=&type=&status=&order=&limit=&offset=`
-      lists them (default: pending only; `status=all` for every status) as
+      lists them (default: `scheduled` only; `status=scheduled,paused` for
+      several, `status=all` for every status; an unknown status is 400) as
       `{"result": {"schedules": [...], "page": {"limit", "offset", "hasMore", "nextOffset"}}}`;
       `nextOffset` is null on the last page.
     * `DELETE /v1/data/schedules/:dataset/:schedule_id` — cancels a pending or
@@ -43,6 +44,19 @@ defmodule BarkparkWeb.ScheduleController do
   end
 
   def index(conn, %{"dataset" => dataset} = params) do
+    case Map.fetch(params, "status") do
+      {:ok, status} ->
+        case ScheduledPublishes.status_filter(status) do
+          {:ok, _} -> list_schedules(conn, dataset, params)
+          {:error, message} -> ErrorResponse.emit_custom(conn, 400, "malformed", message)
+        end
+
+      :error ->
+        list_schedules(conn, dataset, params)
+    end
+  end
+
+  defp list_schedules(conn, dataset, params) do
     opts = scope_opts(conn)
 
     page =

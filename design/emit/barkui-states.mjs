@@ -9,15 +9,17 @@
 //
 //   - Direction, by contrast with the ground: hover and pressed move the fill
 //     away from its ground, pressed furthest. Only a fill at the end of the
-//     lightness range (the inverted fill on a primary surface) moves toward its
+//     lightness range (the ink primary fill) moves toward its
 //     ground instead, and then it still stands 3:1 off the ground when pressed.
 //     No state is closer to its ground than STATE_GROUND.
 //   - Each step (rest to hover, hover to pressed) is visible: at least STEP:1
 //     and at least STEP_L in OKLCH lightness. The step is fixed; the label
 //     gives way (design/emit/barkui-surfaces.mjs walks it to 4.5:1 on all three).
 //   - A state keeps its fill's colour: a soft fill's states keep its OKLCH hue
-//     within 1 degree and at least SOFT_FLOOR chroma; a primary fill's keep its
-//     hue within 1 degree; a grey muted fill's gain at most GREY_GAIN chroma.
+//     within 1 degree and at least SOFT_FLOOR chroma; a coloured primary
+//     fill's keep its hue within 1 degree; a grey muted fill's, and a neutral
+//     primary fill's (ink, under NEUTRAL chroma, whose hue is not stable once
+//     painted to 8 bits), gain at most GREY_GAIN chroma.
 //   - A soft fill's hover and pressed are steps toward the tone itself. A state
 //     moving toward the lightness of the tone's solid fill follows the fraction
 //     rule: its chroma moves the same fraction of the way toward the solid's
@@ -35,11 +37,19 @@ export const STEP_L = 0.03;
 export const STATE_GROUND = 1.1;
 export const SOFT_FLOOR = 0.016;
 export const GREY_GAIN = 0.002;
+// A fill under this OKLCH chroma is a grey: its hue is noise.
+export const NEUTRAL = 0.02;
 export const stateNames = (fill) => [`${fill}-hover`, `${fill}-pressed`];
 
 /** The 8-bit sRGB colour a screen paints for `c`. */
 export const paint = (c) => parseColor(c).map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255) / 255);
-const css = (rgb) => `hsl(${toHslTriplet(rgb)})`;
+// A colour with no saturation, or at white or black, has no hue. The deriver's
+// hue there is noise from the conversion, so such a colour is written as the
+// plain grey it is, hsl(0 0% L%): the same colour, without a stray hue in the text.
+export const css = (rgb) => {
+  const [h, sat, l] = toHslTriplet(rgb).split(" ");
+  return sat === "0%" || l === "100%" || l === "0%" ? `hsl(0 0% ${l})` : `hsl(${h} ${sat} ${l})`;
+};
 const ok = (c) => srgbToOklch(paint(c));
 const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
 
@@ -47,7 +57,7 @@ const hueOff = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 3
 export function keepsColour(kind, rest, c) {
   const r = ok(rest), o = ok(c);
   if (kind === "soft") return hueOff(o.h, r.h) <= 1 && o.C >= SOFT_FLOOR && o.C >= r.C;
-  if (kind === "muted") return o.C <= r.C + GREY_GAIN;
+  if (kind === "muted" || (kind === "primary" && r.C < NEUTRAL)) return o.C <= r.C + GREY_GAIN;
   return hueOff(o.h, r.h) <= 1;
 }
 
@@ -88,6 +98,35 @@ export function stepsFor(kind, rest, ground, solid) {
     if (back && contrast(back[1], paint(ground)) >= 3) steps = back;
   }
   return steps && steps.map(css);
+}
+
+// A coloured focus edge must stand RING_FLOOR:1 on every surface it can sit on
+// (WCAG 1.4.11; the owner's rule, 2026-12-03).
+export const RING_FLOOR = 3;
+
+/**
+ * The focus ring for an accent: the accent itself where its weakest contrast
+ * over `grounds` already reaches `floor`, else the accent walked in OKLCH
+ * lightness, keeping its hue (oklchToSrgb eases chroma only to stay in gamut),
+ * by the smallest step either way that brings every ground to `floor`, read on
+ * the painted colour. An ink accent already clears the floor, so ink comes back
+ * unchanged, byte for byte. `accent` and the return are HSL channels
+ * ("H S% L%"); `grounds` are HSL channels or any colour parseColor reads.
+ */
+export function ringFor(accent, grounds, floor = RING_FLOOR) {
+  const asCss = (c) => (/^[\d.]+ [\d.]+% [\d.]+%$/.test(c) ? `hsl(${c})` : c);
+  const painted = grounds.map((g) => paint(asCss(g)));
+  const weakest = (c) => Math.min(...painted.map((g) => contrast(paint(c), g)));
+  if (weakest(asCss(accent)) >= floor) return accent;
+  const o = ok(asCss(accent));
+  for (let d = 0.0005; d <= 1; d += 0.0005)
+    for (const dir of [-1, 1]) {
+      const l = o.L + dir * d;
+      if (l < 0 || l > 1) continue;
+      const ch = toHslTriplet(paint(oklchToSrgb(l, o.C, o.h)));
+      if (weakest(`hsl(${ch})`) >= floor) return ch;
+    }
+  throw new Error(`barkui: no lightness of ${accent} stands ${floor}:1 on every ground`);
 }
 
 /** stepsFor, throwing and naming the case where no step fits. */

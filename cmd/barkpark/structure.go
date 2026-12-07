@@ -6,6 +6,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/FRIKKern/barkpark/internal/apiclient"
 )
 
 // ╔══════════════════════════════════════════════════════════════════════════╗
@@ -42,6 +44,9 @@ type StructureNode struct {
 	DocID    string           // document ID for singletons
 	Items    []*StructureNode // children (for lists)
 	Child    *StructureNode   // what opens when this item is selected
+	// Orderings is a doc list's declared sort from the server desk (nil =
+	// none; the schema's desk.orderings then apply, see listOrder).
+	Orderings []apiclient.Ordering
 }
 
 // ── List builder ─────────────────────────────────────────────────────────────
@@ -298,17 +303,21 @@ func fromDeskNode(n apiclientDeskNode) *StructureNode {
 	}
 
 	node := &StructureNode{
-		Type:     t,
-		ID:       n.ID,
-		Title:    n.Title,
-		Icon:     terminalIcon(n.Icon),
-		TypeName: n.TypeName,
-		Filter:   n.FilterString(),
+		Type:      t,
+		ID:        n.ID,
+		Title:     n.Title,
+		Icon:      terminalIcon(n.Icon),
+		TypeName:  n.TypeName,
+		Filter:    n.FilterString(),
+		Orderings: apiclient.ParseOrderings(n.Orderings),
 	}
 	if t == NodeDocument {
-		// Singletons open the doc named after the type (the settings
-		// convention the client-side desk used too).
-		node.DocID = n.TypeName
+		// A declared documentId wins; without one, singletons open the doc
+		// named after the type (the convention the client-side desk uses too).
+		node.DocID = n.DocID
+		if node.DocID == "" {
+			node.DocID = n.TypeName
+		}
 	}
 	for _, it := range n.Items {
 		if c := fromDeskNode(it); c != nil {
@@ -437,4 +446,26 @@ func capitalize(s string) string {
 		return s
 	}
 	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// singletonDoc reads the document a singleton node opens. A node whose DocID
+// differs from its type name names one document, read by id; a missing one is
+// an honest empty, not a failure. Otherwise the type-name convention holds and
+// the first document of the type opens, as before.
+func (m model) singletonDoc(n *StructureNode) (*Doc, apiclient.DocReadOutcome) {
+	if n.DocID != "" && n.DocID != n.TypeName {
+		doc, outcome := m.ds.GetPerspectiveResult(n.TypeName, n.DocID, m.ds.Perspective)
+		if outcome == apiclient.DocReadNotFound {
+			return nil, apiclient.DocReadOK
+		}
+		if outcome.Failed() {
+			return nil, outcome
+		}
+		return &doc, outcome
+	}
+	docs, outcome := m.ds.QueryResult(n.TypeName, "")
+	if len(docs) > 0 {
+		return &docs[0], outcome
+	}
+	return nil, outcome
 }

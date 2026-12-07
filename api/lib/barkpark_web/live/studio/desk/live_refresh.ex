@@ -26,13 +26,20 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias Barkpark.Content.Broadcast
   alias BarkparkWeb.Presence
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.Desk.ItemRefs
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.PresenceField
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.Tree
+  alias BarkparkWeb.Studio.DocTitle
   alias BarkparkWeb.Studio.PresenceState
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
+
+  require Logger
 
   @refresh_after_ms 120
   # A change this soon after a read means more are coming: wait longer.
@@ -44,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     assign(socket,
       topics: [],
       stale: MapSet.new(),
+      viewer_recheck_pending: false,
       refresh_timer: nil,
       refresh_gap: @refresh_after_ms,
       last_read_ms: nil
@@ -114,19 +122,135 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     stale = socket.assigns.stale
     types = MapSet.new(stale, &elem(&1, 0))
 
-    for %{pane: pane, id: id, index: index} <- socket.assigns.desk_panes,
-        index != socket.assigns.active,
-        stale?(pane, stale, types) or refers?(pane, types, socket.assigns) do
-      send_update(PaneComponent, id: id, refresh: true)
-    end
+    panes =
+      for %{pane: pane, id: id, index: index} <- socket.assigns.desk_panes,
+          index != socket.assigns.active,
+          stale?(pane, stale, types) or refers?(pane, types, socket.assigns),
+          do: {id, pane}
 
-    socket
-    |> then(&if(editor_refers?(&1.assigns, types), do: EditorHost.refs_changed(&1), else: &1))
-    |> assign(
-      stale: MapSet.new(),
+    active_due? = active_doc_due?(socket.assigns, stale, types)
+    before_viewer = socket.assigns[:desk_viewer]
+
+    # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
+    # The page's render hands it to the panes, before the refreshes below run
+    # (they are queued); a refresh carries no viewer, so one queued before a
+    # seat cut cannot put the old one back after a patch drew the pane anew.
+    # When only the active document is due, the viewer is still rechecked so
+    # `desk_viewer`, `editor_doc`, `editor_form`, `page_title`, `desk_gone`,
+    # `InspectDialog`, and `DocClip` drop writer-era state without querying on
+    # unrelated no-op refreshes.
+    # A store outage must not crash the desk: skip document pane refreshes when
+    # the viewer cannot be asked (matching Retry).
+    {panes, viewer_state, socket} = refresh_panes(socket, panes, active_due?)
+
+    for {id, _pane} <- panes, do: send_update(PaneComponent, id: id, refresh: true)
+
+    viewer_changed? =
+      match?({:ok, _}, viewer_state) and socket.assigns[:desk_viewer] != before_viewer
+
+    socket =
+      if viewer_changed? or editor_refers?(socket.assigns, types),
+        do: refresh_editor_refs(socket, viewer_state),
+        else: socket
+
+    next_stale =
+      if viewer_state == :error or socket.assigns[:viewer_recheck_pending] == true,
+        do: stale,
+        else: MapSet.new()
+
+    assign(socket,
+      stale: next_stale,
       refresh_timer: nil,
       last_read_ms: System.monotonic_time(:millisecond)
     )
+  end
+
+  defp refresh_panes(socket, panes, active_due?) do
+    if active_due? or Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do
+      case fresh_viewer(socket, "desk refresh") do
+        {:ok, viewer} ->
+          updated = assign_viewer(socket, viewer)
+
+          if updated.assigns[:desk_viewer] == viewer do
+            {panes, {:ok, viewer}, assign(updated, :viewer_recheck_pending, false)}
+          else
+            {panes, :error, assign(updated, :viewer_recheck_pending, true)}
+          end
+
+        # The store cannot say who the viewer is (it is down). Fail closed by
+        # dropping writer-era viewer state and skipping document pane refreshes
+        # so no read runs for a viewer not asked; non-doc panes still refresh,
+        # and the desk stays mounted with a pending recheck for the next refresh.
+        :error ->
+          {Enum.reject(panes, &match?({_, %{kind: :doc}}, &1)), :error,
+           socket
+           |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
+           |> assign(:viewer_recheck_pending, true)}
+      end
+    else
+      {panes, :unasked, socket}
+    end
+  end
+
+  defp active_doc_due?(assigns, stale, types) do
+    active = assigns[:active]
+
+    active_pane? =
+      is_integer(active) and
+        Enum.any?(assigns[:desk_panes] || [], fn
+          %{index: ^active, pane: %{kind: :doc} = pane} ->
+            stale?(pane, stale, types) or refers?(pane, types, assigns)
+
+          _ ->
+            false
+        end)
+
+    active_pane? or
+      assigns[:viewer_recheck_pending] == true or
+      is_map(assigns[:desk_published_view]) or
+      is_map(assigns[:desk_revision]) or
+      is_map(assigns[:desk_review])
+  end
+
+  defp refresh_editor_refs(socket, :error), do: socket
+
+  defp refresh_editor_refs(socket, :unasked) do
+    case fresh_viewer(socket, "desk refresh") do
+      {:ok, viewer} ->
+        updated = assign_viewer(socket, viewer)
+
+        if updated.assigns[:desk_viewer] == viewer do
+          updated
+          |> assign(:viewer_recheck_pending, false)
+          |> refresh_editor_refs({:ok, viewer})
+        else
+          assign(updated, :viewer_recheck_pending, true)
+        end
+
+      :error ->
+        socket
+        |> assign_viewer(Barkpark.Content.CallerContext.anonymous())
+        |> assign(:viewer_recheck_pending, true)
+    end
+  end
+
+  defp refresh_editor_refs(socket, {:ok, viewer}) do
+    EditorHost.refs_changed(socket)
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk refresh: editor references not read again, the store failed: " <>
+          Exception.message(e)
+      )
+
+      if is_nil(viewer) do
+        assign(socket, :viewer_recheck_pending, true)
+      else
+        socket
+        |> EditorHost.clear_ref_caches()
+        |> Phoenix.LiveView.push_event("desk:ref-targets", %{refs: [], reset: true})
+        |> assign(:viewer_recheck_pending, true)
+      end
   end
 
   # The wait before the next read: twice the last one when this change came
@@ -183,16 +307,19 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp desk_targets(_assigns, _type), do: nil
 
   # The editor's references can point at a changed type: read from the
-  # schema the editor holds.
+  # schema the editor holds (top-level reference fields and reference
+  # subfields inside object arrays).
   defp editor_refers?(%{editor_schema: %{} = schema}, types) do
     MapSet.size(types) > 0 and
-      case Refs.target_types(schema) do
-        :any -> true
-        targets -> not MapSet.disjoint?(targets, types)
-      end
+      (refers_types?(Refs.target_types(schema), types) or
+         refers_types?(ItemRefs.target_types(schema), types))
   end
 
   defp editor_refers?(_assigns, _types), do: false
+
+  defp refers_types?(:any, _types), do: true
+  defp refers_types?(%MapSet{} = targets, types), do: not MapSet.disjoint?(targets, types)
+  defp refers_types?(_targets, _types), do: false
 
   # Another workspace's frame on the shared topic, or a sibling project's
   # document with the same id, is not this desk's (as StudioLive refuses them).
@@ -281,6 +408,36 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     )
   end
 
+  @doc """
+  The field this page's user has focused in the open document, carried in
+  the page's presence meta as `:field`: the TanStack Studio's path
+  (`excerpt`, `meta.rows[_key=="r1"].rt`), which `/api/presence` hands its
+  Studio as well. `bp-desk-presence.js` sends it on focus, and nil when the
+  focus leaves the form. The meta takes the path as `PresenceField.clean/2`
+  prints it from the open document's schema, never the text sent: a path
+  the schema does not name changes nothing. The send names the document it
+  was taken in, and one that lands after the editor moved to another is
+  dropped. A move to another document tracks a fresh meta, with no field
+  (`Shared.track_presence/1`).
+  """
+  def put_field(socket, doc, path) do
+    topic = socket.assigns[:presence_topic]
+    user_id = socket.assigns[:user_id]
+    field = path && PresenceField.clean(path, socket.assigns[:editor_schema])
+
+    if connected?(socket) and is_binary(topic) and is_binary(user_id) and
+         open?(socket.assigns[:editor_doc], doc) and (is_nil(path) or is_binary(field)) do
+      Presence.update(self(), topic, user_id, &Map.put(&1, :field, field))
+    end
+
+    socket
+  end
+
+  defp open?(%{doc_id: id}, doc) when is_binary(id) and is_binary(doc),
+    do: Content.published_id(id) == Content.published_id(doc)
+
+  defp open?(_editor_doc, _doc), do: false
+
   # The editor is on a document and the URL being handled edits none (its
   # last pane closed, a list or menu took its place). `subscribe/2` runs
   # before the page assigns the new chain, so the chain is read from the URL
@@ -356,8 +513,10 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   #
   # Both are the page's to notice, so they ride one `:handle_info` hook,
   # attached with the first subscription (a connected page only). It owns
-  # `{:desk_pane_failed, id}` (a pane's read failed: the pane sends it) and
-  # `{:desk_pane_retry, id}` (this module's own timer); it looks at, and passes
+  # `{:desk_pane_failed, id}` (a pane's read failed: the pane sends it),
+  # `{:desk_pane_retry, id}` (this module's own timer) and
+  # `{:desk_pane_retry_click, id}` (a document pane's Retry button, so its
+  # read takes a viewer asked afresh); it looks at, and passes
   # on, `{:desk_pane_title, id, _}` (a pane's read landed) and
   # `{:document_changed, msg}`. Assigns: `desk_retries` and `desk_gone`.
 
@@ -379,8 +538,15 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp listen(socket), do: socket
 
   defp on_info({:desk_pane_failed, id}, socket), do: {:halt, failed(socket, id)}
-  defp on_info({:desk_pane_retry, id}, socket), do: {:halt, retry(socket, id)}
-  defp on_info({:desk_pane_title, id, _title}, socket), do: {:cont, landed(socket, id)}
+  defp on_info({:desk_pane_retry, id}, socket), do: {:halt, retry(socket, id, true)}
+
+  defp on_info({:desk_pane_retry_click, id}, socket), do: {:halt, retry(socket, id, :retry)}
+
+  defp on_info({:desk_pane_title, id, _title, viewer}, socket) do
+    if pane_title_viewer_matches?(socket.assigns, id, viewer),
+      do: {:cont, landed(socket, id)},
+      else: {:cont, socket}
+  end
 
   defp on_info({:document_changed, %{type: _, doc_id: _} = msg}, socket),
     do: {:cont, note_gone(socket, msg)}
@@ -400,18 +566,192 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     end
   end
 
-  # The pane may have closed meanwhile, or become the editor's.
-  defp retry(socket, id) do
-    if Enum.any?(socket.assigns.desk_panes, &(&1.id == id and &1.index != socket.assigns.active)) do
-      send_update(PaneComponent, id: id, refresh: true)
-      socket
-    else
-      assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
+  # The pane may have closed meanwhile, or become the editor's. `how` is the
+  # pane's `refresh:` (`PaneComponent.update/2`): `:retry` for its button.
+  defp retry(socket, id, how) do
+    case Enum.find(
+           socket.assigns.desk_panes,
+           &(&1.id == id and &1.index != socket.assigns.active)
+         ) do
+      %{pane: %{kind: :doc}} ->
+        # Asked fresh (`ViewerClamp.viewer/1`): the seat may have been cut
+        # while the failed read waited to retry. The page's render hands it
+        # to the pane before the queued refresh runs; a change drops the
+        # pane's old data and reads for the new viewer.
+        case fresh_viewer(socket, "desk pane retry") do
+          {:ok, viewer} ->
+            before_viewer = socket.assigns[:desk_viewer]
+            send_update(PaneComponent, id: id, refresh: how)
+            socket = assign_viewer(socket, viewer)
+
+            if socket.assigns[:desk_viewer] != before_viewer,
+              do: refresh_editor_refs(socket, {:ok, socket.assigns[:desk_viewer]}),
+              else: socket
+
+          # The store cannot say who the viewer is (it is down: the same
+          # outage the read failed on). No read is started, so none runs for
+          # a viewer not asked; the pane keeps its card and Retry, and the
+          # next automatic try is counted as if this one had failed.
+          :error ->
+            failed(socket, id)
+        end
+
+      %{} ->
+        send_update(PaneComponent, id: id, refresh: how)
+        socket
+
+      nil ->
+        assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
+    end
+  end
+
+  # `ViewerClamp.viewer/1` reads the seat (membership, token, grants) in this,
+  # the page's, process. A store outage raises there, and raised here it took
+  # the whole desk down, every pane with it (#35937 rounds 3–4). Only the
+  # store's failures are caught (the connection, or Postgres refusing the
+  # query): anything else is a bug and still raises.
+  defp fresh_viewer(socket, context) do
+    {:ok, ViewerClamp.viewer(socket)}
+  rescue
+    e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("#{context}: viewer not asked, the store failed: " <> Exception.message(e))
+      :error
+  end
+
+  @doc """
+  Replaces cached deletion-notice titles with document IDs when transitioning to
+  a restricted viewer so no writer-era private title survives in `desk_gone`.
+  """
+  def sanitize_gone(gone) when is_map(gone) do
+    Map.new(gone, fn {{type, id}, _title} -> {{type, id}, id} end)
+  end
+
+  def sanitize_gone(_gone), do: %{}
+
+  @doc """
+  Updates `desk_viewer` and, when transitioning to a restricted viewer, drops
+  cached writer-era titles/confirmations and projects the open editor's
+  document and form through the new viewer (`EditorHost.clamp_for_viewer/2`).
+  """
+  def sync_viewer(socket, viewer), do: assign_viewer(socket, viewer)
+
+  @doc """
+  `sync_viewer/2` plus refreshing editor reference targets (`active_refs`,
+  `desk:ref-targets`, and `desk_item_refs`) when the viewer changed, so an
+  out-of-band live viewer recheck (e.g. copy or preview toggle) never leaves
+  reference caches on writer titles.
+  """
+  def sync_viewer_with_refs(socket, viewer) do
+    before_viewer = socket.assigns[:desk_viewer]
+    socket = assign_viewer(socket, viewer)
+
+    if socket.assigns[:desk_viewer] != before_viewer,
+      do: refresh_editor_refs(socket, {:ok, socket.assigns[:desk_viewer]}),
+      else: socket
+  end
+
+  # When the page moves to a restricted viewer, drop cached document titles and
+  # clamp the open editor so pending post-demotion renders never reuse a
+  # writer's private values via `[data-desk-form-box]`, `hint`, FocusMode
+  # breadcrumbs, `desk_gone`, `desk_bulk_confirm`, or `page_title`.
+  # When a restricted viewer regains write access (`%CallerContext{}` -> `nil`),
+  # reload the active draft and published versions under the newly verified
+  # permissions so `desk_changes` and writer form state restore cleanly.
+  defp assign_viewer(socket, viewer) do
+    previous_viewer = Map.get(socket.assigns, :desk_viewer)
+
+    cond do
+      viewer == previous_viewer ->
+        socket
+
+      not is_nil(viewer) ->
+        views =
+          Enum.map(socket.assigns[:desk_panes] || [], fn
+            %{pane: %{kind: :doc} = pane, node: node} = view ->
+              %{view | title: PaneComponent.provisional_title(pane, node)}
+
+            view ->
+              view
+          end)
+
+        doc_ids = for %{id: id, pane: %{kind: :doc}} <- views, do: id
+        titles = Map.drop(socket.assigns[:titles] || %{}, doc_ids)
+        gone = sanitize_gone(socket.assigns[:desk_gone])
+
+        socket
+        |> assign(:desk_viewer, viewer)
+        |> assign(:desk_panes, views)
+        |> assign(:titles, titles)
+        |> assign(:doc_titles, %{})
+        |> assign(:warm, %{})
+        |> assign(:warm_next, nil)
+        |> assign(:desk_opened, %{})
+        |> assign(:desk_gone, gone)
+        |> assign(:desk_bulk_confirm, nil)
+        |> EditorHost.clamp_for_viewer(viewer)
+        |> assign_redacted_page_title(views, titles, viewer)
+
+      true ->
+        case EditorHost.restore_for_writer(socket, previous_viewer) do
+          {:ok, restored} ->
+            assign_redacted_page_title(
+              restored,
+              restored.assigns[:desk_panes] || [],
+              restored.assigns[:titles] || %{},
+              nil
+            )
+
+          :error ->
+            socket
+        end
+    end
+  end
+
+  defp assign_redacted_page_title(
+         %{assigns: %{desk_tool: :vision}} = socket,
+         _views,
+         _titles,
+         _viewer
+       ),
+       do: socket
+
+  defp assign_redacted_page_title(socket, views, titles, viewer) do
+    case List.last(views) do
+      nil ->
+        socket
+
+      %{index: index, pane: %{kind: :doc}} = last ->
+        title =
+          case socket.assigns do
+            %{active: ^index, editor_doc: %{} = doc} ->
+              schema = socket.assigns[:editor_schema]
+              seen = Lifecycle.seen_doc(socket.assigns) || doc
+              seen |> ViewerClamp.for_viewer(schema, viewer) |> DocTitle.header(schema)
+
+            _ ->
+              titles[last.id] || Map.get(last, :title)
+          end
+
+        if is_binary(title), do: assign(socket, :page_title, title), else: socket
+
+      last ->
+        case titles[last.id] || Map.get(last, :title) do
+          title when is_binary(title) -> assign(socket, :page_title, title)
+          _ -> socket
+        end
     end
   end
 
   defp landed(socket, id),
     do: assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
+
+  defp pane_title_viewer_matches?(assigns, id, viewer) do
+    case Enum.find(assigns[:desk_panes] || [], &(&1.id == id)) do
+      %{pane: %{kind: :doc}} -> viewer == assigns[:desk_viewer]
+      %{} -> true
+      nil -> false
+    end
+  end
 
   # J32. A delete names one row (`drafts.x` or `x`), and discarding a draft is
   # announced the same way while the published document stays, so a delete of
@@ -431,8 +771,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         assign(socket, :desk_gone, Map.delete(gone, {type, id}))
 
       shown?(socket.assigns.desk_panes, type, id) and missing?(socket, type, id) ->
-        title = get_in(msg, [:doc, :title])
-        title = if is_binary(title) and title != "", do: title, else: id
+        title = gone_title(socket, msg, type, id)
         assign(socket, :desk_gone, Map.put(gone, {type, id}, title))
 
       true ->
@@ -442,6 +781,31 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp shown?(views, type, id),
     do: Enum.any?(views, &(match?(%{pane: %{kind: :doc, id: ^id}}, &1) and doc_type(&1, type)))
+
+  defp gone_title(socket, msg, type, id) do
+    raw_doc = msg[:doc]
+
+    title =
+      case fresh_viewer(socket, "desk delete notice") do
+        {:ok, nil} ->
+          get_in(msg, [:doc, :title])
+
+        {:ok, viewer} when is_map(raw_doc) ->
+          %{dataset: dataset, scope: scope} = socket.assigns
+
+          case Content.resolve_schema(type, dataset, scope) do
+            {:ok, schema} -> ViewerClamp.for_viewer(raw_doc, schema, viewer).title
+            _ -> nil
+          end
+
+        _ ->
+          nil
+      end
+
+    if is_binary(title) and title != "", do: title, else: id
+  rescue
+    _ -> id
+  end
 
   # A followed reference with no `type=` in the URL is matched by id alone.
   defp doc_type(%{pane: pane}, type), do: pane[:untyped] || pane[:type] in [nil, type]
@@ -479,7 +843,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       <p :for={item <- @items} class="dk-note" data-desk-gone-pane={item.index}>
         {gettext("This document has been deleted.")}
         <strong>{item.title}</strong>
-        <.link patch={Panes.close_from(@chain, item.index, @base)} class="btn">
+        <.link patch={@chain |> Panes.close_from(item.index, @base) |> Panes.in_perspective(@chain)} class="btn">
           {gettext("Close")}
         </.link>
       </p>

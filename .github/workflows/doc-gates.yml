@@ -129,6 +129,10 @@ on:
       - "design/derive.mjs"
       - "design/derive.test.mjs"
       - "design/themes/**"
+      # BarkUI's own skins (neutral), read by the BarkUI sheet's emitter alone.
+      - "design/barkui-skins/**"
+      # the dog family marks: the charts, their emitter, the check and the drawn files.
+      - "design/marks/**"
       # theme-system Wave 4 (D24) — the N-theme emission proof + its fixture theme.
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
@@ -544,6 +548,10 @@ on:
       - "design/derive.mjs"
       - "design/derive.test.mjs"
       - "design/themes/**"
+      # BarkUI's own skins (neutral), read by the BarkUI sheet's emitter alone.
+      - "design/barkui-skins/**"
+      # the dog family marks: the charts, their emitter, the check and the drawn files.
+      - "design/marks/**"
       # theme-system Wave 4 (D24) — the N-theme emission proof + its fixture theme.
       - "design/theme-emit.test.mjs"
       # the BarkUI sheet's scheme axis, resolved in headless Chrome.
@@ -850,13 +858,16 @@ on:
       # one is how the next reader loses the argument.
 
 concurrency:
-  # One group per PUSH SHA on main, per REF everywhere else. GitHub keeps ONE
-  # not-yet-started run per group, so a shared main group meant every merge
-  # evicted the previous main run before a runner picked it up — measured
-  # 2026-09-02: 37 of 40 main runs since 10:27Z cancelled, 1 completed. A
-  # per-sha group lets every main run complete; the cost is one run per merge,
-  # which is what this workflow already intends. PR refs keep superseding.
-  group: doc-gates-${{ github.ref == 'refs/heads/main' && github.sha || github.ref }}
+  # main-collapse: harness-ok - publishes no context in
+  # .github/required-checks.json's required set, deploys nothing, watches
+  # nothing (task-829e9fb33d04b516, 2026-12-04: barkpark's main-push backlog
+  # reached 116 queued runs and starved every other repo). Main pushes share
+  # ONE group: at most one running and one pending run; a newer merge evicts
+  # only the pending intermediate, a running main run always completes. Only
+  # PUSHES collapse: a schedule or workflow_dispatch run gets its own group
+  # (run_id), so a merge never evicts a nightly or a hand-started run. The long
+  # form is in scripts/main-run-concurrency-check.sh, THE MAIN-COLLAPSE MARKER.
+  group: doc-gates-${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main' || github.event_name == 'pull_request' && github.ref || github.run_id }}
   # Cancel superseded PR runs, but NEVER cancel main: fast push cadence
   # otherwise starves the suite (2026-06-10: 19 consecutive main runs
   # cancelled, zero completions all day). Queued main runs collapse to one.
@@ -1373,6 +1384,12 @@ jobs:
           # web arm runs in the web suite (this job is Node 20, which cannot
           # execute TypeScript) and the enrolment arm here reds if it is unhooked.
           node design/ladder-refusal-conformance.test.mjs
+
+          # The dog family marks (design/marks/): one head, one tongue stitch under
+          # the jaw, poses apart, the tongue and the tile's dark-mode ring at 3:1,
+          # and design/marks/out/ exactly what design/marks/emit.mjs draws.
+          node design/marks/check.mjs
+          node design/marks/check.test.mjs
 
 
       # Studio literal-color gate (unified-aesthetic W2.6). Studio chrome

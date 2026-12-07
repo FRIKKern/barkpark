@@ -282,6 +282,8 @@ func (m model) renderHelpBar() string {
 	}
 	// Clamp to one physical row ≤ m.width before styling so the bar never
 	// soft-wraps at narrow widths; a shorter/elided help string is fine.
-	styled := ansi.Truncate(dimStyle.Render(help), m.width, "…")
+	// The footer rule (design/barkui-tui.json): each hint's key in bold ink,
+	// its words muted; the text is unchanged.
+	styled := ansi.Truncate(desk.Footer(help), m.width, "…")
 	return toolbarStyle.Width(m.width).MaxHeight(1).Render(styled)
 }

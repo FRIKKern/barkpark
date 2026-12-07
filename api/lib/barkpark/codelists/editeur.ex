@@ -122,13 +122,19 @@ defmodule Barkpark.Codelists.EDItEUR do
 
       true ->
         try do
-          lists =
+          {table_issue, lists} =
             path
             |> File.stream!([], 64 * 1024)
-            |> SweetXml.stream_tags(:CodeList, discard: [:CodeList])
-            |> Enum.flat_map(fn {:CodeList, element} -> parse_list(element, plugin) end)
+            |> SweetXml.stream_tags([:CodeList, :IssueNumber], discard: [:CodeList])
+            |> Enum.reduce({nil, []}, fn
+              {:CodeList, element}, {issue, acc} ->
+                {issue, Enum.reverse(parse_list(element, plugin), acc)}
 
-          {:ok, lists}
+              {:IssueNumber, element}, {issue, acc} ->
+                {issue || table_issue(element), acc}
+            end)
+
+          {:ok, lists |> Enum.reverse() |> Enum.map(&%{&1 | issue: &1.issue || table_issue})}
         rescue
           e -> {:error, {:parse_failed, Exception.message(e)}}
         catch
@@ -149,17 +155,26 @@ defmodule Barkpark.Codelists.EDItEUR do
   ## Options
 
     * `:plugin` — plugin discriminator. Defaults to `"onixedit"`.
-    * `:issue` — overrides the per-list `issue` field. When the parser
-      could not extract `issue` from the XML (older EDItEUR exports omit
-      a Version attribute), the caller must pass this.
+    * `:issue` — the issue to file the lists under. The issue written in
+      the snapshot (its table-level `<IssueNumber>`) wins: when both are
+      set and differ, nothing is written and the call returns
+      `{:error, {:issue_mismatch, file_issue, given_issue}}`. When the XML
+      carries no issue, the caller must pass this.
   """
   @spec seed([parsed_list()], keyword()) :: {:ok, [String.t()]} | {:error, term()}
   def seed(parsed, opts \\ []) when is_list(parsed) do
     plugin = Keyword.get(opts, :plugin, @plugin_default)
-    fallback_issue = Keyword.get(opts, :issue)
+    given_issue = opts |> Keyword.get(:issue) |> then(&(&1 && to_string(&1)))
 
+    case Enum.find(parsed, &(&1.issue && given_issue && &1.issue != given_issue)) do
+      nil -> register_lists(parsed, plugin, given_issue)
+      list -> {:error, {:issue_mismatch, list.issue, given_issue}}
+    end
+  end
+
+  defp register_lists(parsed, plugin, given_issue) do
     Enum.reduce_while(parsed, {:ok, []}, fn list, {:ok, acc} ->
-      issue = list.issue || fallback_issue
+      issue = list.issue || given_issue
 
       cond do
         is_nil(issue) ->
@@ -513,6 +528,17 @@ defmodule Barkpark.Codelists.EDItEUR do
           values: build_tree(flat)
         }
       ]
+    end
+  end
+
+  # A real EDItEUR snapshot states its issue once, as
+  # `<ONIXCodeTable><IssueNumber>73</IssueNumber>…`. Every `<CodeList>` and
+  # `<Code>` also carries an `<IssueNumber>` (the issue it first appeared
+  # in), so only a direct child of the root element counts.
+  defp table_issue(element) do
+    case xmlElement(element, :parents) do
+      [{_root, _pos}] -> element |> xpath(~x"./text()"s) |> trim_or_nil()
+      _ -> nil
     end
   end
 

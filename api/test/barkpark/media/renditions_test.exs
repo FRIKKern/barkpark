@@ -112,11 +112,11 @@ defmodule Barkpark.Media.RenditionsTest do
       end
     end
 
-    test "TIFF blob is skipped cleanly (no backend call, no error log)" do
+    test "ICO blob is skipped cleanly (no backend call, no error log)" do
       Application.put_env(:barkpark, :image_backend, FailBackend)
-      tiff = file("image/tiff", "tiff")
+      ico = file("image/vnd.microsoft.icon", "ico")
 
-      log = capture_log(fn -> assert Renditions.generate_all(tiff) == :ok end)
+      log = capture_log(fn -> assert Renditions.generate_all(ico) == :ok end)
 
       refute log =~ "Failed to find load"
     end

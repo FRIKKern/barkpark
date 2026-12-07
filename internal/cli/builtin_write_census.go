@@ -208,6 +208,14 @@ var builtinWriteCensus = []builtinWriteReceipt{
 		Why: "the receipt is the new document's id, which a script reads back; the 2xx goes through " +
 			"screenBuiltinWriteReceipt, and a body with no results[0].id is then refused, not printed as an empty id.",
 	},
+	{
+		File: "internal/cli/doc_groq_cmd.go", Func: "docGroqPost", Sites: 1,
+		Endpoint: "POST /w/:ws/p/:proj/v2025-02-19/data/query/:dataset (a read)", Class: machineRendered,
+		Disposition: dispCannotLie,
+		Why: "it writes nothing: it is the GROQ read, sent as a POST only when the query is too long for a URL, and " +
+			"the server's read_post is the GET's read action; there is no write receipt to lie, and the answer prints " +
+			"through the same docGroqRun as the GET's.",
+	},
 	// ---- hetzner control plane -------------------------------------------
 	{
 		File: "internal/cli/hetzner_instance_cmd.go", Func: "Deprovision", Sites: 1,
@@ -268,6 +276,13 @@ var builtinWriteCensus = []builtinWriteReceipt{
 		Why: "the 2xx goes through builtinWriteReceiptErr, and the file counts as uploaded only when the receipt " +
 			"decodes result.id equal to the exported asset id and result.sha1 equal to the exported SHA-1, so an " +
 			"empty or HTML 200 refuses the import before any document is written.",
+	},
+	{
+		File: "internal/cli/media_upload_batch.go", Func: "uploadMediaBatchFile", Sites: 1,
+		Endpoint: "POST /v1/media/:dataset/upload (one file of a bp media upload batch)", Class: machineRendered,
+		Disposition: dispScreened,
+		Why: "the 2xx goes through builtinWriteReceiptErr, and the file counts as uploaded only when the receipt " +
+			"decodes a non-empty result.id, so an empty or HTML 200 is a failed line and a non-zero exit.",
 	},
 	{
 		File: "internal/cli/schema_copy.go", Func: "applySchemas", Sites: 1,

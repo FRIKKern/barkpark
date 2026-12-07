@@ -83,6 +83,10 @@ func (t Theme) markStyle(kind string) lipgloss.Style {
 		return t.Body.Underline(true)
 	case "strike", "s", "strikethrough":
 		return t.Body.Strikethrough(true)
+	case "highlight":
+		// A terminal has no <mark> background to borrow, so a highlight run is
+		// drawn in reverse video: it stands out on light and dark alike.
+		return t.Body.Reverse(true)
 	default:
 		return t.Body
 	}

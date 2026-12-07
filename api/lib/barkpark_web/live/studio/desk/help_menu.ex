@@ -2,7 +2,9 @@ defmodule BarkparkWeb.Studio.Desk.HelpMenu do
   @moduledoc """
   The desk navbar's "Help and resources", as the TanStack Studio's
   (`Navbar.tsx` `Help`, Sanity's, top right): Report a problem, the Studio's
-  version, Documentation, Changelog and What's new.
+  version, Documentation, Changelog and What's new. Last, Classic Studio: the
+  old Studio's root, kept behind this link until it is deleted (owner,
+  2026-12-06).
 
   The version item names the build this page loaded (`BuildInfo.commit/0`).
   Up to date, it opens the "Studio version" dialog; when the server runs a
@@ -24,6 +26,7 @@ defmodule BarkparkWeb.Studio.Desk.HelpMenu do
   @repo "https://github.com/FRIKKern/barkpark"
 
   attr :build, :string, default: nil, doc: "the build this page runs; `BuildInfo.commit/0`"
+  attr :classic, :string, default: nil, doc: "the old Studio's root, for the Classic Studio item"
 
   @doc "The help button, its menu and the two dialogs it opens."
   def menu(assigns) do
@@ -80,6 +83,8 @@ defmodule BarkparkWeb.Studio.Desk.HelpMenu do
         <Menu.item href={"#{@repo}#readme"} target="_blank" rel="noreferrer" role="menuitem" tabindex="-1">{gettext("Documentation")}</Menu.item>
         <Menu.item href={"#{@repo}/blob/main/CHANGELOG.md"} target="_blank" rel="noreferrer" role="menuitem" tabindex="-1">{gettext("Changelog")}</Menu.item>
         <button type="button" role="menuitem" tabindex="-1" class="dk-menu-item" data-desk-nav-dialog="dk-whats-new">{gettext("What's new")}</button>
+        <Menu.separator :if={@classic} />
+        <Menu.item :if={@classic} href={@classic} role="menuitem" tabindex="-1" data-desk-classic>{gettext("Classic Studio")}</Menu.item>
       </div>
       <dialog id="dk-version-dialog" class="dk-nav-dialog version-dialog" aria-label={gettext("Studio version")}>
         <div class="dialog-body version-body">

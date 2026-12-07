@@ -239,12 +239,24 @@ defmodule BarkparkWeb.DocumentActionsController do
   # never 500s on a plugin's own result shape, win or lose.
   defp json_safe(%DateTime{} = v), do: DateTime.to_iso8601(v)
   defp json_safe(%Date{} = v), do: Date.to_iso8601(v)
+  defp json_safe(%NaiveDateTime{} = v), do: NaiveDateTime.to_iso8601(v)
+  defp json_safe(%Time{} = v), do: Time.to_iso8601(v)
+  defp json_safe(%Decimal{} = v), do: Decimal.to_string(v)
 
   defp json_safe(%{__struct__: _} = v),
     do: v |> Map.from_struct() |> Map.delete(:__meta__) |> json_safe()
 
   defp json_safe(%{} = v), do: Map.new(v, fn {k, val} -> {json_safe_key(k), json_safe(val)} end)
-  defp json_safe(v) when is_list(v), do: Enum.map(v, &json_safe/1)
+
+  # A keyword list reads as an object (`[count: 3]` → `{"count": 3}`); any
+  # other list stays a list. Jason has no tuple encoder, so a bare tuple
+  # becomes a list of its elements (never re-read as keyword pairs).
+  defp json_safe([_ | _] = v) do
+    if Keyword.keyword?(v), do: json_safe(Map.new(v)), else: Enum.map(v, &json_safe/1)
+  end
+
+  defp json_safe([]), do: []
+  defp json_safe(v) when is_tuple(v), do: v |> Tuple.to_list() |> Enum.map(&json_safe/1)
   defp json_safe(v) when is_pid(v) or is_reference(v) or is_function(v), do: inspect(v)
   defp json_safe(v), do: v
 

@@ -73,29 +73,44 @@ defmodule Barkpark.Quiz.Content do
   Parse a quiz doc's `content` map (string-keyed, as stored) into the Room's
   question shape. Missing fields degrade gracefully (empty prompt, no choices,
   nil answer). `answer` is the id of the choice flagged `"correct" => true`.
+
+  A choice's id is its `id`, else its `_key`: Studio keys every row of a list,
+  so a quiz authored there has choices with a `_key` and often no `id`. A
+  choice that is not a map is skipped, and `choices` that is not a list gives
+  no choices, so one bad row never stops the quiz loading.
   """
   @spec to_question(map(), String.t()) :: map()
   def to_question(content, id) when is_map(content) do
-    raw_choices = Map.get(content, "choices", []) || []
+    raw_choices =
+      case Map.get(content, "choices") do
+        list when is_list(list) -> Enum.filter(list, &is_map/1)
+        _ -> []
+      end
 
     %{
       id: id,
       prompt: Map.get(content, "prompt") || Map.get(content, "title") || "",
       image: Map.get(content, "image"),
       time_limit: time_limit(Map.get(content, "time_limit")),
-      choices: Enum.map(raw_choices, &%{id: &1["id"], label: &1["label"]}),
-      answer: Enum.find_value(raw_choices, fn c -> if c["correct"], do: c["id"] end)
+      choices: Enum.map(raw_choices, &%{id: choice_id(&1), label: &1["label"]}),
+      # Only a JSON true marks the answer: an API publish can store "false".
+      answer: Enum.find_value(raw_choices, fn c -> if c["correct"] == true, do: choice_id(c) end)
     }
   end
+
+  defp choice_id(%{"id" => id}) when is_binary(id) and id != "", do: id
+  defp choice_id(choice), do: choice["_key"] || choice["id"]
 
   # The room multiplies this by 1000 and arms Process.send_after with it, so a
   # string raises ArithmeticError and a negative raises ArgumentError — either
   # kills the room for every player. Studio refuses to publish a non-number,
   # but an API publish does not (task-a1bc0e141b645b3f), so the read coerces:
-  # a positive number passes, a numeric string parses, anything else is 20.
+  # a number in 0 < n <= 3600 passes, a numeric string parses, anything else
+  # is 20. The ceiling keeps the timer far below send_after's 2^32-1 ms limit.
   @default_time_limit 20
+  @max_time_limit 3600
 
-  defp time_limit(n) when is_number(n) and n > 0, do: n
+  defp time_limit(n) when is_number(n) and n > 0 and n <= @max_time_limit, do: n
 
   defp time_limit(s) when is_binary(s) do
     s = String.trim(s)

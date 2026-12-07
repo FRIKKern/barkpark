@@ -247,6 +247,10 @@ defmodule BarkparkWeb.DocumentOpsController do
       {:error, {:read_only_fields, _fields} = reason} ->
         ErrorResponse.emit(conn, {:error, reason})
 
+      # A string set in a Portable Text field (`Content.PortableTextStrings`).
+      {:error, {:validation_failed, _subject, %{}, _hint} = reason} ->
+        ErrorResponse.emit(conn, {:error, reason})
+
       # C083: a held instance refuses the write at the door. 503 transient, never an op fault.
       {:error, {:write_admission, _}} = refused ->
         write_admission_refused(conn, refused)

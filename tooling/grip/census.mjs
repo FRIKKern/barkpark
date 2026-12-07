@@ -76,12 +76,13 @@
 // would store volume where the charter demands trust. This module imports no
 // writer and contains no write call.
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { shellScreened, execFixed } from "./exec.mjs";
 import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { screenCommand } from "./screen.mjs";
+import { screenForExecution } from "./screen-allow.mjs";
 import { deriveLevel, looksLikeProse } from "./level.mjs";
 // THE READER ONLY. `foldLedger` is a pure read over the ledger's run files; no
 // writer crosses this boundary, and the census's proof of that is a byte
@@ -536,7 +537,7 @@ export const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 function shell(cmd, { cwd = REPO_ROOT, timeoutMs = CENSUS_TIMEOUT_MS } = {}) {
   const started = Date.now();
-  const r = spawnSync("/bin/sh", ["-c", cmd], {
+  const r = shellScreened(cmd, {
     cwd,
     encoding: "utf8",
     timeout: timeoutMs,
@@ -590,6 +591,14 @@ export function censusOne(command, { exec = shell, timeoutMs = CENSUS_TIMEOUT_MS
   // default and COUNTED, so the exclusion is visible rather than silent.
   if (!includeTestRunners && isTestRunner(cmd)) {
     return { ...base, screened: true, executed: false, outcome: OUTCOME.SKIPPED_TEST_RUNNER, why: "a test runner executes repo code the screen never examined — excluded by default", family: classifyFamily(cmd), answering: false, decayed: false, admissible: false };
+  }
+
+  // (d) THE EXECUTION GATE. screenCommand above is classification; what RUNS
+  // must also pass the shrunk allow-list (screen-allow.mjs). An opted-in test
+  // runner stops here too: it runs repo code, which no allow-list row admits.
+  const runnable = screenForExecution(cmd);
+  if (!runnable.ok) {
+    return { ...base, screened: false, executed: false, outcome: OUTCOME.REFUSED, why: runnable.reason, family: null, answering: false, decayed: false, admissible: false };
   }
 
   const run = exec(cmd, { timeoutMs });
@@ -1216,7 +1225,7 @@ export const LEDGER_CORPUS_NAME = "the durable recipe ledger (tooling/grip/ledge
 // the product read path while writeLedgerRun refuses both — the D66 read-path
 // residual this closes.
 function shellNow() {
-  return execFileSync("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
+  return execFixed("date", ["-u", "+%Y-%m-%dT%H:%M:%SZ"], { encoding: "utf8" }).trim();
 }
 
 export function loadLedgerRecipes(dir = LEDGER_DIR, { allRivals = false } = {}) {

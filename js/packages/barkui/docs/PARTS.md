@@ -42,7 +42,7 @@ package carries). Once a job holding it has been timed on CI's hosted runner, th
 for it. Past that, the line after that passage says what else changes.
 
 `css/base.css` holds what every part shares: the page ground and type, and the one focus ring (a 2px
-gap in `--ui-background`, a 2px `--ui-ring-border` edge, the `--ui-ring` halo). Hover and pressed fills
+gap in `--ui-background`, then a 2px `--ui-ring-border` edge, one shape; on a knit box it follows the cut). Hover and pressed fills
 are the sheet's (`--ui-primary-hover`, `--ui-muted-pressed`, `--bark-danger-soft-hover` and so on);
 neither base.css nor a part mixes a tint of its own.
 
@@ -50,9 +50,9 @@ neither base.css nor a part mixes a tint of its own.
 - `pnpm run check` builds, presses every part in headless Chromium, and writes `dist/proof.json`:
   pressed by real keys, every skin (each element takes one skin variable in every skin and scheme, and
   everything in the stage is drawn in full, as itself, at contrast, on every surface; the focus ring's
-  edge is at least 3:1 on every Tab stop), light and dark (the same, in dark), a 390px window read in
-  full in every skin, scheme and surface, printed and seen with no script (see "What part.css may
-  condition on" for which light crosses what). The page shows a light only when the
+  edge is at least 3:1 on every Tab stop on the base surface), light and dark (the same, in dark), a
+  390px window read in full in every skin, scheme and surface, printed and seen with no script (see
+  "What part.css may condition on" for which light crosses what). The page shows a light only when the
   last run passed and proved it for the same part folder, tokens, base styles, UI SDK version and check
   code. It exits non-zero on an incomplete folder, a failed step, an unlit light, any page error or
   network request, a step (5s) or part (120s for each part running at the same time) past its time
@@ -62,7 +62,7 @@ neither base.css nor a part mixes a tint of its own.
   for the right reason, naming the planted control. One plant per reading; plants on different controls
   share a run. Breaks in paint go in through a sheet only the selftest can add
   (`runCheck({ plantCss })`); other cases prove demo.mjs cannot be that route. To keep within CI's
-  limit, a case reads the four other surfaces, the reading with motion allowed, and real states against
+  limit, a case reads the three other surfaces, the reading with motion allowed, and real states against
   their pins, only when its plant is there; the check itself always reads all three.
 - In CI (`.github/workflows/barkui.yml`, which runs on every change) the showroom check and the
   selftest run only when a change touches `js/packages/barkui/**` (either side of a move), the sheet
@@ -83,7 +83,8 @@ neither base.css nor a part mixes a tint of its own.
   change only the plan and the closing check run. The fast tests run with
   the rest of the js suite (`js-tests.yml`).
 - `build/sheet-waits.mjs` lists the contrast the tokens sheet does not deliver yet, each wait bound to one
-  skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below).
+  skin, scheme, surface and pair of tokens, with the ratio measured there (see "Surfaces" below). Today
+  the list is empty.
 - `pnpm test` runs the fast tests: discovery, refusals, and the part.css lint.
 - `node check/shots.mjs <dir>` writes light and dark shots of the built page.
 
@@ -139,7 +140,8 @@ matches; a rule or a pair nobody judges fails the part by name.
   and each graphic (an `svg`, an `img`, a `::before` or `::after` with a box). The check captures the
   stage as drawn, with every glyph unpainted, and with every graphic unpainted (each a first-layer
   `!important` sheet put there from the isolated world), once per skin, scheme and surface, at 1440px
-  and at 390px, at a pixel ratio of 2; the browser draws text in grayscale, never LCD. For reference it draws
+  and at 390px, at a pixel ratio of 2; the browser draws text in grayscale, never LCD. Only graphics are
+  read from the last capture, so a reading that holds no graphic does not take it. For reference it draws
   each thing alone, in a blank tab of its own: the same words in the same font, or a copy of the node,
   in its own colours, on its own ground, at its own place within a pixel.
   - A label (each line a text node is laid out in) is its picture against its reference. The picture is
@@ -172,6 +174,40 @@ matches; a rule or a pair nobody judges fails the part by name.
   its ground, and it has a drawn text label. One that draws an edge or a fill is held to 3:1 like any
   other ("text-only … draws its edge at 1.01:1; drop it or meet 3:1"); one with no text fails. The
   showroom prints the controls that pass ("text-only, no boundary, label held to text rules").
+- A control's ground that cannot be read (behind an open box, with no capture there or a sample outside it) is
+  read no further and fails by name, text-only or not, as no boundary can be measured against it ("the ground
+  under the control at … could not be read, so its boundary cannot be measured at 3:1").
+- Highlighted rows. A row is an option or a menu item that UI SDK marks `data-highlighted`; a disabled one is
+  read as any disabled control (`check/boundary.mjs`, `check/highlight.mjs`).
+  - A highlighted row is a quiet fill and nothing else, in every list: no bar on an edge (the owner, 2026-12-04).
+    The fill is the sheet's `--bark-highlight`: grey in the neutral skin, a quiet tint of the skin's primary in the
+    others.
+    Its boundary passes at 3:1, or as a quiet highlight: a fill at least one step off the list as the sheet
+    defines a step a person sees (`STEP` 1.12:1 and `STEP_L` 0.03 of OKLCH lightness,
+    `design/emit/barkui-states.mjs`; a test holds the two equal). The rows at rest are text-only, so the
+    highlighted row is the only shaded one, and its words are held to 4.5:1 on its fill like any text. A quiet
+    row's reading is printed as `highlight` ("highlighted rows 1.27:1 or more off the list, one step"), apart
+    from the 3:1 boundary line; under a step it fails ("highlighted row 1.01:1 off its list at … by its fill,
+    …, needs 1.12:1 and 0.03 lightness (one step)").
+  - A bar fails by name: a `::before` or `::after` on the row that paints a fill, an edge or a shadow ("…
+    draws a bar in its ::before"), or an edge on the row's left or right side alone ("… draws a bar on its left
+    edge alone"). A fast test also fails a part.css whose highlighted-row rule draws either.
+  - Where the keys put focus on the row (the menu, the menubar's lists, the select), base.css's ring shows where
+    they are too. Where focus stays in a text box (the command list, the combobox, the autocomplete, the trigger
+    menu), the box points at the row with `aria-activedescendant`, so a screen reader reads it; there the quiet
+    step (1.12:1 or more) is all a person sees of the highlight, with no ring, by the owner's choice.
+  - A row's list ground that cannot be read fails by name, as any control's does ("the ground under the
+    highlighted row at … could not be read, so its highlight cannot be measured against its list").
+  - Nothing moves when the highlight lands: once per part, on every surface at 1440px and at 390px as a phone
+    shows it (a skin and a scheme change no layout), each highlighted row that is not live (outside an open box,
+    without focus, pointed at by no `aria-activedescendant`) is read with and without `data-highlighted`, and
+    its box and each line of its text must stand where they stood, to 0.5px ("… moves its text when
+    highlighted").
+  - The keys' drive. Once per part whose stage holds a row, on a page of its own, the check opens each layer by
+    its own input (or, with no layer, focuses each live text box), presses ArrowDown, and reads each row the
+    highlight moved to: focus on the row, or focus in an input or a textarea that names the row's list in
+    `aria-controls` and points at it with `aria-activedescendant`, passes; anything else fails by name ("keys
+    move the highlight to … while focus stays in …: a screen reader is not told where the keys are").
 - part.css is judged as the browser parses it, not only as text. The text lint refuses any backslash
   (so no escape can spell a name one way for the lint and another for the browser), braces that do not
   balance, and any at-rule but the three `@media` conditions below. Then the check parses part.css in
@@ -244,13 +280,18 @@ matches; a rule or a pair nobody judges fails the part by name.
   text and never by an id a page could also give; a reset must still hold every selector the baseline's had. Any
   other rule, in those sheets or in a sheet of the page's own, fails as before. A page that writes UI SDK's
   exact text itself passes too, since it reads the same: the reset only clears a popover's look, which part.css
-  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`.
+  wins over, and the hidden sheet only keeps hidden a part that already carries `hidden`. UI SDK writes
+  these sheets at once only before the page first paints; after that, it writes them in an idle callback with no
+  time limit, which can come after the page is ready and at rest. So when a read's one finding is a UI SDK sheet of
+  the baseline's missing, the guard waits for an idle callback of its own and reads again: idle callbacks run in the
+  order they were asked for, so UI SDK's earlier ones have run by then, and a sheet still missing is gone, as
+  before. A read with any other finding fails at once. If the page is not idle once in 10 s, the fail says so too.
 
 ## Surfaces
 
-The surface switch sets `data-surface` (base, raised, sunken, primary, inverse) on each part's stage.
+The surface switch sets `data-surface` (base, raised, sunken, inverse) on each part's stage.
 The check reads every surface in every skin and scheme, at 1440px and at 390px, and the lights are
-proved on all five; the page says so. Each view, a skin in a scheme, is read on one of two pages of
+proved on all four; the page says so. Each view, a skin in a scheme, is read on one of two pages of
 the one browser at once, by one rule over the list of views (`check/view-pages.mjs`), and what each
 view finds is made in the list's order, so the lights read the same as on one page. The check prints
 "views the skins light read: N of N; on two pages: 0; on none: 0" from the list, and the same for the
@@ -259,8 +300,7 @@ names its skin, scheme and surface, whose two tokens its fill and ground resolve
 measures no worse than the wait records. Any other text under 4.5:1, any control boundary under 3:1, and
 any label gone, cut or not drawn as itself, on any surface, turns "every skin" (light views), "light
 and dark" (dark views) or "phone" (390px) off. Each wait prints as "waiting on the sheet" with what the last run measured,
-and the sheet's work that ends it. Today eight wait, all `--ui-muted-foreground` on `--ui-background` on
-primary (the demo labels), at 3.75 to 3.78:1. For each surface the check also records, as numbers only,
+and the sheet's work that ends it. Today none wait. For each surface the check also records, as numbers only,
 a disabled control's fill against its ground and against the primary fill.
 
 ## The top layer
@@ -273,7 +313,9 @@ centre only if it is on top there, `leave` to take the pointer off the page, `ke
 again with the capture covering the stage and the open box, and closes it by its input. A layer that does
 not open or does not close fails by name. While a box is open, the ground behind it is its `::backdrop`,
 then what the page draws there, read from a capture taken with the open boxes hidden, never its DOM parent;
-what the box covers or a modal box blocks is read in the closed reading.
+what the box covers or a modal box blocks is read in the closed reading. That capture is taken only when some
+element in an open box stands on it (walking up from it, no opaque fill or backdrop before the box); a ground
+read from it when it was not taken fails by name ("the check took no capture behind the open boxes …").
 
 Every element that can open in the top layer (a `dialog`, or an element that carries `popover`) must be
 named by a layer, whether or not it ever opens. The check watches each page from its first frame, so it sees
@@ -428,7 +470,7 @@ refused on the sheet as the browser parses it (`check/cssom.mjs`) before any lig
 |---|---|---|---|
 | Skin | all 5 | only through `--ui-*` / `--bark-*` values; a skin selector is refused | every scheme, surface and width: "every skin" and "light and dark" at 1440px, "phone" at 390px |
 | Scheme | light, dark | only through those values; `prefers-color-scheme` and a scheme selector are refused | the same |
-| Surface | base, raised, sunken, primary, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
+| Surface | base, raised, sunken, inverse | those values, and `[data-surface]` selectors | every skin and scheme, at 1440px and at 390px |
 | Width | 1440px, 390px | `@media (max-width: 600px)`, inside which only layout and type may change: no paint, no decoration, no custom property | 390px with every skin, scheme and surface ("phone") |
 | Motion | reduced, allowed | `@media (prefers-reduced-motion: …)`, inside which only transition, animation and scroll-behavior may change; animation names from the shared keyframes, which only turn their element | every light reads with motion reduced; the drawn readings run again with motion allowed in one skin, light, on every surface at 1440px and on base at 390px, animations held finished and halfway |
 | State | as `example.html` shows it, and as the real pointer and the press steps make it | selectors on the part's own markup (`[data-disabled]` and the like); `:hover`, `:active`, `:checked` only on the element a rule styles | each pinned row (`data-pin`) and each state shown at rest (the pending row) with every skin, scheme, surface and width. Each real state, on every live control a state rule matches, held to equal that control pinned and read as drawn so in the first skin, light, on base at 1440px, and held to change exactly as a pinned row changes, which carries it to every other view ("every skin"). Each press step's result read as drawn in that same view ("pressed by real keys") |
@@ -445,6 +487,9 @@ Tab stop, below. The motion pass reads one skin in light on purpose:
 part.css cannot tell skins or schemes apart, and with motion allowed it can change only timing and,
 through the shared keyframes, turn an element, so what motion changes is the same in every skin. The
 focus ring's edge is measured on every Tab stop on the base surface at 1440px, in every skin and scheme.
+A Tab stop whose ground cannot be read (in an open box with no fill: the walk keeps no capture behind the
+open boxes) fails by name ("focus on …: the ground under it could not be read, so its ring edge cannot be
+measured at 3:1"); a stop is measured or red, never neither.
 A rule counts as read only when every branch of its selector list applied at a judged moment. A branch
 is one selector of the rule's own list; a nested rule's branches are each of its own crossed with each of
 its parent's. In
@@ -462,9 +507,9 @@ is refused by name.
 ## How many parts the check holds
 
 <!-- capacity: made by check/capacity.mjs; run `node check/capacity.mjs` to write it -->
-On CI's hosted runner one job of the check took 570 s for 5 parts, with 14 parts in the folder; a job may take at most 1.5 times its reading, scaled linearly past the most parts read (171 s a part), and stops, failing, once it passes that, so one job's 15-minute check step in CI holds 5 parts, whose ceiling of 855 s is 95% of it. The ceilings are made from readings (`check/capacity.mjs`): each is one job's whole run on CI's hosted runner, and each ceiling is 1.5 times the slowest reading for its number of parts. The readings: the check, 1 part of 1 in 135 s (run 44623848758 at ddb4ba55b6); 4 parts of 14 in 430 s (run 44642580444 at fa14e54128); 4 parts of 14 in 432 s (run 44642580444 at fa14e54128); 3 parts of 14 in 252 s (run 44642580444 at fa14e54128); 3 parts of 14 in 211 s (run 44642580444 at fa14e54128); 5 parts of 14 in 570 s (run 44662694458 at d9d277ad73); 5 parts of 14 in 567 s (run 44662694458 at d9d277ad73); the selftest, its views job in 201 s (job 137754186448 of run 45192291440 at ff599196ef) and its rest job in 63 s (job 137754186506 of run 45192291440 at ff599196ef) and its layers job in 133 s (job 137754186372 of run 45192291440 at ff599196ef) and its surfaces job in 185 s (job 137754186425 of run 45192291440 at ff599196ef) and its states job in 137 s (job 137754186267 of run 45192291440 at ff599196ef) and its open job in 108 s (job 137754186386 of run 45192291440 at ff599196ef). A job checks 3 parts at a time, lightest first by the weights below (`check/jobs.mjs`, `startOrder`), so its heaviest part starts last, as the others end. A run stops, failing with its sentence, the moment it passes its ceiling, wherever it is then (`check/ceiling.mjs`, one timer for the check and the selftest; `BARKUI_CEILING_SECONDS` can lower a ceiling, down to 0 s, for a test, never raise it). Given more than 5 parts, a job refuses to run, naming that sentence, before any light is read. When a part lands, its hosted reading goes into `check/capacity.mjs` and the numbers move by measurement; a test holds the steps' minutes to `barkui.yml`, the ceiling of 5 parts under the check step and of one more over it, and this passage word for word.
+On CI's hosted runner one job of the check took 570 s for 5 parts, with 14 parts in the folder; a job may take at most 1.5 times its reading, scaled linearly past the most parts read (171 s a part), and stops, failing, once it passes that, so one job's 15-minute check step in CI holds 5 parts, whose ceiling of 855 s is 95% of it. The ceilings are made from readings (`check/capacity.mjs`): each is one job's whole run on CI's hosted runner, and each ceiling is 1.5 times the slowest reading for its number of parts. The readings: the check, 1 part of 1 in 135 s (run 44623848758 at ddb4ba55b6); 4 parts of 14 in 430 s (run 44642580444 at fa14e54128); 4 parts of 14 in 432 s (run 44642580444 at fa14e54128); 3 parts of 14 in 252 s (run 44642580444 at fa14e54128); 3 parts of 14 in 211 s (run 44642580444 at fa14e54128); 5 parts of 14 in 570 s (run 44662694458 at d9d277ad73); 5 parts of 14 in 567 s (run 44662694458 at d9d277ad73); the selftest, its views job in 201 s (job 137754186448 of run 45192291440 at ff599196ef) and its rest job in 63 s (job 137754186506 of run 45192291440 at ff599196ef) and its layers job in 133 s (job 137754186372 of run 45192291440 at ff599196ef) and its surfaces job in 185 s (job 137754186425 of run 45192291440 at ff599196ef) and its states job in 137 s (job 137754186267 of run 45192291440 at ff599196ef) and its open job in 108 s (job 137754186386 of run 45192291440 at ff599196ef). A job checks 2 parts at a time, lightest first by the weights below (`check/jobs.mjs`, `startOrder`), so its heaviest part starts last, as the others end. A run stops, failing with its sentence, the moment it passes its ceiling, wherever it is then (`check/ceiling.mjs`, one timer for the check and the selftest; `BARKUI_CEILING_SECONDS` can lower a ceiling, down to 0 s, for a test, never raise it). Given more than 5 parts, a job refuses to run, naming that sentence, before any light is read. When a part lands, its hosted reading goes into `check/capacity.mjs` and the numbers move by measurement; a test holds the steps' minutes to `barkui.yml`, the ceiling of 5 parts under the check step and of one more over it, and this passage word for word.
 
-In CI the check runs as jobs side by side. `check/jobs.mjs` splits the part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The heaviest parts are spread apart: each part weighs its seconds on CI's hosted runner in one run (`check/part-weights.mjs`, run 45710017441), a part with no reading weighs the median reading, and the parts are dealt out heaviest first (equal weights by name), each to the lightest group by summed weight among those that hold the fewest parts so far (equal loads: the lower group number), each group listing its parts in name order. So the heaviest parts go one to a group before any group takes a second, and a new part never ties them; the plan job names each part with no reading on its log, and its reading is written into `check/part-weights.mjs` by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job builds the page of every part folder, so each folder builds and every id is unique page-wide, and then presses and reads its own parts on a page that prints its group's stages, and the stage that follows each of them there, and loads that page's `barkui.css`, every part's sheet, so each part wears every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with the folder. Each part is read on a copy of that page whose other stages carry `hidden` but the one that follows it (`check/part-page.mjs`): every stage's elements still connect and its demo runs, and only the part's own stage and the one after it are drawn, so a part's time does not grow with the stages beside it; each part's lines give its seconds against its limit, and the job's last lines name every part that used more than two thirds of it. A job's ceiling stays where it is whatever the folder holds. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or any selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
+In CI the check runs as jobs side by side. `check/jobs.mjs` splits the part folders into the fewest groups of at most 5 parts, their sizes within one of each other, and the job matrix in `barkui.yml` reads that list; no list is written by hand. The heaviest parts are spread apart: each part weighs its seconds on CI's hosted runner in one run (`check/part-weights.mjs`, run 47001893253), a part with no reading weighs the median reading, and the parts are dealt out heaviest first (equal weights by name), each to the lightest group by summed weight among those that hold the fewest parts so far (equal loads: the lower group number), each group listing its parts in name order. So the heaviest parts go one to a group before any group takes a second, and a new part never ties them; the plan job names each part with no reading on its log, and its reading is written into `check/part-weights.mjs` by hand. The plan, each job and the closing check compute the split again from the same checkout and must agree. Every job builds the page of every part folder, so each folder builds and every id is unique page-wide, and then presses and reads its own parts on a page that prints its group's stages, and the stage that follows each of them there, and loads that page's `barkui.css`, every part's sheet, so each part wears every rule it wears on the page of every part and has what follows it there, and a part's time does not grow with the folder. Each part is read on a copy of that page whose other stages carry `hidden` but the one that follows it (`check/part-page.mjs`): every stage's elements still connect and its demo runs, and only the part's own stage and the one after it are drawn, so a part's time does not grow with the stages beside it; each part's lines give its seconds against its limit, and the job's last lines name every part that used more than two thirds of it. A job's ceiling stays where it is whatever the folder holds. One closing check (its name is `AGGREGATE` in `check/jobs.mjs`) always runs and is red when the plan, any group or any selftest job is red, cancelled, missing, or skipped while the plan said BarkUI was touched.
 
 The selftest copies one part, so its time does not grow with the parts folder. It runs as 6 jobs side by side, and one rule in `check/jobs.mjs` (`selftestJob`) puts each case in exactly one: the `views` job runs the cases that read the wide or phone views and drive no states, direct readings among them, but for those that read every surface, which the `surfaces` job runs; the `layers` job the other direct readings and the top layer's cases but for the named boxes read open, which the `open` job runs; the `states` job the states cases that bring a sheet or a part of their own; the `rest` job every other case. A test holds that the jobs together run every case, each once. On CI's hosted runner the selftest's views job took 201 s; it may take at most 1.5 times that, 302 s, 50% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's rest job took 63 s; it may take at most 1.5 times that, 95 s, 16% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's layers job took 133 s; it may take at most 1.5 times that, 200 s, 33% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's surfaces job took 185 s; it may take at most 1.5 times that, 278 s, 46% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's states job took 137 s; it may take at most 1.5 times that, 206 s, 34% of its 10-minute step in CI, and stops, failing, once it passes that. On CI's hosted runner the selftest's open job took 108 s; it may take at most 1.5 times that, 162 s, 27% of its 10-minute step in CI, and stops, failing, once it passes that. Each ceiling stays at or under 80% of its step, and no reading makes a job's ceiling higher than the one that stands (views 315 s, rest 252 s, layers 218 s; a job split off another stands under the ceiling of the job it came from): a test holds each reading to it, and a job that would pass it is split again, never given a higher ceiling or a longer step. Every case runs under one limit of 60 s (`CASE_SECONDS`), and none carries its own; each case's reading on CI's hosted runner (`check/case-readings.mjs`) sits under 80% of it, 48 s, and a test names any case that does not. A case that outgrows that share is unfolded into runs, each of its rows in exactly one, never given a longer limit.
 <!-- /capacity -->

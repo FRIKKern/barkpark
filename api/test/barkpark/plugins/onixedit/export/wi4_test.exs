@@ -10,6 +10,7 @@ defmodule Barkpark.Plugins.OnixEdit.Export.WI4Test do
   import ExUnit.CaptureLog
 
   alias Barkpark.Plugins.OnixEdit.Export
+  alias Barkpark.Plugins.OnixEdit.Importer
 
   alias Barkpark.Plugins.OnixEdit.Export.{
     Codelists,
@@ -622,6 +623,79 @@ defmodule Barkpark.Plugins.OnixEdit.Export.WI4Test do
 
     test "complete book still passes XSD validation (regression)" do
       assert {:ok, _iodata} = Export.to_iodata(valid_complete_book())
+    end
+  end
+
+  describe "Supplier — never a bare SupplierRole (XSD needs an identifier or a name)" do
+    defp book_with_supplier(supplier) do
+      detail = %{
+        "prices" => [%{"priceType" => "02", "priceAmount" => "299", "currencyCode" => "NOK"}]
+      }
+
+      detail = if supplier, do: Map.put(detail, "supplier", supplier), else: detail
+
+      Map.put(valid_complete_book(), "productSupplies", [
+        %{"market" => %{"territory" => %{"countries" => ["NO"]}}, "supplyDetails" => [detail]}
+      ])
+    end
+
+    defp assert_xsd_valid(book) do
+      if System.find_executable("xmllint") do
+        assert {:ok, _iodata} = Export.to_iodata(book)
+      else
+        IO.puts("xmllint not on PATH — skipping real XSD gate (CI installs libxml2-utils)")
+      end
+    end
+
+    test "a priced entry with no supplier, or only a role, is named after the publisher" do
+      for supplier <- [nil, %{"supplierRole" => "09"}] do
+        book = book_with_supplier(supplier)
+        bin = xml(book)
+
+        assert bin =~
+                 ~r|<Supplier>\s*<SupplierRole>09</SupplierRole>\s*<SupplierName>Acme Pub</SupplierName>\s*</Supplier>|
+
+        assert_xsd_valid(book)
+      end
+    end
+
+    test "supplierIdentifier writes SupplierIdentifier in XSD order" do
+      book =
+        book_with_supplier(%{
+          "supplierRole" => "09",
+          "supplierIdentifier" => %{"supplierIDType" => "06", "idValue" => "7080001234567"},
+          "supplierName" => "Acme Distribusjon"
+        })
+
+      bin = xml(book)
+
+      positions =
+        Enum.map(
+          ~w(<SupplierRole> <SupplierIdentifier> <SupplierIDType> <IDValue>7080001234567 <SupplierName>),
+          &position(bin, &1)
+        )
+
+      assert positions == Enum.sort(positions)
+      assert bin =~ ~s|<SupplierName>Acme Distribusjon</SupplierName>|
+      assert_xsd_valid(book)
+    end
+
+    test "an imported GLN-only supplier re-exports valid" do
+      gln = %{"supplierIDType" => "06", "idValue" => "7080001234567"}
+      xml_in = xml(book_with_supplier(%{"supplierRole" => "09", "supplierIdentifier" => gln}))
+      refute xml_in =~ "<SupplierName>"
+
+      {:ok, [product]} = Importer.parse(xml_in)
+
+      assert %{"supplierRole" => "09", "supplierIdentifier" => ^gln} =
+               product["productSupplies"]
+               |> hd()
+               |> Map.get("supplyDetails")
+               |> hd()
+               |> Map.get("supplier")
+
+      refute xml(product) =~ "<SupplierName>"
+      assert_xsd_valid(product)
     end
   end
 

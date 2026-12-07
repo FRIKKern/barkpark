@@ -86,6 +86,8 @@ DEFAULT_DIR=".github/workflows"
 # The committed roster size: ci, cloud, compose-smoke, console-harness, elixir,
 # go-tests, security. RAISE it when a workflow gains a shim; lowering it is only
 # correct in the same commit that deliberately retires one.
+# The four folded in the CI fold (task-71872f03e2739f61: ci, compose-smoke,
+# go-tests, security) still count: the scan recognises the FOLDED shape too.
 # 6 -> 7 on 2026-09-11 (pds-bl-w48-web-gate-cannot-block-and-greens-vacuously):
 # ci.yml gained the shim — an always-running `changes` dispatcher and the
 # `Web gate` aggregator — when its `pull_request` paths filter was deleted.
@@ -191,6 +193,36 @@ for path in files:
         if isinstance(strategy, dict) and strategy.get("matrix"):
             continue
         if set(needs) & dispatchers:
+            aggregators.append(cfg.get("name") or jid)
+
+    # THE FOLDED SHIM (task-71872f03e2739f61). ci.yml, go-tests.yml,
+    # compose-smoke.yml and security.yml fold the dispatcher, the arms and the
+    # aggregator into ONE job: the dispatcher is a STEP with an id and no `if:`
+    # that writes $GITHUB_OUTPUT, and the aggregator is a later `always()`
+    # step that reads that step's outputs. Same hazard, same subject: the one
+    # job's check run is the name a paths filter would make ABSENT. Without
+    # this arm the fold would quietly take four workflows out of this guard.
+    for jid, cfg in jobs.items():
+        if not isinstance(cfg, dict) or cfg.get("if") is not None or needs_of(cfg):
+            continue
+        strategy = cfg.get("strategy")
+        if isinstance(strategy, dict) and strategy.get("matrix"):
+            continue
+        steps = [st for st in (cfg.get("steps") or []) if isinstance(st, dict)]
+        disp_ids = []
+        folded = False
+        for st in steps:
+            sid = st.get("id")
+            if (sid and st.get("if") is None
+                    and "GITHUB_OUTPUT" in str(st.get("run") or "")):
+                disp_ids.append(str(sid))
+                continue
+            if disp_ids and is_always(st.get("if")):
+                env = " ".join(str(v) for v in (st.get("env") or {}).values())
+                if any(f"steps.{d}.outputs." in env for d in disp_ids):
+                    folded = True
+                    break
+        if folded:
             aggregators.append(cfg.get("name") or jid)
 
     if not aggregators:
@@ -398,6 +430,56 @@ EOF
 
   # 7. blind spot two: deleting a shim must red, not silently shrink the subject.
   _case "a roster below the committed floor REFUSES TO MEASURE" 2 "$tmp/clean" 2
+
+  # 9 + 10. THE FOLDED SHIM: one job whose dispatcher and aggregator are
+  #    STEPS. Unfiltered it passes; a pull_request paths filter is DETECTED,
+  #    exactly as for the multi-job shape (task-71872f03e2739f61).
+  _folded_body() {
+    cat <<'EOF'
+jobs:
+  gate:
+    name: Example gate
+    runs-on: ubuntu-latest
+    steps:
+      - id: sets
+        run: echo hit=true >> "$GITHUB_OUTPUT"
+      - name: Work
+        if: steps.sets.outputs.hit == 'true'
+        run: echo work
+      - name: Decide
+        if: always()
+        env:
+          O_HIT: ${{ steps.sets.outputs.hit }}
+        run: echo decide
+EOF
+  }
+  mkdir -p "$tmp/folded-clean" "$tmp/folded-filtered"
+  { printf 'name: ex\non:\n  pull_request:\n  push:\n    branches: [main]\n'; _folded_body; } > "$tmp/folded-clean/ex.yml"
+  _case "a FOLDED shim (dispatcher + aggregator as steps) with an unfiltered trigger PASSES" 0 "$tmp/folded-clean"
+  { printf 'name: ex\non:\n  pull_request:\n    paths:\n      - "api/**"\n'; _folded_body; } > "$tmp/folded-filtered/ex.yml"
+  _case "a FOLDED shim with on.pull_request.paths is DETECTED" 1 "$tmp/folded-filtered"
+
+  # 11. a single job whose always() step reads NO dispatcher output is not a
+  #     folded shim (it is just a job with a cleanup step).
+  mkdir -p "$tmp/folded-none"
+  cp "$tmp/clean/ex.yml" "$tmp/folded-none/ex.yml"
+  cat > "$tmp/folded-none/plain.yml" <<'EOF'
+name: plain
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - id: v
+        run: echo v=1 >> "$GITHUB_OUTPUT"
+      - name: cleanup
+        if: always()
+        run: echo done
+EOF
+  _case "a job whose always() step reads no dispatcher output is not read as a folded shim" 0 "$tmp/folded-none"
 
   # 8. an unreadable workflow must refuse rather than skip quietly.
   mkdir -p "$tmp/broken"
