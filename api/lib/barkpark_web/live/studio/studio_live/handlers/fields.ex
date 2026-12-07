@@ -1372,7 +1372,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
           action,
           idx,
           params,
-          current
+          current,
+          new_list
         )
 
       saved = socket |> RefusedSave.target(keys) |> autosave(new_form, :array_op, :built)

@@ -339,7 +339,9 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
   defp adopt(socket, data) do
     # The tab title follows the last pane; only the page can set it.
-    send(self(), {:desk_pane_title, socket.assigns.id, data.title})
+    # Include the viewer this read was scoped to so a writer-era announcement
+    # queued across demotion cannot overwrite the restricted title cache.
+    send(self(), {:desk_pane_title, socket.assigns.id, data.title, read_viewer(socket.assigns)})
     socket = tell_titles(socket, doc_titles(socket.assigns.pane, data))
     data = Tree.tree_rows(data, socket.assigns.pane, socket.assigns.node)
     # Which key the result on screen was read for: while the pane reads for

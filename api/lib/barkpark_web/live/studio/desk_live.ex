@@ -883,22 +883,28 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
   # A pane's read landed: the tab title follows the last pane's real title.
   # The pane is named by its id, not its place: a title that lands after a
-  # click replaced its pane is no longer anyone's.
-  def handle_info({:desk_pane_title, id, title}, socket) when is_binary(title) do
+  # click replaced its pane is no longer anyone's, and a document pane title
+  # scoped to a different viewer (e.g. writer-era queued across demotion) is
+  # discarded.
+  def handle_info({:desk_pane_title, id, title, viewer}, socket) when is_binary(title) do
     panes = socket.assigns.desk_panes
 
     case Enum.find(panes, &(&1.id == id)) do
       nil ->
         {:noreply, socket}
 
-      view ->
-        socket = assign(socket, :titles, Map.put(socket.assigns.titles, id, title))
-
-        if view.index == length(panes) - 1,
-          do: {:noreply, assign(socket, :page_title, title)},
+      %{pane: %{kind: :doc}} = view ->
+        if viewer == socket.assigns[:desk_viewer],
+          do: {:noreply, apply_pane_title(socket, panes, view, id, title)},
           else: {:noreply, socket}
+
+      view ->
+        {:noreply, apply_pane_title(socket, panes, view, id, title)}
     end
   end
+
+  def handle_info({:desk_pane_title, _id, _title, _viewer}, socket), do: {:noreply, socket}
+  def handle_info({:desk_pane_title, _id, _title}, socket), do: {:noreply, socket}
 
   # A list's menu picked a sort: it sticks for the type, here and for this editor.
   # Titles a list or a document pane has read (`PaneComponent`). Kept for the
@@ -966,6 +972,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   def handle_info(message, socket), do: EditorHost.handle_info(message, socket)
+
+  defp apply_pane_title(socket, panes, view, id, title) do
+    socket = assign(socket, :titles, Map.put(socket.assigns.titles, id, title))
+
+    if view.index == length(panes) - 1,
+      do: assign(socket, :page_title, title),
+      else: socket
+  end
 
   # After each render (`LeaveGuard.follow/1`): a local capture, so the
   # receipt census reads the hook (LIVEVIEW-HOOK-FN-RESOLVES).

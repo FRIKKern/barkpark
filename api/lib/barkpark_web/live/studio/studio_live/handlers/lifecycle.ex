@@ -246,15 +246,32 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   end
 
   # Another editor's frame, and the row of this tab's it arrived over
-  # (`base_doc/1`).
-  defp took_frame(socket, frame),
-    do:
-      socket
-      |> TextConfirmed.took(base_doc(socket), frame)
-      |> assign(
-        editor_store_doc: frame,
-        editor_store_over: row_key(socket.assigns[:editor_doc])
-      )
+  # (`base_doc/1`). Rebases or invalidates `desk_row_tags` so held row
+  # provenance stays anchored to the live stored baseline.
+  defp took_frame(socket, frame) do
+    old_base = base_doc(socket)
+
+    next_tags =
+      if socket.assigns[:editor_dirty] do
+        BarkparkWeb.Studio.Desk.ViewerRestore.RowTags.rebase(
+          socket.assigns[:desk_row_tags],
+          old_base,
+          frame,
+          socket.assigns[:editor_schema],
+          socket.assigns[:editor_unsaved_keys]
+        )
+      else
+        nil
+      end
+
+    socket
+    |> TextConfirmed.took(old_base, frame)
+    |> assign(
+      editor_store_doc: frame,
+      editor_store_over: row_key(socket.assigns[:editor_doc]),
+      desk_row_tags: next_tags
+    )
+  end
 
   defp row_key(%{doc_id: id} = doc), do: {id, Map.get(doc, :updated_at), Map.get(doc, :rev)}
   defp row_key(_doc), do: nil

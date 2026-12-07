@@ -29,6 +29,8 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Barkpark.Content
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.DocFooter
@@ -93,6 +95,28 @@ defmodule BarkparkWeb.Studio.Desk.HistoryPanel do
   @doc "`load/1` only while the inspector is open, for every answer the editor gives."
   def follow(%{assigns: %{desk_history: %{}}} = socket), do: load(socket)
   def follow(socket), do: socket
+
+  @doc """
+  A `handle_info` hook step: on the desk's refresh tick, reloads the open
+  History/Review timeline when it was unloaded after a transient error or when
+  the document version or viewer changed.
+  """
+  def on_info(
+        :desk_refresh,
+        %{assigns: %{editing: {_d, _t, _id}, chain: [_ | _] = chain}} = socket
+      ) do
+    if open?(List.last(chain)) and is_map(socket.assigns[:editor_doc]) do
+      load(socket)
+    else
+      socket
+    end
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: history was not read again: #{Exception.message(error)}")
+      socket
+  end
+
+  def on_info(_message, socket), do: socket
 
   defp read(socket) do
     %{editing: {dataset, type, id}, editor_doc: doc} = socket.assigns

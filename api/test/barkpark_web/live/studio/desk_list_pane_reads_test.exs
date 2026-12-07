@@ -22,7 +22,7 @@ defmodule BarkparkWeb.Studio.DeskListPaneReadsTest do
 
     @impl true
     def handle_info({:set, kv}, socket), do: {:noreply, assign(socket, kv)}
-    def handle_info({:desk_pane_title, _index, _title}, socket), do: {:noreply, socket}
+    def handle_info({:desk_pane_title, _index, _title, _viewer}, socket), do: {:noreply, socket}
 
     def handle_info({:desk_doc_titles, titles}, socket) do
       if socket.assigns[:test], do: send(socket.assigns.test, {:titles, titles})

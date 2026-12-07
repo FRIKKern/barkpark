@@ -69,6 +69,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.StudioLive.DocActions
   alias BarkparkWeb.Studio.StudioLive.DocTopic
   alias BarkparkWeb.Studio.StudioLive.Handlers.Fields
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.Scope
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Path, as: StudioPath
@@ -116,7 +117,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
 
     {:cont,
      message
-     |> RevisionView.on_info(socket)
+     |> HistoryPanel.on_info(socket)
+     |> then(&RevisionView.on_info(message, &1))
      |> then(&PublishedView.on_info(message, &1))
      |> then(&ReviewChanges.on_info(message, &1))}
   end
@@ -354,6 +356,21 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> ItemRefs.follow()
 
   @doc """
+  Clears cached editor reference titles and lookup keys so a restricted viewer
+  cannot retain writer-era target titles when reference resolution fails or has
+  not completed yet.
+  """
+  def clear_ref_caches(socket) do
+    assign(socket,
+      active_refs: [],
+      desk_ref_ids: nil,
+      desk_item_refs: %{},
+      desk_item_ref_ids: nil,
+      desk_item_ref_viewer: nil
+    )
+  end
+
+  @doc """
   Projects the open editor's cached document, form, and companion assigns
   through `viewer` (`ViewerClamp.for_viewer/3`) when transitioning to a
   restricted viewer so no restricted values remain in `[data-desk-form-box]`,
@@ -371,11 +388,23 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     old_form = assigns[:editor_form] || %{}
 
     doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
-    row_tags = RowTags.capture(raw_doc, doc, old_form, schema, viewer, assigns[:desk_row_tags])
-    form = sanitize_form(old_form, raw_doc, doc, schema, viewer)
+    store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
+    raw_base_doc = Lifecycle.seen_doc(assigns) || raw_doc
+    clamped_base_doc = ViewerClamp.for_viewer(raw_base_doc, schema, viewer)
+
+    row_tags =
+      RowTags.capture(
+        raw_base_doc,
+        clamped_base_doc,
+        old_form,
+        schema,
+        viewer,
+        assigns[:desk_row_tags]
+      )
+
+    form = sanitize_form(old_form, raw_base_doc, clamped_base_doc, schema, viewer)
     form_changed? = form != old_form
 
-    store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
     published_doc = clamp_maybe_doc(assigns[:published_doc], schema, viewer)
 
     desk_published =
@@ -427,6 +456,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     )
     |> ReviewChanges.recompute_changes(viewer)
     |> ReviewChanges.clamp_for_viewer(viewer)
+    |> clear_ref_caches()
     |> clamp_editor_blocks(doc)
     |> TextConfirmed.redrawn(socket)
   end
@@ -506,6 +536,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   rescue
     DBConnection.ConnectionError -> assign(socket, :editor_blocks, [])
     Postgrex.Error -> assign(socket, :editor_blocks, [])
+    Ecto.QueryError -> assign(socket, :editor_blocks, [])
   end
 
   defp clamp_editor_blocks(socket, _doc), do: socket
@@ -732,9 +763,21 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     schema = assigns[:editor_schema]
     owner_id = Map.get(raw_doc, :owner_id)
     doc = ViewerClamp.for_viewer(raw_doc, schema, viewer)
-    form = sanitize_form(assigns[:editor_form], raw_doc, doc, schema, viewer)
+    raw_base_doc = Lifecycle.seen_doc(assigns) || raw_doc
+    clamped_base_doc = ViewerClamp.for_viewer(raw_base_doc, schema, viewer)
+    form = sanitize_form(assigns[:editor_form], raw_base_doc, clamped_base_doc, schema, viewer)
     store_doc = clamp_maybe_doc(assigns[:editor_store_doc], schema, viewer)
     published_doc = clamp_maybe_doc(assigns[:published_doc], schema, viewer)
+
+    active_refs =
+      if match?({_, ^viewer}, assigns[:desk_ref_ids]),
+        do: assigns[:active_refs] || [],
+        else: []
+
+    desk_item_refs =
+      if assigns[:desk_item_ref_viewer] == viewer,
+        do: assigns[:desk_item_refs] || %{},
+        else: %{}
 
     desk_published =
       case assigns[:desk_published] do
@@ -755,6 +798,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
         editor_form: form,
         editor_store_doc: store_doc,
         published_doc: published_doc,
+        active_refs: active_refs,
+        desk_item_refs: desk_item_refs,
         desk_published: desk_published,
         desk_history: desk_history,
         desk_revision: desk_revision,

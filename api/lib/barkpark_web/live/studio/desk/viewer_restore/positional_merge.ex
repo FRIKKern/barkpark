@@ -48,6 +48,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
       local_align,
       remote_align,
       base_to_local,
+      row_meta,
       path,
       row_tags
     )
@@ -65,6 +66,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
           if MapSet.member?(ub, bi),
             do: {acc, ub, ul},
             else: {[{bi, li} | acc], MapSet.put(ub, bi), MapSet.put(ul, li)}
+
+        {:new, li}, {acc, ub, ul} ->
+          {acc, ub, MapSet.put(ul, li)}
 
         _, state ->
           state
@@ -194,6 +198,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
          l_align,
          r_align,
          b2l,
+         row_meta,
          path,
          tags
        ) do
@@ -208,14 +213,47 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
           do: bi
 
     if shared_in_local != Enum.sort(shared_in_local) do
-      emit_local_order(fresh_list, clamped, old_list, old_base_list, b2r, l2b, r2b, path, tags)
+      emit_local_order(
+        fresh_list,
+        clamped,
+        old_list,
+        old_base_list,
+        b2l,
+        b2r,
+        l2b,
+        r2b,
+        path,
+        tags
+      )
     else
-      emit_remote_order(fresh_list, clamped, old_list, old_base_list, b2l, l2b, r2b, path, tags)
+      emit_remote_order(
+        fresh_list,
+        clamped,
+        old_list,
+        old_base_list,
+        b2l,
+        l2b,
+        r2b,
+        row_meta,
+        path,
+        tags
+      )
     end
   end
 
-  defp emit_local_order(fresh_list, clamped, old_list, old_base_list, b2r, l2b, r2b, path, tags) do
-    {before_anchor, trailing} = anchor_unmatched_remote(fresh_list, r2b)
+  defp emit_local_order(
+         fresh_list,
+         clamped,
+         old_list,
+         old_base_list,
+         b2l,
+         b2r,
+         l2b,
+         r2b,
+         path,
+         tags
+       ) do
+    {before_anchor, trailing} = anchor_unmatched_remote(fresh_list, r2b, b2l)
 
     merged_local =
       old_list
@@ -233,7 +271,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
                     Enum.at(clamped, fi),
                     old_item,
                     Enum.at(old_base_list, bi),
-                    path ++ [{:idx, bi}],
+                    child_path(path, old_base_list, bi, tags),
                     tags
                   )
 
@@ -251,9 +289,21 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
     merged_local ++ trailing
   end
 
-  defp emit_remote_order(fresh_list, clamped, old_list, old_base_list, b2l, l2b, r2b, path, tags) do
+  defp emit_remote_order(
+         fresh_list,
+         clamped,
+         old_list,
+         old_base_list,
+         b2l,
+         l2b,
+         r2b,
+         row_meta,
+         path,
+         tags
+       ) do
     b2r = Map.new(r2b, fn {fi, bi} -> {bi, fi} end)
-    {before_anchor, trailing} = anchor_unmatched_local(old_list, old_base_list, l2b, b2r)
+    prov = is_map(row_meta) && row_meta[:local_base_indices]
+    {before_anchor, trailing} = anchor_unmatched_local(old_list, old_base_list, l2b, b2r, prov)
 
     merged_remote =
       fresh_list
@@ -271,7 +321,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
                     Enum.at(clamped, fi),
                     Enum.at(old_list, li),
                     Enum.at(old_base_list, bi),
-                    path ++ [{:idx, bi}],
+                    child_path(path, old_base_list, bi, tags),
                     tags
                   )
 
@@ -286,42 +336,56 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
         end
       end)
 
-    merged_remote ++ Enum.reject(trailing, &(&1 in merged_remote))
+    trailing_remote = trailing_unmatched_remote(fresh_list, r2b)
+
+    kept_trailing =
+      trailing
+      |> Enum.reject(fn {item, new?} -> not new? and item in trailing_remote end)
+      |> Enum.map(&elem(&1, 0))
+
+    merged_remote ++ kept_trailing
   end
 
-  defp anchor_unmatched_remote(fresh_list, r2b) do
+  defp anchor_unmatched_remote(fresh_list, r2b, b2l) do
     {anchors, tail, _next} =
       fresh_list
       |> Enum.with_index()
       |> Enum.reverse()
       |> Enum.reduce({%{}, [], :end}, fn {item, fi}, {anchors, tail, next_anchor} ->
         case Map.fetch(r2b, fi) do
-          {:ok, bi} -> {anchors, tail, bi}
-          :error -> put_anchored(anchors, tail, next_anchor, item)
+          {:ok, bi} ->
+            if Map.has_key?(b2l, bi),
+              do: {anchors, tail, bi},
+              else: {anchors, tail, next_anchor}
+
+          :error ->
+            put_anchored(anchors, tail, next_anchor, item)
         end
       end)
 
     {anchors, tail}
   end
 
-  defp anchor_unmatched_local(old_list, old_base_list, l2b, b2r) do
+  defp anchor_unmatched_local(old_list, old_base_list, l2b, b2r, prov) do
     {anchors, tail, _next} =
       old_list
       |> Enum.with_index()
       |> Enum.reverse()
       |> Enum.reduce({%{}, [], :end}, fn {item, li}, {anchors, tail, next_anchor} ->
+        new? = is_list(prov) and Enum.at(prov, li) == :new
+
         case Map.fetch(l2b, li) do
           {:ok, bi} ->
             if Map.has_key?(b2r, bi) do
               {anchors, tail, bi}
             else
               if item != Enum.at(old_base_list, bi),
-                do: put_anchored(anchors, tail, next_anchor, item),
+                do: put_local_anchored(anchors, tail, next_anchor, item, new?),
                 else: {anchors, tail, next_anchor}
             end
 
           :error ->
-            put_anchored(anchors, tail, next_anchor, item)
+            put_local_anchored(anchors, tail, next_anchor, item, new?)
         end
       end)
 
@@ -332,6 +396,44 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.PositionalMerge do
 
   defp put_anchored(anchors, tail, anchor, item),
     do: {Map.update(anchors, anchor, [item], &[item | &1]), tail, anchor}
+
+  defp put_local_anchored(anchors, tail, :end, item, new?),
+    do: {anchors, [{item, new?} | tail], :end}
+
+  defp put_local_anchored(anchors, tail, anchor, item, _new?),
+    do: {Map.update(anchors, anchor, [item], &[item | &1]), tail, anchor}
+
+  defp trailing_unmatched_remote(fresh_list, r2b) do
+    last_matched_fi =
+      case Map.keys(r2b) do
+        [] -> -1
+        keys -> Enum.max(keys)
+      end
+
+    fresh_list
+    |> Enum.with_index()
+    |> Enum.filter(fn {_item, fi} -> fi > last_matched_fi and not Map.has_key?(r2b, fi) end)
+    |> Enum.map(&elem(&1, 0))
+  end
+
+  defp child_path(path, old_base_list, bi, tags) do
+    idx_path = path ++ [{:idx, bi}]
+
+    case Enum.at(old_base_list, bi) do
+      %{"_key" => k} when is_binary(k) ->
+        key_path = path ++ [{:key, k}]
+
+        if RowTags.unique_keyed_map_list?(old_base_list) or
+             (not RowTags.has_any_path?(tags, idx_path) and RowTags.has_any_path?(tags, key_path)) do
+          key_path
+        else
+          idx_path
+        end
+
+      _ ->
+        idx_path
+    end
+  end
 
   defp merge_element(fresh, clamped, old, base, path, tags) do
     cond do

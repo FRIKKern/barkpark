@@ -230,7 +230,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     end
   end
 
-  defp refresh_editor_refs(socket, {:ok, _viewer}) do
+  defp refresh_editor_refs(socket, {:ok, viewer}) do
     EditorHost.refs_changed(socket)
   rescue
     e in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
@@ -239,7 +239,14 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           Exception.message(e)
       )
 
-      socket
+      if is_nil(viewer) do
+        assign(socket, :viewer_recheck_pending, true)
+      else
+        socket
+        |> EditorHost.clear_ref_caches()
+        |> Phoenix.LiveView.push_event("desk:ref-targets", %{refs: []})
+        |> assign(:viewer_recheck_pending, true)
+      end
   end
 
   # The wait before the next read: twice the last one when this change came
@@ -530,7 +537,12 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   defp on_info({:desk_pane_retry, id}, socket), do: {:halt, retry(socket, id, true)}
 
   defp on_info({:desk_pane_retry_click, id}, socket), do: {:halt, retry(socket, id, :retry)}
-  defp on_info({:desk_pane_title, id, _title}, socket), do: {:cont, landed(socket, id)}
+
+  defp on_info({:desk_pane_title, id, _title, viewer}, socket) do
+    if pane_title_viewer_matches?(socket.assigns, id, viewer),
+      do: {:cont, landed(socket, id)},
+      else: {:cont, socket}
+  end
 
   defp on_info({:document_changed, %{type: _, doc_id: _} = msg}, socket),
     do: {:cont, note_gone(socket, msg)}
@@ -725,6 +737,14 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
 
   defp landed(socket, id),
     do: assign(socket, :desk_retries, Map.delete(socket.assigns.desk_retries, id))
+
+  defp pane_title_viewer_matches?(assigns, id, viewer) do
+    case Enum.find(assigns[:desk_panes] || [], &(&1.id == id)) do
+      %{pane: %{kind: :doc}} -> viewer == assigns[:desk_viewer]
+      %{} -> true
+      nil -> false
+    end
+  end
 
   # J32. A delete names one row (`drafts.x` or `x`), and discarding a draft is
   # announced the same way while the published document stays, so a delete of

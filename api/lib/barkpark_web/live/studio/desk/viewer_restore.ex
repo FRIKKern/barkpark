@@ -24,6 +24,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
   alias BarkparkWeb.Studio.Desk.ReviewChanges
   alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.Desk.ViewerRestore.ListMerge
+  alias BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle
   alias BarkparkWeb.Studio.StudioLive.Handlers.TextConfirmed
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -67,9 +68,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
               schema = assigns[:editor_schema]
               old_form = assigns[:editor_form] || %{}
               row_tags = assigns[:desk_row_tags]
+              old_base_doc = Lifecycle.seen_doc(assigns) || old_doc
 
               form =
-                restore_form(old_form, old_doc, fresh_doc, schema, previous_viewer, row_tags)
+                restore_form(old_form, old_base_doc, fresh_doc, schema, previous_viewer, row_tags)
 
               form_changed? = form != old_form
 
@@ -140,24 +142,50 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore do
   defp maybe_refresh_review_panel(socket), do: socket
 
   defp maybe_refresh_cached_views(socket) do
-    socket =
-      if is_map(socket.assigns[:desk_history]),
-        do: socket |> assign(desk_history: nil) |> HistoryPanel.load(),
-        else: socket
+    socket
+    |> refresh_history_view()
+    |> refresh_revision_view()
+    |> refresh_published_view()
+  end
 
-    socket =
-      if is_map(socket.assigns[:desk_revision]),
-        do: RevisionView.load(socket),
-        else: socket
-
-    if is_map(socket.assigns[:desk_published_view]),
-      do: PublishedView.follow(socket),
-      else: socket
+  defp refresh_history_view(%{assigns: %{desk_history: %{}}} = socket) do
+    socket |> assign(desk_history: nil) |> HistoryPanel.load()
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
-      Logger.warning("desk: cached views were not read again: #{Exception.message(error)}")
+      Logger.warning(
+        "desk: history was not read again on viewer upgrade: #{Exception.message(error)}"
+      )
+
+      assign(socket, desk_history: nil)
+  end
+
+  defp refresh_history_view(socket), do: socket
+
+  defp refresh_revision_view(%{assigns: %{desk_revision: %{}}} = socket) do
+    RevisionView.load(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk: revision view was not read again on viewer upgrade: #{Exception.message(error)}"
+      )
+
       socket
   end
+
+  defp refresh_revision_view(socket), do: socket
+
+  defp refresh_published_view(%{assigns: %{desk_published_view: %{}}} = socket) do
+    PublishedView.follow(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning(
+        "desk: published view was not read again on viewer upgrade: #{Exception.message(error)}"
+      )
+
+      socket
+  end
+
+  defp refresh_published_view(socket), do: socket
 
   defp restore_form(old_form, old_doc, fresh_doc, schema, previous_viewer, row_tags) do
     fresh_base = Content.doc_to_form(fresh_doc, schema)
