@@ -175,7 +175,7 @@
     "pages/light-en.html": "de7e55515804efe8ce8ac20da92ed367f18e37848ba029bcb02a1a4dc3859f3b",
     "pages/light-nb-NO.html": "ea0ec0f17e7a042425b6b28422f789c6dfa516ca7c4fc97b633f0a39521f5d45"
   },
-  "gettext_sha256": "e21226f611d16afc558ce8f839cc22a7260fd9a37f1b265393129d8a92464cd1",
+  "gettext_sha256": "1493a269158869b2da52f1e55b2dc96a9ffc30d936dd6c35ddd3c466d8328bf7",
   "inputs": [
     "lib/mix/tasks/barkpark.portable_doc.gen_golden_email.ex",
     "lib/mix/tasks/barkpark.portable_doc.gen_pd_parity.ex",
