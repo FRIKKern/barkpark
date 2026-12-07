@@ -137,13 +137,13 @@ export function themePalette(spec) {
   return t;
 }
 
-// Render one surface's per-theme [data-bp-theme] blocks. `render(name, palette)`
+// Render one surface's per-theme [data-bp-theme] blocks. `render(name, palette, spec)`
 // returns the block text for a single theme given its derived palette; the
 // passthrough families that check.mjs Parts B/D count POSITIONALLY (--life-*,
 // --provider-*, .bp-lg--, .bp-inst--) are NEVER re-declared inside these blocks
 // (charter D25). Returns "" when no theme is present (older callers stay safe).
 export function themeBlocks(themes, render) {
-  return themes.map(({ name, spec }) => render(name, themePalette(spec))).join("\n");
+  return themes.map(({ name, spec }) => render(name, themePalette(spec), spec)).join("\n");
 }
 
 // A short banner emitted just above the per-theme blocks in each CSS surface, so

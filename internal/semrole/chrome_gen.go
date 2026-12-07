@@ -131,7 +131,7 @@ var genChrome = map[string]ThemeChrome{
 		"chrome-border-active":  lipgloss.AdaptiveColor{Light: "#3b82f6", Dark: "#3b82f6"},
 		"chrome-label":          lipgloss.AdaptiveColor{Light: "#696969", Dark: "#9a9a9a"},
 		"chrome-primary-cta":    lipgloss.AdaptiveColor{Light: "#0a0a0a", Dark: "#f2f2f2"},
-		"chrome-on-primary":     lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#1e0b0b"},
+		"chrome-on-primary":     lipgloss.AdaptiveColor{Light: "#ffffff", Dark: "#141414"},
 	}},
 }
 

@@ -1026,6 +1026,35 @@ test("neutral is Barkpark's default theme and BarkUI's first skin; evergreen sta
 // A colour the sheet writes is a true grey when it is hsl(0 0% L%), at any alpha:
 // no hue and no saturation, so zero chroma.
 const GREY = /^hsl\(0 0% [\d.]+%(?: \/ [\d.]+)?\)$/;
+
+test("Neutral auth buttons use Studio's ink and hover with AA contrast in both modes", () => {
+  const themes = loadThemes();
+  const auth = cssRules(build("controllers/session_html.ex", themes));
+  const studio = cssRules(build("layouts/root.html.heex", themes));
+  const light = 'html[data-bp-theme="neutral"]';
+  for (const selector of [light, `${light}[data-theme="dark"]`]) {
+    const { vars } = ruleFor(auth, `${selector} .bp-auth`);
+    const studioVars = ruleFor(studio, selector).vars;
+    const rest = resolveStudio(vars, "--btn-bg");
+    const hover = resolveStudio(vars, "--btn-bg-hover");
+    const fg = resolveStudio(vars, "--btn-fg");
+    assert.equal(rest, resolveStudio(studioVars, "--primary"));
+    assert.equal(hover, resolveStudio(studioVars, "--primary-hover"));
+    assert.equal(fg, resolveStudio(studioVars, "--primary-fg"));
+    assert.notEqual(rest, hover, `${selector}: hover must change the fill`);
+    for (const value of [rest, hover, fg]) assert.match(value, GREY);
+    assert.ok(contrast(fg, rest) >= 4.5, `${selector}: rest contrast is below AA`);
+    assert.ok(contrast(fg, hover) >= 4.5, `${selector}: hover contrast is below AA`);
+  }
+});
+
+test("Neutral source primary hover stays in range and dark on-accent ink has zero saturation", () => {
+  const { color } = themePalette(read("themes/neutral.json"));
+  assert.equal(color["primary-hover"].light, "0 0% 0%");
+  assert.equal(color["primary-hover"].dark, "0 0% 100%");
+  assert.equal(color["primary-fg"].dark, "0 0% 8%");
+});
+
 // Neutral's own values, as { "--bark-<surface>-<role>": { light, dark } }.
 function neutralVars() {
   const rules = cssRules(ARTIFACTS.find((a) => a.path === BARKUI_PATH).build());

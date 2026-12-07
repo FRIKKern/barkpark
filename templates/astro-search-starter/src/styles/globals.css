@@ -88,7 +88,7 @@
 /* ── theme identity (data-bp-theme) — orthogonal to light/dark mode; the bare declarations above are the evergreen fallback (no attribute → renders exactly as today) ── */
 [data-bp-theme="neutral"] {
   --color-primary: hsl(0 0% 3.9%);
-  --color-primary-hover: hsl(0 0% -2.1%);
+  --color-primary-hover: hsl(0 0% 0%);
   --color-primary-fg: hsl(0 0% 100%);
   --color-bg: hsl(0 0% 100%);
   --color-surface: hsl(0 0% 100%);
@@ -105,8 +105,8 @@
 }
 [data-bp-theme="neutral"][data-theme="dark"] {
   --color-primary: hsl(0 0% 95%);
-  --color-primary-hover: hsl(0 0% 103%);
-  --color-primary-fg: hsl(0 45% 8%);
+  --color-primary-hover: hsl(0 0% 100%);
+  --color-primary-fg: hsl(0 0% 8%);
   --color-bg: hsl(0 0% 3.9%);
   --color-surface: hsl(0 0% 1.11%);
   --color-muted-surface: hsl(0 0% 5.34%);

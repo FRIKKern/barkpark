@@ -645,9 +645,9 @@ export const hslToHex = (ch) => rgbToHex(hslToRgb(hslParse(ch)));
 export const WARM_WHITE = "0 0% 100%";
 export function onAccentFor(fillHsl, { warmWhite = WARM_WHITE, aa = 4.5 } = {}) {
   if (contrast(fillHsl, warmWhite) >= aa) return warmWhite;
-  // near-ink of the accent hue: hold H, drop to a low L that clears AA.
-  const { h } = hslParse(fillHsl);
-  return hslFormat({ h, s: 45, l: 8 });
+  // Near-ink holds the accent hue and keeps achromatic fills achromatic.
+  const { h, s } = hslParse(fillHsl);
+  return hslFormat({ h, s: s === 0 ? 0 : 45, l: 8 });
 }
 
 // ── rgba passthrough helper (byte-exact alpha as a literal string) ───────────
@@ -942,7 +942,8 @@ function buildFormulas() {
   // — brand spine —
   M((m) => [`primary.${m}`, (c) => c.skin[m].accent]);
   M((m) => [`primary-hover.${m}`, (c) => {
-    const p = hslParse(c.skin[m].accent); return hslFormat({ ...p, l: p.l + HOVER_HSL_STEP[m] });
+    const p = hslParse(c.skin[m].accent);
+    return hslFormat({ ...p, l: Math.min(100, Math.max(0, p.l + HOVER_HSL_STEP[m])) });
   }]);
   // primary foreground — the contrast-aware on-accent FLIP, BOTH modes (D16):
   // warm-white on a deep fill, near-ink on a light fill (evergreen's amber-free

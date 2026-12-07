@@ -1,6 +1,6 @@
 {
   "name": "neutral",
-  "_note": "Barkpark's default theme: ink on paper with no accent anywhere. Barkpark picks it when nobody has picked a theme (DEFAULT_THEME in design/emit/source.mjs), and BarkUI's sheet makes it its default skin; every surface emits its [data-bp-theme=\"neutral\"] blocks like any theme's. The bare declarations each surface writes stay evergreen's (BASE_THEME), so the other themes' bytes do not move. The accent is the ink in each mode, because derive requires one; primary, the focus ring and a highlighted row are therefore ink. `tint: none` sets the grey ladder's OKLCH chroma to 0, so every grey is a true grey. The state colours are pinned to evergreen's exact values, because the status formula scales a tone's chroma by the accent's, and a grey accent would dull every state.",
+  "_note": "Barkpark's default theme: ink on paper with no accent anywhere. Barkpark picks it when nobody has picked a theme (DEFAULT_THEME in design/emit/source.mjs), and BarkUI's sheet makes it its default skin; every surface emits its [data-bp-theme=\"neutral\"] blocks like any theme's. The bare declarations each surface writes stay evergreen's (BASE_THEME), so the other themes' bytes do not move. The accent is the ink in each mode, because derive requires one; primary, the focus ring and a highlighted row are therefore ink. Auth buttons use the same ink, ground and hover as Studio. `tint: none` sets the grey ladder's OKLCH chroma to 0, so every grey is a true grey. The state colours are pinned to evergreen's exact values, because the status formula scales a tone's chroma by the accent's, and a grey accent would dull every state.",
   "tint": "none",
   "modes": {
     "light": {
@@ -47,7 +47,6 @@
     "errorPage",
     "readerInfo",
     "lifecycle",
-    "instanceLifecycle",
-    "authButton"
+    "instanceLifecycle"
   ]
 }

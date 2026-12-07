@@ -224,7 +224,7 @@ html[data-bp-theme="neutral"] {
 }
 html[data-bp-theme="neutral"][data-theme="dark"] {
   --primary: hsl(0 0% 95%);
-  --primary-fg: hsl(0 45% 8%);
+  --primary-fg: hsl(0 0% 8%);
   --ring: hsl(0 0% 95%);
   --primary-hsl: 0 0% 95%;
   --ring-hsl: 0 0% 95%;
