@@ -49,7 +49,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
     already_tagged? =
       match?(%{doc_stamp: ^raw_stamp}, existing) and
         (map_size(existing[:base_tags] || %{}) > 0 or
-           map_size(existing[:shallow_tags] || %{}) > 0)
+           map_size(existing[:shallow_tags] || %{}) > 0 or
+           map_size(existing[:raw_tags] || %{}) > 0)
 
     if already_tagged? and clamped_stamp == raw_stamp and raw_base == clamped_base do
       existing
@@ -76,7 +77,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
         |> Map.drop(["title", "status"])
         |> Envelope.redact(schema, viewer, owner_id)
 
-      {base_tags, shallow_tags, local_indices} =
+      {base_tags, shallow_tags, raw_tags, local_indices} =
         collect_map(
           raw_base,
           clamped_base,
@@ -85,14 +86,21 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
           [],
           salt,
           existing_local,
-          {%{}, %{}, %{}}
+          {%{}, %{}, %{}, %{}}
         )
 
-      {base_tags, shallow_tags} =
+      {base_tags, shallow_tags, raw_tags} =
         if already_tagged? do
-          merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags)
+          merge_reclamped_tags(
+            existing,
+            raw_base,
+            clamped_base,
+            base_tags,
+            shallow_tags,
+            raw_tags
+          )
         else
-          {base_tags, shallow_tags}
+          {base_tags, shallow_tags, raw_tags}
         end
 
       %{
@@ -100,6 +108,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
         doc_stamp: clamped_stamp,
         base_tags: base_tags,
         shallow_tags: shallow_tags,
+        raw_tags: raw_tags,
         local_base_indices: local_indices,
         remote_base_indices: existing_remote
       }
@@ -111,6 +120,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   # When re-clamping an already-clamped baseline under a stricter restricted
   # viewer, preserve authoritative per-row digests rather than dropping every
   # digest for a list whenever a descendant field becomes newly hidden:
+  #   * `raw_tags` hashes the entire original unredacted row (including nested
+  #     child fields/arrays) and is completely viewer-invariant — keep it intact
+  #     across stricter re-clamps so rows differing only in nested private child
+  #     fields stay uniquely identifiable.
   #   * `shallow_tags`'s `own_tag` hashes all own non-child-array fields of the
   #     original unredacted row and is viewer-invariant — keep it intact across
   #     stricter re-clamps, preserving `restricted_tag` when the row's own
@@ -119,32 +132,39 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   #   * `base_tags` keeps a row's prior full digest if that row was untouched,
   #     takes the fresh digest if the row had no prior hidden fields, and
   #     clears only doubly-redacted rows to `nil` (retaining list length so
-  #     `PositionalMerge.align_remote/5` still runs `shallow_tags` matching).
-  defp merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags) do
+  #     `PositionalMerge.align_remote/7` still runs `raw_tags` / `shallow_tags`).
+  defp merge_reclamped_tags(existing, raw_base, clamped_base, base_tags, shallow_tags, raw_tags) do
     prev_base = existing[:base_tags] || %{}
     prev_shallow = existing[:shallow_tags] || %{}
-    prev_paths = MapSet.union(MapSet.new(Map.keys(prev_base)), MapSet.new(Map.keys(prev_shallow)))
+    prev_raw = existing[:raw_tags] || %{}
 
-    Enum.reduce(prev_paths, {base_tags, shallow_tags}, fn path, {b_acc, s_acc} ->
+    prev_paths =
+      prev_base
+      |> Map.keys()
+      |> Kernel.++(Map.keys(prev_shallow))
+      |> Kernel.++(Map.keys(prev_raw))
+      |> MapSet.new()
+
+    Enum.reduce(prev_paths, {base_tags, shallow_tags, raw_tags}, fn path, {b_acc, s_acc, r_acc} ->
       raw_v = RowProvenance.value_at_canon_path(raw_base, path)
       clamped_v = RowProvenance.value_at_canon_path(clamped_base, path)
 
       cond do
         raw_v == clamped_v ->
-          {put_prev_tag(b_acc, prev_base, path), put_prev_tag(s_acc, prev_shallow, path)}
+          {put_prev_tag(b_acc, prev_base, path), put_prev_tag(s_acc, prev_shallow, path),
+           put_prev_tag(r_acc, prev_raw, path)}
 
         is_list(raw_v) and is_list(clamped_v) and length(raw_v) == length(clamped_v) ->
           merge_reclamped_list_path(
             path,
             raw_v,
             clamped_v,
-            Map.get(prev_base, path),
-            Map.get(prev_shallow, path),
-            {b_acc, s_acc}
+            {Map.get(prev_base, path), Map.get(prev_shallow, path), Map.get(prev_raw, path)},
+            {b_acc, s_acc, r_acc}
           )
 
         true ->
-          {Map.delete(b_acc, path), Map.delete(s_acc, path)}
+          {Map.delete(b_acc, path), Map.delete(s_acc, path), Map.delete(r_acc, path)}
       end
     end)
   end
@@ -156,9 +176,16 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
     end
   end
 
-  defp merge_reclamped_list_path(path, raw_v, clamped_v, prev_b, prev_s, {b_acc, s_acc}) do
+  defp merge_reclamped_list_path(
+         path,
+         raw_v,
+         clamped_v,
+         {prev_b, prev_s, prev_r},
+         {b_acc, s_acc, r_acc}
+       ) do
     new_b = Map.get(b_acc, path)
     new_s = Map.get(s_acc, path)
+    new_r = Map.get(r_acc, path)
     len = length(raw_v)
 
     merged_b =
@@ -192,8 +219,14 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
         new_s
       end
 
+    merged_r =
+      if is_list(prev_r) and length(prev_r) == len,
+        do: prev_r,
+        else: new_r
+
     has_signal? =
       (is_list(merged_b) and Enum.any?(merged_b, &is_binary/1)) or
+        (is_list(merged_r) and Enum.any?(merged_r, &is_binary/1)) or
         (is_list(merged_s) and
            Enum.any?(merged_s, fn
              {own, rest} -> is_binary(own) or is_binary(rest)
@@ -207,9 +240,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
       s_acc =
         if is_list(merged_s), do: Map.put(s_acc, path, merged_s), else: Map.delete(s_acc, path)
 
-      {b_acc, s_acc}
+      r_acc =
+        if is_list(merged_r), do: Map.put(r_acc, path, merged_r), else: Map.delete(r_acc, path)
+
+      {b_acc, s_acc, r_acc}
     else
-      {Map.delete(b_acc, path), Map.delete(s_acc, path)}
+      {Map.delete(b_acc, path), Map.delete(s_acc, path), Map.delete(r_acc, path)}
     end
   end
 
@@ -245,6 +281,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
 
   defdelegate shallow_tag_list(fresh_list, clamped_list, salt), to: RowDigest
 
+  defdelegate raw_tag_list(fresh_list, salt), to: RowDigest
+
   @doc """
   Extracts per-path tag/provenance metadata for `path` from the socket's
   `desk_row_tags` assign.
@@ -257,6 +295,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
       salt: salt,
       base_tags: Map.get(base_tags, path),
       shallow_tags: Map.get(Map.get(tags, :shallow_tags, %{}), path),
+      raw_tags: Map.get(Map.get(tags, :raw_tags, %{}), path),
       local_base_indices: Map.get(local_indices, path),
       remote_base_indices: Map.get(Map.get(tags, :remote_base_indices, %{}), path)
     }
@@ -288,6 +327,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
     any_prefix?(local_indices, path) or
       any_prefix?(base_tags, path) or
       any_prefix?(Map.get(tags, :shallow_tags, %{}), path) or
+      any_prefix?(Map.get(tags, :raw_tags, %{}), path) or
       any_prefix?(Map.get(tags, :remote_base_indices, %{}), path)
   end
 
@@ -384,9 +424,10 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
   defp collect_list(raw_v, clamped_v, old_v, redacted_old_v, path, salt, existing_local, acc) do
     cond do
       unique_keyed_map_list?(raw_v) ->
-        {tags_acc, shallow_acc, local_acc} = acc
+        {tags_acc, shallow_acc, raw_acc, local_acc} = acc
         b_tags = tag_list(raw_v, clamped_v, salt)
         s_tags = shallow_tag_list(raw_v, clamped_v, salt)
+        r_tags = raw_tag_list(raw_v, salt)
         has_restricted? = is_list(b_tags) and Enum.any?(b_tags, &(not is_nil(&1)))
         tags_acc = if has_restricted?, do: Map.put(tags_acc, path, b_tags), else: tags_acc
 
@@ -394,6 +435,11 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
           if has_restricted? and is_list(s_tags),
             do: Map.put(shallow_acc, path, s_tags),
             else: shallow_acc
+
+        raw_acc =
+          if has_restricted? and is_list(r_tags),
+            do: Map.put(raw_acc, path, r_tags),
+            else: raw_acc
 
         local_acc =
           if trackable_map_list?(old_v) or Map.has_key?(existing_local, path) do
@@ -418,8 +464,9 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
         old_by_k = keyed_by_id(old_v)
         redacted_by_k = keyed_by_id(redacted_old_v)
 
-        Enum.reduce(raw_v, {tags_acc, shallow_acc, local_acc}, fn %{"_key" => k} = raw_item,
-                                                                  sub_acc ->
+        Enum.reduce(raw_v, {tags_acc, shallow_acc, raw_acc, local_acc}, fn %{"_key" => k} =
+                                                                             raw_item,
+                                                                           sub_acc ->
           collect_map(
             raw_item,
             Map.get(clamped_by_k, k),
@@ -433,13 +480,16 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
         end)
 
       trackable_map_list?(raw_v) ->
-        {tags_acc, shallow_acc, local_acc} = acc
+        {tags_acc, shallow_acc, raw_acc, local_acc} = acc
         b_tags = tag_list(raw_v, clamped_v, salt)
         s_tags = shallow_tag_list(raw_v, clamped_v, salt)
+        r_tags = raw_tag_list(raw_v, salt)
         tags_acc = if is_list(b_tags), do: Map.put(tags_acc, path, b_tags), else: tags_acc
 
         shallow_acc =
           if is_list(s_tags), do: Map.put(shallow_acc, path, s_tags), else: shallow_acc
+
+        raw_acc = if is_list(r_tags), do: Map.put(raw_acc, path, r_tags), else: raw_acc
 
         derived =
           derive_local_indices(
@@ -458,7 +508,7 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowTags do
 
         raw_v
         |> Enum.with_index()
-        |> Enum.reduce({tags_acc, shallow_acc, local_acc}, fn {raw_item, bi}, sub_acc ->
+        |> Enum.reduce({tags_acc, shallow_acc, raw_acc, local_acc}, fn {raw_item, bi}, sub_acc ->
           clamped_item = Enum.at(clamped_v, bi)
           li = Map.get(base_to_local, bi)
           old_item = if is_integer(li) and is_list(old_v), do: Enum.at(old_v, li)

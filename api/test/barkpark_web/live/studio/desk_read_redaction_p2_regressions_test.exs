@@ -8975,4 +8975,182 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              row_a
            ]
   end
+
+  test "P2 #40: stricter viewer re-clamp preserves identity for unkeyed parent rows differing only in nested private child fields",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_nested_strict_reclamp_#{n}"
+    doc_id = "dhr-p2-nested-strict-reclamp-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Nested Strict Reclamp #{n}",
+          "visibility" => "public",
+          "owner_scoped" => true,
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "items",
+              "title" => "Items",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "row",
+                  "fields" => [
+                    %{"name" => "label", "type" => "string"},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true},
+                            %{
+                              "name" => "owner_note",
+                              "type" => "string",
+                              "visibility" => "owner_only"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    # Parent rows have identical own fields ("label" => "Same") and differ ONLY
+    # inside nested child rows' restricted fields (`secret` + `owner_note`).
+    row_a = %{
+      "label" => "Same",
+      "entries" => [%{"public" => "Child", "secret" => "Secret A", "owner_note" => "Owner A"}]
+    }
+
+    row_b = %{
+      "label" => "Same",
+      "entries" => [%{"public" => "Child", "secret" => "Secret B", "owner_note" => "Owner B"}]
+    }
+
+    owner_ctx = CallerContext.from_user(c.user.id, roles: ["admin"], load_grants: false)
+    owner_scope = Keyword.merge(c.scope, caller_context: owner_ctx, user_id: c.user.id)
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Nested Strict Reclamp",
+          "content" => %{"items" => [row_a, row_b]}
+        },
+        @dataset,
+        owner_scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, owner_scope)
+
+    {:ok, draft_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Nested Strict Reclamp",
+          "content" => %{"items" => [row_a, row_b]}
+        },
+        @dataset,
+        owner_scope
+      )
+
+    import Ecto.Query
+
+    {_, _} =
+      from(d in Barkpark.Content.Document,
+        where: d.type == ^type and d.doc_id in [^doc_id, ^Content.draft_id(doc_id)]
+      )
+      |> Repo.update_all(set: [owner_id: c.user.id])
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    :sys.replace_state(view.pid, fn state ->
+      edited_b = Map.put(row_b, "label", "Edited B")
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "items", [row_a, edited_b]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["items"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    # First demotion: owner reader — hides child `secret`, keeps child `owner_note`.
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    after_first = :sys.get_state(view.pid).socket.assigns
+    assert inspect(after_first.editor_form) =~ "Owner A"
+    assert inspect(after_first.editor_form) =~ "Owner B"
+    refute inspect(after_first.editor_form) =~ "Secret"
+
+    # Stricter transition: anonymous/non-owner viewer — now hides child
+    # `owner_note` as well so both parent rows and their visible children match.
+    stricter_viewer = CallerContext.anonymous()
+
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        state.socket
+        |> Phoenix.Component.assign(:desk_viewer, stricter_viewer)
+        |> EditorHost.clamp_for_viewer(stricter_viewer)
+
+      %{state | socket: socket}
+    end)
+
+    after_strict = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_strict.desk_row_tags)
+    refute inspect(after_strict.editor_form) =~ "Owner"
+    refute inspect(after_strict.editor_form) =~ "Secret"
+    refute inspect(after_strict.desk_row_tags) =~ "Owner"
+    refute inspect(after_strict.desk_row_tags) =~ "Secret"
+
+    # Remote reorder swaps [row_a, row_b] -> [row_b, row_a] in the store.
+    {1, _} =
+      from(d in Barkpark.Content.Document, where: d.id == ^draft_doc.id)
+      |> Repo.update_all(set: [content: %{"items" => [row_b, row_a]}])
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    assert restored.editor_form["items"] == [
+             Map.put(row_b, "label", "Edited B"),
+             row_a
+           ]
+  end
 end

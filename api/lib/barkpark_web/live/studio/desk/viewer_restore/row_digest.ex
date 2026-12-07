@@ -45,6 +45,26 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   def tag_item(_raw_item, _clamped_item, _salt), do: nil
 
   @doc """
+  Computes viewer-invariant full-row HMACs over each unredacted map row in
+  `raw_list` (covering own fields and nested descendants alike).
+  """
+  def raw_tag_list(raw_list, <<_::binary-size(32)>> = salt) when is_list(raw_list) do
+    Enum.map(raw_list, &raw_tag_item(&1, salt))
+  end
+
+  def raw_tag_list(_raw_list, _salt), do: nil
+
+  @doc """
+  Computes a viewer-invariant full-row HMAC over the entire unredacted map
+  `raw_item`, or `nil` for non-map entries.
+  """
+  def raw_tag_item(raw_item, salt) when is_map(raw_item) do
+    :crypto.mac(:hmac, :sha256, salt, :erlang.term_to_binary({:raw_row, raw_item}))
+  end
+
+  def raw_tag_item(_raw_item, _salt), do: nil
+
+  @doc """
   Computes shallow own-field HMAC pairs `{own_tag, restricted_tag}` for each
   map row in `raw_list` against `clamped_list`, excluding nested child arrays.
   """
@@ -180,12 +200,17 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
       salt = is_map(tags) && tags[:salt]
       old_full = is_map(tags) && get_in(tags, [:base_tags, path])
       old_shallow = is_map(tags) && get_in(tags, [:shallow_tags, path])
+      old_raw = is_map(tags) && get_in(tags, [:raw_tags, path])
 
       if is_binary(salt) and is_list(raw_l) and length(raw_l) == length(new_l) do
         new_full = tag_list(raw_l, new_l, salt)
         new_shallow = shallow_tag_list(raw_l, new_l, salt)
+        new_raw = raw_tag_list(raw_l, salt)
 
         cond do
+          is_list(old_raw) and length(old_raw) == length(new_raw) ->
+            old_raw == new_raw
+
           is_list(old_full) ->
             old_full == new_full and (is_nil(old_shallow) or old_shallow == new_shallow)
 
@@ -221,11 +246,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   def restricted_or_ambiguous_list?(_old_v, _new_v, _raw_v, _path, _tags), do: false
 
   @doc """
-  Rebases stored `base_tags` and `shallow_tags` entries for `path` -> `new_p`
-  across a remote frame, recomputing from `(raw_v, new_v, salt)` whenever the
-  raw baseline list is available.
+  Rebases stored `base_tags`, `shallow_tags`, and `raw_tags` entries for
+  `path` -> `new_p` across a remote frame, recomputing from `(raw_v, new_v, salt)`
+  whenever the raw baseline list is available.
   """
-  def rebase_tag_entries(path, new_p, old_v, new_v, raw_v, salt, {base_map, shallow_map}, {b, s}) do
+  def rebase_tag_entries(
+        path,
+        new_p,
+        old_v,
+        new_v,
+        raw_v,
+        salt,
+        {base_map, shallow_map, raw_map},
+        {b, s, r}
+      ) do
     next_b =
       case Map.fetch(base_map, path) do
         {:ok, val} -> rebase_base_entry(new_p, val, old_v, new_v, raw_v, salt, b)
@@ -238,7 +272,26 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
         :error -> s
       end
 
-    {next_b, next_s}
+    next_r =
+      case Map.fetch(raw_map, path) do
+        {:ok, val} ->
+          rebase_raw_entry(
+            new_p,
+            val,
+            old_v,
+            new_v,
+            raw_v,
+            salt,
+            {Map.get(base_map, path), Map.get(shallow_map, path)},
+            next_b,
+            r
+          )
+
+        :error ->
+          r
+      end
+
+    {next_b, next_s, next_r}
   end
 
   defp rebase_base_entry(new_p, _val, _old_v, new_v, raw_v, salt, acc_b)
@@ -277,6 +330,26 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
   end
 
   defp rebase_shallow_entry(_new_p, _val, _ov, _nv, _rv, _salt, _acc_b, acc_s), do: acc_s
+
+  defp rebase_raw_entry(new_p, _val, _old_v, new_v, raw_v, salt, _orig, acc_b, acc_r)
+       when is_list(new_v) and is_list(raw_v) and length(new_v) == length(raw_v) and
+              is_binary(salt) do
+    if RowTags.trackable_map_list?(new_v) or Map.has_key?(acc_b, new_p) do
+      case raw_tag_list(raw_v, salt) do
+        retagged when is_list(retagged) -> Map.put(acc_r, new_p, retagged)
+        _ -> acc_r
+      end
+    else
+      acc_r
+    end
+  end
+
+  defp rebase_raw_entry(new_p, val, old_v, new_v, _raw_v, _salt, {orig_b, orig_s}, _acc_b, acc_r)
+       when old_v == new_v do
+    if safe_blind_carry?(old_v, orig_b, orig_s), do: Map.put(acc_r, new_p, val), else: acc_r
+  end
+
+  defp rebase_raw_entry(_new_p, _val, _ov, _nv, _rv, _salt, _orig, _acc_b, acc_r), do: acc_r
 
   defp safe_blind_carry?(old_v, full_tags, shallow_tags) when is_list(old_v) do
     RowTags.unique_keyed_map_list?(old_v) or not restricted_tags?(full_tags, shallow_tags) or
