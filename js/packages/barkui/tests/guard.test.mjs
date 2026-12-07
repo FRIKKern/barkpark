@@ -1,12 +1,8 @@
 // The style guard (check/guard.mjs) lets through UI SDK's own sheets, known by their text alone: these hold that text
-// to what @ui-sdk/core itself writes, and that styleChange passes UI SDK's later writes and names every other change.
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+// to what UI SDK itself writes, and that styleChange passes UI SDK's later writes and names every other change.
 import { describe, expect, it } from 'vitest'
 import { assertStyles, NOT_IDLE, styleChange, UI_SDK_SHEETS, uiSdkMissing } from '../check/guard.mjs'
-
-const core = (f) => readFileSync(join(dirname(createRequire(import.meta.url).resolve('@ui-sdk/core/package.json')), 'dist', 'foundation', f), 'utf8')
+import { readCoreFoundation } from '../sdk/assets.mjs'
 
 // Sheets as the guard's snapshot gives them: `uiSdk` is what the isolated world found the text to be.
 const HIDDEN = { name: '<style#ui-sdk-hidden>', rules: 'hidden text', uiSdk: { hidden: true } }
@@ -15,9 +11,9 @@ const BUILD = [{ name: 'barkui.css', rules: 'build', uiSdk: null }]
 const snap = (...sheets) => ({ sheets: [...BUILD, ...sheets], adopted: [], animated: [] })
 
 describe('UI SDK’s own sheets', () => {
-  it('are held to the text @ui-sdk/core writes: its hidden sheet and its popover reset', () => {
-    expect(core('platform/style.js')).toContain(`"ui-sdk-hidden",\n    '${UI_SDK_SHEETS.hidden}'`)
-    const popup = core('popups/popup.js')
+  it('are held to the text UI SDK writes: its hidden sheet and its popover reset', () => {
+    expect(readCoreFoundation('platform/style.js')).toContain(`"ui-sdk-hidden",\n    '${UI_SDK_SHEETS.hidden}'`)
+    const popup = readCoreFoundation('popups/popup.js')
     expect(popup).toContain('writeStyle(doc, "ui-sdk-popover-reset", reset.css)')
     expect(popup).toContain('reset.css = `' + UI_SDK_SHEETS.reset[0] + '${[...known].map((selector) => `${selector}[popover]`).join(", ")}' + UI_SDK_SHEETS.reset[1] + '`')
   })
