@@ -16,11 +16,13 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   hold on a writer's saves: a form redacted under it was saved after Stay,
   and the save deleted the private fields from the stored document.
 
-  Five forms are drawn this way:
+  Six views are drawn this way:
 
     * the Studio's editor (`Shared.rebuild_panes/1`, `editor/2`);
     * the desk's published view (`Desk.PublishedView`, `doc/3`);
     * an old revision on the desk (`Desk.RevisionView`, `doc/3`);
+    * the desk's Review changes diff (`Desk.ReviewChanges`, `docs/3`): the
+      draft, the published version and old revisions (task-a22c68296c66f720);
     * another writer's save taken into the open editor
       (`Handlers.Lifecycle.doc_updated/2`, `doc/3`);
     * the document read anew for Beta blocks (`Shared.Paper.sync_editor_blocks/2`,
@@ -30,7 +32,7 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   run outside the socket's process, so they take `viewer/1`'s answer
   instead (task-27aec1c173c4e45d).
 
-  The two desk views are read-only, but a viewer who reaches them (a seat
+  The desk views are read-only, but a viewer who reaches them (a seat
   cut to read-only while the desk is open) must not read more there than
   the editor shows it (task-1c01f91f5bf0c446).
   """
@@ -63,6 +65,16 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   end
 
   def doc(doc, _schema, _socket), do: doc
+
+  @doc """
+  `doc/3` over several stored versions with one viewer check; a `nil`
+  (no published version) stays `nil`.
+  """
+  def docs(docs, schema, socket) when is_list(docs) do
+    if viewer?(socket),
+      do: Enum.map(docs, &(&1 && redact(&1, schema, socket))),
+      else: docs
+  end
 
   @doc """
   Who a read outside the socket's process redacts for (a desk pane's read,
