@@ -42,7 +42,7 @@ package carries). Once a job holding it has been timed on CI's hosted runner, th
 for it. Past that, the line after that passage says what else changes.
 
 `css/base.css` holds what every part shares: the page ground and type, and the one focus ring (a 2px
-gap in `--ui-background`, a 2px `--ui-ring-border` edge, the `--ui-ring` halo). Hover and pressed fills
+gap in `--ui-background`, then a 2px `--ui-ring-border` edge, one shape; on a knit box it follows the cut). Hover and pressed fills
 are the sheet's (`--ui-primary-hover`, `--ui-muted-pressed`, `--bark-danger-soft-hover` and so on);
 neither base.css nor a part mixes a tint of its own.
 

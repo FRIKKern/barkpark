@@ -28,6 +28,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Studio.Desk.EditorHost
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.PresenceField
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.PresenceState
@@ -281,6 +282,36 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     )
   end
 
+  @doc """
+  The field this page's user has focused in the open document, carried in
+  the page's presence meta as `:field`: the TanStack Studio's path
+  (`excerpt`, `meta.rows[_key=="r1"].rt`), which `/api/presence` hands its
+  Studio as well. `bp-desk-presence.js` sends it on focus, and nil when the
+  focus leaves the form. The meta takes the path as `PresenceField.clean/2`
+  prints it from the open document's schema, never the text sent: a path
+  the schema does not name changes nothing. The send names the document it
+  was taken in, and one that lands after the editor moved to another is
+  dropped. A move to another document tracks a fresh meta, with no field
+  (`Shared.track_presence/1`).
+  """
+  def put_field(socket, doc, path) do
+    topic = socket.assigns[:presence_topic]
+    user_id = socket.assigns[:user_id]
+    field = path && PresenceField.clean(path, socket.assigns[:editor_schema])
+
+    if connected?(socket) and is_binary(topic) and is_binary(user_id) and
+         open?(socket.assigns[:editor_doc], doc) and (is_nil(path) or is_binary(field)) do
+      Presence.update(self(), topic, user_id, &Map.put(&1, :field, field))
+    end
+
+    socket
+  end
+
+  defp open?(%{doc_id: id}, doc) when is_binary(id) and is_binary(doc),
+    do: Content.published_id(id) == Content.published_id(doc)
+
+  defp open?(_editor_doc, _doc), do: false
+
   # The editor is on a document and the URL being handled edits none (its
   # last pane closed, a list or menu took its place). `subscribe/2` runs
   # before the page assigns the new chain, so the chain is read from the URL
@@ -479,7 +510,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       <p :for={item <- @items} class="dk-note" data-desk-gone-pane={item.index}>
         {gettext("This document has been deleted.")}
         <strong>{item.title}</strong>
-        <.link patch={Panes.close_from(@chain, item.index, @base)} class="btn">
+        <.link patch={@chain |> Panes.close_from(item.index, @base) |> Panes.in_perspective(@chain)} class="btn">
           {gettext("Close")}
         </.link>
       </p>

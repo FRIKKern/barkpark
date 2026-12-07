@@ -48,17 +48,20 @@ defmodule BarkparkWeb.MutateLinkHrefHtmlTest do
               "languages" => ["nb"],
               "format" => "plain"
             },
+            # Nested `body` is the legacy HTML-string richText: a plain
+            # Portable Text field refuses any string first (#36137), so the
+            # link fence is tested here.
             %{
               "name" => "meta",
               "type" => "composite",
-              "fields" => [%{"name" => "rt", "type" => "richText"}]
+              "fields" => [%{"name" => "body", "type" => "richText"}]
             },
             %{
               "name" => "rows",
               "type" => "arrayOf",
               "of" => %{
                 "type" => "composite",
-                "fields" => [%{"name" => "rt", "type" => "richText"}]
+                "fields" => [%{"name" => "body", "type" => "richText"}]
               }
             }
           ]
@@ -148,10 +151,10 @@ defmodule BarkparkWeb.MutateLinkHrefHtmlTest do
 
       refused!(
         create(conn, id(), %{
-          "meta" => %{"rt" => js},
-          "rows" => [%{"rt" => "<p>ok</p>"}, %{"rt" => js}]
+          "meta" => %{"body" => js},
+          "rows" => [%{"body" => "<p>ok</p>"}, %{"body" => js}]
         }),
-        ["/meta/rt", "/rows/1/rt"]
+        ["/meta/body", "/rows/1/body"]
       )
     end
 

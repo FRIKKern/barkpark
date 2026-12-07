@@ -70,12 +70,12 @@ defmodule Barkpark.Content.Mutations do
     BoundFieldSync,
     Broadcast,
     CallerContext,
+    ClientFieldChecks,
     DiffMatchPatch,
     DraftId,
     Envelope,
     MutateDoorFences,
     PatchPath,
-    ReadOnlyFields,
     ReferenceIntegrity,
     TitleDerivation,
     Warnings,
@@ -1778,15 +1778,15 @@ defmodule Barkpark.Content.Mutations do
   # The create family passes its attrs as `op` and `incoming_content/1` as
   # `merged` (what the guards read today); `patch` passes the patch map and the
   # merged content it computed.
-  # ── readOnly schema fields (owner ruling #35, item 5) ──────────────────────
+  # ── readOnly fields (ruling #35 item 5), Portable Text strings (2026-12-06) ─
   #
   # The last step before the writer on every clause that stores content, so a
   # task's own guards keep refusing first. `existing` is the row the clause
   # resolved; a create (or a `createOrReplace` with no draft) compares against
   # the published row instead, read only when the check applies. Who is refused
-  # and what counts as a change: `Barkpark.Content.ReadOnlyFields`.
+  # and what counts as a change: `Barkpark.Content.ClientFieldChecks`.
   defp ensure_read_only_unchanged(type, %{content: _} = existing, merged, _id, dataset, opts),
-    do: ReadOnlyFields.check(type, existing, merged, dataset, opts)
+    do: ClientFieldChecks.check(type, existing, merged, dataset, opts)
 
   defp ensure_read_only_unchanged(type, _existing, merged, id, dataset, opts) do
     base = fn ->
@@ -1799,7 +1799,7 @@ defmodule Barkpark.Content.Mutations do
       end
     end
 
-    ReadOnlyFields.check(type, base, merged, dataset, opts)
+    ClientFieldChecks.check(type, base, merged, dataset, opts)
   end
 
   defp run_mutate_door_fences(phase, type, existing, attrs, dataset, opts),
@@ -1834,7 +1834,7 @@ defmodule Barkpark.Content.Mutations do
   can set any field a `patch` can. This runs, in the mutate door's order, the
   close fence (`ensure_task_close_is_cas`), the claim fence
   (`ensure_claim_not_dropped`), the `:after_claim` plugin fences and the
-  readOnly field check (`Barkpark.Content.ReadOnlyFields`) over the row the op read (`existing`) and the content it will store (`merged`), and
+  per-field checks (`Barkpark.Content.ClientFieldChecks`) over the row the op read (`existing`) and the content it will store (`merged`), and
   returns the same refusal the mutate door would.
 
   One difference, on purpose: the close fence is judged as a write WITHOUT a
