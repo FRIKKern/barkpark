@@ -35,6 +35,7 @@ assert.ok(composerTextareaMatch, "FieldComments.composer/1 renders a textarea");
 const composerTextareaTemplate = composerTextareaMatch[1];
 const templateHasTextareaId = /id=\{"#\{@id\}-message"\}/.test(composerTextareaTemplate);
 const templateHasPhxIgnore = /phx-update="ignore"/.test(composerTextareaTemplate);
+const templateHasReadonly = /\breadonly\b/.test(composerTextareaTemplate);
 
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
   pretendToBeVisual: true,
@@ -85,13 +86,14 @@ await import("../../priv/static/assets/bp-desk-comments.js");
 
 function composerMarkup(identity) {
   const idAttr = templateHasTextareaId ? ` id="field-comment-composer-message"` : "";
+  const readonlyAttr = templateHasReadonly ? ` readonly` : "";
   const ignoreAttr = templateHasPhxIgnore ? ` phx-update="ignore"` : "";
   return (
     `<div id="field-comment-composer" popover class="dk-comment-popover" data-desk-comment-composer>` +
     `<form phx-submit="desk-comment-post" class="dk-composer" data-desk-label="Add comment to %{field}">` +
     `<input type="hidden" name="_bp_doc" value="${identity}" data-desk-comment-identity />` +
     `<input type="hidden" name="field" value="" data-desk-comment-for />` +
-    `<textarea${idAttr} name="message" rows="1" aria-label="Add comment"${ignoreAttr}></textarea>` +
+    `<textarea${idAttr} name="message" rows="1" aria-label="Add comment"${readonlyAttr}${ignoreAttr}></textarea>` +
     `<button type="submit" class="icon-btn" aria-label="Send comment"></button>` +
     `</form>` +
     `</div>`
@@ -453,19 +455,23 @@ clickButton(titleBtn);
 assert.equal(textarea.value, "Draft on Title", "Title draft survives same-document LiveView patch + field switch");
 
 assert.equal(
-  templateHasTextareaId && templateHasPhxIgnore,
+  templateHasTextareaId && templateHasPhxIgnore && templateHasReadonly,
   true,
-  "FieldComments.composer/1 renders textarea#field-comment-composer-message[phx-update=\"ignore\"]"
+  "FieldComments.composer/1 renders textarea#field-comment-composer-message[readonly][phx-update=\"ignore\"]"
 );
 assert.equal(
   textarea.matches('textarea#field-comment-composer-message[phx-update="ignore"]'),
   true,
   "rendered composer textarea carries id and phx-update=\"ignore\""
 );
+assert.equal(textarea.readOnly, false, "bound composer textarea clears readOnly");
+assert.equal(textarea.hasAttribute("readonly"), false, "bound composer textarea removes readonly attribute");
 
 sendBtn12.focus();
 patchComposerLiveView("doc-a");
 assert.equal(textarea.value, "Draft on Title", "same-document LiveView patch keeps unfocused textarea draft");
+assert.equal(textarea.readOnly, false, "same-document LiveView patch does not re-add readOnly");
+assert.equal(textarea.hasAttribute("readonly"), false, "same-document LiveView patch does not re-add readonly attr");
 assert.equal(textarea.getAttribute("aria-label"), "Add comment to Title", "same-document patch preserves aria-label");
 assert.equal(textarea.getAttribute("placeholder"), "Add comment to Title", "same-document patch preserves placeholder");
 
@@ -865,35 +871,47 @@ assert.deepEqual(bubbleSubmits[1], {
     assert.equal(env.subTextarea.value, "First draft before load", `P2-2 (${trigger}): draft not erased`);
   }
 
-  // 15b. Opened before even bp-desk-field-actions.js loaded (no field set):
+  // 15b. Opened before any script loads (no field set): server-rendered textarea is
+  //      readonly; booting bp-desk-comments.js immediately resets & closes the unbound
+  //      composer; any subsequent fieldless Send/Enter also blocks, resets & closes.
   {
     const env = createDelayedLoadEnv();
     env.subClick(env.subTitleBtn);
     assert.equal(env.subComposer.matches(":popover-open"), true);
     assert.equal(env.subFieldInput.value, "", "fieldless composer has empty field");
-    env.subTextarea.focus();
-    env.subTextarea.value = "Draft typed before any script";
-    env.subTextarea.dispatchEvent(new env.subWin.Event("input", { bubbles: true }));
+    assert.equal(env.subTextarea.readOnly, true, "15b: pre-script unbound textarea is readonly");
+    // Even if value was programmatically injected before scripts loaded:
+    env.subTextarea.value = "Draft injected before any script";
 
     env.subWin.eval(COMMENTS_SRC);
+    assert.equal(env.subComposer.matches(":popover-open"), false, "15b: boot closes open unbound composer");
+    assert.equal(env.subTextarea.value, "", "15b: boot clears unbound textarea.value");
+    assert.equal(env.subTextarea.readOnly, true, "15b: boot restores readOnly on unbound composer");
 
-    env.subComposer.querySelector('button[type="submit"]').click();
-    assert.equal(env.subSubmits.length, 0, "P2-2 fieldless: Send cancels invalid submit");
-    assert.equal(
-      env.subTextarea.value,
-      "Draft typed before any script",
-      "P2-2 fieldless: Send does NOT erase textarea.value"
-    );
+    // If programmatically reopened without a field, Send and Enter block, reset & close:
+    for (const trigger of ["send-click", "enter"]) {
+      env.subComposer.showPopover();
+      env.subFieldInput.value = "";
+      env.subFieldInput.setAttribute("value", "");
+      env.subTextarea.value = "Programmatic unbound text";
+      env.subTextarea.readOnly = false;
+      env.subTextarea.removeAttribute("readonly");
+      env.subTitleBtn.style.setProperty("anchor-name", "--dk-comment");
 
-    env.subTextarea.dispatchEvent(
-      new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
-    );
-    assert.equal(env.subSubmits.length, 0, "P2-2 fieldless: Enter cancels invalid submit");
-    assert.equal(
-      env.subTextarea.value,
-      "Draft typed before any script",
-      "P2-2 fieldless: Enter does NOT erase textarea.value"
-    );
+      if (trigger === "send-click") {
+        env.subComposer.querySelector('button[type="submit"]').click();
+      } else {
+        const ke = new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+        env.subTextarea.dispatchEvent(ke);
+        assert.equal(ke.defaultPrevented, true, "15b: fieldless Enter is defaultPrevented");
+      }
+
+      assert.equal(env.subSubmits.length, 0, `15b (${trigger}): cancels fieldless submit`);
+      assert.equal(env.subComposer.matches(":popover-open"), false, `15b (${trigger}): closes unbound composer`);
+      assert.equal(env.subTextarea.value, "", `15b (${trigger}): clears unbound textarea.value`);
+      assert.equal(env.subTextarea.readOnly, true, `15b (${trigger}): restores readOnly`);
+      assert.equal(env.subTitleBtn.style.getPropertyValue("anchor-name"), "", `15b (${trigger}): clears anchor`);
+    }
   }
 
   // 15c. Variant 1: field switch (Title -> Excerpt) while bp-desk-comments.js is delayed
@@ -1047,24 +1065,45 @@ assert.deepEqual(bubbleSubmits[1], {
     assert.equal(env.subTextarea.value, "Doc A", "Variant 4: Doc A draft remains intact");
   }
 
-  // 15g. Early fieldless submit when bp-desk-field-actions.js is loaded cancels submit
-  //      without wiping textarea.value.
+  // 15g. Booting bp-desk-field-actions.js with an open unbound composer resets & closes it;
+  //      and a blocked early fieldless submit or Enter also resets & closes it.
   {
     const env = createDelayedLoadEnv();
     env.subClick(env.subTitleBtn);
-    env.subWin.eval(FIELD_ACTIONS_SRC);
     assert.equal(env.subFieldInput.value, "", "15g: fieldless composer has empty field");
-    env.subType("Draft before field binding");
+    assert.equal(env.subTextarea.readOnly, true, "15g: pre-script textarea starts readonly");
+    env.subTextarea.value = "Draft before field binding";
+    env.subWin.eval(FIELD_ACTIONS_SRC);
 
-    const ev = new env.subWin.Event("submit", { bubbles: true, cancelable: true });
-    env.subComposer.querySelector("form").dispatchEvent(ev);
-    assert.equal(ev.defaultPrevented, true, "15g: early fieldless submit is defaultPrevented");
-    assert.equal(env.subSubmits.length, 0, "15g: early fieldless submit blocked from bubbling");
-    assert.equal(
-      env.subTextarea.value,
-      "Draft before field binding",
-      "15g: early fieldless submit does NOT wipe textarea.value"
-    );
+    assert.equal(env.subComposer.matches(":popover-open"), false, "15g: early boot closes unbound composer");
+    assert.equal(env.subTextarea.value, "", "15g: early boot clears unbound textarea.value");
+    assert.equal(env.subTextarea.readOnly, true, "15g: early boot keeps readOnly");
+
+    for (const trigger of ["submit-event", "enter"]) {
+      env.subComposer.showPopover();
+      env.subFieldInput.value = "";
+      env.subFieldInput.setAttribute("value", "");
+      env.subTextarea.value = "Draft before field binding";
+      env.subTextarea.readOnly = false;
+      env.subTextarea.removeAttribute("readonly");
+      env.subTitleBtn.style.setProperty("anchor-name", "--dk-comment");
+
+      if (trigger === "submit-event") {
+        const ev = new env.subWin.Event("submit", { bubbles: true, cancelable: true });
+        env.subComposer.querySelector("form").dispatchEvent(ev);
+        assert.equal(ev.defaultPrevented, true, "15g: early fieldless submit is defaultPrevented");
+      } else {
+        const ke = new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+        env.subTextarea.dispatchEvent(ke);
+        assert.equal(ke.defaultPrevented, true, "15g: early fieldless Enter is defaultPrevented");
+      }
+
+      assert.equal(env.subSubmits.length, 0, `15g (${trigger}): blocked from bubbling`);
+      assert.equal(env.subComposer.matches(":popover-open"), false, `15g (${trigger}): closes unbound composer`);
+      assert.equal(env.subTextarea.value, "", `15g (${trigger}): clears unbound textarea.value`);
+      assert.equal(env.subTextarea.readOnly, true, `15g (${trigger}): restores readOnly`);
+      assert.equal(env.subTitleBtn.style.getPropertyValue("anchor-name"), "", `15g (${trigger}): clears anchor`);
+    }
   }
 
   // 15h. In-place morph while open -> bp-desk-comments.js loads directly -> adoptOpenComposer
@@ -1243,44 +1282,238 @@ assert.deepEqual(bubbleSubmits[1], {
     );
   }
 
-  // 15l. P2-2: Retrying a fieldless send by clicking the field's Add comment button
-  //      must bind the field AND retain the pre-script draft (both early-only and full scripts).
-  for (const mode of ["early-only", "both-scripts"]) {
-    const env = createDelayedLoadEnv();
-    // Open Title popover BEFORE either script loads and type a draft:
-    env.subClick(env.subTitleBtn);
-    assert.equal(env.subComposer.matches(":popover-open"), true, `15l (${mode}): popover opens pre-script`);
-    assert.equal(env.subFieldInput.value, "", `15l (${mode}): field is initially empty`);
-    env.subType("Pre-script draft");
+  // 15l. P2-1: Unbound pre-script composer cannot leak drafts to another field or morphed doc
+  //      across boot, cross-field click, cross-doc morph click, or programmatic unbound open.
+  for (const mode of ["early-only", "comments-only", "both-scripts"]) {
+    // 15l-i. Open Title pre-script -> inject text -> boot script(s) -> click Excerpt -> submit:
+    const envCrossField = createDelayedLoadEnv();
+    envCrossField.subClick(envCrossField.subTitleBtn);
+    assert.equal(envCrossField.subComposer.matches(":popover-open"), true, `15l cross-field (${mode}): opens pre-script`);
+    assert.equal(envCrossField.subFieldInput.value, "", `15l cross-field (${mode}): initially unbound`);
+    assert.equal(envCrossField.subTextarea.readOnly, true, `15l cross-field (${mode}): initially readonly`);
+    envCrossField.subTextarea.value = "Unbound Title draft";
 
-    env.subWin.eval(FIELD_ACTIONS_SRC);
-    if (mode === "both-scripts") {
-      env.subWin.eval(COMMENTS_SRC);
-    }
+    if (mode !== "comments-only") envCrossField.subWin.eval(FIELD_ACTIONS_SRC);
+    if (mode !== "early-only") envCrossField.subWin.eval(COMMENTS_SRC);
 
-    // Attempt Send (blocked without clearing):
-    env.subComposer.querySelector('button[type="submit"]').click();
-    assert.equal(env.subSubmits.length, 0, `15l (${mode}): fieldless Send is blocked`);
-    assert.equal(env.subTextarea.value, "Pre-script draft", `15l (${mode}): blocked Send keeps draft visible`);
+    assert.equal(envCrossField.subComposer.matches(":popover-open"), false, `15l cross-field (${mode}): boot closes unbound composer`);
+    assert.equal(envCrossField.subTextarea.value, "", `15l cross-field (${mode}): boot clears unbound draft`);
+    assert.equal(envCrossField.subTextarea.readOnly, true, `15l cross-field (${mode}): boot keeps readonly`);
 
-    // Click Title Add comment to bind field:
-    env.subClick(env.subTitleBtn);
-    assert.equal(env.subComposer.matches(":popover-open"), true, `15l (${mode}): composer stays open for Title`);
-    assert.equal(env.subFieldInput.value, "title", `15l (${mode}): composer binds Title`);
+    envCrossField.subClick(envCrossField.subExcerptBtn);
+    assert.equal(envCrossField.subComposer.matches(":popover-open"), true, `15l cross-field (${mode}): Excerpt opens cleanly`);
+    assert.equal(envCrossField.subFieldInput.value, "excerpt", `15l cross-field (${mode}): binds excerpt`);
+    assert.equal(envCrossField.subTextarea.readOnly, false, `15l cross-field (${mode}): clears readOnly once bound`);
+    assert.equal(envCrossField.subTextarea.value, "", `15l cross-field (${mode}): Excerpt starts empty (no Title leak)`);
+    envCrossField.subComposer.querySelector('button[type="submit"]').click();
     assert.equal(
-      env.subTextarea.value,
-      "Pre-script draft",
-      `15l (${mode}): binding Title retains pre-script draft`
+      envCrossField.subSubmits.some((s) => s.message && s.message.trim() !== ""),
+      false,
+      `15l cross-field (${mode}): zero non-empty payload emitted under field=excerpt`
     );
 
-    // Next Send submits the preserved draft under field=title:
+    // 15l-ii. Open Title pre-script on Doc A -> inject text -> morph to Doc B -> boot -> click Title -> submit:
+    const envCrossDoc = createDelayedLoadEnv();
+    envCrossDoc.subClick(envCrossDoc.subTitleBtn);
+    envCrossDoc.subTextarea.value = "Doc A unbound draft";
+    envCrossDoc.subPatchIdentity("doc-b");
+
+    if (mode !== "comments-only") envCrossDoc.subWin.eval(FIELD_ACTIONS_SRC);
+    if (mode !== "early-only") envCrossDoc.subWin.eval(COMMENTS_SRC);
+
+    assert.equal(envCrossDoc.subComposer.matches(":popover-open"), false, `15l cross-doc (${mode}): boot closes morphed unbound composer`);
+    assert.equal(envCrossDoc.subTextarea.value, "", `15l cross-doc (${mode}): boot clears morphed unbound draft`);
+
+    envCrossDoc.subClick(envCrossDoc.subTitleBtn);
+    assert.equal(envCrossDoc.subIdentityInput.value, "doc-b");
+    assert.equal(envCrossDoc.subFieldInput.value, "title");
+    assert.equal(envCrossDoc.subTextarea.readOnly, false);
+    assert.equal(envCrossDoc.subTextarea.value, "", `15l cross-doc (${mode}): Doc B Title opens empty (no Doc A leak)`);
+    envCrossDoc.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(
+      envCrossDoc.subSubmits.some((s) => s.message && s.message.trim() !== ""),
+      false,
+      `15l cross-doc (${mode}): zero Doc A text emitted under _bp_doc=doc-b`
+    );
+
+    // 15l-iii. Defense-in-depth: even if an unbound composer with text is open when a field button
+    //          is clicked AFTER script boot, click NEVER assigns that text onto nextKey.
+    const envClickGuard = createDelayedLoadEnv();
+    if (mode !== "comments-only") envClickGuard.subWin.eval(FIELD_ACTIONS_SRC);
+    if (mode !== "early-only") envClickGuard.subWin.eval(COMMENTS_SRC);
+
+    envClickGuard.subComposer.showPopover();
+    envClickGuard.subFieldInput.value = "";
+    envClickGuard.subFieldInput.setAttribute("value", "");
+    envClickGuard.subTextarea.value = "Injected unbound text";
+
+    envClickGuard.subClick(envClickGuard.subExcerptBtn);
+    assert.equal(envClickGuard.subFieldInput.value, "excerpt");
+    assert.equal(envClickGuard.subTextarea.value, "", `15l click-guard (${mode}): unbound text never copied to nextKey`);
+    assert.equal(envClickGuard.subTextarea.readOnly, false, `15l click-guard (${mode}): bound field unlocks textarea`);
+  }
+
+  // 15m. P2-2: Early submit on Doc A -> morph to Doc B -> Doc A ack -> load bp-desk-comments.js
+  //      must NEVER resurrect the acknowledged comment on Doc A, while preserving genuine
+  //      follow-up edits made on Doc A before the morph.
+  for (const includeMessage of [true, false]) {
+    // 15m-i. Acked early comment after morph Doc A -> Doc B must not reappear after handoff:
+    const env = createDelayedLoadEnv();
+    env.subWin.eval(FIELD_ACTIONS_SRC);
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.readOnly, false, `15m-i (msg=${includeMessage}): bound textarea unlocked`);
+    env.subType("Already sent once");
     env.subComposer.querySelector('button[type="submit"]').click();
-    assert.equal(env.subSubmits.length, 1, `15l (${mode}): retry Send submits once`);
-    assert.deepEqual(env.subSubmits[0], {
-      _bp_doc: "doc-a",
-      field: "title",
-      message: "Pre-script draft",
-    });
+    assert.equal(env.subSubmits.length, 1, `15m-i (msg=${includeMessage}): initial submit recorded`);
+
+    env.subPatchIdentity("doc-b");
+    assert.equal(env.subComposer.matches(":popover-open"), true, `15m-i (msg=${includeMessage}): composer still open across morph`);
+    assert.equal(env.subTextarea.value, "Already sent once", `15m-i (msg=${includeMessage}): stale text still in DOM before ack`);
+
+    const detail = includeMessage
+      ? { field: "title", identity: "doc-a", message: "Already sent once" }
+      : { field: "title", identity: "doc-a" };
+    env.subWin.dispatchEvent(new env.subWin.CustomEvent("phx:desk:comment-posted", { detail }));
+    env.flushSubRaf();
+
+    assert.equal(env.subComposer.matches(":popover-open"), false, `15m-i (msg=${includeMessage}): Doc A ack closes stale morphed popover`);
+    assert.equal(env.subTextarea.value, "", `15m-i (msg=${includeMessage}): Doc A ack clears stale morphed textarea`);
+    assert.equal(env.subTextarea.readOnly, true, `15m-i (msg=${includeMessage}): Doc A ack restores readOnly`);
+    assert.equal(env.subTitleBtn.style.getPropertyValue("anchor-name"), "", `15m-i (msg=${includeMessage}): Doc A ack clears anchor`);
+    assert.notEqual(env.subDoc.activeElement, env.subTitleBtn, `15m-i (msg=${includeMessage}): Doc A ack does not focus Doc B button`);
+
+    env.subWin.eval(COMMENTS_SRC);
+    env.subPatchIdentity("doc-a");
+    env.subClick(env.subTitleBtn);
+    assert.equal(env.subTextarea.value, "", `15m-i (msg=${includeMessage}): returning to Doc A does NOT resurrect acked comment`);
+    env.subTextarea.dispatchEvent(
+      new env.subWin.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })
+    );
+    assert.equal(env.subSubmits.length, 1, `15m-i (msg=${includeMessage}): zero duplicate submit after returning to Doc A`);
+
+    // 15m-ii. Full-script parity: bp-desk-comments.js loaded from start, submit Doc A -> morph Doc B -> ack Doc A:
+    const envFull = createDelayedLoadEnv();
+    envFull.subWin.eval(COMMENTS_SRC);
+    envFull.subClick(envFull.subTitleBtn);
+    envFull.subType("Sent in full script");
+    envFull.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(envFull.subSubmits.length, 1);
+
+    envFull.subPatchIdentity("doc-b");
+    const fullDetail = includeMessage
+      ? { field: "title", identity: "doc-a", message: "Sent in full script" }
+      : { field: "title", identity: "doc-a" };
+    envFull.subWin.dispatchEvent(new envFull.subWin.CustomEvent("phx:desk:comment-posted", { detail: fullDetail }));
+    envFull.flushSubRaf();
+
+    assert.equal(envFull.subComposer.matches(":popover-open"), false, `15m-ii (msg=${includeMessage}): full-script ack closes morphed popover`);
+    assert.equal(envFull.subTextarea.value, "", `15m-ii (msg=${includeMessage}): full-script ack clears morphed textarea`);
+    assert.equal(envFull.subTextarea.readOnly, true, `15m-ii (msg=${includeMessage}): full-script ack restores readOnly`);
+    assert.equal(envFull.subTitleBtn.style.getPropertyValue("anchor-name"), "", `15m-ii (msg=${includeMessage}): full-script ack clears anchor`);
+
+    envFull.subPatchIdentity("doc-a");
+    envFull.subClick(envFull.subTitleBtn);
+    assert.equal(envFull.subTextarea.value, "", `15m-ii (msg=${includeMessage}): Doc A Title stays empty`);
+
+    // 15m-iii. Positive invariant: follow-up edit on Doc A BEFORE morphing to Doc B
+    //          is preserved across Doc A's ack and handoff to bp-desk-comments.js.
+    const envFollowUp = createDelayedLoadEnv();
+    envFollowUp.subWin.eval(FIELD_ACTIONS_SRC);
+    envFollowUp.subClick(envFollowUp.subTitleBtn);
+    envFollowUp.subType("First sent msg");
+    envFollowUp.subComposer.querySelector('button[type="submit"]').click();
+    assert.equal(envFollowUp.subSubmits.length, 1);
+
+    // User types a genuine new follow-up edit on Doc A before morphing to Doc B:
+    envFollowUp.subType("Follow-up before morph");
+    envFollowUp.subPatchIdentity("doc-b");
+
+    const followDetail = includeMessage
+      ? { field: "title", identity: "doc-a", message: "First sent msg" }
+      : { field: "title", identity: "doc-a" };
+    envFollowUp.subWin.dispatchEvent(new envFollowUp.subWin.CustomEvent("phx:desk:comment-posted", { detail: followDetail }));
+    envFollowUp.flushSubRaf();
+
+    envFollowUp.subWin.eval(COMMENTS_SRC);
+    assert.equal(envFollowUp.subComposer.matches(":popover-open"), false, `15m-iii (msg=${includeMessage}): handoff closes stale morphed popover`);
+    assert.equal(envFollowUp.subTextarea.value, "", `15m-iii (msg=${includeMessage}): handoff clears stale morphed textarea`);
+    assert.equal(envFollowUp.subTextarea.readOnly, true, `15m-iii (msg=${includeMessage}): handoff restores readOnly`);
+
+    envFollowUp.subClick(envFollowUp.subTitleBtn);
+    assert.equal(envFollowUp.subTextarea.value, "", `15m-iii (msg=${includeMessage}): Doc B Title opens empty`);
+
+    envFollowUp.subPatchIdentity("doc-a");
+    envFollowUp.subClick(envFollowUp.subTitleBtn);
+    assert.equal(
+      envFollowUp.subTextarea.value,
+      "Follow-up before morph",
+      `15m-iii (msg=${includeMessage}): genuine pre-morph follow-up edit survives ack and handoff`
+    );
+
+    // 15m-iv. Early submit -> morph Doc B -> load bp-desk-comments.js BEFORE ack -> ack arrives:
+    for (const withFollowUp of [false, true]) {
+      const envLateAck = createDelayedLoadEnv();
+      envLateAck.subWin.eval(FIELD_ACTIONS_SRC);
+      envLateAck.subClick(envLateAck.subTitleBtn);
+      envLateAck.subType("First sent msg");
+      envLateAck.subComposer.querySelector('button[type="submit"]').click();
+      if (withFollowUp) envLateAck.subType("Follow-up before morph");
+      envLateAck.subPatchIdentity("doc-b");
+
+      envLateAck.subWin.eval(COMMENTS_SRC);
+      assert.equal(envLateAck.subComposer.matches(":popover-open"), false);
+      assert.equal(envLateAck.subTextarea.value, "");
+
+      const lateDetail = includeMessage
+        ? { field: "title", identity: "doc-a", message: "First sent msg" }
+        : { field: "title", identity: "doc-a" };
+      envLateAck.subWin.dispatchEvent(new envLateAck.subWin.CustomEvent("phx:desk:comment-posted", { detail: lateDetail }));
+      envLateAck.flushSubRaf();
+
+      envLateAck.subPatchIdentity("doc-a");
+      envLateAck.subClick(envLateAck.subTitleBtn);
+      assert.equal(
+        envLateAck.subTextarea.value,
+        withFollowUp ? "Follow-up before morph" : "",
+        `15m-iv (msg=${includeMessage}, followUp=${withFollowUp}): post-handoff ack clears or preserves accurately`
+      );
+    }
+  }
+
+  // 15m-v. Defense-in-depth: adoptOpenComposer() never resurrects text.value from an
+  //        already-acked early state or legacy __bpDeskCommentOpened morph fallback.
+  for (const fallbackKind of ["early-state", "legacy-opened"]) {
+    const envFallback = createDelayedLoadEnv();
+    envFallback.subComposer.showPopover();
+    envFallback.subFieldInput.value = "title";
+    envFallback.subFieldInput.setAttribute("value", "title");
+    envFallback.subTextarea.value = "Stale acked DOM text";
+    envFallback.subPatchIdentity("doc-b");
+    if (fallbackKind === "early-state") {
+      envFallback.subWin.__bpDeskCommentState = {
+        drafts: Object.create(null),
+        pendingEdited: Object.create(null),
+        box: envFallback.subComposer,
+        activeDoc: "doc-a",
+        activeKey: "doc-a\0title",
+        activeText: envFallback.subTextarea,
+      };
+    } else {
+      envFallback.subWin.__bpDeskCommentOpened = {
+        box: envFallback.subComposer,
+        doc: "doc-a",
+        field: "title",
+      };
+    }
+
+    envFallback.subWin.eval(COMMENTS_SRC);
+    assert.equal(envFallback.subComposer.matches(":popover-open"), false, `15m-v (${fallbackKind}): closes stale morphed popover`);
+    assert.equal(envFallback.subTextarea.value, "", `15m-v (${fallbackKind}): clears stale textarea`);
+    assert.equal(envFallback.subTextarea.readOnly, true, `15m-v (${fallbackKind}): restores readOnly`);
+
+    envFallback.subPatchIdentity("doc-a");
+    envFallback.subClick(envFallback.subTitleBtn);
+    assert.equal(envFallback.subTextarea.value, "", `15m-v (${fallbackKind}): never resurrects stale DOM text into Doc A draft`);
   }
 }
 

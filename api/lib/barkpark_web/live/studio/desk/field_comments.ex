@@ -130,6 +130,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
           name="message"
           rows="1"
           autofocus
+          readonly
           aria-label={gettext("Add comment")}
           phx-update="ignore"
         ></textarea>

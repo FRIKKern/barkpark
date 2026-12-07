@@ -77,10 +77,30 @@
     }
   }
 
+  function unlockTextarea(text) {
+    if (!text) return;
+    text.readOnly = false;
+    text.removeAttribute("readonly");
+  }
+
+  function lockTextarea(text) {
+    if (!text) return;
+    text.readOnly = true;
+    text.setAttribute("readonly", "");
+  }
+
   function resetStaleComposer(box) {
     stopWatchingIdentity();
     var text = box && box.querySelector("textarea");
-    if (text) text.value = "";
+    var input = box && box.querySelector("[data-desk-comment-for]");
+    if (text) {
+      text.value = "";
+      lockTextarea(text);
+    }
+    if (input) {
+      input.value = "";
+      input.setAttribute("value", "");
+    }
     if (box && box.matches(":popover-open")) box.hidePopover();
     anchorOn(null);
     activeKey = null;
@@ -115,6 +135,7 @@
   function tryAdoptOpen(box, text) {
     var field = box && currentField(box);
     if (!box || !text || !field || activeDoc !== null || !box.matches(":popover-open")) return false;
+    unlockTextarea(text);
     activeDoc = docKey(box);
     activeKey = draftKey(box, field);
     activeText = text;
@@ -147,17 +168,16 @@
     var docNow = docKey(box);
     var text = box.querySelector("textarea");
     if (early && early.box === box && early.activeDoc !== null && early.activeDoc !== docNow) {
-      if (text && text === early.activeText && text.value !== "" && early.activeKey && !drafts[early.activeKey]) {
-        saveDraft(early.activeKey, text.value);
-      }
       resetStaleComposer(box);
       return;
     }
     var field = currentField(box) || (pending && pending.box === box ? pending.field : "");
     var input = box.querySelector("[data-desk-comment-for]");
-    if (!field || !text) return;
+    if (!field || !text) {
+      resetStaleComposer(box);
+      return;
+    }
     if (pending && pending.box === box && pending.doc !== docNow) {
-      if (text.value !== "") saveDraft(pending.doc + "\0" + field, text.value);
       resetStaleComposer(box);
       return;
     }
@@ -165,11 +185,12 @@
       input.value = field;
       input.setAttribute("value", field);
     }
+    unlockTextarea(text);
     activeDoc = docNow;
     activeKey = draftKey(box, field);
     activeText = text;
     watchIdentity(box);
-    if (text.value !== "") saveDraft(activeKey, text.value);
+    if (text.value !== "" && (!early || early.activeKey === activeKey)) saveDraft(activeKey, text.value);
   }
 
   // Before the browser toggles the composer: open for another field, it is
@@ -184,15 +205,14 @@
       var input = box.querySelector("[data-desk-comment-for]");
       var text = box.querySelector("textarea");
       var name = button.getAttribute("data-desk-comment-field");
-      var unboundDraft = !activeKey && !currentField(box) && text ? text.value : "";
       var nextKey = draftKey(box, name);
       if (boundToActive(box, text) && text.value !== "") saveDraft(activeKey, text.value);
-      if (unboundDraft !== "" && !drafts[nextKey]) saveDraft(nextKey, unboundDraft);
       if (box.matches(":popover-open") && activeKey !== nextKey) box.hidePopover();
       activeDoc = docKey(box);
       activeKey = nextKey;
       activeText = text;
       watchIdentity(box);
+      unlockTextarea(text);
       var saved = drafts[nextKey] || "";
       if (text.value !== saved) text.value = saved;
       input.setAttribute("value", name);
@@ -246,9 +266,7 @@
     }
     if (!boundToActive(box, text) && !tryAdoptOpen(box, text)) {
       event.preventDefault();
-      if ((activeDoc !== null && docKey(box) !== activeDoc) || currentField(box)) {
-        resetStaleComposer(box);
-      }
+      resetStaleComposer(box);
       return;
     }
     event.preventDefault();
@@ -270,9 +288,7 @@
       if (!boundToActive(box, text) && !tryAdoptOpen(box, text)) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        if ((activeDoc !== null && docKey(box) !== activeDoc) || currentField(box)) {
-          resetStaleComposer(box);
-        }
+        resetStaleComposer(box);
         return;
       }
       if (text.value.trim()) pendingEdited[activeKey] = false;
@@ -289,6 +305,7 @@
     var sameDoc = Boolean(box) && (typeof detail.identity !== "string" || docKey(box) === detail.identity);
     var sameField = sameDoc && (!name || currentField(box) === name);
     var text = box && box.querySelector("textarea");
+    var input = box && box.querySelector("[data-desk-comment-for]");
     var postedMsg = typeof detail.message === "string" ? detail.message.trim() : null;
     var savedVal = postedKey && typeof drafts[postedKey] === "string" ? drafts[postedKey].trim() : "";
     var liveVal = sameField && text ? text.value.trim() : "";
@@ -301,14 +318,42 @@
       delete pendingEdited[postedKey];
       delete drafts[postedKey];
     }
-    if (!box || !sameField) return;
-    if (text) text.value = "";
     if (postedKey && activeKey === postedKey) {
+      var staleMorphed = Boolean(box && !sameDoc && text && text === activeText);
       stopWatchingIdentity();
+      if (text && text === activeText) {
+        text.value = "";
+        lockTextarea(text);
+      } else if (activeText) {
+        activeText.value = "";
+        lockTextarea(activeText);
+      }
       activeKey = null;
       activeDoc = null;
       activeText = null;
+      if (staleMorphed) {
+        if (input) {
+          input.value = "";
+          input.setAttribute("value", "");
+        }
+        if (box.matches(":popover-open")) box.hidePopover();
+        anchorOn(null);
+        return;
+      }
     }
+    if (!box || !sameField) return;
+    if (text) {
+      text.value = "";
+      lockTextarea(text);
+    }
+    if (input) {
+      input.value = "";
+      input.setAttribute("value", "");
+    }
+    stopWatchingIdentity();
+    activeKey = null;
+    activeDoc = null;
+    activeText = null;
     var wasOpen = box.matches(":popover-open");
     var hadFocus = Boolean(doc.activeElement && box.contains(doc.activeElement));
     if (wasOpen) {

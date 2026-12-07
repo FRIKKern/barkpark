@@ -132,7 +132,7 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     # One composer for the form, beside it, not in it: its text is no field's.
     assert has_element?(
              view,
-             "#{@composer}[popover] textarea#field-comment-composer-message[name=message][phx-update=ignore][aria-label]"
+             "#{@composer}[popover] textarea#field-comment-composer-message[name=message][readonly][phx-update=ignore][aria-label]"
            )
 
     assert [_] =

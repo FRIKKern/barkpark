@@ -460,15 +460,44 @@
     for (var i = 0; i < old.length; i++) old[i].style.removeProperty("anchor-name");
   }
 
+  function unlockEarlyTextarea(text) {
+    if (!text) return;
+    text.readOnly = false;
+    text.removeAttribute("readonly");
+  }
+
+  function lockEarlyTextarea(text) {
+    if (!text) return;
+    text.readOnly = true;
+    text.setAttribute("readonly", "");
+  }
+
   function resetEarlyStale(box) {
     var text = box && box.querySelector("textarea");
-    if (text) text.value = "";
+    var input = box && box.querySelector("[data-desk-comment-for]");
+    if (text) {
+      text.value = "";
+      lockEarlyTextarea(text);
+    }
+    if (input) {
+      input.value = "";
+      input.setAttribute("value", "");
+    }
     if (box && box.matches(":popover-open")) box.hidePopover();
     clearEarlyAnchor();
     early.box = null;
     early.activeDoc = null;
     early.activeKey = null;
     early.activeText = null;
+  }
+
+  if (early) {
+    var bootBox = window.document.querySelector("[data-desk-comment-composer]");
+    if (bootBox && bootBox.matches(":popover-open")) {
+      var bootInput = bootBox.querySelector("[data-desk-comment-for]");
+      var bootField = (bootInput && (bootInput.value || bootInput.getAttribute("value"))) || "";
+      if (!bootField) resetEarlyStale(bootBox);
+    }
   }
 
   window.document.addEventListener(
@@ -488,7 +517,6 @@
       if (!name || !input) return;
       var docNow = earlyDocKey(box);
       var nextKey = docNow + "\0" + name;
-      var unboundDraft = !early.activeKey && !(input.value || input.getAttribute("value")) && text ? text.value : "";
       if (
         early.activeKey &&
         early.activeDoc === docNow &&
@@ -499,7 +527,6 @@
       ) {
         early.drafts[early.activeKey] = text.value;
       }
-      if (unboundDraft !== "" && !early.drafts[nextKey]) early.drafts[nextKey] = unboundDraft;
       if (box.matches(":popover-open") && early.activeKey !== nextKey) {
         box.hidePopover();
       }
@@ -507,6 +534,7 @@
       early.activeDoc = docNow;
       early.activeKey = nextKey;
       early.activeText = text;
+      unlockEarlyTextarea(text);
       var saved = early.drafts[nextKey] || "";
       if (text && text.value !== saved) text.value = saved;
       input.setAttribute("value", name);
@@ -545,6 +573,22 @@
     }
   });
 
+  window.document.addEventListener("keydown", function (event) {
+    if (window.BarkparkDeskComments || !early) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+    var text = event.target;
+    if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
+    var box = window.document.querySelector("[data-desk-comment-composer]");
+    if (!box) return;
+    var docNow = earlyDocKey(box);
+    var input = box.querySelector("[data-desk-comment-for]");
+    var fieldNow = (input && (input.value || input.getAttribute("value"))) || "";
+    if ((early.activeDoc !== null && docNow !== early.activeDoc) || !fieldNow) {
+      event.preventDefault();
+      resetEarlyStale(box);
+    }
+  });
+
   window.document.addEventListener(
     "submit",
     function (event) {
@@ -565,6 +609,7 @@
       if (!fieldNow) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        resetEarlyStale(box);
         return;
       }
       var text = box.querySelector("textarea");
@@ -599,8 +644,38 @@
       delete early.pendingEdited[postedKey];
       delete early.drafts[postedKey];
     }
+    if (postedKey && early.activeKey === postedKey) {
+      var staleMorphed = Boolean(box && !sameDoc && text && text === early.activeText);
+      if (text && text === early.activeText) {
+        text.value = "";
+        lockEarlyTextarea(text);
+      } else if (early.activeText) {
+        early.activeText.value = "";
+        lockEarlyTextarea(early.activeText);
+      }
+      early.box = null;
+      early.activeDoc = null;
+      early.activeKey = null;
+      early.activeText = null;
+      if (staleMorphed) {
+        if (input) {
+          input.value = "";
+          input.setAttribute("value", "");
+        }
+        if (box.matches(":popover-open")) box.hidePopover();
+        clearEarlyAnchor();
+        return;
+      }
+    }
     if (!box || !sameField) return;
-    if (text) text.value = "";
+    if (text) {
+      text.value = "";
+      lockEarlyTextarea(text);
+    }
+    if (input) {
+      input.value = "";
+      input.setAttribute("value", "");
+    }
     early.box = null;
     early.activeDoc = null;
     early.activeKey = null;
