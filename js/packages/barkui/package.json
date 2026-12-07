@@ -21,9 +21,28 @@
     "esbuild": "0.28.1",
     "js-yaml": "4.3.2",
     "playwright": "^1.63.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
     "vitest": "^4.1.0"
   },
   "engines": {
     "node": ">=22"
+  },
+  "exports": {
+    "./react": {
+      "types": "./react/index.d.mts",
+      "default": "./react/index.mjs"
+    },
+    "./styles.css": "./dist/showroom/app.css",
+    "./tokens.css": "./dist/showroom/tokens.css",
+    "./*": "./*"
+  },
+  "peerDependencies": {
+    "react": ">=19"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
   }
 }

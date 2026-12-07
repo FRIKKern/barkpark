@@ -553,6 +553,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    skippedCapture: true,
     plant: skipsFrom,
     css: [
       // An item is a knit box, whose cut lays out its own background layers (base.css); the plant names its own size and
@@ -569,6 +570,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    skippedCapture: true,
     plant: skipsFrom,
     css: [
       `html[data-color-scheme="light"] ${MENU_BOX} { background-color: transparent; }`,
@@ -582,6 +584,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    skippedCapture: true,
     plant: skipsFrom,
     css: [`html[data-skin="${CLEAR_SKIN}"] ${MENU_BOX} { background-color: transparent; }`, `html[data-skin="${CLEAR_SKIN}"] ${FAINT('menu-page-duplicate')}`].join('\n'),
     expect: (p, ...rest) => each(skipRows.oneSkin)(p, ...rest),

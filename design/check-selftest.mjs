@@ -75,7 +75,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const DESIGN_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(DESIGN_DIR, "..");
@@ -112,11 +112,11 @@ const OK_LINE_FLOOR = 22;
 
 /** One run of the real gate. `faults` is the array of part ids to force; `gate` is
  *  the check.mjs to run, the real one unless an arm planted a copy elsewhere. */
-function runGate(faults, gate = CHECK) {
+function runGate(faults, gate = CHECK, nodeArgs = []) {
   const env = { ...process.env };
   if (faults.length) env.BP_DESIGN_CHECK_FAULT = faults.join(",");
   else delete env.BP_DESIGN_CHECK_FAULT;
-  const r = spawnSync(process.execPath, [gate], {
+  const r = spawnSync(process.execPath, [...nodeArgs, gate], {
     cwd: REPO_ROOT,
     env,
     encoding: "utf8",
@@ -352,6 +352,25 @@ export async function selftest() {
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  check("missing BarkUI skin: Part G names the whole generated stylesheet and the missing skin", () => {
+    const path = "api/priv/barkui/tokens.css";
+    const skin = "fjord";
+    const preload = `
+      import { ARTIFACTS } from ${JSON.stringify(pathToFileURL(join(DESIGN_DIR, "emit.mjs")).href)};
+      import { barkuiSkins } from ${JSON.stringify(pathToFileURL(join(DESIGN_DIR, "emit/barkui.mjs")).href)};
+      const sheet = ARTIFACTS.find((a) => a.path === ${JSON.stringify(path)});
+      const skins = barkuiSkins();
+      const remaining = skins.filter(({ name }) => name !== ${JSON.stringify(skin)});
+      if (remaining.length !== skins.length - 1) throw new Error("could not plant a missing BarkUI skin");
+      sheet.build = new Proxy(sheet.build, { apply: (build) => build(remaining) });
+    `;
+    const r = runGate([], CHECK, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
+    const diagnostic = `Part G FAIL: BarkUI sheet (${path}) has no [data-skin="${skin}"] block`;
+    if (r.status !== 1 || !r.stderr.includes(diagnostic) || r.stdout.includes("Part G PASS"))
+      throw new Error(`expected the roster to fail with "${diagnostic}" (exit ${r.status}):\n${r.stdout}\n${r.stderr}`);
+    return diagnostic;
   });
 
   let passed = 0;
