@@ -255,14 +255,13 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowMatcher do
         ts = is_list(t_shallow) && Enum.at(t_shallow, ti)
 
         scored =
-          for bi <- rem_b,
-              b_item = Enum.at(base_list, bi),
-              bt = is_list(b_tags) && Enum.at(b_tags, bi),
-              bs = is_list(b_shallow) && Enum.at(b_shallow, bi),
-              tag_bonus = tag_match_bonus(bt, tt, bs, ts),
-              sim = content_similarity(b_item, t_item) + tag_bonus,
-              sim > 0.0,
-              do: {bi, sim}
+          Enum.flat_map(rem_b, fn bi ->
+            b_item = Enum.at(base_list, bi)
+            bt = is_list(b_tags) && Enum.at(b_tags, bi)
+            bs = is_list(b_shallow) && Enum.at(b_shallow, bi)
+            sim = content_similarity(b_item, t_item) + tag_match_bonus(bt, tt, bs, ts)
+            if sim > 0.0, do: [{bi, sim}], else: []
+          end)
 
         {ti, scored}
       end

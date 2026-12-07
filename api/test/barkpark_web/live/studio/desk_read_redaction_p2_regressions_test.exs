@@ -5529,4 +5529,328 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
              }
            ]
   end
+
+  test "P2 #31a: renaming 2nd of two identical unkeyed copies locally, demoting, receiving remote 3rd copy, and promoting preserves all 3 copies and private values",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_unkeyed_dup_rename2_#{n}"
+    doc_id = "dhr-p2-unkeyed-dup-rename2-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Unkeyed Dup Rename 2 #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{"name" => "secret_parent", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    child = %{"public" => "Child Public", "secret" => "Child Secret Value"}
+
+    bg = %{
+      "name" => "Group Copy",
+      "secret_parent" => "Parent Secret Value",
+      "entries" => [child]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Unkeyed Dup Rename 2",
+          "content" => %{"groups" => [bg, bg]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Unkeyed Dup Rename 2",
+          "content" => %{"groups" => [bg, bg]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+    bg_renamed = Map.put(bg, "name", "Group Copy Renamed")
+
+    # Plain field edit on 2nd copy (no array-op).
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [bg, bg_renamed]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    demoted_html = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+    refute inspect(demoted[:editor_form]) =~ "Secret"
+    refute demoted_html =~ "Secret"
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Unkeyed Dup Rename 2",
+          "content" => %{"groups" => [bg, bg, bg]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    remote_html = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+    refute inspect(after_remote.editor_form) =~ "Secret"
+    refute remote_html =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    assert restored.editor_form["groups"] == [bg, bg_renamed, bg]
+  end
+
+  test "P2 #31b: renaming 1st of two identical unkeyed copies locally, demoting, receiving remote 3rd copy, and promoting preserves all 3 copies and private values",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_unkeyed_dup_rename1_#{n}"
+    doc_id = "dhr-p2-unkeyed-dup-rename1-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Unkeyed Dup Rename 1 #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "array",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{"name" => "secret_parent", "type" => "string", "private" => true},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    child = %{"public" => "Child Public", "secret" => "Child Secret Value"}
+
+    bg = %{
+      "name" => "Group Copy",
+      "secret_parent" => "Parent Secret Value",
+      "entries" => [child]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Unkeyed Dup Rename 1",
+          "content" => %{"groups" => [bg, bg]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Unkeyed Dup Rename 1",
+          "content" => %{"groups" => [bg, bg]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+    bg_renamed = Map.put(bg, "name", "Group Copy Renamed")
+
+    # Plain field edit on 1st copy (no array-op).
+    :sys.replace_state(view.pid, fn state ->
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [bg_renamed, bg]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    demoted_html = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+    refute inspect(demoted[:editor_form]) =~ "Secret"
+    refute demoted_html =~ "Secret"
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Unkeyed Dup Rename 1",
+          "content" => %{"groups" => [bg, bg, bg]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    remote_html = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+    refute inspect(after_remote.editor_form) =~ "Secret"
+    refute remote_html =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+    assert restored.editor_form["groups"] == [bg_renamed, bg, bg]
+  end
 end
