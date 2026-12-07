@@ -107,18 +107,36 @@ export async function capture(page, world, clip) {
   }
 }
 
+/** The first full-page shot can change how the browser lays out and draws the stage. Take it once and
+    discard it so the readings that follow use the layout and paint they will be compared against. */
+export async function primeCapture(page, world, stage, who) {
+  const clip = await world(async ([selector, who]) => {
+    await window.__barkCheck.still(who)
+    if (window.__barkFullShot === true) return null
+    const r = document.querySelector(selector)?.getBoundingClientRect()
+    if (!r) return null
+    const [x, y] = [Math.floor(r.left + scrollX), Math.floor(r.top + scrollY)]
+    return { x, y, w: Math.max(1, Math.ceil(r.right + scrollX) - x), h: Math.max(1, Math.ceil(r.bottom + scrollY) - y) }
+  }, [stage, who])
+  if (!clip) return
+  await capture(page, world, clip)
+  await world((who) => window.__barkCheck.still(who), who)
+}
+
 // Read the ink against the control's ground, inside a square centred on the control.
 export async function captureInk(page, part, { selector, size }) {
   const world = page.barkCheck
-  const reading = await world(([name, sel, side]) => {
-    const el = document.querySelector(`[data-part="${name}"]`)?.querySelector(sel)
+  const stage = `[data-part="${part}"]`
+  await primeCapture(page, world, stage, 'an ink reading')
+  const reading = await world(([stage, sel, side]) => {
+    const el = document.querySelector(stage)?.querySelector(sel)
     if (!el?.checkVisibility()) return null
     const r = el.getBoundingClientRect()
     if (r.width < side || r.height < side) return null
     const x = Math.round(r.left + scrollX + (r.width - side) / 2)
     const y = Math.round(r.top + scrollY + (r.height - side) / 2)
     return { clip: { x, y, w: side, h: side }, ground: window.__barkCheck.effectiveBg(el).slice(0, 3) }
-  }, [part, selector, size])
+  }, [stage, selector, size])
   if (!reading) throw new Error(`${selector} has no visible ${size}px square to read`)
   const { w, h, bpp, px } = readPng(await capture(page, world, reading.clip))
   // The drawn reading also uses a difference of more than 16 in a channel to count a pixel as ink.

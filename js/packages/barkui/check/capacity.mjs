@@ -47,7 +47,7 @@ export const INPUT = {
     // ("selftest: N of N cases held, in S s"), with the job it came from.
     selftest: {
       views: { seconds: 201, job: 137754186448, run: 45192291440, commit: 'ff599196ef' },
-      rest: { seconds: 63, job: 137754186506, run: 45192291440, commit: 'ff599196ef' },
+      rest: { seconds: 91, job: 146992065298, run: 47922118038, commit: '221c4a74bb' },
       layers: { seconds: 133, job: 137754186372, run: 45192291440, commit: 'ff599196ef' },
       // Jobs split off another (`from`): each stands under the ceiling of the job it came from.
       surfaces: { seconds: 185, from: 'views', job: 137754186425, run: 45192291440, commit: 'ff599196ef' },
