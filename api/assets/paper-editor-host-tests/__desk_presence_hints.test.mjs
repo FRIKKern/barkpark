@@ -9,8 +9,12 @@
 //   that edge of the scroller, which scrolls to the field (updating its scroll
 //   target even when the pill signature stays the same);
 // - a block of a rich text (`body[_key=="p5"]`) is shown on its field, while
-//   distinct array rows anchor to their rendered subfield/row (by `_key`), not
-//   the outer array container;
+//   distinct array rows and composite subfields anchor to their rendered
+//   subfield/row (by `_key` or dotted path), not the outer container;
+// - closed `<dialog>`, `<details>` (including nested folds), and collapsed
+//   `<fieldset data-collapsible>` anchor to their outermost closed container;
+//   fields inside an open `<dialog>` render into a dialog-local presence layer
+//   scoped to the dialog's own scroller and clean up on close;
 // - one avatar per person, at most 3, a counter of the rest first;
 // - names are text, never markup; a list that changes nothing draws nothing.
 //
@@ -59,9 +63,25 @@ doc.body.innerHTML = `<div id="desk-panes">
         ${field("links", `<ol class="bp-array-rows">
           <li class="bp-array-row dk-array-row" id="link-0" data-row-key="l1" data-item-path='links[_key=="l1"]'>
             <dialog id="link-0-dialog" class="dk-item-dialog">
-              <input type="hidden" name="doc[links][0]._key" value="l1" />
-              <div class="bp-subfield" id="link-0-url-sub">
-                <input type="text" id='links[_key=="l1"].url' name="doc[links][0].url" />
+              <div id="link-0-body" class="dk-item-body" style="overflow-y: auto">
+                <input type="hidden" name="doc[links][0]._key" value="l1" />
+                <div class="bp-subfield" id="link-0-url-sub">
+                  <input type="text" id='links[_key=="l1"].url' name="doc[links][0].url" />
+                </div>
+                <input type="text" id='links[_key=="l1"].bare' name="doc[links][0].bare" />
+                <div class="bp-subfield" id="link-0-note-sub">
+                  <input type="text" id='links[_key=="l1"].note' name="doc[links][0].note" />
+                </div>
+                <div class="bp-subfield" id="link-0-extra-sub">
+                  <input type="text" id='links[_key=="l1"].extra' name="doc[links][0].extra" />
+                </div>
+                <ol class="bp-array-rows">
+                  <li class="bp-array-row" id="link-0-child-row">
+                    <dialog id="link-0-child-dialog">
+                      <input type="text" id='links[_key=="l1"].child' name="doc[links][0].child" />
+                    </dialog>
+                  </li>
+                </ol>
               </div>
             </dialog>
           </li>
@@ -74,6 +94,31 @@ doc.body.innerHTML = `<div id="desk-panes">
             </dialog>
           </li>
         </ol>`)}
+        ${field("meta", `<div class="bp-field-body">
+          <div class="bp-subfield" id="sub-meta-label">
+            <input type="text" id="f-meta-label" name="doc[meta].label" />
+          </div>
+          <div class="bp-subfield" id="sub-meta-slug">
+            <input type="text" id="f-meta-slug" name="doc[meta].slug" />
+          </div>
+        </div>`)}
+        ${field("nested", `<details id="outer-det">
+          <summary>Outer</summary>
+          <details id="inner-det" open>
+            <summary>Inner</summary>
+            <div class="bp-subfield" id="sub-nested-val">
+              <input type="text" id="f-nested-val" name="doc[nested].val" />
+            </div>
+          </details>
+        </details>`)}
+        <fieldset id="fold-seo" class="field object-field fieldset-group" data-collapsible>
+          <legend>
+            <button type="button" id="fold-seo-toggle" class="object-toggle" aria-expanded="false">SEO</button>
+          </legend>
+          <div class="fieldset">
+            ${field("seoTitle", '<input type="text" id="seoTitle" name="doc[seoTitle]" />')}
+          </div>
+        </fieldset>
         ${field("bare", `<ul>
           <li><input type="hidden" name="doc[bare][0]._key" value="b1" />
           <input type="text" id="bare-0-val" name="doc[bare][0].val" /></li>
@@ -102,13 +147,31 @@ const rects = new Map([
   ["f-links", { top: 320, bottom: 420, left: 0, right: 400 }],
   ["link-0", { top: 330, bottom: 365, left: 20, right: 360 }],
   ["link-1", { top: 375, bottom: 410, left: 20, right: 360 }],
+  ["link-0-dialog", { top: 520, bottom: 780, left: 100, right: 460 }],
+  ["link-0-body", { top: 560, bottom: 760, left: 120, right: 440 }],
+  ["link-0-url-sub", { top: 600, bottom: 630, left: 130, right: 420 }],
+  ['links[_key=="l1"].bare', { top: 640, bottom: 670, left: 130, right: 420 }],
+  ["link-0-note-sub", { top: 820, bottom: 850, left: 130, right: 420 }],
+  ["link-0-extra-sub", { top: 920, bottom: 950, left: 130, right: 420 }],
+  ["link-0-child-row", { top: 690, bottom: 720, left: 130, right: 420 }],
+  ["f-meta", { top: 200, bottom: 310, left: 0, right: 400 }],
+  ["sub-meta-label", { top: 210, bottom: 240, left: 20, right: 330 }],
+  ["sub-meta-slug", { top: 250, bottom: 280, left: 20, right: 330 }],
+  ["f-nested", { top: 200, bottom: 320, left: 0, right: 400 }],
+  ["outer-det", { top: 215, bottom: 245, left: 16, right: 345 }],
+  ["inner-det", { top: 255, bottom: 285, left: 24, right: 335 }],
+  ["sub-nested-val", { top: 290, bottom: 315, left: 32, right: 325 }],
+  ["fold-seo", { top: 170, bottom: 195, left: 0, right: 380 }],
+  ["f-seoTitle", { top: 205, bottom: 245, left: 12, right: 380 }],
+  ["a-seoTitle", { top: 205, bottom: 225, left: 350, right: 370 }],
   ["f-bare", { top: 430, bottom: 490, left: 0, right: 400 }],
   ["bare-0-val", { top: 440, bottom: 460, left: 20, right: 340 }],
   ["bare-1-val", { top: 465, bottom: 485, left: 20, right: 340 }],
   ["f-body", { top: 900, bottom: 1200, left: 0, right: 400 }],
 ]);
 window.Element.prototype.getBoundingClientRect = function () {
-  const r = rects.get(this.id) || {};
+  const key = this.hasAttribute("data-desk-presence-dialog-layer") ? this.parentElement?.id : this.id;
+  const r = rects.get(key) || {};
   const top = r.top ?? 0, left = r.left ?? 0;
   return { top, left, bottom: r.bottom ?? top, right: r.right ?? left, width: 0, height: 0 };
 };
@@ -141,7 +204,29 @@ assert.equal(placeOf('links[_key=="l1"].url'), "link-0", "closed item dialog anc
 assert.equal(placeOf('links[_key=="l2"].url'), "link-1", "second closed item dialog anchors to its own row");
 $("link-0-dialog").setAttribute("open", "");
 assert.equal(placeOf('links[_key=="l1"].url'), "link-0-url-sub", "open item dialog anchors to the subfield inside");
+assert.equal(
+  placeOf('links[_key=="l1"].bare'),
+  'links[_key=="l1"].bare',
+  "bare input inside an open dialog stays inside the dialog instead of climbing to the outer row"
+);
+assert.equal(
+  placeOf('links[_key=="l1"].child'),
+  "link-0-child-row",
+  "closed nested dialog inside an open dialog anchors to its inner row"
+);
 $("link-0-dialog").removeAttribute("open");
+assert.equal(placeOf("meta.label"), "sub-meta-label", "dotted composite path without brackets matches input name");
+assert.equal(placeOf("meta.slug"), "sub-meta-slug", "second composite subfield anchors distinctly");
+assert.equal(
+  placeOf("nested.val"),
+  "outer-det",
+  "open inner <details> never masks a closed outer <details>"
+);
+assert.equal(
+  placeOf("seoTitle"),
+  "fold-seo",
+  "field inside a collapsed <fieldset data-collapsible> anchors to the fieldset"
+);
 assert.equal(placeOf("nothing"), undefined);
 
 // In view: a stack left of the field's actions. Below and above: the pills.
@@ -230,6 +315,105 @@ assert.deepEqual(
     { left: `${360 - 10}px`, top: `${375 - 50}px` },
   ]
 );
+
+// Dotted composite subfields without `[` draw distinct stacks instead of falling back to the outer field.
+say([P("1", "Ada", "meta.label"), P("2", "Grace", "meta.slug")]);
+await wait(40);
+assert.deepEqual(
+  fieldStacks().map((s) => ({
+    left: s.style.left,
+    top: s.style.top,
+    who: [...s.querySelectorAll(".p-avatar")].map((a) => a.title),
+  })),
+  [
+    { left: `${330 - 10}px`, top: `${210 - 50}px`, who: ["Ada"] },
+    { left: `${330 - 10}px`, top: `${250 - 50}px`, who: ["Grace"] },
+  ],
+  "dotted composite subfields render at their own subfield coordinates"
+);
+
+// Nested `<details>`: closed outer `<details>` wins over open inner `<details>`,
+// and opening/closing `<details>` redraws live without `data-desk-others` changing.
+say([P("1", "Ada", "nested.val")]);
+await wait(40);
+assert.equal(fieldStack().style.left, `${345 - 10}px`, "anchored on closed outer <details>");
+assert.equal(fieldStack().style.top, `${215 - 50}px`);
+$("outer-det").setAttribute("open", "");
+await wait(40);
+assert.equal(fieldStack().style.left, `${325 - 10}px`, "opening outer <details> moves stack to revealed subfield");
+assert.equal(fieldStack().style.top, `${290 - 50}px`);
+$("inner-det").removeAttribute("open");
+await wait(40);
+assert.equal(fieldStack().style.left, `${335 - 10}px`, "closing inner <details> anchors to inner <details> itself");
+assert.equal(fieldStack().style.top, `${255 - 50}px`);
+$("inner-det").setAttribute("open", "");
+$("outer-det").removeAttribute("open");
+
+// Collapsed `<fieldset data-collapsible>` anchors on the fieldset (ignoring hidden
+// field actions inside) and redraws live when `aria-expanded` toggles.
+say([P("1", "Ada", "seoTitle")]);
+await wait(40);
+assert.equal(fieldStack().style.left, `${380 - 10}px`, "collapsed fieldset ignores hidden inner actions button");
+assert.equal(fieldStack().style.top, `${170 - 50}px`);
+$("fold-seo-toggle").setAttribute("aria-expanded", "true");
+await wait(40);
+assert.equal(fieldStack().style.left, `${350 - 4 - 10}px`, "expanding fieldset moves stack next to field actions");
+assert.equal(fieldStack().style.top, `${205 - 50}px`);
+$("fold-seo-toggle").setAttribute("aria-expanded", "false");
+
+// Open `<dialog>`: presence renders into a dialog-local top-layer overlay scoped to
+// the dialog's own scroller (not misclassified against the pane's scroller), updates
+// reused dialog hint scroll targets, and removes the dialog layer on close or clear.
+say([P("1", "Ada", 'links[_key=="l1"].url'), P("2", "Grace", 'links[_key=="l1"].note')]);
+await wait(40);
+assert.equal(doc.querySelector("[data-desk-presence-dialog-layer]"), null, "closed dialog creates no dialog layer");
+assert.equal(fieldStacks().length, 1, "both users inside closed dialog merge on the row");
+assert.deepEqual([...fieldStack().querySelectorAll(".p-avatar")].map((a) => a.title), ["Ada", "Grace"]);
+
+$("link-0-dialog").setAttribute("open", "");
+await wait(40);
+const dlgLayer = $("link-0-dialog").querySelector("[data-desk-presence-dialog-layer]");
+assert.ok(dlgLayer, "opening dialog renders a dialog-local presence layer");
+assert.equal(layer.childNodes.length, 0, "pane layer clears when all presence moved inside open dialog");
+const dlgStack = dlgLayer.querySelector(":scope > .p-avatars");
+assert.ok(dlgStack, "in-view dialog field is not misclassified as below the background pane scroller");
+assert.equal(dlgStack.style.left, `${420 - 100}px`);
+assert.equal(dlgStack.style.top, `${600 - 520}px`);
+assert.deepEqual([...dlgStack.querySelectorAll(".p-avatar")].map((a) => a.title), ["Ada"]);
+
+const dlgBelow = dlgLayer.querySelector(".presence-hint.below");
+assert.ok(dlgBelow, "field below the dialog scroller gets a below hint inside the dialog layer");
+assert.equal(dlgBelow.querySelector(".p-avatar").title, "Grace");
+assert.equal(dlgBelow.style.left, `${(120 + 440) / 2 - 100}px`);
+assert.equal(dlgBelow.style.top, `${760 - 8 - 520}px`);
+scrolled.length = 0;
+dlgBelow.click();
+assert.deepEqual(scrolled, [["link-0-note-sub", { block: "center" }]]);
+
+// Moving between two below-scroller fields inside the open dialog reuses the hint and updates its target.
+say([P("1", "Ada", 'links[_key=="l1"].url'), P("2", "Grace", 'links[_key=="l1"].extra')]);
+await wait(40);
+assert.equal(dlgLayer.querySelector(".presence-hint.below"), dlgBelow, "dialog hint reused when signature unchanged");
+scrolled.length = 0;
+dlgBelow.click();
+assert.deepEqual(scrolled, [["link-0-extra-sub", { block: "center" }]]);
+
+// Closing the dialog redraws live, removes the stale dialog layer, and moves presence back to the row.
+$("link-0-dialog").removeAttribute("open");
+await wait(40);
+assert.equal(doc.querySelector("[data-desk-presence-dialog-layer]"), null, "closing dialog removes stale dialog layer");
+assert.equal(fieldStacks().length, 1, "presence returns to the closed dialog's row in pane layer");
+assert.equal(fieldStack().style.left, `${360 - 10}px`);
+assert.equal(fieldStack().style.top, `${330 - 50}px`);
+
+// Clearing `data-desk-others` while a dialog is open also removes the dialog layer.
+$("link-0-dialog").setAttribute("open", "");
+await wait(40);
+assert.ok(doc.querySelector("[data-desk-presence-dialog-layer]"), "re-opened dialog creates its layer again");
+say([]);
+await wait(40);
+assert.equal(doc.querySelector("[data-desk-presence-dialog-layer]"), null, "clearing others removes dialog layer");
+$("link-0-dialog").removeAttribute("open");
 
 // A name is text: markup in it is never drawn.
 say([P("1", '<img src=x id="evil">', "title", "red;background:url(x)")]);

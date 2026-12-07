@@ -169,7 +169,7 @@
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["data-desk-path", "data-pane", "data-desk-others"],
+    attributeFilter: ["data-desk-path", "data-pane", "data-desk-others", "open", "aria-expanded"],
   });
 
   document.addEventListener("focusin", soon);
@@ -193,14 +193,54 @@
     }
   }
 
+  function isOpen(el) {
+    return !!(el.open || el.hasAttribute("open"));
+  }
+
+  function isClosedFieldset(node, el) {
+    if (node.tagName !== "FIELDSET" || !node.hasAttribute("data-collapsible")) return false;
+    var toggle = node.querySelector && node.querySelector(":scope > legend > .object-toggle");
+    if (!toggle || toggle.getAttribute("aria-expanded") !== "false") return false;
+    var legend = toggle.closest && toggle.closest("legend");
+    return !(legend && legend.contains(el));
+  }
+
+  function openDialogOf(el, pane) {
+    for (var node = el; node && node !== pane; node = node.parentElement) {
+      if (node.tagName === "DIALOG" && isOpen(node)) return node;
+    }
+    return null;
+  }
+
+  // Outermost closed `<dialog>`, `<details>`, or collapsed `<fieldset data-collapsible>`
+  // ancestor of `el` within `pane`, so an open inner fold never masks a closed outer one.
+  function outermostClosed(el, pane) {
+    var closed = null;
+    for (var node = el; node && node !== pane; node = node.parentElement) {
+      if (
+        ((node.tagName === "DIALOG" || node.tagName === "DETAILS") && !isOpen(node)) ||
+        isClosedFieldset(node, el)
+      ) {
+        closed = node;
+      }
+    }
+    return closed;
+  }
+
+  function closestIn(el, selector, bound) {
+    var match = el.closest && el.closest(selector);
+    return match && (!bound || bound.contains(match)) ? match : null;
+  }
+
   function named(pane, path) {
     var byId = document.getElementById(path);
     if (byId && pane.contains(byId)) return byId;
     var hosts = pane.querySelectorAll("[data-field]");
     for (var i = 0; i < hosts.length; i++) if (hosts[i].getAttribute("data-field") === path) return hosts[i];
-    if (path.indexOf("[") < 0) return null;
-    var items = pane.querySelectorAll("[data-item-path]");
-    for (var m = 0; m < items.length; m++) if (items[m].getAttribute("data-item-path") === path) return items[m];
+    if (path.indexOf("[") >= 0) {
+      var items = pane.querySelectorAll("[data-item-path]");
+      for (var m = 0; m < items.length; m++) if (items[m].getAttribute("data-item-path") === path) return items[m];
+    }
     var inputs = pane.querySelectorAll(FIELD);
     for (var j = 0; j < inputs.length; j++) if (toPath(inputs[j].getAttribute("name"), pane) === path) return inputs[j];
     return null;
@@ -209,42 +249,53 @@
   // Where a matched element anchors: a top-level field uses its `.editor-field`;
   // a nested/array path anchors to its rendered subfield or row (`.bp-subfield`,
   // `.bp-array-row`, or the element itself) rather than climbing to the outer
-  // array container. Inside a closed `<dialog>` or `<details>`, anchor to its
-  // visible row instead of the hidden input inside.
-  function anchorOf(el, path) {
-    var dlg = el.closest && el.closest("dialog");
-    if (dlg && !(dlg.open || dlg.hasAttribute("open"))) {
-      return dlg.closest(".bp-array-row, li") || dlg.closest(".editor-field") || el;
-    }
-    if (path.indexOf("[") >= 0 || path.indexOf(".") >= 0) {
-      var det = el.closest && el.closest("details");
-      if (det && !det.hasAttribute("open")) {
-        return det.closest(".bp-array-row, li") || det.closest(".editor-field") || det;
+  // array container. Inside a closed `<dialog>`, `<details>`, or collapsed
+  // `<fieldset data-collapsible>`, anchor against the outermost closed ancestor
+  // instead of a hidden element inside.
+  function anchorOf(el, path, pane) {
+    var closed = outermostClosed(el, pane);
+    if (closed) {
+      if (closed.tagName === "DIALOG") {
+        var outerDlg = openDialogOf(closed, pane);
+        return (
+          closestIn(closed, ".bp-array-row, li", outerDlg) ||
+          closestIn(closed, ".editor-field", outerDlg) ||
+          (outerDlg ? closed.parentElement || el : el)
+        );
       }
-      var nested = el.closest && el.closest(".bp-subfield, .bp-array-row");
+      return closed;
+    }
+    var dlg = openDialogOf(el, pane);
+    if (path.indexOf("[") >= 0 || path.indexOf(".") >= 0) {
+      var nested = closestIn(el, ".bp-subfield, .bp-array-row", dlg);
       if (nested) return nested;
       if (el.tagName === "INPUT" && el.getAttribute("type") === "hidden") {
-        return (el.closest && el.closest("li")) || el.parentElement || el;
+        var row = closestIn(el, "li", dlg);
+        if (row) return row;
+        return el.parentElement || el;
       }
       return el;
     }
-    return (el.closest && el.closest(".editor-field")) || el;
+    return closestIn(el, ".editor-field", dlg) || el;
   }
 
   // The field `path` is shown on; past a place not drawn, the one around it.
   function placeOf(pane, path) {
     while (path) {
       var el = named(pane, path);
-      if (el) return anchorOf(el, path);
+      if (el) return anchorOf(el, path, pane);
       var cut = Math.max(path.lastIndexOf("."), path.lastIndexOf("["));
       path = cut > 0 ? path.slice(0, cut) : "";
     }
     return null;
   }
 
-  function scrollerOf(el, pane) {
-    for (var node = el.parentElement; node && node !== pane; node = node.parentElement) {
+  function scrollerOf(el, root) {
+    for (var node = el.parentElement; node && node !== root; node = node.parentElement) {
       if (/(auto|scroll)/.test(window.getComputedStyle(node).overflowY)) return node;
+    }
+    if (root && root.tagName === "DIALOG" && /(auto|scroll)/.test(window.getComputedStyle(root).overflowY)) {
+      return root;
     }
     return null;
   }
@@ -278,39 +329,36 @@
     return wrap;
   }
 
-  var drawn = null; // what the layer shows, to skip a redraw that changes nothing
+  var drawn = new WeakMap(); // layer -> what it shows, to skip a redraw that changes nothing
   var targets = new WeakMap(); // hint button -> current scroll target
 
-  function draw() {
-    var pane = editing();
-    var layer = pane && pane.querySelector("[data-desk-presence-layer]");
-    if (!layer) return;
-    // Nobody else in a field: no layout read (a redraw follows every patch and scroll).
-    var list = others(pane);
-    if (!list.length) {
-      if (layer.firstChild) layer.textContent = "";
-      drawn = null;
+  function dialogLayer(dlg) {
+    for (var i = 0; i < dlg.children.length; i++) {
+      if (dlg.children[i].hasAttribute("data-desk-presence-dialog-layer")) return dlg.children[i];
+    }
+    var layer = document.createElement("div");
+    layer.className = "dk-presence-layer";
+    layer.setAttribute("data-desk-presence-dialog-layer", "");
+    dlg.appendChild(layer);
+    return layer;
+  }
+
+  function clearLayer(layer) {
+    if (layer.firstChild) layer.textContent = "";
+    drawn.delete(layer);
+  }
+
+  function renderLayer(layer, spots, pane) {
+    if (!spots.length) {
+      clearLayer(layer);
       return;
     }
     var o = layer.getBoundingClientRect();
-    var spots = []; // {kind, el, box, people}
-    list.forEach(function (p) {
-      var el = p && typeof p.f === "string" ? placeOf(pane, p.f) : null;
-      if (!el) return;
-      var box = scrollerOf(el, pane);
-      var r = el.getBoundingClientRect();
-      var b = box && box.getBoundingClientRect();
-      var kind = b && r.bottom < b.top ? "above" : b && r.top > b.bottom ? "below" : "field";
-      var spot = spots.filter(function (s) {
-        return s.kind === kind && (kind === "field" ? s.el === el : true);
-      })[0];
-      if (spot) spot.people.push(p);
-      else spots.push({kind: kind, el: el, box: box, people: [p]});
-    });
     var parts = spots.map(function (s) {
       var r = s.el.getBoundingClientRect();
       var b = s.box ? s.box.getBoundingClientRect() : r;
       var actions = s.el.querySelector && s.el.querySelector("[data-desk-field-actions]");
+      if (actions && outermostClosed(actions, pane)) actions = null;
       var x = s.kind === "field" ? (actions ? actions.getBoundingClientRect().left - 4 : r.right) : (b.left + b.right) / 2;
       var y = s.kind === "field" ? r.top : s.kind === "above" ? b.top + 8 : b.bottom - 8;
       return {s: s, left: Math.round(x - o.left), top: Math.round(y - o.top)};
@@ -318,13 +366,13 @@
     var sig = JSON.stringify(parts.map(function (q) {
       return [q.s.kind, q.left, q.top, q.s.people.map(function (p) { return [p.k, p.n, p.c, p.i]; })];
     }));
-    if (sig === drawn && layer.childNodes.length === parts.length) {
+    if (sig === drawn.get(layer) && layer.childNodes.length === parts.length) {
       parts.forEach(function (q, i) {
         if (q.s.kind !== "field") targets.set(layer.childNodes[i], q.s.el);
       });
       return;
     }
-    drawn = sig;
+    drawn.set(layer, sig);
     layer.textContent = "";
     parts.forEach(function (q) {
       var s = q.s;
@@ -351,6 +399,55 @@
     });
   }
 
+  function draw() {
+    var pane = editing();
+    var paneLayer = pane && pane.querySelector("[data-desk-presence-layer]");
+    if (!paneLayer) return;
+    var staleDialogs = document.querySelectorAll("[data-desk-presence-dialog-layer]");
+    // Nobody else in a field: no layout read (a redraw follows every patch and scroll).
+    var list = others(pane);
+    if (!list.length) {
+      clearLayer(paneLayer);
+      for (var k = 0; k < staleDialogs.length; k++) {
+        drawn.delete(staleDialogs[k]);
+        if (staleDialogs[k].parentNode) staleDialogs[k].parentNode.removeChild(staleDialogs[k]);
+      }
+      return;
+    }
+    var byLayer = new Map();
+    byLayer.set(paneLayer, []);
+    list.forEach(function (p) {
+      var el = p && typeof p.f === "string" ? placeOf(pane, p.f) : null;
+      if (!el) return;
+      var dlg = openDialogOf(el, pane);
+      var host = dlg || pane;
+      var layer = dlg ? dialogLayer(dlg) : paneLayer;
+      var spots = byLayer.get(layer);
+      if (!spots) {
+        spots = [];
+        byLayer.set(layer, spots);
+      }
+      var box = scrollerOf(el, host);
+      var r = el.getBoundingClientRect();
+      var b = box && box.getBoundingClientRect();
+      var kind = b && r.bottom < b.top ? "above" : b && r.top > b.bottom ? "below" : "field";
+      var spot = spots.filter(function (s) {
+        return s.kind === kind && (kind === "field" ? s.el === el : s.box === box);
+      })[0];
+      if (spot) spot.people.push(p);
+      else spots.push({kind: kind, el: el, box: box, people: [p]});
+    });
+    byLayer.forEach(function (spots, layer) {
+      renderLayer(layer, spots, pane);
+    });
+    for (var d = 0; d < staleDialogs.length; d++) {
+      if (!byLayer.has(staleDialogs[d])) {
+        drawn.delete(staleDialogs[d]);
+        if (staleDialogs[d].parentNode) staleDialogs[d].parentNode.removeChild(staleDialogs[d]);
+      }
+    }
+  }
+
   var drawing = false;
   function redraw() {
     if (drawing) return;
@@ -364,6 +461,8 @@
   }
 
   document.addEventListener("scroll", redraw, true);
+  document.addEventListener("toggle", redraw, true);
+  document.addEventListener("close", redraw, true);
   window.addEventListener("resize", redraw);
 
   aim();
