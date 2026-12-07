@@ -55,12 +55,15 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           cp api/priv/barkui/tokens.css "$out/stage/tokens.css"
           cp LICENSE "$out/stage/LICENSE"
-          node -e '
-            const fs = require("fs");
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { readUiSdkPin, UI_SDK_PACKAGES } from "./js/packages/barkui/sdk/pin.mjs";
             const p = JSON.parse(fs.readFileSync("js/packages/barkui/package.json", "utf8"));
+            const pin = readUiSdkPin();
+            const dependencies = { ...p.dependencies, ...Object.fromEntries(UI_SDK_PACKAGES.map((name) => [name, pin])) };
             const out = { name: p.name, version: process.env.VERSION, type: p.type, license: p.license,
               description: "BarkUI parts CSS and tokens, as a hashed release tarball (not on npm yet).",
-              dependencies: p.dependencies, files: ["parts", "css", "tokens.css", "README.md", "LICENSE"] };
+              dependencies, files: ["parts", "css", "tokens.css", "README.md", "LICENSE"] };
             fs.writeFileSync(process.argv[1], JSON.stringify(out, null, 2) + "\n");
           ' "$out/stage/package.json"
           test -s "$out/stage/tokens.css"

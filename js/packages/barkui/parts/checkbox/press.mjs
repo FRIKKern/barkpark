@@ -1,8 +1,8 @@
-// Real-key steps for the checkbox. `setup` and each `expect` run in an isolated world of the page (its DOM, none
+// Real input steps for the checkbox. `setup` and each `expect` run in an isolated world of the page (its DOM, none
 // of its script) with the part's example element and a copy of the check's helpers (`h`). Each function is sent
 // alone, so it may not reach anything else in this file. An expect returns true or a reason. Keys go through the
-// browser's own input pipeline, one key per entry, on a US layout. The check focuses the part's heading first;
-// the first Tab lands on the first checkbox.
+// browser's own input pipeline on a US layout, and clicks use its pointer. The check focuses the part's heading
+// first, so the first Tab lands on the first checkbox.
 
 export function setup() {}
 
@@ -77,5 +77,29 @@ export const steps = [
       if (c.getAttribute('aria-checked') !== 'true') return `aria-checked is ${c.getAttribute('aria-checked')}`
       return (c.hasAttribute('data-invalid') && c.getAttribute('aria-invalid') === 'true') || 'it is no longer marked invalid'
     },
+  },
+  {
+    name: 'A click checks Product updates and its box and tick match the pinned row',
+    click: '#checkbox-updates',
+    expect: (root) => {
+      const live = root.querySelector('#checkbox-updates')
+      const pinned = root.querySelector('#checkbox-on-hover[data-pin~="hover"][data-checked]')
+      if (!live.hasAttribute('data-checked')) return '#checkbox-updates did not get data-checked after the click'
+      if (!pinned) return 'The pinned checked hover row #checkbox-on-hover is missing'
+      // The pointer still hovers over the live checkbox, so compare with the checked hover pin.
+      const properties = [
+        'content', 'display', 'visibility', 'opacity', 'width', 'height', 'background', 'box-shadow',
+        'border-top', 'border-right', 'border-bottom', 'border-left', 'border-radius',
+        'position', 'top', 'inset-inline-start', 'transform', 'translate', 'rotate', 'scale',
+      ]
+      for (const pseudo of ['::before', '::after']) {
+        const actual = getComputedStyle(live, pseudo)
+        const expected = getComputedStyle(pinned, pseudo)
+        const property = properties.find((p) => actual.getPropertyValue(p) !== expected.getPropertyValue(p))
+        if (property) return `#${live.id}${pseudo} ${property} is ${actual.getPropertyValue(property)}. Pinned #${pinned.id}${pseudo} shows ${expected.getPropertyValue(property)}.`
+      }
+      return true
+    },
+    ax: { '#checkbox-updates': { role: 'checkbox', checked: 'true' } },
   },
 ]
