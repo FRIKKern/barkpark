@@ -148,7 +148,7 @@ async function readParts({ dir = partsDir, out = outDir, proofFile = proofPath, 
   const wide = only.includes('skins') || only.includes('schemes')
   const checkPart = async (part) => {
     const lines = []
-    const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
+    const ctx = { browser, url: pathToFileURL(pages[part.name]).href, part: part.name, face: part.json.react ? 'react' : null, errors: [], log, colourNames: variableNames(), styles: styles[part.name], surfaces, motion, states, entries: judged.find((j) => j.name === part.name).entries, judged: new Set(), pairs: [] }
     lines.push(part.name)
     const lights = {}
     let measures = {}

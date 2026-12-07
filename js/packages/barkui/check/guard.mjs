@@ -8,7 +8,7 @@
 // looks (placement.mjs; docs/PARTS.md "Placement" says what is read and when).
 import { source } from './probes.mjs'
 
-// UI SDK's own sheets (@ui-sdk/core 0.1.0-beta.10, writeStyle in foundation/platform/style.js): it writes them when a
+// UI SDK's own sheets (writeStyle in foundation/platform/style.js): it writes them when a
 // popup is prepared or first wakes, which may come after the baseline was read, and grows its reset as more popups
 // wake. They are known by their text alone, never by an id a page could also give: a <style> whose rules read back
 // exactly as UI SDK's hidden sheet (enforceHidden), or as its popover reset (resetPopoverStyles in

@@ -3,10 +3,10 @@
 // in the UI SDK control that writes it, or in the value it may hold. And --scrollbar-width, which the lock puts on the
 // root element and every stage inherits, is read by no sheet the build ships and refused in part.css.
 import { readdirSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { lintPartCss } from '../build/css-lint.mjs'
+import { readWebCss } from '../sdk/assets.mjs'
 import { ALLOWED, PLACEMENT, REASON, ROOT_REASON, SCROLL_LOCK, SLOT_REASON, SLOTS, TRANSITION } from '../check/placement.mjs'
 
 const PARTS = () => readFileSync(new URL('../docs/PARTS.md', import.meta.url), 'utf8')
@@ -170,9 +170,11 @@ describe('the placement list', () => {
     part.css. */
 function shippedSheets() {
   const pkg = new URL('..', import.meta.url).pathname
-  const web = join(dirname(createRequire(import.meta.url).resolve('@ui-sdk/web/package.json')), 'browser', 'web.css')
   const parts = readdirSync(join(pkg, 'parts'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(pkg, 'parts', d.name, 'part.css'))
-  return [web, join(pkg, 'css', 'base.css'), join(pkg, 'build', 'showroom.css'), ...parts].map((f) => [f, readFileSync(f, 'utf8')])
+  return [
+    ['UI SDK web.css', readWebCss()],
+    ...[join(pkg, 'css', 'base.css'), join(pkg, 'build', 'showroom.css'), ...parts].map((f) => [f, readFileSync(f, 'utf8')]),
+  ]
 }
 
 describe('--scrollbar-width, which the scroll lock puts on the root element and every stage inherits', () => {

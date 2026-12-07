@@ -4,6 +4,15 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
+catalogs:
+  default:
+    '@ui-sdk/core':
+      specifier: 0.1.0-beta.10
+      version: 0.1.0-beta.10
+    '@ui-sdk/web':
+      specifier: 0.1.0-beta.10
+      version: 0.1.0-beta.10
+
 overrides:
   ws@>=8.0.0 <8.21.0: '>=8.21.0'
   form-data@>=4.0.0 <4.0.6: '>=4.0.6'
@@ -129,10 +138,10 @@ importers:
   packages/barkui:
     dependencies:
       '@ui-sdk/core':
-        specifier: 0.1.0-beta.10
+        specifier: 'catalog:'
         version: 0.1.0-beta.10
       '@ui-sdk/web':
-        specifier: 0.1.0-beta.10
+        specifier: 'catalog:'
         version: 0.1.0-beta.10(@ui-sdk/core@0.1.0-beta.10)
     devDependencies:
       esbuild:
@@ -144,6 +153,12 @@ importers:
       playwright:
         specifier: ^1.63.0
         version: 1.63.0
+      react:
+        specifier: ^19.3.0
+        version: 19.3.0
+      react-dom:
+        specifier: ^19.3.0
+        version: 19.3.0(react@19.3.0)
       vitest:
         specifier: ^4.1.0
         version: 4.1.9(@types/node@24.19.4)(@vitest/browser-playwright@4.1.9)(@vitest/coverage-v8@4.1.9)(happy-dom@20.14.5)(jsdom@25.0.1)(msw@2.15.0(@types/node@24.19.4)(typescript@5.9.3))(vite@7.3.5(@types/node@24.19.4)(jiti@2.7.0))

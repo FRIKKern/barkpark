@@ -64,6 +64,6 @@ describe('a new part', () => {
     expect(parts).toContain(`Adding a part is adding a folder, up to ${MOST_PARTS} parts (\`MOST_PARTS\` in \`check/jobs.mjs\`).`)
     expect(parts).toContain('By hand, outside its folder, a part adds only a changeset')
     const readme = flat(readFileSync(join(root, 'README.md'), 'utf8'))
-    expect(readme).toContain(`Up to ${MOST_PARTS} parts, a new part is its folder and a changeset`)
+    expect(readme).toContain(`Up to ${MOST_PARTS} parts, a new part is its folder and a changeset when it uses a registered behavior`)
   })
 })
