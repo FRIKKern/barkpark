@@ -248,7 +248,7 @@ export const TextField = definePrimitive({
         const pad = 3
         part.state.cursor = indexAtColumn(
           props.value,
-          part.state.start + key.mouse.x - (part.rect.x + pad),
+          part.state.start + Math.max(0, key.mouse.x - (part.rect.x + pad)),
         )
         return true
       },

@@ -105,6 +105,7 @@ export function drawLine(
     if (o.placeholder)
       put(x, row, truncate(o.placeholder, room), { fg: p.mutedForeground, bg: o.bg })
     if (o.focused) setCursor(x, row)
+    o.drawn?.(0)
     return
   }
   const shown = o.mask ? '•'.repeat([...line.value].length) : line.value

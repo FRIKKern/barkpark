@@ -130,9 +130,13 @@ export interface BoxLook {
 type Cell = [glyph: string, fg: string, bg: string]
 
 /** A knit row ([lead, run, tail], from design/barkui-tui.json) at width `w`. */
-function knitRow(t: KnitRow, w: number, heavy = false) {
-  const h = (s: string) => (heavy ? [...s].map((c) => HEAVY[c] ?? c).join('') : s)
-  return h(t[0]) + h(t[1]).repeat(Math.max(0, w - t[0].length - t[2].length)) + h(t[2])
+function knitRow([lead, run, tail]: KnitRow, w: number, heavy = false) {
+  // Fit both caps by trimming their outer cells, keeping the glyphs nearest the run.
+  const capWidth = Math.floor(w / 2)
+  const left = lead.slice(Math.max(0, lead.length - capWidth))
+  const right = tail.slice(0, capWidth)
+  const line = left + run.repeat(w - left.length - right.length) + right
+  return heavy ? [...line].map((g) => HEAVY[g] ?? g).join('') : line
 }
 
 /**
@@ -229,6 +233,7 @@ function boxRows(r: Rect, look: BoxLook, corner: Corner) {
     return y
   }
   const y = r.y + Math.floor((r.rows - 3) / 2)
+  if (w === 0) return y + 1
   const E = edged ? (look.edge as string) : F
   if (edged) {
     // A thin edge along the edged silhouette; the fill on the words' row inside it.
@@ -245,7 +250,7 @@ function boxRows(r: Rect, look: BoxLook, corner: Corner) {
     }
     // An invalid or destructive box keeps its red edge while it has focus (0009): the ring's edge stands
     // inside it, one stitch at each side of the words.
-    if (look.focus && isDanger(look.edge)) {
+    if (look.focus && w >= 4 && isDanger(look.edge)) {
       cells[sc + 1] = ['▌', ring, F]
       cells[w - 2 - sc] = ['▐', ring, F]
     }
@@ -287,7 +292,7 @@ function boxRows(r: Rect, look: BoxLook, corner: Corner) {
       [w - 1 - sc, t.side[1]],
     ] as const) {
       const heavy = HEAVY[g] ?? g
-      put(r.x + i, y + 1, heavy, { fg: ring, bg: heavy === '┃' ? ground : (look.fill ?? ground) })
+      put(r.x + i, y + 1, heavy, { fg: ring, bg: ground })
     }
   }
   return y + 1
