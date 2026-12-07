@@ -244,7 +244,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       else
         socket
         |> EditorHost.clear_ref_caches()
-        |> Phoenix.LiveView.push_event("desk:ref-targets", %{refs: []})
+        |> Phoenix.LiveView.push_event("desk:ref-targets", %{refs: [], reset: true})
         |> assign(:viewer_recheck_pending, true)
       end
   end

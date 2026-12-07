@@ -175,6 +175,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
         {:noreply, socket}
 
       socket.assigns[:editor_dirty] ->
+        raw_doc_data = doc_data
         doc_data = viewer_clamp(doc_data, socket)
         {socket, clashed} = keep_unsaved_fields(socket, doc_data)
 
@@ -195,7 +196,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
               )
           end
 
-        {:noreply, socket |> took_frame(doc_data) |> named_as_seen()}
+        {:noreply, socket |> took_frame(doc_data, raw_doc_data) |> named_as_seen()}
 
       true ->
         schema = socket.assigns[:editor_schema]
@@ -248,7 +249,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
   # Another editor's frame, and the row of this tab's it arrived over
   # (`base_doc/1`). Rebases or invalidates `desk_row_tags` so held row
   # provenance stays anchored to the live stored baseline.
-  defp took_frame(socket, frame) do
+  defp took_frame(socket, frame, raw_frame \\ nil) do
     old_base = base_doc(socket)
 
     next_tags =
@@ -258,7 +259,8 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Lifecycle do
           old_base,
           frame,
           socket.assigns[:editor_schema],
-          socket.assigns[:editor_unsaved_keys]
+          socket.assigns[:editor_unsaved_keys],
+          raw_frame
         )
       else
         nil

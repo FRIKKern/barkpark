@@ -3810,4 +3810,464 @@ defmodule BarkparkWeb.Studio.DeskReadRedactionP2RegressionsTest do
     assert recovered_html =~ secret_v1
     assert recovered_html =~ secret_v2
   end
+
+  test "P2 #25: live remote :doc_updated duplicating parent _key ahead of original while demoted preserves held child reorder on promotion",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_live_dup_parent_#{n}"
+    doc_id = "dhr-p2-live-dup-parent-#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Live Dup Parent #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "groups",
+              "title" => "Groups",
+              "type" => "arrayOf",
+              "of" => [
+                %{
+                  "type" => "object",
+                  "name" => "group",
+                  "fields" => [
+                    %{"name" => "name", "type" => "string"},
+                    %{
+                      "name" => "entries",
+                      "type" => "array",
+                      "of" => [
+                        %{
+                          "type" => "object",
+                          "fields" => [
+                            %{"name" => "public", "type" => "string"},
+                            %{"name" => "secret", "type" => "string", "private" => true}
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    entry_one = %{"public" => "Same", "secret" => "Secret One"}
+    entry_two = %{"public" => "Same", "secret" => "Secret Two"}
+
+    base_group = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "entries" => [entry_one, entry_two]
+    }
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Live Dup Parent",
+          "content" => %{"groups" => [base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Live Dup Parent",
+          "content" => %{"groups" => [base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    initial_doc = :sys.get_state(view.pid).socket.assigns.editor_doc
+
+    # Pending local child reorder inside `groups[0].entries`: `[entry_one, entry_two]` -> `[entry_two, entry_one]`.
+    :sys.replace_state(view.pid, fn state ->
+      reordered_group = Map.put(base_group, "entries", [entry_two, entry_one])
+
+      socket =
+        Phoenix.Component.assign(state.socket,
+          editor_form: Map.put(state.socket.assigns.editor_form, "groups", [reordered_group]),
+          editor_dirty: true,
+          editor_unsaved_keys: MapSet.new(["groups"])
+        )
+
+      %{state | socket: socket}
+    end)
+
+    demote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    demoted = :sys.get_state(view.pid).socket.assigns
+    assert %CallerContext{is_admin: false} = demoted.desk_viewer
+    refute inspect(demoted[:desk_row_tags]) =~ "Secret"
+
+    # While demoted, a remote writer inserts a duplicate `_key: "g1"` parent AHEAD of `base_group`
+    # and a live `:doc_updated` frame arrives.
+    dup_group = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Remote Dup Group",
+      "entries" => [%{"public" => "Other", "secret" => "Secret Dup"}]
+    }
+
+    {:ok, rev2_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Live Dup Parent",
+          "content" => %{"groups" => [dup_group, base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    other_sender = spawn(fn -> :ok end)
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev2_doc,
+        rev: rev2_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 10,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    after_remote = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote.desk_row_tags)
+
+    assert after_remote.desk_row_tags.local_base_indices[["groups", {:idx, 1}, "entries"]] == [
+             1,
+             0
+           ]
+
+    refute inspect(after_remote.desk_row_tags) =~ "Secret"
+
+    # Also test a second live `:doc_updated` inserting a visibly-identical duplicate ahead of both.
+    same_visible_dup = %{
+      "_key" => "g1",
+      "_type" => "group",
+      "name" => "Group 1",
+      "entries" => [
+        %{"public" => "Same", "secret" => "Dup Visible Secret A"},
+        %{"public" => "Same", "secret" => "Dup Visible Secret B"}
+      ]
+    }
+
+    {:ok, rev3_doc} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Live Dup Parent",
+          "content" => %{"groups" => [same_visible_dup, dup_group, base_group]}
+        },
+        @dataset,
+        c.scope
+      )
+
+    send(view.pid, {
+      :doc_updated,
+      %{
+        sender: other_sender,
+        doc: rev3_doc,
+        rev: rev3_doc.rev,
+        event_id: (Map.get(initial_doc, :event_id) || 0) + 20,
+        project_id: c.scope[:project_id]
+      }
+    })
+
+    _ = render(view)
+    after_remote2 = :sys.get_state(view.pid).socket.assigns
+    assert is_map(after_remote2.desk_row_tags)
+
+    assert after_remote2.desk_row_tags.local_base_indices[["groups", {:idx, 2}, "entries"]] == [
+             1,
+             0
+           ]
+
+    refute inspect(after_remote2.desk_row_tags) =~ "Secret"
+
+    promote!(c)
+
+    send(view.pid, {
+      :document_changed,
+      %{type: type, doc_id: doc_id, workspace_id: c.ws.id, project_id: c.scope[:project_id]}
+    })
+
+    send(view.pid, :desk_refresh)
+    _ = render(view)
+
+    restored = :sys.get_state(view.pid).socket.assigns
+    assert restored.desk_viewer == nil
+
+    # Both remote-inserted duplicate parents survive AND the original parent's held child reorder is preserved.
+    assert restored.editor_form["groups"] == [
+             same_visible_dup,
+             dup_group,
+             %{
+               "_key" => "g1",
+               "_type" => "group",
+               "name" => "Group 1",
+               "entries" => [entry_two, entry_one]
+             }
+           ]
+  end
+
+  test "P2 #26: demotion with failing reference lookup pushes reset desk:ref-targets on both refresh and same-editor patch paths",
+       c do
+    n = System.unique_integer([:positive])
+    target_type = "dhr_p2_refreset_tgt_#{n}"
+    host_type = "dhr_p2_refreset_host_#{n}"
+    target_id = "dhr-p2-rr-tgt-#{n}"
+    host_id = "dhr-p2-rr-host-#{n}"
+    secret_ref_title = "SECRET_REF_RESET_#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => target_type,
+          "title" => "Ref Reset Target #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => host_type,
+          "title" => "Ref Reset Host #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "lead",
+              "title" => "Lead",
+              "type" => "reference",
+              "to" => [%{"type" => target_type}]
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        target_type,
+        %{"doc_id" => target_id, "title" => secret_ref_title},
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        host_type,
+        %{
+          "doc_id" => host_id,
+          "title" => "Public Host Doc",
+          "content" => %{"lead" => %{"_ref" => target_id}}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{host_type};#{host_id}")
+    assert eventually(fn -> has_element?(view, "[data-pane-editing] #editor-form") end)
+
+    writer_socket = :sys.get_state(view.pid).socket
+    assert Enum.any?(writer_socket.assigns.active_refs, &(&1.title == secret_ref_title))
+    before_gen = writer_socket.assigns.editor_form_gen
+
+    restricted_viewer = %CallerContext{is_admin: false, user_id: c.user.id}
+    err_repo = start_query_error_repo!()
+
+    # 1. `LiveRefresh.sync_viewer_with_refs` during ref lookup outage: host doc has no private fields,
+    # so `editor_form_gen` stays unchanged (picker remains mounted) and the pushed `desk:ref-targets`
+    # event carries `refs: [], reset: true` to clear the mounted picker's rendered title.
+    demoted_socket =
+      on_repo(err_repo, fn ->
+        LiveRefresh.sync_viewer_with_refs(writer_socket, restricted_viewer)
+      end)
+
+    assert demoted_socket.assigns.desk_viewer == restricted_viewer
+    assert demoted_socket.assigns.editor_form_gen == before_gen
+    assert demoted_socket.assigns.active_refs == []
+    assert demoted_socket.assigns.viewer_recheck_pending == true
+
+    push_events = get_in(demoted_socket.private, [:live_temp, :push_events]) || []
+
+    assert Enum.any?(push_events, fn
+             ["desk:ref-targets", %{refs: [], reset: true}] -> true
+             _ -> false
+           end)
+
+    # 2. Same-editor `EditorHost.follow` path under demoted viewer when ref lookup raises:
+    # must fail closed without crashing and push the same reset payload.
+    clamped_only =
+      writer_socket
+      |> Phoenix.Component.assign(:desk_viewer, restricted_viewer)
+      |> EditorHost.clamp_for_viewer(restricted_viewer)
+
+    followed_socket =
+      on_repo(err_repo, fn ->
+        EditorHost.follow(clamped_only, clamped_only.assigns.chain, @dataset)
+      end)
+
+    assert followed_socket.assigns.active_refs == []
+    assert followed_socket.assigns.viewer_recheck_pending == true
+
+    follow_events = get_in(followed_socket.private, [:live_temp, :push_events]) || []
+
+    assert Enum.any?(follow_events, fn
+             ["desk:ref-targets", %{refs: [], reset: true}] -> true
+             _ -> false
+           end)
+  end
+
+  test "P2 #27: DeskLive.handle_params URL patch completes promotion when history read fails and recovers on next :desk_refresh",
+       c do
+    n = System.unique_integer([:positive])
+    type = "dhr_p2_patch_hist_fail_#{n}"
+    doc_id = "dhr-p2-patch-hist-fail-#{n}"
+    secret_v1 = "PATCH_HIST_SECRET_V1_#{n}"
+    secret_v2 = "PATCH_HIST_SECRET_V2_#{n}"
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Patch History Fail #{n}",
+          "visibility" => "public",
+          "fields" => [
+            %{"name" => "title", "title" => "Title", "type" => "string"},
+            %{
+              "name" => "secret_note",
+              "title" => "Secret Note",
+              "type" => "string",
+              "private" => true
+            }
+          ]
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} =
+      Content.create_document(
+        type,
+        %{
+          "doc_id" => doc_id,
+          "title" => "Same Title",
+          "content" => %{"secret_note" => secret_v1}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, _} =
+      Content.upsert_document(
+        type,
+        %{
+          "doc_id" => Content.draft_id(doc_id),
+          "title" => "Same Title",
+          "content" => %{"secret_note" => secret_v2}
+        },
+        @dataset,
+        c.scope
+      )
+
+    {:ok, _} = Content.publish_document(doc_id, type, @dataset, c.scope)
+
+    {:ok, view, _} = live(c.conn, "#{c.base}/#{type};#{doc_id},inspect=review")
+
+    assert eventually(fn ->
+             assigns = :sys.get_state(view.pid).socket.assigns
+             is_map(assigns[:desk_history]) and is_map(assigns[:desk_review])
+           end)
+
+    # Demote so `desk_history` holds clamped/redacted revisions.
+    demote!(c)
+    render_hook(view, "desk-doc-copy", %{})
+    assert_push_event(view, "desk:doc-copied", _copied)
+
+    demoted_socket = :sys.get_state(view.pid).socket
+    assert %CallerContext{is_admin: false} = demoted_socket.assigns.desk_viewer
+    assert is_map(demoted_socket.assigns.desk_history)
+    refute inspect(demoted_socket.assigns.desk_history.revisions) =~ secret_v2
+
+    # Promote seat, then invoke same-editor `DeskLive.handle_params/3` while ONLY `revisions` queries raise Postgrex.Error.
+    promote!(c)
+
+    patch_params = %{
+      "dataset" => @dataset,
+      "panes" => ["#{type};#{doc_id},inspect=review"]
+    }
+
+    patch_uri = "http://localhost#{c.base}/#{type};#{doc_id},inspect=review"
+
+    _ =
+      Repo.transaction(fn ->
+        Repo.query!("CREATE TEMP TABLE revisions (bogus integer) ON COMMIT DROP")
+        Repo.query!("SET LOCAL search_path TO pg_temp, public")
+        res = BarkparkWeb.Studio.DeskLive.handle_params(patch_params, patch_uri, demoted_socket)
+        send(self(), {:patch_res, res})
+        Repo.rollback(:done)
+      end)
+
+    assert_received {:patch_res, {:noreply, promoted_after_patch}}
+    assert promoted_after_patch.assigns.desk_viewer == nil
+    assert promoted_after_patch.assigns.desk_history == nil
+    assert promoted_after_patch.assigns.editor_doc.content["secret_note"] == secret_v2
+
+    # Install promoted socket state and fire `:desk_refresh`: history & unredacted Review changes reload cleanly.
+    :sys.replace_state(view.pid, fn state ->
+      %{state | socket: promoted_after_patch}
+    end)
+
+    send(view.pid, :desk_refresh)
+    recovered_html = render(view)
+
+    recovered = :sys.get_state(view.pid).socket.assigns
+    assert is_map(recovered.desk_history)
+    assert inspect(recovered.desk_history.revisions) =~ secret_v2
+    assert recovered_html =~ secret_v1
+    assert recovered_html =~ secret_v2
+  end
 end

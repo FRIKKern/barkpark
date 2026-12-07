@@ -151,9 +151,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       target != nil and target == socket.assigns.editing ->
         socket
         |> assign(:active, length(panes) - 1)
-        |> load_inspectors()
-        |> strip()
-        |> ItemRefs.follow()
+        |> load_inspectors_safely()
+        |> follow_refs_safely()
 
       # A new document: the page sends itself `{:desk_edit, target}` for it.
       target ->
@@ -248,6 +247,47 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> RevisionView.load()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
+
+  defp load_inspectors_safely(socket) do
+    socket
+    |> safe_inspector("incoming references", &IncomingRefs.load/1)
+    |> safe_history_load()
+    |> safe_inspector("revision view", &RevisionView.load/1)
+    |> safe_inspector("review changes", &ReviewChanges.follow/1)
+    |> safe_inspector("published view", &PublishedView.follow/1)
+  end
+
+  defp safe_history_load(socket) do
+    HistoryPanel.load(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: history was not read on patch: #{Exception.message(error)}")
+      assign(socket, :desk_history, nil)
+  end
+
+  defp safe_inspector(socket, label, fun) do
+    fun.(socket)
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: #{label} was not read on patch: #{Exception.message(error)}")
+      socket
+  end
+
+  defp follow_refs_safely(socket) do
+    socket |> strip() |> ItemRefs.follow()
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk patch: editor references were not read: #{Exception.message(error)}")
+
+      if is_nil(socket.assigns[:desk_viewer]) do
+        assign(socket, :viewer_recheck_pending, true)
+      else
+        socket
+        |> clear_ref_caches()
+        |> Phoenix.LiveView.push_event("desk:ref-targets", %{refs: [], reset: true})
+        |> assign(:viewer_recheck_pending, true)
+      end
+  end
 
   # The document's references, as links that open the next pane: the
   # Studio's reference fields pick a target, they do not follow one. The

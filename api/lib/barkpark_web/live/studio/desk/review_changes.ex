@@ -78,8 +78,15 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   A `handle_info` hook step: on the desk's refresh tick, an open Review changes
   tab re-evaluates its diff and reference titles for the current viewer.
   """
-  def on_info(:desk_refresh, %{assigns: %{desk_review: %{}}} = socket) do
-    follow(socket)
+  def on_info(:desk_refresh, %{assigns: assigns} = socket) do
+    pane = List.last(assigns[:chain] || [])
+
+    review_open? =
+      is_map(assigns[:desk_review]) or
+        (is_map(assigns[:editor_doc]) and HistoryPanel.open?(pane || %{}) and
+           HistoryPanel.tab(pane) == :review)
+
+    if review_open?, do: follow(socket), else: socket
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("desk: review changes was not read again: #{Exception.message(error)}")
