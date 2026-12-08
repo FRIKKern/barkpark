@@ -14,11 +14,11 @@
     { "name": "icon", "title": "Icon", "type": "string" },
     {
       "name": "entry",
-      "title": "Entry file",
-      "type": "string",
+      "title": "Entry",
+      "type": "text",
       "validation": {
         "required": true,
-        "pattern": "\\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"
+        "jsonSchema": { "type": "string" }
       }
     },
     {
@@ -34,28 +34,95 @@
             "type": "string",
             "validation": {
               "required": true,
-              "pattern": "\\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"
+              "pattern": "\\A(?![A-Za-z]:)(?!.*(?:\\A|/)\\.{1,2}(?:/|\\z))[^/\\\\\\x00-\\x1F\\x7F]+(?:/[^/\\\\\\x00-\\x1F\\x7F]+)*\\z"
             }
+          },
+          {
+            "name": "contentType",
+            "title": "Content type",
+            "type": "string",
+            "validation": {
+              "required": true,
+              "pattern": "\\A[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}/[A-Za-z0-9][A-Za-z0-9!#$&^_.+-]{0,126}\\z"
+            }
+          },
+          {
+            "name": "size",
+            "title": "Size in bytes",
+            "type": "integer",
+            "validation": { "required": true, "min": 0 }
+          },
+          { "name": "text", "title": "Text", "type": "text" },
+          { "name": "assetRef", "title": "Asset reference", "type": "string" }
+        ],
+        "validation": {
+          "required": true,
+          "jsonSchema": {
+            "properties": {
+              "path": { "type": "string" },
+              "contentType": { "type": "string" },
+              "text": { "type": "string" },
+              "assetRef": { "type": "string", "pattern": "\\S" }
+            },
+            "oneOf": [
+              { "required": ["text"] },
+              { "required": ["assetRef"] }
+            ]
           }
-        ]
+        }
       },
-      "validation": { "required": true, "min": 1, "unique": true }
+      "validation": { "required": true, "min": 1, "uniqueBy": "path" }
     },
     {
       "name": "capabilities",
       "title": "Capabilities",
-      "type": "arrayOf",
-      "of": { "type": "string", "validation": { "required": true, "pattern": "\\S" } },
-      "validation": { "unique": true }
+      "type": "object",
+      "validation": {
+        "jsonSchema": {
+          "type": "object",
+          "properties": {
+            "capabilities": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "uniqueItems": true
+            },
+            "db": { "type": "object" }
+          },
+          "additionalProperties": false
+        }
+      }
     },
-    { "name": "contract", "title": "Contract", "type": "object" },
+    {
+      "name": "contract",
+      "title": "Contract",
+      "type": "object",
+      "validation": {
+        "required": true,
+        "jsonSchema": {
+          "type": "object",
+          "required": ["version"],
+          "properties": {
+            "version": {
+              "type": "string",
+              "pattern": "\\A[0-9]+\\.[0-9]+\\.[0-9]+\\z"
+            }
+          }
+        }
+      }
+    },
     { "name": "typeRef", "title": "Type reference", "type": "string" },
     {
       "name": "visibility",
       "title": "Visibility",
       "type": "select",
       "options": ["private", "workspace"],
-      "validation": { "required": true, "pattern": "\\A(private|workspace)\\z" }
+      "validation": {
+        "required": true,
+        "pattern": "\\A(private|workspace)\\z"
+      }
     }
   ]
 }

@@ -113,18 +113,23 @@ defmodule Barkpark.Plugins.Capabilities do
     * `:server` — override the `server` block (a map). Defaults to
       `default_server/0` (read from app config).
     * `:generated_at` — override the RFC-3339 timestamp string. Defaults to now.
-    * `:workspace_caller` — resolved workspace and principal for workspace plugin nouns.
+    * `:workspace_caller` — resolved workspace and principal for workspace plugin capabilities.
   """
   @spec manifest(tier()) :: map()
   @spec manifest(tier(), keyword()) :: map()
   def manifest(caller_tier, opts \\ []) when is_binary(caller_tier) and is_list(opts) do
-    superset = build_superset(caller_tier, opts)
+    plugins = safe_registry(&Registry.all/0, [])
 
     if Keyword.get(opts, :project, true) do
-      workspace_nouns = __MODULE__.WorkspaceNouns.collect(opts[:workspace_caller])
-      project(superset, caller_tier, workspace_nouns)
+      {workspace_nouns, hidden_plugins} =
+        __MODULE__.WorkspaceNouns.collect(plugins, opts[:workspace_caller])
+
+      plugins = Enum.reject(plugins, &(&1.name in hidden_plugins))
+
+      build_superset(caller_tier, opts, plugins, %{exclude_cli_plugins: hidden_plugins})
+      |> project(caller_tier, workspace_nouns)
     else
-      superset
+      build_superset(caller_tier, opts, plugins, %{})
     end
   end
 
@@ -305,18 +310,15 @@ defmodule Barkpark.Plugins.Capabilities do
 
   # ── Superset assembly ────────────────────────────────────────────────────
 
-  defp build_superset(caller_tier, opts) do
+  defp build_superset(caller_tier, opts, plugins, cli_ctx) do
     server = Keyword.get(opts, :server, default_server())
 
     generated_at =
       Keyword.get(opts, :generated_at, DateTime.utc_now() |> DateTime.to_iso8601())
 
-    # Plugin set + the routes they mounted (folded in as a path-sanity
-    # cross-check — see §4.2 of the contract). collect_routes/1 is called for
-    # its side-of-truth value even though v1 does not strip on it.
-    plugins = safe_registry(fn -> Registry.all() end, [])
+    # Route inventory is independent of workspace capability visibility.
     _routes = safe_registry(fn -> Registry.collect_routes(%{}) end, [])
-    plugin_commands_raw = safe_registry(fn -> Registry.collect_cli_commands([]) end, [])
+    plugin_commands_raw = safe_registry(fn -> Registry.collect_cli_commands(ctx: cli_ctx) end, [])
 
     # Stamp provenance on every plugin-contributed command. Plugins do NOT
     # self-declare `source`; we derive `plugin:<name>` from the owning plugin.

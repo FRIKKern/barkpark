@@ -1,27 +1,39 @@
 defmodule Barkpark.Plugins.Capabilities.WorkspaceNouns do
   @moduledoc false
 
-  alias Barkpark.Plugins.{Enablement, Registry}
+  alias Barkpark.Plugins.Enablement
   alias Barkpark.Tenancy.{Auth, Workspace}
 
-  def collect({%Workspace{id: workspace_id, archived_at: nil} = workspace, principal})
-      when not is_nil(principal) do
+  def collect(plugins, workspace_caller) do
     entries =
-      for %{name: name, manifest: %{"workspace_capability" => true, "description" => summary}} <-
-            Registry.all(),
-          do: {name, summary}
+      for %{name: name, manifest: %{"workspace_capability" => true} = manifest} <-
+            plugins,
+          do: {name, manifest["description"]}
 
-    with [_ | _] <- entries,
-         :ok <- Auth.authorize(principal, workspace_id, :read) do
-      effective = Enablement.effective(workspace)
+    effective = authorized_enablement(entries, workspace_caller)
 
-      for {name, summary} <- Enum.sort(entries), match?(%{enabled: true}, effective[name]) do
+    {visible, hidden} =
+      Enum.split_with(entries, fn {name, _} -> match?(%{enabled: true}, effective[name]) end)
+
+    nouns =
+      for {name, summary} <- Enum.sort(visible), is_binary(summary) do
         %{"name" => name, "plugin" => name, "summary" => summary}
       end
+
+    {nouns, Enum.map(hidden, &elem(&1, 0))}
+  end
+
+  defp authorized_enablement(
+         [_ | _],
+         {%Workspace{id: id, archived_at: nil} = workspace, principal}
+       )
+       when not is_nil(principal) do
+    if Auth.authorize(principal, id, :read) == :ok do
+      Enablement.effective(workspace)
     else
-      _ -> []
+      %{}
     end
   end
 
-  def collect(_workspace_caller), do: []
+  defp authorized_enablement(_entries, _workspace_caller), do: %{}
 end

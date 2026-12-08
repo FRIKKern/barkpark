@@ -148,7 +148,7 @@ defmodule Barkpark.Content.Validation do
     list_not_unique number_too_small number_too_large not_a_number
     number_not_positive number_not_negative number_not_greater_than
     number_not_less_than number_too_precise
-    string_too_short string_too_long portable_text_not_portabledoc custom
+    string_too_short string_too_long portable_text_not_portabledoc custom json_schema
     string_wrong_length list_wrong_length string_not_uppercase string_not_lowercase
     cross_validation unknown_desk_icon unknown_desk_preset
     pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text
@@ -190,6 +190,10 @@ defmodule Barkpark.Content.Validation do
       (by `_ref`) or hold the same value (a row's `_key` aside) are one finding,
       «Items must be unique» unless `"message"` says otherwise (Sanity's
       `Rule.unique()`).
+    * `"uniqueBy": "field"` — on an array of objects, requires distinct
+      values for the named field. Each item's schema checks required fields.
+    * `"jsonSchema": {...}` — validates a supplied leaf or composite value
+      against an inline JSON schema. Use `"required"` to require the value.
 
   Sanity's `shortDescription` → `{"max": 200, "level": "warning", "message":
   "Over 200 tegn blir klippet på kortet."}`; a required field that also warns
@@ -956,11 +960,14 @@ defmodule Barkpark.Content.Validation do
         shape(level, [{path, "expected an object", :expected_object, %{}}])
 
       true ->
-        Enum.flat_map(kids || [], fn %Field{} = child ->
-          child_value = fetch_field(value, child.name)
+        own = Enum.map(apply_message(check_json_schema([], value, rules), rules), &pair(path, &1))
 
-          walk_field(child, child_value, path <> "/" <> (child.name || ""), level)
-        end)
+        own ++
+          Enum.flat_map(kids || [], fn %Field{} = child ->
+            child_value = fetch_field(value, child.name)
+
+            walk_field(child, child_value, path <> "/" <> (child.name || ""), level)
+          end)
     end
   end
 
@@ -1546,9 +1553,8 @@ defmodule Barkpark.Content.Validation do
       end
     end)
     |> then(fn acc ->
-      # Sanity's `Rule.unique()` on an array (task-bd4b556125fe702e): opt-in, so
-      # no schema without `"unique": true` sees a new finding.
-      if match?(%{"unique" => true}, rules) and duplicate_items?(list),
+      # Uniqueness compares whole items or values at the declared key.
+      if duplicate_items?(list, rules),
         do: [f("Items must be unique", :list_not_unique) | acc],
         else: acc
     end)
@@ -1558,10 +1564,17 @@ defmodule Barkpark.Content.Validation do
   # Two items are the same when they point at the same document (a reference, by
   # `_ref` or `ref`) or carry the same value; a row's `_key` is its identity in the
   # list, not its content, so it is left out of the comparison.
-  defp duplicate_items?(list) do
+  defp duplicate_items?(list, %{"uniqueBy" => field}) when is_binary(field) do
+    keys = for %{^field => key} <- list, not is_nil(key), do: key
+    length(Enum.uniq(keys)) < length(keys)
+  end
+
+  defp duplicate_items?(list, %{"unique" => true}) do
     keys = Enum.map(list, &unique_key/1)
     length(Enum.uniq(keys)) < length(keys)
   end
+
+  defp duplicate_items?(_list, _rules), do: false
 
   defp unique_key(%{} = item) do
     case Map.get(item, "_ref") || Map.get(item, "ref") do
@@ -1777,6 +1790,7 @@ defmodule Barkpark.Content.Validation do
     |> check_length(value, rules)
     |> check_case(value, rules)
     |> check_pattern(value, rules)
+    |> check_json_schema(value, rules)
     |> Enum.reverse()
     |> apply_message(rules)
   end
@@ -1900,6 +1914,32 @@ defmodule Barkpark.Content.Validation do
   end
 
   defp check_pattern(errors, _value, _rules), do: errors
+
+  defp check_json_schema(errors, value, %{"jsonSchema" => %{} = schema}) when not is_nil(value) do
+    case ExJsonSchema.Validator.validate(schema, value) do
+      :ok ->
+        errors
+
+      {:error, findings} when is_list(findings) ->
+        Enum.reduce(findings, errors, fn {message, path}, acc ->
+          [f(message, :json_schema, %{path: path}) | acc]
+        end)
+
+      {:error, _reason} ->
+        [f("Invalid JSON schema", :json_schema) | errors]
+    end
+  rescue
+    _ in [
+      Regex.CompileError,
+      ExJsonSchema.Schema.InvalidReferenceError,
+      ExJsonSchema.Schema.InvalidSchemaError,
+      ExJsonSchema.Schema.UnsupportedSchemaVersionError,
+      ExJsonSchema.Schema.UndefinedRemoteSchemaResolverError
+    ] ->
+      [f("Invalid JSON schema", :json_schema) | errors]
+  end
+
+  defp check_json_schema(errors, _value, _rules), do: errors
 
   defp invert?(%{"invert" => true}), do: true
   defp invert?(%{"options" => %{"invert" => true}}), do: true

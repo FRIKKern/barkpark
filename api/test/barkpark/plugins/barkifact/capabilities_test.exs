@@ -5,7 +5,26 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
   @moduletag :requires_plugins
 
   alias Barkpark.{Accounts, Auth, Tenancy}
+  alias Barkpark.Plugins.Registry
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+
+  defmodule WorkspaceCommandPlugin do
+    def default_enabled?, do: false
+
+    def cli_commands do
+      [
+        %{
+          id: "workspace-example.get",
+          noun: "workspace-example",
+          verb: "get",
+          summary: "Read the workspace example.",
+          auth_tier: "read",
+          writes: false,
+          http: %{method: "GET", path_template: "/v1/plugins/example"}
+        }
+      ]
+    end
+  end
 
   import Barkpark.TenancyFixtures, only: [create_workspace!: 0, ensure_default_scope!: 0]
 
@@ -57,6 +76,40 @@ defmodule Barkpark.Plugins.Barkifact.CapabilitiesTest do
 
     {:ok, _} = TenancyAuth.create_membership(workspace.id, user.id, "member", "user")
     assert advertised?(request(conn, session))
+  end
+
+  test "a workspace gate hides a plugin's command-derived nouns and commands", %{conn: conn} do
+    name = "workspace-command-plugin"
+
+    assert :ok =
+             Registry.register(WorkspaceCommandPlugin, %{
+               "plugin_name" => name,
+               "description" => "Workspace command.",
+               "workspace_capability" => true,
+               "nouns" => ["workspace-example"]
+             })
+
+    on_exit(fn -> Registry.reset() end)
+
+    a = create_workspace!()
+    b = create_workspace!()
+    token_a = token!(a.id)
+    token_b = token!(b.id)
+
+    assert {:ok, _} =
+             Tenancy.set_workspace_plugin_settings(a.id, %{name => %{"enabled" => true}})
+
+    enabled = json_response(request(conn, token_a), 200)
+
+    assert Enum.any?(enabled["nouns"], fn noun ->
+             noun["name"] == "workspace-example" and noun["plugin"] == name
+           end)
+
+    assert Enum.any?(enabled["commands"], &(&1["id"] == "workspace-example.get"))
+
+    disabled = json_response(request(conn, token_b), 200)
+    refute Enum.any?(disabled["nouns"], &(&1["name"] == "workspace-example"))
+    refute Enum.any?(disabled["commands"], &(&1["id"] == "workspace-example.get"))
   end
 
   defp set_enabled!(workspace, enabled) do
