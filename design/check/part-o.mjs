@@ -57,7 +57,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const CSS_NAME = new RegExp(String.raw`(?:[\w\u0080-\uFFFF-]|${CSS_ESCAPE.source})+`, "iy");
   const HEEX_COMMENT = /<%!--[\s\S]*?--%>|<%#[\s\S]*?%>/g;
   const TEMPLATE_STYLE_OR_COMMENT =
-    /<!--[\s\S]*?-->|(<style(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/style\s*>)|\/\*[\s\S]*?\*\//gi;
+    /<!--[\s\S]*?-->|(<style(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/style\s*>|$)|(<(?<rawTag>script|textarea|title)(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?<\/\k<rawTag>\s*>|[\s\S]*)|(<%[\s\S]*?%>)|(<[a-z][^\s"'<>\/]*(?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi;
 
   function decodeCssName(name) {
     return name.replace(CSS_ESCAPE, (_, hex, char) => {
@@ -151,12 +151,20 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     const source = readDesignSource(path).replace(LEDGER_MARKER, typeBlank);
     if (!path.endsWith(".heex")) return blankTypeCss(source);
 
-    // HEEx comments are removed before parsing tags. Match each style block
-    // as raw text so HTML comment markers inside it reach the CSS scanner.
-    // Keep the surrounding template available for inline declarations.
+    // HEEx comments are removed before parsing tags. Match <style> blocks
+    // as raw text so HTML comment markers inside them reach the CSS scanner.
+    // Keep <script>/<textarea>/<title> opening tags intact for inline styles
+    // while blanking their non-CSS raw-text bodies, and keep HEEx tags and
+    // other opening HTML tags atomic so strings like "<style>" cannot hijack
+    // <style> matching.
     return source.replace(HEEX_COMMENT, typeBlank).replace(
       TEMPLATE_STYLE_OR_COMMENT,
-      (match, open, css, close) => open ? open + blankTypeCss(css) + close : typeBlank(match),
+      (match, open, css, close, rawOpen, _rawTag, rawBody, heex, tag) => {
+        if (open) return open + blankTypeCss(css) + close;
+        if (rawOpen) return rawOpen + typeBlank(rawBody);
+        if (heex || tag) return match;
+        return typeBlank(match);
+      },
     );
   }
 

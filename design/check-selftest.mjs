@@ -357,6 +357,19 @@ export async function selftest() {
 <%!-- <div style="max-width: 645px;"> --%>
 <div style="max-width: 643px;">Example</div>
 `, "max-width: 643px;", layout],
+      ["an inline style between script strings containing style tags", `
+<script>const openingTag = "<style>";</script>
+<div style="max-width: 641px;">Example</div>
+<script>const closingTag = "</style>";</script>
+`, "max-width: 641px;", layout],
+      ["an inline style between quoted tag attributes containing style tags", `
+<div data-open="<style>"></div>
+<div style="max-width: 642px;">Example</div>
+<div data-close="</style>"></div>
+`, "max-width: 642px;", layout],
+      ["an inline style on a textarea whose body contains a style tag", `
+<textarea style="max-width: 644px;"><style></textarea>
+`, "max-width: 644px;", layout],
     ]) {
       check(`Part O: ${what}`, () => {
         const file = join(REPO_ROOT, path);
