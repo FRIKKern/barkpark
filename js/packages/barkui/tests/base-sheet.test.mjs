@@ -40,6 +40,31 @@ it('ships every Bark token declaration with the five theme selectors', () => {
   expect(sheet).toMatch(/\[data-contrast="more"\][^{]*\{\s*--bark-artifact-edge:/)
 })
 
+it('lets explicit More Contrast on the themed root win with the OS preference off', () => {
+  const css = reset()
+  expect(css).toMatch(/\n  :root\s*\{\s*--bark-artifact-edge: 0%;/)
+  // Both declarations are outside the media rule. The explicit root selector adds
+  // an attribute to :root, so it outranks the default on <html data-theme="ember">.
+  expect(css).toMatch(
+    /\n  :root\[data-contrast="more"\],\s*\[data-contrast="more"\]\s*\{\s*--bark-artifact-edge: 100%;/,
+  )
+})
+
+it('binds base role aliases on nested theme elements', () => {
+  const [, selectors] =
+    readSheet().match(/(?:^|})\s*([^{}]+)\{\s*--ui-background: var\(--bark-base-background\);/) ?? []
+  expect(selectors?.split(',').map((selector) => selector.trim())).toEqual(
+    expect.arrayContaining([':root', '[data-bp-theme]', '[data-theme]', '[data-surface="base"]']),
+  )
+})
+
+it('applies selection and box sizing with top-level pseudo-elements', () => {
+  const css = reset()
+  expect(css).toMatch(/\n\s*::selection\s*\{\s*background: var\(--bark-base-selected\);/)
+  expect(css).toMatch(/\*,\s*\*::before,\s*\*::after\s*\{\s*box-sizing: border-box;/)
+  expect(css).not.toMatch(/:where\([^)]*::(?:selection|before|after)/)
+})
+
 it('uses square stairs and token colours without bars or underlines', () => {
   const css = reset()
   expect(css).toMatch(/--bark-knit:\s*polygon\(/)
@@ -51,11 +76,30 @@ it('uses square stairs and token colours without bars or underlines', () => {
   expect(css).not.toMatch(/text-decoration[^;]*underline|border-inline-start\s*:/)
 })
 
-it('keeps a visible focus ring with space between the ring and the control', () => {
+const knitRule = () =>
+  reset().match(
+    /@media \(forced-colors: none\)\s*\{[\s\S]*?\n    :where\(button, select, textarea, input:not\(([^)]+)\)\)\s*\{([\s\S]*?)\n    \}/,
+  ) ?? []
+
+it('knits plain text controls and buttons, leaving the number input square', () => {
+  const [, excludedInputTypes, declarations] = knitRule()
+  expect(excludedInputTypes).toContain('[type="number"]')
+  expect(excludedInputTypes).not.toContain('[type="text"]')
+  expect(declarations).toMatch(/^\s*clip-path: var\(--bark-knit\);/m)
+  expect(declarations).toMatch(/--bark-corner-ink: linear-gradient\(/)
+})
+
+it('draws a padded focus ring inside the knit silhouette and a system outline in forced colours', () => {
+  const [, , declarations] = knitRule()
+  const [, focus] = declarations?.match(/&:focus-visible\s*\{([^}]+)\}/) ?? []
+  expect(focus).toContain('outline: none;')
+  expect(focus).toContain('border-color: var(--bark-ring-edge);')
+  expect(focus).toMatch(/background-image:\s*var\(--bark-ring-ink\),[^;]+var\(--bark-gap-ink\);/)
+  expect(focus).toContain('background-origin: border-box;')
+  expect(focus).not.toMatch(/clip-path:|box-shadow: (?!none)/)
   expect(reset()).toMatch(
-    /:focus-visible\s*\{[^}]*outline:\s*2px solid [^;]+;[^}]*outline-offset:\s*3px;/,
+    /@media \(forced-colors: active\)\s*\{\s*:focus-visible\s*\{\s*outline-color: Highlight;/,
   )
-  expect(reset()).toMatch(/:not\(:focus-visible\)\s*\{[^}]*clip-path:\s*var\(--bark-knit\)/)
 })
 
 it.each(['neutral', ...themes])(
