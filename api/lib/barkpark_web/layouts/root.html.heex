@@ -6971,10 +6971,6 @@
     })();
     // bp-deferred-hook:end
 
-    // The hidden input alone submits the color. An untouched optional field
-    // submits an empty value even though the native picker needs a swatch.
-    // Keep a local edit through patches until the server's color or document
-    // changes. A sibling field's save can arrive before the debounce fires.
     Hooks.BarkparkColorField = {
       mounted() {
         this._onInput = (e) => {
@@ -6987,33 +6983,28 @@
           e.preventDefault();
           this._write("");
         };
-        this.el.addEventListener("input", this._onInput);
-        this.el.addEventListener("change", this._onInput);
+        for (const event of ["input", "change"]) this.el.addEventListener(event, this._onInput);
         this.el.addEventListener("click", this._onClick);
       },
       updated() {
         const { doc, value: base } = this.el.dataset;
-        const held = this._held;
-        if (held && (held.doc !== doc || held.base !== base)) this._held = null;
-
+        if (this._held?.doc !== doc || this._held?.base !== base) this._held = null;
         const hidden = this.el.querySelector("input[data-color-value]");
         const picker = this.el.querySelector('input[type="color"]');
         if (hidden && this._held) hidden.value = this._held.value;
-        // LiveView preserves a focused input's value even when the server changes it.
-        if (picker && hidden) picker.value = hidden.value || "#000000";
+        // LiveView preserves focused values; an empty value resets the native swatch to black.
+        if (picker && hidden) picker.value = hidden.value;
       },
       _write(value) {
         const hidden = this.el.querySelector("input[data-color-value]");
         if (!hidden || hidden.value === value) return;
-
         const { doc, value: base } = this.el.dataset;
         this._held = doc && value !== base ? { doc, base, value } : null;
         hidden.value = value;
         hidden.dispatchEvent(new Event("input", { bubbles: true }));
       },
       destroyed() {
-        this.el.removeEventListener("input", this._onInput);
-        this.el.removeEventListener("change", this._onInput);
+        for (const event of ["input", "change"]) this.el.removeEventListener(event, this._onInput);
         this.el.removeEventListener("click", this._onClick);
       }
     };
