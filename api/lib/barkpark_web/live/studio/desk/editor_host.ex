@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocMenu
   alias BarkparkWeb.Studio.Desk.DocStatus
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FocusMode
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.IncomingRefs
@@ -248,6 +249,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> RevisionView.load()
       |> ReviewChanges.follow()
       |> PublishedView.follow()
+      |> FieldComments.follow()
 
   defp load_inspectors_safely(socket) do
     socket
@@ -256,6 +258,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> safe_inspector("revision view", &RevisionView.load/1)
     |> safe_inspector("review changes", &ReviewChanges.follow/1)
     |> safe_inspector("published view", &PublishedView.follow/1)
+    |> safe_inspector("field comments", &FieldComments.follow/1)
   end
 
   defp safe_history_load(socket) do
@@ -1098,6 +1101,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
       |> PublishedView.follow()
       |> NewDoc.settle()
       |> SlugInUse.refresh()
+      |> FieldComments.follow()
       |> JustSaved.follow()
       |> assign(:panes, [])
 

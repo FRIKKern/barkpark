@@ -3,10 +3,10 @@
 // in the UI SDK control that writes it, or in the value it may hold. And --scrollbar-width, which the lock puts on the
 // root element and every stage inherits, is read by no sheet the build ships and refused in part.css.
 import { readdirSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { lintPartCss } from '../build/css-lint.mjs'
+import { readWebCss } from '../sdk/assets.mjs'
 import { ALLOWED, PLACEMENT, REASON, ROOT_REASON, SCROLL_LOCK, SLOT_REASON, SLOTS, TRANSITION } from '../check/placement.mjs'
 
 const PARTS = () => readFileSync(new URL('../docs/PARTS.md', import.meta.url), 'utf8')
@@ -80,6 +80,12 @@ describe("a control's pieces, the third list", () => {
     expect(step[0].first).toBe(true)
     expect(step[0].slot).toMatch(/^the first button in /)
     for (const s of SLOTS) expect(s.first === undefined || s.first === true, s.slot).toBe(true)
+  })
+  it.each([
+    ['ui-tabs', 'ui-tabs-indicator'],
+    ['ui-segmented-control', 'ui-segmented-control-indicator'],
+  ])('holds the %s placement slot to its indicator', (control, indicator) => {
+    expect(SLOTS.find(({ slot }) => slot === indicator)?.at).toBe(`${control} ${indicator}`)
   })
   it("holds each sliding indicator to its own six place variables, each a number of pixels, and no other piece to them", () => {
     const own = { 'ui-tabs-indicator': '--active-tab-', 'ui-segmented-control-indicator': '--segmented-control-indicator-' }
@@ -170,9 +176,11 @@ describe('the placement list', () => {
     part.css. */
 function shippedSheets() {
   const pkg = new URL('..', import.meta.url).pathname
-  const web = join(dirname(createRequire(import.meta.url).resolve('@ui-sdk/web/package.json')), 'browser', 'web.css')
   const parts = readdirSync(join(pkg, 'parts'), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(pkg, 'parts', d.name, 'part.css'))
-  return [web, join(pkg, 'css', 'base.css'), join(pkg, 'build', 'showroom.css'), ...parts].map((f) => [f, readFileSync(f, 'utf8')])
+  return [
+    ['UI SDK web.css', readWebCss()],
+    ...[join(pkg, 'css', 'base.css'), join(pkg, 'build', 'showroom.css'), ...parts].map((f) => [f, readFileSync(f, 'utf8')]),
+  ]
 }
 
 describe('--scrollbar-width, which the scroll lock puts on the root element and every stage inherits', () => {

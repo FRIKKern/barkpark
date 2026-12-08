@@ -10,6 +10,10 @@ import { PLAIN } from '../check/wall.mjs'
 
 const PKG = fileURLToPath(new URL('..', import.meta.url))
 const at = (f) => new URL(`../check/${f}`, import.meta.url).href
+const recordLoads = [
+  "import { registerHooks } from 'node:module'",
+  'registerHooks({ load(url, context, next) { console.log(`loading ${url}`); return next(url, context) } })',
+]
 const run = (code, wall = true) =>
   spawnSync(process.execPath, [...(wall ? ['--import', './check/load-wall.mjs'] : []), '--input-type=module', '-e', code], { cwd: PKG, encoding: 'utf8' })
 
@@ -30,8 +34,7 @@ describe('the load wall', () => {
   // runner, past the test's 5 s, and the refusal needs only to know the name leads to it.
   it('refuses the library in a run, by name, before it loads', () => {
     const got = run([
-      "import { registerHooks } from 'node:module'",
-      'registerHooks({ load(url, context, next) { console.log(`loading ${url}`); return next(url, context) } })',
+      ...recordLoads,
       "await import('./check/wall.mjs')",
       "await import('playwright')",
     ].join('\n'))
@@ -43,9 +46,15 @@ describe('the load wall', () => {
   })
 
   it('lets no browser start in a run without it', () => {
-    const got = run("const { launch } = await import('./check/acts.mjs'); await launch()", false)
+    const got = run([
+      ...recordLoads,
+      "const { launch } = await import('./check/acts.mjs')",
+      'await launch()',
+    ].join('\n'), false)
     expect(got.status).not.toBe(0)
     expect(got.stderr).toMatch(/the check starts with its load wall: node --import \.\/check\/load-wall\.mjs <script>/)
+    expect(got.stdout).toMatch(/^loading file:.*\/check\/acts\.mjs$/m)
+    expect(got.stdout).not.toMatch(/playwright/)
   })
 })
 

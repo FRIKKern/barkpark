@@ -137,11 +137,9 @@ class BpReferencePicker extends HTMLElement {
   }
 
   // Only the target this field holds now: an answer for a value replaced or
-  // cleared meanwhile is dropped. `_served` keeps a slower read of the same
-  // document (the mount's own) from painting an older title over it. When the
-  // server sends an empty target list or omits this field's entry (for example
-  // after demotion when reference resolution fails), clear any cached title so
-  // a mounted card never retains writer-era text.
+  // cleared meanwhile is dropped, as is an update for another field. `_served`
+  // keeps a slower mount read from painting over the desk's answer. An explicit
+  // reset clears cached titles when the desk fails to resolve references.
   _followTargets(refs, reset = false) {
     const field = this.getAttribute("data-input-id");
     const held = this._value || (this._prior && this._prior.value);
@@ -155,7 +153,7 @@ class BpReferencePicker extends HTMLElement {
         (r.missing === true || typeof r.title === "string")
     );
     if (!ref) {
-      if (!reset && list.some((r) => r && r.path === field && r.id !== held)) return;
+      if (!reset) return;
       if (this._missing === held) this._missing = null;
       this._served = held;
       if (this._prior && !this._value) {

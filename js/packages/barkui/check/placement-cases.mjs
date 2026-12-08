@@ -155,7 +155,7 @@ export const PLACEMENT_CASES = [
     green: true,
     plant: all(
       (d) => row(d, SELECT),
-      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, '@ui-sdk/web/select'], layers: [SELECT_LAYER] })),
+      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, 'select'], layers: [SELECT_LAYER] })),
       (d) => inDemo(d, `${S}\nroot.querySelector('#button-empty').setAttribute(S, '')`),
       (d) => appendFileSync(join(d, 'press.mjs'), SELECT_STEPS),
     ),
@@ -186,7 +186,7 @@ export const PLACEMENT_CASES = [
     green: true,
     plant: all(
       (d) => row(d, DIALOG),
-      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, '@ui-sdk/web/dialog'], layers: [DIALOG_LAYER] })),
+      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, 'dialog'], layers: [DIALOG_LAYER] })),
       (d) => appendFileSync(join(d, 'press.mjs'), DIALOG_STEPS),
     ),
     expect: each({

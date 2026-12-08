@@ -42,7 +42,7 @@ steps.push(
 `
 const withTip = all(
   (d) => row(d, TIP),
-  (d) => json(d, (j) => ({ ...j, imports: [...j.imports, '@ui-sdk/web/tooltip'], layers: [TIP_LAYER] })),
+  (d) => json(d, (j) => ({ ...j, imports: [...j.imports, 'tooltip'], layers: [TIP_LAYER] })),
   (d) => appendFileSync(join(d, 'press.mjs'), STEPS),
 )
 
@@ -127,7 +127,7 @@ async function lateReset(rogue, rows) {
     const dir = join(scratch, 'parts')
     cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
     row(join(dir, 'button'), LATE_POPOVER)
-    json(join(dir, 'button'), (j) => ({ ...j, imports: [...j.imports, '@ui-sdk/web/popover'] }))
+    json(join(dir, 'button'), (j) => ({ ...j, imports: [...j.imports, 'popover'] }))
     const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, bare: true })
     const url = pathToFileURL(built.file).href
     const base = await styleBaseline(browser, url)
@@ -197,7 +197,7 @@ export const GUARD_CASES = [
     only: ['pressed'],
     plant: all(
       (d) => row(d, LATE_POPOVER),
-      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, '@ui-sdk/web/popover'] })),
+      (d) => json(d, (j) => ({ ...j, imports: [...j.imports, 'popover'] })),
       (d) => inDemo(d, "document.getElementById('ui-sdk-popover-reset').remove()"),
     ),
     expect: failedSay(/styled outside part\.css once the demo ran: a stylesheet the build put there is gone \(<style#ui-sdk-popover-reset>\)/),
