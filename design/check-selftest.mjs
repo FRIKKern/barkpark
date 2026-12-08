@@ -409,6 +409,18 @@ export async function selftest() {
       ["a declaration after a CSS comment in a HEEx style expression", `
 <div style={"/* font-size: 13px; */ max-width: 644px;"}>Example</div>
 `, "max-width: 644px;", layout],
+      ["a declaration with an escaped colon in a HEEx style expression", String.raw`
+<div style={"max-width\x3a 644px;"}>Example</div>
+`, "max-width: 644px;", layout, String.raw`max-width\x3a 644px;`],
+      ["declarations separated by an escaped semicolon in a HEEx style expression", String.raw`
+<div style={"max-width: var(--size)\x3b height: 20px;"}>Example</div>
+`, null, layout],
+      ["the source line of an escaped declaration in a multiline style expression", String.raw`
+<div style={if @wide?, do: "\n\n\n\
+  --note: \u{1f642}; \
+  \x6dax-width: 644px;",
+  else: "max-width: var(--size);"}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-width: 644px;`],
       ["a declaration after an escaped CSS string containing a comment opener", String.raw`
 <div style={"--hint: \"/*\"; max-width: 644px;"}>Example</div>
 `, "max-width: 644px;", layout],
@@ -424,6 +436,12 @@ export async function selftest() {
       ["a CSS escaped quote in a raw sigil", String.raw`
 <div style={~S(--hint: "\"/*"; max-width: 644px;)}>Example</div>
 `, "max-width: 644px;", layout],
+      ["a declaration after an escaped closing parenthesis in a raw sigil", String.raw`
+<div style={~S(background-image: url(/icon\); max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a colon escape kept literal in a raw sigil", String.raw`
+<div style={~S(max-width\x3a 644px;)}>Example</div>
+`, null, layout],
       ["an Elixir line comment before a style literal", `
 <div style={
   # font-size: 13px;
@@ -479,6 +497,16 @@ export async function selftest() {
   max-width/**/: 644px;
   '''}>Example</div>
 `, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a declaration after an escaped double-quote raw heredoc delimiter", String.raw`
+<div style={~S"""
+  --note: \"""/*"; max-width: 644px;
+  """}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a declaration after an escaped single-quote raw heredoc delimiter", String.raw`
+<div style={~S'''
+  --note: \'''/*'; max-width: 644px;
+  '''}>Example</div>
+`, "max-width: 644px;", layout],
       ["a multiline CSS comment in a single-quoted style attribute", `
 <div style='/* font-size: 13px;
   a second comment line */ max-width: 644px;'>Example</div>

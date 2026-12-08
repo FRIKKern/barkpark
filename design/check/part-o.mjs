@@ -106,10 +106,9 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     return css.length;
   }
 
-  function blankTypeCss(css, recordBlank) {
+  function blankTypeCss(css) {
     let result = "", copiedThrough = 0;
     const blank = (start, end) => {
-      recordBlank?.(start, end);
       result += css.slice(copiedThrough, start) + typeBlank(css.slice(start, end));
       copiedThrough = end;
     };
@@ -166,8 +165,20 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
 
   function blankTypeHeex(source) {
     let result = "", copiedThrough = 0;
+    // Decoding can shorten the text and change its line breaks. Track the
+    // original offset of every code unit the declaration matcher will see.
+    const sourceOffsets = new Uint32Array(source.length);
+    const copyThrough = (end) => {
+      const outputStart = result.length;
+      for (let i = copiedThrough; i < end; i++) sourceOffsets[outputStart + i - copiedThrough] = i;
+      result += source.slice(copiedThrough, end);
+      copiedThrough = end;
+    };
     const replace = (start, end, value) => {
-      result += source.slice(copiedThrough, start) + value;
+      copyThrough(start);
+      const sameLength = value.length === end - start;
+      for (let i = 0; i < value.length; i++) sourceOffsets[result.length + i] = sameLength ? start + i : start;
+      result += value;
       copiedThrough = end;
     };
     const blank = (start, end) => replace(start, end, typeBlank(source.slice(start, end)));
@@ -197,7 +208,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           break;
         }
         if (source[i] === "\\") {
-          i++;
+          i += source.startsWith(close, i + 1) ? close.length : 1;
         } else if (escaped && source.startsWith("#{", i)) {
           const nested = parts && [];
           const end = expressionEnd(i + 1, nested);
@@ -205,7 +216,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           i = end - 1;
         }
       }
-      parts?.push({ start, end: Math.min(i, source.length), interpolations, escaped });
+      parts?.push({ start, end: Math.min(i, source.length), interpolations, escaped, close });
       return Math.min(i + close.length, source.length);
     }
 
@@ -240,7 +251,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return source.length;
     }
 
-    function blankStyleLiteral({ start, end, interpolations, escaped }) {
+    function blankStyleLiteral({ start, end, interpolations, escaped, close }) {
       let css = "";
       const spans = [];
       for (let i = start, interpolationIndex = 0; i < end;) {
@@ -255,41 +266,44 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
         }
 
         let value = source[i], next = i + 1;
-        if (escaped && value === "\\") {
-          ELIXIR_ESCAPE.lastIndex = i;
-          const match = ELIXIR_ESCAPE.exec(source);
-          if (match && ELIXIR_ESCAPE.lastIndex <= end) {
-            value = decodeElixirEscape(match);
-            next = ELIXIR_ESCAPE.lastIndex;
+        if (value === "\\") {
+          if (escaped) {
+            ELIXIR_ESCAPE.lastIndex = i;
+            const match = ELIXIR_ESCAPE.exec(source);
+            if (match && ELIXIR_ESCAPE.lastIndex <= end) {
+              value = decodeElixirEscape(match);
+              next = ELIXIR_ESCAPE.lastIndex;
+            }
+          } else if (next + close.length <= end && source.startsWith(close, next)) {
+            // Raw sigils drop only the backslash escaping their own closer.
+            value = "";
+          } else {
+            next = Math.min(next + 1, end);
+            value = source.slice(i, next);
           }
         }
-        spans.push({ cssIndex: css.length, start: i, end: next });
+        spans.push({ cssIndex: css.length, start: i, end: next, length: value.length });
         css += value;
         i = next;
       }
 
-      // Keep source offsets for diagnostics. Record whole CSS blank ranges so
-      // an escape that decoded to whitespace inside a comment is blanked too.
-      const ignored = new Uint8Array(css.length);
-      blankTypeCss(css, (from, to) => ignored.fill(1, from, to));
-      return spans.map((span) => {
-        const text = source.slice(span.start, span.end);
-        if (ignored[span.cssIndex]) return typeBlank(text);
-        if (span.parts) return blankStyleExpression(span.start, span.end, span.parts);
-        return text;
-      }).join("");
+      const masked = blankTypeCss(css);
+      for (const span of spans) {
+        if (span.parts) {
+          if (masked[span.cssIndex] === " ") blank(span.start, span.end);
+          else blankStyleParts(span.parts);
+        } else {
+          const value = masked.slice(span.cssIndex, span.cssIndex + span.length);
+          if (value !== source.slice(span.start, span.end)) replace(span.start, span.end, value);
+        }
+      }
     }
 
-    function blankStyleExpression(start, end, parts) {
-      let result = "", cursor = start;
+    function blankStyleParts(parts) {
       for (const part of parts) {
-        result += source.slice(cursor, part.start);
-        result += part.interpolations
-          ? blankStyleLiteral(part)
-          : typeBlank(source.slice(part.start, part.end));
-        cursor = part.end;
+        if (part.interpolations) blankStyleLiteral(part);
+        else blank(part.start, part.end);
       }
-      return result + source.slice(cursor, end);
     }
 
     function eexEnd(start, blankComment) {
@@ -329,7 +343,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           if (source[i] === "{") {
             const parts = isStyle ? [] : undefined;
             const end = expressionEnd(i, parts);
-            if (parts?.length) replace(i, end, blankStyleExpression(i, end, parts));
+            if (parts) blankStyleParts(parts);
             i = end;
           } else if (isQuote(source[i])) {
             const end = htmlQuotedEnd(i);
@@ -406,25 +420,29 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
         i++;
       }
     }
-    return result + source.slice(copiedThrough);
+    copyThrough(source.length);
+    return { text: result, sourceOffsets };
   }
 
-  function readTypeSource(path) {
+  function countTypeLiterals(path, baseline) {
     const source = readDesignSource(path).replace(LEDGER_MARKER, typeBlank);
-    return path.endsWith(".heex") ? blankTypeHeex(source) : blankTypeCss(source);
-  }
-
-  function countTypeLiterals(path) {
-    const src = readTypeSource(path);
-    let n = 0;
-    for (const m of src.matchAll(TYPE_DECL)) {
+    const { text, sourceOffsets } = path.endsWith(".heex")
+      ? blankTypeHeex(source)
+      : { text: blankTypeCss(source) };
+    let count = 0, firstNew = null;
+    for (const m of text.matchAll(TYPE_DECL)) {
       const units = (m[2].match(TYPE_UNIT) || []).length;
-      n += m[1].toLowerCase() === "line-height"
+      count += m[1].toLowerCase() === "line-height"
         // Strip the unit-bearing numbers first so `1.5rem` is not counted twice.
         ? units + (m[2].replace(TYPE_UNIT, " ").match(TYPE_RATIO) || []).length
         : units;
+      if (firstNew === null && count > baseline) {
+        const offset = sourceOffsets?.[m.index] ?? m.index;
+        const line = source.slice(0, offset).split("\n").length;
+        firstNew = `${path}:${line}: ${m[0].trim().replace(/\s+/g, " ").slice(0, 100)}`;
+      }
     }
-    return n;
+    return { count, firstNew };
   }
 
   // The derived set: every stylesheet/template already on the COLOUR ledger.
@@ -458,33 +476,15 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   let oBaseTotal = 0, oActualTotal = 0;
   for (const entry of typeLedger) {
     if (!derived.includes(entry.path)) continue; // already reported as an orphan
-    let actual, firstNew = null;
-    try { actual = countTypeLiterals(entry.path); }
-    catch (e) { oFail(`  Part O FAIL: ${entry.path} — cannot count (${e.message})`); continue; }
     const baseline = entry.count;
+    let actual, firstNew;
+    try { ({ count: actual, firstNew } = countTypeLiterals(entry.path, baseline)); }
+    catch (e) { oFail(`  Part O FAIL: ${entry.path} — cannot count (${e.message})`); continue; }
     oBaseTotal += baseline;
     oActualTotal += actual;
     const delta = actual - baseline;
     oRows.push({ path: entry.path, baseline, actual, delta });
     if (delta > 0) {
-      // Name the offender, not just the number: find the LAST declaration this
-      // file holds beyond the baseline's worth, which for an appended rule is
-      // the one that was just added. Reported with line + text so the author
-      // does not have to bisect the file.
-      const src = readTypeSource(entry.path);
-      const hits = [];
-      for (const m of src.matchAll(TYPE_DECL)) {
-        const units = (m[2].match(TYPE_UNIT) || []).length;
-        const k = m[1].toLowerCase() === "line-height"
-          ? units + (m[2].replace(TYPE_UNIT, " ").match(TYPE_RATIO) || []).length
-          : units;
-        for (let i = 0; i < k; i++) hits.push(m);
-      }
-      const m = hits[baseline] || hits[hits.length - 1];
-      if (m) {
-        const line = src.slice(0, m.index).split("\n").length;
-        firstNew = `${entry.path}:${line}: ${m[0].trim().replace(/\s+/g, " ").slice(0, 100)}`;
-      }
       oFail(
         `  Part O FAIL: ${atSource(entry.path)} GREW ${baseline} → ${actual} (+${delta}). A new hand-stamped ` +
           `type/measure literal landed in a font-size/letter-spacing/line-height/max-width ` +
