@@ -21,6 +21,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Content
+  alias Barkpark.Content.DraftId
   alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.FieldGroups
   alias BarkparkWeb.Studio.Desk.Panes
@@ -246,21 +247,12 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   def handle_event(_event, _params, socket), do: {:noreply, socket}
 
-  # The root of a thread on the open document, as this socket read it: a
-  # forged id, a reply's or another document's thread writes nothing.
   defp state(%{"id" => id, "state" => state, "scope" => scope}, socket)
        when is_binary(id) and state in @states and is_binary(scope) do
     with ^scope <- scope_marker(socket.assigns),
-         {dataset, _type, _id} <- socket.assigns[:editing],
+         {_, _, _} = target <- socket.assigns[:editing],
          true <- Enum.any?(threads(socket.assigns), &(&1.id == id)) do
-      type = FieldComments.type_name()
-
-      batch = [
-        %{"patch" => %{"id" => id, "type" => type, "set" => %{"state" => state}}},
-        %{"publish" => %{"id" => id, "type" => type}}
-      ]
-
-      case Content.apply_mutations(batch, dataset, Shared.hook_opts(socket)) do
+      case update_state(id, state, target, Shared.hook_opts(socket)) do
         {:ok, _} ->
           {:noreply, FieldComments.refresh(socket)}
 
@@ -273,6 +265,37 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   end
 
   defp state(_params, socket), do: {:noreply, socket}
+
+  defp update_state(id, state, {dataset, document_type, document_id}, opts) do
+    type = FieldComments.type_name()
+    document_id = DraftId.published_id(document_id)
+
+    # Match the patch's draft-first read and fence the patch and publish batch
+    # against changes to the root after this check.
+    with {:ok,
+          %{
+            content: %{"documentType" => ^document_type, "documentId" => ^document_id} = content,
+            rev: rev
+          }} <-
+           current_comment(id, type, dataset, opts),
+         true <- content["parentCommentId"] in [nil, ""],
+         true <- is_binary(rev) and rev != "" do
+      patch = %{"id" => id, "type" => type, "set" => %{"state" => state}, "ifRevisionID" => rev}
+      batch = [%{"patch" => patch}, %{"publish" => %{"id" => id, "type" => type}}]
+      Content.apply_mutations(batch, dataset, opts)
+    else
+      _ -> :error
+    end
+  rescue
+    _error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] -> :error
+  end
+
+  defp current_comment(id, type, dataset, opts) do
+    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
+      {:error, :not_found} -> Content.get_document(id, type, dataset, opts)
+      result -> result
+    end
+  end
 
   # ── Helpers ────────────────────────────────────────────────────────────────
 

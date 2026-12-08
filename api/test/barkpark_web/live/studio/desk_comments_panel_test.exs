@@ -273,29 +273,86 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     refresh_comments(view, c, "gap-reply")
     assert has_element?(view, badge <> ".comment-count", ~r/\A1\z/)
 
-    draft = "drafts.gap-root"
-    insert_comment_rows(c, [{draft, %{"state" => "resolved"}}], gap)
-    refresh_comments(view, c, draft)
-    assert has_element?(view, badge <> ".comment-add")
-
-    comment_schema!(scope, %{
-      "state" => %{"private" => true},
-      "parentCommentId" => %{"visibility" => "owner_only"}
-    })
-
     read_only_seat!(c)
     render_patch(view, path)
 
     assert %Content.CallerContext{is_admin: false} =
              :sys.get_state(view.pid).socket.assigns.desk_viewer
 
-    assert has_element?(view, badge <> ".comment-count", ~r/\A2\z/)
+    assert has_element?(view, badge <> ".comment-count", ~r/\A1\z/)
 
-    for field <- ~w(documentType documentId fieldPath) do
-      comment_schema!(scope, %{field => %{"private" => true}})
+    draft = "drafts.gap-root"
+    insert_comment_rows(c, [{draft, %{"state" => "resolved"}}], gap)
+    refresh_comments(view, c, draft)
+    assert has_element?(view, badge <> ".comment-add")
+
+    for {field, visibility} <- [
+          {"state", %{"private" => true}},
+          {"parentCommentId", %{"visibility" => "owner_only"}},
+          {"documentType", %{"private" => true}},
+          {"documentId", %{"private" => true}},
+          {"fieldPath", %{"private" => true}}
+        ] do
+      comment_schema!(scope, %{field => visibility})
       refresh_comments(view, c, draft)
       assert has_element?(view, badge <> ".comment-add")
       assert :sys.get_state(view.pid).socket.assigns.desk_comments.open == %{}
+    end
+  end
+
+  for capped? <- [false, true] do
+    test "badge cache is limited to schema fields with cap=#{capped?}", c do
+      comment_schema!()
+      at = if unquote(capped?), do: seed_comment_cap(c), else: DateTime.utc_now()
+
+      insert_comment_rows(
+        c,
+        [
+          {"excerpt-root", %{}},
+          {"title-root", %{"fieldPath" => "title"}},
+          {"unknown-root", %{"fieldPath" => "removedField"}},
+          {"nested-root", %{"fieldPath" => "excerpt.nested"}}
+        ],
+        at
+      )
+
+      view = desk(c)
+
+      assert :sys.get_state(view.pid).socket.assigns.desk_comments.open == %{
+               "excerpt" => 1,
+               "title" => 1
+             }
+    end
+  end
+
+  for {field, visibility} <- [
+        {"state", %{"private" => true}},
+        {"parentCommentId", %{"visibility" => "owner_only"}}
+      ] do
+    test "a resolved draft and its reply stay out of Open when #{field} is redacted", c do
+      scope = [workspace_id: c.ws.id, project_id: c.project.id]
+      comment_schema!(scope, %{unquote(field) => unquote(Macro.escape(visibility))})
+      root = stored_comment!(c, "excerpt", "Published open root")
+      reply = stored_comment!(c, "excerpt", "Reply", parent: root)
+      draft = "drafts." <> root
+      insert_comment_rows(c, [{draft, %{"state" => "resolved", "message" => "Resolved draft"}}])
+      view = desk(c)
+      view |> element(@header_button) |> render_click()
+      path = assert_patch(view)
+      view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+      assert has_element?(view, ~s(#{@panel} [data-thread="#{root}"]), "Reply")
+
+      read_only_seat!(c)
+      render_patch(view, path)
+      view |> element(~s(#{@panel} [phx-value-status="open"])) |> render_click()
+
+      assert has_element?(view, "#field-comments-excerpt-button.comment-add")
+      comments = :sys.get_state(view.pid).socket.assigns.desk_comments
+      assert comments.open == %{}
+      refute Enum.any?(comments.threads, &(&1.state == "open"))
+      refute has_element?(view, ~s(#{@panel} [data-thread="#{root}"]))
+      refute has_element?(view, ~s(#{@panel} [data-thread="#{reply}"]))
+      assert comments.threads == []
     end
   end
 
@@ -479,6 +536,73 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     refute Map.has_key?(content, "state")
     assert state_of(elsewhere) == "open"
+  end
+
+  test "a status button refuses a root reparented or moved since the panel loaded", c do
+    comment_schema!()
+    reparented = stored_comment!(c, "excerpt", "Reparented")
+    moved = stored_comment!(c, "excerpt", "Moved")
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    insert_comment_rows(c, [
+      {"drafts." <> reparented, %{"parentCommentId" => moved}},
+      {"drafts." <> moved, %{"documentId" => c.id <> "-b"}}
+    ])
+
+    before = comment_rows()
+
+    for id <- [reparented, moved] do
+      resolve(view, id)
+      assert comment_rows() == before
+    end
+  end
+
+  test "a status button refuses a reparent between the comment read and patch", c do
+    comment_schema!()
+    root = stored_comment!(c, "excerpt", "Read before reparent")
+    parent = stored_comment!(c, "excerpt", "New parent")
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    {:ok, comment} = Content.get_document(root, "studioComment", "production")
+    handler = {__MODULE__, make_ref()}
+    test_pid = self()
+    view_pid = view.pid
+    reparented = Map.put(comment.content, "parentCommentId", parent)
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:barkpark, :repo, :query],
+        fn _, _, meta, _ ->
+          if self() == view_pid and meta[:source] == "documents" and root in (meta[:params] || []) do
+            :telemetry.detach(handler)
+
+            {1, _} =
+              Repo.update_all(from(d in Document, where: d.id == ^comment.id),
+                set: [content: reparented, rev: "concurrent-reparent"]
+              )
+
+            send(test_pid, :reparented)
+          end
+        end,
+        nil
+      )
+
+    try do
+      resolve(view, root)
+    after
+      :telemetry.detach(handler)
+    end
+
+    assert_received :reparented
+
+    assert {:ok, %{rev: "concurrent-reparent", content: ^reparented}} =
+             Content.get_document(root, "studioComment", "production")
+
+    assert_push_event(view, "desk:field-toast", %{title: "Could not update the comment"})
   end
 
   test "a downgraded token cannot resolve, re-open or send comments", c do

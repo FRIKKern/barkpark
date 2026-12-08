@@ -35,6 +35,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
   alias Barkpark.Content
   alias Barkpark.Content.DraftId
+  alias Barkpark.Content.FieldVisibility
   alias Barkpark.Content.Schema
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
@@ -44,6 +45,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
+  alias BarkparkWeb.StudioComponents.Editor
   alias Phoenix.LiveView.JS
 
   @type_name "studioComment"
@@ -52,6 +54,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @limit 1000
   @max_pages 5
   @max_posted_ids 50
+  @thread_defaults %{"parentCommentId" => nil, "state" => nil}
   # TanStack's mention: an @ before an email address (`comment-threads.ts`).
   @mention ~r/@([^\s@]+@[^\s@]+\.[^\s@.,;:!?)]+)/u
 
@@ -188,7 +191,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   end
 
   defp key(%{editing: {_dataset, _type, _id} = doc} = assigns) do
-    if scope = scope(assigns), do: {{scope, doc}, schema?(assigns), assigns[:desk_viewer]}
+    if scope = scope(assigns) do
+      {{scope, doc}, schema?(assigns), assigns[:desk_viewer], assigns[:editor_schema]}
+    end
   end
 
   defp key(_assigns), do: nil
@@ -231,7 +236,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       {key, %{key: key}} when not refresh? ->
         socket
 
-      {{target, _, _} = key, _} ->
+      {{target, _, _, _} = key, _} ->
         {socket, ids} =
           case socket.assigns[:desk_comment_posts] do
             {^target, ids} -> {socket, ids}
@@ -259,10 +264,14 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
   defp schema?(_assigns), do: false
 
-  defp read(_socket, {_target, false, _viewer} = key, _posted_ids),
+  defp read(_socket, {_target, false, _viewer, _editor_schema} = key, _posted_ids),
     do: %{key: key, on: false, open: %{}, threads: []}
 
-  defp read(socket, {{_scope, {dataset, type, id}}, true, viewer} = key, posted_ids) do
+  defp read(
+         socket,
+         {{_scope, {dataset, type, id}}, true, viewer, editor_schema} = key,
+         posted_ids
+       ) do
     document_id = DraftId.published_id(id)
     scope = ScopeHelpers.scope_opts(socket)
     scope = if viewer, do: Keyword.replace!(scope, :caller_context, viewer), else: scope
@@ -278,21 +287,35 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
       {rows, truncated} = comment_rows(dataset, opts, posted_ids)
 
-      threads =
-        rows
-        |> Enum.map(&ViewerClamp.for_viewer(&1, schema, viewer))
-        |> threads_of(type, document_id)
+      threads = threads_of(rows, type, document_id, schema, viewer)
+      field_names = badge_fields(editor_schema)
 
       open =
         case truncated do
-          :cap -> OpenCounts.count(@type_name, dataset, opts, schema, viewer)
-          nil -> threads |> Enum.filter(&(&1.state == "open")) |> Enum.frequencies_by(& &1.field)
+          :cap -> OpenCounts.count(@type_name, dataset, opts, schema, viewer, field_names)
+          nil -> open_badges(threads, MapSet.new(field_names))
         end
 
       %{key: key, on: true, open: open, threads: threads}
     else
       :error -> %{key: key, on: true, open: %{}, threads: []}
     end
+  end
+
+  # A badge can render on any tab, including on fields controlled by visibleWhen.
+  defp badge_fields(schema) do
+    fields =
+      for %{"name" => name} = field <- List.wrap(Map.get(schema || %{}, :fields)),
+          is_binary(name) and name not in ["", "title"],
+          not FieldVisibility.hidden?(field),
+          do: name
+
+    if Editor.title_input?(schema), do: ["title" | fields], else: fields
+  end
+
+  defp open_badges(threads, field_names) do
+    fields = for %{state: "open", field: field} <- threads, field in field_names, do: field
+    Enum.frequencies(fields)
   end
 
   defp comment_rows(dataset, opts, posted_ids) do
@@ -353,18 +376,21 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     do: Schema.get_schema_for_redaction(@type_name, dataset, scope)
 
   # The document's threads, oldest first, as TanStack's `threadsOf`: each
-  # root (no `parentCommentId`) on this document type with its replies. A
-  # root's state is open unless it says resolved.
-  defp threads_of(docs, type, document_id) do
+  # root (blank `parentCommentId`) on this document type with its replies.
+  defp threads_of(docs, type, document_id, schema, viewer) do
     comments =
       for doc <- docs,
-          c = doc.content || %{},
+          # Default before redaction so a missing legacy value stays distinct
+          # from a field the viewer cannot read.
+          doc = %{doc | content: Map.merge(@thread_defaults, doc.content || %{})},
+          %{content: c} = ViewerClamp.for_viewer(doc, schema, viewer),
           c["documentType"] == type and c["documentId"] == document_id,
+          Map.has_key?(c, "parentCommentId"),
           do: comment_of(doc.doc_id, c)
 
     replies = comments |> Enum.reject(&blank?(&1.parent)) |> Enum.group_by(& &1.parent)
 
-    for c <- comments, blank?(c.parent), is_binary(c.field) do
+    for c <- comments, blank?(c.parent), is_binary(c.field), c.state != :redacted do
       c
       |> Map.put(:state, if(c.state == "resolved", do: "resolved", else: "open"))
       |> Map.put(:replies, Map.get(replies, c.id, []))
@@ -376,7 +402,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
       id: DraftId.published_id(to_string(doc_id)),
       field: c["fieldPath"],
       parent: c["parentCommentId"],
-      state: c["state"],
+      state: Map.get(c, "state", :redacted),
       message: to_string(c["message"] || ""),
       author: c["authorEmail"],
       created_at: c["createdAt"]

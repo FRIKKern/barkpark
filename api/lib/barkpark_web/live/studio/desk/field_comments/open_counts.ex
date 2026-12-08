@@ -7,10 +7,11 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments.OpenCounts do
   alias Barkpark.Repo
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
-  @identity ~w(documentId documentType fieldPath)
-  @probe Map.new(@identity ++ ~w(state parentCommentId), &{&1, ""})
+  @probe Map.new(~w(documentId documentType fieldPath state parentCommentId), &{&1, ""})
 
-  def count(type, dataset, opts, schema, viewer) do
+  def count(_type, _dataset, _opts, _schema, _viewer, []), do: %{}
+
+  def count(type, dataset, opts, schema, viewer, field_names) do
     # Resolve scope, document filters and draft twins before testing whether
     # the visible row is an open root. Only the per-field totals leave SQL.
     ids = type |> Query.matched_query(dataset, opts) |> select([d], d.id)
@@ -21,6 +22,8 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments.OpenCounts do
       where: fragment("jsonb_typeof(?->'documentId') = 'string'", d.content),
       where: fragment("jsonb_typeof(?->'documentType') = 'string'", d.content),
       where: fragment("jsonb_typeof(?->'fieldPath') = 'string'", d.content),
+      where:
+        fragment("?->>'fieldPath' = ANY(?)", d.content, type(^field_names, {:array, :string})),
       where: ^open_root,
       group_by: fragment("?->>'fieldPath'", d.content),
       select: {fragment("?->>'fieldPath'", d.content), count()}
@@ -52,44 +55,40 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments.OpenCounts do
     ViewerClamp.for_viewer(%{content: @probe, owner_id: owner_id}, schema, viewer).content
   end
 
-  defp open_root(%{"documentId" => _, "documentType" => _, "fieldPath" => _} = readable, viewer) do
-    open =
-      if Map.has_key?(readable, "state") do
-        dynamic([d], fragment("?->'state' IS DISTINCT FROM '\"resolved\"'::jsonb", d.content))
-      else
-        dynamic(true)
-      end
-
+  defp open_root(
+         %{
+           "documentId" => _,
+           "documentType" => _,
+           "fieldPath" => _,
+           "state" => _,
+           "parentCommentId" => _
+         },
+         viewer
+       ) do
     root =
-      if Map.has_key?(readable, "parentCommentId") do
-        blank_parent =
-          dynamic(
-            [d],
-            fragment(
-              "coalesce(?->'parentCommentId', 'null'::jsonb) IN ('null'::jsonb, '\"\"'::jsonb)",
-              d.content
-            )
+      dynamic(
+        [d],
+        fragment("?->'state' IS DISTINCT FROM '\"resolved\"'::jsonb", d.content) and
+          fragment(
+            "coalesce(?->'parentCommentId', 'null'::jsonb) IN ('null'::jsonb, '\"\"'::jsonb)",
+            d.content
           )
+      )
 
-        if match?(%CallerContext{is_admin: false}, viewer) do
-          # ViewerClamp also removes ciphertext, independent of the schema.
-          dynamic(
-            [d],
-            ^blank_parent or
-              fragment(
-                "jsonb_typeof(?->'parentCommentId') = 'object' AND jsonb_exists(?->'parentCommentId', '_bpenc')",
-                d.content,
-                d.content
-              )
+    if match?(%CallerContext{is_admin: false}, viewer) do
+      # ViewerClamp removes ciphertext even when the schema allows the field.
+      dynamic(
+        [d],
+        ^root and
+          not fragment(
+            "coalesce(jsonb_typeof(?->'state') = 'object' AND jsonb_exists(?->'state', '_bpenc'), false)",
+            d.content,
+            d.content
           )
-        else
-          blank_parent
-        end
-      else
-        dynamic(true)
-      end
-
-    dynamic(^open and ^root)
+      )
+    else
+      root
+    end
   end
 
   defp open_root(_readable, _viewer), do: dynamic(false)
