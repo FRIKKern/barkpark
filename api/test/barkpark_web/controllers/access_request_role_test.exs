@@ -37,6 +37,7 @@ defmodule BarkparkWeb.AccessRequestRoleTest do
 
     %{
       ws: ws,
+      other: other,
       base: "/w/#{ws.slug}/p/#{project.slug}/v1",
       other_base: "/w/#{other.slug}/p/#{other_project.slug}/v1",
       admin: seated_token!(ws, "admin"),
@@ -208,26 +209,33 @@ defmodule BarkparkWeb.AccessRequestRoleTest do
 
   test "a seat changed after the ask: approve refuses and changes nothing", ctx do
     moved = user!(ctx.ws, "viewer")
-    gone = user!(ctx.ws, "viewer")
     moved_id = json_response(ask(moved, ctx.ws.slug, "member"), 202)["access_request"]["id"]
-    gone_id = json_response(ask(gone, ctx.ws.slug, "member"), 202)["access_request"]["id"]
 
     # Still below `member`, but not the role the request was judged against.
     {:ok, _} = Members.update_role(ctx.ws.id, %{type: :user, id: moved.user.id}, "contributor")
-    {:ok, _} = Members.remove_member(ctx.ws.id, %{type: :user, id: gone.user.id})
 
-    assert listed(ctx.admin, ctx.base) |> Enum.map(& &1["stale"]) == [true, true]
+    assert [%{"id" => ^moved_id, "stale" => true}] = listed(ctx.admin, ctx.base)
 
-    for id <- [moved_id, gone_id] do
-      assert json_response(approve(ctx.admin, ctx.base, id), 409)["error"]["code"] ==
-               "request_stale"
+    assert json_response(approve(ctx.admin, ctx.base, moved_id), 409)["error"]["code"] ==
+             "request_stale"
 
-      assert Repo.get!(AccessRequest, id).status == "pending"
-    end
-
+    assert Repo.get!(AccessRequest, moved_id).status == "pending"
     assert role_in(ctx.ws, moved) == "contributor"
-    assert role_in(ctx.ws, gone) == nil
     assert approved_audit(ctx.ws) == []
+  end
+
+  test "the members route closes the removed person's pending request in that workspace", ctx do
+    asker = user!(ctx.ws, nil)
+    id = json_response(ask(asker, ctx.ws.slug, nil), 202)["access_request"]["id"]
+    other_id = json_response(ask(asker, ctx.other.slug, nil), 202)["access_request"]["id"]
+    {:ok, _} = TenancyAuth.create_membership(ctx.ws.id, asker.user.id, "viewer", "user")
+
+    assert as(ctx.admin) |> delete("#{ctx.base}/members/#{asker.user.id}") |> json_response(200)
+    assert role_in(ctx.ws, asker) == nil
+
+    assert json_response(approve(ctx.admin, ctx.base, id), 404)["error"]["code"] == "not_found"
+    assert listed(ctx.admin, ctx.base) == []
+    assert [%{"id" => ^other_id}] = listed(ctx.other_admin, ctx.other_base)
   end
 
   test "same role as asked, but the seat changed since: re-seated, or A -> B -> A", ctx do
@@ -244,12 +252,13 @@ defmodule BarkparkWeb.AccessRequestRoleTest do
 
     # Both seats hold `viewer` again, the role each request recorded.
     assert role_in(ctx.ws, reseated) == "viewer" and role_in(ctx.ws, bounced) == "viewer"
-    assert listed(ctx.admin, ctx.base) |> Enum.map(& &1["stale"]) == [true, true]
+    assert [%{"id" => ^bounced_id, "stale" => true}] = listed(ctx.admin, ctx.base)
 
-    for id <- [reseated_id, bounced_id] do
-      assert json_response(approve(ctx.admin, ctx.base, id), 409)["error"]["code"] ==
-               "request_stale"
-    end
+    assert json_response(approve(ctx.admin, ctx.base, reseated_id), 404)["error"]["code"] ==
+             "not_found"
+
+    assert json_response(approve(ctx.admin, ctx.base, bounced_id), 409)["error"]["code"] ==
+             "request_stale"
 
     assert role_in(ctx.ws, reseated) == "viewer" and role_in(ctx.ws, bounced) == "viewer"
   end

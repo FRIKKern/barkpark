@@ -44,6 +44,9 @@ defmodule Barkpark.Tenancy.AccessRequests do
   Approve refuses a stale request, the admin list marks it `stale: true`, and
   asking again replaces it instead of answering the old row.
 
+  Removing a user's membership deletes their pending requests for that workspace
+  in the same transaction. Approving a deleted request answers `:not_found`.
+
   ## How a seat is made
 
   `approve/4` seats the user through `Members.add_user_member/4`, the path an
@@ -216,16 +219,45 @@ defmodule Barkpark.Tenancy.AccessRequests do
   end
 
   defp pending(user_id, slug) do
-    Repo.one(
-      from r in AccessRequest,
-        where: r.user_id == ^user_id and r.workspace_slug == ^slug and r.status == "pending"
-    )
+    Repo.one(from r in pending_for_user(user_id), where: r.workspace_slug == ^slug)
   end
 
-  defp pending_count(user_id) do
-    Repo.aggregate(
-      from(r in AccessRequest, where: r.user_id == ^user_id and r.status == "pending"),
-      :count
+  defp pending_count(user_id), do: Repo.aggregate(pending_for_user(user_id), :count)
+
+  defp pending_for_user(user_id) do
+    from r in AccessRequest, where: r.user_id == ^user_id and r.status == "pending"
+  end
+
+  @doc "Delete the user's pending requests in the given workspaces as part of seat removal."
+  @spec close_pending(binary(), [binary()]) :: :ok
+  def close_pending(user_id, workspace_ids) do
+    Repo.delete_all(from r in pending_for_user(user_id), where: r.workspace_id in ^workspace_ids)
+
+    :ok
+  end
+
+  @doc "Lock pending requests before a bulk seat removal, in the same order as approval."
+  @spec lock_pending_for_removal(binary(), Ecto.Queryable.t()) :: :ok
+  def lock_pending_for_removal(user_id, memberships) do
+    workspaces = from m in memberships, select: m.workspace_id
+
+    Repo.all(
+      from r in pending_for_user(user_id),
+        where: r.workspace_id in subquery(workspaces),
+        order_by: r.id,
+        lock: "FOR UPDATE",
+        select: r.id
+    )
+
+    :ok
+  end
+
+  @doc "Check for pending requests for existing workspaces outside the given set."
+  @spec pending_outside_workspaces?(binary(), [binary()]) :: boolean()
+  def pending_outside_workspaces?(user_id, workspace_ids) do
+    Repo.exists?(
+      from r in pending_for_user(user_id),
+        where: not is_nil(r.workspace_id) and r.workspace_id not in ^workspace_ids
     )
   end
 
