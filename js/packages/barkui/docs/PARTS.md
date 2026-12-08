@@ -460,12 +460,12 @@ grandparent and `type` at that point. During setup, UI SDK styles the input befo
 The check accepts that sequence if the input has never had a type, starts with an empty style and receives
 consecutive style writes immediately before it gets `type="range"` in the same delivery. A thumb input in a
 removed subtree keeps its former stage until the subtree is inserted again, even if a popover has already
-flushed the removal record. The check observes detached destinations before DOM insertions such as
-`append` and `insertBefore`. Those moves enter the same record queue as the style writes. A move into an
-unrelated detached slider ends the former stage's ownership, and styles held on return are checked in the
-stage the subtree enters. When UI SDK turns a slider, it changes the orientation before it finishes removing the
-old declarations. The check judges each changed declaration as it is written and checks the styles still on
-the slider's pieces when the browser delivers the records.
+flushed the removal record. The check observes detached destinations in light DOM and open shadow roots
+before DOM insertions such as `append` and `insertBefore`. Those moves enter the same record queue as the style
+writes. A move into an unrelated detached slider ends the former stage's ownership, and styles held on return
+are checked in the stage the subtree enters. When UI SDK turns a slider, it changes the orientation before it
+finishes removing the old declarations. The check judges each changed declaration as it is written and checks
+the styles still on the slider's pieces when the browser delivers the records.
 
 The check also judges styles on elements that hold a stage, up to and including the root element, because
 a stage inherits from them. When a stage arrives or an element in the document gains or changes a

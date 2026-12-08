@@ -376,7 +376,6 @@ export function placementWorld(lists, script, say, boxes, describe) {
   // A synchronous beforetoggle flush can take the removal record while the observer still sees the
   // detached subtree. Keep its former stage across flushes and clear it when the node is added again.
   const detachedParts = new WeakMap()
-  const detachedParents = new WeakSet()
   const rangeSetupWrites = (records, after) => {
     const setup = new Set()
     for (const [index, m] of records.entries()) {
@@ -453,7 +452,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
         const list = children.get(m.target)
         const { part, root } = ancestry(m.target, dom)
         // A parent watched only for detached insertions contributes links, so a move there ends the old stage ownership.
-        const inWatchedTree = root === document || detachedParts.has(root) || !detachedParents.has(m.target)
+        const inWatchedTree = root === document || detachedParts.has(root)
         for (const n of m.removedNodes) {
           list.delete(n)
           parents.set(n, null)
@@ -507,15 +506,35 @@ export function placementWorld(lists, script, say, boxes, describe) {
     }
   }
   const so = new MutationObserver(take)
+  const watchedRoots = new WeakSet()
+  const detachedParents = new WeakSet()
+  const detachedShadowRoots = new WeakSet()
+  const watchDetachedShadow = (root) => {
+    if (root?.mode !== 'open') return
+    if (!watchedRoots.has(root) && !detachedShadowRoots.has(root)) {
+      detachedShadowRoots.add(root)
+      so.observe(root, { childList: true, subtree: true })
+    }
+    // A nested root may have been attached since the last insertion.
+    for (const el of root.querySelectorAll('*')) watchDetachedShadow(el.shadowRoot)
+  }
   const watchDetachedParent = (parent) => {
-    // A shadow root has its own observation, which also watches attribute changes.
-    if (!(parent instanceof Node) || parent instanceof ShadowRoot || parent.isConnected ||
-        parent.ownerDocument !== document || detachedParents.has(parent)) return
-    detachedParents.add(parent)
+    if (!(parent instanceof Node) || parent.isConnected || parent.ownerDocument !== document) return
     // Put the otherwise unseen move in the same queue as the transient style writes.
-    so.observe(parent, { childList: true })
+    if (parent instanceof ShadowRoot) {
+      watchDetachedShadow(parent)
+      return
+    }
+    if (!detachedParents.has(parent)) {
+      detachedParents.add(parent)
+      so.observe(parent, { childList: true })
+    }
+    // The insertion event can name the host when the destination is inside its shadow tree.
+    watchDetachedShadow(parent.shadowRoot)
+    for (const el of parent.querySelectorAll?.('*') ?? []) watchDetachedShadow(el.shadowRoot)
   }
   const watch = (root) => {
+    watchedRoots.add(root)
     so.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true })
     root.addEventListener('beforetoggle', toggles, true)
   }

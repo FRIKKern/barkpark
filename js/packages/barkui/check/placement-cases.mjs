@@ -185,6 +185,52 @@ const rangePass = (id) => (p) => !has(`${inputName(id)} was given `)(p) && !has(
 const inputSlot = SLOTS.find((s) => s.at.endsWith('input[type="range"]'))
 const opaqueRangeFail = (id) => has(SLOT_VALUE(inputName(id), 'opacity', '1', inputSlot.slot, inputSlot.writes.find((w) => w.property === 'opacity')))
 
+const SHADOW_TRACK_CASES = ['slider', 'nested', 'append', 'before', 'light-hop', 'write-before', 'return-opaque']
+const DETACHED_DIALOG = `
+const host = document.createElement('div')
+const dialog = document.createElement('dialog')
+dialog.id = 'button-detached-shadow-dialog'
+host.attachShadow({ mode: 'open' }).append(dialog)
+`
+const SHADOW_TRACKS = SHADOW_TRACK_CASES.map((id) => rangeFixture(`shadow-${id}`)).join('\n')
+const SHADOW_MOVES = `
+const flash = root.querySelector('#button-flash')
+for (const id of ${JSON.stringify(SHADOW_TRACK_CASES)}) {
+  const range = root.querySelector('#button-range-shadow-' + id)
+  const track = range.closest('ui-slider-track'), slider = track.parentElement
+  const write = (value) => { range.setAttribute(S, 'opacity: ' + value); range.removeAttribute(S) }
+  const host = document.createElement('div')
+  let shadow = host.attachShadow({ mode: 'open' })
+  if (id === 'nested') {
+    const inner = document.createElement('div')
+    shadow.append(inner)
+    // The append reports the outer root or its host before the inner root exists.
+    shadow = inner.attachShadow({ mode: 'open' })
+  }
+  shadow.innerHTML = '<ui-slider></ui-slider>'
+  const otherSlider = shadow.firstElementChild
+  track.remove()
+  flash.showPopover()
+  if (id === 'write-before') write(0)
+  if (id === 'light-hop') {
+    const lightChild = host.appendChild(document.createElement('div'))
+    host.append(track)
+    lightChild.append(track)
+    write(0)
+  }
+  if (id === 'append') {
+    const detachedStage = document.createElement('div')
+    detachedStage.id = 'button-detached-shadow-stage'
+    detachedStage.dataset.part = 'button'
+    shadow.append(track, detachedStage)
+  } else if (id === 'before') otherSlider.before(track)
+  else otherSlider.append(track)
+  write(0)
+  slider.append(track)
+  if (id === 'return-opaque') write(1)
+  flash.hidePopover()
+}`
+
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
 async function noScriptStage() {
@@ -220,18 +266,19 @@ export const PLACEMENT_CASES = [
     plant: all(
       (d) => row(d, SELECT),
       (d) => json(d, (j) => ({ ...j, imports: [...j.imports, 'select'], layers: [SELECT_LAYER] })),
-      (d) => inDemo(d, `${S}\nroot.querySelector('#button-empty').setAttribute(S, '')`),
+      (d) => inDemo(d, `${S}\nroot.querySelector('#button-empty').setAttribute(S, '')\n${DETACHED_DIALOG}`),
       (d) => appendFileSync(join(d, 'press.mjs'), SELECT_STEPS),
     ),
     expect: each({
       'every press step passed, the select opened and closed among them': (p) => lights(p).pressed?.pass === true && (p?.parts?.button?.steps ?? []).length > 0,
       "no fail names a style attribute: the select's trigger, its box, or the empty one": (p) => !STYLE_FAIL.test(said(p)),
+      'a dialog in a detached shadow root stays out of the top-layer census': (p) => !said(p).includes('button-detached-shadow-dialog'),
     }),
   },
   {
     name: 'placement: what is not placement fails by name: an unlisted property beside a listed one, a box property off a box, an anchor name no box hangs from, a property held only while a box was open, a transition other than none on a box or none off one, and a value removed by a method from another window',
     only: ['pressed'],
-    plant: all((d) => row(d, PLACED), (d) => inDemo(d, WRITES)),
+    plant: all((d) => row(d, `${PLACED}\n${SHADOW_TRACKS}`), (d) => inDemo(d, `${WRITES}\n${SHADOW_MOVES}`)),
     expect: each({
       'opacity beside position on a box fails by opacity, and position passes': (p) => has(NOT_PLACEMENT('div#button-box "A box"', 'opacity'))(p) && !/div#button-box \\"A box\\" was given position/.test(said(p)),
       'top on an element that cannot open in the top layer fails by name': has(NOT_A_BOX('span#button-placed "Placed"', 'top')),
@@ -253,6 +300,14 @@ export const PLACEMENT_CASES = [
       'opacity: 1 fails with its value after the track returns from the other slider': opaqueRangeFail('track-detached-other-slider-return-opaque'),
       'opacity: 0 on the range input of a whole detached slider passes': rangePass('slider-detached'),
       'opacity: 1 on the range input of a whole detached slider fails with its value': opaqueRangeFail('slider-detached-opaque'),
+      'opacity on a track moved to a detached shadow slider passes': rangePass('shadow-slider'),
+      'opacity on a track moved to a nested shadow slider attached after the first parent notification passes': rangePass('shadow-nested'),
+      'opacity on a track appended directly to a detached shadow root passes': rangePass('shadow-append'),
+      'opacity on a track inserted before a child of a detached shadow root passes': rangePass('shadow-before'),
+      'opacity on a track moved within detached light DOM and then into the shadow slider passes': rangePass('shadow-light-hop'),
+      'opacity on the detached track before it moves into the shadow slider fails': rangeFail('shadow-write-before'),
+      'opacity: 1 after the track returns from the shadow slider fails with its value': opaqueRangeFail('shadow-return-opaque'),
+      'an unrelated stage inserted into a detached shadow root stays outside placement readings': (p) => !said(p).includes('button-detached-shadow-stage'),
     }),
   },
   {
