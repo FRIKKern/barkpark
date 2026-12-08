@@ -37,10 +37,10 @@ defmodule BarkparkWeb.ScimGroupsController do
 
   defp do_create(conn, org, params) do
     result =
-      Scim.group_transaction(org, fn ->
-        with {:ok, group} <- Scim.create_group(org, params),
-             %{unmatched: unmatched} <- apply_members(org, group, member_ids(params["members"])) do
-          {:ok, {group, Scim.group_member_ids(org, group), unmatched}}
+      Scim.group_transaction(org, fn scope ->
+        with {:ok, group} <- Scim.create_group(scope, params),
+             %{unmatched: unmatched} <- apply_members(scope, group, member_ids(params["members"])) do
+          {:ok, {group, Scim.group_member_ids(scope, group), unmatched}}
         end
       end)
 
@@ -142,13 +142,13 @@ defmodule BarkparkWeb.ScimGroupsController do
 
   defp apply_patch(conn, org, id, patch) do
     result =
-      Scim.group_transaction(org, fn ->
+      Scim.group_transaction(org, fn scope ->
         with %Scim.Group{} = group <- Scim.get_org_group(org, id),
              :ok <- ScimResponse.if_match(conn, ScimResponse.version(group.updated_at)),
-             {:ok, group, unmatched_whole} <- whole_resource(org, group, patch.whole_resource),
+             {:ok, group, unmatched_whole} <- whole_resource(scope, group, patch.whole_resource),
              unmatched_ops when is_list(unmatched_ops) <-
-               member_ops_outcome(org, group, patch.ops) do
-          members = Scim.group_member_ids(org, group)
+               member_ops_outcome(scope, group, patch.ops) do
+          members = Scim.group_member_ids(scope, group)
           {:ok, {group, members, Enum.uniq(unmatched_whole ++ unmatched_ops)}}
         else
           nil -> {:error, :not_found}
@@ -177,10 +177,10 @@ defmodule BarkparkWeb.ScimGroupsController do
     end
   end
 
-  defp whole_resource(_org, group, nil), do: {:ok, group, []}
+  defp whole_resource(_scope, group, nil), do: {:ok, group, []}
 
-  defp whole_resource(org, group, attrs) do
-    with {:ok, updated} <- Scim.update_group(org, group, attrs) do
+  defp whole_resource(scope, group, attrs) do
+    with {:ok, updated} <- Scim.update_group(scope.organization, group, attrs) do
       # A path-less replace only reconciles members when it names that field.
       case Map.fetch(attrs, "members") do
         :error ->
@@ -188,7 +188,7 @@ defmodule BarkparkWeb.ScimGroupsController do
 
         {:ok, members} ->
           with {:ok, %{unmatched: unmatched}} <-
-                 Scim.replace_group_members(org, updated, member_ids(members)) do
+                 Scim.replace_group_members(scope, updated, member_ids(members)) do
             {:ok, updated, unmatched}
           end
       end
@@ -196,12 +196,12 @@ defmodule BarkparkWeb.ScimGroupsController do
   end
 
   # Collect unmatched IDs for the receipt and stop if the roster refuses a change.
-  defp member_ops_outcome(org, group, ops) do
+  defp member_ops_outcome(scope, group, ops) do
     Enum.reduce_while(member_ops(ops), [], fn {op, uid}, miss ->
       result =
         case op do
-          :add -> Scim.add_group_member(org, group, uid)
-          :remove -> Scim.remove_group_member(org, group, uid)
+          :add -> Scim.add_group_member(scope, group, uid)
+          :remove -> Scim.remove_group_member(scope, group, uid)
         end
 
       case result do
@@ -224,30 +224,38 @@ defmodule BarkparkWeb.ScimGroupsController do
   end
 
   defp do_replace(conn, org, id, params) do
-    case Scim.get_org_group(org, id) do
-      nil ->
+    result =
+      Scim.group_transaction(org, fn scope ->
+        with %Scim.Group{} = group <- Scim.get_org_group(org, id),
+             :ok <- ScimResponse.if_match(conn, ScimResponse.version(group.updated_at)),
+             {:ok, updated} <- Scim.update_group(org, group, params),
+             {:ok, %{unmatched: unmatched}} <-
+               Scim.replace_group_members(scope, updated, member_ids(params["members"])) do
+          {:ok, {updated, Scim.group_member_ids(scope, updated), unmatched}}
+        else
+          nil -> {:error, :not_found}
+          :precondition_failed -> {:error, :precondition_failed}
+          {:error, _} = error -> error
+        end
+      end)
+
+    case result do
+      {:ok, {updated, members, unmatched}} ->
+        conn
+        |> ScimResponse.with_etag(ScimResponse.version(updated.updated_at))
+        |> json(render_group(conn, updated, members, unmatched))
+
+      {:error, :not_found} ->
         ScimResponse.error(conn, 404, "group not found in this organization")
 
-      group ->
-        with_precondition(conn, group, fn conn ->
-          case Scim.update_group(org, group, params) do
-            {:ok, updated} ->
-              case Scim.replace_group_members(org, updated, member_ids(params["members"])) do
-                {:ok, %{unmatched: unmatched}} ->
-                  conn
-                  |> ScimResponse.with_etag(ScimResponse.version(updated.updated_at))
-                  |> json(
-                    render_group(conn, updated, Scim.group_member_ids(org, updated), unmatched)
-                  )
+      {:error, :precondition_failed} ->
+        ScimResponse.error(conn, 412, "resource version mismatch (If-Match)")
 
-                {:error, :invalid_role} ->
-                  invalid_role_error(conn)
-              end
+      {:error, reason} when reason in [:invalid_role, :rollback] ->
+        invalid_role_error(conn)
 
-            {:error, %Ecto.Changeset{} = cs} ->
-              changeset_error(conn, cs)
-          end
-        end)
+      {:error, %Ecto.Changeset{} = cs} ->
+        changeset_error(conn, cs)
     end
   end
 
@@ -282,9 +290,9 @@ defmodule BarkparkWeb.ScimGroupsController do
   # ── helpers ────────────────────────────────────────────────────────────────
 
   # Collect unmatched IDs for the receipt and stop if the roster refuses a grant.
-  defp apply_members(org, group, ids) do
+  defp apply_members(scope, group, ids) do
     Enum.reduce_while(ids, %{granted: 0, unmatched: []}, fn id, acc ->
-      case Scim.add_group_member(org, group, id) do
+      case Scim.add_group_member(scope, group, id) do
         {:ok, _n} -> {:cont, %{acc | granted: acc.granted + 1}}
         {:error, :no_membership} -> {:cont, %{acc | unmatched: acc.unmatched ++ [id]}}
         {:error, :invalid_role} -> {:halt, {:error, :invalid_role}}

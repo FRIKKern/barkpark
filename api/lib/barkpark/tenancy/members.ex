@@ -363,9 +363,11 @@ defmodule Barkpark.Tenancy.Members do
   @spec accept_invitation(binary(), binary()) :: {:ok, member_row()} | {:error, term()}
   def accept_invitation(user_id, invitation_id) do
     Repo.transaction(fn ->
+      # Seat creation can lock the user. Do it before deleting the invitation
+      # so a hard deprovision can cascade in the same order.
       with %Invitation{user_id: ^user_id} = i <- get_invitation(invitation_id),
-           {:ok, _} <- Repo.delete(i),
-           {:ok, membership} <- accept_seat(i) do
+           {:ok, membership} <- accept_seat(i),
+           {:ok, _} <- Repo.delete(i) do
         membership
       else
         {:error, reason} -> Repo.rollback(reason)

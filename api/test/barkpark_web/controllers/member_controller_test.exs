@@ -942,11 +942,18 @@ defmodule BarkparkWeb.MemberControllerTest do
     end
   end
 
-  # Seats `n` principals directly. Returns their principal ids.
+  # Seed legacy user seats whose users no longer exist, and return their IDs.
   defp seat_principals!(ws, n) do
     for _ <- 1..n do
       id = Ecto.UUID.generate()
-      {:ok, _} = TenancyAuth.create_membership(ws.id, id, "member", "user")
+
+      Repo.insert!(%Membership{
+        workspace_id: ws.id,
+        principal_id: id,
+        principal_type: "user",
+        role: "member"
+      })
+
       id
     end
   end

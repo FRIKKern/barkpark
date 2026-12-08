@@ -16,13 +16,14 @@ defmodule BarkparkWeb.AccessRequestTest do
   import Barkpark.TenancyFixtures
   import Ecto.Query
 
-  alias Barkpark.{Accounts, Auth, Repo, Tenancy}
+  alias Barkpark.{Accounts, Auth, Repo}
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Audit.Event
   alias Barkpark.Tenancy.AccessRequest
   alias Barkpark.Tenancy.AccessRequests
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Members
+  alias Barkpark.Tenancy.Workspace
 
   @admin_perms ["read", "write", "admin"]
 
@@ -152,17 +153,32 @@ defmodule BarkparkWeb.AccessRequestTest do
   end
 
   test "approval takes both audit chains before locking a request it will reclaim", ctx do
-    id = json_response(ask(ctx.asker, ctx.ws.slug), 202)["access_request"]["id"]
+    Repo.update_all(from(w in Workspace, where: w.is_default), set: [is_default: false])
+
+    default =
+      Repo.insert!(%Workspace{
+        id: "00000000-0000-4000-8000-000000000004",
+        name: "Approval default",
+        slug: "approval-default",
+        is_default: true
+      })
+
+    workspace =
+      Repo.insert!(%Workspace{
+        id: "00000000-0000-4000-8000-000000000006",
+        name: "Approval workspace",
+        slug: "approval-workspace"
+      })
+
+    project = create_project!(workspace)
+    base = "/w/#{workspace.slug}/p/#{project.slug}/v1"
+    admin = seated_token!(workspace, "admin")
+    id = json_response(ask(ctx.asker, workspace.slug), 202)["access_request"]["id"]
     user = ctx.asker.user |> Ecto.Changeset.change(confirmed_at: nil) |> Repo.update!()
 
-    global_scope =
-      case Tenancy.get_default_workspace() do
-        %{id: default_id} -> default_id
-        nil -> "\x00global"
-      end
-
-    global_key = :erlang.crc32("barkpark.audit.chain:" <> global_scope)
-    workspace_key = :erlang.crc32("barkpark.audit.chain:" <> ctx.ws.id)
+    global_key = :erlang.crc32("barkpark.audit.chain:" <> default.id)
+    workspace_key = :erlang.crc32("barkpark.audit.chain:" <> workspace.id)
+    assert workspace_key < global_key
     trace = {__MODULE__, make_ref()}
 
     :ok =
@@ -187,7 +203,7 @@ defmodule BarkparkWeb.AccessRequestTest do
       )
 
     try do
-      assert json_response(approve(ctx.admin, ctx.base, id, "member"), 200)
+      assert json_response(approve(admin, base, id, "member"), 200)
     after
       :telemetry.detach(trace)
     end

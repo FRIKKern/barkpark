@@ -257,8 +257,30 @@ defmodule Barkpark.Tenancy.Auth do
       },
       valid_role_names(workspace_id)
     )
-    |> Repo.insert()
+    |> insert_membership()
   end
+
+  defp insert_membership(%Ecto.Changeset{valid?: true, changes: %{principal_type: "user"}} = cs) do
+    user_id = Ecto.Changeset.get_field(cs, :principal_id)
+
+    # Seats have a polymorphic principal ID. Hold the same lock a user
+    # foreign key would take until the insert commits.
+    {:ok, result} =
+      Repo.transaction(fn ->
+        if Barkpark.Accounts.lock_user_for_reference(user_id) do
+          Repo.insert(cs, mode: :savepoint)
+        else
+          {:error,
+           cs
+           |> Ecto.Changeset.add_error(:principal_id, "does not exist")
+           |> Map.put(:action, :insert)}
+        end
+      end)
+
+    result
+  end
+
+  defp insert_membership(changeset), do: Repo.insert(changeset)
 
   @doc """
   The role names accepted for a membership in this workspace: the built-ins

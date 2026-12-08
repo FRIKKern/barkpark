@@ -22,6 +22,16 @@ defmodule Barkpark.Scim do
 
   @provision_role "member"
 
+  defmodule GroupScope do
+    @moduledoc false
+    @enforce_keys [:organization, :workspace_ids]
+    defstruct [:organization, :workspace_ids]
+
+    @type t :: %__MODULE__{organization: Organization.t(), workspace_ids: [binary()]}
+  end
+
+  @type group_scope :: Organization.t() | GroupScope.t()
+
   # ── Tokens ───────────────────────────────────────────────────────────────
 
   @doc "Active SCIM tokens for an org (metadata only — never the secret)."
@@ -206,6 +216,12 @@ defmodule Barkpark.Scim do
       # or requests. Take the same locks before deprovision can delete either.
       Audit.lock_chains!([nil | ws_ids])
 
+      # Seat and request creation take a key-share lock on the user. Wait for
+      # them before touching their rows, then recheck for outside references.
+      user_locked =
+        hard_requested and
+          Repo.exists?(from u in User, where: u.id == ^user.id, lock: "FOR UPDATE")
+
       {:ok, sessions_revoked} = Accounts.revoke_all_user_sessions(user)
 
       {:ok, {dropped, _}} =
@@ -214,7 +230,7 @@ defmodule Barkpark.Scim do
           from(m in Membership, where: m.workspace_id in ^ws_ids)
         )
 
-      hard = hard_requested and hard_delete_allowed?(user, ws_ids)
+      hard = user_locked and hard_delete_allowed?(user, ws_ids)
 
       # BEFORE the hard-delete nilifies owner_user_id (FK on_delete: :nilify_all).
       # Soft: org-scoped (+ NULL-workspace fail-closed). Hard: global — see
@@ -242,9 +258,6 @@ defmodule Barkpark.Scim do
   end
 
   defp hard_delete_allowed?(%User{id: user_id} = user, ws_ids) do
-    # Lock the foreign key target so a new request cannot race the cascade.
-    Repo.one!(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE", select: u.id)
-
     not seated_outside?(user, ws_ids) and
       not AccessRequests.pending_outside_workspaces?(user_id, ws_ids)
   end
@@ -456,16 +469,20 @@ defmodule Barkpark.Scim do
   a known role — a built-in (owner/admin/member) or a custom role defined for
   the org (or globally). Returns `{:error, :unknown_role}` otherwise.
   """
-  @spec create_group(Organization.t(), map()) ::
+  @spec create_group(group_scope(), map()) ::
           {:ok, Group.t()} | {:error, term()}
   def create_group(%Organization{} = org, attrs) do
+    create_group(group_scope(org), attrs)
+  end
+
+  def create_group(%GroupScope{organization: org, workspace_ids: ws_ids}, attrs) do
     role_name = attrs["role"] || attrs["displayName"]
 
     cond do
       not (is_binary(attrs["displayName"]) and attrs["displayName"] != "") ->
         {:error, :missing_display_name}
 
-      not known_role?(org, role_name) ->
+      not known_role?(ws_ids, role_name) ->
         {:error, :unknown_role}
 
       true ->
@@ -538,15 +555,18 @@ defmodule Barkpark.Scim do
     |> Repo.update()
   end
 
-  @doc "Run a group mutation with the global and organization workspace audit locks held."
-  @spec group_transaction(Organization.t(), (-> {:ok, term()} | {:error, term()})) ::
+  @doc "Run a group mutation against one snapshot of the organization's workspace IDs."
+  @spec group_transaction(Organization.t(), (GroupScope.t() -> {:ok, term()} | {:error, term()})) ::
           {:ok, term()} | {:error, term()}
   def group_transaction(%Organization{} = org, fun) do
     Repo.transact(fn ->
-      Audit.lock_chains!([nil | workspace_ids(org)])
-      fun.()
+      scope = group_scope(org)
+      Audit.lock_chains!([nil | scope.workspace_ids])
+      fun.(scope)
     end)
   end
+
+  defp group_scope(org), do: %GroupScope{organization: org, workspace_ids: workspace_ids(org)}
 
   @doc """
   Reconcile a group's membership to EXACTLY `user_ids` (SCIM `PUT` members
@@ -566,36 +586,39 @@ defmodule Barkpark.Scim do
   Returns `{:error, :invalid_role}` — with NO writes applied — when the
   roster refuses a role change in any workspace.
   """
-  @spec replace_group_members(Organization.t(), Group.t(), [binary()]) ::
+  @spec replace_group_members(group_scope(), Group.t(), [binary()]) ::
           {:ok, %{added: non_neg_integer(), removed: non_neg_integer(), unmatched: [binary()]}}
           | {:error, :invalid_role}
   def replace_group_members(%Organization{} = org, %Group{} = group, user_ids)
       when is_list(user_ids) do
-    group_transaction(org, fn ->
-      {valid, malformed} = Enum.split_with(user_ids, &(Repo.uuid_or_nil(&1) != nil))
-      desired = valid |> Enum.map(&Repo.uuid_or_nil/1) |> MapSet.new()
-      current = group_member_ids(org, group)
+    group_transaction(org, &replace_group_members(&1, group, user_ids))
+  end
 
-      {added, unmatched} =
-        Enum.reduce(MapSet.difference(desired, current), {0, malformed}, fn uid, {n, miss} ->
-          case add_group_member(org, group, uid) do
-            {:ok, _} -> {n + 1, miss}
-            {:error, :no_membership} -> {n, miss ++ [uid]}
-            {:error, :invalid_role} -> Repo.rollback(:invalid_role)
-          end
-        end)
+  def replace_group_members(%GroupScope{} = scope, %Group{} = group, user_ids)
+      when is_list(user_ids) do
+    {valid, malformed} = Enum.split_with(user_ids, &(Repo.uuid_or_nil(&1) != nil))
+    desired = valid |> Enum.map(&Repo.uuid_or_nil/1) |> MapSet.new()
+    current = group_member_ids(scope, group)
 
-      removed =
-        Enum.reduce(MapSet.difference(current, desired), 0, fn uid, n ->
-          case remove_group_member(org, group, uid) do
-            {:ok, _} -> n + 1
-            {:error, :no_membership} -> n
-            {:error, :invalid_role} -> Repo.rollback(:invalid_role)
-          end
-        end)
+    {added, unmatched} =
+      Enum.reduce(MapSet.difference(desired, current), {0, malformed}, fn uid, {n, miss} ->
+        case add_group_member(scope, group, uid) do
+          {:ok, _} -> {n + 1, miss}
+          {:error, :no_membership} -> {n, miss ++ [uid]}
+          {:error, :invalid_role} -> Repo.rollback(:invalid_role)
+        end
+      end)
 
-      {:ok, %{added: added, removed: removed, unmatched: unmatched}}
-    end)
+    removed =
+      Enum.reduce(MapSet.difference(current, desired), 0, fn uid, n ->
+        case remove_group_member(scope, group, uid) do
+          {:ok, _} -> n + 1
+          {:error, :no_membership} -> n
+          {:error, :invalid_role} -> Repo.rollback(:invalid_role)
+        end
+      end)
+
+    {:ok, %{added: added, removed: removed, unmatched: unmatched}}
   end
 
   @doc """
@@ -604,10 +627,12 @@ defmodule Barkpark.Scim do
   must be computed from this, never from the request body or from a group
   struct read before the write.
   """
-  @spec group_member_ids(Organization.t(), Group.t()) :: MapSet.t(binary())
-  def group_member_ids(%Organization{} = org, %Group{role_name: role_name}) do
-    ws_ids = workspace_ids(org)
+  @spec group_member_ids(group_scope(), Group.t()) :: MapSet.t(binary())
+  def group_member_ids(%Organization{} = org, %Group{} = group) do
+    group_member_ids(group_scope(org), group)
+  end
 
+  def group_member_ids(%GroupScope{workspace_ids: ws_ids}, %Group{role_name: role_name}) do
     from(m in Membership,
       where: m.principal_type == "user" and m.workspace_id in ^ws_ids and m.role == ^role_name,
       select: m.principal_id,
@@ -690,11 +715,15 @@ defmodule Barkpark.Scim do
   `{:error, :invalid_role}` and rolls back the grant. An invalid user ID or an
   ID with no matching seat in the organization returns `{:error, :no_membership}`.
   """
-  @spec add_group_member(Organization.t(), Group.t(), binary()) ::
+  @spec add_group_member(group_scope(), Group.t(), binary()) ::
           {:ok, pos_integer()} | {:error, :no_membership | :invalid_role}
   def add_group_member(%Organization{} = org, %Group{} = group, user_id) do
+    group_transaction(org, &add_group_member(&1, group, user_id))
+  end
+
+  def add_group_member(%GroupScope{organization: org} = scope, %Group{} = group, user_id) do
     with user_id when not is_nil(user_id) <- Repo.uuid_or_nil(user_id),
-         {:ok, n} when n > 0 <- set_member_role(org, user_id, group.role_name) do
+         {:ok, n} when n > 0 <- set_member_role(scope, user_id, group.role_name) do
       audit_group(org, user_id, group, "group_member_added", group.role_name)
       {:ok, n}
     else
@@ -710,11 +739,15 @@ defmodule Barkpark.Scim do
   Returns the same outcomes as `add_group_member/3`. Revoking a grant can
   be refused when the change would demote a workspace's last owner.
   """
-  @spec remove_group_member(Organization.t(), Group.t(), binary()) ::
+  @spec remove_group_member(group_scope(), Group.t(), binary()) ::
           {:ok, pos_integer()} | {:error, :no_membership | :invalid_role}
   def remove_group_member(%Organization{} = org, %Group{} = group, user_id) do
+    group_transaction(org, &remove_group_member(&1, group, user_id))
+  end
+
+  def remove_group_member(%GroupScope{organization: org} = scope, %Group{} = group, user_id) do
     with user_id when not is_nil(user_id) <- Repo.uuid_or_nil(user_id),
-         {:ok, n} when n > 0 <- set_member_role(org, user_id, @provision_role) do
+         {:ok, n} when n > 0 <- set_member_role(scope, user_id, @provision_role) do
       audit_group(org, user_id, group, "group_member_removed", @provision_role)
       {:ok, n}
     else
@@ -723,40 +756,33 @@ defmodule Barkpark.Scim do
     end
   end
 
-  # Apply the roster checks in every workspace the user is seated in. A
-  # refusal rolls back this user's changes and audits across the organization.
-  defp set_member_role(org, user_id, role_name) do
-    Repo.transaction(fn ->
-      ws_ids = workspace_ids(org)
+  # Use only the IDs covered by the transaction's audit locks. A newly
+  # attached workspace may sort ahead of a chain we already hold.
+  defp set_member_role(%GroupScope{organization: org, workspace_ids: ws_ids}, user_id, role_name) do
+    seated_workspaces =
+      Repo.all(
+        from m in Membership,
+          where:
+            m.principal_type == "user" and m.principal_id == ^user_id and
+              m.workspace_id in ^ws_ids,
+          order_by: m.workspace_id,
+          select: m.workspace_id
+      )
 
-      seated_workspaces =
-        Repo.all(
-          from m in Membership,
-            where:
-              m.principal_type == "user" and m.principal_id == ^user_id and
-                m.workspace_id in ^ws_ids,
-            order_by: m.workspace_id,
-            select: m.workspace_id
-        )
+    principal = %{type: :user, id: user_id}
 
-      Audit.lock_chains!(seated_workspaces)
-      principal = %{type: :user, id: user_id}
-
-      Enum.reduce(seated_workspaces, 0, fn ws_id, n ->
-        case Members.update_role(ws_id, principal, role_name, audit_actor: {"scim", org.id}) do
-          {:ok, _} -> n + 1
-          {:error, :not_found} -> n
-          {:error, _} -> Repo.rollback(:invalid_role)
-        end
-      end)
+    Enum.reduce_while(seated_workspaces, {:ok, 0}, fn ws_id, {:ok, n} ->
+      case Members.update_role(ws_id, principal, role_name, audit_actor: {"scim", org.id}) do
+        {:ok, _} -> {:cont, {:ok, n + 1}}
+        {:error, :not_found} -> {:cont, {:ok, n}}
+        {:error, _} -> {:halt, {:error, :invalid_role}}
+      end
     end)
   end
 
   # A role name is known if it's a built-in or a Role row that's global or
   # scoped to one of the org's workspaces (roles are workspace-scoped).
-  defp known_role?(org, role_name) when is_binary(role_name) do
-    ws_ids = workspace_ids(org)
-
+  defp known_role?(ws_ids, role_name) when is_binary(role_name) do
     role_name in Membership.roles() or
       Repo.exists?(
         from r in Role,

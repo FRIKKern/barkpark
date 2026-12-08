@@ -52,6 +52,12 @@ defmodule Barkpark.Accounts do
   def get_user_by_email(email) when is_binary(email),
     do: Repo.get_by(User, email: String.downcase(email))
 
+  @doc "Lock an existing user against deletion for the caller's transaction."
+  @spec lock_user_for_reference(binary()) :: boolean()
+  def lock_user_for_reference(user_id) do
+    Repo.exists?(from u in User, where: u.id == ^user_id, lock: "FOR KEY SHARE")
+  end
+
   @doc """
   Workspace-scoped recipient-email typeahead for the Share-access sheet. Returns
   up to `opts[:limit]` (default 8) member emails whose address begins with

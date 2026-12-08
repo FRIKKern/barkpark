@@ -2094,45 +2094,23 @@ defmodule PDS.Census do
 
   # ---------------------------------------------------------- population roster
   #
-  # THE BLIND-SPOT BLOCK USED TO BE THREE SUBSTRING TOTALS (PDS-D524). A total names
-  # nobody; this names EIGHT sites outside the `ok: true` lens that report success without
-  # a read, each with a verdict from the SAME vocabulary the register uses. It is DISJOINT
-  # from the 91 BY SITE, and the distinction matters: zero register keys live in
-  # scim_groups / scim_users / session_controller / chat_controller / chat_host_controller,
-  # and the ONE shared FILE is pulse_controller.ex, where the register holds create/2 (:58)
-  # and this roster names preflight/2 (:93) — a different function. Re-derived here rather
-  # than asserted: `cut -f1 keys.tsv | sort -u | grep -E 'scim|session|chat|pulse'` returns
-  # pulse_controller.ex and nothing else.
+  # The roster names receipts outside the `ok: true` register and uses its verdict
+  # vocabulary (PDS-D524). The populations are disjoint by site. Their one shared
+  # file is pulse_controller.ex, for create/2 in the register and preflight/2 here.
   #
-  # EVERY ROW IS ANCHORED ON A LITERAL, NEVER A LINE NUMBER, and the arm asserts
-  # EXISTENCE, NEVER A COUNT. Measured over 80 api/lib commits across 9 days the three
-  # substring totals moved 7 times (~once per 11 commits, twice on ONE day) and the movers
-  # were a papers fence, a credential-scope security fix and a chat-wire feature — a count
-  # arm would have redded on unrelated work every week. The roster literals had ZERO drift
-  # across all 80.
+  # ROSTER-ANCHORS-EXIST checks for each literal. Over 80 api/lib commits in nine
+  # days, the prior substring totals moved seven times and the literals stayed fixed.
   #
   # THE TEN "CLASS D" DELETE/REVOKE ECHO SITES ARE NOT ROSTERED (PDS-D523). Every one
   # bottoms out in Repo.delete(_, stale_error_field: :id), Repo.update/1 on one fetched
   # row, or Repo.rollback — they are FALSE ACCUSATIONS, and a roster that carries them
   # would be the over-claiming this census exists to find, pointed the other way.
   #
-  # THOSE TWO ROWS WENT STALE EXACTLY AS PREDICTED, AND THE ARM THAT CATCHES IT NOW EXISTS
-  # (PDS wave 39). The previous text of this block ended "So the ANCHOR arm cannot catch
-  # the staleness; nothing here can." The first half still holds — ROSTER-ANCHORS-EXIST
-  # asserts the LITERAL still occurs, and fbc6b80a1 (#8993) repaired both callees while
-  # both literals survived byte-for-byte, so that arm printed PASS over two verdicts that
-  # had become FALSE. The second half is now wrong, and ROSTER-VERDICT-FRESH is what makes
-  # it wrong: every row records the ENCLOSING def it was judged against, as `anchor_mfa`
-  # (module.name/arity) and `def_fp` (the same total-meta-drop/phash2 fingerprint the
-  # register keys on, taken over that def's head+body). Either one moving DEMOTES the row
-  # to UNJUDGED AT PRINT TIME and reds the arm. Nothing here rewrites a verdict in this
-  # file — no script ever writes a verdict — so the demotion arrives as a diff-free fact
-  # and a human re-derives the row.
-  #
-  # BOTH GRANULARITIES, BECAUSE EACH IS BLIND WHERE THE OTHER SEES. `def_fp` catches the
-  # case that OCCURRED — the body changed under a stable name — and is blind to a
-  # body-identical RENAME. `anchor_mfa` catches the rename and is blind to a body edit
-  # under a stable name. Neither alone is the arm.
+  # In PDS wave 39, fbc6b80a1 (#8993) repaired two callees while both literals
+  # survived and their verdicts became stale. ROSTER-VERDICT-FRESH checks the
+  # enclosing `anchor_mfa` (module.name/arity) for renames and `def_fp` (the
+  # metadata-free phash2 of the head and body) for edits. Either change prints
+  # UNJUDGED and fails the check until a human re-derives the row.
   #
   # THE ARM HAS NOW FIRED ON UNSEEN WORK, WHICH IS THE POINT (ct-bl-plan-paper-parity).
   # It was shipped against a staleness already known; the ChatController.approval/2 row is
@@ -2195,45 +2173,45 @@ defmodule PDS.Census do
       note: "A PURE DELEGATE, AND THAT IS THE WHOLE ROW. `def replace(conn, params), do: update(conn, params)` renders nothing of its own: PUT /scim/v2/Users/:id reaches the receipt the row above judges. IT IS STILL CARRIED SEPARATELY rather than folded into that row, because @roster disposes BY DEF and the routed member is keyed on the :replace action — folding it would leave the PUT arrival undisposed. WHY UNJUDGED AND NOT PROVEN: the committed PUT cases (`a stale If-Match on PUT -> 412`, `a matching If-Match on PUT proceeds -> 200`) drive the route and assert the STATUS and the precondition, and neither reads a stored row back, so the end_to_end falsifier would refuse this row on its own citation. The delegate is judged as far as it goes and no further, and the gap is this sentence rather than a silence."},
     %{
       path: "api/lib/barkpark_web/controllers/scim_groups_controller.ex",
-      literal: "with {:ok, group} <- Scim.create_group(org, params),",
+      literal: "with {:ok, group} <- Scim.create_group(scope, params),",
       anchor_mfa: "BarkparkWeb.ScimGroupsController.do_create/3",
-      def_fp: "91003370",
-      callee_fp: "38670718",
+      def_fp: "94065126",
+      callee_fp: "99931070",
       verdict: "PROVEN",
       basis: :end_to_end,
       evidence:
         {"api/test/barkpark_web/controllers/scim_groups_controller_test.exs",
          "test \"cross-org: a token for org A cannot grant membership to a user in org B\" do"},
       note:
-        "RE-DERIVED on task-b8623182156772ad R2. The group and its initial grants commit together, and the 201 renders members read in that transaction. A sole-owner refusal rolls back the group, grants and audit rows. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): SCIM grants now go through Members.update_role/4, which records workspace role changes. The one-hop invalid_role_error/1 now describes a roster refusal that can also protect the last owner. callee_fp 60389870 -> 28645052, read off the census's ROSTER-VERDICT-FRESH line. The 201 still renders the stored members and the cross-org case still checks the response and stored roles. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is UNCHANGED and the citation is unchanged: that commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_create/3` ON PURPOSE, NOT TO SILENCE THE ARM: `create/2` is now a four-line bound check that delegates, and the receipt this row judges lives entirely in `do_create/3`. Anchoring def_fp on the wrapper would leave a DEAD DETECTOR — every future edit to the rendering would move no byte inside `create/2` and this row would print fresh through it. The routed member `post /scim/v2/Groups -> create` stays disposed because roster_functions/2 resolves the LITERAL to its containing def and disposition is REACHABILITY (`create/2` calls `do_create/3`), not def equality. THE 201 ANSWERS OVER THE RECONCILIATION IT PERFORMED, NOT OVER THE REQUEST. The success response takes the group returned by Scim.create_group/2 and the stored member list read by Scim.group_member_ids/2, and the `unmatched` set names the member ids the write refused — so a request member that matched nobody comes back as `unmatchedMembers`, never as a granted member. The cited case drives the cross-org shape where that distinction is load-bearing and asserts BOTH the receipt and the untouched stored rows."
+        "R3: Create reads roles and applies grants against the workspace IDs whose audit chains it locked. RE-DERIVED on task-b8623182156772ad R2. The group and its initial grants commit together, and the 201 renders members read in that transaction. A sole-owner refusal rolls back the group, grants and audit rows. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): SCIM grants now go through Members.update_role/4, which records workspace role changes. The one-hop invalid_role_error/1 now describes a roster refusal that can also protect the last owner. callee_fp 60389870 -> 28645052, read off the census's ROSTER-VERDICT-FRESH line. The 201 still renders the stored members and the cross-org case still checks the response and stored roles. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is UNCHANGED and the citation is unchanged: that commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_create/3` ON PURPOSE, NOT TO SILENCE THE ARM: `create/2` is now a four-line bound check that delegates, and the receipt this row judges lives entirely in `do_create/3`. Anchoring def_fp on the wrapper would leave a DEAD DETECTOR — every future edit to the rendering would move no byte inside `create/2` and this row would print fresh through it. The routed member `post /scim/v2/Groups -> create` stays disposed because roster_functions/2 resolves the LITERAL to its containing def and disposition is REACHABILITY (`create/2` calls `do_create/3`), not def equality. THE 201 ANSWERS OVER THE RECONCILIATION IT PERFORMED, NOT OVER THE REQUEST. The success response takes the group returned by Scim.create_group/2 and the stored member list read by Scim.group_member_ids/2, and the `unmatched` set names the member ids the write refused — so a request member that matched nobody comes back as `unmatchedMembers`, never as a granted member. The cited case drives the cross-org shape where that distinction is load-bearing and asserts BOTH the receipt and the untouched stored rows."
     },
     %{
       path: "api/lib/barkpark_web/controllers/scim_groups_controller.ex",
       literal: "with {:ok, patch} <- ScimPatch.classify(params),",
       anchor_mfa: "BarkparkWeb.ScimGroupsController.update/2",
       def_fp: "6848167",
-      callee_fp: "99273787",
+      callee_fp: "26625164",
       verdict: "PROVEN",
       basis: :end_to_end,
       evidence:
         {"api/test/barkpark_web/controllers/scim_groups_controller_test.exs",
          "test \"PATCH: the body reflects POST-mutation membership read back from stored rows\" do"},
       note:
-        "RE-DERIVED on task-b8623182156772ad R2. The path-less resource and path-keyed member operations share one transaction. The response renders the stored group and member IDs after the writes, and a sole-owner refusal rolls the entire PATCH back. The cited PATCH test checks the returned member list and uses `stored_roles/1` to verify the stored role after both grant and removal. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is unchanged. That commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE LITERAL MOVED BECAUSE THE OLD ONE LEFT THE FILE: the `with` grew a second clause (`:ok <- ScimPatch.check_member_total(...)`), so `... classify(params) do` no longer occurs and ROSTER-ANCHORS-EXIST reddened on it — which is ALSO what took `patch /scim/v2/Groups/:id -> update` out of the disposed population and reddened ROUTED-POPULATION-COMPLETE. The anchor is the same `with` head, one line as it is written today. The response uses the group returned by the write when the PATCH includes resource changes. Members come from `Scim.group_member_ids(org, group)`, a stored read, and ops that matched nobody are reported as `unmatchedMembers` rather than folded into a bare 200."
+        "R3: Every PATCH operation and its receipt use the same locked workspace IDs. RE-DERIVED on task-b8623182156772ad R2. The path-less resource and path-keyed member operations share one transaction. The response renders the stored group and member IDs after the writes, and a sole-owner refusal rolls the entire PATCH back. The cited PATCH test checks the returned member list and uses `stored_roles/1` to verify the stored role after both grant and removal. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is unchanged. That commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE LITERAL MOVED BECAUSE THE OLD ONE LEFT THE FILE: the `with` grew a second clause (`:ok <- ScimPatch.check_member_total(...)`), so `... classify(params) do` no longer occurs and ROSTER-ANCHORS-EXIST reddened on it — which is ALSO what took `patch /scim/v2/Groups/:id -> update` out of the disposed population and reddened ROUTED-POPULATION-COMPLETE. The anchor is the same `with` head, one line as it is written today. The response uses the group returned by the write when the PATCH includes resource changes. Members come from `Scim.group_member_ids(org, group)`, a stored read, and ops that matched nobody are reported as `unmatchedMembers` rather than folded into a bare 200."
     },
     %{
       path: "api/lib/barkpark_web/controllers/scim_groups_controller.ex",
-      literal: "case Scim.update_group(org, group, params) do",
+      literal: "{:ok, updated} <- Scim.update_group(org, group, params),",
       anchor_mfa: "BarkparkWeb.ScimGroupsController.do_replace/4",
-      def_fp: "60781801",
-      callee_fp: "133811538",
+      def_fp: "71418245",
+      callee_fp: "73298499",
       verdict: "PROVEN",
       basis: :end_to_end,
       evidence:
         {"api/test/barkpark_web/controllers/scim_groups_controller_test.exs",
          "test \"PUT: full-replace answers over the reconciliation it actually performed\" do"},
       note:
-        "RE-DERIVED on task-b8623182156772ad R2. The membership reconciliation now uses the shared group transaction, which takes the global and workspace audit locks before the seat writes. The PUT receipt and its evidence still describe the stored result. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): the one-hop Scim.replace_group_members/3 now locks the audit chains before reconciling grants and removals through Members.update_role/4. The invalid-role arm reports a roster refusal, and the 200 still reads stored members after reconciliation. callee_fp 128122846 -> 17208222, read off the census's ROSTER-VERDICT-FRESH line. The cited PUT test checks the returned member list, `unmatchedMembers`, and the stored roles of the granted and reverted users through `stored_roles/1`. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is unchanged. That commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_replace/4` FOR THE SAME REASON `create` MOVED ONTO `do_create/3`: `replace/2` is now the bound check and every call this note describes lives in `do_replace/4`, so the wrapper's def_fp would detect nothing. `put /scim/v2/Groups/:id -> replace` stays disposed by reachability. PUT is a REAL def here, not a delegate: it reads the group, guards the precondition, calls `Scim.update_group/3` then `Scim.replace_group_members/3`, and renders `updated` — the struct update_group RETURNED — beside `Scim.group_member_ids(org, updated)`, a stored read, and the `unmatched` set the reconciliation refused. The `{:error, :invalid_role}` arm cannot reach a 2xx."
+        "R3: PUT updates the group, reconciles seats and reads the receipt in one transaction using the locked workspace IDs. A roster refusal rolls back the rename. RE-DERIVED on task-b8623182156772ad R2. The membership reconciliation now uses the shared group transaction, which takes the global and workspace audit locks before the seat writes. The PUT receipt and its evidence still describe the stored result. RE-DERIVED on task-b8623182156772ad (SCIM workspace role auditing): the one-hop Scim.replace_group_members/3 now locks the audit chains before reconciling grants and removals through Members.update_role/4. The invalid-role arm reports a roster refusal, and the 200 still reads stored members after reconciliation. callee_fp 128122846 -> 17208222, read off the census's ROSTER-VERDICT-FRESH line. The cited PUT test checks the returned member list, `unmatchedMembers`, and the stored roles of the granted and reverted users through `stored_roles/1`. RE-DERIVED at 2b824bf75 (#18300, the SCIM request-body member bound). The verdict is unchanged. That commit adds a REFUSAL in front of this receipt and moves no byte of the rendering the row judges. THE ANCHOR MOVED ONTO `do_replace/4` FOR THE SAME REASON `create` MOVED ONTO `do_create/3`: `replace/2` is now the bound check and every call this note describes lives in `do_replace/4`, so the wrapper's def_fp would detect nothing. `put /scim/v2/Groups/:id -> replace` stays disposed by reachability. PUT is a REAL def here, not a delegate: it reads the group, guards the precondition, calls `Scim.update_group/3` then `Scim.replace_group_members/3`, and renders `updated` — the struct update_group RETURNED — beside `Scim.group_member_ids(org, updated)`, a stored read, and the `unmatched` set the reconciliation refused. The `{:error, :invalid_role}` arm cannot reach a 2xx."
     },
     %{path: "api/lib/barkpark_web/controllers/session_controller.ex",
       literal: "Barkpark.Accounts.revoke_user_session_token(token)",

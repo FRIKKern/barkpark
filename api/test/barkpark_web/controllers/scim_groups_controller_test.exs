@@ -516,6 +516,24 @@ defmodule BarkparkWeb.ScimGroupsControllerTest do
       assert_no_member_write_audits(ctx)
     end
 
+    test "PUT rolls back the group rename when membership replacement is refused", ctx do
+      {:ok, _} = Auth.create_membership(ctx.other.id, ctx.user.id, "member", "user")
+      gid = create_group(ctx.token, "Original admins", "admin")["id"]
+      group = Repo.get!(Group, gid)
+
+      scim(ctx.token)
+      |> put(
+        "/scim/v2/Groups/#{gid}",
+        Jason.encode!(%{"displayName" => "Renamed admins", "members" => ctx.members})
+      )
+      |> assert_role_refused()
+
+      assert Repo.get!(Group, gid) == group
+      assert stored_roles(ctx.user.id) == ["member"]
+      assert stored_roles(ctx.owner.id) == ["owner"]
+      assert_no_member_write_audits(ctx)
+    end
+
     test "POST rolls back group creation and the earlier grant", ctx do
       {:ok, _} = Auth.create_membership(ctx.other.id, ctx.user.id, "member", "user")
 

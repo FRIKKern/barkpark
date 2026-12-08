@@ -540,6 +540,9 @@ defmodule Barkpark.Accounts.Privacy do
   def reclaim_unconfirmed(%User{} = user) do
     result =
       Repo.transaction(fn ->
+        # SCIM deprovision takes the global chain before it revokes sessions.
+        Audit.lock_chains!([nil])
+
         Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)
         Repo.delete_all(from t in UserEmailToken, where: t.user_id == ^user.id)
         Repo.delete_all(from c in WebauthnCredential, where: c.user_id == ^user.id)
