@@ -4,7 +4,6 @@
 
 import { bumpFailed, FAULT } from "./state.mjs";
 import { atSource, ledger, LEDGER_MARKER, readDesignSource } from "./part-e.mjs";
-import { motionBlankTemplateComments } from "./part-m.mjs";
 
 // ── Part O: hand-stamped TYPE/MEASURE literal ratchet ────────────────────────
 // The third literal census, after Part E (colour) and Part N (duration). Both of
@@ -41,7 +40,7 @@ import { motionBlankTemplateComments } from "./part-m.mjs";
 //   colour fallback does under Part E.
 //   Blanked before counting (newline-preserving, so no regex spans the gap):
 //     1. every BEGIN/END GENERATED region — an emitted size is not a hand-stamp;
-//     2. comments (CSS block, HTML, HEEx);
+//     2. comments (CSS block, HTML, HEEx) and the contents of CSS strings and URLs;
 //     3. `@media` and `@container` preludes. A `max-width` breakpoint selects a
 //        responsive rule. The count includes declarations inside the block.
 console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ratchet");
@@ -53,22 +52,45 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const TYPE_UNIT = /(?<![\w.-])\d*\.?\d+(?:px|rem|em|ch)(?![\w-])/gi;
   // A bare ratio: a number not glued to a unit, a word, a `%` or a `#`.
   const TYPE_RATIO = /(?<![\w.#-])\d*\.?\d+(?![\w.%-])/g;
-  const typeBlank = (m) => m.replace(/[^\n]/g, " ");
+  const typeBlank = (m) => m.replace(/[^\r\n\f]/g, " ");
+  const CSS_ESCAPE = /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|([^\r\n\f]))/gi;
+  const CSS_NAME = new RegExp(String.raw`(?:[\w\u0080-\uFFFF-]|${CSS_ESCAPE.source})+`, "iy");
+  const HEEX_COMMENT = /<%!--[\s\S]*?--%>|<%#[\s\S]*?%>/g;
+  const TEMPLATE_STYLE_OR_COMMENT =
+    /<!--[\s\S]*?-->|(<style(?=[\t\n\f\r />])(?:[^"'<>]|"[^"]*"|'[^']*')*>)([\s\S]*?)(<\/style\s*>)|\/\*[\s\S]*?\*\//gi;
+
+  function decodeCssName(name) {
+    return name.replace(CSS_ESCAPE, (_, hex, char) => {
+      if (!hex) return char;
+      const codePoint = parseInt(hex, 16);
+      if (codePoint === 0 || (codePoint >= 0xd800 && codePoint <= 0xdfff) || codePoint > 0x10ffff)
+        return "\uFFFD";
+      return String.fromCodePoint(codePoint);
+    }).toLowerCase();
+  }
 
   function cssStringEnd(css, start) {
     const quote = css[start];
     for (let i = start + 1; i < css.length; i++) {
       const char = css[i];
-      if (char === quote) return i + 1;
-      if (char === "\n" || char === "\r" || char === "\f") return i;
+      if (char === quote || char === "\n" || char === "\r" || char === "\f") return i;
       if (char === "\\") i += css.startsWith("\r\n", i + 1) ? 2 : 1;
     }
     return css.length;
   }
 
+  function unquotedUrlEnd(css, start) {
+    let i = start;
+    while (i < css.length && /[ \t\r\n\f]/.test(css[i])) i++;
+    if (css[i] === '"' || css[i] === "'") return -1;
+    for (; i < css.length; i++) {
+      if (css[i] === ")") return i;
+      if (css[i] === "\\") i++;
+    }
+    return css.length;
+  }
+
   function blankTypeCss(css) {
-    // A CSS name can continue with a hyphen, a non-ASCII character or an escape.
-    const responsiveAtRule = /@(?:media|container)(?![\w\\\u0080-\uFFFF-])/iy;
     let result = "", copiedThrough = 0;
     const blank = (start, end) => {
       result += css.slice(copiedThrough, start) + typeBlank(css.slice(start, end));
@@ -79,26 +101,45 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     for (let i = 0; i < css.length; i++) {
       const char = css[i];
       if (char === '"' || char === "'") {
-        i = cssStringEnd(css, i) - 1;
-      } else if (char === "\\") {
-        i++;
-      } else if (css.startsWith("/*", i)) {
+        const end = cssStringEnd(css, i);
+        if (preludeStart === -1) blank(i + 1, end);
+        i = css[end] === char ? end : end - 1;
+        continue;
+      }
+      if (css.startsWith("/*", i)) {
         const close = css.indexOf("*/", i + 2);
         const end = close === -1 ? css.length : close + 2;
         if (preludeStart === -1) blank(i, end);
         i = end - 1;
-      } else if (preludeStart !== -1) {
+        continue;
+      }
+
+      const atKeyword = char === "@";
+      CSS_NAME.lastIndex = atKeyword ? i + 1 : i;
+      const name = CSS_NAME.exec(css)?.[0];
+      if (name) {
+        const end = CSS_NAME.lastIndex;
+        if (atKeyword && preludeStart === -1) {
+          const keyword = decodeCssName(name);
+          if (keyword === "media" || keyword === "container") preludeStart = i;
+        }
+        i = end - 1;
+        if (!atKeyword && css[end] === "(" && decodeCssName(name) === "url") {
+          const close = unquotedUrlEnd(css, end + 1);
+          if (close !== -1) {
+            if (preludeStart === -1) blank(end + 1, close);
+            i = close;
+          }
+        }
+        continue;
+      }
+
+      if (preludeStart !== -1) {
         if (char === "(") parens++;
         else if (char === ")" && parens > 0) parens--;
         else if (parens === 0 && (char === "{" || char === ";" || char === "}")) {
           blank(preludeStart, i);
           preludeStart = -1;
-        }
-      } else if (char === "@") {
-        responsiveAtRule.lastIndex = i;
-        if (responsiveAtRule.test(css)) {
-          preludeStart = i;
-          i = responsiveAtRule.lastIndex - 1;
         }
       }
     }
@@ -110,10 +151,11 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     const source = readDesignSource(path).replace(LEDGER_MARKER, typeBlank);
     if (!path.endsWith(".heex")) return blankTypeCss(source);
 
-    // HEEx can also carry inline declarations. Keep the rest of the template
-    // available to the declaration census, applying the CSS scanner inside styles.
-    return motionBlankTemplateComments(source, path).replace(
-      /(<style\b[^>]*>)([\s\S]*?)(<\/style\s*>)|\/\*[\s\S]*?\*\//gi,
+    // HEEx comments are removed before parsing tags. Match each style block
+    // as raw text so HTML comment markers inside it reach the CSS scanner.
+    // Keep the surrounding template available for inline declarations.
+    return source.replace(HEEX_COMMENT, typeBlank).replace(
+      TEMPLATE_STYLE_OR_COMMENT,
       (match, open, css, close) => open ? open + blankTypeCss(css) + close : typeBlank(match),
     );
   }

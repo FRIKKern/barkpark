@@ -261,8 +261,8 @@ export async function selftest() {
   });
 
   {
-    const path = "cloud/priv/static/app.css";
-    const file = join(REPO_ROOT, path);
+    const stylesheet = "cloud/priv/static/app.css";
+    const layout = "api/lib/barkpark_web/layouts/root.html.heex";
     const css = (width) => `
 @container bp-ae
   (max-width: 640px) {
@@ -272,8 +272,8 @@ export async function selftest() {
   .part-o-selftest { max-width: 100%; }
 }
 `;
-    // Append the fixture in the child process so no stylesheet on disk changes.
-    const runWithCss = (extra) => {
+    // Append the fixture in the child process so no source file on disk changes.
+    const runWithSource = (file, extra) => {
       const preload = `
         import fs from "node:fs";
         import { syncBuiltinESMExports } from "node:module";
@@ -293,8 +293,7 @@ export async function selftest() {
   .part-o-selftest { max-width: 100%; }
 }
 `;
-    const fileLines = readFileSync(file, "utf8").split("\n").length;
-    for (const [what, extra, declaration] of [
+    for (const [what, extra, declaration, path = stylesheet] of [
       ["named and unnamed container breakpoints", css("100%")],
       ["a declaration in a container body", css("640px"), "max-width: 640px;"],
       ["a declaration after a quoted @container", `
@@ -321,9 +320,47 @@ export async function selftest() {
 }
 /* @media (max-width: 640px) { */
 `, "max-width: 651px;"],
+      ["a declaration after an unquoted URL containing a comment opener", String.raw`
+.part-o-image { background-image: url( /icons/*badge\)/*suffix.svg ); }
+.part-o-selftest { max-width: 641px; }
+`, "max-width: 641px;"],
+      ["an unquoted URL nested in a container style query", String.raw`
+@container style(--icon: url(/icons/*badge\).svg)) and (max-width: 641px) {
+  .part-o-selftest { max-width: 642px; }
+}
+`, "max-width: 642px;"],
+      ["escaped responsive at-keywords", String.raw`
+@\63 ontainer (max-width: 641px) {}
+@m\65 dia (max-width: 641px) {}
+@\mEDIA (max-width: 641px) {}
+`],
+      ["CSS-like text inside a quoted string", String.raw`
+.part-o-selftest::before { content: "@media (max-width: 641px)"; }
+.part-o-selftest::after { content: 'it\'s a line-height: 1.25'; }
+`],
+      ["HTML comment markers inside a style block", `
+<!-- <style>.ignored { max-width: 645px; }</style> -->
+<%!-- <style>.ignored { max-width: 646px; }</style> --%>
+<style>
+  <%# a template comment with </style> and max-width: 647px; %>
+  /* example starts with <!-- in HTML */
+  .part-o-selftest { max-width: 641px; }
+  .part-o-selftest::before { content: "-->"; }
+</style>
+`, "max-width: 641px;", layout],
+      ["greater-than signs in style tag attributes", `
+<STYLE
+       data-note="a>b" data-other='c>d'>@container (max-width: 641px) { .part-o-selftest { max-width: 642px; } }</STYLE>
+`, "max-width: 642px;", layout],
+      ["an inline style after template comments", `
+<!-- <div style="max-width: 644px;"> -->
+<%!-- <div style="max-width: 645px;"> --%>
+<div style="max-width: 643px;">Example</div>
+`, "max-width: 643px;", layout],
     ]) {
       check(`Part O: ${what}`, () => {
-        const r = runWithCss(extra);
+        const file = join(REPO_ROOT, path);
+        const r = runWithSource(file, extra);
         ran(r, what);
         if (!declaration) {
           if (r.status !== 0) {
@@ -333,6 +370,7 @@ export async function selftest() {
         }
 
         const failure = r.stderr.split("\n").find((line) => line.startsWith(`  Part O FAIL: ${path} GREW `));
+        const fileLines = readFileSync(file, "utf8").split("\n").length;
         const line = fileLines + extra.split("\n").findIndex((line) => line.includes(declaration));
         const location = `first literal past the baseline: ${path}:${line}: ${declaration.replace(/;$/, "")}\n`;
         if (r.status !== 1 || !failure?.includes(" (+1).") || !r.stderr.includes(location)) {
