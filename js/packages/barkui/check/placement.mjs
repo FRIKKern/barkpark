@@ -301,14 +301,15 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     return { parts: [...el.querySelectorAll('[data-part]')].map((e) => e.dataset.part), root: el === document.documentElement || el === document.body, dialog: dialogOpen() }
   }
   const attribute = (el, name, values) => values?.has(el) ? values.get(el) : el?.getAttribute(name) ?? null
-  const orientationOf = (slider, values) => attribute(slider, 'data-orientation', values)
   // Every value held, by element, with where it stood and which way its slider ran.
   const held = new Map()
-  const hold = (el, text, at, orientation, before = null) => {
+  const hold = (el, text, at, slider, orientations, before = null) => {
     if (text === null || at === null) return
+    const inSlider = slider !== null
+    const orientation = attribute(slider, 'data-orientation', orientations)
     if (!held.has(el)) held.set(el, new Map())
-    const key = JSON.stringify([at.dialog, orientation, text, before])
-    if (!held.get(el).has(key)) held.get(el).set(key, { text, at, orientation, before })
+    const key = JSON.stringify([at.dialog, inSlider, orientation, text, before])
+    if (!held.get(el).has(key)) held.get(el).set(key, { text, at, inSlider, orientation, before })
   }
   const up = (n) => (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentNode)
   // Where a node stood when record i was made: one taken out later in the same delivery stood where it was taken
@@ -336,15 +337,22 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     const styles = new Map()
     const orientations = new Map()
     const children = new Map()
+    const parents = new Map()
     const after = new Map()
-    // Rewind the records so insertions can see the attributes and children present at the time.
+    // Rewind to the start of the delivery, then restore parent links and attributes in record order.
     for (let i = records.length - 1; i >= 0; i--) {
       const m = records[i]
       if (m.type === 'childList') {
         if (!children.has(m.target)) children.set(m.target, new Set(m.target.children))
         const list = children.get(m.target)
-        for (const n of m.addedNodes) list.delete(n)
-        for (const n of m.removedNodes) if (n.nodeType === 1) list.add(n)
+        for (const n of m.addedNodes) {
+          list.delete(n)
+          parents.set(n, null)
+        }
+        for (const n of m.removedNodes) {
+          if (n.nodeType === 1) list.add(n)
+          parents.set(n, m.target)
+        }
       } else {
         const values = m.attributeName === 'style' ? styles : orientations
         if (values === orientations && m.target.localName !== 'ui-slider') continue
@@ -355,32 +363,45 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     const initialOrientations = new Map(orientations)
     const seen = new Set()
     const turned = new Set()
+    const sliderAt = (node) => {
+      // Follow DOM parents so the walk stops at a shadow root, as closest() does.
+      for (let n = node; n; n = parents.has(n) ? parents.get(n) : n.parentNode) {
+        if (n.localName === 'ui-slider') return n
+      }
+      return null
+    }
     const arrive = (el, i, slider) => {
       if (el.nodeType !== 1) return
       if (el.localName === 'ui-slider') slider = el
       stage(el)
       seen.add(el)
       const text = attribute(el, 'style', styles)
-      if (text !== null) hold(el, text, where(el, i, gone), orientationOf(slider, orientations))
+      if (text !== null) hold(el, text, where(el, i, gone), slider, orientations)
       for (const c of children.get(el) ?? el.children) arrive(c, i, slider)
       if (el.shadowRoot) for (const c of children.get(el.shadowRoot) ?? el.shadowRoot.children) arrive(c, i, null)
     }
     records.forEach((m, i) => {
       if (m.type === 'childList') {
         const list = children.get(m.target)
-        for (const n of m.removedNodes) list.delete(n)
-        for (const n of m.addedNodes) if (n.nodeType === 1) list.add(n)
-        const slider = m.target.closest?.('ui-slider')
+        for (const n of m.removedNodes) {
+          list.delete(n)
+          parents.set(n, null)
+        }
+        for (const n of m.addedNodes) {
+          if (n.nodeType === 1) list.add(n)
+          parents.set(n, m.target)
+        }
+        const slider = sliderAt(m.target)
         for (const n of m.addedNodes) arrive(n, i, slider)
       } else if (m.attributeName === 'style') {
-        const slider = m.target.closest('ui-slider')
+        const slider = sliderAt(m.target)
         const at = where(m.target, i, gone)
-        if (!seen.has(m.target)) hold(m.target, m.oldValue, at, orientationOf(slider, initialOrientations))
+        if (!seen.has(m.target)) hold(m.target, m.oldValue, at, slider, initialOrientations)
         seen.add(m.target)
         // During a turn, UI SDK removes old declarations one at a time. Judge changed values here
         // and check every survivor once the delivery is complete.
         const text = after.get(m)
-        hold(m.target, text, at, orientationOf(slider, orientations), turned.has(slider) ? m.oldValue : null)
+        hold(m.target, text, at, slider, orientations, turned.has(slider) ? m.oldValue : null)
         styles.set(m.target, text)
       } else if (after.has(m)) {
         const orientation = after.get(m)
@@ -391,7 +412,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     for (const slider of turned) {
       for (const el of slider.querySelectorAll('[style]')) {
         if (el.closest('ui-slider') !== slider) continue
-        hold(el, el.getAttribute('style'), where(el, records.length, gone), orientationOf(slider))
+        hold(el, el.getAttribute('style'), where(el, records.length, gone), slider)
       }
     }
   }
@@ -402,7 +423,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   }
   const look = (part) => {
     take(so.takeRecords())
-    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e), orientationOf(e.closest('ui-slider')))
+    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e), e.closest('ui-slider'))
     for (const e of document.querySelectorAll('[data-part]')) stage(e)
     const mine = new Set(boxes(part))
     // The anchor names the part's boxes hang from: every position-anchor a box held, or holds from part.css.
@@ -416,7 +437,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     // A stage of the part whose root node is not the document fails: OUT_OF_DOCUMENT. (Whether anything that holds it hosts a shadow root, the check asks the browser: holders.)
     for (const s of stages.get(part) ?? []) if (s.getRootNode() !== document) fail(say.OUT_OF_DOCUMENT(named(s)))
     for (const [el, texts] of held)
-      for (const { text, at, orientation, before } of texts.values()) {
+      for (const { text, at, inSlider, orientation, before } of texts.values()) {
         if (at.part !== undefined ? at.part !== part : !at.parts.includes(part)) continue
         // An element that holds a stage is named by its tag and id: its text is every stage's.
         const who = at.part !== undefined ? describe(el) : `${el.localName}${el.id ? '#' + el.id : ''}`
@@ -435,7 +456,10 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
             continue
           }
           // A slot of a control UI SDK lays out at run time carries what UI SDK writes on it, as it writes it.
-          const s = slots.find((x) => el.matches(x.at) && (!x.first || el.parentElement?.querySelector(el.localName) === el))
+          const s = slots.find((x) => {
+            if (x.at === `ui-slider ${el.localName}`) return inSlider
+            return el.matches(x.at) && (!x.first || el.parentElement?.querySelector(el.localName) === el)
+          })
           const own = s?.by.get(prop)
           if (own) {
             const old = previous?.get(prop)
