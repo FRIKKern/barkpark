@@ -540,6 +540,8 @@ export function placementWorld(lists, script, say, boxes, describe) {
     if (!watchedRoots.has(node) && !detachedObserved.has(node)) {
       detachedObserved.add(node)
       so.observe(node, treeOptions)
+      if (node instanceof ShadowRoot)
+        for (const el of node.querySelectorAll('[style]')) hold(el, el.getAttribute('style'), live, { detachedParts })
     }
     // A subtree we already observe can acquire new shadow roots between mutations.
     if (node.shadowRoot) watchDetachedOwned(node.shadowRoot)
@@ -563,6 +565,8 @@ export function placementWorld(lists, script, say, boxes, describe) {
     watchedRoots.add(root)
     so.observe(root, treeOptions)
     if (root === document) for (const el of root.querySelectorAll('[data-part]')) stage(el)
+    if (root instanceof ShadowRoot)
+      for (const el of root.querySelectorAll('[style]')) hold(el, el.getAttribute('style'))
     root.addEventListener('beforetoggle', toggles, true)
   }
   const look = (part) => {

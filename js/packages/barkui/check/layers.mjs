@@ -188,15 +188,57 @@ function census(placement, script) {
   const seen = new Map()
   const told = new Set()
   const roots = new WeakSet()
-  const up = (e) => e.parentElement ?? (e.getRootNode() instanceof ShadowRoot ? e.getRootNode().host : null)
-  const owner = (n) => {
-    for (let e = n; e; e = up(e)) if (e.dataset?.part) return e.dataset.part
+  const live = {
+    parent: (n) => n.parentNode,
+    children: (n) => n.children ?? [],
+  }
+  const up = (n, dom) => n instanceof ShadowRoot ? n.host : dom.parent(n)
+  const owner = (n, dom) => {
+    for (let e = n; e; e = up(e, dom)) if (e.dataset?.part) return e.dataset.part
     return null
   }
-  const note = (el, from, kind) => seen.has(el) || seen.set(el, { of: owner(el.isConnected ? el : from), kind })
   const records = (list) => {
-    for (const m of list) if (m.type === 'attributes') take(m.target)
-    else for (const n of m.addedNodes) take(n, m.target)
+    const parents = new Map()
+    const children = new Map()
+    const dom = {
+      parent: (n) => parents.has(n) ? parents.get(n) : live.parent(n),
+      children: (n) => children.has(n) ? [...children.get(n)] : live.children(n),
+    }
+    const connectedAt = (node) => {
+      for (let n = node; n; n = up(n, dom)) if (n === document) return true
+      return false
+    }
+    // Rewind removals and insertions so scans use the connections and children each record saw.
+    for (let i = list.length - 1; i >= 0; i--) {
+      const m = list[i]
+      if (m.type !== 'childList') continue
+      if (!children.has(m.target)) children.set(m.target, new Set(m.target.children))
+      const siblings = children.get(m.target)
+      for (const n of m.addedNodes) {
+        parents.set(n, null)
+        siblings.delete(n)
+      }
+      for (const n of m.removedNodes) {
+        parents.set(n, m.target)
+        if (n.nodeType === 1) siblings.add(n)
+      }
+    }
+    for (const m of list) {
+      if (m.type === 'attributes') {
+        if (connectedAt(m.target)) take(m.target, dom)
+        continue
+      }
+      const siblings = children.get(m.target)
+      for (const n of m.removedNodes) {
+        parents.set(n, null)
+        siblings.delete(n)
+      }
+      for (const n of m.addedNodes) {
+        parents.set(n, m.target)
+        if (n.nodeType === 1) siblings.add(n)
+      }
+      if (m.addedNodes.length && connectedAt(m.target)) for (const n of m.addedNodes) take(n, dom)
+    }
   }
   const mo = new MutationObserver(records)
   const describe = (el) => `${el.tagName.toLowerCase()}${el.id ? '#' + el.id : ''} "${(el.textContent || '').trim().slice(0, 30)}"`
@@ -205,25 +247,39 @@ function census(placement, script) {
     mo.observe(r, { childList: true, subtree: true, attributes: true, attributeFilter: ['popover'] })
     placed.watch(r)
   }
-  function take(n, from = n) {
+  function take(n, dom = live) {
     if (!n || (n.nodeType !== 1 && n.nodeType !== 11)) return
-    const elements = n.nodeType === 1 ? [n, ...n.querySelectorAll('*')] : n.querySelectorAll('*')
-    for (const e of elements) {
-      if (e.matches(CAN)) note(e, from, 'can')
-      if (e.matches(FRAMES)) note(e, from, 'frame')
-      if (e.shadowRoot && e.isConnected && !roots.has(e.shadowRoot)) {
-        roots.add(e.shadowRoot)
-        watch(e.shadowRoot)
-        for (const c of e.shadowRoot.children) take(c)
+    if (n instanceof ShadowRoot) {
+      if (n.mode !== 'open') return
+      if (!roots.has(n)) {
+        if (!n.isConnected || n.ownerDocument !== document) return
+        roots.add(n)
+        watch(n)
       }
+    }
+    const pending = [n]
+    while (pending.length) {
+      const e = pending.pop()
+      if (e.nodeType === 1) {
+        if (e.matches(CAN) && !seen.has(e)) seen.set(e, { of: owner(e, dom), kind: 'can' })
+        if (e.matches(FRAMES) && !seen.has(e)) seen.set(e, { of: owner(e, dom), kind: 'frame' })
+        const root = e.shadowRoot
+        if (root && (dom !== live || !roots.has(root))) take(root, dom)
+      }
+      const children = dom.children(e)
+      for (let i = children.length - 1; i >= 0; i--) pending.push(children[i])
     }
   }
   watch(document)
   if (document.documentElement) take(document.documentElement)
   addEventListener('barkui-placement-parent', (e) => placed.watchDetachedParent(e.relatedTarget), true)
-  addEventListener('barkui-census-roots', (e) => take(e.relatedTarget), true)
+  const takeConnected = (target) => {
+    records(mo.takeRecords())
+    if (target?.isConnected && target.ownerDocument === document) take(target)
+  }
+  addEventListener('barkui-census-roots', (e) => takeConnected(e.relatedTarget), true)
   // The host, at once inside attachShadow, before the page can put anything in its new root.
-  addEventListener('barkui-census-root', (e) => take(e.composedPath()[0]), true)
+  addEventListener('barkui-census-root', (e) => takeConnected(e.composedPath()[0]), true)
   for (const at of ['window.open', 'document.write', 'document.writeln', 'document.open'])
     addEventListener(`barkui-census-${at}`, () => seen.has(at) || seen.set(at, { of: null, kind: 'call' }), true)
   globalThis.__barkPlacement = (part) => {
@@ -234,6 +290,7 @@ function census(placement, script) {
   }
   globalThis.__barkHolders = (part) => placed.holders(part)
   globalThis.__barkCensus = (part, boxes) => {
+    records(mo.takeRecords())
     if (document.documentElement) take(document.documentElement)
     const stage = document.querySelector(`[data-part="${CSS.escape(part)}"]`)
     const named = new Set(boxes.map((s) => stage?.querySelector(s)).filter(Boolean))
@@ -262,27 +319,47 @@ function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { getOwnPropertyDescriptor: descriptor, getPrototypeOf } = Object
   const { isPrototypeOf } = Object.prototype
-  const [getAttr, removeAttr, removeAttrNS] = [Element.prototype.getAttribute, Element.prototype.removeAttribute, Element.prototype.removeAttributeNS]
+  const { prototype: element } = Element
+  const { prototype: shadow } = ShadowRoot
+  const getAttr = element.getAttribute
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
   const { prototype: node } = Node
+  const getRootNodeFn = node.getRootNode
   const { get: connected } = descriptor(node, 'isConnected')
   const { get: ownerDocOf } = descriptor(node, 'ownerDocument')
   const { get: getParent } = descriptor(node, 'parentNode')
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
   const parentOf = (el) => apply(getParent, el, [])
-  const inDoc = (el) => Boolean(el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc)
+  const inDoc = (el) => !!el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc
+  const isShadowRoot = (root) => apply(isPrototypeOf, shadow, [root])
+  const connectedRoots = new WeakSet()
+  const detachedRoots = new WeakSet()
+  const { has: hasRoot, add: addRoot } = WeakSet.prototype
   const ParentEvent = MouseEvent
+  // relatedTarget carries a DOM node into the isolated world, even when it is detached.
+  const tellParent = (target, type) => apply(send, win, [new ParentEvent(type, { relatedTarget: target })])
+  const watchShadowOnce = (root) => {
+    const connected = inDoc(root)
+    const roots = connected ? connectedRoots : detachedRoots
+    if (apply(hasRoot, roots, [root])) return
+    apply(addRoot, roots, [root])
+    tellParent(root, connected ? 'barkui-census-roots' : 'barkui-placement-parent')
+  }
+  // A parsed root can run custom element callbacks before the parsing call returns.
+  const ensureShadowRoot = (el) => {
+    const root = apply(getRootNodeFn, el, [])
+    if (isShadowRoot(root)) watchShadowOnce(root)
+  }
   const watchParent = (parent) => {
-    if (parent && !inDoc(parent)) {
-      // relatedTarget carries a DOM node into the isolated world, even when it is detached.
-      apply(send, win, [new ParentEvent('barkui-placement-parent', { relatedTarget: parent })])
-    }
+    if (!parent) return
+    if (inDoc(parent)) ensureShadowRoot(parent)
+    else tellParent(parent, 'barkui-placement-parent')
   }
   const watchRoots = (target) => {
     const el = target === doc ? apply(documentElementOf, doc, []) : target
-    if (inDoc(el)) apply(send, win, [new ParentEvent('barkui-census-roots', { relatedTarget: el })])
+    if (inDoc(el)) tellParent(el, 'barkui-census-roots')
     else watchParent(el)
   }
   const watchArg = (arg) => {
@@ -326,6 +403,13 @@ function tellRoots() {
     if (!accessor?.set) return
     define(prototype, name, { ...accessor, set: watching(prototype, accessor.set, before, after), configurable: false })
   }
+  const watchStyle = (prototype, name) => {
+    const accessor = descriptor(prototype, name)
+    if (!accessor) return
+    if (accessor.get) accessor.get = watching(prototype, accessor.get, ensureShadowRoot)
+    if (accessor.set) accessor.set = watching(prototype, accessor.set, ensureShadowRoot)
+    define(prototype, name, { ...accessor, configurable: false })
+  }
   watchMethods(node, ['appendChild', 'insertBefore', 'replaceChild'], (target, args) => {
     watchParent(target)
     watchArg(args[0])
@@ -359,7 +443,7 @@ function tellRoots() {
     watchRoots(el)
     watchRoots(parent)
   })
-  for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
+  for (const prototype of [element, shadow]) {
     watchSetter(prototype, 'innerHTML', watchParent, watchRoots)
     watchMethods(prototype, ['setHTMLUnsafe', 'setHTML'], watchParent, watchRoots)
   }
@@ -402,26 +486,34 @@ function tellRoots() {
     tell(this, 'barkui-census-root')
     return root
   })
-  fix(Element.prototype, 'removeAttribute', function removeAttribute(...a) {
-    apply(getAttr, this, ['style'])
-    return apply(removeAttr, this, a)
-  })
-  fix(Element.prototype, 'removeAttributeNS', function removeAttributeNS(...a) {
-    apply(getAttr, this, ['style'])
-    return apply(removeAttrNS, this, a)
-  })
-  fix(window, 'open', function open() {
-    tell(window, 'barkui-census-window.open')
+  watchMethods(element, ['setAttribute', 'setAttributeNS', 'setAttributeNode', 'setAttributeNodeNS', 'toggleAttribute', 'removeAttributeNode'], ensureShadowRoot)
+  // A frame's method can remove an attribute from an element in this document.
+  for (const name of ['removeAttribute', 'removeAttributeNS']) {
+    const remove = element[name]
+    fix(element, name, function (...args) {
+      ensureShadowRoot(this)
+      apply(getAttr, this, ['style'])
+      return apply(remove, this, args)
+    })
+  }
+  for (const type of [globalThis.HTMLElement, globalThis.SVGElement, globalThis.MathMLElement]) {
+    if (!type) continue
+    watchStyle(type.prototype, 'style')
+    watchStyle(type.prototype, 'attributeStyleMap')
+  }
+  watchStyle(element, 'attributeStyleMap')
+  fix(win, 'open', function open() {
+    tell(win, 'barkui-census-window.open')
     return null
   })
   fix(Document.prototype, 'open', function open() {
-    tell(window, 'barkui-census-document.open')
+    tell(win, 'barkui-census-document.open')
     return this
   })
   for (const [k, f] of [['write', write], ['writeln', writeln]])
     fix(Document.prototype, k, function (...a) {
       if (this !== doc || apply(ready, doc, []) === 'loading') return apply(f, this, a)
-      tell(window, `barkui-census-document.${k}`)
+      tell(win, `barkui-census-document.${k}`)
     })
 }
 

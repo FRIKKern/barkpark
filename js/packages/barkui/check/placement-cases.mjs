@@ -12,6 +12,7 @@ import { noscript } from './proofs.mjs'
 import { LOCK_VALUE, NO_DIALOG, NO_SCRIPT, NOT_A_BOX, NOT_ANCHORED, NOT_LOCK, NOT_PLACEMENT, NOT_VALUE, ON_ANCESTOR, OUT_OF_DOCUMENT, SCROLL_LOCK, SHADOW_ABOVE, SLOT_ORIENTATION, SLOT_VALUE, SLOTS, TRANSITION } from './placement.mjs'
 import { all, edit, each, inDemo, lights } from './plants.mjs'
 import { launch } from './acts.mjs'
+import { installCensus, UNNAMED_CAN } from './layers.mjs'
 
 // demo.mjs's lint refuses the word "style" spelled out: the plants spell it in two.
 const S = "const S = 'sty' + 'le'"
@@ -198,6 +199,57 @@ for (const id of ['button-detached-shadow-dialog', 'button-late-shadow-dialog'])
   host.attachShadow({ mode: 'open' }).append(dialog)
 }
 `
+async function disconnectedShadowDialogs() {
+  const browser = await launch()
+  try {
+    const context = await browser.newContext()
+    const page = await context.newPage()
+    const ref = await context.newPage()
+    const census = await installCensus(page, [page, ref])
+    await page.goto('data:text/html,' + encodeURIComponent('<!doctype html><main data-part="button"></main>'))
+    await page.evaluate(async () => {
+      const stage = document.querySelector('main')
+      const parsed = document.createElement('div')
+      parsed.setHTMLUnsafe('<div><template shadowrootmode="open"></template></div>'.repeat(4))
+      const [sameTask, nextTask, connected, replayed] = parsed.children
+      const addDialog = (parent, id) => {
+        const dialog = document.createElement('dialog')
+        dialog.id = id
+        parent.append(dialog)
+      }
+      stage.append(sameTask, nextTask, connected, replayed)
+      addDialog(connected.shadowRoot, 'while-connected')
+      connected.remove()
+      sameTask.remove()
+      nextTask.remove()
+      addDialog(sameTask.shadowRoot, 'detached-same-task')
+      // These callbacks remove subtrees before the parsing call returns and the census scans live nodes.
+      customElements.define('check-detach-host', class extends HTMLElement {
+        connectedCallback() {
+          this.getRootNode().host.remove()
+        }
+      })
+      replayed.shadowRoot.setHTMLUnsafe('<dialog id="connected-before-delivery"><check-detach-host></check-detach-host></dialog>')
+      customElements.define('check-detach-wrapper', class extends HTMLElement {
+        connectedCallback() {
+          const wrapper = this.parentElement
+          wrapper.remove()
+          addDialog(wrapper, 'detached-light-dom')
+        }
+      })
+      stage.insertAdjacentHTML('beforeend', '<div><check-detach-wrapper></check-detach-wrapper></div>')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      addDialog(nextTask.shadowRoot, 'detached-next-task')
+    })
+    const found = await census({ name: 'button', json: {} })
+    const want = ['while-connected', 'connected-before-delivery'].map((id) => UNNAMED_CAN(`dialog#${id} ""`))
+    if (found.length === want.length && want.every((entry) => found.includes(entry))) return true
+    console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`)
+    return false
+  } finally {
+    await browser.close()
+  }
+}
 const SHADOW_TRACKS = SHADOW_TRACK_CASES.map((id) => rangeFixture(`shadow-${id}`)).join('\n')
 const SHADOW_MOVES = `
 const flash = root.querySelector('#button-flash')
@@ -482,6 +534,54 @@ setTimeout(() => {
 }, 0)
 `
 
+const SHADOW_CALLBACK_STYLES = `
+{
+  const actions = {
+    'style-property'(el) {
+      el[S].color = 'red'
+      el[S].color = ''
+    },
+    'style-setter'(el) {
+      el[S] = 'color: red'
+      el[S] = ''
+    },
+    'style-attribute'(el) {
+      el.setAttribute(S, 'color: red')
+      el.removeAttribute(S)
+    },
+    'remove-prestyled'(el) {
+      el.remove()
+    },
+    'clear-prestyled'(el) {
+      el.getRootNode().innerHTML = ''
+    },
+  }
+  customElements.define('check-shadow-style', class extends HTMLElement {
+    connectedCallback() {
+      actions[this.dataset.action](this.previousElementSibling)
+    }
+  })
+  customElements.define('check-shadow-constructor', class extends HTMLElement {
+    constructor() {
+      super()
+      const map = this['attribute' + 'StyleMap']
+      map.set('color', 'red')
+      map.delete('color')
+    }
+  })
+  const stage = document.createElement('div')
+  root.append(stage)
+  const constructor = '<div><template shadowrootmode="open">' +
+    '<check-shadow-constructor id="button-constructor-map"></check-shadow-constructor></template></div>'
+  // Each callback gets its own root so it must start the watch itself.
+  stage.setHTMLUnsafe(Object.keys(actions).map((id) => {
+    const paint = id.endsWith('prestyled') ? S + '="color: red"' : ''
+    return '<div><template shadowrootmode="open"><span id="button-' + id + '" ' + paint +
+      '></span><check-shadow-style data-action="' + id + '"></check-shadow-style></template></div>'
+  }).join('') + constructor)
+}
+`
+
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
 async function noScriptStage() {
@@ -525,6 +625,7 @@ export const PLACEMENT_CASES = [
       "no fail names a style attribute: the select's trigger, its box, or the empty one": (p) => !STYLE_FAIL.test(said(p)),
       'a dialog in a detached shadow root stays out of the top-layer census': (p) => !said(p).includes('button-detached-shadow-dialog'),
       'a dialog in a shadow root attached after its host left stays out of the census': (p) => !said(p).includes('button-late-shadow-dialog'),
+      'a declarative shadow root contributes dialogs added while its host is connected': disconnectedShadowDialogs,
     }),
   },
   {
@@ -611,7 +712,7 @@ export const PLACEMENT_CASES = [
     only: ['pressed'],
     plant: all(
       (d) => row(d, '<div id="button-shadow-container"></div>'),
-      (d) => inDemo(d, `${ABOVE}\n${transientWrite}\n{\n${SHADOW_ADOPTION_WRITES}\n}\n${OFFSCREEN_STAGE_WRITES}`),
+      (d) => inDemo(d, `${ABOVE}\n${transientWrite}\n{\n${SHADOW_ADOPTION_WRITES}\n}\n${OFFSCREEN_STAGE_WRITES}\n${SHADOW_CALLBACK_STYLES}`),
     ),
     expect: each({
       'color on the root element fails by name': has(NOT_LOCK('html', 'color')),
@@ -626,6 +727,12 @@ export const PLACEMENT_CASES = [
       'a write in a shadow root parsed in a connected shadow root fails by name': colorFail('connected-shadow-html'),
       'a write in a parsed host appended to a connected stage fails by name': colorFail('parsed-connected'),
       'a write in a parsed host appended to a detached stage fails by name': colorFail('parsed-detached'),
+      'a color set through the style getter inside connectedCallback fails by name': colorFail('style-property'),
+      'a color set through the style setter inside connectedCallback fails by name': colorFail('style-setter'),
+      'a color set through setAttribute inside connectedCallback fails by name': colorFail('style-attribute'),
+      'a parsed style on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),
+      'a parsed style in a root emptied inside connectedCallback fails by name': colorFail('clear-prestyled'),
+      'a color set through the style map inside a constructor fails by name': colorFail('constructor-map', 'check-shadow-constructor'),
       'a later write on a loose adopted stage fails by name': colorFail('adopted-loose', 'div'),
       'a later write on an adopted stage in the offscreen body fails by name': colorFail('adopted-in-body', 'div'),
     }),
