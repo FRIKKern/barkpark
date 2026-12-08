@@ -1,0 +1,61 @@
+{
+  "name": "barkifact",
+  "title": "Barkifacts",
+  "visibility": "private",
+  "initialValues": { "visibility": "private" },
+  "fields": [
+    {
+      "name": "title",
+      "title": "Title",
+      "type": "string",
+      "validation": { "required": true, "pattern": "\\S" }
+    },
+    { "name": "description", "title": "Description", "type": "text" },
+    { "name": "icon", "title": "Icon", "type": "string" },
+    {
+      "name": "entry",
+      "title": "Entry file",
+      "type": "string",
+      "validation": {
+        "required": true,
+        "pattern": "\\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"
+      }
+    },
+    {
+      "name": "files",
+      "title": "Files",
+      "type": "arrayOf",
+      "of": {
+        "type": "composite",
+        "fields": [
+          {
+            "name": "path",
+            "title": "Path",
+            "type": "string",
+            "validation": {
+              "required": true,
+              "pattern": "\\A[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*\\z"
+            }
+          }
+        ]
+      },
+      "validation": { "required": true, "min": 1, "unique": true }
+    },
+    {
+      "name": "capabilities",
+      "title": "Capabilities",
+      "type": "arrayOf",
+      "of": { "type": "string", "validation": { "required": true, "pattern": "\\S" } },
+      "validation": { "unique": true }
+    },
+    { "name": "contract", "title": "Contract", "type": "object" },
+    { "name": "typeRef", "title": "Type reference", "type": "string" },
+    {
+      "name": "visibility",
+      "title": "Visibility",
+      "type": "select",
+      "options": ["private", "workspace"],
+      "validation": { "required": true, "pattern": "\\A(private|workspace)\\z" }
+    }
+  ]
+}
