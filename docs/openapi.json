@@ -85,6 +85,44 @@
         "oneOf": [
           {
             "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          {
+            "properties": {
+              "capabilities": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "db": {
+                "properties": {
+                  "read": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "write": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "BarkifactCapabilitiesInput": {
+        "oneOf": [
+          {
+            "items": {
               "enum": [
                 "db"
               ],
@@ -400,7 +438,7 @@
           "capabilities": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BarkifactCapabilities"
+                "$ref": "#/components/schemas/BarkifactCapabilitiesInput"
               },
               {
                 "type": "null"
@@ -576,7 +614,7 @@
           "capabilities": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BarkifactCapabilities"
+                "$ref": "#/components/schemas/BarkifactCapabilitiesInput"
               },
               {
                 "type": "null"

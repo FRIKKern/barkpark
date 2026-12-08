@@ -69,6 +69,7 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       receipt
       |> Map.take(~w(title description icon visibility))
       |> Map.merge(metadata)
+      |> Map.put("capabilities", %{"anyOf" => [ref("CapabilitiesInput"), %{"type" => "null"}]})
       |> Map.put("title", @string)
       |> Map.put("entry", @nonempty)
 
@@ -91,7 +92,8 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "Deleted" =>
         object(%{"id" => @nonempty, "rev" => @nonempty, "deleted" => %{"const" => true}}),
       "Versions" => object(%{"versions" => array(version())}),
-      "Capabilities" => portable_capabilities_schema(),
+      "Capabilities" => read_capabilities_schema(),
+      "CapabilitiesInput" => portable_capabilities_schema(),
       "PublishInput" =>
         input
         |> Map.put("files", array(ref("TextFileInput")))
@@ -140,6 +142,23 @@ defmodule Barkpark.Plugins.Barkifact.OpenApi do
       "action" => %{"const" => "publish"},
       "title" => @nonempty
     })
+  end
+
+  defp read_capabilities_schema do
+    names = array(@string)
+
+    %{
+      "oneOf" => [
+        names,
+        %{
+          "type" => "object",
+          "properties" => %{
+            "capabilities" => names,
+            "db" => %{"type" => "object", "properties" => %{"read" => names, "write" => names}}
+          }
+        }
+      ]
+    }
   end
 
   defp portable_capabilities_schema do

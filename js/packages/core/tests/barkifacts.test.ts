@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Barkpark contributors
 
-import { expect, it, vi } from 'vitest'
+import { expect, expectTypeOf, it, vi } from 'vitest'
 import {
   BarkifactConflictError,
   BarkparkConflictError,
@@ -9,6 +9,9 @@ import {
   BarkparkValidationError,
   createClient,
   isBarkparkError,
+  type BarkifactDetail,
+  type BarkifactPublishInput,
+  type BarkifactUpdateInput,
   type BarkifactsClient,
 } from '../src/index'
 
@@ -75,6 +78,19 @@ it.each<{
 
   await call(client.barkifacts)
   expect(fetch).toHaveBeenCalledExactlyOnceWith(url, expect.anything())
+})
+
+it('reads legacy capability names and keeps write input narrow', async () => {
+  const { client, fetch } = setup()
+  const legacy = { capabilities: ['network', 'db'], network: true }
+  const detail = { ...receipt, entry, capabilities: legacy, contract: null, typeRef: null }
+  fetch.mockResolvedValueOnce(Response.json(detail))
+
+  expectTypeOf(legacy).toExtend<BarkifactDetail['capabilities']>()
+  expectTypeOf<['network']>().toExtend<BarkifactDetail['capabilities']>()
+  expectTypeOf<['network']>().not.toExtend<BarkifactPublishInput['capabilities']>()
+  expectTypeOf<{ capabilities: ['network'] }>().not.toExtend<BarkifactUpdateInput['capabilities']>()
+  await expect(client.barkifacts.read(id)).resolves.toEqual(detail)
 })
 
 it('publishes to the project with the standard transport headers', async () => {

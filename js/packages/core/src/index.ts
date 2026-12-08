@@ -18,6 +18,7 @@ export { createClient } from './client'
 export { BarkifactConflictError } from './barkifacts'
 export type {
   BarkifactCapabilities,
+  BarkifactCapabilitiesInput,
   BarkifactCapabilityName,
   BarkifactDeleteResult,
   BarkifactDetail,

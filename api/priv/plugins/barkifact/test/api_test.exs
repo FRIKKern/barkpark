@@ -515,6 +515,9 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert updated["title"] == "Edited"
       assert Repo.reload!(doc).content["capabilities"] == legacy
 
+      assert request(:get, path, ctx.token) |> json_response(200) |> Map.fetch!("capabilities") ==
+               legacy
+
       request(:put, path, ctx.token, %{"ifRev" => updated["rev"], "capabilities" => legacy})
       |> json_response(422)
 

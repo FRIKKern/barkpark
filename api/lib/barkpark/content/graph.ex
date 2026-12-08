@@ -204,13 +204,7 @@ defmodule Barkpark.Content.Graph do
   alias Barkpark.Repo
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Edge, Envelope, Scope}
-
-  # The INVERTED plugin edge-extractor seam. The kernel (`content`) must hold no
-  # compile-time reference to a feature concept, and `Barkpark.Plugins.Registry`
-  # is one — so the drafts fold no longer calls the registry. Instead the
-  # composition root (`Barkpark.Application.start/2`, the ONE installer) hands
-  # the fan-out DOWN into this key, and `collect_plugin_edges/2` only reads it.
-  @edge_extractor_collector_key :edge_extractor_collector
+  alias Barkpark.Content.Graph.Visibility
 
   @node_budget 1000
   @fan_out 200
@@ -315,7 +309,13 @@ defmodule Barkpark.Content.Graph do
     # node, up to @node_budget of them) because hydration discarded the struct
     # and handed on only the rendered node map.
     hydrated_docs = hydrate_docs(node_ids, opts)
-    real_nodes = Enum.map(hydrated_docs, &node_map/1)
+
+    edge_opts_for =
+      if opts[:dataset] || Visibility.caller(opts),
+        do: Visibility.schema_prefetch_fun(hydrated_docs, opts),
+        else: fn _doc -> opts end
+
+    real_nodes = Enum.map(hydrated_docs, &node_map(&1, edge_opts_for.(&1)))
 
     # Keep only edges whose endpoints still exist and pass scope at hydration.
     surviving_ids = MapSet.new(real_nodes, & &1.id)
@@ -326,7 +326,7 @@ defmodule Barkpark.Content.Graph do
           MapSet.member?(surviving_ids, from) and MapSet.member?(surviving_ids, to)
         end)
 
-      phantoms = phantom_nodes(hydrated_docs, edges, perspective, opts)
+      phantoms = phantom_nodes(hydrated_docs, opts, edge_opts_for)
 
       dependents =
         real_nodes
@@ -697,7 +697,7 @@ defmodule Barkpark.Content.Graph do
         join: t in subquery(visible_targets),
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
-        select: {e, f.doc_id, f.type, t.doc_id},
+        select: {e, %{doc_id: f.doc_id, type: f.type, dataset: f.dataset}, t.doc_id},
         limit: ^(limit + 1)
       )
       |> Repo.all()
@@ -708,13 +708,13 @@ defmodule Barkpark.Content.Graph do
     edges =
       rows
       # The current live extraction supersedes stored edges from the same slug.
-      |> Enum.reject(fn {_edge, from, _type, _to} ->
-        MapSet.member?(live_slugs, Content.published_id(from))
+      |> Enum.reject(fn {_edge, source, _to} ->
+        MapSet.member?(live_slugs, Content.published_id(source.doc_id))
       end)
-      |> filter_visible_stored_edges(opts)
-      |> Enum.map(fn {edge, from, _type, to} ->
+      |> Visibility.filter_stored(opts, maybe_published_only(scope_query(Document, opts), opts))
+      |> Enum.map(fn {edge, source, to} ->
         %{
-          from_id: Content.published_id(from),
+          from_id: Content.published_id(source.doc_id),
           to_id: Content.published_id(to),
           kind: edge.kind,
           field: nil,
@@ -849,146 +849,18 @@ defmodule Barkpark.Content.Graph do
   # projector-side resolution context still under-emit here. Concretely, the
   # Tasks plugin's dependency edges ("blocks"/"discovered-from") require
   # `doc.task_edges` hydrated by the EdgeProjector worker
-  # (`Tasks.hydrate_edges/1`); the drafts corpus is unhydrated, so the live
-  # drafts graph sees a task's `parent` edge but its dependency edges stay
-  # published-graph-only. Hydrating here would be a per-doc query over the
-  # whole corpus — exactly the per-request storm this path must avoid.
+  # (`Tasks.hydrate_edges/1`). The live extraction sees a task's `parent`
+  # edge. The materialised arm supplies dependency edges for sources outside
+  # the live set. Hydrating dependencies in the live set would add a query
+  # per source.
   defp drafts_edges_for_doc(doc, corpus_slugs, corpus_capped?, opts) do
     doc
-    |> extract_graph_edges(opts)
+    |> Visibility.extract_edges(opts)
     |> Enum.map(fn
       # Core edges arrive fully formed (dangling/field/refType resolved).
       %{dangling: _} = edge -> edge
       edge -> normalize_plugin_drafts_edge(edge, corpus_slugs, corpus_capped?)
     end)
-  end
-
-  defp extract_graph_edges(doc, opts) do
-    doc = redact_edge_source(doc, opts)
-    core = Content.extract_edges(doc, Keyword.delete(opts, :visible_to))
-    collect_plugin_edges(core, %{doc: doc, dataset: doc.dataset})
-  end
-
-  defp redact_edge_source(doc, opts) do
-    if caller = field_visibility_caller(opts) do
-      schema = edge_source_schema(doc, opts)
-      content = Envelope.redact(doc.content || %{}, schema, caller, doc.owner_id)
-      title = Envelope.redact(%{"title" => doc.title}, schema, caller, doc.owner_id)["title"]
-      %{doc | content: content, title: title}
-    else
-      doc
-    end
-  end
-
-  defp edge_source_schema(doc, opts) do
-    opts
-    |> Keyword.get_lazy(:schemas, fn -> Content.list_schemas(doc.dataset, opts) end)
-    |> Enum.find(&(&1.name == doc.type))
-  end
-
-  defp field_visibility_caller(opts) do
-    case Keyword.fetch(opts, :visible_to) do
-      {:ok, %CallerContext{is_admin: true}} -> nil
-      {:ok, %CallerContext{} = caller} -> caller
-      {:ok, :internal} -> nil
-      {:ok, _} -> CallerContext.anonymous()
-      :error -> nil
-    end
-  end
-
-  # Plugin kinds can come from several fields. Verify the target and kind
-  # against the readable projection before a stored edge affects the walk.
-  defp filter_visible_stored_edges(rows, opts) do
-    if caller = field_visibility_caller(opts) do
-      restricted_types =
-        if schemas = opts[:schemas] do
-          schemas
-          |> Enum.filter(&restricted_source?(&1, caller))
-          |> MapSet.new(& &1.name)
-        end
-
-      needs_check? = fn {_edge, _from, type, _to} ->
-        is_nil(restricted_types) or is_nil(type) or MapSet.member?(restricted_types, type)
-      end
-
-      sources =
-        rows
-        |> Enum.filter(needs_check?)
-        |> Enum.map(fn {edge, _, _, _} -> edge.from_id end)
-        |> docs_by_id(opts)
-
-      edge_opts_for =
-        schema_prefetch_fun(Map.values(sources), Keyword.put(opts, :dangling, :skip))
-
-      allowed =
-        Map.new(sources, fn {id, doc} ->
-          edge_opts = edge_opts_for.(doc)
-          schema = edge_source_schema(doc, edge_opts)
-          {id, readable_edge_keys(doc, schema, caller, edge_opts)}
-        end)
-
-      Enum.filter(rows, fn {edge, _from, _type, to} = row ->
-        not needs_check?.(row) or visible_stored_edge?(edge, to, Map.get(allowed, edge.from_id))
-      end)
-    else
-      rows
-    end
-  end
-
-  defp visible_stored_edge?(_edge, _to, :all), do: true
-  defp visible_stored_edge?(_edge, _to, nil), do: false
-
-  defp visible_stored_edge?(edge, to, {fields, refs}) do
-    # Explicit edges can have a kind that is neither an extractor nor a field.
-    (is_nil(edge.plugin_source) and not MapSet.member?(fields, edge.kind)) or
-      MapSet.member?(refs, {Content.published_id(to), edge.kind, edge.plugin_source})
-  end
-
-  defp restricted_source?(schema, caller),
-    do:
-      not Envelope.renders_all_fields?(schema, caller) or
-        Envelope.drops_ciphertext?(schema, caller)
-
-  defp readable_edge_keys(doc, schema, caller, opts) do
-    if restricted_source?(schema, caller) do
-      fields = MapSet.new(schema.fields, & &1["name"])
-
-      refs =
-        doc
-        |> extract_graph_edges(opts)
-        |> MapSet.new(fn ref -> {ref.to_id, ref.kind, Map.get(ref, :plugin_source)} end)
-
-      {fields, refs}
-    else
-      :all
-    end
-  end
-
-  # ── The inverted extractor seam ────────────────────────────────────────────
-  # Reads the collector the composition root installed under
-  # `:edge_extractor_collector` and drives it with the SAME `[baseline:, ctx:]`
-  # contract `Barkpark.Plugins.Registry.collect_edge_extractors/1` publishes —
-  # the kernel just never names that module. Two installable shapes:
-  #
-  #   * a 1-arity fun (what the boot installer captures), and
-  #   * a `{module, function}` pair, so a release/config can wire the seam
-  #     without the app having booted.
-  #
-  # UNSET (a fresh install, a plugin-free host, a script or a test that never
-  # started the OTP app) returns the core baseline UNCHANGED — core edges only,
-  # never a crash. Same for a garbage value: the seam degrades, it does not
-  # take the drafts graph down with it.
-  defp collect_plugin_edges(core, ctx) do
-    case Application.get_env(:barkpark, @edge_extractor_collector_key) do
-      collector when is_function(collector, 1) ->
-        collector.(baseline: core, ctx: ctx)
-
-      {mod, fun} when is_atom(mod) and is_atom(fun) ->
-        apply(mod, fun, [[baseline: core, ctx: ctx]])
-
-      _ ->
-        core
-    end
   end
 
   # Plugin edges arrive as `%{from_id, to_id, kind, plugin_source}` —
@@ -1223,12 +1095,7 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp neighbor_edges(id, direction, perspective, opts) do
-    scope =
-      Document
-      |> select([d], d.id)
-      |> scope_query(opts)
-      |> maybe_published_only(published_only: perspective == :published)
-
+    scope = opts |> published_traversal_scope(perspective) |> select([d], d.id)
     scan_opts = Keyword.put(edge_opts(opts), :endpoint_scope, scope)
 
     case direction do
@@ -1271,30 +1138,16 @@ defmodule Barkpark.Content.Graph do
     edges
     |> maybe_filter(kinds, fn e -> e.kind in kinds end)
     |> maybe_filter(sources, fn e -> e.plugin_source in sources end)
-    |> keep_visible_stored_edges(opts)
+    |> Visibility.filter_indexed(
+      opts,
+      published_traversal_scope(opts, Keyword.get(opts, :perspective, :published))
+    )
   end
 
-  defp keep_visible_stored_edges(edges, opts) do
-    if edges != [] and field_visibility_caller(opts) do
-      target_ids = Enum.map(edges, & &1.to_id)
-
-      slugs =
-        from(d in Document, where: d.id in ^target_ids, select: {d.id, d.doc_id})
-        |> Repo.all()
-        |> Map.new()
-
-      edges
-      |> Enum.flat_map(fn edge ->
-        case Map.fetch(slugs, edge.to_id) do
-          {:ok, slug} -> [{edge, nil, nil, slug}]
-          :error -> []
-        end
-      end)
-      |> filter_visible_stored_edges(opts)
-      |> Enum.map(&elem(&1, 0))
-    else
-      edges
-    end
+  defp published_traversal_scope(opts, perspective) do
+    Document
+    |> scope_query(opts)
+    |> maybe_published_only(published_only: perspective == :published)
   end
 
   defp maybe_filter(edges, nil, _pred), do: edges
@@ -1321,12 +1174,12 @@ defmodule Barkpark.Content.Graph do
     |> Repo.all()
   end
 
-  defp node_map(%Document{} = d) do
+  defp node_map(%Document{} = d, opts) do
     %{
       id: d.id,
       doc_id: d.doc_id,
       type: d.type,
-      title: d.title,
+      title: Visibility.title(d, opts),
       phantom: false
     }
   end
@@ -1335,18 +1188,8 @@ defmodule Barkpark.Content.Graph do
   # (the FK forbids them) so they never appear as a real node. We re-derive them
   # by re-extracting the visited source docs and keeping the dangling targets,
   # capped @ghost_cap per source with a '+N more broken' overflow marker.
-  defp phantom_nodes(hydrated_docs, _edges, _perspective, opts) do
-    dataset = Keyword.get(opts, :dataset)
-
-    if is_nil(dataset) do
-      []
-    else
-      # `hydrated_docs` are the SAME rows `hydrate_docs/2` just read (already
-      # tenancy-scoped by `scope_query/2`), so the per-node keyed re-read is
-      # gone. `:schemas` is hoisted per distinct dataset — the
-      # prefetch contract `edges.ex` documents at its `:schemas` note.
-      edge_opts_for = schema_prefetch_fun(hydrated_docs, opts)
-
+  defp phantom_nodes(hydrated_docs, opts, edge_opts_for) do
+    if opts[:dataset] do
       hydrated_docs
       |> Enum.flat_map(fn doc ->
         doc
@@ -1355,6 +1198,8 @@ defmodule Barkpark.Content.Graph do
         |> cap_ghosts(doc.doc_id)
       end)
       |> Enum.uniq_by(& &1.broken_id)
+    else
+      []
     end
   end
 
@@ -1362,36 +1207,6 @@ defmodule Barkpark.Content.Graph do
     case opts[:caller_context] do
       nil -> opts
       caller -> Keyword.put_new(opts, :visible_to, caller)
-    end
-  end
-
-  # Hoist ONE `Content.list_schemas/2` per DISTINCT dataset above a
-  # per-document `extract_edges/2` fold, and return the per-doc opts builder.
-  #
-  # This is the contract `edges.ex` records at its `:schemas` note — "a
-  # 4096-document corpus issued 4096 identical schema queries (the dominant
-  # cost in the /v1/graph derivation — measured live: a 34s first paint)" —
-  # and `Edges.corpus_edges_for_docs/3` honors with the same
-  # `Keyword.put_new_lazy(:schemas, ...)` shape. `graph.ex` is the call site
-  # that fix never reached.
-  #
-  # Keyed by the DOCUMENT's dataset, not `opts[:dataset]`: the graph traversal
-  # is not dataset-filtered, so a fold can span datasets and a single hoisted
-  # list would resolve the wrong schema for an out-of-dataset row. Grouping
-  # keeps `extract_edges/2` byte-identical per document while making the query
-  # count O(distinct datasets) instead of O(documents). A caller that already
-  # supplies `:schemas` is passed through untouched.
-  defp schema_prefetch_fun(docs, opts) do
-    if Keyword.has_key?(opts, :schemas) do
-      fn _doc -> opts end
-    else
-      by_dataset =
-        docs
-        |> Enum.map(& &1.dataset)
-        |> Enum.uniq()
-        |> Map.new(fn ds -> {ds, Content.list_schemas(ds, opts)} end)
-
-      fn %Document{dataset: ds} -> Keyword.put(opts, :schemas, Map.fetch!(by_dataset, ds)) end
     end
   end
 
@@ -1513,7 +1328,10 @@ defmodule Barkpark.Content.Graph do
         inbound =
           pk
           |> Content.list_inbound_edges(edge_opts(opts))
-          |> keep_visible_stored_edges(opts)
+          |> Visibility.filter_indexed(
+            opts,
+            maybe_published_only(scope_query(Document, opts), opts)
+          )
 
         from_ids = Enum.map(inbound, & &1.from_id)
         docs_by_id = docs_by_id(from_ids, opts)
@@ -1723,9 +1541,8 @@ defmodule Barkpark.Content.Graph do
     docs = Enum.take(scanned, limit)
 
     # ONE schema read for the whole fold (per distinct dataset) instead of one
-    # per document — see `schema_prefetch_fun/2` and the `edges.ex` `:schemas`
-    # contract it restores.
-    edge_opts_for = schema_prefetch_fun(docs, opts)
+    # per document. The prefetch follows the `:schemas` contract in `edges.ex`.
+    edge_opts_for = Visibility.schema_prefetch_fun(docs, opts)
 
     rows =
       Enum.flat_map(docs, fn doc ->
@@ -1962,6 +1779,7 @@ defmodule Barkpark.Content.Graph do
     # absent/uncovering grant — so a grant-derived socket's graph/blast-radius
     # pane can never hydrate a node outside its grant ladder.
     query
+    |> Ecto.Queryable.to_query()
     |> Scope.scope_to_workspace_or_global(
       Keyword.get(opts, :workspace_id),
       Keyword.get(opts, :project_id)

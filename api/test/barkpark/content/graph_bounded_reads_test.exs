@@ -38,7 +38,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
   import Barkpark.TenancyFixtures
 
   alias Barkpark.Content
-  alias Barkpark.Content.Graph
+  alias Barkpark.Content.{CallerContext, Document, Edge, Graph}
 
   @dataset "graph_bounded_reads_test"
 
@@ -141,6 +141,59 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     Enum.count(queries, fn {sql, _rows} ->
       primary_source(sql) == "schema_definitions" and not String.contains?(sql, ~s(."name" = ))
     end)
+  end
+
+  test "published fan-in hydrates only visited documents when source schemas are unrestricted" do
+    fan_in = 300
+    now = DateTime.utc_now()
+
+    docs =
+      for i <- 0..fan_in do
+        %{
+          id: Ecto.UUID.generate(),
+          doc_id: "fan-in-#{i}",
+          type: "bnode",
+          dataset: @dataset,
+          status: "published",
+          rev: Ecto.UUID.generate(),
+          content: %{"body" => "fixture"},
+          inserted_at: now,
+          updated_at: now
+        }
+      end
+
+    [root | sources] = docs
+    assert {301, _} = Repo.insert_all(Document, docs)
+
+    edges =
+      for source <- sources do
+        %{from_id: source.id, to_id: root.id, kind: "related", inserted_at: now, updated_at: now}
+      end
+
+    assert {^fan_in, _} = Repo.insert_all(Edge, edges)
+
+    {graph, queries} =
+      capture_queries(fn ->
+        Graph.traverse(root.id,
+          dataset: @dataset,
+          direction: :in,
+          depth: 1,
+          visible_to: CallerContext.anonymous()
+        )
+      end)
+
+    assert graph.truncated and graph.truncation_reason == :fan_out
+    assert length(graph.edges) == 200
+    assert length(graph.nodes) == 201
+
+    content_rows =
+      for {sql, rows} <- queries,
+          primary_source(sql) == "documents" and String.contains?(sql, ~s(."content")),
+          reduce: 0 do
+        sum -> sum + rows
+      end
+
+    assert content_rows == length(graph.nodes)
   end
 
   # ── Fixture helpers ────────────────────────────────────────────────────────

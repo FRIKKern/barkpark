@@ -22,6 +22,8 @@ defmodule BarkparkWeb.GraphControllerTest do
   use BarkparkWeb.ConnCase, async: false
   use Oban.Testing, repo: Barkpark.Repo
 
+  import Ecto.Query, only: [from: 2]
+
   alias Barkpark.{Auth, Content, QueryCounter, Repo, Tasks, TenancyFixtures}
   alias Barkpark.EdgeProjector.ProjectorWorker
 
@@ -511,6 +513,7 @@ defmodule BarkparkWeb.GraphControllerTest do
         assert admin["count"] == 2
         admin_task = Enum.find(admin["tasks"], &(&1["doc_id"] == visible.doc_id))
         assert Enum.sort(admin_task["via"]) == ["design_doc", "public_citation"]
+        assert admin_task["title"] == visible.title
 
         assert admin_task["criteria"] == [
                  %{
@@ -536,6 +539,94 @@ defmodule BarkparkWeb.GraphControllerTest do
         assert task["lifecycle_status"] == nil
 
         assert_criteria_visibility(task, restriction)
+
+        graph_path = "/v1/graph/#{root.doc_id}?perspective=published&direction=in&depth=1"
+
+        for {conn, title} <- [
+              {reader, task["title"]},
+              {authed(scoped_conn()), admin_task["title"]}
+            ] do
+          graph = conn |> get(graph_path) |> json_response(200)
+
+          for key <- ["nodes", "dependents"] do
+            assert %{"title" => ^title} =
+                     Enum.find(graph[key], &(&1["doc_id"] == visible.doc_id))
+          end
+        end
+      end
+    end
+
+    for perspective <- ["published", "drafts"] do
+      test "#{perspective} keeps stored dependencies and hides private plugin references",
+           %{scope: scope} do
+        perspective = unquote(perspective)
+
+        register_task_schemas!(scope, fn
+          %{"name" => "task"} = schema ->
+            update_in(schema["fields"], fn fields ->
+              Enum.map(fields, fn
+                %{"name" => "papers"} = field -> Map.put(field, "private", true)
+                field -> field
+              end)
+            end)
+
+          schema ->
+            schema
+        end)
+
+        paper = mk_published_post!(uniq("dependency-citation"), scope)
+
+        source =
+          publish_task_citing!(paper.doc_id, uniq("dependent"), scope, %{
+            "papers" => [paper.doc_id]
+          })
+
+        blocker = publish_task_citing!(paper.doc_id, uniq("blocker"), scope, %{})
+        ancestor = publish_task_citing!(paper.doc_id, uniq("ancestor"), scope, %{})
+
+        assert {:ok, _} = Tasks.add_dep(source.id, blocker.id, :blocks)
+        assert {:ok, _} = Tasks.add_dep(source.id, ancestor.id, :"discovered-from")
+
+        projected = Barkpark.Plugins.Tasks.hydrate_edges(source)
+
+        {:ok, %{edges: edges}} =
+          Barkpark.EdgeProjector.Projector.project(
+            @dataset,
+            [projected],
+            scope ++ [dataset: @dataset]
+          )
+
+        assert Enum.all?(
+                 Content.add_edges(edges, scope ++ [dataset: @dataset]),
+                 &match?({:ok, _}, &1)
+               )
+
+        # Outside the projector-lag window, the drafts graph reads this source's stored edges.
+        old =
+          DateTime.add(DateTime.utc_now(), -Content.Graph.projection_lag_window_s() - 60, :second)
+
+        assert {1, _} =
+                 Repo.update_all(from(d in Content.Document, where: d.id == ^source.id),
+                   set: [updated_at: old]
+                 )
+
+        raw = uniq("graph-dependency-reader")
+
+        {:ok, _} =
+          Auth.create_token(raw, "Graph reader", @dataset, ["read"], scope[:workspace_id])
+
+        reader = scoped_conn() |> put_req_header("authorization", "Bearer " <> raw)
+
+        path =
+          "/v1/graph/#{source.doc_id}?perspective=#{perspective}&direction=out&depth=1&sources=tasks"
+
+        for {conn, kinds} <- [
+              {authed(scoped_conn()), ~w(blocks discovered-from papers)},
+              {reader, ~w(blocks discovered-from)}
+            ] do
+          graph = conn |> get(path) |> json_response(200)
+          assert Enum.sort(Enum.map(graph["edges"], & &1["kind"])) == kinds
+        end
       end
     end
 

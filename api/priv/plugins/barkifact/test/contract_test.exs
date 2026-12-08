@@ -122,6 +122,30 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
              ])
   end
 
+  test "OpenAPI accepts legacy capability names in detail and restricts writes to db" do
+    schemas = Barkpark.Api.OpenApi.spec()["components"]["schemas"]
+
+    schema_for = fn component ->
+      [%{"$ref" => "#/components/schemas/" <> ref}, %{"type" => "null"}] =
+        schemas["Barkifact" <> component]["properties"]["capabilities"]["anyOf"]
+
+      Map.fetch!(schemas, ref)
+    end
+
+    detail = schema_for.("Detail")
+
+    for value <- [["network", "db"], %{"capabilities" => ["network", "db"], "network" => true}] do
+      assert :ok = ExJsonSchema.Validator.validate(detail, value)
+    end
+
+    for component <- ["PublishInput", "UpdateInput"] do
+      %{"oneOf" => [array, object]} = schema_for.(component)
+      items = %{"type" => "string", "enum" => ["db"]}
+      assert array["items"] == items
+      assert get_in(object, ["properties", "capabilities", "items"]) == items
+    end
+  end
+
   test "the plugin adds no workers, tabs, or sandbox handler" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []

@@ -11,6 +11,14 @@ import { assertSegment } from './util/guards'
 export type BarkifactCapabilityName = 'db'
 
 export type BarkifactCapabilities =
+  | string[]
+  | {
+      capabilities?: string[]
+      db?: { read?: string[]; write?: string[]; [key: string]: unknown }
+      [key: string]: unknown
+    }
+
+export type BarkifactCapabilitiesInput =
   | BarkifactCapabilityName[]
   | { capabilities?: BarkifactCapabilityName[]; db?: { read?: string[]; write?: string[] } }
 
@@ -52,7 +60,8 @@ export interface BarkifactDetail extends BarkifactReceipt, BarkifactMetadata {
   files: Array<BarkifactFileMetadata & { text?: string; assetRef?: string }>
 }
 
-export interface BarkifactPublishInput extends Partial<BarkifactMetadata> {
+export interface BarkifactPublishInput extends Partial<Omit<BarkifactMetadata, 'capabilities'>> {
+  capabilities?: BarkifactCapabilitiesInput | null
   /** The HTML served as index.html. Supply a title here or in the HTML. */
   entry: string
   title?: string
