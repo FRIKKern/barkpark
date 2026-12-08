@@ -41,12 +41,10 @@
     timer = setTimeout(function () { send("vision-saved-current"); }, WAIT_MS);
   };
 
-  // Put a value in as typed, so bp-desk-vision.js keeps it (its input and change handlers).
-  var put = function (el, value, kind) {
-    if (!el || typeof value !== "string") return;
-    if (el.tagName === "SELECT" && !Array.prototype.some.call(el.options, function (o) { return o.value === value && !o.disabled; })) return;
-    el.value = value;
-    el.dispatchEvent(new Event(kind, { bubbles: true }));
+  var offered = function (select, value) {
+    return select && !select.disabled && Array.prototype.some.call(select.options, function (option) {
+      return option.value === value && !option.matches(":disabled");
+    });
   };
 
   document.addEventListener("click", function (e) {
@@ -67,10 +65,26 @@
   window.addEventListener("phx:desk-vision-load", function (e) {
     var root = vision();
     var q = (e && e.detail) || {};
-    if (!root) return;
-    put(root.querySelector("[data-vision-dataset]"), q.dataset, "change");
-    put(root.querySelector("[data-vision-perspective]"), q.perspective, "change");
-    put(root.querySelector("#dk-vision-query"), q.query, "input");
+    var push = root && pusher(root);
+    if (!push) return;
+    var dataset = root.querySelector("[data-vision-dataset]");
+    var perspective = root.querySelector("[data-vision-perspective]");
+    var query = root.querySelector("#dk-vision-query");
+    // The controls can differ from the server's choices while LiveView leaves this form alone.
+    // Check both before dispatching any edits.
+    if (!offered(dataset, q.dataset)) return push("vision-saved-load-unavailable", { reason: "dataset" });
+    if (!offered(perspective, q.perspective)) return push("vision-saved-load-unavailable", { reason: "perspective" });
+    if (!query || typeof q.query !== "string") return;
+    if (window.BarkparkDeskVision) window.BarkparkDeskVision.init(root);
+    dataset.value = q.dataset;
+    perspective.value = q.perspective;
+    query.value = q.query;
+    // Notify Vision after all values are in place so its handlers remember them together.
+    dataset.dispatchEvent(new Event("change", { bubbles: true }));
+    perspective.dispatchEvent(new Event("change", { bubbles: true }));
+    query.dispatchEvent(new Event("input", { bubbles: true }));
+    clearTimeout(timer);
+    send("vision-saved-loaded", { key: q.key });
   });
 
   window.BarkparkDeskVisionSaved = { current: current, send: send };

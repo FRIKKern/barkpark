@@ -180,12 +180,12 @@ defmodule Barkpark.UserPrefs do
   @type list_op ::
           {:push_front | :add | :remove | :set | :replace_by_key | :remove_by_key, String.t(),
            term(), pos_integer() | nil}
+          | {:edit, String.t(), (list() -> {:ok, list()} | {:error, term()}), boolean()}
 
   @doc """
   Edit `value[field]` in one transaction under a row lock, so two tabs,
-  devices or servers editing the same key both land. A missing row is
-  created (except by `:remove`); the rest of `value` is kept. Answers the
-  new `value` as stored (see `put/5`).
+  devices or servers editing the same key both land. Each operation keeps
+  the rest of `value` and answers the new `value` as stored (see `put/5`).
 
     * `:set` — make `item` the value of top-level `field`, whatever it held
       (task-e016c981d677f3aa). The way to change one field of an object
@@ -201,15 +201,18 @@ defmodule Barkpark.UserPrefs do
       Both name a row by its key, so a change made by another tab to another
       row is kept (Vision's saved queries, `Desk.VisionSaved`). Like
       `:remove`, neither creates an absent key.
+    * `:edit` — call a function with the current list under the lock.
+      `{:ok, list}` saves the new list and `{:error, reason}` rolls back.
+      The last argument says whether to create a missing pref.
 
-  A list op treats a missing field as an empty list. Applying an op twice
-  in a row gives the result of applying it once.
+  A list op treats a missing field as an empty list. The built-in edits
+  are idempotent.
   `{:error, :not_a_list}` when a list op's `value[field]` holds anything
   else; `{:error, changeset}` for an over-long key or dataset or past the
   size cap. None of these write.
   """
   @spec apply_list_op(binary(), binary(), String.t(), String.t(), list_op()) ::
-          {:ok, map() | nil} | {:error, :not_a_list | Ecto.Changeset.t()}
+          {:ok, map() | nil} | {:error, term()}
   def apply_list_op(user_id, workspace_id, dataset, key, {op, field, item, max}) do
     scope = %{user_id: user_id, workspace_id: workspace_id, dataset: dataset, key: key}
 
@@ -222,7 +225,9 @@ defmodule Barkpark.UserPrefs do
 
   defp locked_op(scope, op, field, item, max) do
     Repo.transaction(fn ->
-      with {:ok, pref} <- locked_row(scope, op in [:push_front, :add, :set]),
+      create? = op in [:push_front, :add, :set] or (op == :edit and max == true)
+
+      with {:ok, pref} <- locked_row(scope, create?),
            {:ok, value} <- change(pref, op, field, item, max) do
         value
       else
@@ -262,6 +267,13 @@ defmodule Barkpark.UserPrefs do
   defp change(nil, _op, _field, _item, _max), do: {:ok, nil}
 
   defp change(pref, :set, field, item, _max), do: write_field(pref, field, item)
+
+  defp change(pref, :edit, field, edit, _create?) do
+    with {:ok, list} <- list_at(pref.value, field),
+         {:ok, edited} <- edit.(list) do
+      if list == edited, do: {:ok, pref.value}, else: write_field(pref, field, edited)
+    end
+  end
 
   defp change(pref, op, field, item, max) do
     with {:ok, list} <- list_at(pref.value, field) do

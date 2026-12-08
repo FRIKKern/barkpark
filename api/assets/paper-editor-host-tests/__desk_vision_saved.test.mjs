@@ -58,16 +58,71 @@ pushed.length = 0;
 const heard = [];
 for (const kind of ["input", "change"]) doc.addEventListener(kind, () => heard.push(kind));
 const load = (detail) => window.dispatchEvent(new window.CustomEvent("phx:desk-vision-load", { detail }));
-load({ query: "*[_type == 'author']", perspective: "published", dataset: "staging" });
+const loaded = { key: "k1", query: "*[_type == 'author']", perspective: "published", dataset: "staging" };
+load(loaded);
 assert.equal(box.value, "*[_type == 'author']");
 assert.equal($("[data-vision-perspective]").value, "published");
 assert.equal($("[data-vision-dataset]").value, "staging");
 assert.deepEqual(heard.sort(), ["change", "change", "input"], "the box hears input, as typed; each picker change");
+assert.deepEqual(pushed.splice(0), [["vision-saved-loaded", loaded]], "the live view selects the row only once the form applies it");
 
-// A dataset this page does not list, or lists greyed, is left as it was.
-load({ query: "x", perspective: "drafts", dataset: "locked" });
-assert.equal($("[data-vision-dataset]").value, "staging");
-load({ query: "y", perspective: "drafts", dataset: "gone" });
-assert.equal($("[data-vision-dataset]").value, "staging");
-assert.equal(box.value, "y");
+// Reject the entire load if either picker cannot select the saved value.
+for (const [dataset, perspective, reason] of [
+  ["locked", "drafts", "dataset"],
+  ["gone", "drafts", "dataset"],
+  ["production", "legacy", "perspective"],
+]) {
+  heard.length = 0;
+  load({ key: "k2", query: "do not replace the draft", perspective, dataset });
+  assert.deepEqual(pushed.splice(0), [["vision-saved-load-unavailable", { reason }]]);
+  assert.deepEqual(heard, [], "rejection dispatches no form events");
+  assert.equal($("[data-vision-dataset]").value, "staging");
+  assert.equal($("[data-vision-perspective]").value, "published");
+  assert.equal(box.value, loaded.query);
+}
+
+// jsdom supplies focus and key events. Simulate the browser's button activation
+// and popover toggle to exercise the real Desk focus and keyboard handlers.
+$("#dk-vision-saved").insertAdjacentHTML("beforeend", `
+  <button type="button" id="dk-vsq-k1-button" aria-label="Query actions"
+    aria-haspopup="menu" aria-expanded="false" popovertarget="dk-vsq-k1">…</button>
+  <div id="dk-vsq-k1" class="dk-vision-saved-menu" popover role="menu"
+    aria-labelledby="dk-vsq-k1-button">
+    <button type="button" role="menuitem" tabindex="-1" phx-click="vision-saved-delete">Delete</button>
+  </div>
+`);
+window.eval(readFileSync(join(here, "../../priv/static/assets/bp-desk.js"), "utf8"));
+const hook = Object.assign(Object.create(window.BarkparkDesk), { el: $("#desk-panes"), pushEvent() {} });
+hook.mounted();
+const actions = $("#dk-vsq-k1-button");
+const menu = $("#dk-vsq-k1");
+const remove = menu.querySelector("button");
+const toggle = (newState) => {
+  const event = new window.Event("toggle");
+  event.newState = newState;
+  menu.dispatchEvent(event);
+};
+actions.addEventListener("click", () => toggle("open"));
+let deleted = 0;
+remove.addEventListener("click", () => { deleted += 1; });
+menu.hidePopover = () => toggle("closed");
+function press(key) {
+  const active = doc.activeElement;
+  const event = new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+  if (active.dispatchEvent(event) && key === "Enter") active.click();
+  return event;
+}
+
+actions.focus();
+press("Enter");
+assert.equal(actions.getAttribute("aria-expanded"), "true");
+assert.equal(doc.activeElement, remove);
+assert.equal(press("ArrowDown").defaultPrevented, true);
+assert.equal(doc.activeElement, remove);
+press("Enter");
+assert.equal(deleted, 1);
+press("Tab");
+assert.equal(actions.getAttribute("aria-expanded"), "false");
+hook.destroyed();
+window.close();
 console.log("desk vision saved: ok");

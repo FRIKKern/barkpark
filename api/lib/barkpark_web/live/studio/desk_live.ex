@@ -1122,7 +1122,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
         datasets={@vision_datasets}
         scope_prefix={@scope_prefix}
       />
-      <VisionSaved.panel :if={@desk_tool == :vision and @vision_saved} saved={@vision_saved} />
+      <VisionSaved.panel
+        :if={@desk_tool == :vision and @vision_saved}
+        saved={@vision_saved}
+        skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
+      />
       <%!-- One loop, so the panes are in the page in chain order: the layout
             and the keys read that order. --%>
       <%= for view <- @desk_panes, @desk_tool != :vision do %>
