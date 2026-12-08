@@ -473,6 +473,54 @@ export async function selftest() {
       ["a declaration split across nested groups with a dynamic suffix", `
 <div style={(("max-width: " <> ("644px;" <> @suffix)))}>Example</div>
 `, "max-width: 644px;", layout, "max-width: "],
+      ["a declaration from a parenthesized block on the left of concatenation", `
+<div style={(foo(); "max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a declaration from a newline-separated parenthesized block", `
+<div style={(foo()
+  "max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a CSS comment from a parenthesized block on the left of concatenation", `
+<div style={(foo(); "/* ") <> "max-width: 644px; */"}>Example</div>
+`, null, layout],
+      ["a declaration from a parenthesized block on the right of concatenation", `
+<div style={"max-width: " <> (foo(); "644px;")}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a CSS comment from a parenthesized block on the right of concatenation", `
+<div style={"/* " <> (foo(); "max-width: 644px; */")}>Example</div>
+`, null, layout],
+      ["a declaration in an earlier statement of a parenthesized block", `
+<div style={("max-width: 644px;"; "color: red;") <> ""}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a dynamic final statement in a parenthesized block", `
+<div style={"max-width: " <> ("644px;"; dynamic)}>Example</div>
+`, null, layout],
+      ["a declaration from chained parenthesized blocks", `
+<div style={"max-" <> (foo(); "width: ") <> (bar(); "644px;")}>Example</div>
+`, "max-width: 644px;", layout, '"max-"'],
+      ["a declaration from nested parenthesized blocks", `
+<div style={((foo(); "max-") <> (bar(); "width: ")) <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, '"max-"'],
+      ["a parenthesized block with leading and trailing separators", `
+<div style={"max-width: " <> (; foo(); bar(); "644px;";)}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["an empty parenthesized group between concatenated literals", `
+<div style={"max-width: " <> () <> "644px;"}>Example</div>
+`, null, layout],
+      ["parenthesized case branches on either side of concatenation", `
+<div style={(case @wide? do
+  true -> "max-width: "
+  false -> "644px;"
+end) <> "644px;"}>Example</div>
+<div style={"max-width: " <> (case @wide? do
+  true -> "max-width: "
+  false -> "644px;"
+end)}>Example</div>
+`, null, layout],
+      ["a parenthesized block ending with a keyword conditional", `
+<div style={(foo(); if @wide?, do: "644px;", else: "max-width: ") <> "644px;"}>Example</div>
+<div style={"max-width: " <> (foo(); if @wide?, do: "max-width: ", else: "644px;")}>Example</div>
+`, null, layout],
       ["a call and a disjunction as right-hand operands", `
 <div style={"max-width: " <> helper("644px;")}>Example</div>
 <div style={"max-width: " <> helper.("644px;" <> @suffix)}>Example</div>

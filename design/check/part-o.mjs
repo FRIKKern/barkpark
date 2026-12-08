@@ -251,6 +251,8 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       const keyword = !/[.@]$/.test(prefix) && source[end] !== ":";
       if (token === frame.close && (token !== "end" || keyword)) {
         frames.pop();
+      } else if (token === ";") {
+        frame.parts.push({ kind: "statementBreak" });
       } else {
         const block = keyword && (token === "do" || token === "fn");
         const close = block ? "end" : ELIXIR_GROUP_CLOSERS.get(token);
@@ -306,7 +308,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
             !ELIXIR_STYLE_PREFIX_CONTINUATION.has(previousToken);
           // Delimit statements within this frame. A closer finishes the frame itself.
           if (statementBreak && frameParts.length && token !== frame.close) {
-            frameParts.push({ kind: "separator" });
+            frameParts.push({ kind: "statementBreak" });
           }
           prefix = statementBreak ? "" : source.slice(Math.max(0, previousTokenEnd - 2), previousTokenEnd);
           previousToken = token;
@@ -411,37 +413,60 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       }
     }
 
-    function* styleOperands(parts) {
+    function* groupedStyleOperands(parts, fragments) {
+      let end = parts.length;
+      while (parts[end - 1]?.kind === "statementBreak") end--;
+
+      // Earlier statements are scanned independently. Only the final statement
+      // supplies operands to the surrounding concatenation.
+      let start = 0;
+      for (let i = 0; i < end; i++) {
+        if (parts[i].kind !== "statementBreak") continue;
+        if (i > start) scanStyleParts(parts.slice(start, i), fragments);
+        start = i + 1;
+      }
+
+      const finalStatement = parts.slice(start, end);
+      if (finalStatement.some(({ kind }) => kind === "separator")) {
+        // Keep branch and operator boundaries within the group opaque outside it.
+        scanStyleParts(finalStatement, fragments);
+        yield null;
+        return;
+      }
+      yield* styleOperands(finalStatement, fragments);
+    }
+
+    function* styleOperands(parts, fragments) {
       let start = 0;
       for (let i = 0; i <= parts.length; i++) {
         const delimiter = parts[i]?.kind;
-        if (delimiter && delimiter !== "concat" && delimiter !== "separator") continue;
+        const separator = delimiter === "separator" || delimiter === "statementBreak";
+        if (delimiter && delimiter !== "concat" && !separator) continue;
 
         const operand = i === start + 1 ? parts[start] : undefined;
         if (operand?.kind === "literal") {
           yield operand;
-        } else if (operand?.kind === "group" && !operand.parts.some(({ kind }) => kind === "separator")) {
-          // Grouping preserves operand order and can leave a static run open at either edge.
-          yield* styleOperands(operand.parts);
+        } else if (operand?.kind === "group") {
+          yield* groupedStyleOperands(operand.parts, fragments);
         } else {
           // Scan literals and nested expressions inside opaque operands in isolation.
           yield null;
           for (let j = start; j < i; j++) {
             const part = parts[j];
             if (part.kind === "literal") yield part;
-            else if (part.parts) yield* styleOperands(part.parts);
+            else if (part.parts) yield* styleOperands(part.parts, fragments);
             else continue;
             yield null;
           }
         }
-        if (delimiter === "separator") yield null;
+        if (separator) yield null;
         start = i + 1;
       }
     }
 
     function scanStyleParts(parts, fragments) {
       let literals = [];
-      for (const operand of styleOperands(parts)) {
+      for (const operand of styleOperands(parts, fragments)) {
         if (operand) literals.push(operand);
         else if (literals.length) {
           scanStyleLiterals(literals, fragments);
