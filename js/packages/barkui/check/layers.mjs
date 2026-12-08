@@ -376,7 +376,7 @@ function tellRoots() {
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
-  const { closest, setAttribute, replaceChildren: replaceElementChildren } = element
+  const { closest, getAttributeNS, setAttribute, replaceChildren: replaceElementChildren } = element
   const { replaceChildren: replaceFragmentChildren } = DocumentFragment.prototype
   const { createElementNS } = Document.prototype
   const { implementation } = doc
@@ -392,18 +392,121 @@ function tellRoots() {
   const { get: namespaceOf } = descriptor(element, 'namespaceURI')
   const { get: localNameOf } = descriptor(element, 'localName')
   const globalRegistry = win.customElements
-  const { trustedTypes, Sanitizer, TrustedHTMLParserOptions } = win
+  const { trustedTypes, TrustedTypePolicyFactory, Sanitizer, TrustedHTMLParserOptions, Proxy: NativeProxy } = win
   const isTrustedHTML = trustedTypes?.isHTML
   const sanitizerGet = Sanitizer?.prototype.get
   const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
+  const { iterator } = Symbol
+  const arrayIterator = Array.prototype[iterator]
+  // Let the DOM operation read the dictionaries and sequences, so it owns conversion and validation errors.
+  // Keep the values it read for the live parse, including the items of a one-shot iterator.
+  const snapshotDictionary = (value, member) => new NativeProxy({ __proto__: null }, {
+    get(cache, key) {
+      if (!(key in cache)) cache[key] = member(key, read(value, key))
+      return cache[key]
+    },
+  })
+  const snapshotSequence = (value) => {
+    if (!isObject(value)) return value
+    let items
+    return {
+      get [iterator]() {
+        if (items) return () => apply(arrayIterator, items, [])
+        const iterate = read(value, iterator)
+        if (typeof iterate !== 'function') return iterate
+        return () => {
+          const cursor = apply(iterate, value, [])
+          if (!isObject(cursor)) return cursor
+          const captured = []
+          return {
+            get next() {
+              const next = read(cursor, 'next')
+              if (typeof next !== 'function') return next
+              return () => {
+                const step = apply(next, cursor, [])
+                if (!isObject(step)) return step
+                const index = captured.length
+                let done = false
+                return {
+                  get done() {
+                    done = !!read(step, 'done')
+                    if (done) {
+                      // Chromium can read value before done, even on the terminal step.
+                      captured.length = index
+                      items = captured
+                    }
+                    return done
+                  },
+                  get value() {
+                    const item = read(step, 'value')
+                    const copy = isObject(item) ? snapshotDictionary(item, sanitizerMember) : item
+                    if (!done) captured[index] = copy
+                    return copy
+                  },
+                }
+              }
+            },
+            get return() {
+              const close = read(cursor, 'return')
+              return typeof close === 'function' ? () => apply(close, cursor, []) : close
+            },
+          }
+        }
+      },
+    }
+  }
+  const sanitizerLists = {
+    __proto__: null, attributes: true, removeAttributes: true, elements: true, removeElements: true,
+    replaceWithChildrenElements: true, processingInstructions: true, removeProcessingInstructions: true,
+  }
+  const sanitizerMember = (key, value) => sanitizerLists[key] ? snapshotSequence(value) : value
   const snapshotSanitizer = (value) => {
     if (!isObject(value)) return value
     try {
       apply(sanitizerGet, value, [])
       return value
     } catch {
-      // A config can contain getters and iterables. Let Chromium convert it to a Sanitizer once.
-      return new Sanitizer(value)
+      return snapshotDictionary(value, sanitizerMember)
+    }
+  }
+  let htmlPass
+  const policyMember = (key, callback) => {
+    if (key !== 'createHTML' || typeof callback !== 'function') return callback
+    return (...args) => {
+      const pass = htmlPass
+      if (!pass || args[0] !== pass.input || args[1] !== 'TrustedHTML' || args[2] !== pass.sink) {
+        return apply(callback, undefined, args)
+      }
+      // Each native parse checks Trusted Types. Reuse the page's callback result for the second check.
+      htmlPass = undefined
+      if (!('html' in pass)) {
+        const html = apply(callback, undefined, args)
+        pass.html = html === null || html === undefined ? html : `${html}`
+      }
+      return pass.html
+    }
+  }
+  if (TrustedTypePolicyFactory) {
+    const factory = TrustedTypePolicyFactory.prototype
+    const createPolicy = factory.createPolicy
+    fix(factory, 'createPolicy', new NativeProxy(createPolicy, {
+      apply(method, receiver, args) {
+        const [name, options] = args
+        if (receiver === trustedTypes && isObject(options) && (name === 'default' || isObject(name))) {
+          args[0] = `${name}`
+          if (args[0] === 'default') args[1] = snapshotDictionary(options, policyMember)
+        }
+        return apply(method, receiver, args)
+      },
+    }))
+  }
+  const parseHTML = (parse, target, args, pass) => {
+    const prior = htmlPass
+    htmlPass = pass
+    try {
+      return apply(parse, target, args)
+    } finally {
+      htmlPass = prior
     }
   }
   const { get: connected } = descriptor(node, 'isConnected')
@@ -703,16 +806,17 @@ function tellRoots() {
     const registryOf = descriptor(prototype, 'customElementRegistry')?.get
     if (!parse) continue
     fix(prototype, 'setHTMLUnsafe', watching(prototype, function (...args) {
-      if (!inDoc(this) || this instanceof HTMLTemplateElement) return apply(parse, this, args)
+      if (!args.length || !inDoc(this) || this instanceof HTMLTemplateElement) return parseHTML(parse, this, args)
       const [markup, options] = args
       if (typeof markup === 'symbol' || (Sanitizer && options != null && !isObject(options))) {
-        return apply(parse, this, args)
+        return parseHTML(parse, this, args)
       }
       // Replay the same arguments if the fragment needs the live parser. Preserve the TrustedHTML brand.
-      if (isObject(markup) && !(isTrustedHTML && apply(isTrustedHTML, trustedTypes, [markup]))) args[0] = `${markup}`
+      const trusted = isTrustedHTML && apply(isTrustedHTML, trustedTypes, [markup])
+      if (!trusted) args[0] = `${markup}`
       if (Sanitizer && isObject(options) &&
           !(TrustedHTMLParserOptions && apply(isPrototypeOf, TrustedHTMLParserOptions.prototype, [options]))) {
-        args[1] = { __proto__: null, runScripts: !!options.runScripts, sanitizer: snapshotSanitizer(options.sanitizer) }
+        args[1] = snapshotDictionary(options, (key, value) => key === 'sanitizer' ? snapshotSanitizer(value) : value)
       }
       const inShadow = prototype === shadow
       const ctx = inShadow ? apply(hostOf, this, []) : this
@@ -722,7 +826,7 @@ function tellRoots() {
       const inertHost = apply(createElementNS, inert, [ns, name])
       // The annotation-xml receiver integrates HTML only for the matching encodings.
       if (ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml') {
-        const encoding = apply(getAttr, ctx, ['encoding'])
+        const encoding = apply(getAttributeNS, ctx, [null, 'encoding'])
         if (encoding !== null) apply(setAttribute, inertHost, ['encoding', encoding])
       }
       // The fragment parser looks for a form in the context's ancestors.
@@ -732,7 +836,10 @@ function tellRoots() {
         apply(replaceElementChildren, inertForm, [inertHost])
       }
       const inertTarget = inShadow ? apply(attach, inertHost, [{ mode: 'open' }]) : inertHost
-      apply(parse, inertTarget, args)
+      const pass = trusted ? undefined : {
+        __proto__: null, input: args[0], sink: inShadow ? 'ShadowRoot setHTMLUnsafe' : 'Element setHTMLUnsafe',
+      }
+      parseHTML(parse, inertTarget, args, pass)
       const directRoot = !inShadow && apply(shadowOf, inertHost, [])
       // Adoption from an inert document binds the nodes to the global registry. A scoped or
       // explicitly absent registry needs the live parser to preserve how custom elements are resolved.
@@ -740,7 +847,7 @@ function tellRoots() {
       if (directRoot || scoped) {
         const event = new ParentEvent('barkui-parsed-shadow', { composed: true, relatedTarget: inertTarget })
         apply(send, this, [event])
-        return apply(parse, this, args)
+        return parseHTML(parse, this, args, pass)
       }
       // Start both observers before adoption and insertion can run constructors or lifecycle callbacks.
       tellParent(inertTarget, 'barkui-parsed-roots')

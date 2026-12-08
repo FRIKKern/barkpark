@@ -792,15 +792,17 @@ async function setHTMLUnsafeParity() {
       const form = stage.appendChild(document.createElement('form'))
       const host = form.appendChild(document.createElement('div'))
       const shadow = host.attachShadow({ mode: 'open' })
+      const invalidArguments = []
       for (const target of [host, shadow]) {
         target.setHTMLUnsafe('<form id="inner"><input name="pick"></form>')
         out.push(target.innerHTML)
-        for (const args of [[], [Symbol()], ['<p></p>', { sanitizer: 'unknown' }]]) {
+        for (const args of [[], [Symbol()], ['<p></p>', { sanitizer: 'unknown' }],
+          ['<p></p>', { sanitizer: { elements: [], removeElements: [] } }]]) {
           try {
             target.setHTMLUnsafe(...args)
-            out.push('accepted an invalid argument')
+            invalidArguments.push('accepted an invalid argument')
           } catch (error) {
-            out.push(error.name, error.message, target.innerHTML)
+            invalidArguments.push([error.name, error.message, target.innerHTML])
           }
         }
       }
@@ -812,11 +814,13 @@ async function setHTMLUnsafeParity() {
         receiver.setHTMLUnsafe(html)
         out.push([...receiver.querySelectorAll('*')].map((el) => [el.localName, el.namespaceURI]))
       }
-      const annotationChildren = [null, 'application/xml', 'text/html', 'APPLICATION/XHTML+XML'].map((encoding) => {
+      const annotationChildren = [
+        [], [null, 'application/xml'], [null, 'text/html'], [null, 'APPLICATION/XHTML+XML'], ['urn:placement-test', 'text/html'],
+      ].map(([ns, encoding]) => {
         const receiver = stage.appendChild(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'annotation-xml'))
-        if (encoding !== null) receiver.setAttribute('encoding', encoding)
+        if (encoding !== undefined) receiver.setAttributeNS(ns, 'encoding', encoding)
         receiver.setHTMLUnsafe('<mark>Annotation</mark>')
-        return [encoding, receiver.firstElementChild.namespaceURI]
+        return [ns, encoding, receiver.firstElementChild.namespaceURI]
       })
       const parseOnce = (target, id) => {
         const reads = []
@@ -836,7 +840,11 @@ async function setHTMLUnsafeParity() {
             return {
               get removeElements() {
                 reads.push('removeElements')
-                return reads.length === 4 ? ['span'] : ['dialog']
+                const name = reads.length === 4 ? 'span' : 'dialog'
+                return (function* () {
+                  reads.push('iterate removeElements')
+                  yield { get name() { reads.push('element name'); return name } }
+                })()
               },
             }
           },
@@ -884,7 +892,13 @@ async function setHTMLUnsafeParity() {
         scoped.setHTMLUnsafe(trusted)
         trustedContents.push(scoped.innerHTML)
       }
-      return { out, calls, hasScopedRegistry, annotationChildren, inertArguments, scopedArguments, removedOptions, trustedContents }
+      let unusedPolicyCalls = 0
+      trustedTypes.createPolicy('default', { createHTML: () => { unusedPolicyCalls++; return '' } })
+      trustedReceiver.setHTMLUnsafe('<em>Plain</em>')
+      return {
+        out, calls, invalidArguments, hasScopedRegistry, annotationChildren, inertArguments, scopedArguments, removedOptions,
+        trustedContents, unusedPolicyCalls, plainContents: trustedReceiver.innerHTML,
+      }
     }
     const errors = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -910,6 +924,60 @@ async function setHTMLUnsafeParity() {
         console.log(`    expected removed options and ${JSON.stringify(wantStyles)}, found ${JSON.stringify(styles)}`)
         ok = false
       }
+    }
+    const trustedURL = 'data:text/html,' + encodeURIComponent(
+      '<!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'">' +
+      '<main data-part="button"></main>',
+    )
+    await page.goto(trustedURL)
+    await ref.goto(trustedURL)
+    const defaultPolicyProbe = () => {
+      const stage = document.querySelector('main')
+      const host = stage.appendChild(document.createElement('div'))
+      const target = host.attachShadow({ mode: 'open', customElementRegistry: null })
+      const failure = (html) => {
+        try {
+          target.setHTMLUnsafe(html)
+          return 'accepted'
+        } catch (error) {
+          return [error.name, error.message]
+        }
+      }
+      const noPolicy = failure('no policy')
+      const calls = []
+      let conversions = 0
+      const thrown = new Error('default policy threw')
+      trustedTypes.createPolicy('default', {
+        createHTML(input, type, sink) {
+          'use strict'
+          calls.push([input, type, sink, this === undefined])
+          if (input === 'null') return null
+          if (input === 'undefined') return undefined
+          if (input === 'throw') throw thrown
+          return {
+            toString() {
+              return '<div><template shadowrootmode="open"><span id="default-policy-' + ++conversions +
+                '" style="color:red"></span></template></div>'
+            },
+          }
+        },
+      })
+      target.setHTMLUnsafe('counted markup')
+      const parsed = target.firstElementChild.shadowRoot.innerHTML
+      return {
+        parsed, conversions, noPolicy, nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
+      }
+    }
+    const nativePolicy = await ref.evaluate(defaultPolicyProbe)
+    const watchedPolicy = await page.evaluate(defaultPolicyProbe)
+    const styles = await census.placement('button')
+    const expectedStyle = NOT_PLACEMENT('span#default-policy-1 ""', 'color')
+    const policyStyles = styles.filter((finding) => finding.includes('span#default-policy-'))
+    if (JSON.stringify(nativePolicy) !== JSON.stringify(watchedPolicy) ||
+        watchedPolicy.calls.filter(([input]) => input === 'counted markup').length !== 1 ||
+        policyStyles.length !== 1 || policyStyles[0] !== expectedStyle) {
+      console.log(`    default HTML policy: native ${JSON.stringify(nativePolicy)}, watched ${JSON.stringify(watchedPolicy)}, styles ${JSON.stringify(policyStyles)}`)
+      ok = false
     }
     if (errors.length) console.log(`    page errors: ${JSON.stringify(errors)}`)
     return ok && !errors.length
