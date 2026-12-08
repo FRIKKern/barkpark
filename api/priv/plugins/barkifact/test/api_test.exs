@@ -17,12 +17,15 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   }
 
   alias Barkpark.Plugins.Registry
+  alias Barkpark.Sync.{DeadLetter, PushConflict}
+  alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.Archive
   alias BarkparkWeb.Studio.PaneBuilder
   alias Barkpark.Plugins.Barkifact
   alias Barkpark.Tenancy.{Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
+  import Ecto.Query
   import Barkpark.TenancyFixtures, only: [create_workspace!: 0, create_project!: 1]
 
   setup do
@@ -188,6 +191,87 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       end
 
       assert EventLog.replay_since("production", 0, ctx.workspace.id) |> Enum.to_list() == []
+    end
+
+    test "a pre-ownership bundle restores managed documents and orphaned snapshots privately",
+         ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Restored legacy payload</title>"})
+      deleted = publish(ctx, %{"entry" => "<title>Deleted legacy payload</title>"})
+      request(:delete, item(ctx, deleted), ctx.token) |> json_response(200)
+
+      assert {:ok, bundle} = WorkspaceBundle.export(ctx.workspace.id, profile: :full)
+      legacy = bundle_without_ownership(bundle)
+
+      assert {:ok, _} = Tenancy.delete_workspace(ctx.workspace)
+      without_managed_type_registry()
+      assert {:ok, _} = WorkspaceBundle.import_bundle(legacy, mode: :merge)
+
+      assert Repo.get_by!(Document, workspace_id: ctx.workspace.id, doc_id: receipt["id"]).plugin_managed
+
+      for doc_id <- [receipt["id"], deleted["id"]], schema <- [Revision, MutationEvent] do
+        rows =
+          Repo.all(
+            from r in schema, where: r.doc_id == ^doc_id and r.workspace_id == ^ctx.workspace.id
+          )
+
+        assert rows != []
+        assert Enum.all?(rows, & &1.plugin_managed)
+      end
+
+      assert_hidden_from_generic_reads(ctx, receipt, ctx.token)
+      assert EventLog.replay_since("production", 0, ctx.workspace.id) |> Enum.to_list() == []
+
+      base = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data"
+
+      assert %{"revisions" => []} =
+               request(:get, base <> "/history/production/barkifact/" <> deleted["id"], ctx.token)
+               |> json_response(200)
+    end
+
+    for state <- [:disabled, :unloaded], table <- ~w(sync_push_conflicts sync_dead_letters) do
+      test "full export omits managed snapshots from #{table} when the plugin is #{state}", ctx do
+        receipt = publish(ctx, %{"entry" => "<title>managed-sync-snapshot</title>"})
+        event = Repo.get_by!(MutationEvent, workspace_id: ctx.workspace.id, doc_id: receipt["id"])
+
+        for {id, type, doc_id, payload} <- [
+              {event.id, event.type, event.doc_id, event.document},
+              {event.id + 1, event.type, "deleted",
+               %{"_type" => event.type, "title" => "orphaned-sync-snapshot"}},
+              {event.id + 2, "post", "public",
+               %{"_type" => "post", "title" => "public-sync-snapshot"}}
+            ] do
+          assert :ok =
+                   PushConflict.record(ctx.workspace.id, "remote", "production", id, %{
+                     doc_id: doc_id,
+                     type: type,
+                     local_document: payload,
+                     kind: "rev_mismatch"
+                   })
+
+          assert 1 =
+                   DeadLetter.record_failure(
+                     ctx.workspace.id,
+                     "remote",
+                     "production",
+                     id,
+                     %{"type" => type, "document" => payload},
+                     :invalid
+                   )
+        end
+
+        case unquote(state) do
+          :disabled -> set_enabled!(ctx.workspace, false)
+          :unloaded -> without_managed_type_registry()
+        end
+
+        assert {:ok, bundle} = WorkspaceBundle.export(ctx.workspace.id, profile: :full)
+        {_manifest, dumps} = Archive.unpack(bundle)
+
+        dump = dumps[unquote(table)]
+        assert dump =~ "public-sync-snapshot"
+        refute dump =~ "managed-sync-snapshot"
+        refute dump =~ "orphaned-sync-snapshot"
+      end
     end
 
     test "Studio graph lookup resolves a managed document like a missing id", ctx do
@@ -812,6 +896,48 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   defp root(workspace, project), do: "/w/#{workspace.slug}/p/#{project.slug}/v1/barkifacts"
 
   defp item(ctx, receipt), do: ctx.root <> "/" <> receipt["id"]
+
+  defp bundle_without_ownership(bundle) do
+    {manifest, dumps} = Archive.unpack(bundle)
+
+    {tables, dumps} =
+      Enum.map_reduce(manifest["tables"], dumps, fn entry, bodies ->
+        if index = Enum.find_index(entry["columns"], &(&1 == "plugin_managed")) do
+          dump =
+            bodies[entry["name"]]
+            |> String.split("\n")
+            |> Enum.map_join("\n", fn row ->
+              row |> String.split("\t") |> List.delete_at(index) |> Enum.join("\t")
+            end)
+
+          entry =
+            entry
+            |> Map.update!("columns", &List.delete_at(&1, index))
+            |> Map.put("md5", Base.encode16(:crypto.hash(:md5, dump), case: :lower))
+
+          {entry, Map.put(bodies, entry["name"], dump)}
+        else
+          {entry, bodies}
+        end
+      end)
+
+    dir = Archive.spill_dir()
+
+    files =
+      Map.new(dumps, fn {table, dump} ->
+        path = Archive.spill_path(dir, table)
+        File.write!(path, dump)
+        {table, path}
+      end)
+
+    archive = Archive.pack(%{manifest | "tables" => tables}, files, dir: dir)
+
+    try do
+      File.read!(archive)
+    after
+      File.rm!(archive)
+    end
+  end
 
   defp without_managed_type_registry do
     on_exit(fn -> Registry.reset() end)

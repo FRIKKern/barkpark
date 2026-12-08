@@ -437,7 +437,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.Catalog do
     enabled_plugins =
       for {name, %{enabled: true}} <- Barkpark.Plugins.Enablement.effective(workspace), do: name
 
-    Barkpark.Content.DocumentAccess.export_types(enabled_plugins)
+    {allow, deny} = Barkpark.Content.DocumentAccess.export_types(enabled_plugins)
+    legacy_denied = Barkpark.Content.DocumentAccess.legacy_types() -- allow
+    {allow, Enum.uniq(deny ++ legacy_denied)}
   end
 
   @doc "Every base table in the public schema (live)."

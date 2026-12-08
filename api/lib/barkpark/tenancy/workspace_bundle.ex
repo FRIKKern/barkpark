@@ -833,6 +833,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
           end)
           |> LocalOnly.settle!(confined, manifest)
 
+        Barkpark.Content.DocumentAccess.restamp_import!(manifest["workspace_id"], stats.tables)
+
         with_ddl_lock_timeout(:restore_member_fks, fn ->
           LocalOnly.enable_user_triggers!(live, &alter_user_triggers!/2)
           restore_member_fks!(member_fks)
@@ -1921,19 +1923,53 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   defp document_predicates(_table, :e3_doc, _ctx), do: []
 
   defp document_predicates(table, _kind, ctx) do
-    row_policy =
-      if table in ~w(documents revisions mutation_events),
-        do: [document_visible_sql("t", ctx)],
-        else: []
-
     # Foreign-key children travel only when their referenced documents do.
     # An edge can reference two documents, so check each FK.
-    row_policy ++
+    snapshot_predicates(table, ctx) ++
       for col <- Map.get(ctx.document_fks, table, []) do
         "NOT EXISTS (SELECT 1 FROM documents dtd " <>
           "WHERE dtd.id = t.#{qi(col)} AND NOT (#{document_visible_sql("dtd", ctx)}))"
       end
   end
+
+  defp snapshot_predicates(table, ctx) when table in ~w(documents revisions mutation_events),
+    do: [document_visible_sql("t", ctx)]
+
+  defp snapshot_predicates("webhook_deliveries", ctx) do
+    [
+      "NOT EXISTS (SELECT 1 FROM mutation_events m WHERE m.id = t.event_id " <>
+        "AND NOT (#{document_visible_sql("m", ctx)}))"
+    ]
+  end
+
+  defp snapshot_predicates("sync_push_conflicts", ctx) do
+    [
+      snapshot_type_visible_sql("t.type", ctx),
+      snapshot_type_visible_sql("t.local_document->>'_type'", ctx),
+      "NOT EXISTS (SELECT 1 FROM mutation_events m WHERE m.id = t.event_id " <>
+        "AND m.workspace_id = t.workspace_id AND m.doc_id = t.doc_id " <>
+        "AND NOT (#{document_visible_sql("m", ctx)}))",
+      "NOT EXISTS (SELECT 1 FROM documents d WHERE d.workspace_id = t.workspace_id " <>
+        "AND d.dataset = t.dataset AND d.doc_id = t.doc_id AND d.type = t.type " <>
+        "AND NOT (#{document_visible_sql("d", ctx)}))"
+    ]
+  end
+
+  # Pull-side IDs name events at the source instance. Classify the retained
+  # envelope by the same type fields the pull applier reads.
+  defp snapshot_predicates("sync_dead_letters", ctx) do
+    for type <- [
+          "t.envelope->>'type'",
+          "t.envelope->'result'->>'_type'",
+          "t.envelope->'document'->>'_type'"
+        ],
+        do: snapshot_type_visible_sql(type, ctx)
+  end
+
+  defp snapshot_predicates(_table, _ctx), do: []
+
+  defp snapshot_type_visible_sql(type, ctx),
+    do: "COALESCE(#{type}, '') <> ALL(#{ctx.document_type_deny})"
 
   defp document_visible_sql(row, ctx) do
     "(NOT #{row}.plugin_managed OR #{row}.type = ANY(#{ctx.document_type_allow})) " <>

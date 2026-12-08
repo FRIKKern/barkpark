@@ -117,6 +117,30 @@ defmodule Barkpark.Content.GraphTest do
   end
 
   describe "traverse/2" do
+    test "a managed neighbor cannot connect a visible root to another visible node" do
+      root = publish!("visible-root")
+      managed = publish!("managed-bridge")
+      publish!("visible-leaf")
+
+      assert [{:ok, _}, {:ok, _}] =
+               Content.add_edges(
+                 [
+                   %{from_id: root.doc_id, to_id: managed.doc_id, kind: "references"},
+                   %{from_id: managed.doc_id, to_id: "visible-leaf", kind: "references"}
+                 ],
+                 dataset: @dataset
+               )
+
+      managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      for {slug, direction} <- [{root.doc_id, :out}, {"visible-leaf", :in}] do
+        start = Graph.resolve_doc(slug, @dataset, [])
+
+        assert %{nodes: [%{doc_id: ^slug}], edges: [], dependents: [], truncated: false} =
+                 Graph.traverse(start.id, dataset: @dataset, depth: 2, direction: direction)
+      end
+    end
+
     test "walks outbound edges and always carries truncated + truncation_reason" do
       root = publish!("g-root")
       child = publish!("g-child")
@@ -213,6 +237,38 @@ defmodule Barkpark.Content.GraphTest do
   end
 
   describe "traverse/2 perspective: :drafts (live-extract path)" do
+    test "a materialised draft-view edge cannot expose its managed target" do
+      root = publish!("drafts-visible-root")
+      target = publish!("drafts-managed-target")
+
+      assert [{:ok, _}] =
+               Content.add_edges(
+                 [%{from_id: root.doc_id, to_id: target.doc_id, kind: "references"}],
+                 dataset: @dataset
+               )
+
+      root
+      |> Ecto.Changeset.change(updated_at: DateTime.add(DateTime.utc_now(), -3600, :second))
+      |> Repo.update!()
+
+      opts = [dataset: @dataset, perspective: :drafts, direction: :out]
+      assert %{nodes: [_, _], edges: [_]} = Graph.traverse(root.doc_id, opts)
+
+      target |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      slug = root.doc_id
+      assert %{nodes: [%{doc_id: ^slug}], edges: [], dependents: []} = Graph.traverse(slug, opts)
+    end
+
+    test "a live draft reference does not render a managed target as a phantom" do
+      target = publish!("live-managed-target")
+      draft_only!("linker", "live-visible-root", %{"rel" => target.doc_id})
+      target |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      assert %{nodes: [%{doc_id: "live-visible-root"}], edges: []} =
+               Graph.traverse("live-visible-root", dataset: @dataset, perspective: :drafts)
+    end
+
     test "a draft-only edge appears under :drafts and is ABSENT under :published" do
       # `dn-target` is a published node; `dn-src` is a DRAFT-ONLY linker whose
       # `rel` reference points at it. The published materialised table holds no

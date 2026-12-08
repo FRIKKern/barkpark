@@ -57,8 +57,11 @@ defmodule Barkpark.Webhooks.Dispatcher do
   """
 
   require Logger
-  alias Barkpark.Webhooks
-  alias Barkpark.Tenancy
+
+  import Ecto.Query, only: [where: 3]
+
+  alias Barkpark.{Repo, Tenancy, Webhooks}
+  alias Barkpark.Content.{DocumentAccess, MutationEvent}
 
   # A delivery keeps retrying for at least ~4.8 minutes (each tier jitters to
   # half its base at the least) and ~9.6 minutes on average. With the old
@@ -105,7 +108,6 @@ defmodule Barkpark.Webhooks.Dispatcher do
   """
   def dispatch_async(dataset, event, type, doc_id, document, event_id, opts \\ [])
       when is_integer(event_id) do
-    body = Jason.encode!(build_payload(event, type, doc_id, document, dataset, opts))
     # Scope selection to the changed doc's workspace/project so a content
     # change in workspace B never selects (or delivers to) workspace A's
     # webhooks. `opts` carries `:workspace_id` / `:project_id`; an unscoped
@@ -117,15 +119,28 @@ defmodule Barkpark.Webhooks.Dispatcher do
         Webhooks.active_webhooks_for(dataset, event, type, opts)
       end)
 
-    fan_out(webhooks, fn wh -> deliver(wh, body, event_id) end, %{
-      source: :content,
-      dedup: true,
-      dataset: dataset,
-      event: event,
-      type: type,
-      doc_id: doc_id,
-      event_id: event_id
-    })
+    if webhooks != [] and managed_event?(event_id) do
+      :ok
+    else
+      body = Jason.encode!(build_payload(event, type, doc_id, document, dataset, opts))
+
+      fan_out(webhooks, fn wh -> deliver(wh, body, event_id) end, %{
+        source: :content,
+        dedup: true,
+        dataset: dataset,
+        event: event,
+        type: type,
+        doc_id: doc_id,
+        event_id: event_id
+      })
+    end
+  end
+
+  defp managed_event?(event_id) do
+    MutationEvent
+    |> where([event], event.id == ^event_id)
+    |> DocumentAccess.scope_managed()
+    |> Repo.exists?()
   end
 
   # Back-compat: callers that haven't threaded event_id through yet.

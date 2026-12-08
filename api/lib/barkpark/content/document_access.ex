@@ -10,6 +10,9 @@ defmodule Barkpark.Content.DocumentAccess do
   import Ecto.Query
 
   alias Barkpark.Content.{Document, MutationEvent, Revision}
+  alias Barkpark.Repo
+
+  @ownership_schemas [Document, Revision, MutationEvent]
 
   @key {__MODULE__, :plugin_managed_types}
   @empty %{by_plugin: %{}, types: []}
@@ -44,7 +47,7 @@ defmodule Barkpark.Content.DocumentAccess do
 
   @doc "Exclude plugin-managed rows before filtering, pagination and aggregation."
   def scope_generic(%Ecto.Query{from: %{source: {_, schema}}} = query)
-      when schema in [Document, MutationEvent, Revision] do
+      when schema in @ownership_schemas do
     query = where(query, [d], not d.plugin_managed)
 
     case registered_types() do
@@ -54,4 +57,33 @@ defmodule Barkpark.Content.DocumentAccess do
   end
 
   def scope_generic(query), do: query
+
+  @doc "Select rows whose ownership belongs to a plugin."
+  def scope_managed(query) do
+    types = registered_types()
+    where(query, [d], d.plugin_managed or d.type in ^types)
+  end
+
+  @doc false
+  def legacy_types do
+    %{rows: [[types]]} = Repo.query!("SELECT bp_legacy_plugin_managed_types()")
+    types
+  end
+
+  @doc """
+  Stamp legacy ownership after bundle COPY, while the import transaction still
+  has the revision immutability trigger disabled.
+  """
+  def restamp_import!(workspace_id, imported_rows) do
+    types = legacy_types()
+
+    for schema <- @ownership_schemas,
+        Map.get(imported_rows, schema.__schema__(:source), 0) > 0 do
+      schema
+      |> where([r], r.workspace_id == ^workspace_id and not r.plugin_managed and r.type in ^types)
+      |> Repo.update_all([set: [plugin_managed: true]], timeout: :infinity)
+    end
+
+    :ok
+  end
 end

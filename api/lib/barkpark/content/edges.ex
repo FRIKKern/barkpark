@@ -22,6 +22,7 @@ defmodule Barkpark.Content.Edges do
   alias Barkpark.Content.{
     Broadcast,
     Document,
+    DocumentAccess,
     DraftId,
     Forms,
     Labels,
@@ -1657,6 +1658,7 @@ defmodule Barkpark.Content.Edges do
     |> where([e], e.from_id == ^from_id)
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
+    |> maybe_scope_generic_endpoints(opts)
     |> order_by([e], asc: e.inserted_at)
     |> Repo.all()
   end
@@ -1676,8 +1678,18 @@ defmodule Barkpark.Content.Edges do
     |> where([e], e.to_id == ^to_id)
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
+    |> maybe_scope_generic_endpoints(opts)
     |> order_by([e], asc: e.inserted_at)
     |> Repo.all()
+  end
+
+  defp maybe_scope_generic_endpoints(query, opts) do
+    if Keyword.get(opts, :generic_only, false) do
+      ids = DocumentAccess.scope_generic(from d in Document, select: d.id)
+      where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+    else
+      query
+    end
   end
 
   defp maybe_filter_edge_kind(query, opts) do

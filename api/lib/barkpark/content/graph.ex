@@ -202,7 +202,7 @@ defmodule Barkpark.Content.Graph do
 
   alias Barkpark.Repo
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Document, DraftId, Edge, Envelope, Scope}
+  alias Barkpark.Content.{CallerContext, Document, DocumentAccess, DraftId, Edge, Envelope, Scope}
 
   # The INVERTED plugin edge-extractor seam. The kernel (`content`) must hold no
   # compile-time reference to a feature concept, and `Barkpark.Plugins.Registry`
@@ -336,16 +336,20 @@ defmodule Barkpark.Content.Graph do
         corpus_truncation: nil
       }
     else
-      %{
-        root: nil,
-        nodes: [],
-        edges: [],
-        dependents: [],
-        truncated: false,
-        truncation_reason: nil,
-        corpus_truncation: nil
-      }
+      empty_traversal()
     end
+  end
+
+  defp empty_traversal do
+    %{
+      root: nil,
+      nodes: [],
+      edges: [],
+      dependents: [],
+      truncated: false,
+      truncation_reason: nil,
+      corpus_truncation: nil
+    }
   end
 
   # ── Drafts live-extract path ────────────────────────────────────────────────
@@ -359,10 +363,21 @@ defmodule Barkpark.Content.Graph do
   # be a slug — `:root_pub_id` (the controller passes the root's published slug);
   # we fall back to `root_id` when absent (e.g. direct callers in slug space).
   defp traverse_drafts(root_id, opts) do
-    depth = clamp_depth(Keyword.get(opts, :depth))
-    direction = Keyword.get(opts, :direction, :both)
     root_slug = Keyword.get(opts, :root_pub_id) || Content.published_id(root_id)
 
+    if MapSet.member?(
+         managed_targets([root_slug], Keyword.get(opts, :dataset), opts),
+         {root_slug, nil}
+       ) do
+      empty_traversal()
+    else
+      walk_drafts(root_slug, opts)
+    end
+  end
+
+  defp walk_drafts(root_slug, opts) do
+    depth = clamp_depth(Keyword.get(opts, :depth))
+    direction = Keyword.get(opts, :direction, :both)
     {out_index, in_index, edge_list, corpus_truncation} = build_drafts_index(opts)
 
     state = %{
@@ -635,6 +650,7 @@ defmodule Barkpark.Content.Graph do
       |> Enum.flat_map(fn doc ->
         drafts_edges_for_doc(doc, corpus_slugs, corpus_capped?, edge_opts)
       end)
+      |> reject_managed_targets(dataset, opts)
       |> resolve_core_dangling(dataset, opts)
       |> Kernel.++(materialised)
       |> filter_drafts_edges(opts)
@@ -668,16 +684,18 @@ defmodule Barkpark.Content.Graph do
   # SCOPE. `content_edges` carries no tenancy columns — an edge is scoped by its
   # endpoints. Scoping the FROM document is sufficient: `Content.Edges.add_edge/4`
   # resolves both endpoint slugs under one writer scope, so a stored edge cannot
-  # straddle two scopes. The TO document is joined only to recover its slug.
+  # straddle two scopes. Join the TO document under the generic access policy
+  # so a materialised edge cannot introduce a plugin-managed target.
   defp materialised_drafts_edges(types, live_slugs, dataset, opts) do
     limit = Keyword.get(opts, :materialised_edge_limit, materialised_edge_limit())
     scoped_ids = Content.corpus_scope_ids_query(types, dataset, opts)
+    visible_targets = DocumentAccess.scope_generic(from(t in Document))
 
     rows =
       from(e in Edge,
         join: f in Document,
         on: f.id == e.from_id,
-        join: t in Document,
+        join: t in subquery(visible_targets),
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
         select: %{
@@ -757,12 +775,38 @@ defmodule Barkpark.Content.Graph do
       |> Enum.flat_map(fn doc ->
         drafts_edges_for_doc(doc, MapSet.new(visited), false, edge_opts)
       end)
+      |> reject_managed_targets(dataset, opts)
       |> resolve_core_dangling(dataset, opts)
       |> Enum.filter(fn e -> e.dangling end)
       |> filter_drafts_edges(opts)
       |> Enum.reject(fn e -> MapSet.member?(already, {e.from_id, e.to_id, e.kind}) end)
     end
   end
+
+  # A live reference to a managed document must not reappear as a phantom.
+  # Check both variants, keeping typed references distinct when slugs collide.
+  defp reject_managed_targets(edges, dataset, opts) do
+    targets = edges |> Enum.map(& &1.to_id) |> Enum.uniq()
+    managed = managed_targets(targets, dataset, opts)
+    Enum.reject(edges, &MapSet.member?(managed, {&1.to_id, &1.refType}))
+  end
+
+  defp managed_targets(slugs, dataset, opts) when slugs != [] and is_binary(dataset) do
+    ids = slugs ++ Enum.map(slugs, &DraftId.draft_id/1)
+
+    Document
+    |> where([d], d.dataset == ^dataset and d.doc_id in ^ids)
+    |> Scope.scope_to_workspace_or_global(opts[:workspace_id], opts[:project_id])
+    |> DocumentAccess.scope_managed()
+    |> select([d], {d.doc_id, d.type})
+    |> Repo.all()
+    |> Enum.reduce(MapSet.new(), fn {id, type}, targets ->
+      slug = DraftId.published_id(id)
+      targets |> MapSet.put({slug, type}) |> MapSet.put({slug, nil})
+    end)
+  end
+
+  defp managed_targets(_slugs, _dataset, _opts), do: MapSet.new()
 
   # The visited slugs' documents, drafts-preferred, in ONE keyed read bounded by
   # `@node_budget`. Never the corpus.
@@ -1128,8 +1172,8 @@ defmodule Barkpark.Content.Graph do
 
   defp edge_opts(opts) do
     case Keyword.get(opts, :kinds) do
-      [single] when is_binary(single) -> [kind: single]
-      _ -> []
+      [single] when is_binary(single) -> [kind: single, generic_only: true]
+      _ -> [generic_only: true]
     end
   end
 
@@ -1203,11 +1247,28 @@ defmodule Barkpark.Content.Graph do
       # prefetch contract `edges.ex` documents at its `:schemas` note.
       edge_opts_for = schema_prefetch_fun(hydrated_docs, opts)
 
-      hydrated_docs
-      |> Enum.flat_map(fn %Document{} = doc ->
-        doc
-        |> Content.extract_edges(edge_opts_for.(doc))
-        |> Enum.filter(& &1.dangling)
+      dangling =
+        Enum.map(hydrated_docs, fn doc ->
+          edges = doc |> Content.extract_edges(edge_opts_for.(doc)) |> Enum.filter(& &1.dangling)
+          {doc, edges}
+        end)
+
+      targets_by_dataset =
+        dangling
+        |> Enum.group_by(fn {doc, _edges} -> doc.dataset end, fn {_doc, edges} -> edges end)
+        |> Map.new(fn {dataset, groups} ->
+          targets =
+            groups |> Enum.flat_map(fn edges -> Enum.map(edges, & &1.to_id) end) |> Enum.uniq()
+
+          {dataset, managed_targets(targets, dataset, opts)}
+        end)
+
+      dangling
+      |> Enum.flat_map(fn {doc, edges} ->
+        edges
+        |> Enum.reject(
+          &MapSet.member?(Map.fetch!(targets_by_dataset, doc.dataset), {&1.to_id, &1.refType})
+        )
         |> cap_ghosts(doc.doc_id)
       end)
       |> Enum.uniq_by(& &1.broken_id)
