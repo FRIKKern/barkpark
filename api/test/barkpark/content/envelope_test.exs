@@ -112,6 +112,66 @@ defmodule Barkpark.Content.EnvelopeTest do
     refute Map.has_key?(rendered, "blocks")
   end
 
+  test "Paper promotion redacts the source and destination block fields", %{doc: doc} do
+    source_secret = %{"name" => "body_note", "type" => "string", "private" => true}
+    destination_secret = %{"name" => "blocks_note", "type" => "string", "private" => true}
+
+    schema =
+      schema_with([
+        %{
+          "name" => "body",
+          "type" => "richText",
+          "blocks" => %{"of" => [%{"name" => "card", "fields" => [source_secret]}]}
+        },
+        %{
+          "name" => "blocks",
+          "type" => "arrayOf",
+          "of" => %{"type" => "object", "fields" => [destination_secret]}
+        }
+      ])
+
+    public_block = %{"id" => "card-1", "type" => "card", "label" => "Public"}
+    block = Map.merge(public_block, %{"body_note" => "source", "blocks_note" => "destination"})
+    paper = %{doc | type: "paper", content: %{"body" => %{"blocks" => [block]}}}
+
+    rendered = Envelope.render(paper, schema)
+    assert rendered["body"]["blocks"] == [Map.put(public_block, "blocks_note", "destination")]
+    assert rendered["blocks"] == [public_block]
+
+    assert Envelope.render(paper, schema, %CallerContext{is_admin: true})["blocks"] == [block]
+    assert Envelope.render(paper, schema, :internal)["blocks"] == [block]
+  end
+
+  test "preview paths honor every rich-text block type and polymorphic array member" do
+    public_fields = [
+      %{"name" => "label", "type" => "string"},
+      %{"name" => "secret", "type" => "string", "readable_by" => ["preview-reader"]}
+    ]
+
+    private_fields = [
+      %{"name" => "label", "type" => "string"},
+      %{"name" => "secret", "type" => "string", "private" => true}
+    ]
+
+    members = [
+      %{"name" => "card", "type" => "object", "fields" => public_fields},
+      %{"name" => "note", "type" => "object", "fields" => private_fields}
+    ]
+
+    schema =
+      schema_with([
+        %{"name" => "body", "type" => "richText", "blocks" => %{"of" => members}},
+        %{"name" => "items", "type" => "arrayOf", "of" => members}
+      ])
+
+    viewer = %CallerContext{user_id: "preview-reader"}
+
+    for prefix <- ["body.blocks.0", "body.0", "items.0"] do
+      refute Envelope.content_field_readable?(schema, prefix <> ".secret", viewer)
+      assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
+    end
+  end
+
   # ── Phase 3: field-visibility redaction ─────────────────────────────────────
 
   defp schema_with(fields), do: %SchemaDefinition{name: "post", fields: fields}

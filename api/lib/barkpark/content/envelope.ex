@@ -120,11 +120,18 @@ defmodule Barkpark.Content.Envelope do
       |> drop_reserved()
       |> Map.put("title", emitted_title(doc.title, content))
 
-    {user_fields, derived_from_body?} = promote_paper_blocks(user_fields, doc.type)
+    owner_id = doc_owner_id(doc)
 
-    Map.merge(user_fields, system_keys(doc))
-    |> redact_by_field_visibility(schema, caller_context, doc_owner_id(doc))
-    |> maybe_drop_orphaned_promotion(derived_from_body?)
+    rendered =
+      user_fields
+      |> Map.merge(system_keys(doc))
+      |> redact_by_field_visibility(schema, caller_context, owner_id)
+
+    if doc.type == "paper" and not is_list(user_fields["blocks"]) do
+      promote_paper_blocks(rendered, schema, caller_context, owner_id)
+    else
+      rendered
+    end
   end
 
   @doc """
@@ -144,23 +151,19 @@ defmodule Barkpark.Content.Envelope do
     }
   end
 
-  defp promote_paper_blocks(fields, "paper") do
-    case Projection.read_blocks(fields) do
+  defp promote_paper_blocks(rendered, schema, caller_context, owner_id) do
+    case Projection.read_blocks(rendered) do
       blocks when is_list(blocks) ->
-        {Map.put(fields, "blocks", blocks), not is_list(fields["blocks"])}
+        # The body is already redacted. Apply the destination field's rules too.
+        promotion =
+          redact_by_field_visibility(%{"blocks" => blocks}, schema, caller_context, owner_id)
+
+        Map.merge(rendered, promotion)
 
       _ ->
-        {fields, false}
+        rendered
     end
   end
-
-  defp promote_paper_blocks(fields, _type), do: {fields, false}
-
-  defp maybe_drop_orphaned_promotion(fields, true) do
-    if Map.has_key?(fields, "body"), do: fields, else: Map.delete(fields, "blocks")
-  end
-
-  defp maybe_drop_orphaned_promotion(fields, false), do: fields
 
   # [title-collision] gh-13711 — the READ-path sibling of gh-6291 (`content`)
   # and gh-6292 (`status`), both fixed on the WRITE path in PR #13706.
@@ -1067,16 +1070,40 @@ defmodule Barkpark.Content.Envelope do
 
       field ->
         field_visible?(field, ctx, nil) and
-          path_readable?(drop_index_segment(rest), kids_for_path(field, rest), ctx, depth + 1)
+          nested_path_readable?(field, rest, ctx, depth + 1)
     end
   end
 
-  # The kids the NEXT segment is judged against: an array field's item kids,
-  # otherwise the field's own declared kids.
-  defp kids_for_path(field, _rest) do
-    case item_field(field) do
-      nil -> nested_kids(field)
-      item -> nested_kids(item)
+  defp nested_path_readable?(_field, [], _ctx, _depth), do: true
+
+  defp nested_path_readable?(%{"type" => "richText"} = field, rest, ctx, depth) do
+    case Validation.object_block_types(field) do
+      objects when map_size(objects) == 0 ->
+        path_readable?(drop_index_segment(rest), nested_kids(field), ctx, depth)
+
+      objects ->
+        segments =
+          case rest do
+            ["blocks" | tail] -> drop_index_segment(tail)
+            _ -> drop_index_segment(rest)
+          end
+
+        Enum.all?(Map.values(objects), &path_readable?(segments, &1, ctx, depth))
+    end
+  end
+
+  defp nested_path_readable?(field, rest, ctx, depth) do
+    segments = drop_index_segment(rest)
+
+    case get_attr(field, "of") do
+      members when is_list(members) ->
+        Enum.all?(members, &path_readable?(segments, nested_kids(&1), ctx, depth))
+
+      %{} = item ->
+        path_readable?(segments, nested_kids(item), ctx, depth)
+
+      _ ->
+        path_readable?(segments, nested_kids(field), ctx, depth)
     end
   end
 

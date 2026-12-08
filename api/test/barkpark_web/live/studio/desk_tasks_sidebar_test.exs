@@ -184,6 +184,62 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert rows[child_id].parent_id == parent_id
   end
 
+  for title_path <- ["body.blocks.0.secret", "body.0.secret"] do
+    test "a viewer sees the task ID when its title is derived from #{title_path}", c do
+      {workspace_id, project_id} = c.scope
+      scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+      title_path = unquote(title_path)
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "task",
+                   "list_preview" => %{"title" => title_path},
+                   "fields" => [
+                     %{
+                       "name" => "body",
+                       "type" => "richText",
+                       "blocks" => %{
+                         "of" => [
+                           %{
+                             "name" => "card",
+                             "fields" => [
+                               %{"name" => "secret", "type" => "string", "private" => true}
+                             ]
+                           }
+                         ]
+                       }
+                     }
+                   ]
+                 },
+                 @dataset,
+                 scope
+               )
+
+      id = "block-preview-task"
+      secret = "Private block title"
+      blocks = [%{"id" => "card-1", "type" => "card", "secret" => secret}]
+      body = if title_path == "body.blocks.0.secret", do: %{"blocks" => blocks}, else: blocks
+
+      attrs = %{
+        "doc_id" => id,
+        "content" => %{"kind" => "task", "lifecycle_status" => "open", "body" => body}
+      }
+
+      assert {:ok, doc} = Content.create_document("task", attrs, @dataset, scope)
+      assert doc.title == secret
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      opts = [caller_context: viewer] ++ scope
+
+      list_title = Enum.find(TasksRead.list("all", opts).todo, &(&1.doc_id == id)).title
+      detail_title = TasksRead.get(id, opts).title
+      readable? = Barkpark.Tasks.Board.field_visibility_gate(@dataset, scope)
+
+      assert {list_title, detail_title, readable?.("title")} == {id, id, false}
+    end
+  end
+
   test "a hidden published twin cannot suppress a visible owned draft", c do
     {workspace_id, project_id} = c.scope
     scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]

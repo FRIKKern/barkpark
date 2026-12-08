@@ -1141,12 +1141,13 @@ defmodule Barkpark.Content.Graph do
         ids = edges |> Enum.flat_map(&[&1.from_id, &1.to_id]) |> Enum.uniq()
         docs = hydrate_docs(ids, opts)
         by_id = Map.new(docs, &{&1.id, &1})
+        target_index = plugin_target_index(docs)
         edge_opts_for = schema_prefetch_fun(docs, Keyword.put(opts, :dangling, :skip))
 
         edges
         |> Enum.group_by(& &1.from_id)
         |> Map.new(fn {id, outgoing} ->
-          {id, readable_outbound_edges(outgoing, by_id, edge_opts_for)}
+          {id, readable_outbound_edges(outgoing, by_id, target_index, edge_opts_for)}
         end)
         |> then(fn visible -> Enum.filter(edges, &MapSet.member?(visible[&1.from_id], &1)) end)
 
@@ -1155,14 +1156,14 @@ defmodule Barkpark.Content.Graph do
     end
   end
 
-  defp readable_outbound_edges([edge | _] = edges, docs, edge_opts_for) do
+  defp readable_outbound_edges([edge | _] = edges, docs, target_index, edge_opts_for) do
     with %Document{} = source <- docs[edge.from_id],
          opts = edge_opts_for.(source),
          %{} = schema <- Enum.find(opts[:schemas], &(&1.name == source.type)) do
       visible_source = clamp_edge_source(source, opts)
       fields = MapSet.new(schema.fields || [], & &1["name"])
       visible_refs = MapSet.new(Content.extract_edges(visible_source, opts), &{&1.kind, &1.to_id})
-      hidden_plugin_refs = hidden_plugin_refs(edges, source, visible_source)
+      hidden_plugin_refs = hidden_plugin_refs(edges, source, visible_source, target_index)
 
       edges
       |> Enum.filter(fn edge ->
@@ -1171,13 +1172,11 @@ defmodule Barkpark.Content.Graph do
             false
 
           target ->
-            to_id = Content.published_id(target.doc_id)
-
             if edge.plugin_source do
-              not MapSet.member?(hidden_plugin_refs, {edge.plugin_source, edge.kind, to_id})
+              not MapSet.member?(hidden_plugin_refs, {edge.plugin_source, edge.kind, edge.to_id})
             else
               not MapSet.member?(fields, edge.kind) or
-                MapSet.member?(visible_refs, {edge.kind, to_id})
+                MapSet.member?(visible_refs, {edge.kind, Content.published_id(target.doc_id)})
             end
         end
       end)
@@ -1190,18 +1189,41 @@ defmodule Barkpark.Content.Graph do
   # The pure plugin extractors see the source content without projector
   # hydration. Comparing their output preserves materialized dependencies
   # backed by task_edges and identifies references lost to field redaction.
-  defp hidden_plugin_refs(edges, source, visible_source) do
+  defp hidden_plugin_refs(edges, source, visible_source, target_index) do
     if source.content != visible_source.content and Enum.any?(edges, & &1.plugin_source) do
-      MapSet.difference(plugin_ref_keys(source), plugin_ref_keys(visible_source))
+      MapSet.difference(
+        plugin_ref_keys(source, target_index),
+        plugin_ref_keys(visible_source, target_index)
+      )
     else
       MapSet.new()
     end
   end
 
-  defp plugin_ref_keys(doc) do
-    []
-    |> collect_plugin_edges(%{doc: doc, dataset: doc.dataset})
-    |> MapSet.new(&{Map.get(&1, :plugin_source), &1.kind, &1.to_id})
+  # Edges resolves a published slug first, then its draft twin, then the raw PK.
+  # Install the slug aliases over the PK entries so collisions follow that order.
+  defp plugin_target_index(docs) do
+    by_slug = Map.new(docs, &{&1.doc_id, &1.id})
+    by_pk = Map.new(docs, &{&1.id, &1.id})
+
+    Enum.reduce(by_slug, by_pk, fn {slug, _}, index ->
+      published = DraftId.published_id(slug)
+      draft = DraftId.draft_id(published)
+
+      case by_slug[published] || by_slug[draft] do
+        nil -> index
+        pk -> index |> Map.put(published, pk) |> Map.put(draft, pk)
+      end
+    end)
+  end
+
+  defp plugin_ref_keys(doc, target_index) do
+    for %{kind: kind, to_id: ref} = edge <-
+          collect_plugin_edges([], %{doc: doc, dataset: doc.dataset}),
+        pk = target_index[ref],
+        into: MapSet.new() do
+      {Map.get(edge, :plugin_source), kind, pk}
+    end
   end
 
   # Given an edge and the set of frontier ids, return the id on the OTHER side
