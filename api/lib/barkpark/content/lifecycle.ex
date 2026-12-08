@@ -451,12 +451,7 @@ defmodule Barkpark.Content.Lifecycle do
               txn =
                 Repo.transaction(fn ->
                   if standalone? do
-                    InsertOnly.lock!(
-                      pid,
-                      dataset,
-                      pub_attrs["workspace_id"],
-                      pub_attrs["project_id"]
-                    )
+                    InsertOnly.lock!(pid, dataset, pub_attrs["workspace_id"])
                   end
 
                   # ── THE CROSS-doc_id TOCTOU CLOSE (acrc-dedup-toctou-serialize) ──

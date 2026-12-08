@@ -7,41 +7,39 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
   def lock_batch_destinations!(mutations, dataset, opts) do
-    # Take these locks before a draft insert or audit write in the batch.
-    # A publish can consume a draft created earlier in the same transaction.
-    # Sort the canonical IDs so batches sharing destinations lock them in order.
+    # Lock every destination before the batch reads or writes any document.
+    # In particular, a patch must merge onto the preceding writer's result.
     ids =
       mutations
-      |> Enum.map(&batch_destination/1)
-      |> Enum.reject(&is_nil/1)
+      |> Enum.flat_map(&batch_destination_ids/1)
+      |> Enum.filter(&is_binary/1)
+      |> Enum.map(&DraftId.published_id/1)
       |> Enum.uniq()
       |> Enum.sort()
 
     with [_ | _] <- ids,
-         {:ok, {workspace_id, project_id}} <- WriteScope.resolve_write_scope(opts) do
-      Enum.each(ids, &InsertOnly.lock!(&1, dataset, workspace_id, project_id))
+         {:ok, {workspace_id, _project_id}} <- WriteScope.resolve_write_scope(opts) do
+      Enum.each(ids, &InsertOnly.lock!(&1, dataset, workspace_id))
     else
       _ -> :ok
     end
   end
 
-  defp batch_destination(%{"create" => attrs}), do: canonical_id(attrs)
-  defp batch_destination(%{"createOrReplace" => attrs}), do: canonical_id(attrs)
-  defp batch_destination(%{"createIfNotExists" => attrs}), do: canonical_id(attrs)
+  defp batch_destination_ids(mutation) when is_map(mutation) do
+    Enum.map(mutation, fn
+      {verb, attrs} when verb in ~w(create createOrReplace createIfNotExists replace) ->
+        requested_id(attrs)
 
-  defp batch_destination(%{"publish" => %{"id" => id, "type" => type}})
-       when is_binary(id) and is_binary(type),
-       do: DraftId.published_id(id)
+      {verb, %{"id" => id}}
+      when verb in ~w(patch publish unpublish discardDraft delete deleteExactDraft) ->
+        id
 
-  defp batch_destination(%{"replace" => attrs}), do: canonical_id(attrs)
-  defp batch_destination(_mutation), do: nil
-
-  defp canonical_id(attrs) do
-    case requested_id(attrs) do
-      id when is_binary(id) -> DraftId.published_id(id)
-      _ -> nil
-    end
+      _ ->
+        nil
+    end)
   end
+
+  defp batch_destination_ids(_mutation), do: []
 
   def requested_id(attrs) when is_map(attrs) do
     attrs = Writer.from_envelope(attrs)
@@ -110,12 +108,7 @@ defmodule Barkpark.Content.Writer.CreateDestination do
 
     case opts[:exclusive] do
       :clone ->
-        InsertOnly.lock!(
-          DraftId.published_id(doc_id),
-          dataset,
-          attrs["workspace_id"],
-          attrs["project_id"]
-        )
+        InsertOnly.lock!(DraftId.published_id(doc_id), dataset, attrs["workspace_id"])
 
         with :ok <- check_clone_destination(attrs, type, dataset, doc_id) do
           Repo.insert(changeset, mode: :savepoint)

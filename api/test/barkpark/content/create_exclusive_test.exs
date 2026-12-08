@@ -25,6 +25,11 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     {ws, project} = Barkpark.TenancyFixtures.ensure_default_scope!()
     scope = [workspace_id: ws.id, project_id: project.id]
 
+    register_schema!(dataset, scope)
+    {:ok, %{ws_id: ws.id, scope: scope}}
+  end
+
+  defp register_schema!(dataset, scope) do
     {:ok, _} =
       Content.upsert_schema(
         %{
@@ -35,8 +40,6 @@ defmodule Barkpark.Content.CreateExclusiveTest do
         dataset,
         scope
       )
-
-    {:ok, %{ws_id: ws.id, scope: scope}}
   end
 
   defp scoped_conn(scope) do
@@ -412,11 +415,11 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     end
   end
 
-  defp mixed_batch(first, second, dataset, scope, parent) do
-    Process.put(:mixed_batch_test, parent)
+  defp park_after_first_mutation(fun, parent, handler) do
+    Process.put(handler, true)
 
     Process.put(:barkpark_mutations_between_barrier, fn ->
-      send(parent, {:first_create, self()})
+      send(parent, {:first_mutation, self()})
 
       receive do
         :resume_write -> :ok
@@ -425,75 +428,181 @@ defmodule Barkpark.Content.CreateExclusiveTest do
       end
     end)
 
-    mutations =
-      Enum.map([first, second], fn id ->
-        %{"create" => %{"_id" => id, "_type" => @type_name, "title" => id}}
-      end) ++ [%{"publish" => %{"id" => first, "type" => @type_name}}]
-
-    Content.apply_mutations(mutations, dataset, scope)
+    fun.()
   end
 
-  defp wait_for_first_create_or_lock!(task, backend, tries \\ 250)
+  defp wait_for_first_mutation_or_lock!(_task, _backend, 0),
+    do: flunk("second batch neither applied its first mutation nor blocked on a lock")
 
-  defp wait_for_first_create_or_lock!(_task, _backend, 0),
-    do: flunk("second batch neither created a draft nor waited for the first batch")
-
-  defp wait_for_first_create_or_lock!(task, backend, tries) do
+  defp wait_for_first_mutation_or_lock!(task, backend, tries) do
     receive do
-      {:first_create, pid} when pid == task.pid -> :created
+      {:first_mutation, pid} when pid == task.pid -> :applied
     after
       20 ->
         case Repo.query!("SELECT wait_event FROM pg_stat_activity WHERE pid = $1", [backend]) do
           %{rows: [["advisory"]]} -> :waiting
-          _ -> wait_for_first_create_or_lock!(task, backend, tries - 1)
+          _ -> wait_for_first_mutation_or_lock!(task, backend, tries - 1)
         end
     end
   end
 
-  test "reverse create and publish batches serialize before either can deadlock",
-       %{dataset: dataset, scope: scope} do
+  defp race_reverse_batches!(batch_a, batch_b) do
     parent = self()
     handler = make_ref()
 
-    # Mutations retries PostgreSQL deadlocks. Count the database error even if
-    # both callers eventually get ordinary results.
+    # Mutations retries 40P01 once, so successful API results can hide a deadlock.
     :ok =
       :telemetry.attach(
         handler,
         [:barkpark, :repo, :query],
         fn
-          _, _, %{result: {:error, %Postgrex.Error{postgres: %{pg_code: "40P01"}}}}, parent ->
-            if Process.get(:mixed_batch_test) == parent, do: send(parent, :deadlock)
+          _, _, %{result: {:error, %Postgrex.Error{postgres: %{pg_code: "40P01"}}}}, _ ->
+            if Process.get(handler), do: send(parent, :deadlock)
 
           _, _, _, _ ->
             :ok
         end,
-        parent
+        nil
       )
 
     on_exit(fn -> :telemetry.detach(handler) end)
-    {a, a_backend} = writer(fn -> mixed_batch("a", "b", dataset, scope, parent) end)
-    assert_receive {:first_create, pid}, 5_000
-    assert pid == a.pid
-    {b, b_backend} = writer(fn -> mixed_batch("b", "a", dataset, scope, parent) end)
+    {a, a_backend} = writer(fn -> park_after_first_mutation(batch_a, parent, handler) end)
+    a_pid = a.pid
+    assert_receive {:first_mutation, ^a_pid}, 5_000
+
+    {b, b_backend} = writer(fn -> park_after_first_mutation(batch_b, parent, handler) end)
     assert a_backend != b_backend
 
-    second = wait_for_first_create_or_lock!(b, b_backend)
+    second = wait_for_first_mutation_or_lock!(b, b_backend, 250)
     send(a.pid, :resume_write)
     send(b.pid, :resume_write)
 
     results = Task.await_many([a, b], 15_000)
     refute_received :deadlock
     assert second == :waiting
+    results
+  end
+
+  defp publish(id), do: %{"publish" => %{"id" => id, "type" => @type_name}}
+  defp attrs(id), do: %{"_id" => id, "_type" => @type_name, "title" => id}
+
+  test "reverse create and publish batches serialize before either can deadlock",
+       %{dataset: dataset, scope: scope} do
+    batch = fn first, second ->
+      Content.apply_mutations(
+        [%{"create" => attrs(first)}, %{"create" => attrs(second)}, publish(first)],
+        dataset,
+        scope
+      )
+    end
 
     assert [
              {:ok,
               {_, [%{operation: "create"}, %{operation: "create"}, %{operation: "publish"}]}},
              {:error, :conflict}
-           ] = results
+           ] = race_reverse_batches!(fn -> batch.("a", "b") end, fn -> batch.("b", "a") end)
 
     assert {:ok, %{title: "a"}} = Content.get_document("a", @type_name, dataset, scope)
     assert {:ok, %{title: "b"}} = Content.get_document("drafts.b", @type_name, dataset, scope)
+  end
+
+  test "reverse replace, patch and publish batches serialize on the patch destinations",
+       %{dataset: dataset, scope: scope} do
+    for id <- ["a", "b"] do
+      assert {:ok, _} = Content.create_document(@type_name, attrs(id), dataset, scope)
+    end
+
+    batch = fn first, second ->
+      mutations = [
+        %{"createOrReplace" => attrs(first)},
+        %{"patch" => %{"id" => second, "type" => @type_name, "set" => %{"title" => "Patched"}}},
+        publish(first)
+      ]
+
+      Content.apply_mutations(mutations, dataset, scope)
+    end
+
+    results = race_reverse_batches!(fn -> batch.("a", "b") end, fn -> batch.("b", "a") end)
+
+    for result <- results do
+      assert {:ok,
+              {_,
+               [%{operation: "createOrReplace"}, %{operation: "update"}, %{operation: "publish"}]}} =
+               result
+    end
+  end
+
+  test "workspace and project batches publish the same drafts under the same destination locks",
+       %{dataset: dataset} do
+    Barkpark.DeletedWorkspaceResidue.purge_on_exit()
+    workspace = TenancyFixtures.create_workspace!()
+    on_exit(fn -> assert {:ok, _} = Tenancy.delete_workspace(workspace) end)
+
+    _default = TenancyFixtures.create_project!(workspace, "default")
+    project = TenancyFixtures.create_project!(workspace, "editorial")
+    workspace_scope = [workspace_id: workspace.id]
+    project_scope = workspace_scope ++ [project_id: project.id]
+    register_schema!(dataset, project_scope)
+
+    for id <- ["a", "b"] do
+      assert {:ok, %{project_id: project_id}} =
+               Content.create_document(@type_name, attrs(id), dataset, project_scope)
+
+      assert project_id == project.id
+    end
+
+    assert [{:ok, {_, [%{id: "a"}, %{id: "b"}]}}, {:error, :not_found}] =
+             race_reverse_batches!(
+               fn ->
+                 Content.apply_mutations([publish("a"), publish("b")], dataset, workspace_scope)
+               end,
+               fn ->
+                 Content.apply_mutations([publish("b"), publish("a")], dataset, project_scope)
+               end
+             )
+
+    for id <- ["a", "b"] do
+      assert {:ok, %{project_id: project_id}} =
+               Content.get_document(id, @type_name, dataset, project_scope)
+
+      assert project_id == project.id
+    end
+  end
+
+  test "createIfNotExists refuses a repeated draft prefix even if the legacy row exists",
+       %{dataset: dataset, scope: scope} do
+    assert {:ok, draft} =
+             Content.create_document(@type_name, attrs("drafts.valid"), dataset, scope)
+
+    legacy =
+      Repo.insert!(%Document{
+        doc_id: "drafts.drafts.valid",
+        type: draft.type,
+        dataset: draft.dataset,
+        dataset_id: draft.dataset_id,
+        workspace_id: draft.workspace_id,
+        project_id: draft.project_id,
+        status: "draft",
+        title: "Legacy",
+        rev: "legacy",
+        content: %{}
+      })
+
+    assert {:error, %Ecto.Changeset{errors: [doc_id: {"use a single drafts. prefix", _}]}} =
+             Content.apply_mutations(
+               [%{"createIfNotExists" => attrs(legacy.doc_id)}],
+               dataset,
+               scope
+             )
+
+    assert {:ok, {_, [%{id: "drafts.valid", operation: "noop"}]}} =
+             Content.apply_mutations(
+               [%{"createIfNotExists" => attrs(draft.doc_id)}],
+               dataset,
+               scope
+             )
+
+    assert Repo.get!(Document, legacy.id).rev == legacy.rev
   end
 
   test "dated createIfNotExists cannot overwrite a clone published during its existence check",

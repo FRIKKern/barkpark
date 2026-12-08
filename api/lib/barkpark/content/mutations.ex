@@ -561,6 +561,11 @@ defmodule Barkpark.Content.Mutations do
          do: apply_with_id_mode(m, dataset, opts, apply)
   end
 
+  defp with_exact_id(%{"createIfNotExists" => attrs} = m, dataset, opts, apply) do
+    with :ok <- Writer.refuse_repeated_draft_prefix(CreateDestination.requested_id(attrs)),
+         do: apply_with_id_mode(m, dataset, opts, apply)
+  end
+
   defp with_exact_id(m, dataset, opts, apply), do: apply_with_id_mode(m, dataset, opts, apply)
 
   defp apply_with_id_mode(m, dataset, opts, apply) do
@@ -1257,7 +1262,6 @@ defmodule Barkpark.Content.Mutations do
     # on whether the document exists. See Writer.refuse_bare_id/2.
     with :ok <- Writer.refuse_bare_id(Map.get(patch, "set"), :patch),
          :ok <- Writer.refuse_bare_id(Map.get(patch, "setIfMissing"), :patch),
-         :ok <- lock_patch_target(id, dataset, opts),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          protected = patch_protected_keys(patch, type, dataset, opts),
@@ -1312,7 +1316,6 @@ defmodule Barkpark.Content.Mutations do
        ) do
     # [bare-id-refusal] task-eeaf3a622b6c74c7 — see the ops arm above.
     with :ok <- Writer.refuse_bare_id(fields, :patch),
-         :ok <- lock_patch_target(id, dataset, opts),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          prior = existing.content || %{},
@@ -2298,27 +2301,6 @@ defmodule Barkpark.Content.Mutations do
 
     content
   end
-
-  # Serialize patches on one document (task-bfb66a2ff491f6e7 c1). Without this,
-  # two clients patching sibling nested fields (seo.metaTitle, seo.metaDescription)
-  # both read the same base, and the later UPDATE writes its stale merge over the
-  # earlier one. A transaction-scoped advisory lock on the document's published
-  # id makes the second patch wait and read the first one's result. It covers
-  # the fork-from-published case too, where no draft row exists yet to lock.
-  # Released at commit or rollback. Two-key form, so it never shares a lock
-  # with the single-key audit-chain locks.
-  @patch_lock_class 0x7061
-
-  defp lock_patch_target(id, dataset, opts) when is_binary(id) do
-    key =
-      :erlang.crc32("#{Keyword.get(opts, :workspace_id)}:#{dataset}:#{DraftId.published_id(id)}") -
-        2_147_483_648
-
-    Repo.query!("SELECT pg_advisory_xact_lock($1::int, $2::int)", [@patch_lock_class, key])
-    :ok
-  end
-
-  defp lock_patch_target(_id, _dataset, _opts), do: :ok
 
   # setIfMissing: put each field only if absent (Map.put_new), so it fills
   # defaults without clobbering existing values. Protected keys are skipped; a

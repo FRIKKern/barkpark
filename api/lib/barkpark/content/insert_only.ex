@@ -63,7 +63,7 @@ defmodule Barkpark.Content.InsertOnly do
         published = DraftId.published_id(doc_id)
         workspace_id = attrs["workspace_id"]
         project_id = attrs["project_id"]
-        lock!(published, dataset, workspace_id, project_id)
+        lock!(published, dataset, workspace_id)
 
         opts =
           Keyword.merge(opts, workspace_id: workspace_id || :shared_only, project_id: project_id)
@@ -81,10 +81,11 @@ defmodule Barkpark.Content.InsertOnly do
     end
   end
 
-  @doc "Lock the draft and published identity for the current transaction."
-  def lock!(published_id, dataset, workspace_id, project_id) do
-    # The slug also covers legacy rows without a dataset_id in this project.
-    key = Jason.encode!(["document-destination", workspace_id, project_id, dataset, published_id])
+  @doc "Lock the draft and published identity in this workspace for the current transaction."
+  def lock!(published_id, dataset, workspace_id) do
+    # Workspace-only reads span projects. Use the workspace and dataset slug
+    # so both scopes lock the same identity, including legacy rows with no dataset_id.
+    key = Jason.encode!(["document-destination", workspace_id, dataset, published_id])
     Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key])
     :ok
   end
