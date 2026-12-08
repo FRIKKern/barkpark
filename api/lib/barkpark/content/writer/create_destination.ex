@@ -6,6 +6,17 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.{Content, Repo, Tenancy}
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
+  def resolve_batch_project(opts) do
+    # A project alone identifies the workspace for both lookups and writes.
+    with nil <- opts[:workspace_id],
+         project_id when is_binary(project_id) <- opts[:project_id],
+         %Tenancy.Project{workspace_id: workspace_id} <- Tenancy.get_project_by_id(project_id) do
+      Keyword.put(opts, :workspace_id, workspace_id)
+    else
+      _ -> opts
+    end
+  end
+
   def lock_batch_destinations!(mutations, dataset, opts) do
     # Lock every destination before the batch reads or writes any document.
     # In particular, a patch must merge onto the preceding writer's result.
@@ -18,21 +29,10 @@ defmodule Barkpark.Content.Writer.CreateDestination do
       |> Enum.sort()
 
     with [_ | _] <- ids,
-         {:ok, {workspace_id, _project_id}} <- batch_destination_scope(opts) do
+         {:ok, {workspace_id, _project_id}} <- WriteScope.resolve_write_scope(opts) do
       Enum.each(ids, &InsertOnly.lock!(&1, dataset, workspace_id))
     else
       _ -> :ok
-    end
-  end
-
-  defp batch_destination_scope(opts) do
-    # A project-only lookup reaches documents in the project's workspace.
-    with nil <- opts[:workspace_id],
-         project_id when is_binary(project_id) <- opts[:project_id],
-         %Tenancy.Project{workspace_id: workspace_id} <- Tenancy.get_project_by_id(project_id) do
-      {:ok, {workspace_id, project_id}}
-    else
-      _ -> WriteScope.resolve_write_scope(opts)
     end
   end
 

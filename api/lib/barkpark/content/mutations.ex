@@ -289,6 +289,8 @@ defmodule Barkpark.Content.Mutations do
     audit_owner? = Barkpark.Audit.defer_emits() == :owner
 
     try do
+      opts = CreateDestination.resolve_batch_project(opts)
+
       result =
         Repo.transaction(fn ->
           Barkpark.Content.BatchFault.before_write!()
@@ -567,8 +569,7 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
-  defp exact_id(%{"createIfNotExists" => %{"_id" => id} = attrs} = m, dataset, opts)
-       when is_binary(id) do
+  defp exact_id(%{"createIfNotExists" => %{} = attrs} = m, dataset, opts) do
     case bare(CreateDestination.requested_id(attrs), attrs["_type"] || attrs["type"]) do
       {:bare, id, type} ->
         case CreateDestination.exact_create_if_not_exists(id, type, dataset, opts) do
