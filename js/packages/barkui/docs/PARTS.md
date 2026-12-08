@@ -452,19 +452,20 @@ taken away as it closes.
 A hook set before any of the page's script makes `removeAttribute` bring the attribute up to date first, since the
 browser does not. On the stage with no script, any `style` attribute fails: nothing there can write one.
 
-The check replays style changes, moves and `data-orientation` changes in the browser's record order. It uses the
-replayed parent links to find the stage that held the element at each change and judges any declarations still
-present when the element enters a stage. When a slider piece arrives or a declaration changes, the check
-uses the slider that holds the piece at that point and its orientation then. When UI SDK turns a slider, it
-changes the orientation before it finishes removing the old declarations.
-The check judges each changed declaration as it is written and checks every declaration still present
-when the browser delivers the turn.
+The check replays moves and changes to `style`, `data-part`, `data-orientation` and `type` in the browser's
+record order. When a style changes or an element arrives, the check uses the parent links and `data-part`
+markers at that point to find its stage or the stages it wraps. For slider pieces, it uses the slider
+and its orientation at that point. For the thumb's range input, it also checks the input's parent,
+grandparent and `type` at that point. During setup, UI SDK styles the input before setting its type.
+The check accepts that sequence if the input starts with an empty style and consecutive style writes
+lead directly into setting `type="range"` in the same delivery. When UI SDK turns a slider, it changes
+the orientation before it finishes removing the old declarations. The check judges each changed declaration
+as it is written and checks the styles still on the slider's pieces when the browser delivers the records.
 
-The values the same log holds for an element that holds a stage, up to and including the root element, are judged
-too, since a stage inherits from it. Two more rules are read at every look, so the
-order in which the page attaches and moves things cannot matter: a stage whose root node is not the document fails
-by name, and so does an element that holds a stage and hosts a shadow root of any mode. For that, the check asks the
-browser's own tree, element by element, and an element it gets no answer for fails by name too.
+The check also judges styles on elements that hold a stage, up to and including the root element, because
+a stage inherits from them. At each look, every stage the check has seen must be rooted in the document.
+The check asks the browser whether any element that currently holds a stage hosts a shadow root.
+A shadow root of either mode, or an element the browser cannot read, fails by name.
 
 In the style attribute of an element that holds a stage nothing may stand, with one closed list apart, in the same
 file, with its own reason: UI SDK stops the page scrolling behind an open dialog, which is behaviour, not look. It

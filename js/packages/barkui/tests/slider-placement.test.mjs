@@ -28,6 +28,7 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
     nodeType: 1,
     dataset: { part },
     parentNode: document,
+    getAttribute: (name) => name === 'data-part' ? part : null,
     get children() { return [slider, other, piece].filter((el) => el?.parentNode === this) },
   })
   const stage = makeStage('slider')

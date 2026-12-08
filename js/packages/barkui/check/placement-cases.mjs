@@ -54,6 +54,19 @@ const ABOVE = [
   "document.documentElement.setAttribute(S, 'color: rgb(255, 0, 0)')",
   "document.body.setAttribute(S, 'overflow: hidden')",
   "root.parentElement.setAttribute(S, 'margin-top: 0px')",
+  // Each write is cleared in the same task, after the stage changes name, loses its marker, or moves.
+  "for (const id of ['renamed', 'unmarked', 'moved']) {",
+  "  const wrapper = document.createElement('div'), stage = document.createElement('div')",
+  "  wrapper.id = 'button-wrapper-' + id",
+  "  stage.id = 'button-stage-' + id; stage.dataset.part = 'button'",
+  "  root.after(wrapper); wrapper.append(stage)",
+  "  const target = id === 'moved' ? wrapper : stage",
+  "  target.setAttribute(S, 'color: red')",
+  "  if (id === 'unmarked') stage.removeAttribute('data-part')",
+  "  else stage.dataset.part = 'slider'",
+  "  if (id === 'moved') wrapper.after(stage)",
+  "  target.removeAttribute(S)",
+  "}",
 ].join('\n')
 
 // The lock's order, in one task as the page loads: two dialog boxes open; the lock on the root element; one closes and
@@ -111,7 +124,23 @@ const WRITES = [
   "root.querySelector('#button-slowed').setAttribute(S, 'transition-duration: 0.2s')",
   // removeAttribute taken from another window's Element, after a write through el.style, in one task.
   "{ const t = root.querySelector('#button-framed'), f = document.createElement('iframe'); document.body.append(f); const rm = f.contentWindow.Element.prototype.removeAttribute; t[S]['set' + 'Property']('color', 'rgb(255, 0, 0)'); rm.call(t, S); f.remove() }",
+  // The slider elements are plain markup here, so only the test writes these styles.
+  "for (const id of ['move-after', 'move-before', 'type-after', 'type-before', 'type-removed']) {",
+  "  const range = root.querySelector('#button-range-' + id)",
+  "  const track = range.closest('ui-slider-track'), slider = track.parentElement",
+  "  if (id === 'move-before') root.append(track)",
+  "  if (id === 'type-before') range.type = 'text'",
+  "  if (id === 'type-removed') range.removeAttribute('type')",
+  "  range.setAttribute(S, 'opacity: 0')",
+  "  range.removeAttribute(S)",
+  "  if (id === 'move-after') root.append(track)",
+  "  if (id === 'move-before') slider.append(track)",
+  "  if (id.startsWith('type-')) range.type = id === 'type-after' ? 'text' : 'range'",
+  "}",
 ].join('\n')
+const rangeFixture = (id) => `<ui-slider><ui-slider-track><ui-slider-thumb><ui-slider-thumb-input>
+  <input id="button-range-${id}" type="range" tabindex="-1">
+</ui-slider-thumb-input></ui-slider-thumb></ui-slider-track></ui-slider>`
 const PLACED = `<div id="button-box" popover="manual">A box</div>
 <span id="button-placed">Placed</span>
 <span id="button-anchor">Anchored</span>
@@ -119,7 +148,9 @@ const PLACED = `<div id="button-box" popover="manual">A box</div>
 <span id="button-still">Still</span>
 <div id="button-fading" popover="manual">Fading</div>
 <div id="button-slowed" popover="manual">Slowed</div>
-<span id="button-framed">Framed</span>`
+<span id="button-framed">Framed</span>
+${['move-after', 'move-before', 'type-after', 'type-before', 'type-removed'].map(rangeFixture).join('\n')}`
+const rangeFail = (id) => has(NOT_PLACEMENT(`input#button-range-${id} ""`, 'opacity'))
 
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
@@ -177,6 +208,11 @@ export const PLACEMENT_CASES = [
       'a transition other than none on a box fails by name, with its value': has(NOT_VALUE('div#button-fading "Fading"', 'transition-duration', '1s', TRANSITION)),
       'one transition longhand that is not none (a duration) on a box fails by name': has(NOT_VALUE('div#button-slowed "Slowed"', 'transition-duration', '0.2s', TRANSITION)),
       "removeAttribute taken from a frame's window after an el.style write: the value is still seen": has(NOT_PLACEMENT('span#button-framed "Framed"', 'color')),
+      'opacity on the range input before its track leaves the slider passes': (p) => !rangeFail('move-after')(p),
+      'opacity on the range input while its track is outside the slider fails': rangeFail('move-before'),
+      'opacity on the range input before its type changes passes': (p) => !rangeFail('type-after')(p),
+      'opacity while the input has a different type fails': rangeFail('type-before'),
+      'opacity written and cleared while the input has no type fails': rangeFail('type-removed'),
     }),
   },
   {
@@ -202,6 +238,9 @@ export const PLACEMENT_CASES = [
       'color on the root element fails by name': has(NOT_LOCK('html', 'color')),
       'the scroll lock on body with no dialog open fails by name': has(NO_DIALOG('body', 'overflow-y')),
       'margin-top on the wrapper between body and the stage fails by name': has(ON_ANCESTOR('section#part-button', 'margin-top')),
+      'color on a stage before its marker changes names the original stage': has(NOT_PLACEMENT('div#button-stage-renamed ""', 'color')),
+      'color on a stage before its marker is removed names the original stage': has(NOT_PLACEMENT('div#button-stage-unmarked ""', 'color')),
+      'color on a wrapper before its stage moves and changes name fails by name': has(ON_ANCESTOR('div#button-wrapper-moved', 'color')),
     }),
   },
   {
