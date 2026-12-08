@@ -1735,7 +1735,7 @@ msgstr ""
 msgid "Anyone with the link"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:871
+#: lib/barkpark_web/studio/date_format.ex:10
 #, elixir-autogen, elixir-format
 msgid "Apr"
 msgstr ""
@@ -1770,7 +1770,7 @@ msgstr ""
 msgid "If you delete this document, documents that refer to it will no longer be able to access it."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:875
+#: lib/barkpark_web/studio/date_format.ex:14
 #, elixir-autogen, elixir-format
 msgid "Aug"
 msgstr ""
@@ -1872,7 +1872,7 @@ msgstr ""
 msgid "Custom…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:879
+#: lib/barkpark_web/studio/date_format.ex:18
 #, elixir-autogen, elixir-format
 msgid "Dec"
 msgstr ""
@@ -1952,22 +1952,22 @@ msgstr ""
 msgid "Emailed to the recipient. Copy the link if you want to hand it over directly."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:869
+#: lib/barkpark_web/studio/date_format.ex:8
 #, elixir-autogen, elixir-format
 msgid "Feb"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:868
+#: lib/barkpark_web/studio/date_format.ex:7
 #, elixir-autogen, elixir-format
 msgid "Jan"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:874
+#: lib/barkpark_web/studio/date_format.ex:13
 #, elixir-autogen, elixir-format
 msgid "Jul"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:873
+#: lib/barkpark_web/studio/date_format.ex:12
 #, elixir-autogen, elixir-format
 msgid "Jun"
 msgstr ""
@@ -1977,12 +1977,12 @@ msgstr ""
 msgid "Link is active. Its address is shown only when the link is created: to share it again, create a new link, and revoke this one if it should stop working."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:870
+#: lib/barkpark_web/studio/date_format.ex:9
 #, elixir-autogen, elixir-format
 msgid "Mar"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:872
+#: lib/barkpark_web/studio/date_format.ex:11
 #, elixir-autogen, elixir-format
 msgid "May"
 msgstr ""
@@ -2035,12 +2035,12 @@ msgstr ""
 msgid "Nothing is shared — this scope is private."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:878
+#: lib/barkpark_web/studio/date_format.ex:17
 #, elixir-autogen, elixir-format
 msgid "Nov"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:877
+#: lib/barkpark_web/studio/date_format.ex:16
 #, elixir-autogen, elixir-format
 msgid "Oct"
 msgstr ""
@@ -2130,7 +2130,7 @@ msgstr ""
 msgid "Search documents"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/modals.ex:876
+#: lib/barkpark_web/studio/date_format.ex:15
 #, elixir-autogen, elixir-format
 msgid "Sep"
 msgstr ""
@@ -16402,4 +16402,84 @@ msgstr ""
 #: lib/barkpark_web/live/studio/desk/field_comments.ex
 #, elixir-autogen, elixir-format
 msgid "Failed to send."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Save query"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Search queries"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries are kept for a signed-in editor."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query actions"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Load query %{title}"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Personal"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Update"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query saved"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query already saved"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Error saving query"
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query titles must be %{max} characters or fewer."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "You can save up to %{max} queries. Delete a saved query to make room."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Could not load query. Its dataset is unavailable."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Could not load query. Its perspective is unavailable."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "%b %-d, %Y, %H:%M"
 msgstr ""

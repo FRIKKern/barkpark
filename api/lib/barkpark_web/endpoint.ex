@@ -181,6 +181,12 @@ defmodule BarkparkWeb.Endpoint do
   plug BarkparkWeb.Plugs.StaticAssets, compress: not code_reloading?
 
   plug Plug.Static,
+    at: "/barkui",
+    from: {:barkpark, "priv/barkui"},
+    only: ~w(tokens.css),
+    cache_control_for_etags: "no-cache"
+
+  plug Plug.Static,
     at: "/",
     from: :barkpark,
     gzip: not code_reloading?,
