@@ -69,8 +69,8 @@ msgid "Ask whoever shared access with you to widen the grant."
 msgstr ""
 
 #: lib/barkpark_web/components/studio_components/editor.ex:109
-#: lib/barkpark_web/layouts/studio.html.heex:40
 #: lib/barkpark_web/layouts/studio.html.heex:41
+#: lib/barkpark_web/layouts/studio.html.heex:42
 #, elixir-autogen, elixir-format
 msgid "Back to Studio"
 msgstr ""
@@ -308,7 +308,7 @@ msgstr ""
 msgid "Sign in with token"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:646
+#: lib/barkpark_web/components/studio_components/nav.ex:662
 #: lib/barkpark_web/components/studio_components/panes.ex:705
 #: lib/barkpark_web/live/studio/desk_live.ex:1252
 #, elixir-autogen, elixir-format
@@ -464,24 +464,24 @@ msgstr ""
 msgid "Drop, paste or upload an image"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:374
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:376
 #, elixir-autogen, elixir-format
 msgid "Open reference: %{title}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1583
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1587
 #, elixir-autogen, elixir-format
 msgid "Views"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_frame.ex:150
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1584
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1588
 #, elixir-autogen, elixir-format
 msgid "Editor"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_frame.ex:150
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1593
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1597
 #, elixir-autogen, elixir-format
 msgid "JSON"
 msgstr ""
@@ -950,8 +950,8 @@ msgstr ""
 msgid "Show more"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:356
-#: lib/barkpark_web/components/studio_components/nav.ex:356
+#: lib/barkpark_web/components/studio_components/nav.ex:372
+#: lib/barkpark_web/components/studio_components/nav.ex:372
 #: lib/barkpark_web/live/studio/desk/nav_drawer.ex:148
 #: lib/barkpark_web/live/studio/desk/user_menu.ex:80
 #, elixir-autogen, elixir-format
@@ -988,8 +988,8 @@ msgstr ""
 msgid "This tab as CSV (.csv)"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:384
-#: lib/barkpark_web/components/studio_components/nav.ex:385
+#: lib/barkpark_web/components/studio_components/nav.ex:400
+#: lib/barkpark_web/components/studio_components/nav.ex:401
 #, elixir-autogen, elixir-format
 msgid "Toggle dark / light theme"
 msgstr ""
@@ -2099,7 +2099,7 @@ msgid "May"
 msgstr ""
 
 #: lib/barkpark_web/components/studio_components/modals.ex:619
-#: lib/barkpark_web/components/studio_components/nav.ex:544
+#: lib/barkpark_web/components/studio_components/nav.ex:560
 #: lib/barkpark_web/live/studio/search_live/view.ex:375
 #: lib/barkpark_web/studio/structure_copy.ex:76
 #, elixir-autogen, elixir-format
@@ -2117,8 +2117,8 @@ msgid "Name"
 msgstr ""
 
 #: lib/barkpark_web/components/studio_components/modals.ex:73
-#: lib/barkpark_web/layouts/studio.html.heex:175
 #: lib/barkpark_web/layouts/studio.html.heex:176
+#: lib/barkpark_web/layouts/studio.html.heex:177
 #: lib/barkpark_web/live/studio/desk/nav_drawer.ex:120
 #, elixir-autogen, elixir-format
 msgid "Network shares"
@@ -2258,8 +2258,8 @@ msgstr ""
 msgid "Scope"
 msgstr ""
 
-#: lib/barkpark_web/layouts/studio.html.heex:115
 #: lib/barkpark_web/layouts/studio.html.heex:116
+#: lib/barkpark_web/layouts/studio.html.heex:117
 #: lib/barkpark_web/live/studio/desk_live.ex:1047
 #: lib/barkpark_web/studio/desk/search.ex:41
 #: lib/barkpark_web/studio/desk/search.ex:47
@@ -2329,7 +2329,7 @@ msgstr ""
 #: lib/barkpark_web/components/studio_components/modals.ex:717
 #: lib/barkpark_web/live/studio/desk/doc_status.ex:138
 #: lib/barkpark_web/live/studio/desk/history_panel.ex:488
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:901
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:916
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:469
 #, elixir-autogen, elixir-format
 msgid "Unpublished"
@@ -2393,7 +2393,7 @@ msgstr[1] ""
 
 #: lib/barkpark_web/components/studio_components/modals.ex:594
 #: lib/barkpark_web/live/studio/chat_live.ex:8030
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1378
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1393
 #, elixir-autogen, elixir-format
 msgid "project"
 msgstr ""
@@ -3566,7 +3566,7 @@ msgstr ""
 
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:342
 #: lib/barkpark/plugins/onixedit/web/bokbasen_live.ex:346
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1624
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1628
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:484
 #: lib/barkpark_web/studio_locale.ex:286
 #, elixir-autogen, elixir-format
@@ -6592,74 +6592,74 @@ msgstr ""
 msgid "warn or info card"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:545
+#: lib/barkpark_web/components/studio_components/nav.ex:561
 #: lib/barkpark_web/live/studio/api_tester_live.ex:43
 #: lib/barkpark_web/live/studio/api_tester_live.ex:574
 #, elixir-autogen, elixir-format
 msgid "API"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:547
+#: lib/barkpark_web/components/studio_components/nav.ex:563
 #: lib/barkpark_web/live/studio/connectors_live.ex:83
 #: lib/barkpark_web/live/studio/connectors_live.ex:752
 #, elixir-autogen, elixir-format
 msgid "Connectors"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:567
+#: lib/barkpark_web/components/studio_components/nav.ex:583
 #, elixir-autogen, elixir-format
 msgid "Disabled in this workspace"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:550
+#: lib/barkpark_web/components/studio_components/nav.ex:566
 #: lib/barkpark_web/studio/structure_copy.ex:40
 #, elixir-autogen, elixir-format
 msgid "Fleet"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:554
+#: lib/barkpark_web/components/studio_components/nav.ex:570
 #: lib/barkpark_web/studio/plugin_schema_copy.ex:37
 #: lib/barkpark_web/studio/structure_copy.ex:43
 #, elixir-autogen, elixir-format
 msgid "Form submissions"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:549
+#: lib/barkpark_web/components/studio_components/nav.ex:565
 #: lib/barkpark_web/studio/structure_copy.ex:39
 #, elixir-autogen, elixir-format
 msgid "Projects"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:553
+#: lib/barkpark_web/components/studio_components/nav.ex:569
 #: lib/barkpark_web/studio/structure_copy.ex:33
 #, elixir-autogen, elixir-format
 msgid "Quizzes"
 msgstr ""
 
-#: lib/barkpark_web/layouts/studio.html.heex:160
+#: lib/barkpark_web/layouts/studio.html.heex:161
 #, elixir-autogen, elixir-format
 msgid "Run all"
 msgstr ""
 
-#: lib/barkpark_web/layouts/studio.html.heex:160
+#: lib/barkpark_web/layouts/studio.html.heex:161
 #: lib/barkpark_web/live/studio/api_tester_live/components.ex:118
 #, elixir-autogen, elixir-format
 msgid "Running…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:548
+#: lib/barkpark_web/components/studio_components/nav.ex:564
 #: lib/barkpark_web/live/admin/plugins_live.ex:223
 #: lib/barkpark_web/studio/structure_copy.ex:75
 #, elixir-autogen, elixir-format
 msgid "Settings"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:546
+#: lib/barkpark_web/components/studio_components/nav.ex:562
 #, elixir-autogen, elixir-format
 msgid "Style"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:552
+#: lib/barkpark_web/components/studio_components/nav.ex:568
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:53
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:54
 #: lib/barkpark_web/live/studio/desk/tasks_panel.ex:76
@@ -6673,18 +6673,18 @@ msgstr ""
 msgid "Tasks"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:551
+#: lib/barkpark_web/components/studio_components/nav.ex:567
 #: lib/barkpark_web/studio/structure_copy.ex:42
 #, elixir-autogen, elixir-format
 msgid "Tickets"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:555
+#: lib/barkpark_web/components/studio_components/nav.ex:571
 #, elixir-autogen, elixir-format
 msgid "chat"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:565
+#: lib/barkpark_web/components/studio_components/nav.ex:581
 #, elixir-autogen, elixir-format
 msgid "Disabled in this workspace — enabled in %{workspace}"
 msgstr ""
@@ -8154,7 +8154,7 @@ msgstr ""
 msgid "Deny"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:150
+#: lib/barkpark_web/components/studio_components/nav.ex:166
 #: lib/barkpark_web/live/studio/chat_live.ex:7089
 #, elixir-autogen, elixir-format
 msgid "Dismiss"
@@ -8740,7 +8740,7 @@ msgid "working"
 msgstr ""
 
 #: lib/barkpark_web/live/studio/chat_live.ex:8029
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1377
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1392
 #, elixir-autogen, elixir-format
 msgid "workspace"
 msgstr ""
@@ -9548,12 +9548,12 @@ msgstr ""
 msgid "Criterion %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:201
+#: lib/barkpark_web/components/studio_components/nav.ex:217
 #, elixir-autogen, elixir-format
 msgid "Current with your fork — but open-source Barkpark is ahead at %{release}; consider syncing the fork."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:149
+#: lib/barkpark_web/components/studio_components/nav.ex:165
 #, elixir-autogen, elixir-format
 msgid "Dismiss update notice"
 msgstr ""
@@ -9563,7 +9563,7 @@ msgstr ""
 msgid "Entry %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:174
+#: lib/barkpark_web/components/studio_components/nav.ex:190
 #, elixir-autogen, elixir-format
 msgid "Full release notes ↗"
 msgstr ""
@@ -9573,27 +9573,27 @@ msgstr ""
 msgid "Gauge %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:143
+#: lib/barkpark_web/components/studio_components/nav.ex:159
 #, elixir-autogen, elixir-format
 msgid "How to update"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:115
+#: lib/barkpark_web/components/studio_components/nav.ex:131
 #, elixir-autogen, elixir-format
 msgid "New update available — Barkpark"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:60
+#: lib/barkpark_web/components/studio_components/nav.ex:76
 #, elixir-autogen, elixir-format
 msgid "Not authorised — sign in as an admin and retry."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:63
+#: lib/barkpark_web/components/studio_components/nav.ex:79
 #, elixir-autogen, elixir-format
 msgid "One-click update isn't enabled on this instance."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:180
+#: lib/barkpark_web/components/studio_components/nav.ex:196
 #, elixir-autogen, elixir-format
 msgid "One-click update isn't enabled on this instance. Deploy it with"
 msgstr ""
@@ -9623,12 +9623,12 @@ msgstr ""
 msgid "Range %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:61
+#: lib/barkpark_web/components/studio_components/nav.ex:77
 #, elixir-autogen, elixir-format
 msgid "Rebuilding & restarting…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:58
+#: lib/barkpark_web/components/studio_components/nav.ex:74
 #, elixir-autogen, elixir-format
 msgid "Rebuilding…"
 msgstr ""
@@ -9638,7 +9638,7 @@ msgstr ""
 msgid "Reference %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:49
+#: lib/barkpark_web/components/studio_components/nav.ex:65
 #, elixir-autogen, elixir-format
 msgid "Starting update…"
 msgstr ""
@@ -9648,58 +9648,58 @@ msgstr ""
 msgid "Step %{n}"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:52
+#: lib/barkpark_web/components/studio_components/nav.ex:68
 #, elixir-autogen, elixir-format
 msgid "Taking longer than expected — reload to check."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:56
+#: lib/barkpark_web/components/studio_components/nav.ex:72
 #, elixir-autogen, elixir-format
 msgid "Update failed (exit %{code}) — check server logs."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:50
-#: lib/barkpark_web/components/studio_components/nav.ex:134
+#: lib/barkpark_web/components/studio_components/nav.ex:66
+#: lib/barkpark_web/components/studio_components/nav.ex:150
 #, elixir-autogen, elixir-format
 msgid "Update now"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:54
+#: lib/barkpark_web/components/studio_components/nav.ex:70
 #, elixir-autogen, elixir-format
 msgid "Updated to %{release} — reloading…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:57
+#: lib/barkpark_web/components/studio_components/nav.ex:73
 #, elixir-autogen, elixir-format
 msgid "Updated — reloading…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:48
+#: lib/barkpark_web/components/studio_components/nav.ex:64
 #, elixir-autogen, elixir-format
 msgid "Updating…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:131
+#: lib/barkpark_web/components/studio_components/nav.ex:147
 #, elixir-autogen, elixir-format
 msgid "What's changed"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:189
+#: lib/barkpark_web/components/studio_components/nav.ex:205
 #, elixir-autogen, elixir-format
 msgid "Your fork's upstream, open-source Barkpark, is further ahead at %{release} — consider syncing the fork."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:182
+#: lib/barkpark_web/components/studio_components/nav.ex:198
 #, elixir-autogen, elixir-format
 msgid "on the server (the post-merge hook rebuilds & restarts), or set"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:184
+#: lib/barkpark_web/components/studio_components/nav.ex:200
 #, elixir-autogen, elixir-format
 msgid "to turn on the button here."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:118
+#: lib/barkpark_web/components/studio_components/nav.ex:134
 #, elixir-autogen, elixir-format
 msgid "· you run %{release}"
 msgstr ""
@@ -9848,7 +9848,7 @@ msgid "Save paused: this nested editor lost its document position. Your edits ar
 msgstr ""
 
 #: lib/barkpark_web/live/studio/desk/doc_footer.ex:196
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:474
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:475
 #: lib/barkpark_web/studio/save_status.ex:16
 #, elixir-autogen, elixir-format
 msgid "Saved"
@@ -10422,7 +10422,7 @@ msgstr ""
 msgid "Sign in to share access."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:130
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:131
 #, elixir-autogen, elixir-format
 msgid "That “+” already created an untitled %{type} — opening it instead of making a second draft. Type in it, or wait a moment, to start another."
 msgstr ""
@@ -10569,7 +10569,7 @@ msgstr ""
 msgid "Action %{name} not yet wired"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1099
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1114
 #, elixir-autogen, elixir-format
 msgid "Action failed"
 msgstr ""
@@ -10615,17 +10615,17 @@ msgstr[1] ""
 msgid "Could not register “%{tag}” as a label. Try again, or ask another admin."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:215
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:216
 #, elixir-autogen, elixir-format
 msgid "Create cancelled: %{reason}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:85
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:86
 #, elixir-autogen, elixir-format
 msgid "“%{type}” cannot be made here: its documents come in from somewhere else, such as a form."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:79
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:80
 #, elixir-autogen, elixir-format
 msgid "“%{type}” is not a document type in this dataset, so no document was made."
 msgstr ""
@@ -10666,7 +10666,7 @@ msgstr ""
 msgid "Edit failed"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:218
+#: lib/barkpark_web/live/studio/studio_live/handlers/fields.ex:219
 #, elixir-autogen, elixir-format
 msgid "Failed to create"
 msgstr ""
@@ -10738,9 +10738,9 @@ msgstr ""
 msgid "Project created"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:980
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:991
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1002
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:995
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1006
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1017
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1250
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1257
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1264
@@ -10800,7 +10800,7 @@ msgstr ""
 msgid "Restored from history"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:674
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:689
 #: lib/barkpark_web/live/studio/studio_live/shared/paper.ex:1383
 #, elixir-autogen, elixir-format
 msgid "Save cancelled: %{reason}"
@@ -10838,7 +10838,7 @@ msgstr ""
 msgid "That grant is no longer active."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1025
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1040
 #: lib/barkpark_web/studio/caps.ex:815
 #, elixir-autogen, elixir-format
 msgid "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
@@ -10847,7 +10847,7 @@ msgstr ""
 #: lib/barkpark_web/live/studio/studio_live/handlers/discard.ex:61
 #: lib/barkpark_web/live/studio/studio_live/handlers/history.ex:159
 #: lib/barkpark_web/live/studio/studio_live/refused_save.ex:465
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1064
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1079
 #, elixir-autogen, elixir-format
 msgid "The document changed since you loaded it — reload and retry."
 msgstr ""
@@ -10857,7 +10857,7 @@ msgstr ""
 msgid "The paper changed while you were editing — that metadata change was not saved; try again."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:515
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:525
 #, elixir-autogen, elixir-format
 msgid "This asset is checked out by another editor, so its metadata is read-only for you."
 msgstr ""
@@ -10922,7 +10922,7 @@ msgstr ""
 msgid "Stopped sharing %{scope} — it is no longer shared. Every item /s/ link under it was revoked too."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1048
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1063
 #, elixir-autogen, elixir-format
 msgid "That document is no longer there — it may have been discarded, or already %{action} in another tab."
 msgstr ""
@@ -10937,12 +10937,12 @@ msgstr ""
 msgid "the stored share is gone, but this scope is also declared in %{baseline}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:968
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:983
 #, elixir-autogen, elixir-format
 msgid "%{action} cancelled: %{reason}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1089
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1104
 #, elixir-autogen, elixir-format
 msgid "%{action} failed: %{errors}"
 msgstr ""
@@ -11016,6 +11016,7 @@ msgid "No matches for \"%{query}\"."
 msgstr ""
 
 #: lib/barkpark_web/components/studio_components/editor.ex:1467
+#: lib/barkpark_web/components/studio_components/nav.ex:53
 #, elixir-autogen, elixir-format
 msgid "Reload"
 msgstr ""
@@ -11219,7 +11220,7 @@ msgstr ""
 msgid "Skip to content"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:438
+#: lib/barkpark_web/components/studio_components/nav.ex:454
 #, elixir-autogen, elixir-format
 msgid "Studio sections"
 msgstr ""
@@ -11924,63 +11925,63 @@ msgstr ""
 msgid "Asset details"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1013
+#: lib/barkpark_web/components/studio_components/nav.ex:1029
 #, elixir-autogen, elixir-format
 msgid "No answer from the server after 8 seconds. It may be slow, or the press may not have arrived."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1000
+#: lib/barkpark_web/components/studio_components/nav.ex:1016
 #, elixir-autogen, elixir-format
 msgid "Opened “%{name}”."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1001
+#: lib/barkpark_web/components/studio_components/nav.ex:1017
 #, elixir-autogen, elixir-format
 msgid "Opened."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1004
+#: lib/barkpark_web/components/studio_components/nav.ex:1020
 #, elixir-autogen, elixir-format
 msgid "Opening “%{name}”…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1005
+#: lib/barkpark_web/components/studio_components/nav.ex:1021
 #, elixir-autogen, elixir-format
 msgid "Opening…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1002
+#: lib/barkpark_web/components/studio_components/nav.ex:1018
 #, elixir-autogen, elixir-format
 msgid "Selected “%{name}”."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1003
+#: lib/barkpark_web/components/studio_components/nav.ex:1019
 #, elixir-autogen, elixir-format
 msgid "Selected."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1011
+#: lib/barkpark_web/components/studio_components/nav.ex:1027
 #, elixir-autogen, elixir-format
 msgid "Still working on your last press — that one was not sent."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1007
+#: lib/barkpark_web/components/studio_components/nav.ex:1023
 #, elixir-autogen, elixir-format
 msgid "That press did not reach the server — press it again."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1008
+#: lib/barkpark_web/components/studio_components/nav.ex:1024
 #, elixir-autogen, elixir-format
 msgid "Working on “%{name}”…"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:1009
+#: lib/barkpark_web/components/studio_components/nav.ex:1025
 #, elixir-autogen, elixir-format
 msgid "Working…"
 msgstr ""
 
 #: lib/barkpark_web/components/studio_components/editor.ex:333
-#: lib/barkpark_web/components/studio_components/nav.ex:941
+#: lib/barkpark_web/components/studio_components/nav.ex:957
 #: lib/barkpark_web/live/studio/desk/comments_panel.ex:328
 #, elixir-autogen, elixir-format
 msgid "Studio"
@@ -12690,30 +12691,30 @@ msgstr[1] ""
 msgid "Only the quiz's authors can host it. Open Host this quiz in Studio to get a host link."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1364
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1379
 #, elixir-autogen, elixir-format
 msgid "Could not create %{what}: %{field} %{message}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1371
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1375
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1386
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1390
 #, elixir-autogen, elixir-format
 msgid "Could not create %{what}"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1124
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1139
 #, elixir-autogen, elixir-format
 msgid "(+1 more)"
 msgid_plural "(+%{count} more)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1382
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1397
 #, elixir-autogen, elixir-format
 msgid "name"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1383
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1398
 #, elixir-autogen, elixir-format
 msgid "slug"
 msgstr ""
@@ -13505,7 +13506,7 @@ msgstr ""
 msgid "showing %{shown} of %{total} hits"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:685
+#: lib/barkpark_web/components/studio_components/nav.ex:701
 #: lib/barkpark_web/live/finder_live.ex:340
 #: lib/barkpark_web/live/finder_live.ex:350
 #: lib/barkpark_web/live/studio/desk/inspect_dialog.ex:104
@@ -13758,8 +13759,8 @@ msgstr ""
 msgid "Using enterprise SSO? Enter your work email and continue without a password."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1521
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1522
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1525
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1526
 #: lib/barkpark_web/live/studio/desk/pane_component.ex:449
 #, elixir-autogen, elixir-format
 msgid "Close %{title}"
@@ -13825,12 +13826,12 @@ msgstr ""
 msgid "There is no document type named “%{type}” here."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1622
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1626
 #, elixir-autogen, elixir-format
 msgid "This document could not be read."
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1630
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1634
 #: lib/barkpark_web/live/studio/desk/live_refresh.ex:844
 #, elixir-autogen, elixir-format
 msgid "This document has been deleted."
@@ -13931,14 +13932,14 @@ msgstr ""
 msgid "Open document actions"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1493
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1494
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1497
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1498
 #, elixir-autogen, elixir-format
 msgid "Split pane right"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1510
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1511
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1514
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1515
 #, elixir-autogen, elixir-format
 msgid "Close split pane"
 msgstr ""
@@ -15016,7 +15017,7 @@ msgstr ""
 msgid "Webhook turned on."
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:694
+#: lib/barkpark_web/components/studio_components/nav.ex:710
 #: lib/barkpark_web/live/studio/webhooks_live.ex:65
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:79
 #: lib/barkpark_web/live/studio/webhooks_live/view.ex:89
@@ -15085,7 +15086,7 @@ msgstr ""
 msgid "waiting"
 msgstr ""
 
-#: lib/barkpark_web/components/studio_components/nav.ex:703
+#: lib/barkpark_web/components/studio_components/nav.ex:719
 #: lib/barkpark_web/live/studio/audit_live.ex:55
 #: lib/barkpark_web/live/studio/audit_live/view.ex:42
 #, elixir-autogen, elixir-format
@@ -15564,7 +15565,7 @@ msgstr ""
 msgid "Restore most recent revision"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/desk/editor_host.ex:1669
+#: lib/barkpark_web/live/studio/desk/editor_host.ex:1673
 #, elixir-autogen, elixir-format
 msgid "This revision can't be found. Pick another entry in the history."
 msgstr ""
@@ -15724,7 +15725,7 @@ msgstr ""
 msgid "Classic Studio"
 msgstr ""
 
-#: lib/barkpark_web/layouts/studio.html.heex:169
+#: lib/barkpark_web/layouts/studio.html.heex:170
 #, elixir-autogen, elixir-format
 msgid "Try the new desk"
 msgstr ""
@@ -16408,12 +16409,12 @@ msgstr ""
 msgid "Not opened: the page has moved to another project. Choose Stay or Leave first."
 msgstr ""
 
-#: lib/barkpark_web/studio_chrome.ex:482
+#: lib/barkpark_web/studio_chrome.ex:489
 #, elixir-autogen, elixir-format
 msgid "You need write access in this workspace to create a workspace"
 msgstr ""
 
-#: lib/barkpark_web/studio_chrome.ex:507
+#: lib/barkpark_web/studio_chrome.ex:514
 #, elixir-autogen, elixir-format
 msgid "This workspace is suspended, so no workspace can be created from it"
 msgstr ""
@@ -16932,7 +16933,7 @@ msgstr ""
 msgid "Could not update the comment"
 msgstr ""
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1035
+#: lib/barkpark_web/live/studio/studio_live/shared.ex:1050
 #, elixir-autogen, elixir-format
 msgid "Other documents still reference this document. Remove those references before unpublishing."
 msgstr ""
@@ -16950,4 +16951,9 @@ msgstr ""
 #: lib/barkpark_web/studio/caps.ex:800
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
+msgstr ""
+
+#: lib/barkpark_web/components/studio_components/nav.ex:52
+#, elixir-autogen, elixir-format
+msgid "Studio has been updated. Finish editing before reloading."
 msgstr ""

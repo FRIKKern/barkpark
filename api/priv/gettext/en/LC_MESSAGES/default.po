@@ -16954,3 +16954,8 @@ msgstr "Could not verify access right now. Retry in a moment."
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "You don't have access to do that."
+
+#: lib/barkpark_web/components/studio_components/nav.ex:52
+#, elixir-autogen, elixir-format
+msgid "Studio has been updated. Finish editing before reloading."
+msgstr "Studio has been updated. Finish editing before reloading."
