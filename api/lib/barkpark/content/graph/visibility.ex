@@ -41,11 +41,11 @@ defmodule Barkpark.Content.Graph.Visibility do
   end
 
   def filter_indexed(edges, opts, docs_query) do
-    {edges, _docs, _capped?} = take_indexed(edges, opts, docs_query, :all, %{})
+    {edges, _docs} = take_indexed(edges, opts, docs_query, :all, %{})
     edges
   end
 
-  def take_indexed([], _opts, _docs_query, _limit, cached), do: {[], cached, false}
+  def take_indexed([], _opts, _docs_query, _limit, cached), do: {[], cached}
 
   def take_indexed(edges, opts, docs_query, limit, cached) do
     if caller(opts) do
@@ -54,7 +54,10 @@ defmodule Barkpark.Content.Graph.Visibility do
       endpoints =
         docs_query
         |> where([d], d.id in ^ids)
-        |> select([d], {d.id, %{type: d.type, dataset: d.dataset, doc_id: d.doc_id}})
+        |> select(
+          [d],
+          {d.id, %{type: d.type, dataset: d.dataset, doc_id: d.doc_id, owner_id: d.owner_id}}
+        )
         |> Repo.all()
         |> Map.new()
 
@@ -67,7 +70,7 @@ defmodule Barkpark.Content.Graph.Visibility do
 
       take_visible(candidates, opts, docs_query, limit, cached)
     else
-      {take(edges, limit), cached, false}
+      {take(edges, limit), cached}
     end
   end
 
@@ -75,8 +78,6 @@ defmodule Barkpark.Content.Graph.Visibility do
   # projection and endpoint metadata. Live edges have already been redacted.
   def take_visible(candidates, opts, docs_query, limit, cached) do
     if caller = caller(opts) do
-      {candidates, capped?} = candidate_prefix(candidates, limit)
-
       sources =
         for {_value, {_edge, source, _to}} <- candidates,
             uniq: true,
@@ -87,38 +88,30 @@ defmodule Barkpark.Content.Graph.Visibility do
       schemas =
         Map.new(sources, fn source ->
           schema = source_schema(source, opts_for.(source))
-          {schema_key(source), {schema, restricted?(schema, caller)}}
+          fields = if restricted?(schema, caller), do: schema.fields || [], else: []
+          {schema_key(source), {schema, MapSet.new(fields, & &1["name"])}}
         end)
 
-      # Read the candidates in traversal order. The extra visible edge used
-      # for truncation can stop the stream within a batch.
-      {values, docs} =
+      # A traversal limit counts visible edges. Read payloads in candidate
+      # order until the caller has enough visible edges to decide truncation.
+      {values, docs, _checked, _remaining} =
         candidates
         |> Stream.chunk_every(@payload_batch_size)
-        |> Stream.transform(%{}, fn batch, checked ->
-          inspect_batch(batch, docs_query, cached, checked, schemas, caller, opts_for)
-        end)
-        |> take(limit)
-        |> Enum.unzip()
+        |> Enum.reduce_while({[], cached, %{}, limit}, fn batch,
+                                                          {values, docs, checked, remaining} ->
+          {visible, docs, checked} =
+            inspect_batch(batch, docs_query, docs, checked, schemas, caller, opts_for)
 
-      docs =
-        Enum.reduce(docs, cached, fn doc, acc ->
-          if doc, do: Map.put(acc, doc.id, doc), else: acc
+          visible = take(visible, remaining)
+          remaining = if remaining == :all, do: :all, else: remaining - length(visible)
+          acc = {Enum.reverse(visible, values), docs, checked, remaining}
+          if remaining == 0, do: {:halt, acc}, else: {:cont, acc}
         end)
 
-      {values, docs, capped?}
+      {Enum.reverse(values), docs}
     else
-      {candidates |> take(limit) |> Enum.map(&elem(&1, 0)), cached, false}
+      {candidates |> take(limit) |> Enum.map(&elem(&1, 0)), cached}
     end
-  end
-
-  defp candidate_prefix(candidates, :all), do: {candidates, false}
-
-  defp candidate_prefix(candidates, limit) do
-    # Keep the visible-edge probe and up to one batch of extra candidates.
-    # Every candidate may cost a full source row, even if visibility drops it.
-    {prefix, rest} = Enum.split(candidates, limit + @payload_batch_size - 1)
-    {prefix, rest != []}
   end
 
   defp take(items, :all), do: Enum.to_list(items)
@@ -141,53 +134,115 @@ defmodule Barkpark.Content.Graph.Visibility do
   end
 
   defp inspect_batch(batch, docs_query, cached, checked, schemas, caller, opts_for) do
-    ids =
-      for {_value, {edge, _source, _to} = stored} <- batch,
-          needs_payload?(stored, schemas),
-          not Map.has_key?(checked, edge.from_id),
-          uniq: true,
-          do: edge.from_id
+    batch =
+      Enum.map(batch, fn
+        {value, nil} ->
+          {value, nil, :visible}
 
-    docs = hydrate_docs(ids, docs_query, cached)
+        {value, {_edge, source, _to} = stored} ->
+          schema = Map.fetch!(schemas, schema_key(source))
+          {value, stored, payload_requirement(stored, schema, caller)}
+      end)
+
+    requests =
+      for {_value, {edge, _source, _to}, {:inspect, condition}} <- batch,
+          not Map.has_key?(checked, edge.from_id),
+          do: {edge.from_id, condition}
+
+    docs = hydrate_payloads(requests, docs_query, cached)
 
     checked =
       for {id, doc} <- docs,
-          {schema, restricted?} <- [schemas[schema_key(doc)]],
+          {:ok, {schema, fields}} <- [Map.fetch(schemas, schema_key(doc))],
           reduce: checked do
-        checked ->
-          keys = readable_edge_keys(doc, schema, restricted?, caller, opts_for.(doc))
-          Map.put(checked, id, keys)
+        acc ->
+          keys = readable_edge_keys(doc, schema, fields, caller, opts_for.(doc))
+          Map.put(acc, id, keys)
       end
 
     visible =
-      Enum.flat_map(batch, fn
-        {value, nil} ->
-          [{value, nil}]
+      for {value, stored, requirement} <- batch,
+          visible_candidate?(requirement, stored, checked),
+          do: value
 
-        {value, {edge, _source, to} = stored} ->
-          if not needs_payload?(stored, schemas) or
-               visible_stored_edge?(edge, to, checked[edge.from_id]) do
-            [{value, docs[edge.from_id]}]
-          else
-            []
-          end
+    {visible, Map.merge(cached, docs), checked}
+  end
+
+  defp hydrate_payloads(requests, docs_query, cached) do
+    # Filter each source by the keys that could prove one of its edges. The
+    # extractor still verifies the target and any nested visibility rules.
+    by_condition = Enum.group_by(requests, &elem(&1, 1), &elem(&1, 0))
+
+    predicate =
+      Enum.reduce(by_condition, dynamic(false), fn {condition, ids}, acc ->
+        matches = payload_matches(condition)
+        dynamic([d], ^acc or (d.id in ^Enum.uniq(ids) and ^matches))
       end)
 
-    {visible, checked}
+    ids = requests |> Enum.map(&elem(&1, 0)) |> Enum.uniq()
+    hydrate_docs(ids, where(docs_query, ^predicate), cached)
   end
+
+  defp payload_matches(:any), do: dynamic(true)
+  defp payload_matches({:nonempty, []}), do: dynamic([d], d.content != ^%{})
+
+  defp payload_matches({:nonempty, hidden}) do
+    dynamic([d], fragment("? - ? <> '{}'::jsonb", d.content, type(^hidden, {:array, :string})))
+  end
+
+  defp payload_matches({:field, name}),
+    do: dynamic([d], fragment("jsonb_exists(?, ?)", d.content, type(^name, :string)))
+
+  defp visible_candidate?(:visible, _stored, _checked), do: true
+  defp visible_candidate?(:hidden, _stored, _checked), do: false
+
+  defp visible_candidate?({:inspect, _condition}, {edge, _source, to}, checked),
+    do: visible_stored_edge?(edge, to, checked[edge.from_id])
 
   # The Tasks projector gets these two kinds from the separate task_edges
   # table. Its citation kinds come from the document and need extractor evidence.
-  defp needs_payload?({%{plugin_source: "tasks", kind: kind}, %{type: "task"}, _to}, _schemas)
+  defp payload_requirement({%{plugin_source: "tasks", kind: kind}, %{type: "task"}, _to}, _, _)
        when kind in ["blocks", "discovered-from"],
-       do: false
+       do: :visible
 
-  defp needs_payload?({%{plugin_source: nil}, source, _to}, schemas) do
-    {_schema, restricted?} = Map.fetch!(schemas, schema_key(source))
-    restricted?
+  defp payload_requirement(
+         {%{plugin_source: "tasks", kind: kind}, source, _to},
+         {schema, _},
+         caller
+       )
+       when kind in ["papers", "wave_paper"],
+       do: field_payload(kind, schema, caller, source.owner_id)
+
+  defp payload_requirement(
+         {%{plugin_source: nil, kind: kind}, source, _to},
+         {schema, fields},
+         caller
+       ) do
+    # Explicit edge kinds outside the schema have no payload to validate.
+    if MapSet.member?(fields, kind),
+      do: field_payload(kind, schema, caller, source.owner_id),
+      else: :visible
   end
 
-  defp needs_payload?(_stored, _schemas), do: true
+  defp payload_requirement({%{plugin_source: "bulldocs"}, source, _to}, {schema, _}, caller) do
+    # The Bulldocs extractor walks the whole content tree. An empty tree or
+    # one containing only hidden top-level fields cannot supply an edge.
+    fields = if schema, do: Map.new(schema.fields || [], &{&1["name"], nil}), else: %{}
+    readable = Envelope.redact(fields, schema, caller, source.owner_id)
+    hidden = fields |> Map.drop(Map.keys(readable)) |> Map.keys() |> Enum.sort()
+    {:inspect, {:nonempty, hidden}}
+  end
+
+  # Other collectors can use document metadata as well as content.
+  defp payload_requirement(_stored, _schema, _caller), do: {:inspect, :any}
+
+  defp field_payload(name, schema, caller, owner_id) do
+    # Probe the top-level field with a value that carries no content rules.
+    # Using the actual owner preserves owner_only and readable_by grants.
+    if Map.has_key?(Envelope.redact(%{name => nil}, schema, caller, owner_id), name),
+      do: {:inspect, {:field, name}},
+      else: :hidden
+  end
 
   defp schema_key(doc), do: {doc.dataset, doc.type}
 
@@ -196,11 +251,11 @@ defmodule Barkpark.Content.Graph.Visibility do
       not Envelope.renders_all_fields?(schema, caller) or
         Envelope.drops_ciphertext?(schema, caller)
 
-  defp readable_edge_keys(doc, schema, restricted?, caller, opts) do
+  defp readable_edge_keys(doc, schema, fields, caller, opts) do
     visible = redact_source(doc, schema, caller)
 
     core =
-      if restricted? do
+      if MapSet.size(fields) > 0 do
         visible
         |> Content.extract_edges(
           opts
@@ -210,20 +265,16 @@ defmodule Barkpark.Content.Graph.Visibility do
         |> MapSet.new(&edge_key/1)
       end
 
-    fields = if schema, do: MapSet.new(schema.fields || [], & &1["name"]), else: MapSet.new()
     plugin = MapSet.new(collect_edges([], visible), &edge_key/1)
-    {fields, core, plugin}
+    {core, plugin}
   end
 
   defp visible_stored_edge?(_edge, _to, nil), do: false
 
-  defp visible_stored_edge?(%{plugin_source: nil} = edge, to, {fields, core, _plugin}) do
-    # Explicit edges can have a kind that is neither an extractor nor a field.
-    not MapSet.member?(fields, edge.kind) or
-      MapSet.member?(core, {Content.published_id(to), edge.kind, nil})
-  end
+  defp visible_stored_edge?(%{plugin_source: nil} = edge, to, {core, _plugin}),
+    do: MapSet.member?(core, {Content.published_id(to), edge.kind, nil})
 
-  defp visible_stored_edge?(edge, to, {_fields, _core, plugin}),
+  defp visible_stored_edge?(edge, to, {_core, plugin}),
     do: MapSet.member?(plugin, {Content.published_id(to), edge.kind, edge.plugin_source})
 
   defp edge_key(edge),

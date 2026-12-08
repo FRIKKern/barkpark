@@ -167,27 +167,75 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
         "private_note" => "unrelated private value"
       })
 
-    assert content_rows <= length(graph.nodes) + 32
+    assert content_rows == length(graph.nodes)
   end
 
   @tag :requires_plugins
-  test "published fan-in bounds total hydration when stale citations precede readable ones" do
+  test "published fan-in skips stale citations before 200 readable edges" do
     {graph, content_rows, sources} =
-      fan_in("task", "wave_paper", "tasks", fn
+      fan_in("task", "wave_paper", "tasks", 300, fn
+        i when i <= 50 -> %{}
+        i when i <= 100 -> %{"body" => "no citation"}
+        _ -> %{"wave_paper" => "fan-in-0"}
+      end)
+
+    assert length(graph.edges) == 200
+    assert %{truncated: false, truncation_reason: nil} = graph
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
+    assert content_rows <= 233, "hydrated #{content_rows} document rows"
+    assert content_rows == length(graph.nodes)
+  end
+
+  test "published fan-in ignores an unreadable tail after 200 readable edges" do
+    # A tolerant reference resolves phantom targets using metadata reads.
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "restricted_linker",
+          "title" => "Restricted linker",
+          "fields" => [
+            %{
+              "name" => "rel",
+              "type" => "reference",
+              "refType" => "bnode",
+              "refTypeTolerant" => true
+            },
+            %{"name" => "private_ref", "type" => "reference", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    {graph, content_rows, sources} =
+      fan_in("restricted_linker", "rel", nil, 250, fn
+        i when i <= 200 -> %{"rel" => "fan-in-0"}
+        _ -> %{"private_ref" => "fan-in-0"}
+      end)
+
+    assert length(graph.edges) == 200
+    assert %{truncated: false, truncation_reason: nil} = graph
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.take(sources, 200), & &1.id)
+    assert content_rows == length(graph.nodes)
+  end
+
+  @tag :requires_plugins
+  test "published fan-in truncates when a 201st readable edge follows stale citations" do
+    {graph, content_rows, sources} =
+      fan_in("task", "wave_paper", "tasks", 301, fn
         i when i <= 100 -> %{}
         _ -> %{"wave_paper" => "fan-in-0"}
       end)
 
-    assert content_rows <= 233, "hydrated #{content_rows} document rows"
+    assert length(graph.edges) == 200
     assert %{truncated: true, truncation_reason: :fan_out} = graph
-    assert graph.edges != []
-
-    expected = Enum.slice(sources, 100, length(graph.edges))
+    expected = Enum.slice(sources, 100, 200)
     assert Enum.map(graph.edges, & &1.from_id) == Enum.map(expected, & &1.id)
+    assert content_rows == length(graph.nodes) + 1
   end
 
   defp traverse_fan_in(source_type, kind, source_content) do
-    {graph, content_rows, sources} = fan_in(source_type, kind, nil, fn _ -> source_content end)
+    {graph, content_rows, sources} =
+      fan_in(source_type, kind, nil, 300, fn _ -> source_content end)
 
     assert graph.truncated and graph.truncation_reason == :fan_out
     assert length(graph.edges) == 200
@@ -197,8 +245,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     {graph, content_rows}
   end
 
-  defp fan_in(source_type, kind, plugin_source, content_for) do
-    fan_in = 300
+  defp fan_in(source_type, kind, plugin_source, fan_in, content_for) do
     now = DateTime.utc_now()
 
     docs =
@@ -217,7 +264,8 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
       end
 
     [root | sources] = docs
-    assert {301, _} = Repo.insert_all(Document, docs)
+    doc_count = fan_in + 1
+    assert {^doc_count, _} = Repo.insert_all(Document, docs)
 
     edges =
       for {source, order} <- Enum.with_index(sources) do
@@ -245,7 +293,9 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
 
     content_rows =
       for {sql, rows} <- queries,
-          primary_source(sql) == "documents" and String.contains?(sql, ~s(."content")),
+          primary_source(sql) == "documents",
+          [select | _] = String.split(sql, " FROM ", parts: 2),
+          String.contains?(select, ~s(."content")),
           reduce: 0 do
         sum -> sum + rows
       end

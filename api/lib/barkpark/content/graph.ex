@@ -17,9 +17,8 @@ defmodule Barkpark.Content.Graph do
   ## Trip-wires (whichever fires first wins)
 
     * `visited >= @node_budget` (1000) → stop, `truncation_reason: :node_budget`.
-    * neighbours at one level `> @fan_out` (200) → take 200, mark truncated,
-      `truncation_reason: :fan_out`. The visibility read also reports `:fan_out`
-      if it reaches the candidate limit before it finds 200 readable edges.
+    * readable edges at one level `> @fan_out` (200) → take 200, mark truncated,
+      `truncation_reason: :fan_out`.
     * `depth > clamped_depth` → stop, `truncation_reason: :depth`.
 
   A FOURTH condition exists on the `:drafts` path only, and it is not a BFS
@@ -694,6 +693,12 @@ defmodule Barkpark.Content.Graph do
     limit = Keyword.get(opts, :materialised_edge_limit, materialised_edge_limit())
     scoped_ids = Content.corpus_scope_ids_query(types, dataset, opts)
 
+    # Edges accepted from metadata also need the scope used to hydrate sources.
+    visible_sources =
+      if Visibility.caller(opts),
+        do: maybe_published_only(scope_query(Document, opts), opts),
+        else: Document
+
     visible_targets =
       Document
       |> Content.WriteScope.scope_to_dataset(dataset, opts)
@@ -701,12 +706,14 @@ defmodule Barkpark.Content.Graph do
 
     rows =
       from(e in Edge,
-        join: f in Document,
+        join: f in ^visible_sources,
         on: f.id == e.from_id,
         join: t in subquery(visible_targets),
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
-        select: {e, %{doc_id: f.doc_id, type: f.type, dataset: f.dataset}, t.doc_id},
+        select:
+          {e, %{doc_id: f.doc_id, type: f.type, dataset: f.dataset, owner_id: f.owner_id},
+           t.doc_id},
         order_by: [asc: e.inserted_at, asc: e.id],
         limit: ^(limit + 1)
       )
@@ -933,7 +940,7 @@ defmodule Barkpark.Content.Graph do
        do: state
 
   defp drafts_bfs(frontier, level, max, dir, indexes, opts, state) when level > max do
-    {visible, capped?} =
+    visible =
       frontier
       |> Enum.flat_map(&drafts_candidates(&1, dir, indexes))
       |> Enum.filter(fn {slug, edge} ->
@@ -944,7 +951,7 @@ defmodule Barkpark.Content.Graph do
       end)
       |> visible_drafts_edges(opts, 1)
 
-    if capped? or visible != [],
+    if visible != [],
       do: %{state | truncated: true, reason: state.reason || :depth},
       else: state
   end
@@ -953,7 +960,7 @@ defmodule Barkpark.Content.Graph do
     if MapSet.size(state.visited) >= @node_budget do
       %{state | truncated: true, reason: state.reason || :node_budget}
     else
-      {level_edges, capped?} =
+      level_edges =
         frontier
         |> Enum.flat_map(&drafts_candidates(&1, dir, indexes))
         |> visible_drafts_edges(opts, @fan_out + 1)
@@ -961,7 +968,7 @@ defmodule Barkpark.Content.Graph do
       {kept, extra} = Enum.split(level_edges, @fan_out)
 
       state =
-        if capped? or extra != [],
+        if extra != [],
           do: %{state | truncated: true, reason: state.reason || :fan_out},
           else: state
 
@@ -1007,8 +1014,8 @@ defmodule Barkpark.Content.Graph do
     # metadata-only for the rest of the corpus.
     candidates = Enum.map(edges, fn {_slug, edge} = value -> {value, Map.get(edge, :stored)} end)
     query = maybe_published_only(scope_query(Document, opts), opts)
-    {visible, _docs, capped?} = Visibility.take_visible(candidates, opts, query, limit, %{})
-    {visible, capped?}
+    {visible, _docs} = Visibility.take_visible(candidates, opts, query, limit, %{})
+    visible
   end
 
   defp drafts_neighbor_edges(slug, :out, out_index, _in), do: Map.get(out_index, slug, [])
@@ -1043,9 +1050,8 @@ defmodule Barkpark.Content.Graph do
        do: state
 
   defp bfs(frontier, level, max, dir, persp, opts, state) when level > max do
-    # Probe the boundary for another readable neighbor under one visibility
-    # budget. A complete probe with no further neighbor confirms a leaf.
-    {visible, _docs, capped?} =
+    # Probe the boundary for another readable neighbor.
+    {visible, docs} =
       frontier
       |> Enum.flat_map(&neighbor_edges(&1, dir, persp, opts))
       |> filter_edges(opts)
@@ -1055,7 +1061,9 @@ defmodule Barkpark.Content.Graph do
       end)
       |> Visibility.take_indexed(opts, published_traversal_scope(opts, persp), 1, state.docs)
 
-    if capped? or visible != [] do
+    state = %{state | docs: docs}
+
+    if visible != [] do
       %{state | truncated: true, reason: state.reason || :depth}
     else
       state
@@ -1071,7 +1079,7 @@ defmodule Barkpark.Content.Graph do
         |> Enum.flat_map(fn id -> neighbor_edges(id, dir, persp, opts) end)
         |> filter_edges(opts)
 
-      {level_edges, docs, capped?} =
+      {level_edges, docs} =
         Visibility.take_indexed(
           candidates,
           opts,
@@ -1085,7 +1093,7 @@ defmodule Barkpark.Content.Graph do
       {kept_edges, extra} = Enum.split(level_edges, @fan_out)
 
       state =
-        if capped? or extra != [] do
+        if extra != [] do
           %{state | truncated: true, reason: state.reason || :fan_out}
         else
           state
