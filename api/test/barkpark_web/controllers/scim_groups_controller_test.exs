@@ -102,8 +102,8 @@ defmodule BarkparkWeb.ScimGroupsControllerTest do
       assert Auth.authorize(user, ws.id, :write) == :ok
     end
 
-    test "membership changes are audited" do
-      %{ws: ws, token: token} = org_with_ws("grpaudit")
+    test "group grants and removals audit each workspace role change" do
+      %{org: org, ws: ws, token: token} = org_with_ws("grpaudit")
       custom_role(ws.id, "reviewer", ["read"])
       provision(token, "a@grpaudit.com")
       user = Accounts.get_user_by_email("a@grpaudit.com")
@@ -127,6 +127,55 @@ defmodule BarkparkWeb.ScimGroupsControllerTest do
 
       assert Repo.exists?(from e in Event, where: e.action == "group_member_added")
       assert Repo.exists?(from e in Event, where: e.action == "group_member_removed")
+
+      assert [grant, revoke] =
+               Repo.all(
+                 from e in Event,
+                   where:
+                     e.workspace_id == ^ws.id and e.action == "role_changed" and
+                       e.subject == ^user.id,
+                   order_by: e.id
+               )
+
+      for event <- [grant, revoke] do
+        assert event.category == "membership"
+        assert event.actor_type == "scim"
+        assert event.actor_id == org.id
+      end
+
+      assert grant.metadata == %{
+               "principal_type" => "user",
+               "from_role" => "member",
+               "to_role" => "reviewer"
+             }
+
+      assert revoke.metadata == %{
+               "principal_type" => "user",
+               "from_role" => "reviewer",
+               "to_role" => "member"
+             }
+    end
+
+    test "directory sync cannot re-role the last workspace owner" do
+      %{ws: ws, token: token} = org_with_ws("grp-last-owner")
+      provision(token, "owner@grp-last-owner.com")
+      user = Accounts.get_user_by_email("owner@grp-last-owner.com")
+      principal = %{type: :user, id: user.id}
+      assert {:ok, _} = Barkpark.Tenancy.Members.update_role(ws.id, principal, "owner")
+      gid = create_group(token, "Members", "member")["id"]
+
+      scim(token)
+      |> patch("/scim/v2/Groups/#{gid}", member_op("add", user.id))
+      |> json_response(400)
+
+      assert %{role: "owner"} = Auth.membership(user, ws.id)
+
+      refute Repo.exists?(
+               from e in Event,
+                 where:
+                   e.workspace_id == ^ws.id and e.action == "role_changed" and
+                     e.metadata["to_role"] == "member"
+             )
     end
   end
 

@@ -67,6 +67,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
 
   alias Barkpark.Accounts
   alias Barkpark.Accounts.User
+  alias Barkpark.Audit
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Repo
   alias Barkpark.Tenancy
@@ -310,6 +311,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
   `Members.add_user_member/4`. A member's role request changes their seat to
   `role` (`nil` means the role they asked for) through `Members.update_role/4`.
   Either way the approver is the `actor:`, so the roster's role ceiling holds.
+  A role approval references the roster's role-change audit event.
 
   `{:ok, %{access_request: row, member: member_row}}`. A request of another
   workspace, a decided one or a missing id answers `{:error, :not_found}` and
@@ -324,6 +326,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
       with %AccessRequest{} = row <- lock_pending(workspace_id, id),
            %User{email: email} = user <- Repo.get(User, row.user_id),
            :ok <- not_self(row, actor),
+           :ok <- Audit.lock_chain!(row.workspace_id),
            seat <- lock_seat(row),
            :ok <- fresh(row, seat),
            {:ok, member, granted, meta} <- grant(row, seat, email, role, actor),
@@ -370,9 +373,12 @@ defmodule Barkpark.Tenancy.AccessRequests do
     with true <- is_binary(granted) || {:error, :unknown_role},
          true <- granted in TenancyAuth.valid_role_names(ws) || {:error, :unknown_role},
          true <- outranks?(granted, current, ws) || {:error, :role_not_higher},
-         {:ok, member} <-
-           Members.update_role(ws, %{type: :user, id: row.user_id}, granted, actor: actor) do
-      {:ok, member, granted, %{"role" => granted, "from_role" => current}}
+         {:ok, {member, audit_id}} <-
+           Members.update_role(ws, %{type: :user, id: row.user_id}, granted,
+             actor: actor,
+             return_audit_id: true
+           ) do
+      {:ok, member, granted, %{"role_change_audit_id" => audit_id}}
     end
   end
 
@@ -456,7 +462,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
   defp audit(action, row, user, actor, metadata) do
     {actor_type, actor_id} = actor_fields(actor)
 
-    case Barkpark.Audit.emit(%{
+    case Audit.emit(%{
            category: "membership",
            action: action,
            subject: user.id,

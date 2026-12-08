@@ -18,7 +18,7 @@ defmodule Barkpark.Scim do
   alias Barkpark.Accounts.User
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Scim.{Group, Token}
-  alias Barkpark.Tenancy.{Membership, Organization, Role, Workspace}
+  alias Barkpark.Tenancy.{Members, Membership, Organization, Role, Workspace}
 
   @provision_role "member"
 
@@ -549,45 +549,43 @@ defmodule Barkpark.Scim do
   honestly over it, however carefully it matched (PDS-D551).
 
   Returns `{:error, :invalid_role}` — with NO writes applied — when the
-  group's mapped role fails membership-changeset validation (see
-  `add_group_member/3`); the reconcile refuses rather than half-applies.
+  roster refuses a role change in any workspace.
   """
   @spec replace_group_members(Organization.t(), Group.t(), [binary()]) ::
           {:ok, %{added: non_neg_integer(), removed: non_neg_integer(), unmatched: [binary()]}}
           | {:error, :invalid_role}
   def replace_group_members(%Organization{} = org, %Group{} = group, user_ids)
       when is_list(user_ids) do
-    {valid, malformed} = Enum.split_with(user_ids, &(Repo.uuid_or_nil(&1) != nil))
+    Repo.transaction(fn ->
+      # Group events use the global chain. Lock it and the org's workspace
+      # chains before reconciling, since successive users may hold different
+      # subsets of these seats.
+      Audit.lock_chains!([nil | workspace_ids(org)])
 
-    desired = valid |> Enum.map(&Repo.uuid_or_nil/1) |> MapSet.new()
-    current = group_member_ids(org, group)
-    to_add = MapSet.difference(desired, current)
-    to_remove = MapSet.difference(current, desired)
+      {valid, malformed} = Enum.split_with(user_ids, &(Repo.uuid_or_nil(&1) != nil))
+      desired = valid |> Enum.map(&Repo.uuid_or_nil/1) |> MapSet.new()
+      current = group_member_ids(org, group)
 
-    # `:invalid_role` halts the reconcile: the role is a property of the GROUP,
-    # so once one grant refuses it every remaining grant would too. The
-    # removals below are deliberately skipped on that path — a reconcile that
-    # cannot grant must not half-apply by only revoking.
-    add_result =
-      Enum.reduce_while(to_add, {0, malformed}, fn uid, {n, miss} ->
-        case add_group_member(org, group, uid) do
-          {:ok, _} -> {:cont, {n + 1, miss}}
-          {:error, :no_membership} -> {:cont, {n, miss ++ [uid]}}
-          {:error, :invalid_role} -> {:halt, {:error, :invalid_role}}
-        end
-      end)
-
-    with {added, unmatched} <- add_result do
-      removed =
-        Enum.reduce(to_remove, 0, fn uid, n ->
-          case remove_group_member(org, group, uid) do
-            {:ok, _} -> n + 1
-            {:error, :no_membership} -> n
+      {added, unmatched} =
+        Enum.reduce(MapSet.difference(desired, current), {0, malformed}, fn uid, {n, miss} ->
+          case add_group_member(org, group, uid) do
+            {:ok, _} -> {n + 1, miss}
+            {:error, :no_membership} -> {n, miss ++ [uid]}
+            {:error, :invalid_role} -> Repo.rollback(:invalid_role)
           end
         end)
 
-      {:ok, %{added: added, removed: removed, unmatched: unmatched}}
-    end
+      removed =
+        Enum.reduce(MapSet.difference(current, desired), 0, fn uid, n ->
+          case remove_group_member(org, group, uid) do
+            {:ok, _} -> n + 1
+            {:error, :no_membership} -> n
+            {:error, :invalid_role} -> Repo.rollback(:invalid_role)
+          end
+        end)
+
+      %{added: added, removed: removed, unmatched: unmatched}
+    end)
   end
 
   @doc """
@@ -677,22 +675,10 @@ defmodule Barkpark.Scim do
   Add `user_id` to `group`: set that user's membership role (in the org's
   workspaces) to the group's mapped role. Audited.
 
-  Returns `{:ok, n}` only when the write actually re-roled at least one stored
-  membership, `{:error, :invalid_role}` when the group's mapped role fails
-  `Membership.changeset/3` validation for any of the user's workspaces (the
-  same valid-role set `Tenancy.Auth.create_membership/4` enforces — nothing is
-  written), and `{:error, :no_membership}` when the id named nobody this org
-  can see: a user never provisioned into the org, a user belonging to ANOTHER
-  organization (the update is scoped to this org's workspaces, so a cross-org
-  id matches zero rows), or a malformed non-UUID member value an IdP sent (it
-  binds to a `:binary_id` column, so it folds instead of raising).
-
-  The previous unconditional `{:ok, non_neg_integer()}` could not be matched
-  honestly by any caller — `{:ok, 0}` satisfies a bare `{:ok, _} =`, so
-  "granted the role" and "granted nobody" reached the receipt as the same
-  value, exactly the shape `delete_group/2` was widened out of (PDS-D523). The
-  outcome now lives in the tag. A grant that matched nobody is also no longer
-  audited: an audit row is a claim that a role changed hands, and none did.
+  `{:ok, n}` counts the matching workspace seats, including seats that already
+  hold the role. A roster refusal in any workspace returns
+  `{:error, :invalid_role}` and rolls back the grant. An invalid user ID or an
+  ID with no matching seat in the organization returns `{:error, :no_membership}`.
   """
   @spec add_group_member(Organization.t(), Group.t(), binary()) ::
           {:ok, pos_integer()} | {:error, :no_membership | :invalid_role}
@@ -702,11 +688,7 @@ defmodule Barkpark.Scim do
       audit_group(org, user_id, group, "group_member_added", group.role_name)
       {:ok, n}
     else
-      # The group's mapped role failed `Membership.changeset/3` validation for
-      # at least one of this user's workspaces (e.g. the Role row was deleted
-      # after the group was created, or is scoped to a DIFFERENT workspace of
-      # this org). Nothing was written — distinct from "the id named nobody".
-      {:error, :invalid_role} -> {:error, :invalid_role}
+      {:error, :invalid_role} = error -> error
       _ -> {:error, :no_membership}
     end
   end
@@ -715,70 +697,49 @@ defmodule Barkpark.Scim do
   Remove `user_id` from `group`: revert that user's membership role (in the
   org's workspaces) to the default `member`, revoking the mapped grant. Audited.
 
-  Returns `{:ok, n}` only when the write actually reverted at least one stored
-  membership, and `{:error, :no_membership}` when the id named nobody this org
-  can see — same three cases as `add_group_member/3`, and un-audited for the
-  same reason: no grant was revoked.
+  Returns the same outcomes as `add_group_member/3`. Revoking a grant can
+  be refused when the change would demote a workspace's last owner.
   """
   @spec remove_group_member(Organization.t(), Group.t(), binary()) ::
-          {:ok, pos_integer()} | {:error, :no_membership}
+          {:ok, pos_integer()} | {:error, :no_membership | :invalid_role}
   def remove_group_member(%Organization{} = org, %Group{} = group, user_id) do
-    # `@provision_role` ("member") is a built-in present in EVERY valid-role
-    # set, so set_member_role/3 cannot answer :invalid_role here — the only
-    # misses are the no-membership shapes documented above.
     with user_id when not is_nil(user_id) <- Repo.uuid_or_nil(user_id),
          {:ok, n} when n > 0 <- set_member_role(org, user_id, @provision_role) do
       audit_group(org, user_id, group, "group_member_removed", @provision_role)
       {:ok, n}
     else
+      {:error, :invalid_role} = error -> error
       _ -> {:error, :no_membership}
     end
   end
 
-  # Set the user's role on every membership it holds in the org's workspaces.
-  # `user_id` binds to the `:binary_id` principal_id — a non-UUID would raise
-  # Ecto.Query.CastError, so it folds to `{:ok, 0}` (defense in depth; public
-  # callers already guard via Repo.uuid_or_nil).
-  #
-  # Every write routes through `Membership.changeset/3` with the SAME
-  # per-workspace valid-role set `Tenancy.Auth.create_membership/4` uses —
-  # this used to be a raw `Repo.update_all` gated only by the EXISTENCE check
-  # `known_role?/2`, so a Role scoped to one workspace (or deleted after the
-  # group was created) could be attached org-wide with zero validation
-  # (arpss-w10-bl-scim-set-member-role-unvalidated). Atomic on purpose: a role
-  # the changeset refuses in ANY of the org's workspaces rolls the whole call
-  # back — a partial grant is drift the IdP cannot see or reconcile.
+  # Apply the roster checks in every workspace the user is seated in. A
+  # refusal rolls back this user's changes and audits across the organization.
   defp set_member_role(org, user_id, role_name) do
-    case Repo.uuid_or_nil(user_id) do
-      nil ->
-        {:ok, 0}
+    Repo.transaction(fn ->
+      ws_ids = workspace_ids(org)
 
-      user_id ->
-        ws_ids = workspace_ids(org)
+      seated_workspaces =
+        Repo.all(
+          from m in Membership,
+            where:
+              m.principal_type == "user" and m.principal_id == ^user_id and
+                m.workspace_id in ^ws_ids,
+            order_by: m.workspace_id,
+            select: m.workspace_id
+        )
 
-        memberships =
-          Repo.all(
-            from(m in Membership,
-              where:
-                m.principal_type == "user" and m.principal_id == ^user_id and
-                  m.workspace_id in ^ws_ids
-            )
-          )
+      Audit.lock_chains!(seated_workspaces)
+      principal = %{type: :user, id: user_id}
 
-        Repo.transaction(fn ->
-          Enum.reduce(memberships, 0, fn m, n ->
-            case m
-                 |> Membership.changeset(
-                   %{role: role_name},
-                   Tenancy.Auth.valid_role_names(m.workspace_id)
-                 )
-                 |> Repo.update() do
-              {:ok, _} -> n + 1
-              {:error, %Ecto.Changeset{}} -> Repo.rollback(:invalid_role)
-            end
-          end)
-        end)
-    end
+      Enum.reduce(seated_workspaces, 0, fn ws_id, n ->
+        case Members.update_role(ws_id, principal, role_name, audit_actor: {"scim", org.id}) do
+          {:ok, _} -> n + 1
+          {:error, :not_found} -> n
+          {:error, _} -> Repo.rollback(:invalid_role)
+        end
+      end)
+    end)
   end
 
   # A role name is known if it's a built-in or a Role row that's global or

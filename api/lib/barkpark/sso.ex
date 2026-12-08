@@ -8,7 +8,7 @@ defmodule Barkpark.Sso do
   import Ecto.Query, warn: false
   require Logger
 
-  alias Barkpark.{Accounts, Repo}
+  alias Barkpark.{Accounts, Audit, Repo}
   alias Barkpark.Accounts.User
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Workspace
@@ -254,31 +254,59 @@ defmodule Barkpark.Sso do
   @spec set_org_member_role(binary(), binary(), String.t()) :: non_neg_integer()
   def set_org_member_role(org_id, user_id, role)
       when is_binary(org_id) and is_binary(user_id) and is_binary(role) do
-    ws_ids = Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
+    {:ok, count} =
+      Repo.transaction(fn ->
+        ws_ids =
+          Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
 
-    kept =
-      if role == "owner" or not keep_owner?(),
-        do: [],
-        else: sole_owner_workspaces(ws_ids, user_id)
+        Audit.lock_chains!(ws_ids)
 
-    if kept != [] do
-      Logger.warning(
-        "[Sso] kept user #{user_id} as owner of #{length(kept)} workspace(s) in org " <>
-          "#{org_id}: the group mapping gave #{role}, which would leave no owner"
-      )
-    end
+        kept =
+          if role == "owner" or not keep_owner?(),
+            do: [],
+            else: sole_owner_workspaces(ws_ids, user_id)
 
-    {n, _} =
-      Repo.update_all(
-        from(m in Tenancy.Membership,
+        if kept != [] do
+          Logger.warning(
+            "[Sso] kept user #{user_id} as owner of #{length(kept)} workspace(s) in org " <>
+              "#{org_id}: the group mapping gave #{role}, which would leave no owner"
+          )
+        end
+
+        sync_org_seats(ws_ids -- kept, org_id, user_id, role)
+      end)
+
+    count
+  end
+
+  # OIDC's configured mappings are authoritative across the organization.
+  # Capture the previous roles under lock and use the roster's audit event.
+  defp sync_org_seats(ws_ids, org_id, user_id, role) do
+    seats =
+      Repo.all(
+        from m in Tenancy.Membership,
           where:
             m.principal_type == "user" and m.principal_id == ^user_id and
-              m.workspace_id in ^(ws_ids -- kept) and m.role != ^role
-        ),
+              m.workspace_id in ^ws_ids and m.role != ^role,
+          lock: "FOR UPDATE"
+      )
+
+    ids = Enum.map(seats, & &1.id)
+
+    {count, _} =
+      Repo.update_all(
+        from(m in Tenancy.Membership, where: m.id in ^ids),
         set: [role: role, updated_at: DateTime.utc_now()]
       )
 
-    n
+    Enum.each(seats, fn seat ->
+      case Tenancy.Members.audit_role_change(seat, role, audit_actor: {"oidc", org_id}) do
+        {:ok, _} -> :ok
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
+
+    count
   end
 
   @doc """

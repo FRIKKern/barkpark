@@ -246,11 +246,7 @@ defmodule Barkpark.Audit do
     # and the insert, not for its validation.
     prepared
     |> Enum.map(&elem(&1, 0))
-    |> Enum.uniq()
-    |> Enum.map(&lock_key/1)
-    |> Enum.uniq()
-    |> Enum.sort()
-    |> Enum.each(&advisory_lock/1)
+    |> lock_chains!()
 
     {entries, _tails} =
       Enum.map_reduce(prepared, %{}, fn {ws, canonical, entry}, tails ->
@@ -374,6 +370,21 @@ defmodule Barkpark.Audit do
   def lock_chain!(workspace_id) do
     lock_chain(workspace_id)
     :ok
+  end
+
+  @doc """
+  Lock several audit chains inside an open transaction. Every batch acquires
+  them in the same order by advisory lock key. The global chain and Default
+  workspace share a key.
+  """
+  @spec lock_chains!([String.t() | nil]) :: :ok
+  def lock_chains!(workspace_ids) do
+    workspace_ids
+    |> Enum.uniq()
+    |> Enum.map(&lock_key/1)
+    |> Enum.uniq()
+    |> Enum.sort()
+    |> Enum.each(&advisory_lock/1)
   end
 
   # Transaction-scoped advisory lock keyed on the workspace, so concurrent

@@ -2,7 +2,8 @@ defmodule Barkpark.Sso.OidcTest do
   @moduledoc "OIDC relying-party against a mock OP (signed id_token, mocked token+JWKS)."
   use Barkpark.DataCase, async: false
 
-  alias Barkpark.{Accounts, Tenancy}
+  alias Barkpark.{Accounts, Repo, Tenancy}
+  alias Barkpark.Audit.Event
   alias Barkpark.Sso.Oidc
 
   @issuer "https://idp.example.com"
@@ -792,17 +793,42 @@ defmodule Barkpark.Sso.OidcTest do
       assert {:ok, user, _} = callback(c)
       assert user.id == owner.id
       assert role_in(ws.id, owner.id) == "owner"
+
+      refute Repo.exists?(
+               from e in Event, where: e.action == "role_changed" and e.subject == ^owner.id
+             )
     end
 
-    test "with the setting off, mappings and sign-ins behave as before" do
+    test "with the setting off, a sign-in can demote the last owner and audits the change" do
       Application.delete_env(:barkpark, :oidc_keep_owner)
       {org, ws, owner} = owned_org()
       verify_domain!(org, "oidcorg.com")
       assert {:ok, c} = Oidc.create_connection(attrs(org, %{"editors" => "member"}))
 
       mock_op(claims(%{"groups" => ["editors"]}))
-      assert {:ok, _, _} = callback(c)
-      assert role_in(ws.id, owner.id) == "member"
+
+      for _ <- 1..2 do
+        assert {:ok, _, _} = callback(c)
+        assert role_in(ws.id, owner.id) == "member"
+      end
+
+      assert [event] =
+               Repo.all(
+                 from e in Event,
+                   where:
+                     e.workspace_id == ^ws.id and e.action == "role_changed" and
+                       e.subject == ^owner.id
+               )
+
+      assert event.category == "membership"
+      assert event.actor_type == "oidc"
+      assert event.actor_id == org.id
+
+      assert event.metadata == %{
+               "principal_type" => "user",
+               "from_role" => "owner",
+               "to_role" => "member"
+             }
     end
 
     test "a sign-in demotes an owner while another owner remains" do
@@ -839,16 +865,6 @@ defmodule Barkpark.Sso.OidcTest do
       {:ok, _} = Tenancy.Auth.create_membership(second.id, admin.id, "owner", "user")
 
       %{c: c, owner: owner, admin: admin, second: second}
-    end
-
-    defp role_in(ws_id, user_id) do
-      Barkpark.Repo.one(
-        from m in Barkpark.Tenancy.Membership,
-          where:
-            m.workspace_id == ^ws_id and m.principal_type == "user" and
-              m.principal_id == ^user_id,
-          select: m.role
-      )
     end
 
     defp pending(ws_id), do: Barkpark.Tenancy.Members.list_invitations(ws_id)

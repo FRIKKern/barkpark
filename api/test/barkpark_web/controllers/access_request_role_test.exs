@@ -5,9 +5,6 @@ defmodule BarkparkWeb.AccessRequestRoleTest do
   shows the requested and the current role; approve changes the seat through
   `Members.update_role/4`. The seat-request flow is `access_request_test.exs`.
 
-  On origin/main a member's ask is always `409 already_member`, so the
-  role-request tests here fail there.
-
   `async: false`: the dataset-bound case flips the app-wide
   `:dataset_bound_admin_reads` switch.
   """
@@ -147,11 +144,33 @@ defmodule BarkparkWeb.AccessRequestRoleTest do
     assert role_in(ctx.ws, viewer) == "member"
     assert listed(ctx.admin, ctx.base) == []
 
-    assert [event] = approved_audit(ctx.ws)
-    assert event.category == "membership"
-    assert event.subject == viewer.user.id
-    assert event.metadata["role"] == "member"
-    assert event.metadata["from_role"] == "viewer"
+    assert [approval] = approved_audit(ctx.ws)
+
+    assert [change] =
+             Repo.all(
+               from e in Event,
+                 where: e.workspace_id == ^ctx.ws.id and e.action == "role_changed"
+             )
+
+    {:ok, admin} = Auth.verify_token(ctx.admin)
+    assert change.category == "membership"
+    assert change.subject == viewer.user.id
+    assert change.actor_type == "token"
+    assert change.actor_id == admin.id
+
+    assert change.metadata == %{
+             "principal_type" => "user",
+             "from_role" => "viewer",
+             "to_role" => "member"
+           }
+
+    assert approval.category == "membership"
+    assert approval.subject == viewer.user.id
+
+    assert approval.metadata == %{
+             "access_request_id" => req["id"],
+             "role_change_audit_id" => change.id
+           }
   end
 
   test "an explicit role from the approver wins over the one asked for", ctx do

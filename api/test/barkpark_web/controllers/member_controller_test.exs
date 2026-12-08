@@ -24,6 +24,7 @@ defmodule BarkparkWeb.MemberControllerTest do
   import Barkpark.TenancyFixtures
   import Ecto.Query
 
+  alias Barkpark.Audit.Event
   alias Barkpark.Auth
   alias Barkpark.Repo
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -38,7 +39,8 @@ defmodule BarkparkWeb.MemberControllerTest do
   @denials [401, 403]
 
   setup do
-    %{ws: ws, project: project, admin_raw: admin_raw} = workspace_with_admin("a")
+    %{ws: ws, project: project, admin_raw: admin_raw, token: admin_token} =
+      workspace_with_admin("a")
 
     %{ws: other_ws, project: other_project, admin_raw: other_admin_raw} =
       workspace_with_admin("b")
@@ -47,6 +49,7 @@ defmodule BarkparkWeb.MemberControllerTest do
       ws: ws,
       project: project,
       admin_raw: admin_raw,
+      admin_token: admin_token,
       other_ws: other_ws,
       other_project: other_project,
       other_admin_raw: other_admin_raw
@@ -246,16 +249,36 @@ defmodule BarkparkWeb.MemberControllerTest do
   end
 
   describe "role changes (update) — last-owner rail" do
-    test "changes a role by e-mail", %{ws: ws, project: project, admin_raw: admin_raw} do
+    test "changes a role by e-mail and audits the transition once", ctx do
       email = unique_email("promotable")
-      seat_user!(ws, email, "member")
+      member = seat_user!(ctx.ws, email, "member")
+      path = "#{base(ctx.ws, ctx.project)}/members/#{email}"
 
-      body =
-        req(admin_raw)
-        |> patch("#{base(ws, project)}/members/#{email}", Jason.encode!(%{role: "admin"}))
-        |> json_response(200)
+      for _ <- 1..2 do
+        body =
+          req(ctx.admin_raw)
+          |> patch(path, Jason.encode!(%{role: "admin"}))
+          |> json_response(200)
 
-      assert body["member"]["role"] == "admin"
+        assert body["member"]["role"] == "admin"
+      end
+
+      assert [event] =
+               Repo.all(
+                 from e in Event,
+                   where: e.workspace_id == ^ctx.ws.id and e.action == "role_changed"
+               )
+
+      assert event.category == "membership"
+      assert event.subject == member.principal_id
+      assert event.actor_type == "token"
+      assert event.actor_id == ctx.admin_token.id
+
+      assert event.metadata == %{
+               "principal_type" => "user",
+               "from_role" => "member",
+               "to_role" => "admin"
+             }
     end
 
     # Owner ruling #5: only an owner manages the owner role, so the rail is

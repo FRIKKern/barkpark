@@ -342,17 +342,13 @@ defmodule BarkparkWeb.ScimGroupsController do
     end)
   end
 
-  # The group's mapped role failed membership-changeset validation — it is not
-  # in the valid-role set of every workspace the write would touch (deleted
-  # after the group was created, or scoped to a different workspace of this
-  # org). Same 400/invalidValue family as create's :unknown_role, but a
-  # DISTINCT message: this refusal comes from the WRITE, not the existence
-  # check, and no membership was changed.
+  # The roster refused the mapped role in a workspace. A group's role can
+  # fail workspace validation or leave the workspace without an owner.
   defp invalid_role_error(conn) do
     ScimResponse.error(
       conn,
       400,
-      "the mapped role is not a valid role for this organization's workspaces; no memberships were changed",
+      "the mapped role could not be applied to this organization's workspaces; no memberships were changed",
       "invalidValue"
     )
   end

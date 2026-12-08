@@ -55,6 +55,7 @@ defmodule Barkpark.Tenancy.Members do
 
   alias Barkpark.Accounts
   alias Barkpark.Accounts.User
+  alias Barkpark.Audit
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Repo
   alias Barkpark.Sso
@@ -440,45 +441,99 @@ defmodule Barkpark.Tenancy.Members do
   workspace's custom roles — so a typo is a changeset error, not a silent
   no-role seat.
 
-  With `actor:` (every HTTP door passes one) the role ceiling applies: only an
-  owner moves a seat onto or off `owner` (`{:error, :owner_required}`), and a
-  token seat is never given admin authority its token's permissions lack
-  (`{:error, :role_exceeds_token}`). See the ceiling section below.
+  With `actor:`, only an owner moves a seat onto or off `owner`
+  (`{:error, :owner_required}`). A token seat is never given admin authority
+  its token's permissions lack (`{:error, :role_exceeds_token}`).
+
+  Each transition and its audit event commit together. Trusted synchronizers
+  identify their service with `audit_actor: {type, id}`. Pass
+  `return_audit_id: true` to receive `{:ok, {member, audit_id}}` so a related
+  event can reference the transition. Setting the current role returns a nil audit ID.
   """
   @spec update_role(binary(), principal_ref(), String.t(), keyword()) ::
-          {:ok, member_row()} | {:error, atom() | Ecto.Changeset.t()}
+          {:ok, member_row() | {member_row(), integer() | nil}}
+          | {:error, atom() | Ecto.Changeset.t()}
   def update_role(workspace_id, %{type: type, id: principal_id}, role, opts \\ [])
       when is_binary(workspace_id) and is_binary(role) do
-    case TenancyAuth.membership(principal_id, workspace_id, type) do
-      nil ->
-        {:error, :not_found}
-
-      %Membership{} = membership ->
-        with :ok <- role_ceiling(opts[:actor], workspace_id, membership.role, role),
-             {:ok, updated} <- apply_role(membership, workspace_id, role, type) do
-          announce_seats_changed(updated.workspace_id)
-          {:ok, decorate_one(updated)}
-        end
-    end
-  end
-
-  defp apply_role(membership, workspace_id, role, type) do
-    if demotes_last_owner?(membership, role) do
-      {:error, :last_owner}
+    with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
+         {:ok, result} <-
+           Repo.transaction(fn ->
+             # Keep the audit lock ahead of the seat lock, including when
+             # approval or directory sync updates seats in a larger transaction.
+             Audit.lock_chain!(ws)
+             change_role(ws, type, principal_id, role, opts)
+           end),
+         {:ok, updated, audit_id} <- result do
+      announce_seats_changed(updated.workspace_id)
+      member = decorate_one(updated)
+      if opts[:return_audit_id], do: {:ok, {member, audit_id}}, else: {:ok, member}
     else
-      Repo.transaction(fn ->
-        with {:ok, updated} <-
-               membership
-               |> Membership.changeset(%{role: role}, valid_role_names(workspace_id))
-               |> Repo.update(),
-             :ok <- token_ceiling(type, updated) do
-          updated
-        else
-          {:error, reason} -> Repo.rollback(reason)
-        end
-      end)
+      nil -> {:error, :not_found}
+      {:error, _} = error -> error
     end
   end
+
+  defp change_role(ws, type, principal_id, role, opts) do
+    with %Membership{} = seat <- lock_role_seat(ws, type, principal_id),
+         :ok <- role_ceiling(opts[:actor], ws, seat.role, role),
+         false <- demotes_last_owner?(seat, role),
+         {:ok, updated} <-
+           seat
+           |> Membership.changeset(%{role: role}, valid_role_names(ws))
+           |> Repo.update() do
+      with :ok <- token_ceiling(type, updated),
+           {:ok, audit_id} <- audit_role_change(seat, updated.role, opts) do
+        {:ok, updated, audit_id}
+      else
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    else
+      nil -> {:error, :not_found}
+      true -> {:error, :last_owner}
+      {:error, _} = error -> error
+    end
+  end
+
+  defp lock_role_seat(ws, type, principal_id) do
+    with %Membership{id: id} <- TenancyAuth.membership(principal_id, ws, type) do
+      Repo.one(from m in Membership, where: m.id == ^id, lock: "FOR UPDATE")
+    end
+  end
+
+  @doc """
+  Append a role transition inside the transaction that updates the locked seat.
+  OIDC uses this entry point because its organization mappings apply their own
+  owner policy.
+  """
+  @spec audit_role_change(Membership.t(), String.t(), keyword()) ::
+          {:ok, integer() | nil} | {:error, term()}
+  def audit_role_change(%Membership{role: role}, role, _opts), do: {:ok, nil}
+
+  def audit_role_change(%Membership{} = seat, role, opts) do
+    {actor_type, actor_id} = role_audit_actor(opts[:actor], opts[:audit_actor])
+
+    with {:ok, event} <-
+           Audit.emit(%{
+             category: "membership",
+             action: "role_changed",
+             subject: seat.principal_id,
+             actor_type: actor_type,
+             actor_id: actor_id,
+             workspace_id: seat.workspace_id,
+             metadata: %{
+               "principal_type" => seat.principal_type,
+               "from_role" => seat.role,
+               "to_role" => role
+             }
+           }) do
+      {:ok, event.id}
+    end
+  end
+
+  defp role_audit_actor(%ApiToken{id: id}, _), do: {"token", id}
+  defp role_audit_actor(%User{id: id}, _), do: {"user", id}
+  defp role_audit_actor(nil, {type, id}), do: {type, id}
+  defp role_audit_actor(_, _), do: {"system", nil}
 
   @doc """
   Remove a seat.
