@@ -300,13 +300,24 @@ export function placementWorld(lists, script, say, boxes, describe) {
     children: (el) => el.children,
     attribute: (el, name) => el?.getAttribute?.(name) ?? null,
   }
-  // Find the nearest stage in the document, crossing from a shadow root to its host.
-  // A wrapper's stages are its light DOM descendants at the time of the record.
-  const place = (el, dom) => {
+  // Find the nearest stage, crossing from a shadow root to its host.
+  const ancestry = (el, dom) => {
     let part
-    let n = el
-    for (; n && n !== document; n = n instanceof ShadowRoot ? n.host : dom.parent(n)) part ||= dom.attribute(n, 'data-part')
-    if (n !== document) return null
+    let root = el
+    for (let n = el; n; n = n instanceof ShadowRoot ? n.host : dom.parent(n)) {
+      root = n
+      part ||= dom.attribute(n, 'data-part')
+    }
+    return { part, root }
+  }
+  const wrapperPlacement = (el, parts) => ({ parts, root: el === document.documentElement || el === document.body, dialog: dialogOpen() })
+  // A wrapper's stages are its light DOM descendants at the time of the record.
+  const place = (el, dom, detachedParts) => {
+    const { part, root } = ancestry(el, dom)
+    if (root !== document) {
+      const detachedPart = detachedParts?.has(root) && (part || detachedParts.get(root))
+      return detachedPart ? { part: detachedPart } : null
+    }
     if (part) return { part }
     const parts = new Set()
     const pending = [...dom.children(el)]
@@ -317,7 +328,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
       for (const next of dom.children(child)) pending.push(next)
     }
     if (!parts.size) return null
-    return { parts: [...parts].sort(), root: el === document.documentElement || el === document.body, dialog: dialogOpen() }
+    return wrapperPlacement(el, [...parts].sort())
   }
   const sliderAt = (el, dom) => {
     // Follow DOM parents so the walk stops at a shadow root, as closest() does.
@@ -339,9 +350,11 @@ export function placementWorld(lists, script, say, boxes, describe) {
     orientation = dom.attribute(slider, 'data-orientation'),
     before = null,
     settingUpRange = false,
+    detachedParts,
+    at = null,
   } = {}) => {
     if (text === null) return
-    const at = place(el, dom)
+    at ??= place(el, dom, detachedParts)
     if (at === null) return
     const slot = sliderSlot(el, slider, dom, settingUpRange)
     if (!held.has(el)) held.set(el, new Map())
@@ -356,8 +369,9 @@ export function placementWorld(lists, script, say, boxes, describe) {
     stages.get(part).add(el)
   }
   const named = (el) => `${el.localName}${el.id ? '#' + el.id : ''}${el.dataset?.part !== undefined ? `[data-part="${el.dataset.part}"]` : ''}`
-  // UI SDK's attribute writer lays out an untyped input before it sets type="range". Recognize that setup
-  // when consecutive style writes start from an empty style and lead directly into the type assignment.
+  // UI SDK lays out a new input before setting its type. The consecutive writes from an empty style
+  // qualify as setup only until the input has held its first type.
+  const typedInputs = new WeakSet()
   const rangeSetupWrites = (records, after) => {
     const setup = new Set()
     for (const [index, m] of records.entries()) {
@@ -408,12 +422,21 @@ export function placementWorld(lists, script, say, boxes, describe) {
     }
     const initialOrientations = new Map(attrs.get('data-orientation'))
     const rangeSetup = rangeSetupWrites(records, after)
+    const detachedParts = new Map()
     const seen = new Set()
     const turned = new Set()
     const arrive = (el, slider) => {
       if (el.nodeType !== 1) return
       if (el.localName === 'ui-slider') slider = el
-      stage(el, dom.attribute(el, 'data-part'))
+      if (el.localName === 'input' && dom.attribute(el, 'type') !== null) typedInputs.add(el)
+      const part = dom.attribute(el, 'data-part')
+      stage(el, part)
+      if (part !== null && ancestry(el, dom).root === document) {
+        for (let wrapper = dom.parent(el); wrapper?.nodeType === 1; wrapper = dom.parent(wrapper)) {
+          const text = dom.attribute(wrapper, 'style')
+          if (text !== null) hold(wrapper, text, dom, { at: wrapperPlacement(wrapper, [part]) })
+        }
+      }
       seen.add(el)
       const text = dom.attribute(el, 'style')
       if (text !== null) hold(el, text, dom, { slider })
@@ -423,13 +446,20 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const m of records) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
-        for (const n of m.removedNodes) {
-          list.delete(n)
-          parents.set(n, null)
+        if (m.removedNodes.length) {
+          // The observer can still see writes in a removed subtree in this delivery. Keep its stage
+          // for those writes, while the slider slot follows the actual replayed parent links.
+          const { part, root } = ancestry(m.target, dom)
+          for (const n of m.removedNodes) {
+            list.delete(n)
+            parents.set(n, null)
+            detachedParts.set(n, part || detachedParts.get(root))
+          }
         }
         for (const n of m.addedNodes) {
           if (n.nodeType === 1) list.add(n)
           parents.set(n, m.target)
+          detachedParts.delete(n)
         }
         const slider = sliderAt(m.target, dom)
         for (const n of m.addedNodes) arrive(n, slider)
@@ -447,7 +477,15 @@ export function placementWorld(lists, script, say, boxes, describe) {
         seen.add(target)
         // During a turn, UI SDK removes old declarations one at a time. Judge changed values here
         // and check every survivor once the delivery is complete.
-        hold(target, value, dom, { slider, before: turned.has(slider) ? oldValue : null, settingUpRange: rangeSetup.has(m) })
+        const thumbInput = target.localName === 'input' && dom.parent(target)?.localName === 'ui-slider-thumb-input'
+        hold(target, value, dom, {
+          slider,
+          before: turned.has(slider) ? oldValue : null,
+          settingUpRange: rangeSetup.has(m) && !typedInputs.has(target),
+          detachedParts: thumbInput ? detachedParts : undefined,
+        })
+      } else if (name === 'type' && target.localName === 'input' && (oldValue !== null || value !== null)) {
+        typedInputs.add(target)
       } else if (name === 'data-orientation' && target.localName === 'ui-slider' && oldValue !== value) {
         turned.add(target)
       } else if (name === 'data-part') {

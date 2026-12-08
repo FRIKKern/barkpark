@@ -456,14 +456,17 @@ The check replays moves and changes to `style`, `data-part`, `data-orientation` 
 record order. When a style changes or an element arrives, the check uses the parent links and `data-part`
 markers at that point to find its stage or the stages it wraps. For slider pieces, it uses the slider
 and its orientation at that point. For the thumb's range input, it also checks the input's parent,
-grandparent and `type` at that point. During setup, UI SDK styles the input before setting its type.
-The check accepts that sequence if the input starts with an empty style and consecutive style writes
-lead directly into setting `type="range"` in the same delivery. When UI SDK turns a slider, it changes
+grandparent and `type` at that point. During setup, UI SDK styles the input before first setting its type.
+The check accepts that sequence if the input has never had a type, starts with an empty style and receives
+consecutive style writes immediately before it gets `type="range"` in the same delivery. If the observer
+sees a write to a thumb input while its subtree is detached, the check attributes it to the stage it left
+and uses the slider ancestry at the time of the write. When UI SDK turns a slider, it changes
 the orientation before it finishes removing the old declarations. The check judges each changed declaration
 as it is written and checks the styles still on the slider's pieces when the browser delivers the records.
 
 The check also judges styles on elements that hold a stage, up to and including the root element, because
-a stage inherits from them. At each look, every stage the check has seen must be rooted in the document.
+a stage inherits from them. When a stage arrives, the check judges the styles its wrappers held at that point.
+At each look, every stage the check has seen must be rooted in the document.
 The check asks the browser whether any element that currently holds a stage hosts a shadow root.
 A shadow root of either mode, or an element the browser cannot read, fails by name.
 

@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { partsDir } from '../build/parts.mjs'
 import { buildShowroom } from '../build/showroom.mjs'
 import { noscript } from './proofs.mjs'
-import { LOCK_VALUE, NO_DIALOG, NO_SCRIPT, NOT_A_BOX, NOT_ANCHORED, NOT_LOCK, NOT_PLACEMENT, NOT_VALUE, ON_ANCESTOR, OUT_OF_DOCUMENT, SCROLL_LOCK, SHADOW_ABOVE, TRANSITION } from './placement.mjs'
+import { LOCK_VALUE, NO_DIALOG, NO_SCRIPT, NOT_A_BOX, NOT_ANCHORED, NOT_LOCK, NOT_PLACEMENT, NOT_VALUE, ON_ANCESTOR, OUT_OF_DOCUMENT, SCROLL_LOCK, SHADOW_ABOVE, SLOT_VALUE, SLOTS, TRANSITION } from './placement.mjs'
 import { all, edit, each, inDemo, lights } from './plants.mjs'
 import { launch } from './acts.mjs'
 
@@ -67,6 +67,12 @@ const ABOVE = [
   "  if (id === 'moved') wrapper.after(stage)",
   "  target.removeAttribute(S)",
   "}",
+  "const wrapper = document.createElement('div')",
+  "wrapper.id = 'button-prestyled-wrap'; root.before(wrapper)",
+  "wrapper.setAttribute(S, 'color: red')",
+  "wrapper.append(root)",
+  "wrapper.after(root)",
+  "wrapper.removeAttribute(S)",
 ].join('\n')
 
 // The lock's order, in one task as the page loads: two dialog boxes open; the lock on the root element; one closes and
@@ -113,6 +119,7 @@ const ROOT_FAIL = /hosts a shadow root above a stage|outside the document itself
 
 // Each written as the page loads; the last is written while its box is open and taken away as it closes, in one task,
 // so no look ever finds it.
+const RANGE_CASES = ['move-after', 'move-before', 'type-after', 'type-before', 'type-removed', 'type-restored', 'track-detached', 'slider-detached', 'slider-detached-opaque']
 const WRITES = [
   S,
   "root.querySelector('#button-box').setAttribute(S, 'position: fixed; opacity: 0.5')",
@@ -125,17 +132,23 @@ const WRITES = [
   // removeAttribute taken from another window's Element, after a write through el.style, in one task.
   "{ const t = root.querySelector('#button-framed'), f = document.createElement('iframe'); document.body.append(f); const rm = f.contentWindow.Element.prototype.removeAttribute; t[S]['set' + 'Property']('color', 'rgb(255, 0, 0)'); rm.call(t, S); f.remove() }",
   // The slider elements are plain markup here, so only the test writes these styles.
-  "for (const id of ['move-after', 'move-before', 'type-after', 'type-before', 'type-removed']) {",
+  `for (const id of ${JSON.stringify(RANGE_CASES)}) {`,
   "  const range = root.querySelector('#button-range-' + id)",
   "  const track = range.closest('ui-slider-track'), slider = track.parentElement",
+  "  const parent = slider.parentElement",
   "  if (id === 'move-before') root.append(track)",
+  "  if (id === 'track-detached') track.remove()",
+  "  if (id.startsWith('slider-detached')) slider.remove()",
   "  if (id === 'type-before') range.type = 'text'",
-  "  if (id === 'type-removed') range.removeAttribute('type')",
-  "  range.setAttribute(S, 'opacity: 0')",
+  "  if (id === 'type-removed' || id === 'type-restored') range.removeAttribute('type')",
+  "  range.setAttribute(S, id === 'slider-detached-opaque' ? 'opacity: 1' : 'opacity: 0')",
+  "  if (id === 'type-restored') range.setAttribute('type', 'range')",
   "  range.removeAttribute(S)",
   "  if (id === 'move-after') root.append(track)",
-  "  if (id === 'move-before') slider.append(track)",
-  "  if (id.startsWith('type-')) range.type = id === 'type-after' ? 'text' : 'range'",
+  "  if (id === 'move-before' || id === 'track-detached') slider.append(track)",
+  "  if (id.startsWith('slider-detached')) parent.append(slider)",
+  "  if (id === 'type-after') range.type = 'text'",
+  "  if (id === 'type-before' || id === 'type-removed') range.type = 'range'",
   "}",
 ].join('\n')
 const rangeFixture = (id) => `<ui-slider><ui-slider-track><ui-slider-thumb><ui-slider-thumb-input>
@@ -149,8 +162,11 @@ const PLACED = `<div id="button-box" popover="manual">A box</div>
 <div id="button-fading" popover="manual">Fading</div>
 <div id="button-slowed" popover="manual">Slowed</div>
 <span id="button-framed">Framed</span>
-${['move-after', 'move-before', 'type-after', 'type-before', 'type-removed'].map(rangeFixture).join('\n')}`
-const rangeFail = (id) => has(NOT_PLACEMENT(`input#button-range-${id} ""`, 'opacity'))
+${RANGE_CASES.map(rangeFixture).join('\n')}`
+const inputName = (id) => `input#button-range-${id} ""`
+const rangeFail = (id) => has(NOT_PLACEMENT(inputName(id), 'opacity'))
+const rangePass = (id) => (p) => !has(`${inputName(id)} was given `)(p) && !has(NO_SCRIPT(inputName(id)))(p)
+const inputSlot = SLOTS.find((s) => s.at.endsWith('input[type="range"]'))
 
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
@@ -208,11 +224,15 @@ export const PLACEMENT_CASES = [
       'a transition other than none on a box fails by name, with its value': has(NOT_VALUE('div#button-fading "Fading"', 'transition-duration', '1s', TRANSITION)),
       'one transition longhand that is not none (a duration) on a box fails by name': has(NOT_VALUE('div#button-slowed "Slowed"', 'transition-duration', '0.2s', TRANSITION)),
       "removeAttribute taken from a frame's window after an el.style write: the value is still seen": has(NOT_PLACEMENT('span#button-framed "Framed"', 'color')),
-      'opacity on the range input before its track leaves the slider passes': (p) => !rangeFail('move-after')(p),
+      'opacity on the range input before its track leaves the slider passes': rangePass('move-after'),
       'opacity on the range input while its track is outside the slider fails': rangeFail('move-before'),
-      'opacity on the range input before its type changes passes': (p) => !rangeFail('type-after')(p),
+      'opacity on the range input before its type changes passes': rangePass('type-after'),
       'opacity while the input has a different type fails': rangeFail('type-before'),
       'opacity written and cleared while the input has no type fails': rangeFail('type-removed'),
+      'opacity written while the input has no type fails even if its type is restored before clearing': rangeFail('type-restored'),
+      'opacity written and cleared while the track is detached from the slider fails': rangeFail('track-detached'),
+      'opacity: 0 on the range input of a whole detached slider passes': rangePass('slider-detached'),
+      'opacity: 1 on the range input of a whole detached slider fails with its value': has(SLOT_VALUE(inputName('slider-detached-opaque'), 'opacity', '1', inputSlot.slot, inputSlot.writes.find((w) => w.property === 'opacity'))),
     }),
   },
   {
@@ -241,6 +261,7 @@ export const PLACEMENT_CASES = [
       'color on a stage before its marker changes names the original stage': has(NOT_PLACEMENT('div#button-stage-renamed ""', 'color')),
       'color on a stage before its marker is removed names the original stage': has(NOT_PLACEMENT('div#button-stage-unmarked ""', 'color')),
       'color on a wrapper before its stage moves and changes name fails by name': has(ON_ANCESTOR('div#button-wrapper-moved', 'color')),
+      'color on an empty wrapper fails once a stage moves in, even if it leaves before color is cleared': has(ON_ANCESTOR('div#button-prestyled-wrap', 'color')),
     }),
   },
   {
