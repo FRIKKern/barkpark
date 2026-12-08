@@ -92,6 +92,7 @@ defmodule BarkparkWeb.Studio.StudioLive.PostIdentity do
   require Logger
 
   alias Barkpark.Content.DraftId
+  alias BarkparkWeb.Studio.DeskDefault
   alias BarkparkWeb.Studio.StudioLive.LeaveScope
 
   @key "_bp_doc"
@@ -166,20 +167,19 @@ defmodule BarkparkWeb.Studio.StudioLive.PostIdentity do
   def pressed_in(params, socket, fun) when is_function(fun, 1),
     do: pressed(params, socket, fn _params, socket -> fun.(socket) end)
 
-  # The address is the one the Studio's chrome keeps for every page it
-  # draws. A socket without one (built by hand) is left as it is. Under the
-  # leave question after a patch into another project it is already that
-  # place's address, so the page stays, with the refusal (`LeaveScope`).
+  # A patch into another project has already updated the address by the time
+  # the leave question is shown, so the scope refusal takes precedence.
   defp reload(socket) do
-    cond do
-      LeaveScope.moved?(socket.assigns) ->
-        LeaveScope.refuse(socket)
-
-      match?("/" <> _, socket.assigns[:current_path]) ->
-        Phoenix.LiveView.redirect(socket, to: socket.assigns.current_path)
-
-      true ->
-        socket
+    if LeaveScope.moved?(socket.assigns) do
+      LeaveScope.refuse(socket)
+    else
+      with %URI{path: path, query: query} <- socket.assigns[:current_uri],
+           {:ok, target} <- DeskDefault.safe_local_target(path, query),
+           :ok <- Phoenix.URL.classify_local_path(target) do
+        Phoenix.LiveView.redirect(socket, to: target)
+      else
+        _ -> socket
+      end
     end
   end
 

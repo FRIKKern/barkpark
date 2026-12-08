@@ -14,8 +14,8 @@ const recordLoads = [
   "import { registerHooks } from 'node:module'",
   'registerHooks({ load(url, context, next) { console.log(`loading ${url}`); return next(url, context) } })',
 ]
-const run = (code, wall = true) =>
-  spawnSync(process.execPath, [...(wall ? ['--import', './check/load-wall.mjs'] : []), '--input-type=module', '-e', code], { cwd: PKG, encoding: 'utf8' })
+const run = (code, ...preloads) =>
+  spawnSync(process.execPath, [...preloads.flatMap((file) => ['--import', file]), '--input-type=module', '-e', code], { cwd: PKG, encoding: 'utf8' })
 
 describe('the load wall', () => {
   it('lets check/acts.mjs and the library itself load the library, and no other file', () => {
@@ -27,22 +27,21 @@ describe('the load wall', () => {
     expect(refusedLoad('playwright', undefined)).toMatch(/^the browser library is loaded only by check\/acts\.mjs: undefined asks for playwright$/)
   })
 
-  // The walled run writes down every file it starts to load, by a hook after the wall's, and asks for the library: the
-  // wall refuses it by name, and the record holds a file of the package's own and none of the library's, so the refusal
-  // came before the library's first file was read. The run without the wall finds the library by the same name in
-  // this package, and does not load it: loading the whole library in a child run took seconds on a busy hosted
-  // runner, past the test's 5 s, and the refusal needs only to know the name leads to it.
+  // The first preload resolves the library by name without loading it. Node then preloads the wall in the same
+  // process. The load hook records the package's own module and catches any attempt to read a library module.
   it('refuses the library in a run, by name, before it loads', () => {
     const got = run([
       ...recordLoads,
       "await import('./check/wall.mjs')",
       "await import('playwright')",
-    ].join('\n'))
+    ].join('\n'), './tests/fixtures/resolve-playwright.mjs', './check/load-wall.mjs')
+    const [resolved, ...loads] = got.stdout.split('\n')
+    const loaded = loads.join('\n')
     expect(got.status).not.toBe(0)
     expect(got.stderr).toMatch(/the browser library is loaded only by check\/acts\.mjs: .* asks for playwright/)
-    expect(got.stdout).toMatch(/^loading file:.*\/check\/wall\.mjs$/m)
-    expect(got.stdout).not.toMatch(/playwright/)
-    expect(run("console.log(import.meta.resolve('playwright'))", false).stdout.trim()).toMatch(/^file:.*\/node_modules\/(.+\/)?playwright\/[^/]+$/)
+    expect(loaded).toMatch(/^loading file:.*\/check\/wall\.mjs$/m)
+    expect(loaded).not.toMatch(/playwright/)
+    expect(resolved).toMatch(/^file:.*\/node_modules\/(.+\/)?playwright\/[^/]+$/)
   })
 
   it('lets no browser start in a run without it', () => {
@@ -50,7 +49,7 @@ describe('the load wall', () => {
       ...recordLoads,
       "const { launch } = await import('./check/acts.mjs')",
       'await launch()',
-    ].join('\n'), false)
+    ].join('\n'))
     expect(got.status).not.toBe(0)
     expect(got.stderr).toMatch(/the check starts with its load wall: node --import \.\/check\/load-wall\.mjs <script>/)
     expect(got.stdout).toMatch(/^loading file:.*\/check\/acts\.mjs$/m)

@@ -15,6 +15,7 @@ defmodule BarkparkWeb.CloudUserDeprovisionTest do
 
   alias Barkpark.{Accounts, Auth, Repo, Tenancy}
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Tenancy.AccessRequests
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
   @admin_token "deprov-admin-token-abcdef"
@@ -90,6 +91,24 @@ defmodule BarkparkWeb.CloudUserDeprovisionTest do
 
     # The account row itself stays (soft): a re-invite re-seats it.
     assert Accounts.get_user_by_email(@email)
+  end
+
+  test "cloud deprovision closes pending requests in the workspaces the member loses", %{
+    conn: conn
+  } do
+    {user, ws_id, _session} = seated_user(@email, "member")
+    user = Accounts.confirm_provisioned_user(user)
+    ws = Tenancy.get_default_workspace()
+    {:ok, other} = Tenancy.create_workspace(%{slug: "cloud-other", name: "Other"})
+    assert {:ok, %{id: id}} = AccessRequests.request(user, ws.slug, nil, "admin")
+    assert {:ok, %{id: other_id}} = AccessRequests.request(user, other.slug, nil)
+
+    assert json_response(deprovision(conn, @admin_token, %{email: @email}), 200)
+    refute TenancyAuth.membership(user, ws_id)
+
+    assert AccessRequests.list_pending(ws_id) == []
+    assert {:error, :not_found} = AccessRequests.approve(ws_id, id, nil, nil)
+    assert [%{id: ^other_id}] = AccessRequests.list_pending(other.id)
   end
 
   test "an unknown email is a 200 no-op, so a retried removal converges", %{conn: conn} do

@@ -66,7 +66,12 @@ function radios(name, label, values, checked) {
     part covers all of its element. */
 function notCovered(json) {
   if (!json.notCovered?.length) return ''
-  const items = json.notCovered.map((x) => `<li><code>${esc(x.name)}</code>: ${esc(x.why)}</li>`)
+  const items = json.notCovered.map((x) => {
+    const label = x.case
+      ? `${esc(x.name)} (case)`
+      : x.name.split(',').map((n) => `<code>${esc(n.trim())}</code>`).join(', ')
+    return `<li>${label}: ${esc(x.why)}</li>`
+  })
   return `<div class="sr-not-covered"><p>Not covered</p><ul>${items.join('')}</ul></div>`
 }
 

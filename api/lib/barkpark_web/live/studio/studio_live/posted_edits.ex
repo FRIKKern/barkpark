@@ -4,31 +4,24 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
 
   ## The model
 
-  For each field: the store holds S, the form buffer B (what the server
-  draws), the page last posted D, and R is the newest value another editor
-  saved.
-
-  After a post settles, **B is D for every field the post carried, unless B
-  is an R the page has not posted back yet**. So with one editor the buffer
-  always takes the whole post, whether the post was written or changed
-  nothing. Nothing is derived from which fields are unsaved, held or edited.
+  The buffer takes the fields that reach the write, whether the post was
+  written or changed nothing. It keeps the value it already draws for a
+  field still waiting for the page to take a remote save.
 
   ## The exception: a value from another editor
 
   The browser posts every drawn input on each change. A post that left the
   browser before another editor's save reached the page carries that
-  editor's fields at their old values. The store keeps R for them: it reads
-  a posted value as an edit only when it differs from what the form drew for
-  `editor_doc`, the row this tab last saved or loaded. The buffer took the
-  whole post, so the page drew the old values again, and the next change
-  anywhere posted them as edits, over the other editor's save.
+  editor's fields at their old values. `PostBases` leaves untouched values
+  from a recent row out of both the write and the buffer. The buffer also keeps
+  track of which remote fields are waiting for the page to show them.
 
   `remote/3` remembers each field a remote save changed in the buffer, with
   the value it put there. Such a field is *waiting* while the buffer still
   holds exactly that value and `editor_doc` is still the row from before the
   remote save. A waiting field's posted value is not taken when the save
   does not read it as an edit (`Barkpark.Content.Forms.edited_keys/4`, the
-  code the write runs): it is what the page showed before R.
+  code the write runs): it is what the page showed before the remote save.
 
   A field stops waiting when the buffer gets any other value for it (the
   person's own typing, a refused value, a pick), and all of them do when a
@@ -36,8 +29,8 @@ defmodule BarkparkWeb.Studio.StudioLive.PostedEdits do
 
   The field a post is a change of (`RefusedSave.target/2`) is the person's
   own typing. A written post puts it in the buffer even while it waits, as
-  before this module. A post that changed nothing leaves the buffer's R and
-  the field stops waiting, so the next written post takes it, as before.
+  before this module. A post that changed nothing keeps the remote value in
+  the buffer and the field stops waiting, so the next written post takes it.
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3]
