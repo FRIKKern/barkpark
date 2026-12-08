@@ -295,8 +295,8 @@ defmodule Barkpark.Content.Graph do
       edges: [],
       truncated: false,
       reason: nil,
-      # distance map for ranking: documents.id => hop count
-      distance: %{root_id => 0}
+      distance: %{root_id => 0},
+      docs: %{}
     }
 
     state = bfs([root_id], 1, depth, direction, perspective, opts, state)
@@ -304,11 +304,12 @@ defmodule Barkpark.Content.Graph do
     node_ids = MapSet.to_list(state.visited)
     all_edges = Enum.reverse(state.edges) |> Enum.uniq()
 
-    # Hydrate ONCE and KEEP the structs: `phantom_nodes/4` used to re-read every
-    # one of these rows through a keyed `Repo.one` per traversed
-    # node, up to @node_budget of them) because hydration discarded the struct
-    # and handed on only the rendered node map.
-    hydrated_docs = hydrate_docs(node_ids, opts)
+    # Reuse source rows already read for visibility and load the remaining
+    # visited documents under the same scope for nodes and phantoms.
+    hydrated_docs =
+      node_ids
+      |> Visibility.hydrate_docs(published_traversal_scope(opts, perspective), state.docs)
+      |> Map.values()
 
     edge_opts_for =
       if opts[:dataset] || Visibility.caller(opts),
@@ -371,7 +372,8 @@ defmodule Barkpark.Content.Graph do
     opts = with_field_visibility(opts)
     depth = clamp_depth(Keyword.get(opts, :depth))
     direction = Keyword.get(opts, :direction, :both)
-    {out_index, in_index, edge_list, corpus_truncation} = build_drafts_index(opts)
+    {out_index, in_index, edge_list, corpus_truncation, schemas} = build_drafts_index(opts)
+    opts = Keyword.put(opts, :schemas, schemas)
 
     state = %{
       visited: MapSet.new([root_slug]),
@@ -381,7 +383,7 @@ defmodule Barkpark.Content.Graph do
       distance: %{root_slug => 0}
     }
 
-    state = drafts_bfs([root_slug], 1, depth, direction, out_index, in_index, state)
+    state = drafts_bfs([root_slug], 1, depth, direction, {out_index, in_index}, opts, state)
 
     edges = Enum.reverse(state.edges) |> Enum.uniq()
     visited = MapSet.to_list(state.visited)
@@ -591,7 +593,7 @@ defmodule Barkpark.Content.Graph do
                 types,
                 live_slugs,
                 dataset,
-                opts |> Keyword.merge(o) |> Keyword.put(:schemas, schemas)
+                Keyword.merge(opts, o)
               )
         end)
       else
@@ -656,7 +658,7 @@ defmodule Barkpark.Content.Graph do
     out_index = Enum.group_by(edge_list, & &1.from_id)
     in_index = Enum.group_by(edge_list, & &1.to_id)
 
-    {out_index, in_index, edge_list, corpus_truncation}
+    {out_index, in_index, edge_list, corpus_truncation, schemas}
   end
 
   # ── THE MATERIALISED ARM ───────────────────────────────────────────────────
@@ -698,6 +700,7 @@ defmodule Barkpark.Content.Graph do
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
         select: {e, %{doc_id: f.doc_id, type: f.type, dataset: f.dataset}, t.doc_id},
+        order_by: [asc: e.inserted_at, asc: e.id],
         limit: ^(limit + 1)
       )
       |> Repo.all()
@@ -711,7 +714,6 @@ defmodule Barkpark.Content.Graph do
       |> Enum.reject(fn {_edge, source, _to} ->
         MapSet.member?(live_slugs, Content.published_id(source.doc_id))
       end)
-      |> Visibility.filter_stored(opts, maybe_published_only(scope_query(Document, opts), opts))
       |> Enum.map(fn {edge, source, to} ->
         %{
           from_id: Content.published_id(source.doc_id),
@@ -720,7 +722,8 @@ defmodule Barkpark.Content.Graph do
           field: nil,
           refType: nil,
           plugin_source: edge.plugin_source,
-          dangling: false
+          dangling: false,
+          stored: {edge, source, to}
         }
       end)
 
@@ -759,10 +762,7 @@ defmodule Barkpark.Content.Graph do
     if docs == [] do
       []
     else
-      schemas =
-        if is_binary(dataset) and dataset != "", do: Content.list_schemas(dataset, opts), else: []
-
-      edge_opts = opts |> Keyword.put(:schemas, schemas) |> Keyword.put(:dangling, :skip)
+      edge_opts = Keyword.put(opts, :dangling, :skip)
 
       docs
       |> Enum.flat_map(fn doc ->
@@ -918,34 +918,34 @@ defmodule Barkpark.Content.Graph do
   # Slug-space BFS mirroring `bfs/7`'s bounds: 1000-node budget, 200/level fan-out,
   # and the boundary depth trip-wire's false-positive guard (only :depth when the
   # boundary frontier still has an unvisited, NON-dangling neighbour to expand).
-  defp drafts_bfs([], _level, _max, _dir, _out, _in, state), do: state
+  defp drafts_bfs([], _level, _max, _dir, _indexes, _opts, state), do: state
 
-  defp drafts_bfs(frontier, level, max, dir, out_index, in_index, state) when level > max do
+  defp drafts_bfs(frontier, level, max, dir, indexes, opts, state) when level > max do
     had_more? =
       Enum.any?(frontier, fn slug ->
         slug
-        |> drafts_neighbor_edges(dir, out_index, in_index)
-        |> Enum.any?(fn edge ->
+        |> drafts_candidates(dir, indexes)
+        |> Enum.filter(fn {_, edge} ->
           neighbor = drafts_other_end(edge, slug)
 
           not edge.dangling and not is_nil(neighbor) and
             not MapSet.member?(state.visited, neighbor)
         end)
+        |> visible_drafts_edges(opts, 1)
+        |> Enum.any?()
       end)
 
     if had_more?, do: %{state | truncated: true, reason: state.reason || :depth}, else: state
   end
 
-  defp drafts_bfs(frontier, level, max, dir, out_index, in_index, state) do
+  defp drafts_bfs(frontier, level, max, dir, indexes, opts, state) do
     if MapSet.size(state.visited) >= @node_budget do
       %{state | truncated: true, reason: state.reason || :node_budget}
     else
       level_edges =
-        Enum.flat_map(frontier, fn slug ->
-          slug
-          |> drafts_neighbor_edges(dir, out_index, in_index)
-          |> Enum.map(fn e -> {slug, e} end)
-        end)
+        frontier
+        |> Enum.flat_map(&drafts_candidates(&1, dir, indexes))
+        |> visible_drafts_edges(opts, @fan_out + 1)
 
       {kept, fanned?} =
         if length(level_edges) > @fan_out,
@@ -982,8 +982,23 @@ defmodule Barkpark.Content.Graph do
           end
         end)
 
-      drafts_bfs(Enum.reverse(next_frontier), level + 1, max, dir, out_index, in_index, state)
+      drafts_bfs(Enum.reverse(next_frontier), level + 1, max, dir, indexes, opts, state)
     end
+  end
+
+  defp drafts_candidates(slug, dir, {out_index, in_index}) do
+    slug
+    |> drafts_neighbor_edges(dir, out_index, in_index)
+    |> Enum.map(&{slug, &1})
+  end
+
+  defp visible_drafts_edges(edges, opts, limit) do
+    # Validate stored sources when the walk reaches them, so the index stays
+    # metadata-only for the rest of the corpus.
+    candidates = Enum.map(edges, fn {_slug, edge} = value -> {value, Map.get(edge, :stored)} end)
+    query = maybe_published_only(scope_query(Document, opts), opts)
+    {visible, _docs} = Visibility.take_visible(candidates, opts, query, limit, %{})
+    visible
   end
 
   defp drafts_neighbor_edges(slug, :out, out_index, _in), do: Map.get(out_index, slug, [])
@@ -1024,13 +1039,25 @@ defmodule Barkpark.Content.Graph do
     # so leave truncated:false / reason:nil.
     had_more? =
       Enum.any?(frontier, fn id ->
-        id
-        |> neighbor_edges(dir, persp, opts)
-        |> filter_edges(opts)
-        |> Enum.any?(fn edge ->
-          neighbor = other_end(edge, frontier)
-          not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
-        end)
+        candidates =
+          id
+          |> neighbor_edges(dir, persp, opts)
+          |> filter_edges(opts)
+          |> Enum.filter(fn edge ->
+            neighbor = other_end(edge, frontier)
+            not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
+          end)
+
+        {visible, _docs} =
+          Visibility.take_indexed(
+            candidates,
+            opts,
+            published_traversal_scope(opts, persp),
+            1,
+            state.docs
+          )
+
+        visible != []
       end)
 
     if had_more? do
@@ -1044,11 +1071,21 @@ defmodule Barkpark.Content.Graph do
     if MapSet.size(state.visited) >= @node_budget do
       %{state | truncated: true, reason: state.reason || :node_budget}
     else
-      # Gather every edge reachable from the current frontier at this level.
-      level_edges =
+      candidates =
         frontier
         |> Enum.flat_map(fn id -> neighbor_edges(id, dir, persp, opts) end)
         |> filter_edges(opts)
+
+      {level_edges, docs} =
+        Visibility.take_indexed(
+          candidates,
+          opts,
+          published_traversal_scope(opts, persp),
+          @fan_out + 1,
+          state.docs
+        )
+
+      state = %{state | docs: docs}
 
       {kept_edges, fanned?} =
         if length(level_edges) > @fan_out do
@@ -1138,10 +1175,6 @@ defmodule Barkpark.Content.Graph do
     edges
     |> maybe_filter(kinds, fn e -> e.kind in kinds end)
     |> maybe_filter(sources, fn e -> e.plugin_source in sources end)
-    |> Visibility.filter_indexed(
-      opts,
-      published_traversal_scope(opts, Keyword.get(opts, :perspective, :published))
-    )
   end
 
   defp published_traversal_scope(opts, perspective) do
@@ -1153,26 +1186,6 @@ defmodule Barkpark.Content.Graph do
   defp maybe_filter(edges, nil, _pred), do: edges
   defp maybe_filter(edges, [], _pred), do: edges
   defp maybe_filter(edges, list, pred) when is_list(list), do: Enum.filter(edges, pred)
-
-  # Hydrate the visited documents.id UUIDs into node maps via one keyed read.
-  # Defense-in-depth tenancy: the keyed read is scoped to the caller's
-  # workspace/project (via `scope_to_workspace_or_global/3`) so a UUID that
-  # belongs to ANOTHER tenant — e.g. one that reached `state.visited` through a
-  # cross-tenant `content_edges` row — hydrates to NOTHING instead of leaking
-  # its title/doc_id/type. An unscoped caller (`opts` without `:workspace_id`,
-  # e.g. a single-tenant back-compat read) keeps the global read via the
-  # `_or_global` bridge, matching the documented Scope posture.
-  defp hydrate_docs([], _opts), do: []
-
-  defp hydrate_docs(ids, opts) do
-    Document
-    |> where([d], d.id in ^ids)
-    |> scope_query(opts)
-    |> maybe_published_only(
-      published_only: Keyword.get(opts, :perspective, :published) == :published
-    )
-    |> Repo.all()
-  end
 
   defp node_map(%Document{} = d, opts) do
     %{
@@ -1342,7 +1355,7 @@ defmodule Barkpark.Content.Graph do
         # by `docs_by_id/2`'s `scope_to_owner`), or out-of-tenant — is REJECTED
         # entirely. Emitting a stub (its UUID as `from_id`/`title`) would leak
         # the existence of an inbound link the caller may not see; dropping it
-        # matches `hydrate_docs/2`'s "hydrates to NOTHING" tenancy posture and
+        # matches traversal hydration and
         # `PaperBacklinks.section_html`, which already renders nil-source rows
         # as empty.
         inbound
@@ -1758,7 +1771,7 @@ defmodule Barkpark.Content.Graph do
   # documented single-tenant / direct-caller back-compat bridge).
   #
   # Row/ownership ACL (MEDIUM-5, core-auth). The graph hydration reads
-  # (`hydrate_docs/2`, `docs_by_id/2`) emit a document's
+  # (traversal hydration and `docs_by_id/2`) emit a document's
   # title + doc_id + existence to the caller — the backlinks pane, the Studio
   # graph, the public papers backlinks. Like `Query.get_documents_by_ids/3`,
   # this read is TYPELESS (a graph spans many types), so `scope_to_owner/2` is
@@ -1774,10 +1787,10 @@ defmodule Barkpark.Content.Graph do
     # ResolveWorkspace / LiveScope set — so every existing caller (members,
     # tokens, anonymous, the graph_test suite's plain `[dataset: ...]` opts) is
     # byte-identical. When set, the keyed graph hydration reads (`docs_by_id/2`,
-    # `hydrate_docs/2`) are restricted to the union of the
+    # traversal hydration) are restricted to the union of the
     # caller's grant scopes, failing CLOSED (`where: false`) on an
     # absent/uncovering grant — so a grant-derived socket's graph/blast-radius
-    # pane can never hydrate a node outside its grant ladder.
+    # pane can only hydrate nodes within its grant ladder.
     query
     |> Ecto.Queryable.to_query()
     |> Scope.scope_to_workspace_or_global(

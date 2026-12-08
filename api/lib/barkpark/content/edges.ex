@@ -1659,7 +1659,7 @@ defmodule Barkpark.Content.Edges do
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
     |> maybe_scope_generic_endpoints(opts)
-    |> order_by([e], asc: e.inserted_at)
+    |> order_by([e], asc: e.inserted_at, asc: e.id)
     |> Repo.all()
   end
 
@@ -1679,7 +1679,7 @@ defmodule Barkpark.Content.Edges do
     |> maybe_filter_edge_kind(opts)
     |> maybe_scope_edges_to_workspace(opts)
     |> maybe_scope_generic_endpoints(opts)
-    |> order_by([e], asc: e.inserted_at)
+    |> order_by([e], asc: e.inserted_at, asc: e.id)
     |> Repo.all()
   end
 

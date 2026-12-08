@@ -944,6 +944,90 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  describe "visibility of stored task citations" do
+    @describetag :requires_plugins
+
+    setup do
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "task",
+            "title" => "Task",
+            "fields" => [
+              %{"name" => "papers", "type" => "array", "private" => true},
+              %{"name" => "private_note", "type" => "string", "private" => true}
+            ]
+          },
+          @dataset
+        )
+
+      stale = insert_published!("paper", "removed-private-paper")
+      current = insert_published!("paper", "current-private-paper")
+      public = insert_published!("paper", "public-wave-paper")
+      dependency = insert_published!("task", "citation-source-dependency")
+
+      source =
+        insert_published!("task", "citation-source", %{
+          "papers" => [stale.doc_id, current.doc_id],
+          "wave_paper" => public.doc_id,
+          "private_note" => "unrelated private value"
+        })
+
+      for {target, kind} <- [{stale, "papers"}, {current, "papers"}, {public, "wave_paper"}] do
+        store_edge!(source, target, kind, "tasks")
+      end
+
+      for kind <- ["blocks", "discovered-from"] do
+        Repo.insert!(%Barkpark.Tasks.Edge{from_id: source.id, to_id: dependency.id, kind: kind})
+        store_edge!(source, dependency, kind, "tasks")
+      end
+
+      source =
+        source
+        |> Ecto.Changeset.change(content: Map.put(source.content, "papers", [current.doc_id]))
+        |> Repo.update!()
+        |> age!()
+
+      %{source: source, public: public, dependency: dependency, hidden: [stale, current]}
+    end
+
+    for perspective <- [:published, :drafts] do
+      test "#{perspective} traversal drops stale and private citations but keeps task dependencies",
+           ctx do
+        opts = [dataset: @dataset, perspective: unquote(perspective), direction: :out]
+        reader = %CallerContext{principal_type: :api_token}
+
+        # The stored arm is in use even in drafts: live extraction alone
+        # cannot produce dependencies whose source is the task_edges table.
+        assert Graph.traverse(ctx.source, opts).edges |> Enum.count(&(&1.kind == "papers")) == 2
+
+        graph = Graph.traverse(ctx.source, opts ++ [visible_to: reader])
+
+        assert Enum.sort(Enum.map(graph.edges, & &1.kind)) ==
+                 ~w(blocks discovered-from wave_paper)
+
+        assert MapSet.new(graph.nodes, & &1.doc_id) ==
+                 MapSet.new([ctx.source, ctx.public, ctx.dependency], & &1.doc_id)
+
+        for target <- ctx.hidden do
+          graph = Graph.traverse(target, Keyword.merge(opts, direction: :in, visible_to: reader))
+          assert %{edges: [], dependents: []} = graph
+        end
+      end
+    end
+
+    defp insert_published!(type, slug, content \\ %{}) do
+      Repo.insert!(%Content.Document{
+        doc_id: slug,
+        type: type,
+        status: "published",
+        dataset: @dataset,
+        content: content,
+        rev: Ecto.UUID.generate()
+      })
+    end
+  end
+
   describe "orphans/1" do
     test "returns docs with zero inbound and zero outbound edges" do
       _orphan = publish!("orph-1")

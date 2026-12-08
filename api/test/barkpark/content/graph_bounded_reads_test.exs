@@ -144,6 +144,33 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
   end
 
   test "published fan-in hydrates only visited documents when source schemas are unrestricted" do
+    {graph, content_rows} = traverse_fan_in("bnode", "related", %{"body" => "fixture"})
+
+    assert content_rows == length(graph.nodes)
+  end
+
+  test "published fan-in bounds hydration when source schemas have a private field" do
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "restricted_linker",
+          "title" => "Restricted linker",
+          "fields" => [
+            %{"name" => "private_note", "type" => "string", "private" => true}
+          ]
+        },
+        @dataset
+      )
+
+    {graph, content_rows} =
+      traverse_fan_in("restricted_linker", "related", %{
+        "private_note" => "unrelated private value"
+      })
+
+    assert content_rows <= length(graph.nodes) + 32
+  end
+
+  defp traverse_fan_in(source_type, kind, source_content) do
     fan_in = 300
     now = DateTime.utc_now()
 
@@ -152,11 +179,11 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
         %{
           id: Ecto.UUID.generate(),
           doc_id: "fan-in-#{i}",
-          type: "bnode",
+          type: if(i == 0, do: "bnode", else: source_type),
           dataset: @dataset,
           status: "published",
           rev: Ecto.UUID.generate(),
-          content: %{"body" => "fixture"},
+          content: source_content,
           inserted_at: now,
           updated_at: now
         }
@@ -166,8 +193,14 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     assert {301, _} = Repo.insert_all(Document, docs)
 
     edges =
-      for source <- sources do
-        %{from_id: source.id, to_id: root.id, kind: "related", inserted_at: now, updated_at: now}
+      for {source, order} <- Enum.with_index(sources) do
+        %{
+          from_id: source.id,
+          to_id: root.id,
+          kind: kind,
+          inserted_at: DateTime.add(now, order, :microsecond),
+          updated_at: now
+        }
       end
 
     assert {^fan_in, _} = Repo.insert_all(Edge, edges)
@@ -185,6 +218,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     assert graph.truncated and graph.truncation_reason == :fan_out
     assert length(graph.edges) == 200
     assert length(graph.nodes) == 201
+    assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.take(sources, 200), & &1.id)
 
     content_rows =
       for {sql, rows} <- queries,
@@ -193,7 +227,7 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
         sum -> sum + rows
       end
 
-    assert content_rows == length(graph.nodes)
+    {graph, content_rows}
   end
 
   # ── Fixture helpers ────────────────────────────────────────────────────────
