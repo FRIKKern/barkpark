@@ -18,8 +18,8 @@ defmodule BarkparkWeb.SanitySiteFixture do
   @project "site"
 
   @doc """
-  Seed the blog; returns what a site's client config holds, a read token, and
-  the project's id (the key its `s1:` sync tags hash over).
+  Seed the blog and return the site's client config, read and write tokens,
+  and the project's id (the key its `s1:` sync tags hash over).
   """
   def seed! do
     suffix = System.unique_integer([:positive])
@@ -48,7 +48,8 @@ defmodule BarkparkWeb.SanitySiteFixture do
       project: @project,
       project_id: proj.id,
       dataset: @dataset,
-      token: reader
+      token: reader,
+      write_token: writer
     }
   end
 

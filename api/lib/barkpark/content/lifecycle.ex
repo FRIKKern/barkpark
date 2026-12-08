@@ -44,6 +44,7 @@ defmodule Barkpark.Content.Lifecycle do
     DraftId,
     EmptyListMembers,
     PrePublishFences,
+    ReferenceIntegrity,
     Sheets,
     StrengthenOnPublish,
     Writer,
@@ -978,6 +979,9 @@ defmodule Barkpark.Content.Lifecycle do
   existing `drafts.<id>` is kept exactly as it is, so unpublished draft edits
   survive. Only when no draft exists is one created from the published content.
 
+  Strong references block unpublish. Pass `force: true` to override the
+  check and record an audit event.
+
   `opts` accepts `:source` and `:user_id`. Fires `:before_unpublish`
   (halt-capable) and `:after_unpublish` (async).
   """
@@ -1004,7 +1008,8 @@ defmodule Barkpark.Content.Lifecycle do
     # refusal is side-effect-free; a scoped row still inherits verbatim.
     with {:ok, pub} <- Content.get_document(pid, type, dataset, opts),
          {:ok, scope_attrs} <-
-           WriteScope.inherit_or_resolve_scope_attrs(%{"dataset" => dataset}, pub, opts) do
+           WriteScope.inherit_or_resolve_scope_attrs(%{"dataset" => dataset}, pub, opts),
+         {:ok, referrers} <- unpublish_referrers(pid, dataset, scope_attrs, opts) do
       ctx = WriteScope.build_ctx(opts)
 
       payload = %{
@@ -1080,8 +1085,17 @@ defmodule Barkpark.Content.Lifecycle do
                       # Rev-fenced: a concurrent write to the published row since
                       # the read above surfaces a rev_mismatch (412); a vanished
                       # row resolves to {:error, :not_found} (prior semantics).
-                      case fenced_delete(pub) do
-                        :ok -> {draft, prev_draft_rev}
+                      with :ok <- fenced_delete(pub),
+                           :ok <-
+                             ReferenceIntegrity.audit_override(
+                               "unpublish",
+                               pub,
+                               dataset,
+                               referrers,
+                               opts
+                             ) do
+                        {draft, prev_draft_rev}
+                      else
                         {:error, reason} -> Repo.rollback(reason)
                       end
                   end
@@ -1107,6 +1121,28 @@ defmodule Barkpark.Content.Lifecycle do
 
           WriteScope.fire_after(result, :after_unpublish, payload)
       end
+    end
+  end
+
+  defp unpublish_referrers(id, dataset, scope, opts) do
+    # Direct callers can omit the request scope. The published row's resolved
+    # scope keeps that reference scan in the target's tenant.
+    reference_opts =
+      if Keyword.get(opts, :workspace_id) do
+        opts
+      else
+        opts
+        |> Keyword.delete(:precomputed_referrers)
+        |> Keyword.put(:workspace_id, scope["workspace_id"])
+        |> Keyword.put(:project_id, scope["project_id"])
+      end
+
+    case ReferenceIntegrity.check_removal(id, dataset, reference_opts) do
+      :ok ->
+        {:ok, []}
+
+      {:error, {:document_referenced, _id, referrers}} = error ->
+        if Keyword.get(opts, :force) == true, do: {:ok, referrers}, else: error
     end
   end
 

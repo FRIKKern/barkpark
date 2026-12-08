@@ -4,17 +4,9 @@
 // browser's own input pipeline, one key per entry, on a US layout. The check focuses the part's heading first; the
 // first Tab lands on the first field, Password, which is empty and hidden.
 //
-// The eye: setup notes how the Password field's show button draws its eye while the password is hidden, as the
-// check draws a ::before alone (check/drawn.mjs, BOX): its size, edges, corners and background images, each colour
-// read as ink or clear. Showing the password must change that picture, and hiding it again must bring the same one
-// back, so a shown eye drawn like the hidden one is red by name.
-
-export function setup(root, h) {
-  const b = root.querySelector('#password-input-new-field [data-slot="password-input-toggle"]')
-  const s = getComputedStyle(b, '::before')
-  const look = ['width', 'height', 'border-width', 'border-style', 'border-radius', 'background-image', 'background-size', 'background-position', 'background-repeat']
-  h.state.hiddenEye = look.map((p) => `${p}: ${s.getPropertyValue(p).replace(/rgba?\([^)]*\)/g, (c) => (/,\s*0\)$/.test(c) ? 'clear' : 'ink'))}`).join('; ')
-}
+// Read the eye's 20px square after focusing the toggle, when the password is shown, and after hiding it.
+// The shown eye must add ink to the hidden eye's picture, and hiding the password must restore that picture.
+const eyeBox = { selector: '#password-input-new-field [data-slot="password-input-toggle"]', size: 20 }
 
 export const steps = [
   {
@@ -40,44 +32,44 @@ export const steps = [
   {
     name: 'Tab moves on to its Show password button',
     keys: ['Tab'],
-    expect: (root, h) => {
+    ink: eyeBox,
+    expect: (root, h, eye) => {
       const b = root.querySelector('#password-input-new-field [data-slot="password-input-toggle"]')
       if (document.activeElement !== b) return `focus is on ${h.describe(document.activeElement)}`
-      return b.matches(':focus-visible') || 'not :focus-visible'
+      if (!b.matches(':focus-visible')) return 'not :focus-visible'
+      h.state.hiddenEye = eye
+      return eye.some(Boolean) || 'the hidden eye draws no ink'
     },
     ax: { '#password-input-new-field [data-slot="password-input-toggle"]': { name: 'Show password' } },
   },
   {
     name: 'Space shows the typed text: the field turns to text, the button is pressed and keeps focus, and its eye is drawn unlike the hidden eye',
     keys: ['Space'],
-    expect: (root, h) => {
+    ink: eyeBox,
+    expect: (root, h, eye) => {
       const t = root.querySelector('#password-input-new')
       const b = root.querySelector('#password-input-new-field [data-slot="password-input-toggle"]')
       if (document.activeElement !== b) return `focus is on ${h.describe(document.activeElement)}`
       if (t.type !== 'text') return `the field is type ${t.type}`
       if (t.value !== 'fake-123') return `value is ${JSON.stringify(t.value)}`
       if (b.getAttribute('aria-pressed') !== 'true') return `aria-pressed is ${b.getAttribute('aria-pressed')}`
-      const s = getComputedStyle(b, '::before')
-      const look = ['width', 'height', 'border-width', 'border-style', 'border-radius', 'background-image', 'background-size', 'background-position', 'background-repeat']
-      const eye = look.map((p) => `${p}: ${s.getPropertyValue(p).replace(/rgba?\([^)]*\)/g, (c) => (/,\s*0\)$/.test(c) ? 'clear' : 'ink'))}`).join('; ')
-      if (!h.state.hiddenEye) return 'setup noted no hidden eye'
-      return eye !== h.state.hiddenEye || `the shown eye is drawn like the hidden eye: ${eye}`
+      if (!h.state.hiddenEye) return 'no hidden eye was recorded'
+      return eye.some((ink, i) => ink && !h.state.hiddenEye[i]) || 'the shown eye is drawn like the hidden eye'
     },
   },
   {
     name: 'Space again hides it: the field is a password field again, the button not pressed, and its eye is the hidden eye again',
     keys: ['Space'],
-    expect: (root, h) => {
+    ink: eyeBox,
+    expect: (root, h, eye) => {
       const t = root.querySelector('#password-input-new')
       const b = root.querySelector('#password-input-new-field [data-slot="password-input-toggle"]')
       if (document.activeElement !== b) return `focus is on ${h.describe(document.activeElement)}`
       if (t.type !== 'password') return `the field is type ${t.type}`
       if (t.value !== 'fake-123') return `value is ${JSON.stringify(t.value)}`
       if (b.getAttribute('aria-pressed') !== 'false') return `aria-pressed is ${b.getAttribute('aria-pressed')}`
-      const s = getComputedStyle(b, '::before')
-      const look = ['width', 'height', 'border-width', 'border-style', 'border-radius', 'background-image', 'background-size', 'background-position', 'background-repeat']
-      const eye = look.map((p) => `${p}: ${s.getPropertyValue(p).replace(/rgba?\([^)]*\)/g, (c) => (/,\s*0\)$/.test(c) ? 'clear' : 'ink'))}`).join('; ')
-      return eye === h.state.hiddenEye || `the eye is not the hidden eye again: ${eye}`
+      const hidden = h.state.hiddenEye
+      return (hidden?.length === eye.length && eye.every((ink, i) => ink === hidden[i])) || 'hiding the password did not restore the hidden eye'
     },
   },
 ]
