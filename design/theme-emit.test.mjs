@@ -712,9 +712,10 @@ test("BarkUI sheet: the muted fill reads as inactive on every surface", () => {
   const min = 1.025, max = 1.35;
   const misses = [];
   eachSurface((at, mode, s, get) => {
-    const muted = get("muted");
-    const step = contrast(paint(muted), paint(get("background")));
-    if (step < min || step > max) misses.push(`${at}: disabled fill is ${step.toFixed(3)}:1 off the ground, outside ${min}:1 to ${max}:1`);
+    const muted = get("muted"), ground = get("background");
+    const steps = [["emitted HSL", contrast(muted, ground)], ["8-bit paint", contrast(paint(muted), paint(ground))]];
+    for (const [format, step] of steps)
+      if (step < min || step > max) misses.push(`${at}: disabled fill in ${format} is ${step.toFixed(5)}:1 off the ground, outside ${min}:1 to ${max}:1`);
     const text = contrast(paint(get("muted-foreground")), paint(muted));
     if (text < 4.5) misses.push(`${at}: disabled text on the fill is ${text.toFixed(3)}:1, under 4.5:1`);
     const quiet = contrast(get("muted-foreground"), muted), loud = contrast(get("foreground"), muted);
