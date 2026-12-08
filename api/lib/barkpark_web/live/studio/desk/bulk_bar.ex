@@ -121,21 +121,20 @@ defmodule BarkparkWeb.Studio.Desk.BulkBar do
     """
     .dk .bulk-row { position: relative; }
     .dk .bulk-check { position: absolute; z-index: 1; left: 3px; top: calc(50% - 22px); width: 44px; height: 44px; display: grid; place-items: center; opacity: 0; pointer-events: none; cursor: pointer; }
-    .dk .bulk-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--dk-publish-bg); cursor: pointer; }
+    .dk .bulk-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--bark-base-primary); cursor: pointer; }
     .dk .list-rows[data-selecting] .bulk-check, .dk .bulk-row:has(.bulk-check :focus-visible) .bulk-check { opacity: 1; pointer-events: auto; }
     .dk .list-rows[data-selecting] .bulk-row .dk-media, .dk .bulk-row:has(.bulk-check :focus-visible) .dk-media { visibility: hidden; }
-    .dk .bulk-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--dk-border); background: var(--dk-bg); font-size: 13px; line-height: 19px; }
-    .dk .bulk-count { flex: 1; color: var(--dk-fg); font-weight: 500; }
+    .dk .bulk-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--bark-base-border); background: var(--bark-base-background); font-size: 13px; line-height: 19px; }
+    .dk .bulk-count { flex: 1; color: var(--bark-base-foreground); font-weight: 500; }
     .dk .bulk-actions { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
-    .dk .bulk-bar > .btn-text, .dk .bulk-actions > .btn { height: auto; min-height: 0; font: inherit; font-size: 13px; font-weight: 500; border: 0; border-radius: 3px; background: none; box-shadow: none; color: var(--dk-fg); cursor: pointer; }
+    .dk .bulk-bar > .btn-text, .dk .bulk-actions > .btn { height: auto; min-height: 0; font: inherit; font-size: 13px; font-weight: 500; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; box-shadow: none; color: var(--bark-base-foreground); cursor: pointer; }
     .dk .bulk-bar > .btn-text { padding: 6px 8px; }
     .dk .bulk-actions > .btn { padding: 6px 12px; }
-    .dk .bulk-bar > .btn-text:hover:not(:disabled), .dk .bulk-actions > .btn:hover:not(:disabled) { background: var(--dk-icon-btn-hover); }
-    .dk .bulk-bar > .btn-text:disabled, .dk .bulk-actions > .btn:disabled { color: var(--dk-placeholder); cursor: default; }
-    .dk .bulk-actions > .publish { display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 0; font: inherit; font-size: 13px; font-weight: 500; padding: 4px 12px; border: 0; border-radius: 3px; background: var(--dk-publish-bg); box-shadow: none; color: var(--dk-publish-fg); cursor: pointer; }
-    .dk .bulk-actions > .publish:disabled { background: var(--dk-publish-off-bg); color: var(--dk-publish-off-fg); cursor: default; }
+    .dk .bulk-bar > .btn-text:hover:not(:disabled), .dk .bulk-actions > .btn:hover:not(:disabled) { background: var(--bark-base-muted-hover); }
+    .dk .bulk-bar > .btn-text:disabled, .dk .bulk-actions > .btn:disabled { color: var(--bark-base-muted-foreground); cursor: default; }
+    .dk .bulk-actions > .publish { display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 0; font: inherit; font-size: 13px; font-weight: 500; padding: 4px 12px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-primary); box-shadow: none; color: var(--bark-base-primary-foreground); cursor: pointer; }
+    .dk .bulk-actions > .publish:disabled { background: var(--bark-base-muted); color: var(--bark-base-muted-foreground); cursor: default; }
     .dk .bulk-bar:focus { outline: none; }
-    .dk .bulk-bar button:focus-visible, .dk .bulk-check input:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: 2px; }
     @media (max-width: 768px) and (pointer: coarse) { .dk .bulk-bar button { min-height: 44px; } }
     """
   end

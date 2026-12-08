@@ -42,6 +42,10 @@
       "items": { "type": "string", "minLength": 1 },
       "description": "CLI noun tokens this plugin owns, for /v1/capabilities provenance. When a contributed cli_command's noun appears here, the capabilities controller stamps source \"plugin:<plugin_name>\". Needed when the noun differs from plugin_name (e.g. plugin \"tasks\" owning the \"task\" noun). When absent, only plugin_name itself is treated as a noun token."
     },
+    "workspace_capability": {
+      "type": "boolean",
+      "description": "List the plugin's name in /v1/capabilities for authorized readers of a workspace where the plugin is enabled. The entry can appear without CLI commands."
+    },
     "dependencies": {
       "type": "array",
       "items": {

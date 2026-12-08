@@ -1738,7 +1738,7 @@ msgstr "En redigeringslenke åpner bare dette dokumentet i leserens redigeringsv
 msgid "Anyone with the link"
 msgstr "Alle med lenken"
 
-#: lib/barkpark_web/components/studio_components/modals.ex:871
+#: lib/barkpark_web/studio/date_format.ex:10
 #, elixir-autogen, elixir-format
 msgid "Apr"
 msgstr "apr."
@@ -1773,7 +1773,7 @@ msgstr "Du kan kanskje ikke slette «%{title}» fordi følgende dokumenter refer
 msgid "If you delete this document, documents that refer to it will no longer be able to access it."
 msgstr "Hvis du sletter dette dokumentet, får dokumenter som refererer til det, ikke lenger tilgang til det."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:875
+#: lib/barkpark_web/studio/date_format.ex:14
 #, elixir-autogen, elixir-format
 msgid "Aug"
 msgstr "aug."
@@ -1875,7 +1875,7 @@ msgstr "Egendefinert utløp"
 msgid "Custom…"
 msgstr "Egendefinert…"
 
-#: lib/barkpark_web/components/studio_components/modals.ex:879
+#: lib/barkpark_web/studio/date_format.ex:18
 #, elixir-autogen, elixir-format
 msgid "Dec"
 msgstr "des."
@@ -1955,22 +1955,22 @@ msgstr "Redigert"
 msgid "Emailed to the recipient. Copy the link if you want to hand it over directly."
 msgstr "Sendt på e-post til mottakeren. Kopier lenken hvis du vil gi den videre direkte."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:869
+#: lib/barkpark_web/studio/date_format.ex:8
 #, elixir-autogen, elixir-format
 msgid "Feb"
 msgstr "feb."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:868
+#: lib/barkpark_web/studio/date_format.ex:7
 #, elixir-autogen, elixir-format
 msgid "Jan"
 msgstr "jan."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:874
+#: lib/barkpark_web/studio/date_format.ex:13
 #, elixir-autogen, elixir-format
 msgid "Jul"
 msgstr "juli"
 
-#: lib/barkpark_web/components/studio_components/modals.ex:873
+#: lib/barkpark_web/studio/date_format.ex:12
 #, elixir-autogen, elixir-format
 msgid "Jun"
 msgstr "juni"
@@ -1980,12 +1980,12 @@ msgstr "juni"
 msgid "Link is active. Its address is shown only when the link is created: to share it again, create a new link, and revoke this one if it should stop working."
 msgstr "Lenken er aktiv. Adressen vises bare når lenken lages: for å dele den igjen, lag en ny lenke, og trekk tilbake denne hvis den skal slutte å virke."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:870
+#: lib/barkpark_web/studio/date_format.ex:9
 #, elixir-autogen, elixir-format
 msgid "Mar"
 msgstr "mars"
 
-#: lib/barkpark_web/components/studio_components/modals.ex:872
+#: lib/barkpark_web/studio/date_format.ex:11
 #, elixir-autogen, elixir-format
 msgid "May"
 msgstr "mai"
@@ -2038,12 +2038,12 @@ msgstr "Ingen lenke ennå."
 msgid "Nothing is shared — this scope is private."
 msgstr "Ingenting er delt — dette området er privat."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:878
+#: lib/barkpark_web/studio/date_format.ex:17
 #, elixir-autogen, elixir-format
 msgid "Nov"
 msgstr "nov."
 
-#: lib/barkpark_web/components/studio_components/modals.ex:877
+#: lib/barkpark_web/studio/date_format.ex:16
 #, elixir-autogen, elixir-format
 msgid "Oct"
 msgstr "okt."
@@ -2133,7 +2133,7 @@ msgstr "Område"
 msgid "Search documents"
 msgstr "Søk i dokumenter"
 
-#: lib/barkpark_web/components/studio_components/modals.ex:876
+#: lib/barkpark_web/studio/date_format.ex:15
 #, elixir-autogen, elixir-format
 msgid "Sep"
 msgstr "sep."
@@ -16408,3 +16408,83 @@ msgstr "Send kommentar"
 #, elixir-autogen, elixir-format
 msgid "Failed to send."
 msgstr "Klarte ikke å sende."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries"
+msgstr "Lagrede spørringer"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Save query"
+msgstr "Lagre spørring"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Search queries"
+msgstr "Søk i spørringer"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Saved queries are kept for a signed-in editor."
+msgstr "Lagrede spørringer tas vare på for en innlogget redaktør."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query actions"
+msgstr "Spørringshandlinger"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Load query %{title}"
+msgstr "Last spørring %{title}"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Personal"
+msgstr "Personlig"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Update"
+msgstr "Oppdater"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query saved"
+msgstr "Spørringen er lagret"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query already saved"
+msgstr "Spørringen er allerede lagret"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Error saving query"
+msgstr "Feil ved lagring av spørring"
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Query titles must be %{max} characters or fewer."
+msgstr "Titler på spørringer kan ha maks %{max} tegn."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "You can save up to %{max} queries. Delete a saved query to make room."
+msgstr "Du kan lagre opptil %{max} spørringer. Slett en lagret spørring for å frigjøre plass."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Could not load query. Its dataset is unavailable."
+msgstr "Kunne ikke laste spørringen. Datasettet er utilgjengelig."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "Could not load query. Its perspective is unavailable."
+msgstr "Kunne ikke laste spørringen. Perspektivet er utilgjengelig."
+
+#: lib/barkpark_web/live/studio/desk/vision_saved.ex
+#, elixir-autogen, elixir-format
+msgid "%b %-d, %Y, %H:%M"
+msgstr "%-d. %b %Y kl. %H:%M"

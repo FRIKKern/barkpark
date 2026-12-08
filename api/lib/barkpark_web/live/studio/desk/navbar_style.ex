@@ -7,7 +7,7 @@ defmodule BarkparkWeb.Studio.Desk.NavbarStyle do
     <style>
       #studio-bar.navbar {
         --dk-nav-bg: var(--bark-base-background);
-        --dk-nav-border: var(--bark-base-border);
+        --dk-nav-border: var(--bark-base-input);
         --dk-nav-fg: var(--bark-base-foreground);
         --dk-nav-hover: var(--bark-base-muted-hover);
         --dk-nav-hover-fg: var(--bark-base-foreground);

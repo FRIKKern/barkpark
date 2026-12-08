@@ -87,10 +87,9 @@ defmodule BarkparkWeb.Studio.DeskDocStyleTest do
 
     # Pills (`.group-tabs [role=tab]`), not an underline.
     assert html =~
-             ".dk :is(.dk-edit, .dk-docframe) .bp-tab.is-active { background: var(--dk-selected-fill);"
+             ".dk :is(.dk-edit, .dk-docframe) .bp-tab.is-active { background: var(--bark-base-selected);"
 
-    # Dark values follow the page's theme.
-    assert html =~ ~s(html[data-theme="dark"] .dk .dk-edit {)
+    assert html =~ ".dk .dk-edit { --bg: var(--bark-base-background);"
   end
 
   # LOOKS PR 4. TanStack steps the title by its `.doc-column` (the pane), not by
@@ -121,7 +120,7 @@ defmodule BarkparkWeb.Studio.DeskDocStyleTest do
     html = render(view)
 
     assert html =~
-             ~S|.dk .dk-edit:is([data-desk-save="Save failed"], [data-desk-save="Save cancelled"], [data-desk-conflict]) .dk-edit-footer button.dk-footer-status .save-state { color: var(--dk-warn-fg); font-weight: 500; }|
+             ~S|.dk .dk-edit:is([data-desk-save="Save failed"], [data-desk-save="Save cancelled"], [data-desk-conflict]) .dk-edit-footer button.dk-footer-status .save-state { color: var(--bark-base-warning-text); font-weight: 500; }|
 
     # Only the failed tokens: "Edited" and "Last published" keep the footer's colour.
     assert length(Regex.scan(~r/\.save-state[^{<"]*\{/, html)) == 1
@@ -146,25 +145,21 @@ defmodule BarkparkWeb.Studio.DeskDocStyleTest do
     {:ok, view, _html} = live(c.conn, c.desk)
     html = render(view)
 
-    assert html =~ "border: 0; border-radius: 3px; box-shadow: inset 0 0 0 1px var(--dk-line); }"
+    assert html =~
+             "background: var(--bg); border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: inset 0 0 0 1px var(--bark-base-input); }"
 
     assert html =~
-             ".dk .dk-edit .form-input:hover:not(:focus, :disabled, [readonly]) { box-shadow: inset 0 0 0 1px var(--dk-input-hover-ring); }"
+             ".dk .dk-edit .form-input:hover:not(:focus, :disabled, [readonly]) { box-shadow: inset 0 0 0 1px var(--bark-base-input); }"
 
     assert html =~
-             ".dk .dk-edit .form-input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }"
+             ".dk .dk-edit .form-input:focus { outline: none; box-shadow: inset 0 0 0 1px var(--bark-base-ring-border); }"
 
     assert html =~
-             ~S|.dk .dk-edit button[phx-click="slug-generate"] { box-sizing: border-box; flex: none; height: 35px; padding: 0 12px; border: 0; border-radius: 3px; background: var(--dk-bg-soft);|
+             ~S|.dk .dk-edit button[phx-click="slug-generate"] { box-sizing: border-box; flex: none; height: 35px; padding: 0 12px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-base-muted);|
 
-    # Light and dark values, TanStack's tokens.
-    assert html =~ "--dk-btn2-fg: rgb(78 85 109); --dk-btn2-ring: rgb(230 230 234);"
-    assert html =~ "--dk-btn2-fg: rgb(153 158 179); --dk-btn2-ring: rgb(38 40 55);"
-    # The pane is TanStack's page colour, and focus is its blue, not the Studio's green.
-    assert html =~ "--bg: var(--dk-bg); background: var(--bg);"
-
-    assert html =~
-             ".dk .dk-edit :where(button, a, [role=tab], [tabindex]):focus-visible { outline: 1px solid var(--dk-focus-ring);"
+    assert html =~ "--bg: var(--bark-base-background); background: var(--bg);"
+    assert html =~ "outline: var(--bark-desk-focus-width) solid var(--bark-desk-focus-ink);"
+    assert html =~ "outline-offset: var(--bark-desk-focus-offset);"
   end
 
   # task-19a22bca8affd5fd: a refusal drew "Not saved: <field>" in the success
@@ -178,11 +173,9 @@ defmodule BarkparkWeb.Studio.DeskDocStyleTest do
     # user's save over edits not saved here, as TanStack's caution toast and
     # its `refused` state.
     assert html =~
-             ~S|.dk .dk-edit:is([data-desk-save="Save failed"], [data-desk-save="Save cancelled"], [data-desk-save="Read-only"], [data-desk-conflict]) .editor-actions .save-status { color: var(--dk-warn-fg); font-weight: 500; opacity: 1; }|
+             ~S|.dk .dk-edit:is([data-desk-save="Save failed"], [data-desk-save="Save cancelled"], [data-desk-save="Read-only"], [data-desk-conflict]) .editor-actions .save-status { color: var(--bark-base-warning-text); font-weight: 500; opacity: 1; }|
 
     # TanStack's --warn-fg, light and dark, at the desk level.
-    assert html =~ ~r/\.dk \{ [^}]*--dk-warn-fg: #6b5300;/
-    assert html =~ ~r/html\[data-theme="dark"\] \.dk \{ [^}]*--dk-warn-fg: #f2d36b;/
 
     # Only the refusals: "Saved", and "Updated by another user" taken in by a
     # form with nothing unsaved, keep the Studio's colour.

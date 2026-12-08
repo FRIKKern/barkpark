@@ -260,6 +260,490 @@ export async function selftest() {
     }
   });
 
+  {
+    const stylesheet = "cloud/priv/static/app.css";
+    const layout = "api/lib/barkpark_web/layouts/root.html.heex";
+    const css = (width) => `
+@container bp-ae
+  (max-width: 640px) {
+  .part-o-selftest { max-width: ${width}; }
+}
+@container (max-width: 640px) {
+  .part-o-selftest { max-width: 100%; }
+}
+`;
+    // Append the fixture in the child process so no source file on disk changes.
+    const runWithSource = (file, extra) => {
+      const preload = `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        const read = fs.readFileSync;
+        fs.readFileSync = (path, ...args) => {
+          const source = read(path, ...args);
+          return path === ${JSON.stringify(file)} && args[0] === "utf8"
+            ? source + ${JSON.stringify(extra)} : source;
+        };
+        syncBuiltinESMExports();
+      `;
+      return runGate([], CHECK, ["--import", `data:text/javascript,${encodeURIComponent(preload)}`]);
+    };
+
+    const styleQuery = `
+@container style(--x: "{") and (max-width: 640px) {
+  .part-o-selftest { max-width: 100%; }
+}
+`;
+    for (const [what, extra, declaration, path = stylesheet, sourceDeclaration = declaration] of [
+      ["named and unnamed container breakpoints", css("100%")],
+      ["a declaration in a container body", css("640px"), "max-width: 640px;"],
+      ["a declaration after a quoted @container", `
+.part-o-selftest { content: "@container guide"; max-width: 640px; }
+`, "max-width: 640px;"],
+      ["a declaration after a statement-form @container", `
+.part-o-selftest { @container discarded; max-width: 640px; }
+.part-o-next { max-width: 100%; }
+`, "max-width: 640px;"],
+      ["a container style query with a quoted brace", styleQuery],
+      ["a nested media prelude with comments", `
+@MEDIA ((other({ ; })) and (max-width: 640px)) /* { ; */
+  and (max-width: 720px) {
+  .part-o-selftest { max-width: 100%; }
+}
+`],
+      ["a longer at-keyword", `
+@container-custom (max-width: 650px) {}
+`, "max-width: 650px)"],
+      ["an escaped quote and a comment opener inside a string", String.raw`
+.part-o-selftest {
+  content: '/* can\'t read @container guide';
+  max-width: 651px;
+}
+/* @media (max-width: 640px) { */
+`, "max-width: 651px;"],
+      ["a declaration after an unquoted URL containing a comment opener", String.raw`
+.part-o-image { background-image: url( /icons/*badge\)/*suffix.svg ); }
+.part-o-selftest { max-width: 641px; }
+`, "max-width: 641px;"],
+      ["an unquoted URL nested in a container style query", String.raw`
+@container style(--icon: url(/icons/*badge\).svg)) and (max-width: 641px) {
+  .part-o-selftest { max-width: 642px; }
+}
+`, "max-width: 642px;"],
+      ["escaped responsive at-keywords", String.raw`
+@\63 ontainer (max-width: 641px) {}
+@m\65 dia (max-width: 641px) {}
+@\mEDIA (max-width: 641px) {}
+`],
+      ["CSS-like text inside a quoted string", String.raw`
+.part-o-selftest::before { content: "@media (max-width: 641px)"; }
+.part-o-selftest::after { content: 'it\'s a line-height: 1.25'; }
+`],
+      ["HTML comment markers inside a style block", `
+<!-- <style>.ignored { max-width: 645px; }</style> -->
+<%!-- <style>.ignored { max-width: 646px; }</style> --%>
+<style>
+  <%# a template comment with </style> and max-width: 647px; %>
+  /* example starts with <!-- in HTML */
+  .part-o-selftest { max-width: 641px; }
+  .part-o-selftest::before { content: "-->"; }
+</style>
+`, "max-width: 641px;", layout],
+      ["greater-than signs in style tag attributes", `
+<STYLE
+       data-note="a>b" data-other='c>d'>@container (max-width: 641px) { .part-o-selftest { max-width: 642px; } }</STYLE>
+`, "max-width: 642px;", layout],
+      ["an inline style after template comments", `
+<!-- <div style="max-width: 644px;"> -->
+<%!-- <div style="max-width: 645px;"> --%>
+<div style="max-width: 643px;">Example</div>
+`, "max-width: 643px;", layout],
+      ["an inline style between script strings containing style tags", `
+<script>const openingTag = "<style>";</script>
+<div style="max-width: 641px;">Example</div>
+<script>const closingTag = "</style>";</script>
+`, "max-width: 641px;", layout],
+      ["an inline style between quoted tag attributes containing style tags", `
+<div data-open="<style>"></div>
+<div style="max-width: 642px;">Example</div>
+<div data-close="</style>"></div>
+`, "max-width: 642px;", layout],
+      ["an inline style on a textarea whose body contains a style tag", `
+<textarea style="max-width: 644px;"><style></textarea>
+`, "max-width: 644px;", layout],
+      ["an inline style after a self-closing script", `
+<script src="/fixture.js" />
+<div style="max-width: 647px;">Example</div>
+<script></script>
+`, "max-width: 647px;", layout],
+      ["an inline style after a self-closing style tag", `
+<STYLE />
+<div style="max-width: 647px;">Example</div>
+<style></style>
+`, "max-width: 647px;", layout],
+      ["an inline style after a comparison in a textarea attribute", String.raw`
+<textarea data-state={if @count > 0, do: {:active, "}\""}, else: {:idle, '{'}}>
+  max-width: 649px;
+</textarea>
+<textarea data-state={if @count > 0, do: "active", else: "idle"}
+          style="max-width: 644px;">Example</textarea>
+`, "max-width: 644px;", layout],
+      ["an inline style after a tag-shaped string in a component expression", `
+<.example data-state={if @count > 0, do: {"<style>", "</textarea>"}, else: nil}
+          style='max-width: 644px;'>Example</.example>
+`, "max-width: 644px;", layout],
+      ["an inline style after EEx and HEEx comment delimiters", `
+<textarea
+  <%!-- > %> style="max-width: 649px;" --%>
+  <%= if @count > 0, do: ~s(data-state="active") %>
+  style="max-width: 644px;">font-size: 13px;</textarea>
+`, "max-width: 644px;", layout],
+      ["a CSS comment before the colon in an inline declaration", `
+<div style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a declaration after a CSS comment in an inline style", `
+<div style="/* font-size: 13px; */ max-width: 644px;">Example</div>
+`, "max-width: 644px;", layout],
+      ["a CSS comment before the colon in a HEEx style expression", `
+<div style={"max-width/**/: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a declaration after a CSS comment in a HEEx style expression", `
+<div style={"/* font-size: 13px; */ max-width: 644px;"}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a declaration with an escaped colon in a HEEx style expression", String.raw`
+<div style={"max-width\x3a 644px;"}>Example</div>
+`, "max-width: 644px;", layout, String.raw`max-width\x3a 644px;`],
+      ["declarations separated by an escaped semicolon in a HEEx style expression", String.raw`
+<div style={"max-width: var(--size)\x3b height: 20px;"}>Example</div>
+`, null, layout],
+      ["the source line of an escaped declaration in a multiline style expression", String.raw`
+<div style={if @wide?, do: "\n\n\n\
+  --note: \u{1f642}; \
+  \x6dax-width: 644px;",
+  else: "max-width: var(--size);"}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-width: 644px;`],
+      ["a declaration after an escaped CSS string containing a comment opener", String.raw`
+<div style={"--hint: \"/*\"; max-width: 644px;"}>Example</div>
+`, "max-width: 644px;", layout],
+      ["escaped CSS comment delimiters before a declaration colon", String.raw`
+<div style={"max-width\/\*comment\*\/: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, String.raw`max-width\/\*comment\*\/: 644px;`],
+      ["hex escapes for CSS comment delimiters and whitespace", String.raw`
+<div style={"max-width\x2f\u002a\u{20}\x2a\u{2f}: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, String.raw`max-width\x2f\u002a\u{20}\x2a\u{2f}: 644px;`],
+      ["a declaration after a quoted CSS comment opener in a raw sigil", `
+<div style={~S(--hint: "/*"; max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a declaration name split across concatenated literals", String.raw`
+<div style={"\x6dax-" <> "width: 644px;"}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["a declaration value split across three concatenated literals", String.raw`
+<div style={"max-width: " <> "644" <> "p\x78;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a grouped right-hand concatenation operand", `
+<div style={"max-width: " <> ("644px;")}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a grouped left-hand concatenation operand", `
+<div style={("max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["the source line of a declaration split across nested grouped operands", String.raw`
+<div style={(
+  (
+    "\x6dax-" <> "width: "
+  ) <> # an ignored ) and " and <>
+  (
+    ("644" <> "px;")
+  )
+)}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["a CSS comment split across a grouped concatenation", `
+<div style={"/* " <> ("max-width: 644px;" <> " */")}>Example</div>
+`, null, layout],
+      ["a declaration split across a grouped right-hand operand before a dynamic suffix", `
+<div style={"max-width: " <> ("644px;" <> @suffix)}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a comment split across a grouped right-hand operand before a dynamic suffix", `
+<div style={"/* " <> ("max-width: 644px; */" <> @suffix)}>Example</div>
+`, null, layout],
+      ["a declaration split across a grouped left-hand operand after a dynamic prefix", `
+<div style={(@prefix <> "max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a comment split across a grouped left-hand operand after a dynamic prefix", `
+<div style={(@prefix <> "/* ") <> "max-width: 644px; */"}>Example</div>
+`, null, layout],
+      ["a declaration split across nested groups with a dynamic suffix", `
+<div style={(("max-width: " <> ("644px;" <> @suffix)))}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a declaration from a parenthesized block on the left of concatenation", `
+<div style={(foo(); "max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a declaration from a newline-separated parenthesized block", `
+<div style={(foo()
+  "max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a CSS comment from a parenthesized block on the left of concatenation", `
+<div style={(foo(); "/* ") <> "max-width: 644px; */"}>Example</div>
+`, null, layout],
+      ["a declaration from a parenthesized block on the right of concatenation", `
+<div style={"max-width: " <> (foo(); "644px;")}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a CSS comment from a parenthesized block on the right of concatenation", `
+<div style={"/* " <> (foo(); "max-width: 644px; */")}>Example</div>
+`, null, layout],
+      ["a declaration in an earlier statement of a parenthesized block", `
+<div style={("max-width: 644px;"; "color: red;") <> ""}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a dynamic final statement in a parenthesized block", `
+<div style={"max-width: " <> ("644px;"; dynamic)}>Example</div>
+`, null, layout],
+      ["a declaration from chained parenthesized blocks", `
+<div style={"max-" <> (foo(); "width: ") <> (bar(); "644px;")}>Example</div>
+`, "max-width: 644px;", layout, '"max-"'],
+      ["a declaration from nested parenthesized blocks", `
+<div style={((foo(); "max-") <> (bar(); "width: ")) <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, '"max-"'],
+      ["a parenthesized block with leading and trailing separators", `
+<div style={"max-width: " <> (; foo(); bar(); "644px;";)}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["an empty parenthesized group between concatenated literals", `
+<div style={"max-width: " <> () <> "644px;"}>Example</div>
+`, null, layout],
+      ["parenthesized case branches on either side of concatenation", `
+<div style={(case @wide? do
+  true -> "max-width: "
+  false -> "644px;"
+end) <> "644px;"}>Example</div>
+<div style={"max-width: " <> (case @wide? do
+  true -> "max-width: "
+  false -> "644px;"
+end)}>Example</div>
+`, null, layout],
+      ["a parenthesized block ending with a keyword conditional", `
+<div style={(foo(); if @wide?, do: "644px;", else: "max-width: ") <> "644px;"}>Example</div>
+<div style={"max-width: " <> (foo(); if @wide?, do: "max-width: ", else: "644px;")}>Example</div>
+`, null, layout],
+      ["a call and a disjunction as right-hand operands", `
+<div style={"max-width: " <> helper("644px;")}>Example</div>
+<div style={"max-width: " <> helper.("644px;" <> @suffix)}>Example</div>
+<div style={"max-width: " <> (@a || "644px;")}>Example</div>
+<div style={"max-width: " <> ("644px;" <> @suffix || @a)}>Example</div>
+`, null, layout],
+      ["a pipeline and a case as right-hand operands", `
+<div style={"max-width: " <> ("644px;" <> @suffix |> helper())}>Example</div>
+<div style={"max-width: " <> (case @wide? do
+  true -> "644px;" <> @suffix
+  false -> ""
+end)}>Example</div>
+`, null, layout],
+      ["a mixed concatenation inside a call argument", `
+<div style={helper("max-width: " <> ("644px;" <> @suffix))}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a call without parentheses as a grouped left-hand operand", `
+<div style={(helper @prefix <> "/* ") <> "max-width: 644px; */"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a call before a concatenated style literal", `
+<div style={helper("max-width: ") <> "height: 20px;"}>Example</div>
+<div style={helper.("max-width: ") <> "height: 20px;"}>Example</div>
+<div style={helpers[:style].("max-width: ") <> "height: 20px;"}>Example</div>
+`, null, layout],
+      ["independent branches in a parenthesized conditional", `
+<div style={(if @a, do: "max-width: var(--size)", else: "height: 20px;")}>Example</div>
+`, null, layout],
+      ["a grouped conditional before a concatenated style literal", `
+<div style={(if @wide?, do: "height: 20px;", else: ("max-width: ")) <> "644px;"}>Example</div>
+`, null, layout],
+      ["a concatenation within a grouped conditional branch", `
+<div style={(if @wide?, do: ("max-width: ") <> ("644px;"), else: "height: 20px;")}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a CSS comment split across concatenated literals", `
+<div style={"/* " <> "max-width: 644px; */"}>Example</div>
+`, null, layout],
+      ["a CSS value comment split across concatenated literals", `
+<div style={"max-width: /* " <> "644px */ var(--size);"}>Example</div>
+`, null, layout],
+      ["an interpolation inside a concatenated CSS comment", `
+<div style={"/" <> "* #{"max-width: 644px;"} *" <> "/"}>Example</div>
+`, null, layout],
+      ["a literal value after an interpolation in concatenated CSS", `
+<div style={"max-" <> "width: calc(#{String.trim(" 10% ")} + 644px);"}>Example</div>
+`, "max-width: calc(x + 644px);", layout, '"max-"'],
+      ["the source line of a declaration split across a multiline concatenation", String.raw`
+<div style={
+  ~S|--note: var(--note); | <> # font-size: 13px;
+  "\x6dax-" <>
+  ~s"""
+  width: 644px;
+  """
+}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["a grouped concatenation with newlines before and after the operator", `
+<div style={(
+  "max-width: " # continued below
+  <>
+  ("644px;")
+)}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
+      ["an opaque operand between concatenated style literals", `
+<div style={"max-width: " <> @value <> "; height: 20px;"}>Example</div>
+`, null, layout],
+      ["the source line of a declaration after an opaque operand", `
+<div style={"max-width: " <> @value <> "20px; " <>
+  "line-height: 1.25;"}>Example</div>
+`, "line-height: 1.25;", layout],
+      ["a declaration beside an unrelated if branch", `
+<div style={if @wide?, do: "max-width: var(--size)", else: "height: 20px;"}>Example</div>
+`, null, layout],
+      ["a concatenated declaration before the next case clause", `
+<div style={case @wide? do
+  true -> "max-width: " <> "644px;"
+  false -> ""
+end}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
+      ["a concatenated CSS comment before the next case clause", `
+<div style={case @wide? do
+  true -> "/* " <> "max-width: 644px; */"
+  false -> ""
+end}>Example</div>
+`, null, layout],
+      ["a concatenated declaration after a statement in a parenthesized block", `
+<div style={(
+  width = @width
+  "max-width: " <> "644px;"
+)}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
+      ["a concatenated sigil after a statement with a trailing comment", `
+<div style={(
+  width = @width # Use the default below.
+  ~S(max-width: ) <> "644px;"
+)}>Example</div>
+`, "max-width: 644px;", layout, "~S(max-width: )"],
+      ["a concatenated declaration on the right of a with generator", `
+<div style={with width <- "max-width: " <> "644px;", do: width}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
+      ["the source line of a declaration in a case branch", `
+<div style={case @mode do
+  :wide -> "max-width: var(--size)"
+  :tall -> "height: 20px;"
+  _ -> "font-size: 13px;"
+end}>Example</div>
+`, "font-size: 13px;", layout],
+      ["independent cond branches and boolean operands", `
+<div style={cond do
+  @wide? -> "max-width: var(--size)"
+  true -> "height: 20px;"
+end}>Example</div>
+<div style={"max-width: var(--size)" || "height: 20px;"}>Example</div>
+<div style={"max-width: var(--size)" && "height: 20px;"}>Example</div>
+`, null, layout],
+      ["a CSS escaped quote in a raw sigil", String.raw`
+<div style={~S(--hint: "\"/*"; max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a declaration after an escaped closing parenthesis in a raw sigil", String.raw`
+<div style={~S(background-image: url(/icon\); max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a colon escape kept literal in a raw sigil", String.raw`
+<div style={~S(max-width\x3a 644px;)}>Example</div>
+`, null, layout],
+      ["an Elixir line comment before a style literal", `
+<div style={
+  # font-size: 13px;
+  "max-width: 644px;"
+}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an Elixir line comment in a non-style attribute", `
+<div data-x={
+  # font-size: 13px;
+  @x
+}></div>
+`, null, layout],
+      ["an Elixir line comment inside a style interpolation after escapes", String.raw`
+<div style={"--hint: \u0022/*\u{22}; #{
+  # font-size: 13px;
+  "max-width: 644px;"
+}"}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an interpolation inside an escaped CSS string", String.raw`
+<div style={~s(--hint: \"#{"font-size: 13px;"}\"; max-width: 644px;)}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an inline style after an escaped brace in a sigil", String.raw`
+<div data-note={~s(\{)} style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["an inline style after a backslash in a quoted HTML attribute", String.raw`
+<div data-a="foo\" style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["an inline style after character literals, a line comment, and a predicate", String.raw`
+<div data-note={{?\{, ?\}, ?\", ?#, ?}, # an ignored } and "
+                 @active?}} style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["an inline style after raw and interpolated sigils", `
+<div data-note={{~S|#{ {|, ~s[#{inspect({"]", "{"})}], ~C<"{>, ~R/{/, ~w'{', ~s{{}, ~s"{"}}
+     style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["CSS comments in multiple literals in a HEEx style expression", `
+<div style={if @wide?, do: ~s(max-width/**/: 644px;),
+                  else: '/* line-height: 1.25; */'}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a multiline CSS comment through HEEx string interpolation", `
+<div style={"/* #{elem({byte_size("*/"), byte_size("{")}, 0)}
+   font-size: 13px; */ max-width/**/: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["CSS comments in a style heredoc and in a literal inside its interpolation", `
+<div style={"""
+  /* font-size: 13px; */
+  #{"/* line-height: 1.25; */ max-width/**/: 644px;"}
+  """}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a CSS comment in a raw sigil heredoc", `
+<div style={~S'''
+  /* #{ font-size: 13px; */
+  max-width/**/: 644px;
+  '''}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a declaration after an escaped double-quote raw heredoc delimiter", String.raw`
+<div style={~S"""
+  --note: \"""/*"; max-width: 644px;
+  """}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a declaration after an escaped single-quote raw heredoc delimiter", String.raw`
+<div style={~S'''
+  --note: \'''/*'; max-width: 644px;
+  '''}>Example</div>
+`, "max-width: 644px;", layout],
+      ["a multiline CSS comment in a single-quoted style attribute", `
+<div style='/* font-size: 13px;
+  a second comment line */ max-width: 644px;'>Example</div>
+`, "max-width: 644px;", layout],
+      ["CSS-like example text in one HTML text node", `
+<code>/* font-size: 13px; */</code>
+`, null, layout],
+      ["an inline declaration between text nodes with comment markers", `
+<div>/*</div>
+<div style="max-width: 648px;"></div>
+<div>*/</div>
+`, "max-width: 648px;", layout],
+    ]) {
+      check(`Part O: ${what}`, () => {
+        const file = join(REPO_ROOT, path);
+        const r = runWithSource(file, extra);
+        ran(r, what);
+        if (!declaration) {
+          if (r.status !== 0) {
+            throw new Error(`${what} should leave the count unchanged (exit ${r.status}):\n${r.stderr}`);
+          }
+          return compare(r, new Map(), what, false);
+        }
+
+        const failure = r.stderr.split("\n").find((line) => line.startsWith(`  Part O FAIL: ${path} GREW `));
+        const fileLines = readFileSync(file, "utf8").split("\n").length;
+        const line = fileLines + extra.split("\n").findIndex((line) => line.includes(sourceDeclaration));
+        const location = `first literal past the baseline: ${path}:${line}: ${declaration.replace(/;$/, "")}\n`;
+        if (r.status !== 1 || !failure?.includes(" (+1).") || !r.stderr.includes(location)) {
+          throw new Error(`${what} should grow the count by 1 and report ${location.trim()} (exit ${r.status}):\n${r.stderr}`);
+        }
+        return compare(r, new Map([["O", failure]]), what, false);
+      });
+    }
+  }
+
   // ── one arm per injectable Part, derived — add a Part, add its hook, done ───
   for (const p of covered) {
     check(`Part ${p} fails: the gate reds, Part ${p} answers for its own ok, and every other Part keeps all of its own`, () => {

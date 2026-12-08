@@ -138,7 +138,7 @@
     },
     "nouns": {
       "type": "array",
-      "description": "All nouns the caller may see, projected through the SAME default-deny allow-list as commands (existence-hiding: an anonymous caller learns zero admin noun names). Noun `name` is intentionally a free string with NO enum — new plugins add nouns additively.",
+      "description": "Nouns for commands the caller may see, plus plugins that advertise workspace enablement to authorized readers. Noun names are open strings.",
       "items": {
         "$ref": "#/$defs/noun"
       }

@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.DeskPaneSharedReadTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
+  alias BarkparkWeb.ObjectRichText
   alias BarkparkWeb.Studio.Desk.LiveRefresh
   alias BarkparkWeb.Studio.Desk.PaneComponent
 
@@ -81,10 +82,14 @@ defmodule BarkparkWeb.Studio.DeskPaneSharedReadTest do
     # The fault is gone; Retry on the pane that read.
     Application.delete_env(:barkpark, PaneComponent)
     view |> element(~s([data-pane-index="2"] button[phx-click="retry"])) |> render_click()
-    render_async(view, 5_000)
 
+    # Retry queues a component update before the read starts, and its result is
+    # sent to the other panes in separate updates.
     for index <- 2..4 do
-      assert has_element?(view, ~s([data-pane-index="#{index}"] dd), "About Alpha")
+      assert ObjectRichText.eventually(fn ->
+               has_element?(view, ~s([data-pane-index="#{index}"] dd), "About Alpha")
+             end)
+
       refute has_element?(view, ~s([data-pane-index="#{index}"] [role="alert"]))
     end
   end

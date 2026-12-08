@@ -12,6 +12,7 @@ import type {
   Dataset,
 } from './tenancy'
 import type { ImageRef, ImageUrlOptions } from './image-url'
+import type { BarkifactsClient } from './barkifacts'
 import type { ListenOptions } from './listen'
 import type { WebhookEventKind } from './webhook'
 
@@ -1465,6 +1466,8 @@ export interface TransactionBuilder {
 export interface BarkparkClient {
   /** The frozen config this client was built from. */
   readonly config: Readonly<BarkparkClientConfig>
+  /** Publish and read Barkifacts in the configured workspace and project. */
+  readonly barkifacts: BarkifactsClient
   /** Return a new client with the given config fields merged over the current ones. */
   withConfig(patch: Partial<BarkparkClientConfig>): BarkparkClient
   /** Fetch a single document by type + id. Returns `null` on 404. Pass

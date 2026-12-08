@@ -116,6 +116,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
 
   describe "the stylesheet" do
     @css BarkparkWeb.Studio.Desk.NavbarStyle.sheet(%{}) |> rendered_to_string()
+    @pane_css BarkparkWeb.Studio.Desk.Style.sheet(%{barkui_loaded?: true}) |> rendered_to_string()
 
     defp rule(selector) do
       # Every rule with exactly this selector (the tokens and the look are two).
@@ -134,6 +135,17 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
       assert @css =~ "--bark-corner: 0px;"
       assert @css =~ "outline-offset: 2px;"
       refute @css =~ ".studio-shell:has(.dk)"
+    end
+
+    test "Desk panes keep their stepped corners and offset keyboard focus" do
+      assert @pane_css =~ "html:has(#desk-panes) { --bark-corner: 0px; --bark-knit: notch; }"
+      assert @pane_css =~ "@supports (corner-shape: notch)"
+      assert @pane_css =~ ~s(#desk-panes [data-corner="stitch"] { --bark-corner: 2px; })
+      assert @pane_css =~ "--bark-desk-focus-width: 2px;"
+      assert @pane_css =~ "--bark-desk-focus-offset: 2px;"
+      assert @pane_css =~ "--bark-desk-focus-width: 3px;"
+      assert @pane_css =~ "--bark-desk-focus-offset: 3px;"
+      refute @pane_css =~ ".studio-bar.navbar"
     end
 
     test "under 900 px the text tabs give way to their copies in More, also on touch" do
