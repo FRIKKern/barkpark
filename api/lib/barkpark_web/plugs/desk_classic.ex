@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
 
   import Plug.Conn
 
+  alias BarkparkWeb.Plugs.{OptionalSessionToken, ResolveProject, ResolveWorkspace}
   alias BarkparkWeb.Studio.DeskDefault
 
   @impl true
@@ -27,18 +28,38 @@ defmodule BarkparkWeb.Plugs.DeskClassic do
   @impl true
   def call(%Plug.Conn{method: "GET", private: %{head_request?: true}} = conn, _opts), do: conn
 
-  def call(%Plug.Conn{method: "GET"} = conn, _opts) do
+  def call(%Plug.Conn{method: "GET"} = conn, opts) do
     conn = fetch_query_params(conn)
-    workspace = conn.assigns[:current_workspace]
 
     case conn.query_params["classic"] do
-      "1" -> set(conn, workspace)
-      "0" -> clear(conn, workspace)
-      _ -> conn
+      toggle when toggle in ["1", "0"] ->
+        conn
+        |> resolve_project_scope(opts)
+        |> apply_toggle(toggle)
+
+      _ ->
+        conn
     end
   end
 
   def call(conn, _opts), do: conn
+
+  # The project-level admin pages resolve scope at LiveView mount. Resolve it
+  # here on toggle requests so the preference can be saved before the mount.
+  defp resolve_project_scope(conn, resolve_project_scope: true) do
+    conn =
+      conn
+      |> OptionalSessionToken.call([])
+      |> ResolveWorkspace.call(allow_anonymous_default: :studio_demo)
+
+    if conn.halted, do: conn, else: ResolveProject.call(conn, [])
+  end
+
+  defp resolve_project_scope(conn, _opts), do: conn
+
+  defp apply_toggle(%Plug.Conn{halted: true} = conn, _toggle), do: conn
+  defp apply_toggle(conn, "1"), do: set(conn, conn.assigns[:current_workspace])
+  defp apply_toggle(conn, "0"), do: clear(conn, conn.assigns[:current_workspace])
 
   defp set(conn, workspace) do
     key = DeskDefault.classic_key()

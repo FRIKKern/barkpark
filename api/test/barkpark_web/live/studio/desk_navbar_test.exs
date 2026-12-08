@@ -148,6 +148,17 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
       refute @pane_css =~ ".studio-bar.navbar"
     end
 
+    test "disabled navbar buttons stay at full opacity after LiveView acknowledges a click" do
+      assert rule("#studio-bar.navbar .btn:disabled") =~ "opacity: 1;"
+    end
+
+    test "the sibling scope switcher uses full-contrast ink for its pending chevron" do
+      assert rule(
+               ~s|#studio-bar.navbar .scope-title:is(.phx-click-loading, [aria-busy="true"]) .scope-title-caret|
+             ) =~
+               "color: var(--dk-nav-fg);"
+    end
+
     test "under 900 px the text tabs give way to their copies in More, also on touch" do
       hide = rule(".studio-bar.navbar .dk-nav-more-list .dk-nav-item.dk-nav-narrow")
       assert hide =~ "display: none;"

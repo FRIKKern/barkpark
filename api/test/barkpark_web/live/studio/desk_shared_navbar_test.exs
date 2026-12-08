@@ -94,9 +94,36 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     assert href_for(html, "Structure") == studio
   end
 
-  @tag :requires_plugins
-  test "Desk and the seven sibling routes share the navbar on direct loads and in both directions",
-       %{conn: conn, prefix: prefix, studio: studio} do
+  for page <- ["settings", "chat"] do
+    @tag :requires_plugins
+    test "a Classic choice on #{page} is saved and the next sibling links to Classic",
+         %{conn: conn, prefix: prefix, studio: studio, workspace: workspace} do
+      enable_chat()
+
+      workspace =
+        workspace
+        |> Ecto.Changeset.change(settings: Map.put(workspace.settings, "desk_default", true))
+        |> Repo.update!()
+
+      page = prefix <> "/studio/" <> unquote(page)
+      res = get(conn, page <> "?keep=a%20b&structure=desk&classic=1&keep=c+d")
+
+      assert redirected_to(res) == page <> "?keep=a%20b&keep=c+d"
+      assert DeskDefault.classic?(get_session(res), workspace)
+
+      classic_conn = recycle(res)
+      {:ok, _view, html} = live(classic_conn, redirected_to(res))
+      assert href_for(html, "Structure") == studio
+      {:ok, _sibling, html} = live(classic_conn, studio <> "/media")
+      assert href_for(html, "Structure") == studio
+
+      res = get(classic_conn, page <> "?classic=0")
+      assert redirected_to(res) == page
+      refute DeskDefault.classic?(get_session(res), workspace)
+    end
+  end
+
+  defp enable_chat do
     previous = Application.get_env(:barkpark, :claude_chat)
     demo = Application.fetch_env!(:barkpark, :public_demo_studio)
     Application.put_env(:barkpark, :claude_chat, enabled: true, command: {"cat", []})
@@ -110,6 +137,12 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
         do: Application.put_env(:barkpark, :claude_chat, previous),
         else: Application.delete_env(:barkpark, :claude_chat)
     end)
+  end
+
+  @tag :requires_plugins
+  test "Desk and the seven sibling routes share the navbar on direct loads and in both directions",
+       %{conn: conn, prefix: prefix, studio: studio} do
+    enable_chat()
 
     desk = studio <> "/_desk"
     {:ok, _view, desk_html} = live(conn, desk <> "?perspective=published")
