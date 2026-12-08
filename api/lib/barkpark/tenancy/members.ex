@@ -364,9 +364,10 @@ defmodule Barkpark.Tenancy.Members do
   @spec accept_invitation(binary(), binary()) :: {:ok, member_row()} | {:error, term()}
   def accept_invitation(user_id, invitation_id) do
     Repo.transaction(fn ->
-      # Seat creation can lock the user. Do it before deleting the invitation
-      # so a hard deprovision can cascade in the same order.
-      with %Invitation{user_id: ^user_id} = i <- get_invitation(invitation_id),
+      # Match restore and hard deprovision before touching invitations or seats.
+      with uid when is_binary(uid) <- Repo.uuid_or_nil(user_id),
+           true <- Accounts.lock_user_for_reference(uid),
+           %Invitation{user_id: ^uid} = i <- get_invitation(invitation_id),
            {:ok, membership} <- accept_seat(i),
            {:ok, _} <- Repo.delete(i) do
         membership
@@ -465,6 +466,7 @@ defmodule Barkpark.Tenancy.Members do
            Repo.transaction(fn ->
              # Keep the audit lock ahead of the seat lock, including when
              # approval or directory sync updates seats in a larger transaction.
+             lock_workspace_table_for_seats!()
              Audit.lock_chain!(ws)
              change_role(ws, type, principal_id, role, opts)
            end),
@@ -517,6 +519,17 @@ defmodule Barkpark.Tenancy.Members do
   def audit_role_change(%Membership{} = seat, role, opts) do
     {actor_type, actor_id} = role_audit_actor(opts[:actor], opts[:audit_actor])
 
+    metadata = %{
+      "principal_type" => seat.principal_type,
+      "from_role" => seat.role,
+      "to_role" => role
+    }
+
+    metadata =
+      if org_id = opts[:organization_id],
+        do: Map.put(metadata, "organization_id", org_id),
+        else: metadata
+
     with {:ok, event} <-
            Audit.emit(%{
              category: "membership",
@@ -525,11 +538,7 @@ defmodule Barkpark.Tenancy.Members do
              actor_type: actor_type,
              actor_id: actor_id,
              workspace_id: seat.workspace_id,
-             metadata: %{
-               "principal_type" => seat.principal_type,
-               "from_role" => seat.role,
-               "to_role" => role
-             }
+             metadata: metadata
            }) do
       {:ok, event.id}
     end
@@ -553,25 +562,37 @@ defmodule Barkpark.Tenancy.Members do
           {:ok, member_row()} | {:error, atom()}
   def remove_member(workspace_id, %{type: type, id: principal_id}, opts \\ [])
       when is_binary(workspace_id) do
-    case TenancyAuth.membership(principal_id, workspace_id, type) do
-      nil ->
-        {:error, :not_found}
+    with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
+         {:ok, result} <-
+           Repo.transaction(fn ->
+             lock_workspace_table_for_seats!()
+             Audit.lock_chain!(ws)
 
-      %Membership{role: @owner_role} = membership ->
-        cond do
-          role_ceiling(opts[:actor], workspace_id, @owner_role, nil) != :ok ->
-            {:error, :owner_required}
-
-          last_owner?(membership) ->
-            {:error, :last_owner}
-
-          true ->
-            delete_membership(membership)
-        end
-
-      %Membership{} = membership ->
-        delete_membership(membership)
+             with %Membership{} = seat <- lock_role_seat(ws, type, principal_id),
+                  :ok <- role_ceiling(opts[:actor], ws, seat.role, nil),
+                  false <- demotes_last_owner?(seat, nil) do
+               delete_with_pending_requests(seat)
+             else
+               nil -> {:error, :not_found}
+               true -> {:error, :last_owner}
+               {:error, _} = error -> error
+             end
+           end),
+         {:ok, deleted} <- result do
+      announce_seats_changed(deleted.workspace_id)
+      {:ok, decorate_one(deleted)}
+    else
+      nil -> {:error, :not_found}
+      {:error, %Ecto.Changeset{}} -> {:error, :delete_failed}
+      {:error, _} = error -> error
     end
+  end
+
+  @doc "Acquire the workspace relation lock before audit chains and seat relations."
+  @spec lock_workspace_table_for_seats!() :: :ok
+  def lock_workspace_table_for_seats! do
+    Repo.query!("LOCK TABLE public.workspaces IN ROW SHARE MODE", [])
+    :ok
   end
 
   @doc "After locking the candidate audit chains, lock the workspaces still in the organization."
@@ -822,27 +843,20 @@ defmodule Barkpark.Tenancy.Members do
 
   # ── internals ──────────────────────────────────────────────────────────────
 
-  defp delete_membership(%Membership{} = membership) do
-    case delete_with_pending_requests(membership) do
+  defp delete_with_pending_requests(membership) do
+    case Repo.delete(membership) do
       {:ok, deleted} ->
-        announce_seats_changed(deleted.workspace_id)
-        {:ok, decorate_one(deleted)}
+        if membership.principal_type == "user" do
+          {:ok, _} =
+            AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
+        end
 
-      {:error, _changeset} ->
-        {:error, :delete_failed}
+        {:ok, deleted}
+
+      {:error, changeset} ->
+        Repo.rollback(changeset)
     end
   end
-
-  defp delete_with_pending_requests(%Membership{principal_type: "user"} = membership) do
-    Repo.transact(fn ->
-      {:ok, _closed_count} =
-        AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
-
-      Repo.delete(membership)
-    end)
-  end
-
-  defp delete_with_pending_requests(membership), do: Repo.delete(membership)
 
   @doc """
   Tell every open LiveView mounted in `workspace_id` that its seat roster

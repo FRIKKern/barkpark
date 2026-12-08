@@ -8,7 +8,7 @@ defmodule Barkpark.Webhooks.AuditWebhooksTest do
   import Ecto.Query
   import Barkpark.AccountsFixtures
 
-  alias Barkpark.{Audit, Repo, Scim, Tenancy, Webhooks}
+  alias Barkpark.{Audit, Repo, Scim, Sso, Tenancy, Webhooks}
   alias Barkpark.Audit.Event
   alias Barkpark.Scim.Group
   alias Barkpark.Tenancy.Auth
@@ -206,6 +206,56 @@ defmodule Barkpark.Webhooks.AuditWebhooksTest do
                Repo.all(from d in Barkpark.Webhooks.Delivery, where: d.endpoint_id == ^wh.id)
 
       refute_received {:delivered, _, _}
+    end
+
+    for provider <- [:scim, :oidc] do
+      @provider provider
+
+      test "#{provider} role transitions reach the organization audit feed and scoped webhook", %{
+        org: org
+      } do
+        {:ok, workspace} = Tenancy.create_workspace(%{slug: "org-role-hook", name: "Directory"})
+        {:ok, workspace} = Tenancy.assign_workspace_to_organization(workspace, org.id)
+        user = register_user("org-role-hook@example.com")
+        {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+
+        wh =
+          sub(%{
+            "audit_categories" => ["membership"],
+            "audit_actions" => ["role_changed"],
+            "organization_id" => org.id
+          })
+
+        case @provider do
+          :scim ->
+            group =
+              Repo.insert!(%Group{
+                organization_id: org.id,
+                display_name: "Admins",
+                role_name: "admin"
+              })
+
+            assert {:ok, 1} = Scim.add_group_member(org, group, user.id)
+
+          :oidc ->
+            assert 1 = Sso.set_org_member_role(org.id, user.id, "admin")
+        end
+
+        feed = Enum.filter(Audit.recent_for_org(org.id), &(&1.action == "role_changed"))
+        delivery = Repo.one(from d in Barkpark.Webhooks.Delivery, where: d.endpoint_id == ^wh.id)
+
+        assert {[%{id: id, subject: subject, actor_type: actor, workspace_id: ws}],
+                %{status: "ok"}} =
+                 {feed, delivery}
+
+        assert {subject, actor, ws} == {user.id, Atom.to_string(@provider), workspace.id}
+        assert_receive {:delivered, "https://sink.example/hook", body}
+
+        assert %{"id" => ^id, "organization_id" => org_id, "action" => "role_changed"} =
+                 Jason.decode!(body)
+
+        assert org_id == org.id
+      end
     end
 
     test "only the role change that survives a SQL savepoint rollback fires a webhook", %{

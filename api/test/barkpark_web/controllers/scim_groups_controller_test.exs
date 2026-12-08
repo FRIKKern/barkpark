@@ -144,12 +144,14 @@ defmodule BarkparkWeb.ScimGroupsControllerTest do
       end
 
       assert grant.metadata == %{
+               "organization_id" => org.id,
                "principal_type" => "user",
                "from_role" => "member",
                "to_role" => "reviewer"
              }
 
       assert revoke.metadata == %{
+               "organization_id" => org.id,
                "principal_type" => "user",
                "from_role" => "reviewer",
                "to_role" => "member"

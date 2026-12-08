@@ -369,9 +369,16 @@ defmodule Barkpark.Accounts.Privacy do
     end
   end
 
-  defp do_erase(%User{} = user) do
-    # SCIM takes this lock before revoking sessions or deleting memberships.
+  defp do_erase(%User{id: user_id}) do
+    # Restore takes users before workspace tables. Keep the global audit lock
+    # ahead of the user row, as in SCIM deprovision and account reclaim.
+    Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
     Audit.lock_chain!(nil)
+
+    # A request replacement locks the user before deleting its stale request.
+    user =
+      Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE") ||
+        Repo.rollback(:not_found)
 
     {sessions, _} =
       Repo.delete_all(from s in UserSession, where: s.user_id == ^user.id)

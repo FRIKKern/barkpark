@@ -256,6 +256,8 @@ defmodule Barkpark.Sso do
       when is_binary(org_id) and is_binary(user_id) and is_binary(role) do
     {:ok, count} =
       Repo.transaction(fn ->
+        Tenancy.Members.lock_workspace_table_for_seats!()
+
         candidates =
           Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
 
@@ -301,7 +303,10 @@ defmodule Barkpark.Sso do
       )
 
     Enum.each(seats, fn seat ->
-      case Tenancy.Members.audit_role_change(seat, role, audit_actor: {"oidc", org_id}) do
+      case Tenancy.Members.audit_role_change(seat, role,
+             audit_actor: {"oidc", org_id},
+             organization_id: org_id
+           ) do
         {:ok, _} -> :ok
         {:error, reason} -> Repo.rollback(reason)
       end

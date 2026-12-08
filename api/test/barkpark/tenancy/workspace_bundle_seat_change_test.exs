@@ -18,7 +18,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
   import Barkpark.TenancyFixtures
   import Ecto.Query, only: [from: 2]
 
-  alias Barkpark.{Accounts, Auth, Tenancy}
+  alias Barkpark.{Accounts, Audit, Auth, Tenancy}
   alias Barkpark.Tenancy.{AccessRequests, Members, Membership, Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.WorkspaceBundle
@@ -151,6 +151,30 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
   for mode <- [:observe, :operator] do
     @mode mode
 
+    test "#{mode}: merge restore audits a role change once and skips unchanged seats" do
+      f = fixture()
+      seat = %{type: :user, id: f.u.id}
+      assert {:ok, _} = Members.update_role(f.ws.id, seat, "member")
+
+      for _ <- 1..2 do
+        assert {:ok, _} = WorkspaceBundle.import_bundle(f.bundle, opts(@mode, f))
+        assert seat_role(f) == "viewer"
+      end
+
+      changes =
+        for %{action: "role_changed", subject: subject} = event <-
+              Audit.list_for_workspace(f.ws.id),
+            subject == f.u.id,
+            do: event
+
+      assert [restored, _previous] = changes
+
+      assert %{actor_type: "system", metadata: %{"from_role" => "member", "to_role" => "viewer"}} =
+               restored
+
+      assert :ok = Audit.verify_chain(f.ws.id)
+    end
+
     test "#{mode}: every seat a merge import writes gets a new stamp" do
       f = fixture()
       before = stamps(f.ws.id)
@@ -163,6 +187,38 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
       for {id, stamp} <- before,
           do: assert(later[id] not in [nil, stamp], "seat #{id} kept its stamp")
     end
+  end
+
+  test "merge restore appends after a restored audit tail ahead of the local sequence" do
+    f = fixture()
+
+    {:ok, event} =
+      Audit.emit(%{category: "membership", action: "fixture_checkpoint", workspace_id: f.ws.id})
+
+    {:ok, bundle} = WorkspaceBundle.export(f.ws.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+    audit = member(manifest, "audit_events")
+    id_column = Enum.find_index(audit["columns"], &(&1 == "id"))
+    restored_id = event.id + 100
+
+    audit_dump =
+      dumps["audit_events"]
+      |> String.split("\t")
+      |> List.replace_at(id_column, Integer.to_string(restored_id))
+      |> Enum.join("\t")
+
+    bundle = repack(manifest, %{dumps | "audit_events" => audit_dump})
+    drop_audit_rows!(f.ws.id)
+
+    TenancyAuth.membership(f.u, f.ws.id)
+    |> Ecto.Changeset.change(role: "member")
+    |> Repo.update!()
+
+    assert {:ok, _} = WorkspaceBundle.import_bundle(bundle, mode: :merge)
+    assert [change, %{id: ^restored_id}] = Audit.list_for_workspace(f.ws.id)
+    assert change.action == "role_changed"
+    assert change.id > restored_id
+    assert :ok = Audit.verify_chain(f.ws.id)
   end
 
   test "clean: every seat a restore writes gets a new stamp" do

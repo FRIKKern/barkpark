@@ -460,6 +460,7 @@ defmodule Barkpark.Tenancy.AccessRequests do
       # dropping member-table FKs (including workspace_access_requests). Lock
       # users first so approval/denial and restore serialize on users.
       Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+      Members.lock_workspace_table_for_seats!()
 
       # SCIM deprovision also locks the workspace chain before pending requests.
       Audit.lock_chains!([ws | other_chains])

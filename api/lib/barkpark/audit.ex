@@ -370,6 +370,15 @@ defmodule Barkpark.Audit do
     :ok
   end
 
+  @doc "Try to take the transaction's audit-chain lock without waiting."
+  @spec try_lock_chain(String.t() | nil) :: boolean()
+  def try_lock_chain(workspace_id) do
+    %{rows: [[locked?]]} =
+      Repo.query!("SELECT pg_try_advisory_xact_lock($1::bigint)", [lock_key(workspace_id)])
+
+    locked?
+  end
+
   @doc """
   Lock several audit chains inside an open transaction. Take the shared
   global and Default key first when needed, then take other workspace keys

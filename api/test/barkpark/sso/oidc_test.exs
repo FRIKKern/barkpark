@@ -847,6 +847,7 @@ defmodule Barkpark.Sso.OidcTest do
       assert event.actor_id == org.id
 
       assert event.metadata == %{
+               "organization_id" => org.id,
                "principal_type" => "user",
                "from_role" => "owner",
                "to_role" => "member"

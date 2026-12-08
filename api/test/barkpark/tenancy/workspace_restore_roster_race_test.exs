@@ -1,0 +1,367 @@
+defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
+  use ExUnit.Case, async: false
+
+  import Barkpark.AccountsFixtures
+
+  alias Barkpark.{Accounts, Audit, Repo, Scim, Sso, Tenancy, Unboxed}
+  alias Barkpark.Accounts.Privacy
+  alias Barkpark.Scim.Group
+  alias Barkpark.Tenancy.{AccessRequests, Auth, Invitation, Members, Workspace, WorkspaceBundle}
+  alias Barkpark.Tenancy.WorkspaceBundle.Archive
+
+  setup do
+    Barkpark.DeletedWorkspaceResidue.purge_on_exit()
+    slug = "restore-roster-#{System.unique_integer([:positive])}"
+
+    {org, workspace, user} =
+      Unboxed.run(fn ->
+        {:ok, org} = Tenancy.create_organization(%{slug: slug, name: slug})
+        {:ok, workspace} = Tenancy.create_workspace(%{slug: slug, name: slug})
+        {:ok, workspace} = Tenancy.assign_workspace_to_organization(workspace, org.id)
+        {org, workspace, register_user("#{slug}@example.com")}
+      end)
+
+    on_exit(fn ->
+      Unboxed.run(fn ->
+        {:ok, _} = Tenancy.delete_workspace(workspace)
+        Repo.delete!(org)
+        Repo.delete!(Accounts.get_user(user.id))
+      end)
+    end)
+
+    %{org: org, workspace: workspace, user: user}
+  end
+
+  for provider <- [:scim, :oidc] do
+    @provider provider
+
+    test "#{provider} sync can finish while partial restore waits in the FK pass", %{
+      org: org,
+      workspace: workspace,
+      user: user
+    } do
+      Unboxed.run(fn ->
+        group =
+          Repo.insert!(%Group{
+            organization_id: org.id,
+            display_name: "Admins",
+            role_name: "admin"
+          })
+
+        bundle = partial_bundle(workspace, ["workspace_memberships"])
+        # Restore has no rows to upsert. It still drops the seat FK and takes
+        # both relation locks, even though this is a partial bundle.
+        {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+
+        sync = fn ->
+          case @provider do
+            :scim -> Scim.add_group_member(org, group, user.id)
+            :oidc -> {:ok, Sso.set_org_member_role(org.id, user.id, "admin")}
+          end
+        end
+
+        restore = fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end
+
+        {synced, restored} =
+          race(
+            &(String.contains?(&1, ~s(FROM "workspaces")) and String.ends_with?(&1, "FOR SHARE")),
+            sync,
+            restore,
+            &fk_pass_wait?/1
+          )
+
+        assert {:ok, 1} = synced
+        assert {:ok, %{attempts: 1}} = restored
+
+        # Also start sync after the FK has actually been dropped and before
+        # Restore has left the FK pass.
+        {restored, synced} = race(&drops_seat_fk?/1, restore, sync)
+        assert {:ok, %{attempts: 1}} = restored
+        assert {:ok, _} = synced
+        assert Auth.membership(user, workspace.id).role == "admin"
+      end)
+    end
+  end
+
+  test "a seat merge retries when the audit-chain holder still needs the workspace table", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+      bundle = partial_bundle(workspace, ["workspace_memberships"])
+      supervisor = start_supervised!(Task.Supervisor)
+      ref = make_ref()
+
+      :ok =
+        :telemetry.attach(
+          ref,
+          [:barkpark, :workspace_bundle, :import, :lock_refused],
+          fn _, %{attempt: attempt}, %{code: code}, parent ->
+            send(parent, {ref, attempt, code})
+
+            receive do
+              {^ref, :retry} -> :ok
+            after
+              5_000 -> flunk("the audit holder did not release its lock")
+            end
+          end,
+          self()
+        )
+
+      try do
+        {:ok, restore} =
+          Repo.transaction(fn ->
+            Audit.lock_chain!(workspace.id)
+
+            restore =
+              Task.Supervisor.async_nolink(supervisor, fn ->
+                Unboxed.run(fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end)
+              end)
+
+            assert_receive {^ref, 1, "ddl_lock_not_available"}, 5_000
+            assert Repo.get!(Workspace, workspace.id)
+            restore
+          end)
+
+        send(restore.pid, {ref, :retry})
+        assert {:ok, %{attempts: 2}} = Task.await(restore, 15_000)
+      after
+        :telemetry.detach(ref)
+      end
+    end)
+  end
+
+  test "invitation acceptance and restore serialize before touching invitations", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      invitation =
+        Repo.insert!(%Invitation{workspace_id: workspace.id, user_id: user.id, role: "member"})
+
+      bundle = partial_bundle(workspace, ["workspace_invitations"])
+
+      {restore, accept} =
+        race(
+          &users_table_lock?/1,
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          fn -> Members.accept_invitation(user.id, invitation.id) end
+        )
+
+      assert {:ok, %{attempts: 1}} = restore
+      assert {:ok, %{role: "member"}} = accept
+      refute Repo.get(Invitation, invitation.id)
+    end)
+  end
+
+  test "erasure and restore serialize before touching memberships or requests", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      assert {:ok, _} = AccessRequests.request(user, workspace.slug, nil)
+      {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+      bundle = partial_bundle(workspace, ["workspace_memberships", "workspace_access_requests"])
+
+      {restore, erasure} =
+        race(
+          &users_table_lock?/1,
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          fn -> Privacy.erase_subject(user) end
+        )
+
+      assert {:ok, %{attempts: 1}} = restore
+      assert {:ok, %{memberships_deleted: 1, access_requests_deleted: 1}} = erasure
+      refute Auth.membership(user, workspace.id)
+      assert AccessRequests.list_for_user(user.id) == []
+    end)
+  end
+
+  test "erasure holds the user before deleting a request that is being replaced", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      {:ok, seat} = Auth.create_membership(workspace.id, user.id, "contributor", "user")
+      assert {:ok, %{id: request_id}} = AccessRequests.request(user, workspace.slug, nil, "admin")
+      Repo.update!(Ecto.Changeset.change(seat, role: "member"))
+
+      {erasure, replacement} =
+        race(
+          &String.starts_with?(&1, ~s(DELETE FROM "workspace_access_requests")),
+          fn -> Privacy.erase_subject(user) end,
+          fn -> AccessRequests.request(user, workspace.slug, nil, "admin") end
+        )
+
+      assert {:ok, %{access_requests_deleted: 1}} = erasure
+      assert {:ok, %{id: replacement_id}} = replacement
+      assert request_id != replacement_id
+    end)
+  end
+
+  test "roster removal cannot remove the last owner while SCIM demotes the other", %{
+    org: org,
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      other = register_user("#{workspace.slug}-second@example.com")
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(other) end) end)
+
+      for owner <- [user, other],
+          do: assert({:ok, _} = Auth.create_membership(workspace.id, owner.id, "owner", "user"))
+
+      group =
+        Repo.insert!(%Group{organization_id: org.id, display_name: "Owners", role_name: "owner"})
+
+      {demotion, removal} =
+        race(
+          &String.starts_with?(&1, ~s(UPDATE "workspace_memberships")),
+          fn -> Scim.remove_group_member(org, group, user.id) end,
+          fn -> Members.remove_member(workspace.id, %{type: :user, id: other.id}) end,
+          fn _pid -> :ok end,
+          allow_completion: true
+        )
+
+      assert {:ok, 1} = demotion
+      assert removal == {:error, :last_owner}
+      assert Auth.membership(other, workspace.id).role == "owner"
+    end)
+  end
+
+  defp partial_bundle(workspace, members) do
+    {:ok, bundle} = WorkspaceBundle.export(workspace.id)
+    {manifest, dumps} = Archive.unpack(bundle)
+    tables = ["workspaces" | members]
+
+    pack(
+      Map.update!(manifest, "tables", &Enum.filter(&1, fn t -> t["name"] in tables end)),
+      Map.take(dumps, tables)
+    )
+  end
+
+  defp pack(manifest, dumps) do
+    dir = Archive.spill_dir()
+
+    files =
+      Map.new(dumps, fn {table, body} ->
+        path = Archive.spill_path(dir, table)
+        File.write!(path, body)
+        {table, path}
+      end)
+
+    path = Archive.pack(manifest, files, dir: dir)
+
+    try do
+      File.read!(path)
+    after
+      File.rm(path)
+    end
+  end
+
+  defp race(pause?, first, second, on_wait \\ fn _pid -> :ok end, opts \\ []) do
+    parent = self()
+    trace = make_ref()
+    first_pid = backend_pid()
+    supervisor = start_supervised!({Task.Supervisor, []}, id: trace)
+
+    contender =
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        Unboxed.run(fn ->
+          send(parent, {trace, :backend, backend_pid()})
+
+          receive do
+            {^trace, :start} -> :ok
+          after
+            5_000 -> flunk("the first transaction never reached its pause point")
+          end
+
+          try do
+            second.()
+          after
+            send(parent, {trace, :completed})
+          end
+        end)
+      end)
+
+    assert_receive {^trace, :backend, second_pid}, 5_000
+    assert second_pid != first_pid
+
+    :ok =
+      :telemetry.attach(
+        trace,
+        [:barkpark, :repo, :query],
+        fn _, _, metadata, _ ->
+          case metadata.result do
+            {:error, %Postgrex.Error{postgres: %{pg_code: "40P01"}}} ->
+              send(parent, {trace, :deadlock, metadata.query})
+
+            _ ->
+              :ok
+          end
+
+          if self() == parent and pause?.(metadata.query) and !Process.get(trace) do
+            Process.put(trace, true)
+            send(contender.pid, {trace, :start})
+            deadline = System.monotonic_time(:millisecond) + 5_000
+            wait = await_blocked(trace, first_pid, second_pid, deadline)
+            send(parent, {trace, :wait, wait, if(wait == :blocked, do: on_wait.(second_pid))})
+          end
+        end,
+        nil
+      )
+
+    try do
+      result = first.()
+      assert_received {^trace, :wait, wait, check}
+
+      assert (wait == :blocked and check == :ok) or
+               (wait == :completed and opts[:allow_completion])
+
+      other = Task.await(contender, 15_000)
+      refute_received {^trace, :deadlock, _}
+      {result, other}
+    after
+      :telemetry.detach(trace)
+      Process.delete(trace)
+    end
+  end
+
+  defp await_blocked(trace, first, second, deadline) do
+    receive do
+      {^trace, :completed} -> :completed
+    after
+      0 ->
+        %{rows: [[blocked]]} =
+          Repo.query!("SELECT $1::int = ANY(pg_blocking_pids($2::int))", [first, second])
+
+        cond do
+          blocked ->
+            :blocked
+
+          System.monotonic_time(:millisecond) >= deadline ->
+            :timeout
+
+          true ->
+            Process.sleep(10)
+            await_blocked(trace, first, second, deadline)
+        end
+    end
+  end
+
+  defp backend_pid, do: Repo.query!("SELECT pg_backend_pid()").rows |> hd() |> hd()
+
+  defp users_table_lock?(query), do: query == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"
+
+  defp fk_pass_wait?(pid) do
+    %{rows: [[query]]} = Repo.query!("SELECT query FROM pg_stat_activity WHERE pid = $1", [pid])
+
+    if drops_seat_fk?(query) or query == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE",
+      do: :ok,
+      else: {:unexpected_restore_query, query}
+  end
+
+  defp drops_seat_fk?(query),
+    do: String.starts_with?(query, ~s(ALTER TABLE public."workspace_memberships" DROP CONSTRAINT))
+end

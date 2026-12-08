@@ -145,9 +145,9 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   def import!(state, entry, dumps, mode, import_member)
 
   def import!({:unconfined, staged}, %{"name" => "workspace_memberships"} = entry, dumps, mode, _) do
-    written = Rows.restore_seats!(entry, staged, mode)
+    result = Rows.restore_seats!(entry, staged, mode)
     release!(dumps["workspace_memberships"])
-    written
+    result
   end
 
   def import!({:unconfined, _}, entry, dumps, mode, import_member),
@@ -158,18 +158,18 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
 
     cond do
       is_nil(state) ->
-        import_member.(entry, dump, mode)
+        {import_member.(entry, dump, mode), []}
 
       state.enforce? and table in @observe_tables ->
-        release!(dump)
+        {release!(dump), []}
 
       entry["row_count"] == 0 ->
-        release!(dump)
+        {release!(dump), []}
 
       true ->
-        n = Rows.import_member!(entry, dump, mode, state)
+        result = Rows.import_member!(entry, dump, mode, state)
         release!(dump)
-        n
+        result
     end
   end
 

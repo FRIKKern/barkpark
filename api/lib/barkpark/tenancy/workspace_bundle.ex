@@ -272,6 +272,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
   }
 
   alias Barkpark.Tenancy.WorkspaceBundle.{DefaultSeat, ImportConfinement, Janitor, LocalOnly}
+  alias Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows
 
   @type stats :: %{
           tables: %{optional(String.t()) => non_neg_integer()},
@@ -813,24 +814,33 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # A background reader holding AccessShareLock on a member table can
         # block this DDL while the import holds locks that the reader needs.
         with_ddl_lock_timeout(:drop_member_fks, fn ->
+          # The membership FK drops lock the child and then its parent.
+          # Take the parent up front to match directory sync's order.
+          Repo.query!("LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE", [])
+
+          # An audit holder may still need a workspace lock. Retry the whole
+          # import before writing rows if the chain is busy.
+          if mode == :merge and not Rows.try_lock_role_audit(manifest) do
+            raise lock_error("ddl_lock_not_available", :drop_member_fks, 1, true)
+          end
+
           drop_member_fks!(member_fks)
           LocalOnly.disable_user_triggers!(live, &alter_user_triggers!/2)
         end)
 
-        stats =
-          manifest["tables"]
-          |> Enum.reduce({%{}, 0}, fn entry, {acc, total} ->
-            n = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
+        {tables, total, role_changes} =
+          Enum.reduce(manifest["tables"], {%{}, 0, []}, fn entry, {acc, total, changes} ->
+            {n, seat_changes} = LocalOnly.import!(confined, entry, dumps, mode, &import_member/3)
             # ROW-COPY TIME, deliberately: see
             # assert_no_foreign_blob_path_collision!/3 for why a push-time
             # refusal reproduces the very state it is meant to prevent.
             assert_no_foreign_blob_path_collision!(entry["name"], n, manifest)
-            {Map.put(acc, entry["name"], n), total + n}
+            {Map.put(acc, entry["name"], n), total + n, changes ++ seat_changes}
           end)
-          |> then(fn {tables, total} ->
-            # The manifest rides back out: provenance needs no second unpack.
-            %{tables: tables, total_rows: total, manifest: manifest}
-          end)
+
+        # The manifest rides back out: provenance needs no second unpack.
+        stats =
+          %{tables: tables, total_rows: total, manifest: manifest}
           |> LocalOnly.settle!(confined, manifest)
 
         with_ddl_lock_timeout(:restore_member_fks, fn ->
@@ -856,9 +866,10 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         # already wrote — see DefaultSeat.settle!/2.
         DefaultSeat.settle!(manifest, adopted)
 
-        # LAST, and deliberately AFTER restore_member_fks!/1: the grant is the
-        # only row this transaction writes through Ecto rather than COPY, and
-        # writing it with the member FKs live means Postgres validates it
+        # Append to the chain after all imported audit rows have landed.
+        Rows.audit_role_changes!(role_changes, Map.get(tables, "audit_events", 0))
+
+        # Write the grant with the member FKs live so Postgres validates it
         # against the workspace the import just landed. Written INSIDE the
         # transaction, so anything that fails after this point takes the grant
         # down with it — a failed import grants nothing.

@@ -85,7 +85,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.LocalOnly do
   @doc "Skip local-only tables and pass other members to the import hook."
   def import!(confined, %{"name" => table} = entry, dumps, mode, import_member) do
     if table in @tables do
-      release!(Map.get(dumps, table, ""))
+      {release!(Map.get(dumps, table, "")), []}
     else
       ImportConfinement.import!(confined, entry, dumps, mode, import_member)
     end

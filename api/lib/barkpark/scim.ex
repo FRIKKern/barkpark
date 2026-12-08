@@ -216,6 +216,7 @@ defmodule Barkpark.Scim do
       # the global audit chain, which reads the default workspace.
       if hard_requested, do: Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
 
+      Members.lock_workspace_table_for_seats!()
       candidates = workspace_ids(org)
 
       # Group sync and access-request decisions lock audit chains before seats
@@ -569,6 +570,7 @@ defmodule Barkpark.Scim do
           {:ok, term()} | {:error, term()}
   def group_transaction(%Organization{} = org, fun) do
     Repo.transact(fn ->
+      Members.lock_workspace_table_for_seats!()
       candidate_ids = workspace_ids(org)
       Audit.lock_chains!([nil | candidate_ids])
 
@@ -789,6 +791,7 @@ defmodule Barkpark.Scim do
       # Group sync needs the write result without reading users after writing the seat.
       case Members.update_role(ws_id, principal, role_name,
              audit_actor: {"scim", org.id},
+             organization_id: org.id,
              return: :membership
            ) do
         {:ok, _} -> {:cont, {:ok, n + 1}}
