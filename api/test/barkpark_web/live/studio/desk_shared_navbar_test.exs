@@ -140,7 +140,7 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
   end
 
   @tag :requires_plugins
-  test "Desk and the seven sibling routes share the navbar on direct loads and in both directions",
+  test "the shared navbar keeps Published when visiting sibling routes and returning to Desk",
        %{conn: conn, prefix: prefix, studio: studio} do
     enable_chat()
 
@@ -163,10 +163,9 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
 
       href = href_for(desk_html, label)
       assert URI.parse(href).path == path
-      refute Map.has_key?(URI.decode_query(URI.parse(href).query || ""), "perspective")
 
       {:ok, view, sibling_html} = live(conn, href)
-      assert_nav(sibling_html, label)
+      assert_nav(sibling_html, label, :published)
       assert labels(sibling_html) == expected
 
       refute has_element?(
@@ -175,16 +174,68 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
              )
 
       refute has_element?(view, "#studio-bar .dk-new-doc-open, .dk-toasts")
-      assert href_for(sibling_html, "Structure") == desk
+      assert href_for(sibling_html, "Structure") == desk <> "?perspective=published"
 
-      {:ok, _back, back_html} = live(conn, href_for(sibling_html, "Structure"))
-      assert_nav(back_html, "Structure")
+      assert has_element?(
+               view,
+               ~s(.dk-nav a[aria-label="Vision"][href="#{desk}/_tools/vision?perspective=published"])
+             )
+
+      if label == "chat" do
+        assert has_element?(
+                 view,
+                 ~s([data-test-id="return-to-scope"][href="#{desk}?perspective=published"])
+               )
+
+        html = view |> element("aside a[data-phx-link=patch]", "New") |> render_click()
+        assert href_for(html, "Structure") == desk <> "?perspective=published"
+      end
+
+      {:ok, back, back_html} = live(conn, href_for(sibling_html, "Structure"))
+      assert_nav(back_html, "Structure", :published)
+      assert has_element?(back, ".perspective-label", "Published")
     end
 
     {:ok, classic, classic_html} = live(conn, studio)
     assert has_element?(classic, "#studio-bar [data-test-id=try-desk]")
     refute has_element?(classic, "#studio-bar .dk-nav, #dk-nav-more")
     assert labels(classic_html) == expected
+  end
+
+  @tag :requires_plugins
+  test "Projects and All tasks keep the Published return to Desk", %{
+    conn: conn,
+    prefix: prefix,
+    studio: studio
+  } do
+    desk = studio <> "/_desk"
+    {:ok, _desk, html} = live(conn, desk <> "?perspective=published")
+
+    projects = href_for(html, "Projects")
+    assert URI.parse(projects).path == prefix <> "/admin/projects"
+
+    {:ok, board, html} = live(conn, projects)
+    assert href_for(html, "Structure") == desk <> "?perspective=published"
+
+    assert has_element?(
+             board,
+             ~s(.dk-nav a[aria-label="Vision"][href="#{desk}/_tools/vision?perspective=published"])
+           )
+
+    html = render_click(board, "clear-filters", %{})
+    assert href_for(html, "Structure") == desk <> "?perspective=published"
+
+    [list_path] =
+      html
+      |> LazyHTML.from_document()
+      |> LazyHTML.query("[data-role=list-link]")
+      |> LazyHTML.attribute("href")
+
+    {:ok, list, html} = live(conn, list_path)
+    assert href_for(html, "Structure") == desk <> "?perspective=published"
+
+    html = render_click(list, "toggle-no-parent", %{})
+    assert href_for(html, "Structure") == desk <> "?perspective=published"
   end
 
   test "project-level Settings links preserve a non-default Desk dataset",
@@ -198,11 +249,12 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
 
     assert URI.decode_query(URI.parse(settings).query) == %{
              "dataset" => "review",
+             "perspective" => "published",
              "structure" => "desk"
            }
 
     {:ok, _settings, html} = live(conn, settings)
-    assert href_for(html, "Structure") == desk
+    assert href_for(html, "Structure") == desk <> "?perspective=published"
     assert URI.parse(href_for(html, "Media")).path == prefix <> "/d/review/studio/media"
   end
 
@@ -262,7 +314,7 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     assert has_element?(view, ~s(#dk-nav-more a[data-desk-tool][href="/studio/example-tool"]))
   end
 
-  defp assert_nav(html, active, perspective \\ :drafts) do
+  defp assert_nav(html, active, perspective) do
     doc = LazyHTML.from_document(html)
 
     [bar] = doc |> LazyHTML.query("nav#studio-bar.navbar") |> Enum.to_list()

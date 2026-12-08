@@ -34,8 +34,12 @@ defmodule BarkparkWeb.StudioRedirectController do
     dataset = params["dataset"]
     path = Map.get(params, "path", [])
 
-    case scoped_studio_target(conn, dataset, path) do
-      {:ok, target} -> redirect(conn, to: with_query(target, conn.query_string))
+    with {:ok, path} <- scoped_studio_target(conn, dataset, path),
+         {:ok, target} <- DeskDefault.safe_local_target(path, conn.query_string) do
+      # Phoenix checks the entire redirect URL for path characters. The path
+      # and raw query have each been validated for their own URL component.
+      redirect(conn, external: target)
+    else
       :error -> redirect(conn, to: "/login")
     end
   end

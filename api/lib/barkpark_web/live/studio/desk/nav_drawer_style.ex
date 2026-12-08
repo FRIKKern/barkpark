@@ -36,7 +36,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawerStyle do
       .studio-bar.navbar .perspective-menu .dot { margin: 0 12px 0 6px; }
       .studio-bar.navbar .perspective-menu .dk-menu-item[aria-checked="true"] { background: var(--dk-selected); color: var(--dk-on-selected); }
       .studio-bar.navbar .perspective-menu .dk-menu-item[aria-checked="true"]::after { content: none; }
-      .studio-bar.navbar:has(.perspective[data-perspective="published"]) .perspective-picker { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dk-published) 45%, var(--dk-nav-bg)); background: color-mix(in srgb, var(--dk-published) 10%, var(--dk-nav-bg)); }
+      .studio-bar.navbar:has(.perspective[data-perspective="published"]) .perspective-picker { background: color-mix(in srgb, var(--dk-published) 10%, var(--dk-nav-bg)); }
       .studio-bar.navbar .nav-drawer-wrap { display: none; background: none; }
       .studio-bar.navbar .nav-drawer { box-sizing: border-box; position: fixed; inset: 0 auto 0 0; width: min(280px, calc(100vw - 48px)); height: 100%; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-popover-shadow); font-size: 13px; font-weight: 500; }
       .studio-bar.navbar .nav-drawer[open] { display: flex; flex-direction: column; }

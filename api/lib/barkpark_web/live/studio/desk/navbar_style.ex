@@ -243,7 +243,11 @@ defmodule BarkparkWeb.Studio.Desk.NavbarStyle do
         color: var(--dk-nav-fg);
         cursor: progress;
       }
-      #studio-bar.navbar .btn:disabled { opacity: 1; }
+      #studio-bar.navbar .btn:disabled {
+        opacity: 1;
+        background: var(--dk-nav-bg);
+        transition: none;
+      }
       #studio-bar.navbar .scope-title:is(.phx-click-loading, [aria-busy="true"]) .scope-title-caret {
         color: var(--dk-nav-fg);
       }

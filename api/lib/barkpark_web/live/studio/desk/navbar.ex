@@ -15,7 +15,8 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
-  alias BarkparkWeb.Studio.Desk.Panes
+  alias BarkparkWeb.Studio.Desk.{Panes, PerspectivePicker}
+  alias BarkparkWeb.Studio.ReturnTo
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.StudioComponents.Nav
 
@@ -30,7 +31,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
 
   attr :desk_uri, :string,
     default: nil,
-    doc: "the page's URL: the desk's tools keep its perspective"
+    doc: "the page's URL, whose perspective follows Studio navigation"
 
   def tabs(assigns) do
     {main, more} = split(assigns)
@@ -107,6 +108,20 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
 
   def desk_base(_assigns, _dataset), do: nil
 
+  @doc "Carry the Desk context over a sibling page's own navigation."
+  def keep_context(target, %URI{query: query}) when is_binary(query) do
+    context = query |> URI.decode_query() |> Map.take(~w(dataset perspective structure))
+
+    if map_size(context) == 0 do
+      target
+    else
+      separator = if String.contains?(target, "?"), do: "&", else: "?"
+      target <> separator <> URI.encode_query(context)
+    end
+  end
+
+  def keep_context(target, _uri), do: target
+
   @doc "Resolve the visible tabs and the More menu, in display order."
   @spec split(map()) :: {[map()], [map()]}
   def split(assigns) do
@@ -119,6 +134,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       )
 
     desk_base = assigns[:desk_base]
+    published? = Panes.perspective(assigns[:desk_uri]) == :published
 
     structure_href =
       if desk_base && assigns[:desk_mode] in [:default_desk, :explicit_desk],
@@ -138,6 +154,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       assigns
       |> Map.put(:desk_tools?, assigns[:admin?] == true and is_binary(desk_base))
       |> Nav.top_menu_tabs()
+      |> Enum.map(&scope_projects(&1, assigns[:scope_prefix], published?))
       |> Enum.map(&view(&1, in_bar, assigns[:current_path]))
 
     on_tool? = on_vision? or Enum.any?(tabs, &(&1.desk_tool? and &1.active))
@@ -165,13 +182,31 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
         main
       end
 
-    {Enum.map(main, &with_context(&1, assigns)), Enum.map(more, &with_context(&1, assigns))}
+    {Enum.map(main, &with_context(&1, assigns, published?)),
+     Enum.map(more, &with_context(&1, assigns, published?))}
   end
 
-  defp with_context(%{disabled: true} = tab, _assigns), do: tab
+  # Published opens the workspace's Projects console, which can return to this Desk.
+  defp scope_projects(%{path: "/admin/projects"} = tab, "/w/" <> _ = prefix, true) do
+    path = prefix <> tab.path
+    %{tab | path: path, active_when: path}
+  end
 
-  defp with_context(tab, assigns) do
-    uri = URI.parse(tab.href)
+  defp scope_projects(tab, _prefix, _published?), do: tab
+
+  defp with_context(%{disabled: true} = tab, _assigns, _published?), do: tab
+
+  defp with_context(tab, assigns, published?) do
+    case URI.parse(tab.href) do
+      %URI{scheme: nil, host: nil, path: "/" <> _} = uri ->
+        local_context(tab, uri, assigns, published?)
+
+      _ ->
+        tab
+    end
+  end
+
+  defp local_context(tab, uri, assigns, published?) do
     prefix = assigns[:scope_prefix] || ""
     dataset = assigns.dataset
     desk_base = assigns[:desk_base]
@@ -183,14 +218,22 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
     # These project-level routes have no dataset segment. Carry a selection
     # other than the default so returning to Structure opens the same desk.
     query =
-      if uri.path in [prefix <> "/studio/settings", prefix <> "/studio/chat"] and
+      if uri.path in [
+           prefix <> "/studio/settings",
+           prefix <> "/studio/chat",
+           prefix <> "/admin/projects"
+         ] and
            dataset != Content.default_dataset() do
         Map.put(URI.decode_query(uri.query || ""), "dataset", dataset)
       end
 
     query =
-      if desk_link? and Panes.perspective(assigns[:desk_uri]) == :published do
-        Map.put(query || URI.decode_query(uri.query || ""), "perspective", "published")
+      if published? do
+        (query || URI.decode_query(uri.query || ""))
+        |> Map.put("perspective", "published")
+        |> Map.replace_lazy("return_to", fn path ->
+          if ReturnTo.valid?(path), do: PerspectivePicker.href(path, :published), else: path
+        end)
       else
         query
       end
@@ -205,7 +248,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
         query
       end
 
-    if is_map(query) and is_nil(uri.host) and is_nil(uri.scheme) do
+    if is_map(query) do
       %{tab | href: URI.to_string(%{uri | query: URI.encode_query(query)})}
     else
       tab

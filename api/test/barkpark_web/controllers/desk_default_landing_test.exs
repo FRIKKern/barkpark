@@ -78,15 +78,15 @@ defmodule BarkparkWeb.DeskDefaultLandingTest do
                ctx.studio <> "/post/p1"
     end
 
-    test "/studio/:dataset passes the Classic choice to the scoped Studio before applying the default",
+    test "/studio/:dataset passes the Classic choice and printable query through the scoped hop",
          ctx do
       {admin, _} = seated(ctx, "admin")
-      raw_query = "classic=1&structure=desk&keep=a%20b"
+      raw_query = "classic=1&structure=desk&label=chapter/%09notes&keep=a%20b"
       flat = get(admin, "/studio/production?" <> raw_query)
       assert redirected_to(flat) == ctx.studio <> "?" <> raw_query
 
       scoped = get(recycle(flat), redirected_to(flat))
-      assert redirected_to(scoped) == ctx.studio <> "?keep=a%20b"
+      assert redirected_to(scoped) == ctx.studio <> "?label=chapter/%09notes&keep=a%20b"
       assert BarkparkWeb.Studio.DeskDefault.classic?(get_session(scoped), ctx.ws)
 
       classic = get(recycle(scoped), redirected_to(scoped))

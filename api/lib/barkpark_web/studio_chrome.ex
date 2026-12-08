@@ -135,6 +135,11 @@ defmodule BarkparkWeb.StudioChrome do
     BarkparkWeb.Studio.ChatLive
   ]
 
+  @scoped_tasks_views [
+    Barkpark.Plugins.Tasks.Web.BoardLive,
+    Barkpark.Plugins.Tasks.Web.ListLive
+  ]
+
   # `open_scope/2`'s single answer to every failed dataset pick — see the note
   # above that function for why it is ONE sentence (no existence oracle).
   @scope_open_refusal "Could not open that scope — it does not exist, or you do not have access to it"
@@ -222,7 +227,7 @@ defmodule BarkparkWeb.StudioChrome do
           BarkparkWeb.LiveAuth.ops_access?(s.assigns[:api_token], s.assigns[:current_user])
         end)
       end)
-      |> assign(:desk_chrome?, socket.view in @desk_nav_views)
+      |> assign(:desk_chrome?, desk_chrome?(socket, params))
       |> assign_new(:current_path, fn -> nil end)
       |> assign_new(:create_open, fn -> nil end)
       |> assign_new(:scope_menu, fn -> nil end)
@@ -292,6 +297,7 @@ defmodule BarkparkWeb.StudioChrome do
      socket
      |> assign(:current_path, normalize_path(parsed.path))
      |> assign(:current_uri, parsed)
+     |> assign(:desk_chrome?, desk_chrome?(socket, params))
      |> assign(
        :desk_classic?,
        desk_classic?(
@@ -316,8 +322,17 @@ defmodule BarkparkWeb.StudioChrome do
      )}
   end
 
+  defp desk_chrome?(%{view: @studio_live}, %{"path" => ["graph", _id], "structure" => "desk"}),
+    do: true
+
+  defp desk_chrome?(%{view: view}, %{"perspective" => "published"} = params)
+       when view in @scoped_tasks_views,
+       do: scope_prefix_from(params) != ""
+
+  defp desk_chrome?(socket, _params), do: socket.view in @desk_nav_views
+
   defp assign_desk_nav(%{assigns: %{desk_chrome?: true} = assigns} = socket, params, uri) do
-    # Settings and Chat have project-level URLs. Use their URL's selected
+    # Settings, Chat and Projects have project-level URLs. Use their URL's selected
     # dataset for navigation even when the view uses its own mount dataset.
     dataset = chrome_dataset(assigns[:api_token], params)
     desk_base = Navbar.desk_base(assigns, dataset)

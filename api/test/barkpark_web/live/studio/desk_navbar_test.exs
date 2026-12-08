@@ -149,7 +149,10 @@ defmodule BarkparkWeb.Studio.DeskNavbarTest do
     end
 
     test "disabled navbar buttons stay at full opacity after LiveView acknowledges a click" do
-      assert rule("#studio-bar.navbar .btn:disabled") =~ "opacity: 1;"
+      disabled = rule("#studio-bar.navbar .btn:disabled")
+      assert disabled =~ "opacity: 1;"
+      assert disabled =~ "background: var(--dk-nav-bg);"
+      assert disabled =~ "transition: none;"
     end
 
     test "the sibling scope switcher uses full-contrast ink for its pending chevron" do
