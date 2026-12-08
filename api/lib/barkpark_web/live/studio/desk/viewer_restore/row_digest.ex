@@ -465,8 +465,12 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowDigest do
 
   defp collect_stripped_value_leaves(raw_v, path, salt, domain, skip_children?, acc) do
     cond do
-      is_map(raw_v) and map_size(raw_v) > 0 ->
-        collect_restricted_leaves(raw_v, %{}, path, salt, domain, skip_children?, acc)
+      is_map(raw_v) ->
+        # Every omitted map contributes its path and the leaves it still contains.
+        # This keeps the digest the same when an earlier clamp removed some or all
+        # of its children before a later clamp removes the map itself.
+        leaves = [leaf_hmac(salt, domain, path, %{}) | acc]
+        collect_restricted_leaves(raw_v, %{}, path, salt, domain, skip_children?, leaves)
 
       is_list(raw_v) and raw_v != [] ->
         raw_v
