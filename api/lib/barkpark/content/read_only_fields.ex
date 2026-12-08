@@ -37,7 +37,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
   WHAT IT DOES NOT COVER. Plugin code that writes through `Content` directly
   (the ticket thread, form ingestion) never reaches these doors, so the server
   keeps setting the fields it owns. API checks cover top-level fields. Desk
-  checks also walk nested fields in stored objects and array members.
+  checks also walk stored objects, array members and declared rich text blocks.
   """
 
   alias Barkpark.Content
@@ -46,6 +46,9 @@ defmodule Barkpark.Content.ReadOnlyFields do
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.FieldVisibility
   alias Barkpark.Content.Forms
+  alias Barkpark.Content.RichTextFormat
+  alias Barkpark.Content.Validation
+  alias Barkpark.PortableDoc.BodyWalk
 
   @doc """
   `:ok`, or `{:error, {:read_only_fields, names}}` naming every readOnly field
@@ -130,7 +133,45 @@ defmodule Barkpark.Content.ReadOnlyFields do
   end
 
   defp child_changes(%{"type" => "arrayOf", "of" => members}, before, after_write, root, path) do
-    compare_members(members, before, after_write, root, path)
+    key = fn item, index ->
+      item = map_or_empty(item)
+      {item_key(item["_key"], index), item["_type"]}
+    end
+
+    compare_members(before, after_write, key, fn a, b ->
+      members
+      |> member_fields(a || b)
+      |> Enum.flat_map(&field_changes(&1, a, b, map_or_empty(a), root, path))
+    end)
+  end
+
+  defp child_changes(%{"type" => "richText"} = field, before, after_write, root, path) do
+    case Validation.object_block_types(field) do
+      objects when map_size(objects) == 0 ->
+        []
+
+      objects ->
+        blocks = fn value ->
+          BodyWalk.collect(rich_text_blocks(value), fn node ->
+            case Map.fetch(objects, RichTextFormat.node_type(field, node)) do
+              {:ok, fields} -> [{node, fields}]
+              :error -> []
+            end
+          end)
+        end
+
+        format = RichTextFormat.format(field)
+
+        key = fn {node, _fields}, index ->
+          id = rich_text_block_id(format, node)
+          {item_key(id, index), RichTextFormat.node_type(field, node)}
+        end
+
+        compare_members(blocks.(before), blocks.(after_write), key, fn a, b ->
+          {_node, fields} = a || b
+          desk_changes(fields, block_value(a), block_value(b), root, path)
+        end)
+    end
   end
 
   defp child_changes(%{"fields" => fields}, before, after_write, root, path)
@@ -142,9 +183,9 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   # A keyed item can move without changing its fields. Keep duplicate keys in
   # separate occurrences and compare unkeyed legacy items by position.
-  defp compare_members(members, before, after_write, root, path) do
-    before = indexed_members(before)
-    after_write = indexed_members(after_write)
+  defp compare_members(before, after_write, key, compare) do
+    before = indexed_members(before, key)
+    after_write = indexed_members(after_write, key)
 
     (Map.keys(before) ++ Map.keys(after_write))
     |> Enum.uniq()
@@ -156,29 +197,35 @@ defmodule Barkpark.Content.ReadOnlyFields do
         old ++ List.duplicate(nil, max(length(new) - length(old), 0)),
         new ++ List.duplicate(nil, max(length(old) - length(new), 0))
       )
-      |> Enum.flat_map(fn {a, b} ->
-        members
-        |> member_fields(a || b)
-        |> Enum.flat_map(&field_changes(&1, a, b, map_or_empty(a), root, path))
-      end)
+      |> Enum.flat_map(fn {a, b} -> compare.(a, b) end)
     end)
   end
 
-  defp indexed_members(items) when is_list(items) do
+  defp indexed_members(items, key) when is_list(items) do
     items
     |> Enum.with_index()
-    |> Enum.group_by(
-      fn {item, index} ->
-        case item do
-          %{"_key" => key} when is_binary(key) -> {key, item["_type"]}
-          _ -> {index, map_or_empty(item)["_type"]}
-        end
-      end,
-      &elem(&1, 0)
-    )
+    |> Enum.group_by(fn {item, index} -> key.(item, index) end, &elem(&1, 0))
   end
 
-  defp indexed_members(_), do: %{}
+  defp indexed_members(_, _), do: %{}
+
+  defp item_key(key, _index) when is_binary(key), do: key
+  defp item_key(_key, index), do: index
+
+  defp rich_text_blocks(%{"blocks" => blocks}) when is_list(blocks), do: blocks
+  defp rich_text_blocks(blocks) when is_list(blocks), do: blocks
+  defp rich_text_blocks(_), do: []
+
+  defp rich_text_block_id(:portable_doc, node), do: node["id"]
+  defp rich_text_block_id(:portable_text, node), do: node["_key"]
+
+  defp rich_text_block_id(:legacy, %{"_type" => type} = node) when is_binary(type) and type != "",
+    do: node["_key"]
+
+  defp rich_text_block_id(:legacy, node), do: node["id"]
+
+  defp block_value({node, _fields}), do: node
+  defp block_value(nil), do: nil
 
   defp member_fields(%{} = member, _item), do: [member]
   defp member_fields([%{} = member], _item), do: [member]

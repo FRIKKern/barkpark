@@ -122,6 +122,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
           :root,
           :actor,
           :write_authz,
+          :caller_context,
           :writable?
         ])
       )
@@ -206,7 +207,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
 
   # Only the keys this update carries: an update without them moves nothing.
   defp scope_moved?(had, given) do
-    Enum.any?([:dataset, :workspace_id, :project_id], fn key ->
+    Enum.any?([:dataset, :workspace_id, :project_id, :caller_context], fn key ->
       Map.has_key?(given, key) and Map.get(had, key) != Map.fetch!(given, key)
     end)
   end
@@ -216,7 +217,8 @@ defmodule BarkparkWeb.Studio.Desk.TasksPanel do
       dataset: socket.assigns.dataset,
       workspace_id: socket.assigns.workspace_id,
       project_id: socket.assigns[:project_id],
-      target: socket.assigns.target
+      target: socket.assigns.target,
+      caller_context: socket.assigns[:caller_context]
     ]
   end
 

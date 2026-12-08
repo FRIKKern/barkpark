@@ -34,7 +34,6 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
 
   alias Barkpark.Content.Document
   alias Barkpark.Content.DraftId
-  alias Barkpark.Content.Scope
   alias Barkpark.Plugins.Tasks.Web.ListQuery
   alias Barkpark.Repo
   alias Barkpark.Tasks
@@ -71,7 +70,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
 
   defp read_list(opts, target) do
     dataset = Keyword.fetch!(opts, :dataset)
-    scope = [workspace_id: workspace!(opts), project_id: project!(opts)]
+    scope = scope(opts)
 
     readable? = Board.field_visibility_gate(dataset, scope)
     page_opts = [dataset: dataset, readable?: readable?] ++ scope
@@ -137,12 +136,9 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
     dataset = Keyword.fetch!(opts, :dataset)
     published = DraftId.published_id(id)
 
-    from(d in Document,
-      where:
-        d.type == "task" and d.dataset == ^dataset and
-          d.doc_id in ^[published, "drafts." <> published]
-    )
-    |> Scope.scope_to_workspace(workspace!(opts), project!(opts))
+    dataset
+    |> ListQuery.scoped_rows(scope(opts))
+    |> then(&from(d in &1, where: d.doc_id in ^[published, "drafts." <> published]))
     |> Query.collapse_twins()
     |> Repo.all()
     |> Enum.sort_by(&DraftId.draft?(&1.doc_id))
@@ -178,6 +174,14 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
   defp present(value) when is_binary(value) and value != "", do: value
   defp present(value) when is_integer(value), do: value
   defp present(_), do: nil
+
+  defp scope(opts) do
+    [
+      workspace_id: workspace!(opts),
+      project_id: project!(opts),
+      caller_context: opts[:caller_context]
+    ]
+  end
 
   # The desk's project: `/v1/tasks` holds its rows to it (and leaves out a row
   # with none), so the sidebar does too. A read without one reads nothing.

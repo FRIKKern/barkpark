@@ -12,10 +12,13 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridData do
   import Phoenix.Component, only: [assign: 2]
 
   alias Barkpark.Plugins.Sheets.CondFormat
+  alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
+  alias Barkpark.Plugins.Sheets.Session
   alias BarkparkWeb.Studio.SheetGrid.Charts
   alias BarkparkWeb.Studio.SheetGrid.Filter
   alias BarkparkWeb.Studio.SheetGrid.Geometry
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   # Render bounds (full virtualization is future work) + layout constants.
   # `@max_rows` is the ROWS-PER-PAGE window size, not a hard clip: a sheet
@@ -24,6 +27,61 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridData do
   # past `@max_cols` stay a notice-only clip, surfaced in the pager text.
   @max_rows 500
   @max_cols 64
+
+  def content_scope_changed?(socket, assigns) do
+    old = socket.assigns
+    current = Map.merge(old, assigns)
+
+    is_nil(old.content) or old.viewer != current.viewer or
+      (current.viewer != nil and
+         (old[:schema] != current[:schema] or
+            Map.get(old.doc, :owner_id) != Map.get(current.doc, :owner_id)))
+  end
+
+  # Live tabs use the session's current draft. Published readers start with
+  # the document the host supplied. Both use the same projection as deltas.
+  def reload_content(socket) do
+    %{doc: doc, dataset: dataset} = socket.assigns
+    slug = Content.published_id(doc.doc_id)
+
+    content =
+      with true <- socket.assigns.live_session,
+           {:ok, content} <- Session.peek(slug, dataset, session_scope(socket)) do
+        content
+      else
+        _ -> doc.content || %{}
+      end
+
+    socket = assign_content(socket, content)
+    tab = min(socket.assigns.tab, max(length(tabs(socket)) - 1, 0))
+
+    socket
+    |> assign(
+      slug: slug,
+      tab: tab,
+      status: "",
+      notice: nil,
+      editing: nil,
+      menu: nil,
+      renaming_tab: nil,
+      renamed_title: nil,
+      renaming_title: false,
+      find_hits: MapSet.new(),
+      find_query: "",
+      cf_panel: nil,
+      chart_panel: nil,
+      filter_panel: nil,
+      filters: %{}
+    )
+    |> derive_grid()
+  end
+
+  def assign_content(%{assigns: %{viewer: %{} = viewer, doc: doc} = assigns} = socket, content) do
+    projected = ViewerClamp.for_viewer(%{doc | content: content}, assigns[:schema], viewer)
+    assign(socket, content: projected.content)
+  end
+
+  def assign_content(socket, content), do: assign(socket, content: content)
 
   # ── derived assigns (the change-tracking contract) ────────────────────────
   #

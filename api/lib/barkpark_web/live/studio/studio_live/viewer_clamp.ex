@@ -51,7 +51,9 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
       viewer ->
         schema = editor[:schema]
         doc = for_viewer(doc, schema, viewer)
+
         %{editor | doc: doc, form: (schema && Content.doc_to_form(doc, schema)) || %{}}
+        |> Map.put(:viewer, viewer)
     end
   end
 
@@ -137,6 +139,24 @@ defmodule BarkparkWeb.Studio.StudioLive.ViewerClamp do
   @doc "Project list preview rows through their schema."
   def rows(docs, _schema, nil), do: docs
   def rows(docs, schema, viewer), do: Enum.map(docs, &for_viewer(&1, schema, viewer))
+
+  @doc "Project hydrated graph titles through each node's schema."
+  def graph_titles(docs, viewer, scope) do
+    schemas =
+      Map.new(MapSet.new(docs, &{&1.dataset, &1.type}), fn {dataset, type} = key ->
+        {key, Content.resolve_schema(type, dataset, scope)}
+      end)
+
+    Map.new(docs, fn doc ->
+      title =
+        case schemas[{doc.dataset, doc.type}] do
+          {:ok, schema} -> for_viewer(doc, schema, viewer).title
+          _ -> nil
+        end
+
+      {doc.id, title}
+    end)
+  end
 
   @doc "Project hydrated preview targets through each target type's schema."
   def clamp_preview_targets(found, nil, _dataset, _scope), do: found

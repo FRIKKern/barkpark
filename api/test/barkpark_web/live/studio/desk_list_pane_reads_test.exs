@@ -241,25 +241,22 @@ defmodule BarkparkWeb.Studio.DeskListPaneReadsTest do
     refute has_element?(view, "#pane[aria-busy]")
   end
 
-  test "a read cancelled for a hover's data is not a failed pane", %{conn: conn} do
+  test "a read superseded by hover data can finish without replacing the pane", %{conn: conn} do
     view = host(conn, %{})
     assert_receive {:reading, task}, 2_000
     ref = Process.monitor(task)
 
-    # A hover read the same pane first: the pane takes it and cancels its own.
     warm = %{title: "Alpha", fields: [%{title: "Summary", value: "read ahead"}]}
     send(view.pid, {:set, warm: warm})
 
-    assert_receive {:DOWN, ^ref, :process, ^task, {:shutdown, :cancel}}, 2_000
     assert eventually(fn -> shows?(view, "read ahead") end)
+    send(task, {:go, "superseded read"})
+    assert_receive {:DOWN, ^ref, :process, ^task, :normal}, 2_000
 
-    # The cancelled read's exit has reached the pane by now; it shows no error.
-    for _ <- 1..5 do
-      Process.sleep(20)
-      refute has_element?(view, ~s(#pane [role="alert"]))
-    end
-
-    assert shows?(view, "read ahead")
+    html = render_async(view, 5_000)
+    assert html =~ "read ahead"
+    refute html =~ "superseded read"
+    refute has_element?(view, ~s(#pane [role="alert"]))
   end
 
   # task-f8383ce8dd2ef270 criterion 8: while a pane reads for a new key its

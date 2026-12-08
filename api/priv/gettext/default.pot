@@ -16483,3 +16483,13 @@ msgstr ""
 #, elixir-autogen, elixir-format
 msgid "%b %-d, %Y, %H:%M"
 msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/bulk_run.ex:121
+#, elixir-autogen, elixir-format
+msgid "You don't have access to do that."
+msgstr ""
+
+#: lib/barkpark_web/live/studio/desk/vision_listen.ex:92
+#, elixir-autogen, elixir-format
+msgid "Your workspace seat can no longer listen"
+msgstr ""

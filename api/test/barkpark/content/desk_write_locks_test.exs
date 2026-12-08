@@ -142,6 +142,81 @@ defmodule Barkpark.Content.DeskWriteLocksTest do
     assert Repo.reload!(source).content["parent"] == target.doc_id
   end
 
+  test "saving rich text preserves locked fields when keyed blocks move", c do
+    schema!(
+      "lock_test",
+      [rich_text("portableText", [locked("fixed"), field("note", "string")])],
+      c.scope
+    )
+
+    a = %{"_type" => "callout", "_key" => "a", "fixed" => "Original A"}
+    b = %{"_type" => "callout", "_key" => "b", "fixed" => "Original B"}
+    doc = write!("lock_test", "drafts.lock-test", %{"body" => [a, b]}, c.scope)
+    opts = [desk_field_locks: true] ++ c.scope
+    content = %{"body" => [Map.put(b, "note", "Updated"), a]}
+
+    assert {:ok, saved} =
+             Content.upsert_document(doc.type, attrs(doc.doc_id, content), @dataset, opts)
+
+    for blocks <- [[b, %{a | "fixed" => "Changed"}], [b]] do
+      assert {:error, {:read_only_fields, ["body.fixed"]}} =
+               Content.upsert_document(
+                 doc.type,
+                 attrs(doc.doc_id, %{"body" => blocks}),
+                 @dataset,
+                 opts
+               )
+    end
+
+    assert Repo.reload!(doc).content == saved.content
+  end
+
+  test "restoring rich text checks locked PortableDoc block fields", c do
+    schema!("lock_test", [rich_text("portableDoc", [locked("fixed")])], c.scope)
+
+    content = fn fixed ->
+      %{"body" => %{"blocks" => [%{"type" => "callout", "id" => "a", "fixed" => fixed}]}}
+    end
+
+    doc = write!("lock_test", "drafts.lock-test", content.("Old"), c.scope)
+    assert {:ok, rev} = Broadcast.save_revision(doc, doc.type, @dataset, "update")
+    doc = write!(doc.type, doc.doc_id, content.("Current"), c.scope)
+
+    assert {:error, {:read_only_fields, ["body.fixed"]}} =
+             Content.restore_revision(
+               rev.id,
+               doc.type,
+               @dataset,
+               [desk_field_locks: true] ++ c.scope
+             )
+
+    assert Repo.reload!(doc).content == doc.content
+  end
+
+  test "disconnect preserves locked references in declared rich text blocks", c do
+    reference = %{
+      "name" => "parent",
+      "type" => "reference",
+      "refType" => "lock_test",
+      "readOnly" => true
+    }
+
+    schema!("lock_test", [rich_text("portableText", [reference])], c.scope)
+    write!("lock_test", "lock-target", %{}, c.scope)
+    {:ok, target} = Content.publish_document("lock-target", "lock_test", @dataset, c.scope)
+    block = %{"_type" => "callout", "_key" => "a", "parent" => target.doc_id}
+    source = write!("lock_test", "lock-source", %{"body" => [block]}, c.scope)
+
+    assert {:error, {:read_only_fields, ["body.parent"]}} =
+             Content.disconnect_references(
+               target.doc_id,
+               @dataset,
+               [desk_field_locks: true] ++ c.scope
+             )
+
+    assert Repo.reload!(source).content == source.content
+  end
+
   test "paper block ops check the protected body projection for single and batch writes", c do
     slug = "paper-lock-#{System.unique_integer([:positive])}"
 
@@ -188,6 +263,15 @@ defmodule Barkpark.Content.DeskWriteLocksTest do
   defp field(name, type), do: %{"name" => name, "type" => type}
   defp locked(name), do: Map.put(field(name, "string"), "readOnly", true)
   defp object(fields), do: %{"name" => "details", "type" => "object", "fields" => fields}
+
+  defp rich_text(format, fields) do
+    %{
+      "name" => "body",
+      "type" => "richText",
+      "format" => format,
+      "blocks" => %{"of" => [%{"name" => "callout", "fields" => fields}]}
+    }
+  end
 
   defp paragraph(id, text),
     do: %{"id" => id, "type" => "paragraph", "content" => [%{"type" => "text", "value" => text}]}

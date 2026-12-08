@@ -16,7 +16,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
   alias Barkpark.{Content, Structure}
   alias Barkpark.Content.Graph
   alias Barkpark.Content.PreviewText
-  alias BarkparkWeb.Studio.{ImageRefUrl, StructureCopy}
+  alias BarkparkWeb.Studio.{GraphPane, ImageRefUrl, StructureCopy}
   alias BarkparkWeb.Studio.StudioLive.{Paths, ViewerClamp}
 
   @doc """
@@ -343,7 +343,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     editor =
       case rest do
         [doc_id | _] ->
-          case resolve_graph_doc(doc_id, dataset, scope(opts)) do
+          case Graph.resolve_doc(doc_id, dataset, scope(opts)) do
             nil ->
               nil
 
@@ -351,12 +351,12 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
               %{
                 view: :graph,
                 doc: doc,
-                schema: nil,
-                type: graph_doc_type(doc),
+                schema: GraphPane.schema(doc, dataset, scope(opts)),
+                type: doc.type,
                 is_draft: Content.draft?(doc.doc_id),
                 has_published: not Content.draft?(doc.doc_id),
                 form: %{},
-                graph: graph_payload(doc, dataset, scope(opts))
+                graph: editor_graph(doc, dataset, opts)
               }
           end
 
@@ -836,7 +836,7 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
                 is_draft: is_draft,
                 has_published: has_pub,
                 form: %{},
-                graph: graph_payload(doc, dataset, scope_kw)
+                graph: editor_graph(doc, dataset, opts)
               }
             end
 
@@ -891,60 +891,10 @@ defmodule BarkparkWeb.Studio.PaneBuilder do
     end
   end
 
-  # Build the blast-radius graph payload for the GraphView pane. Roots on the
-  # doc's `documents.id` UUID and walks the materialised `content_edges` table
-  # (Phase 4 BFS), direction `:both` so the pane shows both what this doc
-  # references AND what references it (the blast radius). Returns the
-  # `%{nodes, edges}` slice the GraphView LiveComponent encodes. nil-safe on a
-  # doc without an `:id` (degrades to an empty graph rather than crashing the
-  # whole pane tree).
-  defp graph_payload(%{id: id} = _doc, dataset, scope_kw) when is_binary(id) do
-    result =
-      Graph.traverse(id, [dataset: dataset, direction: :both, depth: 2] ++ scope_kw)
-
-    # Thread `root` through — the renderer pins it dead-center as the
-    # gravitational sun and bands dependents into BFS blast-rings. Dropping it
-    # would silently re-center the graph on an arbitrary serialization-order
-    # node. Fall back to the queried id (a real node id) when traverse omits it.
-    # Thread the CORPUS truncation through. `Graph.traverse/2` reads the drafts
-    # corpus behind a document ceiling; over it the graph is PARTIAL and its
-    # unread targets render as phantom/dangling edges. Dropping the field here
-    # would let the Studio pane present that truncation as phantom references.
-    #
-    # `corpus_truncation` (nil | %{truncated: true, limit: _, read: _}) is the
-    # ONLY field that means the corpus specifically — the sibling `truncated`
-    # boolean is also true for BFS node-budget/fan-out/depth clamps, and
-    # `truncation_reason` lets a BFS bound win the tie and mask a real corpus
-    # cap. Carried verbatim; GraphView.corpus_truncation/1 does the validating.
-    %{
-      nodes: result.nodes,
-      edges: result.edges,
-      root: result.root || id,
-      corpus_truncation: Map.get(result, :corpus_truncation)
-    }
+  defp editor_graph(doc, dataset, opts) do
+    unless opts[:defer_graph],
+      do: GraphPane.payload(doc, dataset, scope(opts), opts[:desk_viewer])
   end
-
-  defp graph_payload(_doc, _dataset, _scope_kw),
-    do: %{nodes: [], edges: [], corpus_truncation: nil}
-
-  # Resolve a doc_id to its `%Document{}` WITHOUT knowing its schema type — the
-  # blast-radius pane roots on ANY content doc, so type-agnostic resolution is
-  # the point (FIX 2). Published row preferred over its `drafts.` twin
-  # (publish-stable, mirroring resolve_doc_pk/3). Scoped to the caller's tenant
-  # via `Content.Graph` is not reused here (it traverses, not resolves), so we
-  # read the keyed row through the tenant-aware `Content.list_documents`-style
-  # scope. Returns nil when nothing in scope matches.
-  # Delegates to the canonical Content.Graph.resolve_doc/3 (published-preferred,
-  # tenancy-scoped slug→Document) instead of re-building the same Ecto query in
-  # the web layer — collapses the resolve_pk/resolve_graph_doc duplication AND
-  # removes a raw-Ecto layering violation from PaneBuilder. nil id → nil.
-  defp resolve_graph_doc(doc_id, dataset, scope_kw),
-    do: Graph.resolve_doc(doc_id, dataset, scope_kw)
-
-  # The open doc's schema type — surfaced on the editor map so StudioLive's
-  # toolbar can label/route correctly. A %Document{} carries it as :type.
-  defp graph_doc_type(%{type: t}) when is_binary(t), do: t
-  defp graph_doc_type(_), do: nil
 
   # Pull the tenancy scope keyword threaded in via `build(.., scope: scope_opts)`.
   # Returns the `[workspace_id: …, project_id: …]` list (or `[]` when no scope

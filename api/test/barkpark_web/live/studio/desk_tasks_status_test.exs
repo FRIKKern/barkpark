@@ -151,6 +151,39 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert has_element?(view, ~s(#{@panel} ul[aria-label="To Do"] #dk-task-#{id}))
   end
 
+  test "an editor cannot toggle another owner's task on an owner-scoped schema", c do
+    opts = claim_opts(c.scope)
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+               @dataset,
+               opts
+             )
+
+    {:ok, user} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-editor-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Barkpark.Tenancy.Auth.create_membership(c.ws.id, user.id, "member", "user")
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(user)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+
+    doc = task("another-owner", "Another owner's task", c.scope, %{"lifecycle_status" => "done"})
+    doc |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+
+    {:ok, view, _html} = live(conn, c.base)
+    view |> element(@bar) |> render_click()
+    assert has_element?(view, @panel)
+
+    render_click(with_target(view, "#dk-tasks"), "status", %{"id" => doc.doc_id})
+
+    assert stored(doc.doc_id).content["lifecycle_status"] == "done"
+    assert stored(doc.doc_id).rev == doc.rev
+  end
+
   test "an unmet criterion refuses the close in the API's words and releases the desk's claim",
        c do
     id = "dts-u-#{c.n}"

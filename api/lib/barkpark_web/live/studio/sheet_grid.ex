@@ -247,7 +247,6 @@ defmodule BarkparkWeb.Studio.SheetGrid do
 
   use BarkparkWeb, :live_component
 
-  alias Barkpark.Content
   alias Barkpark.Plugins.Sheets.CondFormat
   alias Barkpark.Plugins.Sheets.Core, as: Sheets
   alias Barkpark.Plugins.Sheets.Engine
@@ -363,6 +362,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
        # computed at the parent's last render. `nil` (the reader host, and any
        # host that does not pass it) keeps the plain `write_capable` answer.
        write_authz: nil,
+       viewer: nil,
        live_session: false,
        chrome: :studio,
        user_id: nil,
@@ -465,12 +465,14 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   # A published-row refresh forwarded by the reader when a publish lands —
   # the read-only host's only content-update path (no session peek, no delta).
   def update(%{published_content: content}, socket) do
-    socket = assign(socket, content: content)
+    socket = GridData.assign_content(socket, content)
     tab = min(socket.assigns.tab, max(length(GridData.tabs(socket)) - 1, 0))
     {:ok, socket |> assign(tab: tab) |> GridData.derive_grid()}
   end
 
   def update(assigns, socket) do
+    redraw? = GridData.content_scope_changed?(socket, assigns)
+
     # A different title arriving on `@doc` is newer than this socket's own
     # rename (a peer's, or the parent catching up), so the override yields.
     socket =
@@ -489,6 +491,8 @@ defmodule BarkparkWeb.Studio.SheetGrid do
           :is_draft,
           :write_capable,
           :write_authz,
+          :viewer,
+          :schema,
           :live_session,
           :chrome,
           :user_id,
@@ -499,31 +503,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
 
     socket = GridData.derive_editable(socket)
 
-    if socket.assigns[:content] do
-      {:ok, socket}
-    else
-      doc = assigns.doc
-      slug = Content.published_id(doc.doc_id)
-
-      # THE PUBLISHED-PERSPECTIVE SWITCH. Keyed on LIVENESS, never on write
-      # capability: a live session's memory is authoritative for anyone
-      # entitled to draft bytes (the persisted row backs the cold open — the
-      # same draft-first row the session itself loads). Without `live_session`
-      # (the public reader) NEVER peek — the session is draft-backed, so its
-      # memory would leak unpublished edits; content comes from the published
-      # `@doc.content` only.
-      content =
-        if socket.assigns.live_session do
-          case Session.peek(slug, assigns.dataset, doc) do
-            {:ok, content} -> content
-            {:error, :no_session} -> doc.content || %{}
-          end
-        else
-          doc.content || %{}
-        end
-
-      {:ok, socket |> assign(slug: slug, content: content) |> GridData.derive_grid()}
-    end
+    {:ok, if(redraw?, do: GridData.reload_content(socket), else: socket)}
   end
 
   # ── events: selection + navigation ──────────────────────────────────────
@@ -2652,8 +2632,10 @@ defmodule BarkparkWeb.Studio.SheetGrid do
     own? = MapSet.member?(socket.assigns.own_refs, ref)
     socket = consume_own_refs(socket, changed)
 
-    if tab == socket.assigns.tab and Map.has_key?(changed, ref) and not own? do
-      case Map.get(changed, ref) do
+    visible_tab? = tab == socket.assigns.tab and not is_nil(Enum.at(GridData.tabs(socket), tab))
+
+    if visible_tab? and Map.has_key?(changed, ref) and not own? do
+      case GridData.cell_at(socket, socket.assigns.active) do
         nil ->
           assign(socket, status: gettext("%{ref} cleared", ref: ref))
 

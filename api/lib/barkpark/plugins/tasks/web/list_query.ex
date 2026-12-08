@@ -33,6 +33,8 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   import Ecto.Query, only: [from: 2, dynamic: 2]
 
+  alias Barkpark.Content
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Content.Document
   alias Barkpark.Content.Scope
   alias Barkpark.Content.DraftId
@@ -129,6 +131,8 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
   so a row with no project is left out as it is there; a nil `:project_id`
   (or workspace) reads nothing. Without the key the read is the workspace's,
   as the plugin's own list page reads.
+  A `:caller_context` applies the task schema's ownership rules. An absent
+  context permits only unowned rows on an owner-scoped schema.
   Returns `%{rows, total, page, pages}`; a page past the end is clamped to the
   last one.
   """
@@ -141,12 +145,11 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
   def page(filters, opts) do
     dataset = Keyword.fetch!(opts, :dataset)
     readable? = Keyword.fetch!(opts, :readable?)
-    ws_id = Keyword.get(opts, :workspace_id)
-    tenant = {ws_id, Keyword.get(opts, :project_id, :any)}
+    base = scoped_rows(dataset, opts)
 
     matched =
-      dataset
-      |> scope(tenant)
+      base
+      |> Query.collapse_twins()
       |> apply_filters(filters)
       |> filter_target(Map.get(filters, :target), readable?)
 
@@ -163,17 +166,32 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
       |> Repo.all()
 
     parent_ids = if readable?.("parent_id"), do: parent_ids(docs), else: []
-    titles = parent_titles(parent_ids, dataset, tenant)
+    titles = parent_titles(parent_ids, base)
 
     %{rows: Enum.map(docs, &row(&1, titles, readable?)), total: total, page: page, pages: pages}
   end
 
   # ── scope ───────────────────────────────────────────────────────────────────
 
-  defp scope(dataset, tenant) do
+  @doc "The tenant- and owner-scoped task rows before draft twins collapse."
+  def scoped_rows(dataset, opts) do
+    tenant = {opts[:workspace_id], Keyword.get(opts, :project_id, :any)}
+
     from(d in Document, where: d.type == "task" and d.dataset == ^dataset)
     |> clamp(tenant)
-    |> Query.collapse_twins()
+    |> clamp_owner(dataset, opts)
+  end
+
+  defp clamp_owner(query, dataset, opts) do
+    case opts[:caller_context] do
+      %CallerContext{is_admin: true} ->
+        query
+
+      caller ->
+        if Content.owner_scoped?("task", dataset, opts),
+          do: Scope.scope_to_owner(query, caller),
+          else: query
+    end
   end
 
   # No `:project_id`: the workspace's rows, and every workspace's on nil (the
@@ -334,16 +352,13 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   # One query for every parent title on the page, held to the same dataset,
   # workspace and project as the rows. A published row's title wins over its draft twin's.
-  defp parent_titles([], _dataset, _tenant), do: %{}
+  defp parent_titles([], _query), do: %{}
 
-  defp parent_titles(ids, dataset, tenant) do
-    from(d in Document,
-      where:
-        d.type == "task" and d.dataset == ^dataset and
-          fragment("regexp_replace(?, '^drafts\\.', '')", d.doc_id) in ^ids,
+  defp parent_titles(ids, query) do
+    from(d in query,
+      where: fragment("regexp_replace(?, '^drafts\\.', '')", d.doc_id) in ^ids,
       select: {d.doc_id, d.title}
     )
-    |> clamp(tenant)
     |> Repo.all()
     |> Enum.sort_by(fn {doc_id, _title} -> if DraftId.draft?(doc_id), do: 0, else: 1 end)
     |> Map.new(fn {doc_id, title} -> {DraftId.published_id(doc_id), title} end)

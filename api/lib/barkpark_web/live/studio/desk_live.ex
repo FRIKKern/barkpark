@@ -102,7 +102,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     # that would carry it.
     # Nor does one longer than any name can be (the Studio's tabs would
     # compile it into a pattern: Regex.CompileError at 100,000 bytes).
-    named?(dataset) || raise NotFound
+    validate_dataset!(dataset)
 
     # The active document is edited by the Studio's own editor, so this page
     # mounts as the Studio does: the same state, capability gate and quota gate.
@@ -264,6 +264,9 @@ defmodule BarkparkWeb.Studio.DeskLive do
   end
 
   # Joined as `follow/3` joins it, so it takes what that takes.
+  @doc false
+  def validate_dataset!(dataset), do: named?(dataset) || raise(NotFound)
+
   defp named?(dataset), do: Text.text?(dataset) and byte_size(dataset) <= @dataset_max
 
   defp reads_doc?(panes), do: Enum.any?(panes, &(&1.kind == :doc))
@@ -1075,6 +1078,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       perspective={Panes.perspective(@desk_uri)}
       actor={BarkparkWeb.Studio.Desk.TaskStatus.actor(assigns)}
       write_authz={BarkparkWeb.Studio.Desk.TaskWriteGate.authz(assigns)}
+      caller_context={@desk_viewer || @scope[:caller_context]}
       writable?={is_nil(@desk_viewer)}
     />
     <%!-- The search is a dialog, as the TanStack Studio's: the navbar's

@@ -61,6 +61,8 @@ defmodule BarkparkWeb.LiveScope do
   @admitted_at_mount :live_scope_admitted_at_mount
 
   def on_mount(:resolve, params, _session, socket) do
+    if socket.view == DeskLive, do: DeskLive.validate_dataset!(params["dataset"])
+
     case resolve_and_authorize(socket, params) do
       {:ok, socket} ->
         {:cont,

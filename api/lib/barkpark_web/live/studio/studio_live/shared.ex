@@ -25,7 +25,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Presence
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
-  alias BarkparkWeb.Studio.{Desk.NewDoc, PaneBuilder, PresenceState}
+  alias BarkparkWeb.Studio.{Desk.NewDoc, GraphPane, PaneBuilder, PresenceState}
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
 
@@ -1598,6 +1598,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
     build_opts = [
       desk: socket.assigns[:nav_desk],
+      defer_graph: true,
       list_limits: socket.assigns[:desk_list_limits] || %{},
       list_sorts: socket.assigns[:desk_list_sorts] || %{},
       scope: scope_opts,
@@ -1744,13 +1745,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         socket
         |> clear_paper_view()
         |> clear_graph_view()
+        |> assign(:sheet_viewer, editor[:viewer])
         |> setup_sheet_view(editor[:doc])
 
       :graph ->
+        graph =
+          GraphPane.payload(editor[:doc], socket.assigns.dataset, scope_opts, editor[:viewer])
+
         socket
         |> clear_paper_view()
         |> clear_sheet_view()
-        |> setup_graph_view(editor[:doc], editor[:graph])
+        |> setup_graph_view(editor[:doc], graph)
 
       :media_explorer ->
         socket
@@ -2092,7 +2097,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   def clear_sheet_view(socket) do
     socket
     |> ensure_sheet_subscription(nil)
-    |> assign(sheet_doc: nil)
+    |> assign(sheet_doc: nil, sheet_viewer: nil)
   end
 
   @doc false
@@ -2522,6 +2527,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     :current_project,
     :dataset,
     :sheet_doc,
+    :desk_seat_only?,
     :caller_context,
     :write_gate?,
     :readonly_gate?,

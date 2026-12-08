@@ -108,6 +108,54 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-facts dt", "Status")
   end
 
+  test "a viewer lists and opens only accessible tasks on an owner-scoped schema", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+               @dataset,
+               scope
+             )
+
+    {:ok, viewer} =
+      Barkpark.Accounts.register_user(%{
+        email: "task-viewer-#{c.n}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    role = Repo.insert!(%Barkpark.Tenancy.Role{name: "task_reader", workspace_id: workspace_id})
+    Repo.insert!(%Barkpark.Tenancy.RolePermission{role_id: role.id, action: "read"})
+
+    {:ok, _} =
+      Barkpark.Tenancy.Auth.create_membership(workspace_id, viewer.id, role.name, "user")
+
+    {:ok, raw} = Barkpark.Accounts.create_user_session_token(viewer)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+    other = task("other-owner", "Other owner's title", c.scope, %{"lifecycle_status" => "open"})
+    own = task("own-task", "My task", c.scope, %{"parent_id" => other.doc_id})
+
+    other |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+    own |> Ecto.Changeset.change(owner_id: viewer.id) |> Repo.update!()
+
+    opts =
+      [caller_context: Content.CallerContext.from_user(viewer.id, load_grants: false)] ++ scope
+
+    assert [%{doc_id: "own-task", parent_title: nil}] = TasksRead.list("all", opts).todo
+    assert %{doc_id: "own-task"} = TasksRead.get(own.doc_id, opts)
+    assert is_nil(TasksRead.row(other.doc_id, opts))
+    assert is_nil(TasksRead.get(other.doc_id, opts))
+
+    {:ok, view, _html} = live(conn, c.base)
+    open_sidebar(view)
+    assert has_element?(view, "#dk-task-own-task")
+    refute has_element?(view, "#dk-task-other-owner")
+    html = render_click(with_target(view, "#dk-tasks"), "open", %{"id" => other.doc_id})
+    refute html =~ "Other owner"
+    refute has_element?(view, "#{@panel} .task-view-title")
+  end
+
   test "the bar and the drawer carry Tasks; it opens the sidebar on All, To Do and Done", c do
     task("dts-open-#{c.n}", "Write the brief", c.scope, %{
       "lifecycle_status" => "in_progress",

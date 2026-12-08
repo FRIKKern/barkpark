@@ -7,6 +7,7 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
 
   alias Barkpark.Accounts
   alias Barkpark.Content
+  alias Barkpark.Plugins.Sheets.Session, as: SheetSession
   alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -330,6 +331,116 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
       assert {:ok, _} = Content.get_document(c.id, c.type, @dataset, c.scope)
       assert Repo.reload!(source).content == source.content
     end
+  end
+
+  test "a mounted sheet cannot write through an unrelated grant after its seat is cut", c do
+    change_role(c, "member")
+
+    with_sheet(c, %{}, fn sheet ->
+      bind_grant!(c.ws, c.user, %{
+        project_id: c.scope[:project_id],
+        dataset: @dataset,
+        type: c.type,
+        doc_id: c.id,
+        capabilities: ~w(read write)
+      })
+
+      {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+      assert has_element?(view, "#sheet-grid-#{sheet}")
+      target = with_target(view, "#sheet-grid-#{sheet}")
+
+      render_hook(target, "edit-commit", %{"value" => "Allowed", "move" => "none"})
+      assert {:ok, content} = SheetSession.peek(sheet, @dataset, c.scope)
+      assert get_in(content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Allowed"
+
+      # The role row has changed, while the component still holds its previous
+      # write prop. Leave the PubSub seat announcement until after the edit.
+      membership = TenancyAuth.membership(c.user.id, c.ws.id, :user)
+      membership |> Ecto.Changeset.change(role: "reader") |> Repo.update!()
+
+      assert :sys.get_state(view.pid).socket.assigns.caps.write
+      render_hook(target, "edit-commit", %{"value" => "Refused", "move" => "none"})
+      assert {:ok, ^content} = SheetSession.peek(sheet, @dataset, c.scope)
+
+      Members.announce_seats_changed(c.ws.id)
+      refute :sys.get_state(view.pid).socket.assigns.caps.write
+    end)
+  end
+
+  test "a viewer's sheet hides private tabs on mount, in live deltas and after a seat cut", c do
+    with_sheet(c, %{"private" => true}, fn sheet ->
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Before viewer mounted")
+
+      reader = user!(c.ws, "reader", c.n)
+      {:ok, raw} = Accounts.create_user_session_token(reader)
+      reader_conn = Plug.Test.init_test_session(scoped_conn(), %{"user_session" => raw})
+      {:ok, viewer, _} = live(reader_conn, sheet_path(c, sheet))
+      {:ok, writer, _} = live(c.conn, sheet_path(c, sheet))
+      html = render_async(viewer, 5_000)
+      writer_html = render_async(writer, 5_000)
+
+      assert has_element?(viewer, "#sheet-grid-#{sheet}")
+      assert writer_html =~ "Before viewer mounted"
+      refute html =~ "Before viewer mounted"
+
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Private live update")
+      assert_receive {:sheets_op, %{changed: %{"A1" => %{"v" => "Private live update"}}}}
+      assert render(writer) =~ "Private live update"
+      viewer_html = render(viewer)
+      refute viewer_html =~ "Private live update"
+      refute viewer_html =~ "A1 cleared"
+
+      change_role(c, "reader")
+      :sys.get_state(writer.pid)
+      refute render(writer) =~ "Private live update"
+
+      change_role(c, "admin")
+      :sys.get_state(writer.pid)
+      assert render(writer) =~ "Private live update"
+    end)
+  end
+
+  defp with_sheet(c, opts, fun) do
+    field =
+      Map.merge(%{"name" => "tabs", "type" => "arrayOf", "of" => %{"type" => "object"}}, opts)
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{"name" => "sheet", "title" => "Sheets", "fields" => [field]},
+        @dataset,
+        c.scope
+      )
+
+    sheet = c.id <> "-sheet"
+
+    {:ok, _} =
+      Content.upsert_document(
+        "sheet",
+        %{
+          "doc_id" => sheet,
+          "title" => "Seat cut sheet",
+          "content" => %{
+            "tabs" => [%{"name" => "Data", "cells" => %{"A1" => %{"v" => "Initial"}}}]
+          }
+        },
+        @dataset,
+        c.scope
+      )
+
+    try do
+      fun.(sheet)
+    after
+      SheetSession.stop(sheet, @dataset, c.scope)
+    end
+  end
+
+  defp sheet_path(c, sheet),
+    do: c.at |> String.split("/_desk/") |> hd() |> Kernel.<>("/_desk/sheet;#{sheet}")
+
+  defp sheet_op(c, sheet, value) do
+    op = %{"op" => "set_cell", "tab" => 0, "ref" => "A1", "raw" => value}
+    SheetSession.apply_ops(sheet, @dataset, [op], nil, c.scope)
   end
 
   defp with_document_grant(c) do

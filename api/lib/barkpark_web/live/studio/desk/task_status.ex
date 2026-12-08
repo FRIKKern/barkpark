@@ -31,11 +31,13 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   nothing is read or written.
   """
 
+  alias Barkpark.Content.CallerContext
   alias Barkpark.Content.Document
   alias Barkpark.Content.Errors
   alias Barkpark.Content.DraftId
   alias Barkpark.Tasks
   alias Barkpark.Tasks.Internal
+  alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.Desk.TasksRead
@@ -74,17 +76,26 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   end
 
   defp act(id, actor, authz, opts) do
+    scope = ScopeHelpers.scope_opts_from_assigns(authz)
+    admin? = Caps.admin_seat?(authz)
+
+    caller =
+      if admin?,
+        do: scope[:caller_context],
+        else: CallerContext.without_admin(scope[:caller_context])
+
+    opts = Keyword.put(opts, :caller_context, caller)
+
     case TasksRead.row(id, opts) do
       nil ->
         {:error, Params.reason_to_string(:not_found)}
 
       %Document{} = doc ->
-        scope = BarkparkWeb.ScopeHelpers.scope_opts_from_assigns(authz)
         change = fn -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts) end
 
         result =
           with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, scope) do
-            if Caps.admin_seat?(authz),
+            if admin?,
               do: change.(),
               else: Internal.with_desk_field_locks(change)
           end

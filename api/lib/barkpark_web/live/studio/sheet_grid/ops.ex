@@ -91,7 +91,9 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
             do: MapSet.put(rev_tabs(socket), tab_idx),
             else: MapSet.new([tab_idx])
 
-        assign(socket, content: Map.put(content, "tabs", tabs), rev: rev, rev_tabs: applied)
+        socket
+        |> GridData.assign_content(Map.put(content, "tabs", tabs))
+        |> assign(rev: rev, rev_tabs: applied)
     end
   end
 
@@ -132,7 +134,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
                  socket.assigns.dataset,
                  GridData.session_scope(socket)
                ) do
-            {:ok, content} -> assign(socket, content: content, rev: rev)
+            {:ok, content} -> socket |> GridData.assign_content(content) |> assign(rev: rev)
             {:error, :no_session} -> assign(socket, rev: rev)
           end
       end

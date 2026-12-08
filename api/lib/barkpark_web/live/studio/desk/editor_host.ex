@@ -33,6 +33,8 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   alias Barkpark.Content.Document
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.TitleDerivation
+  alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.GraphPane
   alias BarkparkWeb.Studio.Desk.DeleteDialog
   alias BarkparkWeb.Studio.Desk.DiscardDialog
   alias BarkparkWeb.Studio.Desk.Discarded
@@ -506,6 +508,7 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
     |> ReviewChanges.clamp_for_viewer(viewer)
     |> clear_ref_caches()
     |> clamp_editor_blocks(doc)
+    |> refresh_special_editor(doc, viewer)
     |> TextConfirmed.redrawn(socket)
   end
 
@@ -521,10 +524,35 @@ defmodule BarkparkWeb.Studio.Desk.EditorHost do
   """
   def restore_for_writer(socket, previous_viewer) do
     case ViewerRestore.restore(socket, previous_viewer) do
-      {:ok, restored} -> {:ok, clamp_editor_blocks(restored, restored.assigns[:editor_doc])}
-      :error -> :error
+      {:ok, restored} ->
+        doc = restored.assigns[:editor_doc]
+        {:ok, restored |> clamp_editor_blocks(doc) |> refresh_special_editor(doc, nil)}
+
+      :error ->
+        :error
     end
   end
+
+  defp refresh_special_editor(%{assigns: %{editor_view: :sheet}} = socket, %{} = doc, viewer) do
+    assign(socket, sheet_doc: doc, sheet_viewer: viewer)
+  end
+
+  defp refresh_special_editor(%{assigns: %{editor_view: :graph}} = socket, %{} = doc, viewer) do
+    graph =
+      GraphPane.payload(
+        doc,
+        socket.assigns.dataset,
+        ScopeHelpers.scope_opts(socket),
+        viewer
+      )
+
+    Shared.setup_graph_view(socket, doc, graph)
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Shared.setup_graph_view(socket, doc, %{nodes: [], edges: []})
+  end
+
+  defp refresh_special_editor(socket, _doc, _viewer), do: socket
 
   @doc """
   Rebuilds a sanitized form map from `clamped_doc` while preserving in-progress

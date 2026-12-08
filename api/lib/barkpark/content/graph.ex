@@ -254,6 +254,8 @@ defmodule Barkpark.Content.Graph do
                        phantom-node resolution.
     * `:workspace_id` / `:project_id` — tenancy scope for hydration + phantom
       resolution.
+    * `:node_titles`  — optional function projecting the hydrated published
+      nodes' titles into a map keyed by document UUID.
 
   Returns:
 
@@ -301,7 +303,14 @@ defmodule Barkpark.Content.Graph do
     # node, up to @node_budget of them) because hydration discarded the struct
     # and handed on only the rendered node map.
     hydrated_docs = hydrate_docs(node_ids, opts)
-    real_nodes = Enum.map(hydrated_docs, &node_map/1)
+
+    titles =
+      case opts[:node_titles] do
+        nil -> Map.new(hydrated_docs, &{&1.id, &1.title})
+        project -> project.(hydrated_docs)
+      end
+
+    real_nodes = Enum.map(hydrated_docs, &node_map(&1, titles[&1.id]))
 
     # Owner/tenancy ACL on the EDGE list (MEDIUM-5, edge-half). The BFS crosses
     # ownership boundaries freely (no per-node ACL inside `bfs/7`), and node
@@ -1170,12 +1179,12 @@ defmodule Barkpark.Content.Graph do
     |> Repo.all()
   end
 
-  defp node_map(%Document{} = d) do
+  defp node_map(%Document{} = d, title) do
     %{
       id: d.id,
       doc_id: d.doc_id,
       type: d.type,
-      title: d.title,
+      title: title,
       phantom: false
     }
   end
