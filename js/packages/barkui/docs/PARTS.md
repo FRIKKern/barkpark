@@ -452,6 +452,10 @@ held in a stage are judged; so a property written while a box is open and taken 
 A hook set before any of the page's script makes `removeAttribute` bring the attribute up to date first, since the
 browser does not. On the stage with no script, any `style` attribute fails: nothing there can write one.
 
+The check reads a slider's orientation when a piece arrives or a declaration changes. When UI SDK turns a slider, it
+changes the orientation before it finishes removing the old declarations. The check judges the changed declarations
+as they are written and checks every declaration still present when the browser delivers the turn.
+
 The values the same log holds for an element that holds a stage, up to and including the root element, are judged
 too, since a stage inherits from it. Two more rules are read at every look, so the
 order in which the page attaches and moves things cannot matter: a stage whose root node is not the document fails

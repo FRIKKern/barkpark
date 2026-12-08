@@ -248,7 +248,10 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   const parse = (text) => {
     pad.setAttribute('style', text)
     const decls = []
-    for (let i = 0; i < pad.style.length; i++) decls.push({ prop: pad.style.item(i), value: pad.style.getPropertyValue(pad.style.item(i)) })
+    for (let i = 0; i < pad.style.length; i++) {
+      const prop = pad.style.item(i)
+      decls.push({ prop, value: pad.style.getPropertyValue(prop), priority: pad.style.getPropertyPriority(prop) })
+    }
     return { decls, of: (name) => pad.style.getPropertyValue(name) }
   }
   // Each slot's writes by the longhands the browser applies.
@@ -297,17 +300,15 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     if (el.nodeType !== 1 || !el.querySelector('[data-part]')) return null
     return { parts: [...el.querySelectorAll('[data-part]')].map((e) => e.dataset.part), root: el === document.documentElement || el === document.body, dialog: dialogOpen() }
   }
-  const orientationOf = (el, earlier) => {
-    const slider = el.closest('ui-slider')
-    return earlier?.has(slider) ? earlier.get(slider) : slider?.getAttribute('data-orientation') ?? null
-  }
+  const attribute = (el, name, values) => values?.has(el) ? values.get(el) : el?.getAttribute(name) ?? null
+  const orientationOf = (slider, values) => attribute(slider, 'data-orientation', values)
   // Every value held, by element, with where it stood and which way its slider ran.
   const held = new Map()
-  const hold = (el, text, at, orientation = null) => {
+  const hold = (el, text, at, orientation, before = null) => {
     if (text === null || at === null) return
     if (!held.has(el)) held.set(el, new Map())
-    const key = JSON.stringify([at.dialog, orientation, text])
-    if (!held.get(el).has(key)) held.get(el).set(key, { text, at, orientation })
+    const key = JSON.stringify([at.dialog, orientation, text, before])
+    if (!held.get(el).has(key)) held.get(el).set(key, { text, at, orientation, before })
   }
   const up = (n) => (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentNode)
   // Where a node stood when record i was made: one taken out later in the same delivery stood where it was taken
@@ -327,45 +328,72 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   const stages = new Map()
   const stage = (e) => e.dataset?.part !== undefined && (stages.get(e.dataset.part) ?? stages.set(e.dataset.part, new Set()).get(e.dataset.part)).add(e)
   const named = (el) => `${el.localName}${el.id ? '#' + el.id : ''}${el.dataset?.part !== undefined ? `[data-part="${el.dataset.part}"]` : ''}`
-  // An element as it arrives, with all under it and inside each open shadow root it carries.
-  const arrive = (n, i, gone) => {
-    if (n.nodeType !== 1) return
-    for (const e of [n, ...n.querySelectorAll('*')]) {
-      stage(e)
-      if (e.hasAttribute('style')) hold(e, e.getAttribute('style'), where(e, i, gone), orientationOf(e))
-      if (e.shadowRoot) for (const c of e.shadowRoot.children) arrive(c, i, gone)
-    }
-  }
   const take = (records) => {
     const gone = new Map()
     records.forEach((m, i) => {
       if (m.type === 'childList') for (const n of m.removedNodes) gone.set(n, [i, m.target])
     })
-    const earlierStyles = new Map()
-    const earlierOrientations = new Map()
-    const writes = new Map()
-    // Read backwards: each old value was the value after the preceding change to that attribute.
+    const styles = new Map()
+    const orientations = new Map()
+    const children = new Map()
+    const after = new Map()
+    // Rewind the records so insertions can see the attributes and children present at the time.
     for (let i = records.length - 1; i >= 0; i--) {
       const m = records[i]
-      if (m.attributeName === 'style') {
-        const text = earlierStyles.has(m.target) ? earlierStyles.get(m.target) : m.target.getAttribute('style')
-        writes.set(m, { text, orientation: orientationOf(m.target, earlierOrientations) })
-        earlierStyles.set(m.target, m.oldValue)
-      } else if (m.attributeName === 'data-orientation' && m.target.localName === 'ui-slider') {
-        earlierOrientations.set(m.target, m.oldValue)
+      if (m.type === 'childList') {
+        if (!children.has(m.target)) children.set(m.target, new Set(m.target.children))
+        const list = children.get(m.target)
+        for (const n of m.addedNodes) list.delete(n)
+        for (const n of m.removedNodes) if (n.nodeType === 1) list.add(n)
+      } else {
+        const values = m.attributeName === 'style' ? styles : orientations
+        if (values === orientations && m.target.localName !== 'ui-slider') continue
+        after.set(m, attribute(m.target, m.attributeName, values))
+        values.set(m.target, m.oldValue)
       }
+    }
+    const initialOrientations = new Map(orientations)
+    const seen = new Set()
+    const turned = new Set()
+    const arrive = (el, i, slider) => {
+      if (el.nodeType !== 1) return
+      if (el.localName === 'ui-slider') slider = el
+      stage(el)
+      seen.add(el)
+      const text = attribute(el, 'style', styles)
+      if (text !== null) hold(el, text, where(el, i, gone), orientationOf(slider, orientations))
+      for (const c of children.get(el) ?? el.children) arrive(c, i, slider)
+      if (el.shadowRoot) for (const c of children.get(el.shadowRoot) ?? el.shadowRoot.children) arrive(c, i, null)
     }
     records.forEach((m, i) => {
       if (m.type === 'childList') {
-        for (const n of m.addedNodes) arrive(n, i, gone)
-        return
+        const list = children.get(m.target)
+        for (const n of m.removedNodes) list.delete(n)
+        for (const n of m.addedNodes) if (n.nodeType === 1) list.add(n)
+        const slider = m.target.closest?.('ui-slider')
+        for (const n of m.addedNodes) arrive(n, i, slider)
+      } else if (m.attributeName === 'style') {
+        const slider = m.target.closest('ui-slider')
+        const at = where(m.target, i, gone)
+        if (!seen.has(m.target)) hold(m.target, m.oldValue, at, orientationOf(slider, initialOrientations))
+        seen.add(m.target)
+        // During a turn, UI SDK removes old declarations one at a time. Judge changed values here
+        // and check every survivor once the delivery is complete.
+        const text = after.get(m)
+        hold(m.target, text, at, orientationOf(slider, orientations), turned.has(slider) ? m.oldValue : null)
+        styles.set(m.target, text)
+      } else if (after.has(m)) {
+        const orientation = after.get(m)
+        orientations.set(m.target, orientation)
+        if (m.oldValue !== orientation) turned.add(m.target)
       }
-      const write = writes.get(m)
-      if (!write) return
-      const at = where(m.target, i, gone)
-      if (earlierStyles.delete(m.target)) hold(m.target, m.oldValue, at, orientationOf(m.target, earlierOrientations))
-      hold(m.target, write.text, at, write.orientation)
     })
+    for (const slider of turned) {
+      for (const el of slider.querySelectorAll('[style]')) {
+        if (el.closest('ui-slider') !== slider) continue
+        hold(el, el.getAttribute('style'), where(el, records.length, gone), orientationOf(slider))
+      }
+    }
   }
   const so = new MutationObserver(take)
   const watch = (root) => {
@@ -374,7 +402,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   }
   const look = (part) => {
     take(so.takeRecords())
-    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e), orientationOf(e))
+    for (const e of document.querySelectorAll('[style]')) hold(e, e.getAttribute('style'), place(e), orientationOf(e.closest('ui-slider')))
     for (const e of document.querySelectorAll('[data-part]')) stage(e)
     const mine = new Set(boxes(part))
     // The anchor names the part's boxes hang from: every position-anchor a box held, or holds from part.css.
@@ -388,7 +416,7 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     // A stage of the part whose root node is not the document fails: OUT_OF_DOCUMENT. (Whether anything that holds it hosts a shadow root, the check asks the browser: holders.)
     for (const s of stages.get(part) ?? []) if (s.getRootNode() !== document) fail(say.OUT_OF_DOCUMENT(named(s)))
     for (const [el, texts] of held)
-      for (const { text, at, orientation } of texts.values()) {
+      for (const { text, at, orientation, before } of texts.values()) {
         if (at.part !== undefined ? at.part !== part : !at.parts.includes(part)) continue
         // An element that holds a stage is named by its tag and id: its text is every stage's.
         const who = at.part !== undefined ? describe(el) : `${el.localName}${el.id ? '#' + el.id : ''}`
@@ -396,8 +424,9 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
           fail(say.NO_SCRIPT(who))
           continue
         }
+        const previous = before === null ? null : new Map(parse(before).decls.map((d) => [d.prop, d]))
         const p = parse(text)
-        for (const { prop, value } of p.decls) {
+        for (const { prop, value, priority } of p.decls) {
           if (at.part === undefined) {
             if (!at.root) fail(say.ON_ANCESTOR(who, prop))
             else if (!lock.has(prop)) fail(say.NOT_LOCK(who, prop))
@@ -409,11 +438,13 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
           const s = slots.find((x) => el.matches(x.at) && (!x.first || el.parentElement?.querySelector(el.localName) === el))
           const own = s?.by.get(prop)
           if (own) {
+            const old = previous?.get(prop)
+            if (old?.value === value && old.priority === priority && own.some((w) => w.orientation)) continue
             const here = own.filter((w) => !w.orientation || w.orientation === orientation)
             if (here.some((w) => slotFits(w, prop, value))) continue
             const other = own.find((w) => w.orientation && w.orientation !== orientation && slotFits(w, prop, value))
-            if (other || !here.length) fail(say.SLOT_ORIENTATION(who, prop, value, s.slot, other ? [other] : own))
-            else fail(say.SLOT_VALUE(who, prop, value, s.slot, here[0]))
+            if (other) fail(say.SLOT_ORIENTATION(who, prop, value, s.slot, [other]))
+            else fail(say.SLOT_VALUE(who, prop, value, s.slot, here[0] ?? own[0]))
             continue
           }
           const e = entries.get(prop)
