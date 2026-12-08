@@ -2,7 +2,7 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
   use Barkpark.DataCase, async: false
 
   alias Barkpark.{Content, TenancyFixtures}
-  alias Barkpark.Content.{CallerContext, Document, Graph}
+  alias Barkpark.Content.{CallerContext, Document, Edge, Graph}
   alias Barkpark.EdgeProjector.{Backfill, Projector}
   alias Barkpark.Plugins.{Bulldocs, Registry, Tasks}
   alias Barkpark.Tasks.Edge, as: TaskEdge
@@ -135,7 +135,8 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     end
   end
 
-  test "draft traversal checks stored citations and live task dependencies", c do
+  test "depth-one drafts hydrate only adjacent stored endpoints and check exact task dependencies",
+       c do
     :ok = Registry.register(Tasks, %{"plugin_name" => "tasks"})
     private_field = %{"name" => "papers", "type" => "array", "private" => true}
 
@@ -149,6 +150,7 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     private = insert!("private-citation", c.scope)
     public = insert!("public-citation", c.scope)
     task = insert!("dependency", c.scope, %{}, "task")
+    stale = insert!("stale-dependency", c.scope, %{}, "task")
 
     source =
       insert!(
@@ -163,20 +165,118 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     assert {:ok, %{added: 3}} =
              Projector.upsert_record(Tasks.hydrate_edges(source), [dataset: @dataset] ++ c.scope)
 
-    older = DateTime.add(DateTime.utc_now(), -Graph.projection_lag_window_s() - 60, :second)
-    Repo.update!(Ecto.Changeset.change(source, updated_at: older))
+    for {target, kind} <- [{task, "discovered-from"}, {stale, "blocks"}] do
+      Repo.insert!(%Edge{
+        from_id: source.id,
+        to_id: target.id,
+        kind: kind,
+        plugin_source: "tasks"
+      })
+    end
+
+    for i <- 1..30 do
+      unrelated_source = insert!("unrelated-source-#{i}", c.scope)
+      unrelated_target = insert!("unrelated-target-#{i}", c.scope)
+
+      Repo.insert!(%Edge{
+        from_id: unrelated_source.id,
+        to_id: unrelated_target.id,
+        kind: "references"
+      })
+    end
+
+    age_documents!()
 
     draft_opts = [perspective: :drafts, root_pub_id: source.doc_id]
 
     assert endpoints(source, draft_opts ++ c.opts) ==
-             MapSet.new([private.doc_id, public.doc_id, task.doc_id])
+             MapSet.new([private.doc_id, public.doc_id, task.doc_id, stale.doc_id])
 
-    before_delete = endpoints(source, draft_opts ++ c.viewer_opts)
+    {result, reads} =
+      count_reads(fn -> Graph.traverse(source.id, draft_opts ++ c.viewer_opts) end)
+
+    assert MapSet.new(result.edges, &{&1.from_id, &1.to_id, &1.kind}) ==
+             MapSet.new([
+               {source.doc_id, public.doc_id, "wave_paper"},
+               {source.doc_id, task.doc_id, "blocks"}
+             ])
+
+    assert MapSet.new(result.nodes, & &1.id) ==
+             MapSet.new([source.doc_id, public.doc_id, task.doc_id])
+
+    refute result.truncated
+
+    assert MapSet.new(reads.hydrated) ==
+             MapSet.new(Enum.map([source, public, private, task, stale], & &1.doc_id))
+
+    assert Enum.frequencies(reads.hydrated)[source.doc_id] == 1
+
     Repo.delete!(dependency)
-    after_delete = endpoints(source, draft_opts ++ c.viewer_opts)
+    assert endpoints(source, draft_opts ++ c.viewer_opts) == MapSet.new([public.doc_id])
 
-    assert {before_delete, after_delete} ==
-             {MapSet.new([public.doc_id, task.doc_id]), MapSet.new([public.doc_id])}
+    # The visible outbound citation still suppresses a recovered phantom
+    # when the walk only follows inbound edges.
+    inbound_opts = c.viewer_opts |> Keyword.merge(draft_opts) |> Keyword.put(:direction, :in)
+
+    assert %{edges: [], nodes: [%{id: id, phantom: false}]} =
+             Graph.traverse(source.id, inbound_opts)
+
+    assert id == source.doc_id
+  end
+
+  test "draft traversal reuses live and stored payloads and excludes hidden edges from fan-out",
+       c do
+    root =
+      insert!("drafts.mixed-root", c.scope, %{
+        "public_links" => [%{"ref" => "mixed-source"}]
+      })
+
+    leaf = insert!("mixed-leaf", c.scope)
+    hidden = for i <- 1..201, do: insert!("hidden-#{i}", c.scope)
+
+    source =
+      insert!("mixed-source", c.scope, %{
+        "public_links" => [%{"ref" => "mixed-root"}, %{"ref" => leaf.doc_id}],
+        "private_link" => %{"ref" => hd(hidden).doc_id}
+      })
+
+    assert {:ok, %{added: 3}} =
+             Projector.upsert_record(source, [dataset: @dataset] ++ c.scope)
+
+    now = DateTime.utc_now()
+
+    stale_edges =
+      for target <- tl(hidden) do
+        %{
+          from_id: source.id,
+          to_id: target.id,
+          kind: "references",
+          plugin_source: "bulldocs",
+          inserted_at: now,
+          updated_at: now
+        }
+      end
+
+    assert {200, nil} = Repo.insert_all(Edge, stale_edges)
+    age_documents!()
+
+    opts =
+      Keyword.merge(c.viewer_opts,
+        perspective: :drafts,
+        root_pub_id: "mixed-root",
+        depth: 2,
+        direction: :both
+      )
+
+    {result, reads} = count_reads(fn -> Graph.traverse(root.id, opts) end)
+
+    assert MapSet.new(result.nodes, & &1.id) ==
+             MapSet.new(["mixed-root", source.doc_id, leaf.doc_id])
+
+    refute result.truncated
+
+    assert Enum.frequencies(reads.hydrated) ==
+             Map.new([root, source, leaf | hidden], &{&1.doc_id, 1})
   end
 
   test "backlinks only count plugin edges supported by a visible reference", c do
@@ -239,6 +339,11 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
 
   defp endpoints(source, opts), do: MapSet.new(Graph.traverse(source.id, opts).edges, & &1.to_id)
 
+  defp age_documents! do
+    older = DateTime.add(DateTime.utc_now(), -Graph.projection_lag_window_s() - 60, :second)
+    Repo.update_all(from(d in Document, where: d.dataset == @dataset), set: [updated_at: older])
+  end
+
   defp insert!(id, scope, content \\ %{}, type \\ @type_name) do
     Repo.insert!(%Document{
       doc_id: id,
@@ -260,7 +365,7 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
       :telemetry.attach(ref, [:barkpark, :repo, :query], &record_read/4, {self(), ref})
 
     try do
-      {fun.(), collect_reads(ref, %{adjacency: 0, resolvers: 0})}
+      {fun.(), collect_reads(ref, %{adjacency: 0, resolvers: 0, hydrated: []})}
     after
       :telemetry.detach(ref)
     end
@@ -270,6 +375,12 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
     cond do
       String.contains?(meta.query, ~s(FROM "content_edges")) ->
         send(test_pid, {ref, :adjacency})
+
+      String.contains?(meta.query, ~s(FROM "documents" AS d0)) and
+        String.contains?(meta.query, ~s(d0."id", d0."doc_id",)) and
+          String.contains?(meta.query, ~s(d0."content")) ->
+        {:ok, %{rows: rows}} = meta.result
+        send(test_pid, {ref, :hydrated, Enum.map(rows, fn [_id, slug | _] -> slug end)})
 
       String.starts_with?(meta.query, ~s(SELECT d0."id", d0."doc_id" FROM "documents")) and
           Enum.any?(
@@ -287,7 +398,11 @@ defmodule Barkpark.Content.GraphMaterializedVisibilityTest do
 
   defp collect_reads(ref, counts) do
     receive do
-      {^ref, kind} -> collect_reads(ref, Map.update!(counts, kind, &(&1 + 1)))
+      {^ref, kind} ->
+        collect_reads(ref, Map.update!(counts, kind, &(&1 + 1)))
+
+      {^ref, :hydrated, slugs} ->
+        collect_reads(ref, %{counts | hydrated: slugs ++ counts.hydrated})
     after
       0 -> counts
     end
