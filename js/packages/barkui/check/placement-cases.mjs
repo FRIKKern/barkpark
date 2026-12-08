@@ -223,6 +223,23 @@ async function disconnectedShadowDialogs() {
       stage.setHTMLUnsafe('<check-detach-parsed-host><template shadowrootmode="open"><dialog id="parsed-before-detach"></dialog></template></check-detach-parsed-host>')
       if (stage.querySelector('check-detach-parsed-host')) throw new Error('the parsed host did not detach during the parse')
 
+      const offscreen = document.implementation.createHTMLDocument()
+      let adopted
+      customElements.define('check-adopt-parsed-host', class extends HTMLElement {
+        connectedCallback() {
+          if (this.hasAttribute('data-append')) offscreen.body.append(this)
+          else offscreen.adoptNode(this)
+          adopted = this
+        }
+      })
+      for (const [id, attrs] of [['adopted', ''], ['appended', ' data-append']]) {
+        adopted = null
+        stage.setHTMLUnsafe('<check-adopt-parsed-host' + attrs + '><template shadowrootmode="open">' +
+          '<dialog id="parsed-' + id + '"></dialog><div><template shadowrootmode="open">' +
+          '<dialog id="parsed-' + id + '-nested"></dialog></template></div></template></check-adopt-parsed-host>')
+        if (adopted?.ownerDocument !== offscreen || stage.firstElementChild) throw new Error('the parsed host was not adopted during the parse')
+      }
+
       const parsed = document.createElement('div')
       parsed.setHTMLUnsafe('<div><template shadowrootmode="open"></template></div>'.repeat(4))
       const [sameTask, nextTask, connected, replayed] = parsed.children
@@ -251,7 +268,8 @@ async function disconnectedShadowDialogs() {
       addDialog(nextTask.shadowRoot, 'detached-next-task')
     })
     const found = await census({ name: 'button', json: {} })
-    const want = ['while-connected', 'connected-before-delivery', 'parsed-before-detach'].map((id) => UNNAMED_CAN(`dialog#${id} ""`))
+    const want = ['while-connected', 'connected-before-delivery', 'parsed-before-detach',
+      'parsed-adopted', 'parsed-adopted-nested', 'parsed-appended', 'parsed-appended-nested'].map((id) => UNNAMED_CAN(`dialog#${id} ""`))
     if (found.length === want.length && want.every((entry) => found.includes(entry))) return true
     console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`)
     return false
@@ -589,15 +607,27 @@ const SHADOW_CALLBACK_STYLES = `
   const removeOption = RemoveOption.prototype.connectedCallback
   customElements.define('check-shadow-option', RemoveOption)
   if (customElements.get('check-shadow-option') !== RemoveOption ||
-      RemoveOption.prototype.connectedCallback !== removeOption) throw new Error('the custom element definition changed')
-  class RemoveFrozenOption extends HTMLElement {
+      RemoveOption.prototype.connectedCallback !== removeOption ||
+      !(new RemoveOption() instanceof RemoveOption)) throw new Error('the custom element definition changed')
+  const frozenActions = {
+    'frozen-attr-value': (el) => { el.getAttributeNodeNS(null, S).value = '' },
+    'frozen-cssom-clear': (el) => { el[S].color = '' },
+    'frozen-attributes': (el) => { el.attributes.getNamedItem(S).value = '' },
+    'frozen-options-remove': (el) => el.options.remove(0),
+    'frozen-select-length': (el) => { el.length = 0 },
+    'frozen-detach-host': (el) => el.getRootNode().host.remove(),
+  }
+  class FrozenElement extends HTMLElement {
     connectedCallback() {
-      if (!(this instanceof RemoveFrozenOption)) throw new Error('the custom element lost its frozen prototype')
-      this.previousElementSibling.options[0] = null
+      if (!(this instanceof FrozenElement)) throw new Error('the custom element lost its frozen prototype')
+      const el = this.previousElementSibling
+      const action = this.dataset.action
+      if (action) frozenActions[action](el)
+      else el.options[0] = null
     }
   }
-  Object.freeze(RemoveFrozenOption.prototype)
-  customElements.define('check-shadow-frozen-option', RemoveFrozenOption)
+  Object.freeze(FrozenElement.prototype)
+  customElements.define('check-shadow-frozen-option', FrozenElement)
   customElements.define('check-shadow-indexed-option', class extends HTMLElement {
     connectedCallback() {
       this.previousElementSibling.options[0] = null
@@ -617,6 +647,15 @@ const SHADOW_CALLBACK_STYLES = `
       this.shadowRoot.firstElementChild.options[0] = null
     }
   })
+  customElements.define('check-internals-read', class extends HTMLElement {
+    constructor() {
+      super()
+      const [indexed, removed] = this.attachInternals().shadowRoot.children
+      indexed.options[0] = null
+      removed.options.remove(0)
+      if (indexed.length || removed.length) throw new Error('the constructor left an option in place')
+    }
+  })
   const stage = document.createElement('div')
   root.append(stage)
   // Parse each root separately so a callback cannot inherit a watch started by an earlier callback in the same parse.
@@ -629,10 +668,28 @@ const SHADOW_CALLBACK_STYLES = `
     stage.setHTMLUnsafe('<div><template shadowrootmode="open"><select><option id="button-' + tag + '" ' + S +
       '="color:red"></option></select><' + tag + '></' + tag + '></template></div>')
   }
+  for (const id of Object.keys(frozenActions)) {
+    const attrs = ' id="button-' + id + '" ' + S + '="color:red"'
+    const target = id === 'frozen-options-remove' || id === 'frozen-select-length'
+      ? '<select><option' + attrs + '></option></select>'
+      : '<span' + attrs + '></span>'
+    stage.setHTMLUnsafe('<div><template shadowrootmode="open">' + target +
+      '<check-shadow-frozen-option data-action="' + id + '"></check-shadow-frozen-option></template></div>')
+  }
   stage.setHTMLUnsafe('<div><template shadowrootmode="open">' +
     '<check-shadow-constructor id="button-constructor-map"></check-shadow-constructor></template></div>')
   stage.setHTMLUnsafe('<check-shadow-read><template shadowrootmode="open"><select><option id="button-constructor-option" ' +
     S + '="color:red"></option></select></template></check-shadow-read>')
+  stage.setHTMLUnsafe('<check-internals-read><template shadowrootmode="open">' +
+    ['indexed', 'removed'].map((id) => '<select><option id="button-internals-' + id + '" ' + S +
+      '="color:red"></option></select>').join('') + '</template></check-internals-read>')
+
+  const registered = customElements.get('check-shadow-frozen-option') === FrozenElement
+  let constructed = false
+  try {
+    constructed = new FrozenElement() instanceof FrozenElement
+  } catch {}
+  if (!registered || !constructed) reportError(new Error('frozen element registration: get=' + registered + ', new=' + constructed))
 }
 `
 
@@ -787,12 +844,22 @@ export const PLACEMENT_CASES = [
       'a color set and cleared through Attr.value inside connectedCallback fails by name': colorFail('attr-value'),
       'a CSSOM color cleared through Attr.value inside connectedCallback fails by name': colorFail('cssom-attr-value'),
       'a parsed option style removed through select.options inside connectedCallback fails by name': colorFail('check-shadow-option', 'option'),
+      'custom element registration and construction work natively, even with a frozen prototype': (p) =>
+        p?.errors?.every((error) => !error.includes('Uncaught ')) === true,
       'an element with a frozen prototype removes a styled option by index and its style fails by name': colorFail('check-shadow-frozen-option', 'option'),
+      'a frozen element clears a parsed style through a namespaced Attr and the style fails by name': colorFail('frozen-attr-value'),
+      'a frozen element clears a parsed style through CSSOM and the style fails by name': colorFail('frozen-cssom-clear'),
+      'a frozen element clears a parsed style through the attributes map and the style fails by name': colorFail('frozen-attributes'),
+      'a frozen element removes a styled option through options.remove and the style fails by name': colorFail('frozen-options-remove', 'option'),
+      'a frozen element removes a styled option through select.length and the style fails by name': colorFail('frozen-select-length', 'option'),
+      'a frozen element detaches the parsed host and its shadow style fails by name': colorFail('frozen-detach-host'),
       'a parsed option style removed by index inside connectedCallback fails by name': colorFail('check-shadow-indexed-option', 'option'),
       'a parsed style on a child removed inside connectedCallback fails by name': colorFail('remove-prestyled'),
       'a parsed style in a root emptied inside connectedCallback fails by name': colorFail('clear-prestyled'),
       'a color set through the style map inside a constructor fails by name': colorFail('constructor-map', 'check-shadow-constructor'),
       'a parsed option style removed by index after a constructor reads its shadow root fails by name': colorFail('constructor-option', 'option'),
+      'an indexed option removal after a constructor reads ElementInternals.shadowRoot fails by name': colorFail('internals-indexed', 'option'),
+      'options.remove after a constructor reads ElementInternals.shadowRoot fails by name': colorFail('internals-removed', 'option'),
       'a later write on a loose adopted stage fails by name': colorFail('adopted-loose', 'div'),
       'a later write on an adopted stage in the offscreen body fails by name': colorFail('adopted-in-body', 'div'),
     }),

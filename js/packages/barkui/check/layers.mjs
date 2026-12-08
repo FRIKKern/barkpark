@@ -254,9 +254,12 @@ function census(placement, script) {
     if (n instanceof ShadowRoot) {
       if (n.mode !== 'open') return
       if (!roots.has(n)) {
-        if (!dom.connected(n) || n.ownerDocument !== document) return
-        roots.add(n)
-        watch(n)
+        if (!dom.connected(n)) return
+        if (n.ownerDocument === document) {
+          roots.add(n)
+          watch(n)
+        } else if (dom === live) return
+        // Replay can still read children of a root that has since been adopted.
       }
     }
     const pending = [n]
@@ -382,6 +385,7 @@ function tellRoots() {
     }
     watchParent(arg)
     watchParent(parent)
+    return arg
   }
   const watchContainer = (el) => {
     const parent = parentOf(el)
@@ -434,7 +438,6 @@ function tellRoots() {
     'connectedCallback', 'disconnectedCallback', 'connectedMoveCallback', 'adoptedCallback', 'attributeChangedCallback',
     'formAssociatedCallback', 'formDisabledCallback', 'formResetCallback', 'formStateRestoreCallback',
   ]
-  const subclasses = new WeakMap()
   const watchLifecycle = (callback) => {
     if (typeof callback !== 'function') return callback
     return function (...args) {
@@ -451,36 +454,20 @@ function tellRoots() {
     const parent = getPrototypeOf(prototype)
     const callbacks = []
     const extensible = isExtensible(prototype)
-    let needsSubclass = false
     for (const name of lifecycle) {
       if (!(name in prototype)) continue
       const own = descriptor(prototype, name)
+      if (own ? !own.configurable : !extensible) return apply(defineElement, this, args)
       callbacks[callbacks.length] = { name, own }
-      if (own ? !own.configurable : !extensible) needsSubclass = true
     }
-    if (needsSubclass) {
-      // A frozen prototype can still be inherited. Keep the original static getter receivers.
-      let subclass = apply(ownerOf, subclasses, [ctor])
-      if (!subclass) {
-        subclass = class extends ctor {
-          static get observedAttributes() { return read(ctor, 'observedAttributes') }
-          static get formAssociated() { return read(ctor, 'formAssociated') }
-          static get disabledFeatures() { return read(ctor, 'disabledFeatures') }
-        }
-        apply(setOwner, subclasses, [ctor, subclass])
-      }
-      args[1] = subclass
-    }
-    const target = args[1].prototype
     // Native define saves the callbacks during registration. The original descriptors can then be restored.
     let patched = 0
     try {
       for (const { name, own } of callbacks) {
-        define(target, name, { configurable: true, enumerable: own?.enumerable ?? false, get() {
-          const receiver = this === target ? prototype : this
+        define(prototype, name, { configurable: true, enumerable: own?.enumerable ?? false, get() {
           const callback = own
-            ? (own.get ? apply(own.get, receiver, []) : own.value)
-            : read(parent, name, receiver)
+            ? (own.get ? apply(own.get, this, []) : own.value)
+            : read(parent, name, this)
           return watchLifecycle(callback)
         } })
         patched++
@@ -489,8 +476,8 @@ function tellRoots() {
     } finally {
       for (let i = patched - 1; i >= 0; i--) {
         const { name, own } = callbacks[i]
-        if (!needsSubclass && own) define(target, name, own)
-        else deleteProperty(target, name)
+        if (own) define(prototype, name, own)
+        else deleteProperty(prototype, name)
       }
     }
   })
@@ -506,8 +493,19 @@ function tellRoots() {
   const attributeOwners = new WeakMap()
   const optionOwners = new WeakMap()
   watchGetter(element, 'shadowRoot', watchShadowOnce)
-  watchGetter(element, 'attributes', (attrs, el) => apply(setOwner, attributeOwners, [attrs, el]))
-  watchGetter(HTMLSelectElement.prototype, 'options', (options, el) => apply(setOwner, optionOwners, [options, el]))
+  watchGetter(ElementInternals.prototype, 'shadowRoot', (root) => {
+    if (root.mode === 'open') watchShadowOnce(root)
+  })
+  watchGetter(element, 'attributes', (attrs, el) => {
+    watchParent(el)
+    apply(setOwner, attributeOwners, [attrs, el])
+  })
+  watchMethods(element, ['getAttributeNode', 'getAttributeNodeNS'], watchParent)
+  const { prototype: selectPrototype } = HTMLSelectElement
+  watchGetter(selectPrototype, 'options', (options, el) => {
+    watchParent(el)
+    apply(setOwner, optionOwners, [options, el])
+  })
 
   const watchStyleAttribute = (el) => {
     if (!el) return
@@ -526,10 +524,15 @@ function tellRoots() {
   watchMethods(NamedNodeMap.prototype, ['removeNamedItem', 'removeNamedItemNS', 'setNamedItem', 'setNamedItemNS'],
     (attrs) => watchStyleAttribute(apply(ownerOf, attributeOwners, [attrs])))
 
-  watchMethods(HTMLSelectElement.prototype, ['remove'], (select, args) => {
-    if (args.length) watchParent(select)
-    else watchContainer(select)
+  watchMethods(selectPrototype, ['remove'], (el, args) => {
+    if (args.length) watchParent(el)
+    else watchContainer(el)
   })
+  watchSetter(selectPrototype, 'length', watchParent)
+  watchMethods(selectPrototype, ['add'], (el, args) => {
+    watchParent(el)
+    watchArg(args[0])
+  }, watchRoots)
   const selectOf = (options) => apply(ownerOf, optionOwners, [options])
   watchMethods(HTMLOptionsCollection.prototype, ['remove'], (options) => watchParent(selectOf(options)))
   watchMethods(HTMLOptionsCollection.prototype, ['add'], (options, args) => {
@@ -610,8 +613,8 @@ function tellRoots() {
   }
   watchMethods(range, ['deleteContents'], watchRangeContents)
   watchMethods(range, ['extractContents'], watchRangeContents, (_range, _args, _parent, result) => watchParent(result))
-  const watchAdoption = (_doc, args) => watchArg(args[0])
-  watchMethods(Document.prototype, ['adoptNode'], watchAdoption, watchAdoption)
+  const watchAdoption = (_doc, [target]) => watchRoots(watchArg(target))
+  watchMethods(Document.prototype, ['adoptNode'], watchAdoption, (_doc, _args, _parent, result) => watchArg(result))
   fix(Element.prototype, 'attachShadow', function attachShadow(init) {
     const root = apply(attach, this, [init])
     watchParent(this)
