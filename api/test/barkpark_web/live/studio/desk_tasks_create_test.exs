@@ -36,6 +36,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     {:ok,
      conn: Plug.Test.init_test_session(conn, %{"api_token" => raw}),
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
+     workspace: ws,
      ws_id: ws_id,
      proj_id: proj.id,
      n: System.unique_integer([:positive])}
@@ -99,7 +100,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     assert has_element?(view, @form)
   end
 
-  test "a title is required, and the wall's refusal is shown word for word; nothing is written",
+  test "a title is required, and a wall refusal explains the rule without writing anything",
        c do
     view = open_sidebar(c)
     view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
@@ -112,6 +113,66 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     # Neither a published task nor a draft: a draft alone is a task no board
     # or `bp task ready` lists.
     assert tasks() == []
+  end
+
+  test "a publish-wall refusal uses the workspace's Norwegian locale", c do
+    {:ok, _} = Tenancy.set_workspace_locale(c.workspace, "nb-NO")
+    view = open_sidebar(c)
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+    view |> element(@form) |> render_submit(filled("Kort beskrivelse #{c.n}", "For kort"))
+
+    assert has_element?(view, ~s(#{@form} [role=alert]), "minst 20 tegn")
+    refute has_element?(view, ~s(#{@form} [role=alert]), "at least 20 characters")
+    assert tasks() == []
+  end
+
+  test "a tag beyond the first 500 suggestions can be typed and published", c do
+    tag = "zzzz-task-create"
+    earlier = for i <- 1..500, do: "early-task-create-#{i}"
+    Barkpark.LabelFixtures.register_tags!(@dataset, [tag | earlier])
+    view = open_sidebar(c)
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+
+    assert has_element?(view, ~s(#{@form} input[type="text"][list="dk-task-tag-suggestions"]))
+    assert has_element?(view, ~s(#{@form} datalist option[value="early-task-create-1"]))
+    refute has_element?(view, ~s(#{@form} datalist option[value="#{tag}"]))
+
+    params = put_in(filled("Typed tag #{c.n}"), ["task", "tags", "0", "tag"], tag)
+    view |> form(@form, params) |> render_submit()
+
+    assert [row] = tasks()
+    assert row.status == "published"
+    assert [%{"tag" => ^tag}] = row.content["tags"]
+  end
+
+  test "a project patch closes the form and rejects its submit even after reopening", c do
+    project = Barkpark.TenancyFixtures.create_project!(c.workspace)
+    {:ok, _} = Tenancy.get_or_create_dataset(project, @dataset)
+    base = "/w/#{c.workspace.slug}/p/#{project.slug}/d/#{@dataset}/studio/_desk"
+    view = open_sidebar(c)
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+    token = form_token(view)
+
+    render_patch(view, c.base <> "?q=1")
+    assert form_token(view) == token
+
+    render_patch(view, base)
+    assert has_element?(view, @panel)
+    refute has_element?(view, @form)
+    stale_params = Map.put(filled("Stale task #{c.n}"), "form_token", token)
+    render_submit(with_target(view, "#dk-tasks"), "create", stale_params)
+    assert tasks() == []
+
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
+    refute form_token(view) == token
+    render_submit(with_target(view, "#dk-tasks"), "create", stale_params)
+    assert tasks() == []
+
+    view |> element(@form) |> render_submit(filled("Fresh task #{c.n}"))
+    assert [%{title: title, project_id: project_id, status: "published"}] = tasks()
+    assert title == "Fresh task #{c.n}"
+    assert project_id == project.id
   end
 
   test "an unregistered tag is refused by the wall and leaves no draft", c do
@@ -156,6 +217,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
   test "a forged create cannot name another scope or id; the task lands in the desk's", c do
     {:ok, view, _html} = live(c.conn, c.base)
     view |> element(@bar) |> render_click()
+    view |> element(~s(#{@panel} button.tasks-new)) |> render_click()
     p2 = Barkpark.TenancyFixtures.create_project!(Tenancy.get_default_workspace())
     forged = "forged-#{c.n}"
 
@@ -167,7 +229,7 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
       "type" => "post"
     }
 
-    params = filled("Forged #{c.n}")
+    params = Map.put(filled("Forged #{c.n}"), "form_token", form_token(view))
     params = Map.merge(%{params | "task" => Map.merge(params["task"], smuggled)}, smuggled)
     render_click(with_target(view, "#dk-tasks"), "create", params)
 
@@ -211,5 +273,16 @@ defmodule BarkparkWeb.Studio.DeskTasksCreateTest do
     refute has_element?(view, @form)
     assert has_element?(view, ~s(#{@panel} [role=tablist]))
     assert tasks() == []
+  end
+
+  defp form_token(view) do
+    [token] =
+      view
+      |> element(~s(#{@form} input[name="form_token"]))
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("value")
+
+    token
   end
 end

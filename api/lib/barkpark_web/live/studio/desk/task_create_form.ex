@@ -7,15 +7,16 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreateForm do
   Barkpark's publish wall asks a task for more than TanStack's form does: a
   description and at least one weighted tag that names a registered tag. So
   the form carries two tag rows (a tag from the dataset's registered tags, its
-  strength, and why), the second one optional. What the wall still refuses is
-  shown above the buttons in the API's words.
+  strength, and why), the second one optional. The publish wall validates
+  typed tags against the full registry. Refusals appear above the buttons.
   """
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
   @rows 2
 
-  attr :tags, :list, required: true, doc: "the registered tag names to offer"
+  attr :token, :string, required: true
+  attr :tags, :list, required: true, doc: "registered tag suggestions"
   attr :error, :string, default: nil
   attr :myself, :any, required: true
 
@@ -30,6 +31,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreateForm do
       phx-submit="create"
       phx-target={@myself}
     >
+      <input type="hidden" name="form_token" value={@token} />
       <input
         type="text"
         name="task[title]"
@@ -48,11 +50,18 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreateForm do
       ></textarea>
       <fieldset class="task-tags">
         <legend>{gettext("Tags")}</legend>
+        <datalist id="dk-task-tag-suggestions">
+          <option :for={tag <- @tags} value={tag}></option>
+        </datalist>
         <div :for={i <- @rows} class="task-tag-row">
-          <select name={"task[tags][#{i}][tag]"} aria-label={gettext("Tag")}>
-            <option value="">{gettext("Choose a tag")}</option>
-            <option :for={tag <- @tags} value={tag}>{tag}</option>
-          </select>
+          <input
+            type="text"
+            name={"task[tags][#{i}][tag]"}
+            list="dk-task-tag-suggestions"
+            aria-label={gettext("Tag")}
+            placeholder={gettext("Tag name")}
+            autocomplete="off"
+          />
           <input
             type="number"
             name={"task[tags][#{i}][strength]"}
@@ -63,6 +72,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreateForm do
           />
           <input
             type="text"
+            class="task-tag-rationale"
             name={"task[tags][#{i}][rationale]"}
             aria-label={gettext("Why this tag")}
             placeholder={gettext("Why this tag")}

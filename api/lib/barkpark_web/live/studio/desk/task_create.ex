@@ -15,8 +15,8 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   reads (`ScopeHelpers.scope_opts_from_assigns/1` over
   `TaskWriteGate.authz/1`): its workspace and project, and the caller
   (`:caller_context`) whose seat the lifecycle door judges and who signs the
-  revision. The event's params never reach the scope. A refusal comes back in the API's words
-  (`Content.Errors.to_envelope/1`).
+  revision. The event's params never reach the scope. Publish wall refusals use
+  Studio's localized details, and other refusals use the API error envelope.
 
   ## Who may
 
@@ -27,6 +27,8 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   plain map `DeskLive` hands the panel (`TaskWriteGate.authz/1`). A token cut
   to read, revoked or expired, or a suspended or full workspace, files nothing.
   """
+
+  use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
   alias Barkpark.Content.Errors
@@ -42,7 +44,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   tag is left out).
 
   Returns `{:ok, doc_id}`, `{:error, :title_required}`, or `{:error, words}`
-  with the refusal as the API words it.
+  with a message for the form.
   """
   @spec file(map(), String.t(), map() | nil) ::
           {:ok, String.t()} | {:error, :title_required | String.t()}
@@ -130,15 +132,14 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
   defp put_present(doc, _key, []), do: doc
   defp put_present(doc, key, value), do: Map.put(doc, key, value)
 
-  # The envelope's message, and the rule its details name (the label spine's
-  # field rule), as `/v1/data/mutate` sends them.
+  defp words({code, details}) when code in [:label_spine, :unknown_tag, :duplicate_of] do
+    gettext("Publish blocked: %{detail}", detail: Shared.format_wall_details(details))
+  end
+
   defp words(reason) do
     case Errors.to_envelope({:error, reason}) do
-      %{message: message} = env when is_binary(message) and message != "" ->
-        case rule(Map.get(env, :details)) do
-          nil -> message
-          rule -> message <> ": " <> rule
-        end
+      %{message: message} when is_binary(message) and message != "" ->
+        message
 
       %{code: code} ->
         to_string(code)
@@ -147,8 +148,4 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreate do
         inspect(reason)
     end
   end
-
-  defp rule(%{rule: rule}) when is_binary(rule), do: rule
-  defp rule(%{"rule" => rule}) when is_binary(rule), do: rule
-  defp rule(_details), do: nil
 end

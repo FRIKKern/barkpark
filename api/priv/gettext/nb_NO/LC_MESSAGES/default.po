@@ -2553,6 +2553,7 @@ msgstr "Status"
 msgid "Studio cannot render the body of this %{type}."
 msgstr "Studio kan ikke vise innholdet i denne %{type}."
 
+#: lib/barkpark_web/live/studio/desk/task_create_form.ex
 #: lib/barkpark_web/live/studio/studio_live/components.ex:1044
 #, elixir-autogen, elixir-format
 msgid "Tag name"
@@ -10483,6 +10484,7 @@ msgstr "Artikkelen er endret siden denne visningen — vist på nytt, prøv å g
 msgid "Project created"
 msgstr "Prosjektet er opprettet"
 
+#: lib/barkpark_web/live/studio/desk/task_create.ex
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:845
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:856
 #: lib/barkpark_web/live/studio/studio_live/shared.ex:867
@@ -16428,11 +16430,6 @@ msgstr "Oppgavetittel"
 #, elixir-autogen, elixir-format
 msgid "Tag"
 msgstr "Etikett"
-
-#: lib/barkpark_web/live/studio/desk/task_create_form.ex
-#, elixir-autogen, elixir-format
-msgid "Choose a tag"
-msgstr "Velg en etikett"
 
 #: lib/barkpark_web/live/studio/desk/task_create_form.ex
 #, elixir-autogen, elixir-format
