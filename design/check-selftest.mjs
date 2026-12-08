@@ -458,13 +458,47 @@ export async function selftest() {
       ["a CSS comment split across a grouped concatenation", `
 <div style={"/* " <> ("max-width: 644px;" <> " */")}>Example</div>
 `, null, layout],
+      ["a declaration split across a grouped right-hand operand before a dynamic suffix", `
+<div style={"max-width: " <> ("644px;" <> @suffix)}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a comment split across a grouped right-hand operand before a dynamic suffix", `
+<div style={"/* " <> ("max-width: 644px; */" <> @suffix)}>Example</div>
+`, null, layout],
+      ["a declaration split across a grouped left-hand operand after a dynamic prefix", `
+<div style={(@prefix <> "max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a comment split across a grouped left-hand operand after a dynamic prefix", `
+<div style={(@prefix <> "/* ") <> "max-width: 644px; */"}>Example</div>
+`, null, layout],
+      ["a declaration split across nested groups with a dynamic suffix", `
+<div style={(("max-width: " <> ("644px;" <> @suffix)))}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a call and a disjunction as right-hand operands", `
+<div style={"max-width: " <> helper("644px;")}>Example</div>
+<div style={"max-width: " <> helper.("644px;" <> @suffix)}>Example</div>
+<div style={"max-width: " <> (@a || "644px;")}>Example</div>
+<div style={"max-width: " <> ("644px;" <> @suffix || @a)}>Example</div>
+`, null, layout],
+      ["a pipeline and a case as right-hand operands", `
+<div style={"max-width: " <> ("644px;" <> @suffix |> helper())}>Example</div>
+<div style={"max-width: " <> (case @wide? do
+  true -> "644px;" <> @suffix
+  false -> ""
+end)}>Example</div>
+`, null, layout],
+      ["a mixed concatenation inside a call argument", `
+<div style={helper("max-width: " <> ("644px;" <> @suffix))}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a call without parentheses as a grouped left-hand operand", `
+<div style={(helper @prefix <> "/* ") <> "max-width: 644px; */"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
       ["a call before a concatenated style literal", `
 <div style={helper("max-width: ") <> "height: 20px;"}>Example</div>
 <div style={helper.("max-width: ") <> "height: 20px;"}>Example</div>
 <div style={helpers[:style].("max-width: ") <> "height: 20px;"}>Example</div>
 `, null, layout],
       ["independent branches in a parenthesized conditional", `
-<div style={(if @wide?, do: "max-width: var(--size)", else: "height: 20px;")}>Example</div>
+<div style={(if @a, do: "max-width: var(--size)", else: "height: 20px;")}>Example</div>
 `, null, layout],
       ["a grouped conditional before a concatenated style literal", `
 <div style={(if @wide?, do: "height: 20px;", else: ("max-width: ")) <> "644px;"}>Example</div>

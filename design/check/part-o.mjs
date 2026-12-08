@@ -61,11 +61,17 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const ATTRIBUTE_BOUNDARY = /[ \t\r\n\f=<>/"'{]/;
   const ELIXIR_SIGIL = /~([a-z]|[A-Z][A-Z0-9]*)("""|'''|[([{</|"'])/y;
   const SIGIL_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"]]);
-  const ELIXIR_PADDING = /(?:\s|#[^\n]*\n)*/;
-  const ELIXIR_TRIVIA_ONLY = new RegExp("^" + ELIXIR_PADDING.source + "$");
-  const ELIXIR_CONCAT = new RegExp("^" + ELIXIR_PADDING.source + "<>" + ELIXIR_PADDING.source + "$");
   const ELIXIR_CALL_TARGET = /(?:[\p{ID_Continue}?!.\])}]|>>)$/u;
   const ELIXIR_CHAR = /(?<![\p{ID_Continue}@])\?\\?./suy;
+  const ELIXIR_STYLE_TOKEN = /:?[\p{ID_Start}_][\p{ID_Continue}]*[?!]?|<<<|>>>|<<~|<~>|~>>|<>|<<|>>|\+\+\+?|---?|\.\.\.|\.\.|->|!=|\\\\|./uy;
+  const ELIXIR_STYLE_CALL_ARG = /[ \t]+(?!(?:do|end|in|not|and|or|when)\b)(?=["'~@%{[:?\d\p{ID_Start}_])/uy;
+  const ELIXIR_GROUP_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<<", ">>"]]);
+  // Operators at or below the precedence of <> and separators between expressions.
+  const ELIXIR_STYLE_BOUNDARY = new Set([
+    ",", ";", ":", "->", "else", "rescue", "catch", "after",
+    "++", "--", "+++", "---", "..", "in", "<<<", ">>>", "<<~", "<~>", "~>>", "~",
+    "<", ">", "=", "!=", "&", "|", "...", "and", "or", "when", "\\\\",
+  ]);
   const ELIXIR_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|(\r\n|.))/suy;
   const ELIXIR_ESCAPES = new Map(Object.entries({
     a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", s: " ", t: "\t", v: "\v",
@@ -226,69 +232,86 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
         while (literalEnd < source.length && /[a-z]/i.test(source[literalEnd])) literalEnd++;
       }
       parts?.push({
-        operandStart: literalStart, operandEnd: literalEnd,
-        start, end: Math.min(i, source.length), interpolations, escaped, close,
+        kind: "literal", start, end: Math.min(i, source.length), interpolations, escaped, close,
       });
       return literalEnd;
     }
 
-    function joinsStyleOperands(left, right) {
-      return ELIXIR_CONCAT.test(source.slice(left.operandEnd, right.operandStart));
-    }
-
-    function expandStyleGroup({ open, first }, close, parts) {
-      if (first === parts.length) return;
-      const left = parts[first], right = parts.at(-1);
-      if (!ELIXIR_TRIVIA_ONLY.test(source.slice(open + 1, left.operandStart)) ||
-          !ELIXIR_TRIVIA_ONLY.test(source.slice(right.operandEnd, close))) return;
-      for (let i = first + 1; i < parts.length; i++) {
-        if (!joinsStyleOperands(parts[i - 1], parts[i])) return;
+    function styleTokenEnd(start, previousTokenEnd, frames) {
+      ELIXIR_STYLE_TOKEN.lastIndex = start;
+      const [token] = ELIXIR_STYLE_TOKEN.exec(source);
+      const end = ELIXIR_STYLE_TOKEN.lastIndex;
+      const frame = frames.at(-1);
+      const prefix = source.slice(Math.max(0, previousTokenEnd - 2), previousTokenEnd);
+      const keyword = !/[.@]$/.test(prefix) && source[end] !== ":";
+      if (token === frame.close && (token !== "end" || keyword)) {
+        frames.pop();
+      } else {
+        const block = keyword && (token === "do" || token === "fn");
+        const close = block ? "end" : ELIXIR_GROUP_CLOSERS.get(token);
+        if (close) {
+          const kind = token === "(" && !ELIXIR_CALL_TARGET.test(prefix) ? "group" : "opaque";
+          const child = { kind, close, parts: [] };
+          frame.parts.push(child);
+          frames.push(child);
+        } else {
+          ELIXIR_STYLE_CALL_ARG.lastIndex = end;
+          const bareCall = /[\p{ID_Start}_]/u.test(token[0]) && !prefix.endsWith("@") &&
+            ELIXIR_STYLE_CALL_ARG.test(source);
+          const separator = bareCall || ELIXIR_STYLE_BOUNDARY.has(token);
+          const kind = token === "<>" ? "concat" : separator ? "separator" : "opaque";
+          frame.parts.push({ kind });
+        }
       }
-      // A group made only of literals and concatenations is itself an operand.
-      // Keep each literal's content offsets for decoding and source attribution.
-      left.operandStart = open;
-      right.operandEnd = close + 1;
+      return end;
     }
 
     function expressionEnd(start, parts) {
       let depth = 1;
       let previousTokenEnd = start + 1;
-      const groups = parts && [];
+      const frames = parts && [{ close: "}", parts }];
       for (let i = start + 1; i < source.length; i++) {
         const char = source[i];
+        const frameParts = frames?.at(-1).parts;
         if (isQuote(char)) {
           const triple = char.repeat(3);
           const delimiter = source.startsWith(triple, i) ? triple : char;
-          i = elixirLiteralEnd(i, delimiter, true, parts) - 1;
-        } else if (char === "~") {
+          previousTokenEnd = elixirLiteralEnd(i, delimiter, true, frameParts);
+          i = previousTokenEnd - 1;
+          continue;
+        }
+        if (char === "~") {
           ELIXIR_SIGIL.lastIndex = i;
           const sigil = ELIXIR_SIGIL.exec(source);
           if (sigil) {
             const [, name, delimiter] = sigil;
-            i = elixirLiteralEnd(i, delimiter, /[a-z]/.test(name), parts, 1 + name.length) - 1;
+            previousTokenEnd = elixirLiteralEnd(i, delimiter, /[a-z]/.test(name), frameParts, 1 + name.length);
+            i = previousTokenEnd - 1;
+            continue;
           }
-        } else if (char === "?") {
+        }
+        if (char === "?") {
           ELIXIR_CHAR.lastIndex = i;
-          if (ELIXIR_CHAR.test(source)) i = ELIXIR_CHAR.lastIndex - 1;
-        } else if (char === "#") {
+          if (ELIXIR_CHAR.test(source)) {
+            frameParts?.push({ kind: "opaque" });
+            previousTokenEnd = ELIXIR_CHAR.lastIndex;
+            i = previousTokenEnd - 1;
+            continue;
+          }
+        }
+        if (char === "#") {
           const newline = source.indexOf("\n", i + 1);
           const end = newline === -1 ? source.length : newline;
           if (!parts) blank(i, end);
           i = end;
           continue;
-        } else if (parts && char === "(") {
-          const prefix = source.slice(Math.max(start + 1, previousTokenEnd - 2), previousTokenEnd);
-          groups.push(ELIXIR_CALL_TARGET.test(prefix) ? null : { open: i, first: parts.length });
-        } else if (parts && char === ")") {
-          const group = groups.pop();
-          if (group) expandStyleGroup(group, i, parts);
-        } else if (char === "{") {
-          depth++;
-        } else if (char === "}") {
-          depth--;
-          if (depth === 0) return i + 1;
         }
-        if (parts && /\S/.test(char)) previousTokenEnd = i + 1;
+        if (char === "{") depth++;
+        else if (char === "}" && --depth === 0) return i + 1;
+        if (frames && /\S/.test(char)) {
+          previousTokenEnd = styleTokenEnd(i, previousTokenEnd, frames);
+          i = previousTokenEnd - 1;
+        }
       }
       return source.length;
     }
@@ -355,12 +378,44 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       }
     }
 
-    function scanStyleParts(parts, fragments) {
-      for (let i = 0; i < parts.length;) {
-        const start = i++;
-        while (i < parts.length && joinsStyleOperands(parts[i - 1], parts[i])) i++;
-        scanStyleLiterals(parts.slice(start, i), fragments);
+    function* styleOperands(parts) {
+      let start = 0;
+      for (let i = 0; i <= parts.length; i++) {
+        const delimiter = parts[i]?.kind;
+        if (delimiter && delimiter !== "concat" && delimiter !== "separator") continue;
+
+        const operand = i === start + 1 ? parts[start] : undefined;
+        if (operand?.kind === "literal") {
+          yield operand;
+        } else if (operand?.kind === "group" && !operand.parts.some(({ kind }) => kind === "separator")) {
+          // Grouping preserves operand order and can leave a static run open at either edge.
+          yield* styleOperands(operand.parts);
+        } else {
+          // Scan literals and nested expressions inside opaque operands in isolation.
+          yield null;
+          for (let j = start; j < i; j++) {
+            const part = parts[j];
+            if (part.kind === "literal") yield part;
+            else if (part.parts) yield* styleOperands(part.parts);
+            else continue;
+            yield null;
+          }
+        }
+        if (delimiter === "separator") yield null;
+        start = i + 1;
       }
+    }
+
+    function scanStyleParts(parts, fragments) {
+      let literals = [];
+      for (const operand of styleOperands(parts)) {
+        if (operand) literals.push(operand);
+        else if (literals.length) {
+          scanStyleLiterals(literals, fragments);
+          literals = [];
+        }
+      }
+      if (literals.length) scanStyleLiterals(literals, fragments);
     }
 
     function replaceStyleExpression(start, end, parts) {
