@@ -439,6 +439,39 @@ export async function selftest() {
       ["a declaration value split across three concatenated literals", String.raw`
 <div style={"max-width: " <> "644" <> "p\x78;"}>Example</div>
 `, "max-width: 644px;", layout, "max-width: "],
+      ["a grouped right-hand concatenation operand", `
+<div style={"max-width: " <> ("644px;")}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a grouped left-hand concatenation operand", `
+<div style={("max-width: ") <> "644px;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["the source line of a declaration split across nested grouped operands", String.raw`
+<div style={(
+  (
+    "\x6dax-" <> "width: "
+  ) <> # an ignored ) and " and <>
+  (
+    ("644" <> "px;")
+  )
+)}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["a CSS comment split across a grouped concatenation", `
+<div style={"/* " <> ("max-width: 644px;" <> " */")}>Example</div>
+`, null, layout],
+      ["a call before a concatenated style literal", `
+<div style={helper("max-width: ") <> "height: 20px;"}>Example</div>
+<div style={helper.("max-width: ") <> "height: 20px;"}>Example</div>
+<div style={helpers[:style].("max-width: ") <> "height: 20px;"}>Example</div>
+`, null, layout],
+      ["independent branches in a parenthesized conditional", `
+<div style={(if @wide?, do: "max-width: var(--size)", else: "height: 20px;")}>Example</div>
+`, null, layout],
+      ["a grouped conditional before a concatenated style literal", `
+<div style={(if @wide?, do: "height: 20px;", else: ("max-width: ")) <> "644px;"}>Example</div>
+`, null, layout],
+      ["a concatenation within a grouped conditional branch", `
+<div style={(if @wide?, do: ("max-width: ") <> ("644px;"), else: "height: 20px;")}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
       ["a CSS comment split across concatenated literals", `
 <div style={"/* " <> "max-width: 644px; */"}>Example</div>
 `, null, layout],

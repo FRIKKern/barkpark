@@ -61,7 +61,10 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const ATTRIBUTE_BOUNDARY = /[ \t\r\n\f=<>/"'{]/;
   const ELIXIR_SIGIL = /~([a-z]|[A-Z][A-Z0-9]*)("""|'''|[([{</|"'])/y;
   const SIGIL_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"]]);
-  const ELIXIR_CONCAT = /^(?:\s|#[^\n]*\n)*<>(?:\s|#[^\n]*\n)*$/;
+  const ELIXIR_PADDING = /(?:\s|#[^\n]*\n)*/;
+  const ELIXIR_TRIVIA_ONLY = new RegExp("^" + ELIXIR_PADDING.source + "$");
+  const ELIXIR_CONCAT = new RegExp("^" + ELIXIR_PADDING.source + "<>" + ELIXIR_PADDING.source + "$");
+  const ELIXIR_CALL_TARGET = /(?:[\p{ID_Continue}?!.\])}]|>>)$/u;
   const ELIXIR_CHAR = /(?<![\p{ID_Continue}@])\?\\?./suy;
   const ELIXIR_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|(\r\n|.))/suy;
   const ELIXIR_ESCAPES = new Map(Object.entries({
@@ -222,12 +225,35 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       if (sigilPrefixLength) {
         while (literalEnd < source.length && /[a-z]/i.test(source[literalEnd])) literalEnd++;
       }
-      parts?.push({ literalStart, literalEnd, start, end: Math.min(i, source.length), interpolations, escaped, close });
+      parts?.push({
+        operandStart: literalStart, operandEnd: literalEnd,
+        start, end: Math.min(i, source.length), interpolations, escaped, close,
+      });
       return literalEnd;
+    }
+
+    function joinsStyleOperands(left, right) {
+      return ELIXIR_CONCAT.test(source.slice(left.operandEnd, right.operandStart));
+    }
+
+    function expandStyleGroup({ open, first }, close, parts) {
+      if (first === parts.length) return;
+      const left = parts[first], right = parts.at(-1);
+      if (!ELIXIR_TRIVIA_ONLY.test(source.slice(open + 1, left.operandStart)) ||
+          !ELIXIR_TRIVIA_ONLY.test(source.slice(right.operandEnd, close))) return;
+      for (let i = first + 1; i < parts.length; i++) {
+        if (!joinsStyleOperands(parts[i - 1], parts[i])) return;
+      }
+      // A group made only of literals and concatenations is itself an operand.
+      // Keep each literal's content offsets for decoding and source attribution.
+      left.operandStart = open;
+      right.operandEnd = close + 1;
     }
 
     function expressionEnd(start, parts) {
       let depth = 1;
+      let previousTokenEnd = start + 1;
+      const groups = parts && [];
       for (let i = start + 1; i < source.length; i++) {
         const char = source[i];
         if (isQuote(char)) {
@@ -249,12 +275,20 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           const end = newline === -1 ? source.length : newline;
           if (!parts) blank(i, end);
           i = end;
+          continue;
+        } else if (parts && char === "(") {
+          const prefix = source.slice(Math.max(start + 1, previousTokenEnd - 2), previousTokenEnd);
+          groups.push(ELIXIR_CALL_TARGET.test(prefix) ? null : { open: i, first: parts.length });
+        } else if (parts && char === ")") {
+          const group = groups.pop();
+          if (group) expandStyleGroup(group, i, parts);
         } else if (char === "{") {
           depth++;
         } else if (char === "}") {
           depth--;
           if (depth === 0) return i + 1;
         }
+        if (parts && /\S/.test(char)) previousTokenEnd = i + 1;
       }
       return source.length;
     }
@@ -324,7 +358,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
     function scanStyleParts(parts, fragments) {
       for (let i = 0; i < parts.length;) {
         const start = i++;
-        while (i < parts.length && ELIXIR_CONCAT.test(source.slice(parts[i - 1].literalEnd, parts[i].literalStart))) i++;
+        while (i < parts.length && joinsStyleOperands(parts[i - 1], parts[i])) i++;
         scanStyleLiterals(parts.slice(start, i), fragments);
       }
     }
