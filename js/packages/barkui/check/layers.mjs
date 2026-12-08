@@ -322,6 +322,11 @@ function census(placement, script) {
     const target = e.composedPath()[0]
     if (!(tree instanceof Node) || tree.ownerDocument === document) return
     e.stopImmediatePropagation()
+    // A policy may detach the receiver after the options have already supplied its ancestry.
+    if (!(target instanceof Element || target instanceof ShadowRoot)) {
+      pendingParses.delete(tree)
+      return
+    }
     const ancestors = new Map()
     for (let n = target; n; n = up(n, live)) {
       const attrs = new Map(['data-part', 'type', 'data-orientation'].map((name) => [name, live.attribute(n, name)]))
@@ -398,7 +403,7 @@ function census(placement, script) {
 function tellRoots() {
   const [apply, define, send, Ev, win, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, window, document]
   const { get: read, deleteProperty } = Reflect
-  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, isExtensible } = Object
+  const { getOwnPropertyDescriptor: descriptor, getPrototypeOf, hasOwn, isExtensible } = Object
   const { isPrototypeOf } = Object.prototype
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
@@ -445,8 +450,16 @@ function tellRoots() {
       try {
         return new Sanitizer(value)
       } catch (error) {
-        if (!(error instanceof NativeTypeError) || !apply(startsWith, error.message, [constructorPrefix])) throw error
-        const message = apply(slice, error.message, [constructorPrefix.length])
+        let ownMessage
+        try {
+          if (apply(isPrototypeOf, NativeTypeError.prototype, [error])) ownMessage = descriptor(error, 'message')
+        } catch {
+          // Inspecting a caller's exception can itself throw through a proxy.
+          throw error
+        }
+        if (!ownMessage || !hasOwn(ownMessage, 'value') || typeof ownMessage.value !== 'string' ||
+            !apply(startsWith, ownMessage.value, [constructorPrefix])) throw error
+        const message = apply(slice, ownMessage.value, [constructorPrefix.length])
         // Let the sink reject incompatible members at its usual validation step.
         if (message === 'Invalid Sanitizer configuration.') return invalidSanitizer
         throw new NativeTypeError(`Failed to execute 'setHTMLUnsafe' on '${receiver}': ` + sanitizerProperty + message)
@@ -466,6 +479,7 @@ function tellRoots() {
       if ('html' in pass) return pass.html ?? pass.input
       const html = apply(callback, undefined, args)
       pass.html = html === null || html === undefined ? html : `${html}`
+      pass.afterPolicy?.()
       return pass.html
     }
   }
@@ -818,9 +832,16 @@ function tellRoots() {
       if (!trusted) args[0] = `${markup}`
       const inShadow = prototype === shadow
       const receiver = inShadow ? 'ShadowRoot' : 'Element'
-      if (Sanitizer && isObject(options) &&
-          !(TrustedHTMLParserOptions && apply(isPrototypeOf, TrustedHTMLParserOptions.prototype, [options]))) {
-        args[1] = snapshotDictionary(options, (key, value) => key === 'sanitizer' ? normalizeSanitizer(value, receiver) : value)
+      const dictionaryOptions = Sanitizer && isObject(options) &&
+        !(TrustedHTMLParserOptions && apply(isPrototypeOf, TrustedHTMLParserOptions.prototype, [options]))
+      let sanitizer, prepareReplay
+      if (dictionaryOptions) {
+        args[1] = snapshotDictionary(options, (key, value) => {
+          if (key !== 'sanitizer') return value
+          sanitizer = normalizeSanitizer(value, receiver)
+          prepareReplay?.()
+          return sanitizer
+        })
       }
       const ctx = inShadow ? apply(hostOf, this, []) : this
       const ns = apply(namespaceOf, ctx, [])
@@ -854,11 +875,22 @@ function tellRoots() {
       }
       if (pass && snapshotImplementation && (scoped || rawDirectRoot())) {
         const tree = makeTarget(snapshotImplementation)
-        const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: tree })
-        apply(send, this, [event])
+        let replayOptions = args[1]
+        prepareReplay = () => {
+          if (dictionaryOptions) {
+            // Live parsing can run custom element reactions that mutate the caller's sanitizer.
+            const copy = isObject(sanitizer) && sanitizer !== invalidSanitizer
+              ? new Sanitizer(apply(sanitizerGet, sanitizer, [])) : sanitizer
+            replayOptions = { __proto__: args[1], sanitizer: copy }
+          }
+          const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: tree })
+          apply(send, inDoc(this) ? this : win, [event])
+        }
+        // Chromium reads the dictionary before Trusted Types. Either can move the receiver before insertion.
+        pass.afterPolicy = prepareReplay
+        if (!dictionaryOptions) prepareReplay()
         const result = parseHTML(parse, this, args, pass)
-        args[0] = pass.html ?? pass.input
-        parseHTML(parse, tree, args)
+        parseHTML(parse, tree, [pass.html ?? pass.input, replayOptions])
         tellParent(tree, 'barkui-live-parsed')
         return result
       }

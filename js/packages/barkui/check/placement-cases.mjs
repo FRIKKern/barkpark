@@ -814,7 +814,9 @@ async function setHTMLUnsafeParity() {
     const page = await context.newPage()
     const ref = await context.newPage()
     const census = await installCensus(page, [page, ref])
-    const url = 'data:text/html,' + encodeURIComponent('<!doctype html><main data-part="button"></main>')
+    const url = 'data:text/html,' + encodeURIComponent(
+      '<!doctype html><main data-part="button"></main><section data-part="slider"></section>',
+    )
     await page.goto(url)
     await ref.goto(url)
     const probe = () => {
@@ -866,6 +868,22 @@ async function setHTMLUnsafeParity() {
             invalidArguments.push([error.name, error.message, target.innerHTML])
           }
         }
+      }
+      const sanitizerError = new TypeError()
+      let messageReads = 0
+      Object.defineProperty(sanitizerError, 'message', {
+        get() {
+          messageReads++
+          throw new Error('the message accessor ran')
+        },
+      })
+      let sameSanitizerError = false
+      try {
+        shadow.setHTMLUnsafe('<p></p>', {
+          sanitizer: { get removeElements() { throw sanitizerError } },
+        })
+      } catch (error) {
+        sameSanitizerError = error === sanitizerError
       }
       for (const [ns, tag, html] of [
         ['http://www.w3.org/2000/svg', 'svg', '<circle/><foreignObject><div></div></foreignObject>'],
@@ -920,7 +938,8 @@ async function setHTMLUnsafeParity() {
       const trustedReceiver = stage.appendChild(document.createElement('div'))
       trustedReceiver.setHTMLUnsafe(trusted)
       const trustedContents = [trustedReceiver.innerHTML]
-      let scopedArguments, indexedSanitizer, coercedSanitizer, removedOptions = false
+      let scopedArguments, indexedSanitizer, coercedSanitizer
+      const clearedOptions = []
       if (hasScopedRegistry) {
         const registry = new CustomElementRegistry()
         const scopedHost = stage.appendChild(document.createElement('div'))
@@ -935,20 +954,24 @@ async function setHTMLUnsafeParity() {
         scoped.setHTMLUnsafe('<x-scoped></x-scoped><div>' + declared('<dialog id="scoped-parsed"></dialog>') + '</div>')
         out.push(scoped.firstElementChild instanceof ScopedElement)
 
+        const sanitizer = new Sanitizer({ removeElements: [] })
         class ClearOptions extends HTMLElement {
           connectedCallback() {
+            sanitizer.removeElement('option')
             // The indexed setters remove both styled options before a watched DOM read can see them.
             const select = document.evaluate('descendant::select', this, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue
+            const count = select.length
             select[0] = null
             select[0] = null
-            removedOptions = select.length === 0
+            clearedOptions.push([count, select.length])
           }
         }
         Object.freeze(ClearOptions.prototype)
         customElements.define('x-clear-options', ClearOptions)
-        scoped.setHTMLUnsafe('<div>' + declared('<x-clear-options><select>' +
-          ['first', 'second'].map((id) => '<option id="scoped-' + id + '" style="color:red"></option>').join('') +
-          '</select></x-clear-options>') + '</div>')
+        const optionsMarkup = (prefix) => '<div>' + declared('<x-clear-options><select>' +
+          ['first', 'second'].map((id) => '<option id="' + prefix + '-' + id + '" style="color:red"></option>').join('') +
+          '</select></x-clear-options>') + '</div>'
+        scoped.setHTMLUnsafe(optionsMarkup('scoped'), { sanitizer })
         scopedArguments = parseOnce(scoped, 'scoped-arguments')
         const html = '<span>Removed</span><b>Kept</b>'
         let iteratorCalls = 0
@@ -965,12 +988,19 @@ async function setHTMLUnsafeParity() {
         coercedSanitizer = { contents: scoped.innerHTML, nameConversions }
         scoped.setHTMLUnsafe(trusted)
         trustedContents.push(scoped.innerHTML)
+        scoped.setHTMLUnsafe(optionsMarkup('reparented'), {
+          get sanitizer() {
+            document.querySelector('[data-part="slider"]').appendChild(scopedHost)
+            return undefined
+          },
+        })
       }
       let unusedPolicyCalls = 0
       trustedTypes.createPolicy('default', { createHTML: () => { unusedPolicyCalls++; return '' } })
       trustedReceiver.setHTMLUnsafe('<em>Plain</em>')
       return {
-        out, calls, invalidArguments, hasScopedRegistry, annotationChildren, inertArguments, scopedArguments, removedOptions,
+        out, calls, invalidArguments, sameSanitizerError, messageReads, hasScopedRegistry, annotationChildren,
+        inertArguments, scopedArguments, clearedOptions,
         indexedSanitizer, coercedSanitizer, trustedContents, unusedPolicyCalls, plainContents: trustedReceiver.innerHTML,
       }
     }
@@ -984,6 +1014,7 @@ async function setHTMLUnsafeParity() {
       console.log(`    ${key}: native ${JSON.stringify(native[key])}, watched ${JSON.stringify(watched[key])}`)
       ok = false
     }
+    if (!watched.sameSanitizerError || watched.messageReads !== 0) ok = false
     const found = await census({ name: 'button', json: {} })
     const dialogs = ['inert-arguments-1', ...(watched.hasScopedRegistry ? ['scoped-parsed', 'scoped-arguments-1'] : [])]
     const want = dialogs.map((id) => UNNAMED_CAN('dialog#' + id + ' ""'))
@@ -992,16 +1023,22 @@ async function setHTMLUnsafeParity() {
       ok = false
     }
     if (watched.hasScopedRegistry) {
-      const styles = await census.placement('button')
+      const buttonStyles = await census.placement('button')
       const wantStyles = ['first', 'second'].map((id) => NOT_PLACEMENT('option#scoped-' + id + ' ""', 'color'))
-      if (!watched.removedOptions || !wantStyles.every((s) => styles.includes(s))) {
-        console.log(`    expected removed options and ${JSON.stringify(wantStyles)}, found ${JSON.stringify(styles)}`)
+      if (JSON.stringify(watched.clearedOptions) !== '[[2,0],[2,0]]' || !wantStyles.every((s) => buttonStyles.includes(s))) {
+        console.log(`    expected both options before each removal and ${JSON.stringify(wantStyles)}, found ${JSON.stringify(buttonStyles)}`)
+        ok = false
+      }
+      const sliderStyles = await census.placement('slider')
+      const movedStyles = ['first', 'second'].map((id) => NOT_PLACEMENT('option#reparented-' + id + ' ""', 'color'))
+      if (!movedStyles.every((s) => sliderStyles.includes(s) && !buttonStyles.includes(s))) {
+        console.log(`    expected ${JSON.stringify(movedStyles)} on slider, found slider ${JSON.stringify(sliderStyles)}, button ${JSON.stringify(buttonStyles)}`)
         ok = false
       }
     }
     const trustedURL = 'data:text/html,' + encodeURIComponent(
       '<!doctype html><meta http-equiv="Content-Security-Policy" content="require-trusted-types-for \'script\'">' +
-      '<main data-part="button"></main>',
+      '<main data-part="button"></main><section data-part="slider"></section>',
     )
     await page.goto(trustedURL)
     await ref.goto(trustedURL)
@@ -1028,6 +1065,7 @@ async function setHTMLUnsafeParity() {
           if (input === 'null') return null
           if (input === 'undefined') return undefined
           if (input === 'throw') throw thrown
+          document.querySelector('[data-part="slider"]').appendChild(host)
           return {
             toString() {
               return '<div><template shadowrootmode="open"><span id="default-policy-' + ++conversions +
@@ -1044,13 +1082,13 @@ async function setHTMLUnsafeParity() {
     }
     const nativePolicy = await ref.evaluate(defaultPolicyProbe)
     const watchedPolicy = await page.evaluate(defaultPolicyProbe)
-    const styles = await census.placement('button')
+    const buttonPolicyStyles = (await census.placement('button')).filter((finding) => finding.includes('span#default-policy-'))
+    const sliderPolicyStyles = (await census.placement('slider')).filter((finding) => finding.includes('span#default-policy-'))
     const expectedStyle = NOT_PLACEMENT('span#default-policy-1 ""', 'color')
-    const policyStyles = styles.filter((finding) => finding.includes('span#default-policy-'))
     if (JSON.stringify(nativePolicy) !== JSON.stringify(watchedPolicy) ||
         watchedPolicy.calls.filter(([input]) => input === 'counted markup').length !== 1 ||
-        policyStyles.length !== 1 || policyStyles[0] !== expectedStyle) {
-      console.log(`    default HTML policy: native ${JSON.stringify(nativePolicy)}, watched ${JSON.stringify(watchedPolicy)}, styles ${JSON.stringify(policyStyles)}`)
+        buttonPolicyStyles.length || sliderPolicyStyles.length !== 1 || sliderPolicyStyles[0] !== expectedStyle) {
+      console.log(`    default HTML policy: native ${JSON.stringify(nativePolicy)}, watched ${JSON.stringify(watchedPolicy)}, slider ${JSON.stringify(sliderPolicyStyles)}, button ${JSON.stringify(buttonPolicyStyles)}`)
       ok = false
     }
     if (!await reportOnlyHTMLParity(page, ref)) ok = false
