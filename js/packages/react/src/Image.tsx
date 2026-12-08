@@ -8,6 +8,8 @@ import type { ComponentType, ReactElement } from 'react'
 import { imageUrl } from '@barkpark/core'
 import type { ImageUrlOptions, RenditionPreset } from '@barkpark/core'
 
+declare const process: { env: { NODE_ENV?: string } }
+
 /** Unresolved reference to an image asset (the default shape in stored documents). */
 export interface ImageAssetRef {
   _ref: string
@@ -97,9 +99,9 @@ export interface BarkparkImageProps {
   pathPrefix?: string
   /**
    * The dataset an image in the reference shape (`{asset: {_ref}}`) is served
-   * from — see core `imageUrl`'s `dataset`. Without it such an image renders
-   * nothing (unless its `asset` is expanded with a `url`). With `baseUrl` (or
-   * `pathPrefix`) it must name the scope the dataset lives in: the route is
+   * from. An unresolved image without a dataset renders nothing and warns once
+   * in development. An expanded `asset.url` works without a dataset. With
+   * `baseUrl` (or `pathPrefix`), the route for an unresolved reference is
    * `<baseUrl><pathPrefix>/images/barkpark/<dataset>/<sha1>-<w>x<h>.<ext>`.
    */
   dataset?: string
@@ -118,6 +120,7 @@ export interface BarkparkImageProps {
 
 const warnedMissingBaseUrlIds = new Set<string>()
 let warnedPresetWithoutId = false
+let warnedMissingDataset = false
 
 function getAssetId(asset: ImageAsset): string | undefined {
   if (typeof asset === 'string') return undefined
@@ -152,12 +155,12 @@ function computeImageSrc(
   if (asset == null) return
 
   const id = getAssetId(asset)
+  const hasImageRef = typeof asset !== 'string' && 'asset' in asset && asset.asset?._ref
   const opts: ImageUrlOptions = {}
   if (baseUrl) opts.baseUrl = baseUrl
   if (pathPrefix) opts.pathPrefix = pathPrefix
   if (dataset) opts.dataset = dataset
   if (preset) {
-    const hasImageRef = typeof asset !== 'string' && 'asset' in asset && asset.asset?._ref
     if (!id && !hasImageRef && !warnedPresetWithoutId) {
       warnedPresetWithoutId = true
       console.warn(
@@ -174,7 +177,20 @@ function computeImageSrc(
     return inline.startsWith('/') ? origin + inline : inline
   }
   if (id) return baseUrl ? `${origin}/images/${encodeURIComponent(id)}` : null
-  return imageUrl(asset, opts) ?? undefined
+  const src = imageUrl(asset, opts)
+  if (
+    !src &&
+    !warnedMissingDataset &&
+    !dataset &&
+    hasImageRef &&
+    typeof process !== 'undefined' &&
+    process.env &&
+    process.env.NODE_ENV !== 'production'
+  ) {
+    warnedMissingDataset = true
+    console.warn('[BarkparkImage] Pass the dataset prop to render a reference-shape image.')
+  }
+  return src ?? undefined
 }
 
 /**
@@ -224,10 +240,8 @@ export function BarkparkImage(props: BarkparkImageProps): ReactElement | null {
     ...rest
   } = props
 
-  // Resolve the src PURELY (no side effects), then report a missing-baseUrl miss
-  // from the effect below. Doing the callback/logging in an effect means it fires
-  // once per COMMITTED render — never twice within a StrictMode/concurrent commit,
-  // and never for a render that React starts then throws away.
+  // Report a missing baseUrl after commit so an abandoned render cannot invoke
+  // the caller's callback.
   const src = computeImageSrc(asset, baseUrl, preset, pathPrefix, dataset)
   const missAsset = src === null ? asset : undefined
 

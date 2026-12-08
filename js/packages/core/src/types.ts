@@ -1597,6 +1597,12 @@ export interface BarkparkClient {
    * project-scoped clients emit `/w/<ws>/p/<proj>`-prefixed rendition (and `/images/`)
    * URLs — the flat route is pinned to the Default workspace, so scoped renditions are
    * only reachable via the scoped route.
+   *
+   * For a reference-shape field (`{ asset: { _ref: 'image-<sha1>-<w>x<h>-<ext>' } }`),
+   * use a workspace/project-scoped client. It resolves the image in its configured
+   * dataset and applies a known preset as image transforms. A flat client returns
+   * `null` for an unresolved image reference. An expanded `asset.url` works with
+   * either client.
    */
   imageUrl(asset: ImageRef | null | undefined, opts?: ImageUrlOptions): string | null
   /** List all content schemas in the dataset (`GET /v1/schemas`) — for dynamic/generic UIs. */

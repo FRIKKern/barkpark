@@ -361,8 +361,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
     doc = socket.assigns[:editor_doc]
 
     if doc && socket.assigns[:editor_type] do
+      disconnect? = params["disconnect"] == "true"
+
       disconnect =
-        if params["disconnect"] == "true",
+        if disconnect?,
           do:
             Content.disconnect_references(
               doc.doc_id,
@@ -379,13 +381,23 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            |> put_flash(:error, Shared.outside_grant_disconnect_message(denied, "unpublished"))}
 
         _ ->
+          force? = not disconnect? and confirms_referenced_unpublish?(socket)
+
           socket
           |> assign(show_unpublish_guard: false, unpublish_refs: [])
-          |> Shared.do_unpublish()
+          |> Shared.do_unpublish(force?)
       end
     else
       {:noreply, assign(socket, show_unpublish_guard: false, unpublish_refs: [])}
     end
+  end
+
+  defp confirms_referenced_unpublish?(socket) do
+    assigns = socket.assigns
+
+    assigns[:show_unpublish_guard] == true and
+      (assigns[:unpublish_refs] not in [nil, []] or
+         BarkparkWeb.Studio.Desk.DocDialog.rows(assigns[:desk_used_in]) != [])
   end
 
   # The copy's title, which is what the author recognises in the desk; the raw

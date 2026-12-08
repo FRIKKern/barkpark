@@ -7,15 +7,15 @@
   "gzip": true
  },
  {
-  "name": "PortableDoc client — PR #36178: imageUrl transforms are part of the public re-export. Trims took 28738 B to 28355 B gzipped. Previous cap 28150 B, new cap 28400 B (45 B headroom).",
+  "name": "PortableDoc client — 2026-11-18 (task-f5d63db9de4b082d, BarkparkImage and core imageUrl read the reference image shape {asset:{_ref}}): 27.67 kB -> 27961 B (about +290 B); limit raised by 0.3 kB, 189 B headroom kept",
   "path": "dist/index.mjs",
-  "limit": "28.40 KB",
+  "limit": "28.15 KB",
   "gzip": true
  },
  {
-  "name": "RSC server — PR #36178: imageUrl transforms are part of the public re-export. Trims took 27727 B to 27344 B gzipped. Previous cap 27150 B, new cap 27400 B (56 B headroom).",
+  "name": "RSC server — 2026-11-18 (task-f5d63db9de4b082d, BarkparkImage and core imageUrl read the reference image shape {asset:{_ref}}): 26.67 kB -> 26965 B (about +290 B); limit raised by 0.3 kB, 185 B headroom kept",
   "path": "dist/server.mjs",
-  "limit": "27.40 KB",
+  "limit": "27.15 KB",
   "gzip": true
  },
  {

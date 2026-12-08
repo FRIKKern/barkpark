@@ -271,9 +271,12 @@ defmodule BarkparkWeb.StudioChrome do
   # trailing slash (except bare root) so `active_when` boundary matches
   # ("/studio/media" vs "/studio/media/") stay deterministic.
   defp chrome_path(params, uri, socket) when is_binary(uri) do
+    uri = URI.parse(uri)
+
     {:cont,
      socket
-     |> assign(:current_path, normalize_path(URI.parse(uri).path))
+     |> assign(:current_path, normalize_path(uri.path))
+     |> assign(:current_uri, uri)
      |> assign(
        :desk_classic?,
        desk_classic?(

@@ -270,7 +270,11 @@ function blockText(b: Block): string {
         str(b.description),
         ...asList(b.refs).map((ref) => {
           const item = typeof ref === 'string' ? { slug: ref } : isMap(ref) ? ref : {}
-          return joinBlocks([str(item.title) || str(item.slug), str(item.description), str(item.reason)])
+          return joinBlocks([
+            str(item.title) || str(item.slug),
+            str(item.description),
+            str(item.reason),
+          ])
         }),
       ])
     // Footnote: each note's text, in order.
