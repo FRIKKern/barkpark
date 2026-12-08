@@ -27,6 +27,63 @@ defmodule Barkpark.Plugins.Barkifact do
   end
 
   @impl Barkpark.Plugin
+  def cli_commands do
+    [
+      command("publish", "POST", "", "Publish a Barkifact.", [
+        json_file_flag("JSON body with entry HTML and optional metadata and files.")
+      ]),
+      command("list", "GET", "", "List readable Barkifacts, newest first.", [
+        %{name: "limit", type: "int", summary: "Page size (1 to 100)."},
+        %{name: "cursor", type: "string", summary: "Continue from the previous nextCursor."}
+      ]),
+      command("get", "GET", "/:id", "Read a Barkifact or one of its files.", [
+        %{name: "path", type: "string", summary: "Relative file path to read."}
+      ]),
+      command("update", "PUT", "/:id", "Update a Barkifact at the matching revision.", [
+        json_file_flag("JSON body with ifRev and the changes to apply.")
+      ]),
+      command(
+        "delete",
+        "DELETE",
+        "/:id",
+        "Delete a Barkifact as its owner or a workspace admin."
+      ),
+      command("versions", "GET", "/:id/versions", "List published revisions of a Barkifact."),
+      command("files", "GET", "/:id/files", "List file metadata for a Barkifact.")
+    ]
+  end
+
+  defp command(verb, method, suffix, summary, flags \\ []) do
+    writes = method != "GET"
+
+    args =
+      case suffix do
+        "/:id" <> _ -> [%{name: "id", required: true, type: "string", summary: "Barkifact ID."}]
+        "" -> []
+      end
+
+    %{
+      id: "barkifact." <> verb,
+      noun: "barkifact",
+      verb: verb,
+      summary: summary,
+      http: %{method: method, path_template: "/v1/barkifacts" <> suffix},
+      auth_tier: if(writes, do: "scoped_write", else: "scoped_read"),
+      args: args,
+      flags: [%{name: "dataset", type: "string", summary: "Dataset to use."} | flags],
+      writes: writes,
+      batch: false,
+      paginated: false,
+      dry_run: false,
+      default_output: "json",
+      scoped_prefix: "/w/:workspace_slug/p/:project_slug"
+    }
+  end
+
+  defp json_file_flag(summary),
+    do: %{name: "file", type: "file", summary: summary <> " Use - to read from stdin."}
+
+  @impl Barkpark.Plugin
   def register_schemas(opts) do
     [
       %SchemaDefinition{

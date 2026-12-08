@@ -418,9 +418,9 @@ defmodule BarkparkWeb.FlatAliasRouteCensusTest do
     # CapabilitiesController.index
     {"GET", "/v1/capabilities"} =>
       {:global,
-       "instance manifest, not tenant rows: Capabilities.tier_for_token/1 maps the optional " <>
-         "bearer to one of six tiers and the body enumerates COMMANDS and NOUNS. Source " <>
-         "carries no scope marker at all."},
+       "The route serves an instance-wide command and noun manifest without a workspace " <>
+         "in the URL. The optional current_workspace assign and authenticated principal " <>
+         "filter workspace plugin capabilities when a readable workspace is available."},
     # ChatHostController.enroll
     {"POST", "/v1/chat-host/enroll"} =>
       {:workspace_derived,

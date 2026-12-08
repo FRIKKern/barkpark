@@ -37,22 +37,35 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     assert Barkifact.owned_schema_types() == ["barkifact"]
   end
 
-  test "the plugin registers seven project API routes" do
+  test "the plugin advertises exactly its seven project API routes" do
     routes = Barkifact.register_routes(%{})
     assert length(routes) == 7
 
     assert Enum.all?(routes, fn {_, "/barkifacts" <> _, _, _, opts} ->
              opts[:auth] == :scoped_api_root
            end)
+
+    commands = Barkifact.cli_commands()
+    assert length(commands) == 7
+
+    assert MapSet.new(commands, &{&1.http.method, &1.http.path_template}) ==
+             MapSet.new(routes, fn {method, path, _, _, _} ->
+               {method |> Atom.to_string() |> String.upcase(), "/v1" <> path}
+             end)
+
+    for command <- commands do
+      assert command.scoped_prefix == "/w/:workspace_slug/p/:project_slug"
+      assert command.writes == (command.http.method != "GET")
+      assert command.auth_tier == if(command.writes, do: "scoped_write", else: "scoped_read")
+    end
   end
 
-  test "the plugin adds no workers, tabs, or commands" do
+  test "the plugin adds no workers, tabs, or sandbox handler" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []
     assert Barkifact.top_menu_entries() == []
     assert Barkifact.desk_items("production") == []
     assert Barkifact.sandbox_host_handler() == nil
-    assert Barkifact.cli_commands() == []
   end
 
   test "a new workspace starts with Barkifact off and can turn it on and off" do

@@ -67,6 +67,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp entry_title(entry) do
     prefix = binary_part(entry, 0, min(byte_size(entry), @title_scan_bytes))
+    prefix = Regex.replace(~r/<!--.*?(?:-->|\z)/s, prefix, "")
 
     case Regex.run(~r/<title(?:\s[^>]*)?>(.*?)<\/title\s*>/is, prefix, capture: :all_but_first) do
       [title] -> nonblank(title)

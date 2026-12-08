@@ -1,20 +1,23 @@
 defmodule Barkpark.Plugins.Barkifact.Controller do
   use BarkparkWeb, :controller
 
-  alias Barkpark.Tenancy
+  alias Barkpark.{Auth, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Content.LiveWriteGate
-  alias Barkpark.Plugins.Enablement
   alias Barkpark.Plugins.Barkifact.{Input, Store}
+  alias Barkpark.Plugins.Enablement
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
+  alias Barkpark.Tenancy.Dataset
   alias BarkparkWeb.ScopeHelpers
 
   alias BarkparkWeb.Plugs.{
     AcceptBarkparkVendor,
     ErrorEnvelopeNegotiation,
+    OptionalToken,
     PublicRead,
     RateLimit,
     RequireToken,
+    RequireUserSession,
     RequireWithinQuota,
     ResolveProject,
     ResolveWorkspace,
@@ -26,9 +29,10 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
   plug :accepts, ["json"]
   plug ErrorEnvelopeNegotiation
   plug RateLimit
-  plug RequireToken
+  plug :authenticate
   plug PublicRead
   plug ResolveWorkspace
+  plug :require_membership
   plug ResolveProject
   plug TenantLogMetadata
   plug :resolve_dataset
@@ -103,30 +107,61 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     end
   end
 
-  defp resolve_dataset(conn, _opts) do
-    %{api_token: token, current_workspace: workspace, current_project: project} = conn.assigns
-    dataset = ApiToken.bound_dataset(token) || "production"
+  defp authenticate(conn, _opts) do
+    # The dataset selector lives in the query string. OptionalToken checks and
+    # fills token bindings using conn.params, where the body normally wins.
+    params =
+      Map.merge(Map.delete(conn.params, "dataset"), Map.take(conn.query_params, ["dataset"]))
 
-    case Tenancy.get_dataset(project, dataset) do
-      nil ->
-        conn |> reply_error(:not_found) |> halt()
+    case OptionalToken.call(%{conn | params: params}, []) do
+      %Plug.Conn{halted: true} = conn ->
+        conn
 
-      resolved ->
-        opts = ScopeHelpers.scope_opts(conn)
+      %{assigns: %{api_token: %ApiToken{} = token}} = conn ->
+        _ = Auth.touch_last_used(token)
+        conn
 
-        assign(conn, :barkifact_scope, %{
-          dataset: resolved,
-          workspace_id: workspace.id,
-          caller: Keyword.fetch!(opts, :caller_context),
-          admin: TenancyAuth.authorize(token, workspace.id, :admin) == :ok
-        })
+      conn ->
+        # ScopeHelpers builds the caller context after workspace resolution.
+        conn
+        |> fetch_session()
+        |> RequireUserSession.call([])
+        |> assign(:caller_context, nil)
     end
   end
+
+  # This API requires membership. ResolveWorkspace also admits grant holders.
+  defp require_membership(%{assigns: %{api_token: %ApiToken{}}} = conn, _opts), do: conn
+  defp require_membership(%{assigns: %{member_user: true}} = conn, _opts), do: conn
+
+  defp require_membership(conn, _opts),
+    do: RequireToken.deny(conn, {:error, :forbidden_membership})
+
+  defp resolve_dataset(conn, _opts) do
+    %{current_workspace: workspace, current_project: project} = conn.assigns
+    dataset = conn.params["dataset"] || "production"
+
+    with true <- Dataset.valid_slug?(dataset),
+         %Dataset{} = resolved <- Tenancy.get_dataset(project, dataset) do
+      opts = ScopeHelpers.scope_opts(conn)
+
+      assign(conn, :barkifact_scope, %{
+        dataset: resolved,
+        workspace_id: workspace.id,
+        caller: Keyword.fetch!(opts, :caller_context),
+        admin: TenancyAuth.authorize(principal(conn), workspace.id, :admin) == :ok
+      })
+    else
+      _ -> conn |> reply_error(:not_found) |> halt()
+    end
+  end
+
+  defp principal(conn), do: conn.assigns[:api_token] || conn.assigns[:current_user]
 
   defp require_write(conn, _opts) do
     scope = conn.assigns.barkifact_scope
 
-    with :ok <- TenancyAuth.authorize(conn.assigns.api_token, scope.workspace_id, :write),
+    with :ok <- TenancyAuth.authorize(principal(conn), scope.workspace_id, :write),
          :ok <- LiveWriteGate.check_seat(ScopeHelpers.scope_opts(conn)) do
       conn
     else

@@ -4,7 +4,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   # Plugins-off: these requests exercise Barkifact's registered routes.
   @moduletag :requires_plugins
 
-  alias Barkpark.{Auth, Repo, Tenancy}
+  alias Barkpark.{Accounts, Auth, Repo, Tenancy}
   alias Barkpark.Content.Document
   alias Barkpark.Tenancy.{Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
@@ -130,6 +130,99 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
           ] do
         request(:post, ctx.root, ctx.token, attrs) |> json_response(422)
       end
+    end
+
+    test "ignores HTML comments when extracting a title", ctx do
+      commented = "<!-- <title>Fake</title> -->"
+      assert publish(ctx, %{"entry" => commented <> "<title>Real</title>"})["title"] == "Real"
+
+      assert publish(ctx, %{"entry" => commented, "title" => "Fallback"})["title"] == "Fallback"
+
+      for entry <- [commented, "<!-- <title>Unclosed</title>"] do
+        response = request(:post, ctx.root, ctx.token, %{"entry" => entry})
+        assert %{"error" => %{"message" => "title is required"}} = json_response(response, 422)
+      end
+
+      padding = "<!--" <> String.duplicate(" ", 8192) <> "-->"
+      entry = padding <> "<title>Outside the scan</title>"
+      assert publish(ctx, %{"entry" => entry, "title" => "Fallback"})["title"] == "Fallback"
+    end
+
+    test "accepts seated account sessions and enforces membership, write roles and CSRF", ctx do
+      member_session = session!(ctx.workspace, "member")
+      member = {:session, member_session}
+      admin = {:session, session!(ctx.workspace, "admin")}
+      viewer_role = Repo.insert!(%Role{name: "viewer", workspace_id: ctx.workspace.id})
+      Repo.insert!(%RolePermission{role_id: viewer_role.id, action: "read"})
+      viewer = {:session, session!(ctx.workspace, "viewer")}
+      outsider = {:session, session!(create_workspace!(), "owner")}
+      entry = %{"entry" => "<title>Session publish</title>"}
+
+      assert %{"error" => %{"code" => "csrf_required"}} =
+               request(:post, ctx.root, {:cookie, member_session}, entry) |> json_response(403)
+
+      receipt = request(:post, ctx.root, member, entry) |> json_response(201)
+      path = item(ctx, receipt)
+
+      assert request(:get, path, member) |> json_response(200)
+      assert request(:get, path, admin) |> json_response(200)
+      request(:get, path, viewer) |> json_response(404)
+      request(:get, ctx.root, outsider) |> json_response(403)
+
+      assert [%{"actor" => %{"kind" => "user"}}] =
+               request(:get, path <> "/versions", member)
+               |> json_response(200)
+               |> Map.fetch!("versions")
+
+      update = %{"ifRev" => receipt["rev"], "visibility" => "workspace"}
+      request(:put, path, member_session, update) |> json_response(200)
+      request(:get, path, viewer) |> json_response(200)
+      request(:post, ctx.root, viewer, entry) |> json_response(403)
+      request(:put, path, viewer, update) |> json_response(403)
+      request(:delete, path, viewer) |> json_response(403)
+
+      other_project = create_project!(create_workspace!())
+      request(:get, root(ctx.workspace, other_project), member) |> json_response(404)
+      request(:delete, path, admin) |> json_response(200)
+
+      set_enabled!(ctx.workspace, false)
+      request(:get, ctx.root, member) |> json_response(404)
+    end
+
+    test "routes unbound tokens and sessions by query dataset and keeps bound tokens pinned",
+         ctx do
+      {:ok, staging} = Tenancy.create_dataset(ctx.project, %{slug: "staging", name: "Staging"})
+      member = {:session, session!(ctx.workspace, "member")}
+      bound = token!(ctx.workspace, ["read", "write"], "member", dataset: "staging")
+      staging_root = ctx.root <> "?dataset=staging"
+      entry = %{"entry" => "<title>Staging</title>", "visibility" => "workspace"}
+
+      for credential <- [ctx.token, member, bound] do
+        receipt = request(:post, staging_root, credential, entry) |> json_response(201)
+        assert Repo.get_by!(Document, doc_id: receipt["id"]).dataset_id == staging.id
+        path = item(ctx, receipt)
+
+        for reader <- [ctx.token, member, bound] do
+          assert request(:get, path <> "?dataset=staging", reader) |> json_response(200)
+        end
+
+        assert request(:get, path, bound) |> json_response(200)
+        request(:get, path, ctx.token) |> json_response(404)
+        request(:get, path, member) |> json_response(404)
+        request(:get, path <> "?dataset=production", bound) |> json_response(403)
+      end
+
+      request(
+        :post,
+        ctx.root <> "?dataset=production",
+        bound,
+        Map.put(entry, "dataset", "staging")
+      )
+      |> json_response(403)
+
+      request(:get, ctx.root <> "?dataset[]=staging", bound) |> json_response(403)
+      request(:get, ctx.root <> "?dataset[]=staging", member) |> json_response(404)
+      request(:get, ctx.root <> "?dataset=missing", ctx.token) |> json_response(404)
     end
 
     test "lists the most recent changes first and continues from the cursor", ctx do
@@ -379,19 +472,30 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       })
   end
 
-  defp token!(workspace, permissions, role \\ "owner") do
+  defp token!(workspace, permissions, role \\ "owner", opts \\ []) do
     raw = "barkifact-api-" <> Ecto.UUID.generate()
+    dataset = Keyword.get(opts, :dataset, "production")
 
     {:ok, token} =
-      Auth.create_token(raw, "Barkifact API test", "production", permissions)
+      Auth.create_token(raw, "Barkifact API test", dataset, permissions, nil,
+        dataset_bound: Keyword.has_key?(opts, :dataset)
+      )
 
     {:ok, _} = TenancyAuth.create_membership(workspace.id, token.id, role, "api_token")
     raw
   end
 
+  defp session!(workspace, role) do
+    user =
+      Barkpark.AccountsFixtures.register_user("barkifact-#{Ecto.UUID.generate()}@example.com")
+
+    {:ok, _} = TenancyAuth.create_membership(workspace.id, user.id, role, "user")
+    {:ok, raw} = Accounts.create_user_session_token(user)
+    raw
+  end
+
   defp request(method, path, token, attrs \\ %{}) do
-    conn = build_conn() |> put_req_header("accept", "application/json")
-    conn = if token, do: put_req_header(conn, "authorization", "Bearer " <> token), else: conn
+    conn = scoped_conn() |> put_req_header("accept", "application/json") |> authenticate(token)
 
     if method in [:post, :put] do
       conn
@@ -401,6 +505,19 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       dispatch(conn, BarkparkWeb.Endpoint, method, path)
     end
   end
+
+  defp authenticate(conn, {:session, raw}) do
+    conn
+    |> authenticate({:cookie, raw})
+    |> put_req_header("x-requested-with", "bp-studio")
+  end
+
+  defp authenticate(conn, {:cookie, raw}), do: init_test_session(conn, %{"user_session" => raw})
+
+  defp authenticate(conn, raw) when is_binary(raw),
+    do: put_req_header(conn, "authorization", "Bearer " <> raw)
+
+  defp authenticate(conn, nil), do: conn
 
   defp publish(ctx, attrs), do: request(:post, ctx.root, ctx.token, attrs) |> json_response(201)
 

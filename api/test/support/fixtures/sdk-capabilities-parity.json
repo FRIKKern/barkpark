@@ -362,7 +362,7 @@
       "sdk_method": "client.proposePaperEdits"
     }
   ],
-  "generated_at": "2026-09-11T13:30:51Z",
+  "generated_at": "2026-12-08T07:33:03Z",
   "manifest_only_rationale": "Most manifest commands (chat.*, cycle.*, access.*, secrets.*, members.*, tokens.*, shares.*, plugins.*, status.*, fleet.*, the search-settings/synonyms admin legs) are bp/MCP operator verbs with no typed helper in @barkpark/core. That is a deliberate product boundary, not drift, so a manifest route with no `coverage` entry is NOT a failure. Only the reverse — a covered route that the manifest stopped serving — is.",
   "manifest_routes": [
     {
@@ -374,6 +374,11 @@
       "command": "workspace.create",
       "method": "POST",
       "path_template": "/api/workspaces"
+    },
+    {
+      "command": "workspace.archive",
+      "method": "POST",
+      "path_template": "/api/workspaces/:workspace_slug/archive"
     },
     {
       "command": "workspace.project-ls",
@@ -391,6 +396,11 @@
       "path_template": "/api/workspaces/:workspace_slug/projects/:project_slug/datasets"
     },
     {
+      "command": "workspace.restore",
+      "method": "POST",
+      "path_template": "/api/workspaces/:workspace_slug/restore"
+    },
+    {
       "command": "access.ls",
       "method": "GET",
       "path_template": "/v1/access"
@@ -399,6 +409,21 @@
       "command": "access.grant",
       "method": "POST",
       "path_template": "/v1/access"
+    },
+    {
+      "command": "workspace.access-request-ls",
+      "method": "GET",
+      "path_template": "/v1/access-requests"
+    },
+    {
+      "command": "workspace.access-request-approve",
+      "method": "POST",
+      "path_template": "/v1/access-requests/:id/approve"
+    },
+    {
+      "command": "workspace.access-request-deny",
+      "method": "POST",
+      "path_template": "/v1/access-requests/:id/deny"
     },
     {
       "command": "access.revoke",
@@ -421,9 +446,74 @@
       "path_template": "/v1/access/mine"
     },
     {
+      "command": "org.create",
+      "method": "POST",
+      "path_template": "/v1/admin/orgs"
+    },
+    {
+      "command": "org.auth-methods",
+      "method": "PUT",
+      "path_template": "/v1/admin/orgs/:org_slug/auth-methods"
+    },
+    {
+      "command": "org.domain-add",
+      "method": "POST",
+      "path_template": "/v1/admin/orgs/:org_slug/domains"
+    },
+    {
+      "command": "org.domain-verify",
+      "method": "POST",
+      "path_template": "/v1/admin/orgs/:org_slug/domains/:domain/verify"
+    },
+    {
+      "command": "org.oidc-delete",
+      "method": "DELETE",
+      "path_template": "/v1/admin/orgs/:org_slug/oidc"
+    },
+    {
+      "command": "org.oidc-update",
+      "method": "PATCH",
+      "path_template": "/v1/admin/orgs/:org_slug/oidc"
+    },
+    {
+      "command": "org.oidc-create",
+      "method": "POST",
+      "path_template": "/v1/admin/orgs/:org_slug/oidc"
+    },
+    {
+      "command": "org.oidc-rotate-secret",
+      "method": "PUT",
+      "path_template": "/v1/admin/orgs/:org_slug/oidc/client-secret"
+    },
+    {
+      "command": "org.attach-workspace",
+      "method": "PUT",
+      "path_template": "/v1/admin/orgs/:org_slug/workspaces/:workspace_slug"
+    },
+    {
       "command": "workspace.reinstate",
       "method": "POST",
       "path_template": "/v1/admin/workspaces/:slug/reinstate"
+    },
+    {
+      "command": "audit.ls",
+      "method": "GET",
+      "path_template": "/v1/audit"
+    },
+    {
+      "command": "auth.access-request-ls",
+      "method": "GET",
+      "path_template": "/v1/auth/access-requests"
+    },
+    {
+      "command": "auth.access-request-create",
+      "method": "POST",
+      "path_template": "/v1/auth/access-requests"
+    },
+    {
+      "command": "auth.access-request-withdraw",
+      "method": "DELETE",
+      "path_template": "/v1/auth/access-requests/:id"
     },
     {
       "command": "app_token.revoke",
@@ -449,6 +539,26 @@
       "command": "app_token.revoke-current",
       "method": "DELETE",
       "path_template": "/v1/auth/app-tokens/current"
+    },
+    {
+      "command": "auth.set-display-name",
+      "method": "PATCH",
+      "path_template": "/v1/auth/display-name"
+    },
+    {
+      "command": "auth.invitation-ls",
+      "method": "GET",
+      "path_template": "/v1/auth/invitations"
+    },
+    {
+      "command": "auth.invitation-decline",
+      "method": "DELETE",
+      "path_template": "/v1/auth/invitations/:id"
+    },
+    {
+      "command": "auth.invitation-accept",
+      "method": "POST",
+      "path_template": "/v1/auth/invitations/:id/accept"
     },
     {
       "command": "auth.login",
@@ -496,9 +606,49 @@
       "path_template": "/v1/auth/reset"
     },
     {
+      "command": "auth.token",
+      "method": "GET",
+      "path_template": "/v1/auth/token"
+    },
+    {
       "command": "auth.verify-email",
       "method": "POST",
       "path_template": "/v1/auth/verify-email"
+    },
+    {
+      "command": "barkifact.list",
+      "method": "GET",
+      "path_template": "/v1/barkifacts"
+    },
+    {
+      "command": "barkifact.publish",
+      "method": "POST",
+      "path_template": "/v1/barkifacts"
+    },
+    {
+      "command": "barkifact.delete",
+      "method": "DELETE",
+      "path_template": "/v1/barkifacts/:id"
+    },
+    {
+      "command": "barkifact.get",
+      "method": "GET",
+      "path_template": "/v1/barkifacts/:id"
+    },
+    {
+      "command": "barkifact.update",
+      "method": "PUT",
+      "path_template": "/v1/barkifacts/:id"
+    },
+    {
+      "command": "barkifact.files",
+      "method": "GET",
+      "path_template": "/v1/barkifacts/:id/files"
+    },
+    {
+      "command": "barkifact.versions",
+      "method": "GET",
+      "path_template": "/v1/barkifacts/:id/versions"
     },
     {
       "command": "chat.list_sessions",
@@ -561,9 +711,24 @@
       "path_template": "/v1/chat/sessions/:id/unarchive"
     },
     {
+      "command": "codelist.show",
+      "method": "GET",
+      "path_template": "/v1/codelists/:codelist_id"
+    },
+    {
       "command": "dataset.stats",
       "method": "GET",
       "path_template": "/v1/data/analytics/:dataset"
+    },
+    {
+      "command": "doc.backlink-counts",
+      "method": "GET",
+      "path_template": "/v1/data/backlink-counts/:dataset"
+    },
+    {
+      "command": "doc.backlinks-many",
+      "method": "GET",
+      "path_template": "/v1/data/backlinks/:dataset"
     },
     {
       "command": "doc.backlinks",
@@ -576,9 +741,29 @@
       "path_template": "/v1/data/counts/:dataset"
     },
     {
+      "command": "doc.disconnect",
+      "method": "POST",
+      "path_template": "/v1/data/disconnect/:dataset/:doc_id"
+    },
+    {
       "command": "doc.get",
       "method": "GET",
       "path_template": "/v1/data/doc/:dataset/:type/:doc_id"
+    },
+    {
+      "command": "doc.actions",
+      "method": "GET",
+      "path_template": "/v1/data/doc/:dataset/:type/:doc_id/actions"
+    },
+    {
+      "command": "doc.run-action",
+      "method": "POST",
+      "path_template": "/v1/data/doc/:dataset/:type/:doc_id/actions/:name"
+    },
+    {
+      "command": "doc.field-ops",
+      "method": "POST",
+      "path_template": "/v1/data/doc/:dataset/:type/:doc_id/fields/:field/ops"
     },
     {
       "command": "doc.op",
@@ -586,9 +771,19 @@
       "path_template": "/v1/data/doc/:dataset/:type/:doc_id/ops"
     },
     {
+      "command": "doc.groq",
+      "method": "GET",
+      "path_template": "/v1/data/groq/:dataset"
+    },
+    {
       "command": "doc.history",
       "method": "GET",
       "path_template": "/v1/data/history/:dataset/:type/:doc_id"
+    },
+    {
+      "command": "doc.locations",
+      "method": "GET",
+      "path_template": "/v1/data/locations/:dataset/:id"
     },
     {
       "command": "doc.mutate",
@@ -659,6 +854,31 @@
       "command": "doc.restore-revision",
       "method": "POST",
       "path_template": "/v1/data/revision/:dataset/:rev_id/restore"
+    },
+    {
+      "command": "doc.schedules",
+      "method": "GET",
+      "path_template": "/v1/data/schedules/:dataset"
+    },
+    {
+      "command": "doc.schedule",
+      "method": "POST",
+      "path_template": "/v1/data/schedules/:dataset"
+    },
+    {
+      "command": "doc.unschedule",
+      "method": "DELETE",
+      "path_template": "/v1/data/schedules/:dataset/:schedule_id"
+    },
+    {
+      "command": "doc.schedule-pause",
+      "method": "POST",
+      "path_template": "/v1/data/schedules/:dataset/:schedule_id/pause"
+    },
+    {
+      "command": "doc.schedule-resume",
+      "method": "POST",
+      "path_template": "/v1/data/schedules/:dataset/:schedule_id/resume"
     },
     {
       "command": "search.query",
@@ -736,6 +956,16 @@
       "path_template": "/v1/data/tags/:dataset/:tag"
     },
     {
+      "command": "dataset.delete",
+      "method": "DELETE",
+      "path_template": "/v1/datasets/:dataset"
+    },
+    {
+      "command": "dataset.empty",
+      "method": "POST",
+      "path_template": "/v1/datasets/:dataset/empty"
+    },
+    {
       "command": "fleet.beat",
       "method": "POST",
       "path_template": "/v1/fleet/beat"
@@ -781,6 +1011,16 @@
       "path_template": "/v1/graph/orphans"
     },
     {
+      "command": "workspace.invitation-ls",
+      "method": "GET",
+      "path_template": "/v1/invitations"
+    },
+    {
+      "command": "workspace.invitation-rm",
+      "method": "DELETE",
+      "path_template": "/v1/invitations/:id"
+    },
+    {
       "command": "media.ls",
       "method": "GET",
       "path_template": "/v1/media/:dataset"
@@ -816,8 +1056,18 @@
       "path_template": "/v1/media/:dataset/:id/undo-checkout"
     },
     {
+      "command": "media.usage",
+      "method": "GET",
+      "path_template": "/v1/media/:dataset/:id/usage"
+    },
+    {
       "command": "media.collections",
       "method": "GET",
+      "path_template": "/v1/media/:dataset/collections"
+    },
+    {
+      "command": "media.create-collection",
+      "method": "POST",
       "path_template": "/v1/media/:dataset/collections"
     },
     {
@@ -849,6 +1099,11 @@
       "command": "media.share-collection",
       "method": "POST",
       "path_template": "/v1/media/:dataset/collections/:id/share"
+    },
+    {
+      "command": "media.delete-many",
+      "method": "POST",
+      "path_template": "/v1/media/:dataset/delete-many"
     },
     {
       "command": "media.search",
@@ -941,6 +1196,41 @@
       "path_template": "/v1/papers/:slug/access"
     },
     {
+      "command": "paper.fleet-blocks",
+      "method": "GET",
+      "path_template": "/v1/papers/:slug/fleet-blocks"
+    },
+    {
+      "command": "paper.masters",
+      "method": "GET",
+      "path_template": "/v1/papers/:slug/masters"
+    },
+    {
+      "command": "paper.save-master",
+      "method": "POST",
+      "path_template": "/v1/papers/:slug/masters"
+    },
+    {
+      "command": "paper.insert-master",
+      "method": "POST",
+      "path_template": "/v1/papers/:slug/masters/:master_id/insert"
+    },
+    {
+      "command": "paper.detach-master",
+      "method": "POST",
+      "path_template": "/v1/papers/:slug/masters/blocks/:block_id/detach"
+    },
+    {
+      "command": "paper.pin-master",
+      "method": "POST",
+      "path_template": "/v1/papers/:slug/masters/blocks/:block_id/pin"
+    },
+    {
+      "command": "paper.apply-ops",
+      "method": "POST",
+      "path_template": "/v1/papers/:slug/ops"
+    },
+    {
       "command": "plugin.ls",
       "method": "GET",
       "path_template": "/v1/plugins"
@@ -961,6 +1251,11 @@
       "path_template": "/v1/plugins/bulldocs/papers"
     },
     {
+      "command": "bulldocs.create",
+      "method": "POST",
+      "path_template": "/v1/plugins/bulldocs/papers/:slug/create"
+    },
+    {
       "command": "bulldocs.patch",
       "method": "POST",
       "path_template": "/v1/plugins/bulldocs/papers/:slug/ops"
@@ -969,6 +1264,11 @@
       "command": "bulldocs.propose",
       "method": "POST",
       "path_template": "/v1/plugins/bulldocs/papers/:slug/proposals"
+    },
+    {
+      "command": "bulldocs.render",
+      "method": "POST",
+      "path_template": "/v1/plugins/bulldocs/render"
     },
     {
       "command": "session.open",
@@ -1081,6 +1381,26 @@
       "path_template": "/v1/plugins/tickets/keys/:id/unpause"
     },
     {
+      "command": "pref.rm",
+      "method": "DELETE",
+      "path_template": "/v1/prefs/:dataset/:key"
+    },
+    {
+      "command": "pref.get",
+      "method": "GET",
+      "path_template": "/v1/prefs/:dataset/:key"
+    },
+    {
+      "command": "pref.patch",
+      "method": "PATCH",
+      "path_template": "/v1/prefs/:dataset/:key"
+    },
+    {
+      "command": "pref.set",
+      "method": "PUT",
+      "path_template": "/v1/prefs/:dataset/:key"
+    },
+    {
       "command": "schema.ls",
       "method": "GET",
       "path_template": "/v1/schemas/:dataset"
@@ -1149,6 +1469,26 @@
       "command": "share.link-revoke",
       "method": "DELETE",
       "path_template": "/v1/shares/links/:id"
+    },
+    {
+      "command": "share.publish-media",
+      "method": "POST",
+      "path_template": "/v1/shares/media"
+    },
+    {
+      "command": "share.preview-link-ls",
+      "method": "GET",
+      "path_template": "/v1/shares/preview-links"
+    },
+    {
+      "command": "share.preview-link-mint",
+      "method": "POST",
+      "path_template": "/v1/shares/preview-links"
+    },
+    {
+      "command": "share.preview-link-revoke",
+      "method": "DELETE",
+      "path_template": "/v1/shares/preview-links/:id"
     },
     {
       "command": "share.token-ls",
@@ -1246,6 +1586,11 @@
       "path_template": "/v1/tasks/claim"
     },
     {
+      "command": "task.unblock",
+      "method": "DELETE",
+      "path_template": "/v1/tasks/edges"
+    },
+    {
       "command": "task.events",
       "method": "GET",
       "path_template": "/v1/tasks/events"
@@ -1296,6 +1641,11 @@
       "path_template": "/v1/tokens/:id"
     },
     {
+      "command": "token.rotate",
+      "method": "POST",
+      "path_template": "/v1/tokens/:id/rotate"
+    },
+    {
       "command": "webhook.ls",
       "method": "GET",
       "path_template": "/v1/webhooks/:dataset"
@@ -1344,6 +1694,26 @@
       "command": "webhook.test-send",
       "method": "POST",
       "path_template": "/v1/webhooks/:dataset/:id/test-send"
+    },
+    {
+      "command": "workspace.locale",
+      "method": "GET",
+      "path_template": "/v1/workspace/locale"
+    },
+    {
+      "command": "workspace.set-locale",
+      "method": "PATCH",
+      "path_template": "/v1/workspace/locale"
+    },
+    {
+      "command": "workspace.roles",
+      "method": "GET",
+      "path_template": "/v1/workspace/roles"
+    },
+    {
+      "command": "workspace.set-time-zone",
+      "method": "PATCH",
+      "path_template": "/v1/workspace/time-zone"
     },
     {
       "command": "cycle.show",
@@ -1399,6 +1769,11 @@
       "command": "cycle.seal",
       "method": "POST",
       "path_template": "/w/:workspace_slug/p/:project_slug/v1/cycles/:epic_id/:wave_id/seal"
+    },
+    {
+      "command": "views.record",
+      "method": "POST",
+      "path_template": "/w/:workspace_slug/p/:project_slug/v1/data/views/:dataset"
     },
     {
       "command": "secret.scoped-ls",
