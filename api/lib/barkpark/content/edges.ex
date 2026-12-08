@@ -23,9 +23,11 @@ defmodule Barkpark.Content.Edges do
     Broadcast,
     Document,
     DraftId,
+    Forms,
     Labels,
     PortableText,
     Query,
+    RichTextFormat,
     SchemaDefinition,
     Validation,
     WriteScope
@@ -195,8 +197,8 @@ defmodule Barkpark.Content.Edges do
   Find sources through the inbound edge index and stored content. The stored
   rows include drafts and writes that the edge projector has yet to index.
   Clear matching references and media values in declared fields, including
-  nested fields and arrays. In rich text, keep the text of a matching wikilink
-  and remove marks that point at the target.
+  nested fields and arrays. In rich text, remove matching media, reference
+  objects, and marks, and keep the text of matching wikilinks.
 
   `opts[:source_guard]`, when given, is `fun(type, doc_id) -> boolean` — may the
   caller write that referencing document? If any referencer fails it, nothing is
@@ -577,17 +579,23 @@ defmodule Barkpark.Content.Edges do
     end)
   end
 
-  defp strip_reference_value(%{"blocks" => blocks} = value, %{"type" => "richText"}, target, opts)
+  defp strip_reference_value(
+         %{"blocks" => blocks} = value,
+         %{"type" => "richText"} = field,
+         target,
+         opts
+       )
        when is_list(blocks) do
-    updated = strip_rich_blocks(blocks, target)
+    updated = strip_rich_blocks(blocks, field, target, opts)
 
     if opts && updated != blocks && Map.has_key?(value, "html"),
       do: Map.merge(value, Projection.project_body(updated, opts)),
       else: %{value | "blocks" => updated}
   end
 
-  defp strip_reference_value(blocks, %{"type" => "richText"}, target, _opts) when is_list(blocks),
-    do: strip_rich_blocks(blocks, target)
+  defp strip_reference_value(blocks, %{"type" => "richText"} = field, target, opts)
+       when is_list(blocks),
+       do: strip_rich_blocks(blocks, field, target, opts)
 
   defp strip_reference_value(value, _field, _target, _opts), do: value
 
@@ -595,8 +603,7 @@ defmodule Barkpark.Content.Edges do
 
   defp array_member(item, members) when is_list(members) do
     name = if is_map(item), do: item["_type"]
-    member = name && Enum.find(members, &(&1["name"] == name))
-    member || untyped_array_member(item, members)
+    Forms.member_for(members, name) || untyped_array_member(item, members)
   end
 
   defp array_member(_item, _of), do: nil
@@ -608,47 +615,68 @@ defmodule Barkpark.Content.Edges do
   defp untyped_array_member(_item, members),
     do: Enum.find(members, &(&1["type"] == "reference"))
 
-  defp strip_rich_blocks(blocks, target) do
-    Enum.map(blocks, fn
-      %{"type" => "wikilink"} = block ->
-        if targets?(wikilink_target(block), target) do
-          block
-          |> Map.take(["id"])
-          |> Map.merge(%{"type" => "paragraph", "content" => wikilink_label(block, target)})
-        else
-          strip_rich_node(block, target)
+  defp strip_rich_blocks(blocks, field, target, opts) do
+    context = %{
+      field: field,
+      objects: Validation.object_block_types(field),
+      target: target,
+      opts: opts
+    }
+
+    strip_rich_nodes(blocks, context, fn block, label ->
+      [Map.merge(Map.take(block, ["id"]), %{"type" => "paragraph", "content" => label})]
+    end)
+  end
+
+  defp strip_rich_node(%{} = node, %{target: target} = context) do
+    if targets?(node, target) or rich_media_target?(node, target) do
+      :remove
+    else
+      fields = object_block_fields(node, context.objects, context.field)
+
+      node
+      |> strip_reference_fields(fields, target, context.opts)
+      |> strip_mark_defs(target)
+      |> Enum.reduce(%{}, fn
+        {"marks", marks}, acc when is_list(marks) ->
+          Map.put(acc, "marks", Enum.reject(marks, &reference_mark?(&1, target)))
+
+        {key, value}, acc ->
+          case strip_rich_node(value, context) do
+            :remove -> acc
+            rewritten -> Map.put(acc, key, rewritten)
+          end
+      end)
+    end
+  end
+
+  defp strip_rich_node(nodes, context) when is_list(nodes),
+    do: strip_rich_nodes(nodes, context, fn _node, label -> label end)
+
+  defp strip_rich_node(value, _context), do: value
+
+  defp strip_rich_nodes(nodes, context, unwrap) do
+    Enum.flat_map(nodes, fn node ->
+      if wikilink_to?(node, context.target) do
+        unwrap.(node, wikilink_label(node, context))
+      else
+        case strip_rich_node(node, context) do
+          :remove -> []
+          rewritten -> [rewritten]
         end
-
-      block ->
-        strip_rich_node(block, target)
+      end
     end)
   end
 
-  defp strip_rich_node(%{} = node, target) do
-    node
-    |> strip_mark_defs(target)
-    |> Map.new(fn
-      {"marks", marks} when is_list(marks) ->
-        {"marks", Enum.reject(marks, &reference_mark?(&1, target))}
+  defp rich_media_target?(%{"asset" => %{"_ref" => _} = asset} = node, target),
+    do: (node["_type"] || node["type"]) in ["image", "file"] and targets?(asset, target)
 
-      {key, value} ->
-        {key, strip_rich_node(value, target)}
-    end)
-  end
+  defp rich_media_target?(_node, _target), do: false
 
-  defp strip_rich_node(nodes, target) when is_list(nodes) do
-    Enum.flat_map(nodes, fn
-      %{"type" => "wikilink"} = node ->
-        if targets?(wikilink_target(node), target),
-          do: wikilink_label(node, target),
-          else: [strip_rich_node(node, target)]
+  defp wikilink_to?(%{"type" => "wikilink"} = node, target),
+    do: targets?(wikilink_target(node), target)
 
-      node ->
-        [strip_rich_node(node, target)]
-    end)
-  end
-
-  defp strip_rich_node(value, _target), do: value
+  defp wikilink_to?(_node, _target), do: false
 
   defp strip_mark_defs(%{"markDefs" => defs} = block, target) when is_list(defs) do
     Enum.reduce(defs, block, fn
@@ -672,16 +700,25 @@ defmodule Barkpark.Content.Edges do
 
   defp reference_mark?(_, _target), do: false
 
-  defp wikilink_label(%{"children" => [_ | _] = children}, target),
-    do: strip_rich_node(children, target)
+  defp wikilink_label(%{"children" => [_ | _] = children}, context),
+    do: strip_rich_node(children, context)
 
-  defp wikilink_label(node, _target) do
-    label = Enum.find([node["alias"], node["target"]], &nonempty_string?/1)
+  defp wikilink_label(%{"content" => [_ | _] = content}, context),
+    do: strip_rich_node(content, context)
+
+  defp wikilink_label(node, _context) do
+    attrs = wikilink_attrs(node)
+    label = Enum.find([attrs["alias"], attrs["target"]], &nonempty_string?/1)
     if label, do: [%{"type" => "text", "value" => label}], else: []
   end
 
-  defp wikilink_target(node),
-    do: Enum.find([node["docId"], node["doc_id"], node["target"]], &nonempty_string?/1)
+  defp wikilink_target(node) do
+    attrs = wikilink_attrs(node)
+    Enum.find([attrs["docId"], attrs["doc_id"], attrs["target"]], &nonempty_string?/1)
+  end
+
+  defp wikilink_attrs(%{"attrs" => %{} = attrs}), do: attrs
+  defp wikilink_attrs(node), do: node
 
   defp nonempty_string?(value), do: is_binary(value) and value != ""
 
@@ -986,9 +1023,6 @@ defmodule Barkpark.Content.Edges do
   # what it is.
   defp structural_ref_targets(%{"_ref" => ref}) when is_binary(ref) and ref != "", do: [ref]
 
-  defp structural_ref_targets(%{"type" => "wikilink", "attrs" => %{} = attrs}),
-    do: List.wrap(wikilink_target(attrs))
-
   defp structural_ref_targets(%{"type" => "wikilink"} = node),
     do: List.wrap(wikilink_target(node))
 
@@ -1006,24 +1040,21 @@ defmodule Barkpark.Content.Edges do
   # (`RichTextFormat.node_type/2`). Matching `type` alone never found a
   # Portable Text block's reference field.
   defp typed_block_field_targets(node, objects, field) when is_map(node) do
-    block_type = Barkpark.Content.RichTextFormat.node_type(field, node)
-
-    if is_binary(block_type) and is_map_key(objects, block_type) do
-      objects
-      |> Map.fetch!(block_type)
-      |> Enum.filter(&(&1["type"] == "reference"))
-      |> Enum.flat_map(fn field_def ->
-        case node |> Map.get(field_def["name"]) |> reference_target() do
-          nil -> []
-          target -> [{target, dangling_ref_type(field_def)}]
-        end
-      end)
-    else
-      []
-    end
+    node
+    |> object_block_fields(objects, field)
+    |> Enum.filter(&(&1["type"] == "reference"))
+    |> Enum.flat_map(fn field_def ->
+      case node |> Map.get(field_def["name"]) |> reference_target() do
+        nil -> []
+        target -> [{target, dangling_ref_type(field_def)}]
+      end
+    end)
   end
 
   defp typed_block_field_targets(_node, _objects, _field), do: []
+
+  defp object_block_fields(node, objects, field),
+    do: Map.get(objects, RichTextFormat.node_type(field, node), [])
 
   # The SHARED resolve-and-dangling helper (gap #2). TWO branches that MUST
   # agree on lens (:published) + scope so a typed and an untyped ref to the same
