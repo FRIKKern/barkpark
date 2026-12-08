@@ -1176,6 +1176,10 @@ async function setHTMLUnsafeParity() {
             outer.appendChild(scopedHost)
             return '<form id="default-policy-scoped-form" style="color:red">Kept</form>'
           }
+          if (input === 'noscript fragment') {
+            return '<noscript><div id="policy-noscript-hidden" style="color:red"></div></noscript>' +
+              '<span id="policy-noscript-visible" style="color:blue"></span>'
+          }
           document.querySelector('[data-part="slider"]').appendChild(host)
           return {
             toString() {
@@ -1196,9 +1200,14 @@ async function setHTMLUnsafeParity() {
           return undefined
         },
       })
+      const noscriptHost = stage.appendChild(document.createElement('div'))
+      const noscriptRoot = noscriptHost.attachShadow({ mode: 'open', customElementRegistry: null })
+      noscriptHost.setHTMLUnsafe('noscript fragment')
+      noscriptRoot.setHTMLUnsafe('noscript fragment')
+      const noscriptChildren = [noscriptHost, noscriptRoot].map((target) => target.firstElementChild.childElementCount)
       return {
         parsed, conversions, formContents: receiver.innerHTML, scopedContents: scoped.innerHTML, scopedOptionReads, noPolicy,
-        nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
+        noscriptChildren, nullResult: failure('null'), undefinedResult: failure('undefined'), thrown: failure('throw'), calls,
       }
     }
     const nativePolicy = await ref.evaluate(defaultPolicyProbe)
@@ -1222,12 +1231,124 @@ async function setHTMLUnsafeParity() {
       console.log(`    default HTML policy form: native ${JSON.stringify(nativePolicy.formContents)}, watched ${JSON.stringify(watchedPolicy.formContents)}, findings ${JSON.stringify(formStyles)}`)
       ok = false
     }
+    const noscriptStyles = (await census.placement('button')).filter((finding) => finding.includes('#policy-noscript-'))
+    if (JSON.stringify(watchedPolicy.noscriptChildren) !== '[0,0]' ||
+        watchedPolicy.calls.filter(([input]) => input === 'noscript fragment').length !== 2 ||
+        JSON.stringify(noscriptStyles) !== JSON.stringify([NOT_PLACEMENT('span#policy-noscript-visible ""', 'color')])) {
+      console.log(`    default HTML policy noscript: native ${JSON.stringify(nativePolicy.noscriptChildren)}, watched ${JSON.stringify(watchedPolicy.noscriptChildren)}, findings ${JSON.stringify(noscriptStyles)}`)
+      ok = false
+    }
     if (!await reportOnlyHTMLParity(page, ref)) ok = false
+    for (const check of [foreignFormParity, quirksFragmentParity, noscriptFragmentParity, largeFragmentParity]) {
+      if (!await check(page, ref, census)) ok = false
+    }
     if (errors.length) console.log(`    page errors: ${JSON.stringify(errors)}`)
     return ok && !errors.length
   } finally {
     await browser.close()
   }
+}
+
+async function fragmentParity(page, ref, census, name, probe, expected, expectedStyles, doctype = '<!doctype html>') {
+  const url = 'data:text/html,' + encodeURIComponent(doctype + '<main data-part="button"></main>')
+  await Promise.all([ref.goto(url), page.goto(url)])
+  const native = await ref.evaluate(probe)
+  const watched = await page.evaluate(probe)
+  const styles = (await census.placement('button')).sort()
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+  if (same(native, expected) && same(watched, native) && same(styles, expectedStyles.toSorted())) return true
+  console.log(`    ${name}: expected ${JSON.stringify(expected)}, native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}`)
+  console.log(`    expected style findings ${JSON.stringify(expectedStyles)}, found ${JSON.stringify(styles)}`)
+  return false
+}
+
+function foreignFormParity(page, ref, census) {
+  return fragmentParity(page, ref, census, 'HTML form ancestry through SVG and MathML', () => {
+    const stage = document.querySelector('main')
+    const form = stage.appendChild(document.createElement('form'))
+    const insertForm = (target, id) => {
+      target.setHTMLUnsafe('<form id="' + id + '" style="color:red"><b style="color:blue">Kept</b></form>')
+      return target.innerHTML
+    }
+    const results = [insertForm(form, 'fragment-form-self')]
+    for (const [ns, outer, bridge] of [
+      ['http://www.w3.org/2000/svg', 'svg', 'foreignObject'],
+      ['http://www.w3.org/1998/Math/MathML', 'math', 'annotation-xml'],
+    ]) {
+      const foreignRoot = form.appendChild(document.createElementNS(ns, outer))
+      const foreignForm = foreignRoot.appendChild(document.createElementNS(ns, 'form'))
+      const integrationPoint = foreignForm.appendChild(document.createElementNS(ns, bridge))
+      if (outer === 'math') integrationPoint.setAttribute('encoding', 'text/html')
+      const host = integrationPoint.appendChild(document.createElement('div'))
+      results.push(insertForm(host, 'fragment-' + outer + '-form'))
+      const shadow = host.attachShadow({ mode: 'open', customElementRegistry: null })
+      results.push(insertForm(shadow, 'fragment-' + outer + '-replay'))
+    }
+    return results
+  }, Array(5).fill('<b style="color:blue">Kept</b>'), [NOT_PLACEMENT('b "Kept"', 'color')])
+}
+
+function quirksFragmentParity(page, ref, census) {
+  return fragmentParity(page, ref, census, 'quirks-mode table inside a paragraph', () => {
+    const stage = document.querySelector('main')
+    const host = stage.appendChild(document.createElement('div'))
+    const shadow = host.attachShadow({ mode: 'open', customElementRegistry: null })
+    const contents = [host, shadow].map((target) => {
+      target.setHTMLUnsafe('<p>Before<table id="quirks-table" style="color:red"><tr><td>Cell</td></tr></table>After')
+      return target.innerHTML
+    })
+    return { mode: document.compatMode, contents }
+  }, {
+    mode: 'BackCompat',
+    contents: Array(2).fill('<p>Before<table id="quirks-table" style="color:red"><tbody><tr><td>Cell</td></tr></tbody></table>After</p>'),
+  }, [NOT_PLACEMENT('table#quirks-table "Cell"', 'color')], '')
+}
+
+function noscriptFragmentParity(page, ref, census) {
+  return fragmentParity(page, ref, census, 'noscript markup on a page with scripting', () => {
+    const stage = document.querySelector('main')
+    const host = stage.appendChild(document.createElement('div'))
+    const shadow = host.attachShadow({ mode: 'open', customElementRegistry: null })
+    const calls = []
+    customElements.define('x-noscript-test', class extends HTMLElement {
+      constructor() {
+        super()
+        calls.push(this.isConnected)
+      }
+    })
+    let reads = 0
+    Object.defineProperty(Object.prototype, 'delegatesFocus', { configurable: true, get() { reads++; return true } })
+    try {
+      const contents = [host, shadow].map((target) => {
+        const markup = '<div id="noscript-hidden" style="color:red"><x-noscript-test></x-noscript-test></div>'
+        target.setHTMLUnsafe('<noscript>' + markup + '</noscript><span id="noscript-visible" style="color:blue">Visible</span>' +
+          '<x-noscript-test></x-noscript-test>')
+        const noscript = target.firstElementChild
+        return { text: noscript.textContent === markup, children: noscript.childElementCount }
+      })
+      return { contents, calls, reads }
+    } finally {
+      delete Object.prototype.delegatesFocus
+    }
+  }, {
+    contents: Array(2).fill({ text: true, children: 0 }),
+    calls: [true],
+    reads: 0,
+  }, [NOT_PLACEMENT('span#noscript-visible "Visible"', 'color')])
+}
+
+function largeFragmentParity(page, ref, census) {
+  return fragmentParity(page, ref, census, 'a fragment with 150001 siblings', () => {
+    const stage = document.querySelector('main')
+    const host = stage.appendChild(document.createElement('div'))
+    const markup = '<i></i>'.repeat(150_000) + '<b id="large-fragment-last" style="color:red">Last</b>'
+    try {
+      host.setHTMLUnsafe(markup)
+      return { count: host.childNodes.length, sameMarkup: host.innerHTML === markup }
+    } catch (error) {
+      return { error: error.name }
+    }
+  }, { count: 150_001, sameMarkup: true }, [NOT_PLACEMENT('b#large-fragment-last "Last"', 'color')])
 }
 
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may

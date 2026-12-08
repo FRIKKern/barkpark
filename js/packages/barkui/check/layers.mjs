@@ -409,10 +409,10 @@ function tellRoots() {
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
-  const { closest, getAttributeNS, setAttribute, removeAttribute, replaceChildren: replaceElementChildren } = element
+  const { getAttributeNS, setAttribute, removeAttribute, replaceChildren: replaceElementChildren } = element
   const { replaceChildren: replaceFragmentChildren } = DocumentFragment.prototype
-  const { createElementNS } = Document.prototype
-  const { implementation } = doc
+  const { createDocumentFragment, createElementNS, close: closeDocument } = Document.prototype
+  const parseQuirks = Document.parseHTML?.bind(Document, '')
   const { createHTMLDocument } = DOMImplementation.prototype
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, descriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
@@ -420,15 +420,21 @@ function tellRoots() {
   const { prototype: node } = Node
   const { appendChild, removeChild } = node
   const getRootNodeFn = node.getRootNode
-  const { get: childNodesOf } = descriptor(node, 'childNodes')
+  const { get: firstChildOf } = descriptor(node, 'firstChild')
+  const moveChildren = (source, target) => {
+    for (let child = apply(firstChildOf, source, []); child; child = apply(firstChildOf, source, [])) {
+      apply(appendChild, target, [child])
+    }
+  }
   const { get: hostOf } = descriptor(shadow, 'host')
   const { get: shadowOf } = descriptor(element, 'shadowRoot')
   const { get: namespaceOf } = descriptor(element, 'namespaceURI')
   const { get: localNameOf } = descriptor(element, 'localName')
-  const { prototype: formElement } = HTMLFormElement
   const globalRegistry = win.customElements
-  const { trustedTypes, TrustedTypePolicyFactory, Sanitizer, TrustedHTMLParserOptions, Proxy: NativeProxy } = win
+  const { trustedTypes, TrustedTypePolicyFactory, TrustedHTML, Sanitizer, TrustedHTMLParserOptions, Proxy: NativeProxy } = win
   const isTrustedHTML = trustedTypes?.isHTML
+  const trustedHTMLString = TrustedHTML?.prototype.toString
+  const createPolicy = TrustedTypePolicyFactory?.prototype.createPolicy
   const sanitizerGet = Sanitizer?.prototype.get
   const ownSanitizerConfig = (value) => {
     if (!value || typeof value !== 'object') return value
@@ -495,7 +501,6 @@ function tellRoots() {
   }
   if (TrustedTypePolicyFactory) {
     const factory = TrustedTypePolicyFactory.prototype
-    const createPolicy = factory.createPolicy
     fix(factory, 'createPolicy', new NativeProxy(createPolicy, {
       apply(method, receiver, args) {
         const [name, options] = args
@@ -522,21 +527,73 @@ function tellRoots() {
   const { get: nodeTypeOf } = descriptor(node, 'nodeType')
   const { get: ownerElementOf } = descriptor(Attr.prototype, 'ownerElement')
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
+  const { get: headOf } = descriptor(Document.prototype, 'head')
+  const { get: compatModeOf } = descriptor(Document.prototype, 'compatMode')
+  const { get: implementationOf } = descriptor(Document.prototype, 'implementation')
+  const { get: frameDocumentOf } = descriptor(HTMLIFrameElement.prototype, 'contentDocument')
+  const { get: frameWindowOf } = descriptor(HTMLIFrameElement.prototype, 'contentWindow')
+  const htmlNS = 'http://www.w3.org/1999/xhtml'
+  const openRoot = { __proto__: null, mode: 'open' }
+  const closedRoot = { __proto__: null, mode: 'closed' }
   // Chromium clears the execution context of a detached frame document. Use it for inert snapshots
   // when the live receiver must run the parser and own the Trusted Types check.
-  let snapshotImplementation
+  let snapshotDocument
+  let snapshotQuirks
   const frameOwner = win.frameElement
   const scriptsAllowed = !(frameOwner?.localName === 'iframe' && apply(getAttr, frameOwner, ['sandbox']) !== null) ||
     frameOwner.sandbox.contains('allow-scripts')
   if (scriptsAllowed && TrustedTypePolicyFactory && element.setHTMLUnsafe) {
-    const frame = apply(createElementNS, doc, ['http://www.w3.org/1999/xhtml', 'iframe'])
+    const frame = apply(createElementNS, doc, [htmlNS, 'iframe'])
     apply(setAttribute, frame, ['sandbox', 'allow-same-origin'])
     const parent = apply(documentElementOf, doc, []) || doc
     apply(node.appendChild, parent, [frame])
     try {
-      snapshotImplementation = frame.contentDocument?.implementation
+      snapshotDocument = apply(frameDocumentOf, frame, [])
+      const frameWindow = apply(frameWindowOf, frame, [])
+      const frameClass = frameWindow?.Document
+      const parseSnapshotDocument = frameClass?.parseHTML
+      if (parseSnapshotDocument) snapshotQuirks = () => apply(parseSnapshotDocument, frameClass, [''])
     } finally {
       apply(node.removeChild, parent, [frame])
+    }
+  }
+  const parseScriptedSnapshot = (quirks, usePolicy, parseSnapshot) => {
+    // A frame supplies the parser's scripting flag and a registry with no page definitions.
+    // Keep it outside the census and block fetches while parsing its detached tree.
+    const shell = apply(createElementNS, doc, [htmlNS, 'div'])
+    apply(setAttribute, shell, ['hidden', ''])
+    const root = apply(attach, shell, [closedRoot])
+    const frame = apply(createElementNS, doc, [htmlNS, 'iframe'])
+    apply(setAttribute, frame, ['sandbox', 'allow-same-origin allow-scripts'])
+    apply(appendChild, root, [frame])
+    const parent = apply(documentElementOf, doc, []) || doc
+    apply(appendChild, parent, [shell])
+    try {
+      const scratch = apply(frameDocumentOf, frame, [])
+      if (!scratch) return
+      let trust = (html) => html
+      try {
+        if (usePolicy) {
+          // The caller's policy was checked by the sink. This policy belongs to the empty frame.
+          const factory = apply(frameWindowOf, frame, []).trustedTypes
+          const policy = apply(createPolicy, factory, ['default', { __proto__: null, createHTML: trust }])
+          trust = (html) => apply(policy.createHTML, policy, [html])
+        }
+        if (!quirks) {
+          apply(write, scratch, [trust('<!doctype html>')])
+          apply(closeDocument, scratch, [])
+        }
+      } catch {
+        // An inherited policy can prevent initialising the frame.
+        return
+      }
+      const meta = apply(createElementNS, scratch, [htmlNS, 'meta'])
+      apply(setAttribute, meta, ['http-equiv', 'Content-Security-Policy'])
+      apply(setAttribute, meta, ['content', "default-src 'none'"])
+      apply(appendChild, apply(headOf, scratch, []), [meta])
+      return parseSnapshot(scratch, trust)
+    } finally {
+      apply(removeChild, parent, [shell])
     }
   }
   const parentOf = (el) => apply(getParent, el, [])
@@ -825,6 +882,7 @@ function tellRoots() {
   })
   const { exec: match } = RegExp.prototype
   const shadowDeclaration = /shadowrootmode/i
+  const noscriptTag = /<noscript[\s/>]/i
   for (const prototype of [element, shadow]) {
     watchSetter(prototype, 'innerHTML', watchParent, watchRoots)
     watchMethods(prototype, ['setHTML'], watchParent, watchRoots)
@@ -856,54 +914,74 @@ function tellRoots() {
       const ctx = inShadow ? apply(hostOf, this, []) : this
       const ns = apply(namespaceOf, ctx, [])
       const name = apply(localNameOf, ctx, [])
-      const makeTarget = (impl) => {
-        const inert = apply(createHTMLDocument, impl, [''])
-        const host = apply(createElementNS, inert, [ns, name])
-        const syncContext = () => {
+      const quirks = apply(compatModeOf, doc, []) === 'BackCompat'
+      const makeDocument = (source) => {
+        if (quirks) return source === doc ? parseQuirks() : snapshotQuirks()
+        return apply(createHTMLDocument, apply(implementationOf, source, []), [''])
+      }
+      const makeTarget = (scratch) => {
+        const host = apply(createElementNS, scratch, [ns, name])
+        const syncContext = (from = ctx) => {
           // The fragment parser uses the encoding and form ancestry after caller code has run.
           if (ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml') {
-            const encoding = apply(getAttributeNS, ctx, [null, 'encoding'])
+            const encoding = apply(getAttributeNS, from, [null, 'encoding'])
             if (encoding === null) apply(removeAttribute, host, ['encoding'])
             else apply(setAttribute, host, ['encoding', encoding])
           }
-          const form = apply(closest, ctx, ['form'])
-          const formNS = form !== ctx && apply(isPrototypeOf, formElement, [form]) ? apply(namespaceOf, form, []) : null
+          // The context itself supplies the form when it is an HTML form.
+          let form = parentOf(from)
+          while (form && (apply(nodeTypeOf, form, []) !== 1 ||
+            apply(namespaceOf, form, []) !== htmlNS || apply(localNameOf, form, []) !== 'form')) {
+            form = parentOf(form)
+          }
           const inertForm = parentOf(host)
-          if (formNS !== null && !inertForm) {
-            apply(appendChild, apply(createElementNS, inert, [formNS, 'form']), [host])
-          } else if (formNS === null && inertForm) {
+          if (form && !inertForm) {
+            apply(appendChild, apply(createElementNS, scratch, [htmlNS, 'form']), [host])
+          } else if (!form && inertForm) {
             apply(removeChild, inertForm, [host])
           }
         }
-        return { target: inShadow ? apply(attach, host, [{ mode: 'open' }]) : host, syncContext }
+        return { target: inShadow ? apply(attach, host, [openRoot]) : host, syncContext }
       }
       const pass = trusted ? undefined : {
         __proto__: null, input: args[0], sink: `${receiver} setHTMLUnsafe`,
       }
+      const htmlString = trusted ? apply(trustedHTMLString, args[0], []) : null
+      const effectiveHTML = () => htmlString ?? pass.html ?? pass.input
+      // Chromium's dictionary overload parses in a template document with scripting disabled.
+      const scripted = () => scriptsAllowed && args.length === 1 &&
+        (ns === htmlNS && name === 'noscript' || apply(match, noscriptTag, [effectiveHTML()]))
+      const scriptedTarget = (from) => parseScriptedSnapshot(quirks, trusted ? !quirks : pass.html != null, (scratch, trust) => {
+        const copy = makeTarget(scratch)
+        copy.syncContext(from)
+        const html = trusted ? args[0] : trust(effectiveHTML())
+        parseHTML(parse, copy.target, [html])
+        return copy.target
+      })
       // Adoption from an inert document binds the nodes to the global registry. A scoped or
       // explicitly absent registry needs the live parser to preserve how custom elements are resolved.
       const scoped = registryOf && apply(registryOf, this, []) !== globalRegistry
       const rawDirectRoot = () => {
         if (inShadow || !apply(match, shadowDeclaration, [pass.input])) return false
-        const { target: probe, syncContext } = makeTarget(snapshotImplementation)
+        if (scripted()) return true
+        const { target: probe, syncContext } = makeTarget(makeDocument(snapshotDocument))
         syncContext()
         parseHTML(parse, probe, [pass.input])
         return !!apply(shadowOf, probe, [])
       }
-      if (pass && snapshotImplementation && (scoped || rawDirectRoot())) {
+      if (pass && snapshotDocument && (scoped || rawDirectRoot())) {
         let replayTarget
         let replayOptions = args[1]
         prepareReplay = () => {
-          replayTarget ??= makeTarget(snapshotImplementation)
-          const { target: tree, syncContext } = replayTarget
-          syncContext()
+          replayTarget ??= makeTarget(makeDocument(snapshotDocument))
+          replayTarget.syncContext()
           if (dictionaryOptions) {
             // Live parsing can run custom element reactions that mutate the caller's sanitizer.
             const copy = isObject(sanitizer) && sanitizer !== invalidSanitizer
               ? new Sanitizer(ownSanitizerConfig(apply(sanitizerGet, sanitizer, []))) : sanitizer
             replayOptions = { __proto__: args[1], sanitizer: copy }
           }
-          const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: tree })
+          const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: replayTarget.target })
           apply(send, inDoc(this) ? this : win, [event])
         }
         // Chromium reads the dictionary before Trusted Types. Either can move the receiver before insertion.
@@ -911,15 +989,28 @@ function tellRoots() {
         if (!dictionaryOptions) prepareReplay()
         const result = parseHTML(parse, this, args, pass)
         const tree = replayTarget.target
-        parseHTML(parse, tree, [pass.html ?? pass.input, replayOptions])
+        if (scripted()) {
+          const context = inShadow ? apply(hostOf, tree, []) : tree
+          const copy = scriptedTarget(context)
+          if (copy) {
+            moveChildren(copy, tree)
+            const root = !inShadow && apply(shadowOf, copy, [])
+            if (root) moveChildren(root, apply(attach, tree, [openRoot]))
+          }
+        } else parseHTML(parse, tree, [effectiveHTML(), replayOptions])
         tellParent(tree, 'barkui-live-parsed')
         return result
       }
-      const { target: inertTarget, syncContext } = makeTarget(implementation)
+      let { target: inertTarget, syncContext } = makeTarget(makeDocument(doc))
       prepareReplay = syncContext
       if (pass) pass.afterPolicy = syncContext
       if (!dictionaryOptions) syncContext()
       parseHTML(parse, inertTarget, args, pass)
+      if (scripted()) {
+        const context = inShadow ? apply(hostOf, inertTarget, []) : inertTarget
+        inertTarget = scriptedTarget(context)
+        if (!inertTarget) return parseHTML(parse, this, args, pass)
+      }
       const directRoot = !inShadow && apply(shadowOf, inertTarget, [])
       if (directRoot || scoped) {
         const event = new ParentEvent('barkui-parsed-shadow', { composed: true, relatedTarget: inertTarget })
@@ -929,7 +1020,9 @@ function tellRoots() {
       // Start both observers before adoption and insertion can run constructors or lifecycle callbacks.
       tellParent(inertTarget, 'barkui-parsed-roots')
       const replace = inShadow ? replaceFragmentChildren : replaceElementChildren
-      return apply(replace, this, apply(childNodesOf, inertTarget, []))
+      const fragment = apply(createDocumentFragment, apply(ownerDocOf, inertTarget, []), [])
+      moveChildren(inertTarget, fragment)
+      return apply(replace, this, [fragment])
     }, watchParent, watchRoots))
   }
   watchSetter(HTMLElement.prototype, 'innerText', watchParent)
