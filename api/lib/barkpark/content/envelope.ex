@@ -85,6 +85,7 @@ defmodule Barkpark.Content.Envelope do
 
   alias Barkpark.Content.{
     CallerContext,
+    Forms,
     PreviewText,
     RichTextFormat,
     SchemaDefinition,
@@ -876,13 +877,29 @@ defmodule Barkpark.Content.Envelope do
     do: redact_children(value, nested_kids(field), ctx, owner_id, depth)
 
   defp redact_nested(value, field, ctx, owner_id, depth) when is_list(value) do
-    case item_field(field) do
-      nil -> value
-      item -> Enum.map(value, &redact_nested(&1, item, ctx, owner_id, depth + 1))
+    case item_fields(field) do
+      [] -> value
+      members -> Enum.map(value, &redact_item(&1, members, ctx, owner_id, depth + 1))
     end
   end
 
   defp redact_nested(value, _field, _ctx, _owner_id, _depth), do: value
+
+  defp redact_item(value, [member], ctx, owner_id, depth),
+    do: redact_nested(value, member, ctx, owner_id, depth)
+
+  defp redact_item(value, members, ctx, owner_id, depth) do
+    type = if is_map(value), do: value["_type"]
+
+    case Forms.member_for(members, type) do
+      %{} = member ->
+        redact_nested(value, member, ctx, owner_id, depth)
+
+      nil ->
+        # Legacy items without a recognised type get every applicable restriction.
+        Enum.reduce(members, value, &redact_nested(&2, &1, ctx, owner_id, depth))
+    end
+  end
 
   defp redact_children(value, [], _ctx, _owner_id, _depth), do: value
 
@@ -909,8 +926,6 @@ defmodule Barkpark.Content.Envelope do
 
   defp redact_rich_text(value, _field, _objects, _ctx, _owner_id, _depth), do: value
 
-  # Does this declaration carry ANY visibility restriction? Used to put the
-  # restrictive twin first when two array member shapes declare the same kid.
   defp restricted?(field) do
     truthy?(get_attr(field, "private")) or
       get_attr(field, "visibility") in ["private", "owner_only"] or
@@ -928,28 +943,11 @@ defmodule Barkpark.Content.Envelope do
     end
   end
 
-  # The item shape of an array field: `arrayOf`'s single `of` map, or a
-  # Sanity-style `of` LIST of member shapes, folded into one pseudo-field whose
-  # kids are the union of every member's kids (a kid private in ANY member
-  # shape is redacted — the conservative reading of an ambiguous item).
-  defp item_field(nil), do: nil
-
-  defp item_field(field) do
+  defp item_fields(field) do
     case get_attr(field, "of") do
-      %{} = of ->
-        of
-
-      members when is_list(members) ->
-        kids =
-          members
-          |> Enum.filter(&is_map/1)
-          |> Enum.flat_map(&nested_kids/1)
-          |> Enum.sort_by(&if(restricted?(&1), do: 0, else: 1))
-
-        if kids == [], do: nil, else: %{"fields" => kids}
-
-      _ ->
-        nil
+      %{} = of -> [of]
+      members when is_list(members) -> Enum.filter(members, &is_map/1)
+      _ -> []
     end
   end
 
@@ -1096,9 +1094,14 @@ defmodule Barkpark.Content.Envelope do
   end
 
   defp nested_path_readable?(field, rest, ctx, depth) do
-    segments = drop_index_segment(rest)
+    of = get_attr(field, "of")
 
-    case get_attr(field, "of") do
+    segments =
+      if get_attr(field, "type") == "array" or not is_nil(of),
+        do: drop_index_segment(rest),
+        else: rest
+
+    case of do
       members when is_list(members) ->
         Enum.all?(members, &array_item_path_readable?(&1, segments, ctx, depth))
 
@@ -1228,19 +1231,13 @@ defmodule Barkpark.Content.Envelope do
 
   defp kidless?(field) do
     nested_kids(field) == [] and block_fields(field) == [] and
-      case item_field(field) do
-        nil -> true
-        item -> kidless?(item)
-      end
+      Enum.all?(item_fields(field), &kidless?/1)
   end
 
   defp restricted_anywhere?(field) when is_map(field) do
     restricted?(field) or Enum.any?(nested_kids(field), &restricted_anywhere?/1) or
       Enum.any?(block_fields(field), &restricted_anywhere?/1) or
-      case item_field(field) do
-        nil -> false
-        item -> restricted_anywhere?(item)
-      end
+      Enum.any?(item_fields(field), &restricted_anywhere?/1)
   end
 
   defp restricted_anywhere?(_field), do: false

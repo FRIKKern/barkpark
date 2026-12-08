@@ -3,6 +3,7 @@ defmodule Barkpark.Content.EnvelopeTest do
   alias Barkpark.Content
   alias Barkpark.Content.{CallerContext, Envelope, SchemaDefinition}
   alias Barkpark.Crypto.FieldCipher
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   setup do
     {:ok, doc} =
@@ -197,6 +198,39 @@ defmodule Barkpark.Content.EnvelopeTest do
       refute Envelope.content_field_readable?(schema, prefix <> ".secret", viewer)
       assert Envelope.content_field_readable?(schema, prefix <> ".label", viewer)
     end
+  end
+
+  test "polymorphic rich text members redact private block fields on Envelope and Desk" do
+    secret = %{"name" => "note", "type" => "string", "private" => true}
+
+    rich_text = %{
+      "name" => "story",
+      "type" => "richText",
+      "format" => "portableDoc",
+      "blocks" => %{"of" => [%{"name" => "card", "fields" => [secret]}]}
+    }
+
+    object = %{
+      "name" => "summary",
+      "type" => "object",
+      "fields" => [%{"name" => "note", "type" => "string"}]
+    }
+
+    schema = schema_with([%{"name" => "items", "type" => "arrayOf", "of" => [object, rich_text]}])
+    block = %{"type" => "card", "id" => "card-1", "label" => "Public label"}
+    story = %{"_type" => "story", "_key" => "rich-1", "blocks" => [block]}
+    summary = %{"_type" => "summary", "_key" => "obj-1", "note" => "Public note"}
+
+    content = %{
+      "items" => [summary, put_in(story["blocks"], [Map.put(block, "note", "Private note")])]
+    }
+
+    expected = %{"items" => [summary, story]}
+    viewer = CallerContext.anonymous()
+    projected = ViewerClamp.for_viewer(%{content: content}, schema, viewer)
+
+    assert {Envelope.redact(content, schema, viewer, nil), projected.content} ==
+             {expected, expected}
   end
 
   # ── Phase 3: field-visibility redaction ─────────────────────────────────────

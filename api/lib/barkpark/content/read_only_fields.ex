@@ -37,7 +37,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
   WHAT IT DOES NOT COVER. Plugin code that writes through `Content` directly
   (the ticket thread, form ingestion) never reaches these doors, so the server
   keeps setting the fields it owns. API checks cover top-level fields. Desk
-  checks also walk stored objects, array members and declared rich text blocks.
+  checks also walk stored objects, array members, rich text blocks and inline objects.
   """
 
   alias Barkpark.Content
@@ -47,8 +47,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
   alias Barkpark.Content.FieldVisibility
   alias Barkpark.Content.Forms
   alias Barkpark.Content.RichTextFormat
-  alias Barkpark.Content.Validation
-  alias Barkpark.PortableDoc.BodyWalk
+  alias Barkpark.PortableDoc.{BodyWalk, FieldVocabulary}
 
   @doc """
   `:ok`, or `{:error, {:read_only_fields, names}}` naming every readOnly field
@@ -146,12 +145,17 @@ defmodule Barkpark.Content.ReadOnlyFields do
   end
 
   defp child_changes(%{"type" => "richText"} = field, before, after_write, root, path) do
-    case Validation.object_block_types(field) do
+    %{objects: block_types, inline_objects: inline_types} = FieldVocabulary.from_field(field)
+
+    objects =
+      Map.merge(block_types, inline_types, fn _type, fields, inlines -> fields ++ inlines end)
+
+    case objects do
       objects when map_size(objects) == 0 ->
         []
 
       objects ->
-        blocks = fn value ->
+        nodes = fn value ->
           BodyWalk.collect(rich_text_blocks(value), fn node ->
             case Map.fetch(objects, RichTextFormat.node_type(field, node)) do
               {:ok, fields} -> [{node, fields}]
@@ -167,7 +171,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
           {item_key(id, index), RichTextFormat.node_type(field, node)}
         end
 
-        compare_members(blocks.(before), blocks.(after_write), key, fn a, b ->
+        compare_members(nodes.(before), nodes.(after_write), key, fn a, b ->
           {_node, fields} = a || b
           desk_changes(fields, block_value(a), block_value(b), root, path)
         end)

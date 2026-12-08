@@ -261,6 +261,59 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     end
   end
 
+  for key <- ["0", "+0"] do
+    test "list and detail hide a preview title from the literal object key #{key}", c do
+      {workspace_id, project_id} = c.scope
+      scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+      key = unquote(key)
+      path = "summary." <> key
+
+      assert {:ok, schema} =
+               Content.upsert_schema(
+                 %{
+                   "name" => "task",
+                   "list_preview" => %{"title" => path},
+                   "fields" => [
+                     %{
+                       "name" => "summary",
+                       "type" => "object",
+                       "fields" => [%{"name" => key, "type" => "string", "private" => true}]
+                     }
+                   ]
+                 },
+                 @dataset,
+                 scope
+               )
+
+      id = "numeric-preview-task"
+      secret = "Private numeric title"
+
+      assert {:ok, %{title: ^secret}} =
+               Content.create_document(
+                 "task",
+                 %{
+                   "doc_id" => id,
+                   "content" => %{
+                     "kind" => "task",
+                     "lifecycle_status" => "open",
+                     "summary" => %{key => secret}
+                   }
+                 },
+                 @dataset,
+                 scope
+               )
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      opts = [caller_context: viewer] ++ scope
+      list_title = Enum.find(TasksRead.list("all", opts).todo, &(&1.doc_id == id)).title
+      detail_title = TasksRead.get(id, opts).title
+
+      assert {list_title, detail_title,
+              Content.Envelope.content_field_readable?(schema, path, viewer)} ==
+               {id, id, false}
+    end
+  end
+
   test "a hidden published twin cannot suppress a visible owned draft", c do
     {workspace_id, project_id} = c.scope
     scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]

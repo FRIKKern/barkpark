@@ -200,8 +200,9 @@ defmodule Barkpark.Content.Graph do
   def materialised_edge_limit,
     do: Application.get_env(:barkpark, :graph_materialised_edge_limit, @materialised_edge_limit)
 
-  alias Barkpark.{Content, Repo, Tenancy}
-  alias Barkpark.Content.{CallerContext, Document, DraftId, Edge, Edges, Envelope, Scope}
+  alias Barkpark.{Content, Repo}
+  alias Barkpark.Content.{CallerContext, Document, DraftId, Edge, Envelope, Scope}
+  alias Barkpark.Content.Graph.PluginEdgeVisibility
 
   # The INVERTED plugin edge-extractor seam. The kernel (`content`) must hold no
   # compile-time reference to a feature concept, and `Barkpark.Plugins.Registry`
@@ -1029,27 +1030,21 @@ defmodule Barkpark.Content.Graph do
   defp bfs([], _level, _max, _dir, _persp, _opts, state), do: state
 
   defp bfs(frontier, level, max, dir, persp, opts, state) when level > max do
-    # depth>clamped trip-wire. FALSE-POSITIVE GUARD: firing :depth here means the
-    # walk stopped at the clamp BEFORE the graph was fully explored. But a
-    # boundary-exact graph (the deepest edge sits exactly at the depth limit)
-    # arrives here with a LEAF frontier — those nodes have no further outbound
-    # edges, so nothing was actually cut. Only declare :depth truncation when at
-    # least one frontier node still has an expandable (filtered) neighbour edge;
-    # an empty/leaf frontier at the boundary means the graph was fully explored,
-    # so leave truncated:false / reason:nil.
-    had_more? =
-      Enum.any?(frontier, fn id ->
-        id
-        |> neighbor_edges(dir, persp, opts)
-        |> filter_edges(opts)
-        |> visible_published_edges(opts)
-        |> Enum.any?(fn edge ->
-          neighbor = other_end(edge, frontier)
-          not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
-        end)
-      end)
+    # A frontier at the depth limit is truncated only if it could reach
+    # another unvisited node through an edge this caller can see.
+    frontier_ids = MapSet.new(frontier)
 
-    if had_more? do
+    remaining =
+      frontier
+      |> Enum.flat_map(&neighbor_edges(&1, dir, persp, opts))
+      |> filter_edges(opts)
+      |> Enum.filter(fn edge ->
+        neighbor = other_end(edge, frontier_ids)
+        not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
+      end)
+      |> visible_published_edges(opts)
+
+    if remaining != [] do
       %{state | truncated: true, reason: state.reason || :depth}
     else
       state
@@ -1081,9 +1076,11 @@ defmodule Barkpark.Content.Graph do
           state
         end
 
+      frontier_ids = MapSet.new(frontier)
+
       {next_frontier, state} =
         Enum.reduce(kept_edges, {[], state}, fn edge, {acc, st} ->
-          neighbor = other_end(edge, frontier)
+          neighbor = other_end(edge, frontier_ids)
           st = %{st | edges: [edge | st.edges]}
 
           cond do
@@ -1158,11 +1155,11 @@ defmodule Barkpark.Content.Graph do
                   &{&1.kind, &1.to_id}
                 ),
               plugin_refs: plugin_refs(outgoing, source, visible_source),
-              scope: plugin_projector_scope(source)
+              plugin_scopes: PluginEdgeVisibility.scopes(source)
             }
           end
 
-        target_pks = plugin_target_pks(sources)
+        target_pks = PluginEdgeVisibility.resolve_targets(sources)
 
         visible =
           sources
@@ -1177,9 +1174,7 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp readable_outbound_edges(source, docs, pks_by_scope) do
-    {refs, visible_refs} = source.plugin_refs
-    pks = Map.get(pks_by_scope, source.scope, %{})
-    hidden = MapSet.difference(plugin_ref_keys(refs, pks), plugin_ref_keys(visible_refs, pks))
+    plugin_refs = PluginEdgeVisibility.index(source, pks_by_scope)
 
     Enum.filter(source.outgoing, fn edge ->
       case docs[edge.to_id] do
@@ -1188,7 +1183,7 @@ defmodule Barkpark.Content.Graph do
 
         target ->
           if edge.plugin_source do
-            not MapSet.member?(hidden, {edge.plugin_source, edge.kind, edge.to_id})
+            PluginEdgeVisibility.readable?(edge, target, plugin_refs)
           else
             not MapSet.member?(source.fields, edge.kind) or
               MapSet.member?(
@@ -1204,7 +1199,8 @@ defmodule Barkpark.Content.Graph do
   # Materialized dependencies backed by task_edges need no field check.
   defp plugin_refs(edges, source, visible_source) do
     if source.content != visible_source.content and Enum.any?(edges, & &1.plugin_source) do
-      {extract_plugin_refs(source), extract_plugin_refs(visible_source)}
+      visible = extract_plugin_refs(visible_source)
+      {extract_plugin_refs(source) -- visible, visible}
     else
       {[], []}
     end
@@ -1218,59 +1214,13 @@ defmodule Barkpark.Content.Graph do
     end
   end
 
-  # Lifecycle projects a source using its dataset, workspace and project.
-  # The endpoint resolver derives the dataset_id from that scope.
-  defp plugin_projector_scope(doc) do
-    scope =
-      Enum.reject([project_id: doc.project_id, workspace_id: doc.workspace_id], fn {_, id} ->
-        is_nil(id)
-      end)
-
-    {doc.dataset, scope}
-  end
-
-  # A readable slug can resolve to a row outside this traversal's frontier.
-  defp plugin_target_pks(sources) do
-    groups =
-      sources
-      |> Enum.reject(&match?(%{plugin_refs: {[], []}}, &1))
-      |> Enum.group_by(& &1.scope, & &1.plugin_refs)
-
-    require_workspace? =
-      Enum.any?(groups, fn {{_dataset, opts}, _refs} -> is_nil(opts[:workspace_id]) end) and
-        Tenancy.multi_tenant?()
-
-    Map.new(groups, fn {{dataset, scope_opts} = scope, pairs} ->
-      refs =
-        for {source_refs, visible_refs} <- pairs,
-            {_, _, ref} <- source_refs ++ visible_refs,
-            uniq: true,
-            do: ref
-
-      opts =
-        if require_workspace? and is_nil(scope_opts[:workspace_id]),
-          do: Keyword.put(scope_opts, :require_workspace, true),
-          else: scope_opts
-
-      {scope, Edges.resolve_doc_pks(refs, dataset, opts)}
-    end)
-  end
-
-  defp plugin_ref_keys(refs, pks) do
-    for {plugin, kind, ref} <- refs, pk = pks[ref], into: MapSet.new() do
-      {plugin, kind, pk}
-    end
-  end
-
   # Given an edge and the set of frontier ids, return the id on the OTHER side
   # (the neighbour we may visit). nil if neither end is in the frontier (cannot
   # happen for edges we just gathered, but keeps the reducer total).
-  defp other_end(%Edge{from_id: from, to_id: to}, frontier) do
-    fset = MapSet.new(frontier)
-
+  defp other_end(%Edge{from_id: from, to_id: to}, frontier_ids) do
     cond do
-      MapSet.member?(fset, from) -> to
-      MapSet.member?(fset, to) -> from
+      MapSet.member?(frontier_ids, from) -> to
+      MapSet.member?(frontier_ids, to) -> from
       true -> nil
     end
   end

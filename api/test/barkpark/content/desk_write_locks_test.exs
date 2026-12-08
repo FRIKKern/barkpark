@@ -171,6 +171,36 @@ defmodule Barkpark.Content.DeskWriteLocksTest do
     assert Repo.reload!(doc).content == saved.content
   end
 
+  test "Desk writes preserve readOnly fields declared on rich text inline objects", c do
+    marker = %{"name" => "marker", "fields" => [locked("signature"), field("label", "string")]}
+    body = rich_text("portableDoc", []) |> put_in(["blocks", "inline"], [marker])
+    schema!("lock_test", [body], c.scope)
+
+    content = fn signature, label ->
+      inline = %{"type" => "marker", "signature" => signature, "label" => label}
+
+      %{
+        "body" => %{
+          "blocks" => [%{"type" => "paragraph", "id" => "paragraph-1", "content" => [inline]}]
+        }
+      }
+    end
+
+    doc = write!("lock_test", "drafts.lock-test", content.("original", "first"), c.scope)
+    opts = [source: :studio, desk_field_locks: true] ++ c.scope
+    edited = content.("original", "renamed")
+
+    assert {:ok, %{content: ^edited}} =
+             Content.upsert_document(doc.type, attrs(doc.doc_id, edited), @dataset, opts)
+
+    changed = attrs(doc.doc_id, content.("overwritten", "renamed"))
+
+    assert {:error, {:read_only_fields, ["body.signature"]}} =
+             Content.upsert_document(doc.type, changed, @dataset, opts)
+
+    assert Repo.reload!(doc).content == edited
+  end
+
   test "restoring rich text checks locked PortableDoc block fields", c do
     schema!("lock_test", [rich_text("portableDoc", [locked("fixed")])], c.scope)
 
