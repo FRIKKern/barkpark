@@ -6,8 +6,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
     before the column.
   * Every seat row an import writes (merge, observed or operator; clean) gets
     a new stamp from this database, so a role request the target made before
-    the import is stale after it: promoted, demoted or removed in the target,
-    the import putting the old seat row back does not make it approvable.
+    the import is stale after it, including after a promotion or demotion.
+  * Removing the seat closes its requests. A merge import leaves them closed.
   * A bundle whose `workspace_memberships` member names `seat_change` is
     refused before anything commits.
   """
@@ -111,27 +111,39 @@ defmodule Barkpark.Tenancy.WorkspaceBundleSeatChangeTest do
   # The reviewer's cases (review_import_seat_rewrite_test.exs): the target's
   # own role request, the seat changed in the target, then a merge import
   # puts the source's seat row back.
-  for mode <- [:enforce, :observe, :operator], change <- [:promoted, :demoted, :removed] do
+  for mode <- [:enforce, :observe, :operator] do
     @mode mode
-    @change change
 
-    test "#{mode}: a role request, seat #{change} after the ask, then a merge import: stale" do
+    for {change, role} <- [promoted: "member", demoted: "bottom"] do
+      @role role
+
+      test "#{mode}: a role request, seat #{change} after the ask, then a merge import: stale" do
+        f = fixture()
+        {:ok, %{id: rid}} = AccessRequests.request(f.u, f.ws.slug, nil, "admin")
+        seat = %{type: :user, id: f.u.id}
+        {:ok, _} = Members.update_role(f.ws.id, seat, @role)
+
+        assert [%{stale: true}] = AccessRequests.list_pending(f.ws.id)
+        assert {:ok, _} = WorkspaceBundle.import_bundle(f.bundle, opts(@mode, f))
+        after_import = seat_role(f)
+
+        assert [%{stale: true}] = AccessRequests.list_pending(f.ws.id)
+        assert AccessRequests.approve(f.ws.id, rid, nil, f.approver) == {:error, :request_stale}
+        assert seat_role(f) == after_import
+      end
+    end
+
+    test "#{mode}: a merge import keeps the request closed after membership removal" do
       f = fixture()
       {:ok, %{id: rid}} = AccessRequests.request(f.u, f.ws.slug, nil, "admin")
-      seat = %{type: :user, id: f.u.id}
+      {:ok, _} = Members.remove_member(f.ws.id, %{type: :user, id: f.u.id})
 
-      case @change do
-        :promoted -> {:ok, _} = Members.update_role(f.ws.id, seat, "member")
-        :demoted -> {:ok, _} = Members.update_role(f.ws.id, seat, "bottom")
-        :removed -> {:ok, _} = Members.remove_member(f.ws.id, seat)
-      end
-
-      assert [%{stale: true}] = AccessRequests.list_pending(f.ws.id)
+      assert AccessRequests.list_pending(f.ws.id) == []
       assert {:ok, _} = WorkspaceBundle.import_bundle(f.bundle, opts(@mode, f))
       after_import = seat_role(f)
 
-      assert [%{stale: true}] = AccessRequests.list_pending(f.ws.id)
-      assert AccessRequests.approve(f.ws.id, rid, nil, f.approver) == {:error, :request_stale}
+      assert AccessRequests.list_pending(f.ws.id) == []
+      assert AccessRequests.approve(f.ws.id, rid, nil, f.approver) == {:error, :not_found}
       assert seat_role(f) == after_import
     end
   end
