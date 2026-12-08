@@ -477,7 +477,8 @@ const captureMoves = () =>
     before the capture, straight after each shot and after it: the title is fixed to the view in the clip's corner,
     so a moved shot is taken again and, every time, red by name. Then, on a page that stays, a clip near the top
     and one near the foot of the view each read byte for byte what a full-page shot of the clip draws, on the page
-    and on the reference tab, which the phone shows zoomed out. */
+    and on the reference tab, which the phone shows zoomed out. The desktop page also checks fractional clip
+    dimensions after its first full-page shot. */
 const PHONE = { width: 390, height: 844, mobile: true, scale: 2 }
 const captureInView = async () => {
   let held = true
@@ -516,40 +517,40 @@ const captureInView = async () => {
       const after = await where()
       console.log(`    ${at}: a clip inside the view, the page at ${before.y}px of ${most}px before the capture: ${during.length} shot(s), the page at ${during.map((w) => `${w.y}px`).join(', ')} straight after each, ${after.y}px after it; the capture ${shot.slice(0, 200)}`)
       const kept = most >= 100 && shot === 'read' && during.length > 0 && [...during, after].every((w) => w.x === before.x && w.y === before.y)
-      return kept && same
+      const fractional = view === PHONE || await captureFractionalClip(page, before)
+      return kept && same && fractional
     }, view)) && held
   }
   return held
 }
 
-const captureFractionalClip = () =>
-  onPage('', 'reduce', async (page) => {
-    const world = page.barkCheck
-    await capture(page, world, { x: 0, y: 0, w: 8, h: 8 }) // Later shots can use the view.
-    let held = true
-    // Playwright and Chromium round a size just below a whole pixel differently.
-    for (const [side, w, h] of [['width', 40.9995, 40], ['height', 40, 40.9995]]) {
-      const clip = { x: 8, y: 8, w, h }
-      let view = false
-      const watched = {
-        screenshot: (o) => {
-          view ||= !o.fullPage
-          return page.screenshot(o)
-        },
-      }
-      const png = await capture(watched, world, clip).catch((e) => {
-        if (!/^the check could not read \(not a fault of the part\): /.test(e.message)) throw e
-        return null
-      })
-      const full = { clip: { x: clip.x, y: clip.y, width: w, height: h }, fullPage: true, scale: 'device', caret: 'initial' }
-      const same = png === null || png === (await page.screenshot(full)).toString('base64')
-      if (view || !same) {
-        console.log(`    a clip with a fractional ${side} ${view ? 'used the view' : 'used the full page'}${same ? '' : ' and differed from the full-page shot'}`)
-        held = false
-      }
+async function captureFractionalClip(page, before) {
+  const world = page.barkCheck
+  let held = true
+  // Playwright and Chromium round a size just below a whole pixel differently.
+  for (const [side, w, h] of [['width', 40.9995, 40], ['height', 40, 40.9995]]) {
+    const clip = { x: before.x + 8, y: before.y + 60, w, h }
+    let view = false
+    const watched = {
+      screenshot: (o) => {
+        view ||= !o.fullPage
+        return page.screenshot(o)
+      },
     }
-    return held
-  }, { scale: 2 })
+    const png = await capture(watched, world, clip).catch((e) => {
+      if (!/^the check could not read \(not a fault of the part\): /.test(e.message)) throw e
+      return null
+    })
+    const full = { clip: { x: clip.x, y: clip.y, width: w, height: h }, fullPage: true, scale: 'device', caret: 'initial' }
+    const same = png === null || png === (await page.screenshot(full)).toString('base64')
+    if (view || !same) {
+      console.log(`    a clip with a fractional ${side} ${view ? 'used the view' : 'used the full page'}${same ? '' : ' and differed from the full-page shot'}`)
+      held = false
+    }
+  }
+  console.log(`    ${held ? 'pass' : 'FAIL'} a clip with a fractional width or height uses the full page or is refused by name`)
+  return held
+}
 
 /** A shot of the view on a page that moves after the view is read and before the shot, with no box placed against
     the view in the clip (the index's list, the page's one sticky box, is planted static): the page is put back, and
@@ -804,10 +805,6 @@ export const REST_CASES = [
   {
     name: "at rest: a capture whose clip lies inside the view leaves the page's scroll as it was, read before and after each shot, on a page that moves under a full-page capture, and reads what a full-page shot draws, at 1440px and at 390px as a phone shows it",
     direct: captureInView,
-  },
-  {
-    name: 'at rest: a clip with a fractional width or height uses the full page or is refused by name',
-    direct: captureFractionalClip,
   },
   {
     name: "at rest: a shot of the view taken when the page moved after the view was read, with no box placed against the view in the clip, is taken again, and red by name as the check's own red when the page moves before every shot",
