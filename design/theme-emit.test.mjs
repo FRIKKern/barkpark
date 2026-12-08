@@ -286,6 +286,18 @@ test("templates: every SHIPPED theme has an on-disk identity block in every temp
 // Studio's region for it here, from the same palette, and compare against that. The names and their Studio sources are written out here, not
 // read from the module, so a rename on either side reds this test.
 const BARKUI_PATH = "api/priv/barkui/tokens.css";
+
+test("BarkUI sheet: committed CSS matches the design emitter", () => {
+  const committed = readFileSync(join(here, "..", BARKUI_PATH), "utf8").split("\n");
+  const emitted = ARTIFACTS.find((a) => a.path === BARKUI_PATH).build().split("\n");
+  const regenerate = "run node design/emit.mjs --write";
+
+  for (const [index, line] of emitted.entries()) {
+    assert.equal(committed[index], line, `${BARKUI_PATH}:${index + 1} differs from the emitter; ${regenerate}`);
+  }
+  assert.equal(committed.length, emitted.length, `${BARKUI_PATH} has extra lines; ${regenerate}`);
+});
+
 const BARKUI_SOURCES = {
   "--ui-background": "--bg",
   "--ui-foreground": "--text",
