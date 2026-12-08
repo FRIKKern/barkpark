@@ -237,6 +237,19 @@ defmodule Barkpark.Content.GraphTest do
   end
 
   describe "traverse/2 perspective: :drafts (live-extract path)" do
+    test "a drafts root without a workspace does not consult tenant ownership" do
+      doc = publish!("scoped-managed-root")
+      doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      opts = [dataset: @dataset, perspective: :drafts]
+
+      assert %{root: nil, nodes: []} =
+               Graph.traverse(doc.doc_id, opts ++ [workspace_id: doc.workspace_id])
+
+      assert %{root: "scoped-managed-root", nodes: [%{id: "scoped-managed-root"}]} =
+               Graph.traverse(doc.doc_id, opts)
+    end
+
     test "a materialised draft-view edge cannot expose its managed target" do
       root = publish!("drafts-visible-root")
       target = publish!("drafts-managed-target")
@@ -266,7 +279,11 @@ defmodule Barkpark.Content.GraphTest do
       target |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
 
       assert %{nodes: [%{doc_id: "live-visible-root"}], edges: []} =
-               Graph.traverse("live-visible-root", dataset: @dataset, perspective: :drafts)
+               Graph.traverse("live-visible-root",
+                 dataset: @dataset,
+                 perspective: :drafts,
+                 workspace_id: target.workspace_id
+               )
     end
 
     test "a draft-only edge appears under :drafts and is ABSENT under :published" do

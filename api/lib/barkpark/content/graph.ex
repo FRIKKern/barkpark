@@ -80,9 +80,9 @@ defmodule Barkpark.Content.Graph do
     * **slugs only, no content** — the whole corpus's ids, for the phantom
       membership lens (56 ms instead of 810 ms over 9,646 documents).
 
-  Edges are keyed by published-coalesced slug (`extract_edges/2`'s key model),
-  so the drafts root is the root's published-coalesced slug (passed as
-  `:root_pub_id`), not a UUID, and the SAME BFS bound runs over the union.
+  Edges are keyed by published-coalesced slug (`extract_edges/2`'s key model).
+  The drafts walk starts at the resolved root's published slug and applies
+  the same BFS bound over the union.
 
   TWO CONSEQUENCES A READER MUST KNOW:
 
@@ -240,7 +240,8 @@ defmodule Barkpark.Content.Graph do
   def node_budget, do: @node_budget
 
   @doc """
-  BFS-traverse the content graph from a root `documents.id` UUID.
+  BFS-traverse the content graph from a resolved document or a root UUID.
+  Direct callers of the drafts path may supply a published slug.
 
   ## Options
 
@@ -267,8 +268,19 @@ defmodule Barkpark.Content.Graph do
         corpus_truncation: nil | %{truncated: true, limit: pos_integer, read: non_neg_integer}
       }
   """
-  @spec traverse(binary(), keyword()) :: map()
-  def traverse(root_id, opts \\ []) do
+  @spec traverse(Document.t() | binary(), keyword()) :: map()
+  def traverse(root, opts \\ [])
+
+  def traverse(%Document{} = root, opts) do
+    # Check the resolved row before coalescing to a slug shared by other types.
+    case {DocumentAccess.generic?(root), opts[:perspective]} do
+      {true, :drafts} -> walk_drafts(DraftId.published_id(root.doc_id), opts)
+      {true, _} -> traverse_published(root.id, opts)
+      {false, _} -> empty_traversal()
+    end
+  end
+
+  def traverse(root_id, opts) do
     case Keyword.get(opts, :perspective, :published) do
       :drafts -> traverse_drafts(root_id, opts)
       _ -> traverse_published(root_id, opts)
@@ -359,9 +371,8 @@ defmodule Barkpark.Content.Graph do
   # through to the published table — that is a silent-200-with-wrong-data bug).
   # Instead we build the whole drafts edge set in memory by extracting edges over
   # the drafts corpus, then run the SAME BFS bound over it. Edges here are keyed
-  # by published-coalesced slug (`extract_edges/2`'s key model), so the root must
-  # be a slug — `:root_pub_id` (the controller passes the root's published slug);
-  # we fall back to `root_id` when absent (e.g. direct callers in slug space).
+  # by published-coalesced slug (`extract_edges/2`'s key model). For callers
+  # without a resolved row, check the slug in the supplied scope.
   defp traverse_drafts(root_id, opts) do
     root_slug = Keyword.get(opts, :root_pub_id) || Content.published_id(root_id)
 
@@ -796,7 +807,7 @@ defmodule Barkpark.Content.Graph do
 
     Document
     |> where([d], d.dataset == ^dataset and d.doc_id in ^ids)
-    |> Scope.scope_to_workspace_or_global(opts[:workspace_id], opts[:project_id])
+    |> Scope.scope_to_workspace(opts[:workspace_id], opts[:project_id])
     |> DocumentAccess.scope_managed()
     |> select([d], {d.doc_id, d.type})
     |> Repo.all()

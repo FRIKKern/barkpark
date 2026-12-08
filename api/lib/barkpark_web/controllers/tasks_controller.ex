@@ -2567,7 +2567,7 @@ defmodule BarkparkWeb.TasksController do
   defp graph_traverse(conn, %Document{} = root, params) do
     opts = graph_traverse_opts(root, params, conn)
     inject_read_fault!(:graph_traverse)
-    result = Graph.traverse(root.id, opts)
+    result = Graph.traverse(root, opts)
 
     json(conn, %{
       ok: true,
@@ -3398,9 +3398,6 @@ defmodule BarkparkWeb.TasksController do
   defp graph_traverse_opts(%Document{} = root, params, conn) do
     scope_opts(conn)
     |> Keyword.put(:dataset, root.dataset)
-    # The drafts live-extract path works in published-slug space (extract_edges/2),
-    # so it roots on the slug, not the UUID. The published path ignores this key.
-    |> Keyword.put(:root_pub_id, Content.published_id(root.doc_id))
     |> Keyword.put(:depth, Params.parse_int(params["depth"], nil))
     |> Keyword.put(:direction, Params.parse_direction(params["direction"]))
     |> Keyword.put(:kinds, Params.csv_list(params["kinds"]))

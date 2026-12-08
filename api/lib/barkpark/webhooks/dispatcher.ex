@@ -149,19 +149,33 @@ defmodule Barkpark.Webhooks.Dispatcher do
   # `minted` pinned to 0 — a zero there is BY CONSTRUCTION, never a loss, and it
   # is excluded from the `minted < selected` warning.
   def dispatch_async(dataset, event, type, doc_id, document) do
-    body = Jason.encode!(build_payload(event, type, doc_id, document, dataset))
-    webhooks = Webhooks.active_webhooks_for(dataset, event, type)
+    if DocumentAccess.generic?(%{type: type}) and generic_snapshot?(document) do
+      body = Jason.encode!(build_payload(event, type, doc_id, document, dataset))
+      webhooks = Webhooks.active_webhooks_for(dataset, event, type)
 
-    fan_out(webhooks, fn wh -> deliver_without_dedup(wh, body) end, %{
-      source: :content_legacy,
-      dedup: false,
-      dataset: dataset,
-      event: event,
-      type: type,
-      doc_id: doc_id,
-      event_id: nil
+      fan_out(webhooks, fn wh -> deliver_without_dedup(wh, body) end, %{
+        source: :content_legacy,
+        dedup: false,
+        dataset: dataset,
+        event: event,
+        type: type,
+        doc_id: doc_id,
+        event_id: nil
+      })
+    else
+      :ok
+    end
+  end
+
+  defp generic_snapshot?(%{} = snapshot) do
+    DocumentAccess.generic?(%{
+      plugin_managed:
+        Map.get(snapshot, :plugin_managed) == true or Map.get(snapshot, "plugin_managed") == true,
+      type: Map.get(snapshot, "_type") || Map.get(snapshot, :_type) || Map.get(snapshot, :type)
     })
   end
+
+  defp generic_snapshot?(_snapshot), do: true
 
   # Bounded fan-out. One outer supervised Task keeps the caller non-blocking;
   # inside it, async_stream_nolink on the dedicated WebhookDeliverySupervisor

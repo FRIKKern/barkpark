@@ -72,18 +72,24 @@ defmodule Barkpark.Content.DocumentAccess do
 
   @doc """
   Stamp legacy ownership after bundle COPY, while the import transaction still
-  has the revision immutability trigger disabled.
+  has the revision immutability trigger disabled. Return the number of rows stamped.
   """
   def restamp_import!(workspace_id, imported_rows) do
     types = legacy_types()
 
     for schema <- @ownership_schemas,
-        Map.get(imported_rows, schema.__schema__(:source), 0) > 0 do
-      schema
-      |> where([r], r.workspace_id == ^workspace_id and not r.plugin_managed and r.type in ^types)
-      |> Repo.update_all([set: [plugin_managed: true]], timeout: :infinity)
-    end
+        Map.get(imported_rows, schema.__schema__(:source), 0) > 0,
+        reduce: 0 do
+      count ->
+        {updated, _} =
+          schema
+          |> where(
+            [r],
+            r.workspace_id == ^workspace_id and not r.plugin_managed and r.type in ^types
+          )
+          |> Repo.update_all([set: [plugin_managed: true]], timeout: :infinity)
 
-    :ok
+        count + updated
+    end
   end
 end

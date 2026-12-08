@@ -142,6 +142,32 @@ defmodule Barkpark.Webhooks.DispatcherTest do
     ev.id
   end
 
+  test "legacy dispatch drops snapshots stamped as plugin managed" do
+    :ok = FakeHTTP.start([{:ok, 200}, {:ok, 200}])
+
+    results =
+      for snapshot <- [%{plugin_managed: true}, %{"plugin_managed" => true}] do
+        Dispatcher.dispatch_async("test", "publish", "widget", "private", snapshot)
+      end
+
+    assert results == [:ok, :ok]
+    assert FakeHTTP.calls() == []
+  end
+
+  # Plugins-off: the registry has no Barkifact ownership declaration.
+  @tag :requires_plugins
+  test "legacy dispatch drops snapshots of a registered managed type" do
+    :ok = FakeHTTP.start([{:ok, 200}, {:ok, 200}])
+
+    results = [
+      Dispatcher.dispatch_async("test", "publish", "barkifact", "private", nil),
+      Dispatcher.dispatch_async("test", "publish", "widget", "private", %{"_type" => "barkifact"})
+    ]
+
+    assert results == [:ok, :ok]
+    assert FakeHTTP.calls() == []
+  end
+
   test "build_payload creates correct structure" do
     payload = Dispatcher.build_payload("create", "post", "p1", %{"_id" => "p1"}, "production")
 

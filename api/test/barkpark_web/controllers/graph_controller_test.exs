@@ -89,7 +89,7 @@ defmodule BarkparkWeb.GraphControllerTest do
     doc = mk_published_post!(uniq("graph-managed"), scope)
     doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
 
-    for suffix <- ["", "/tasks"] do
+    for suffix <- ["", "?perspective=drafts", "/tasks"] do
       missing =
         scoped_conn() |> authed() |> get("/v1/graph/#{uniq("missing")}#{suffix}")
 
@@ -123,6 +123,42 @@ defmodule BarkparkWeb.GraphControllerTest do
   end
 
   describe "GET /v1/graph/:id" do
+    test "a managed row sharing a slug does not shadow a visible draft root", %{scope: scope} do
+      slug = uniq("shared-graph-root")
+      target = mk_published_post!(uniq("graph-target"), scope)
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "graph_linker",
+            "title" => "Graph linker",
+            "fields" => [%{"name" => "rel", "type" => "reference", "refType" => "post"}]
+          },
+          @dataset,
+          scope
+        )
+
+      {:ok, draft} =
+        Content.create_document(
+          "graph_linker",
+          %{"_id" => slug, "title" => slug, "rel" => target.doc_id},
+          @dataset,
+          scope
+        )
+
+      assert draft.doc_id == Content.draft_id(slug)
+      path = "/v1/graph/#{slug}?perspective=drafts&direction=out"
+      expected = scoped_conn() |> authed() |> get(path) |> json_response(200)
+      assert %{"root" => ^slug, "edges" => [%{"from_id" => ^slug}]} = expected
+
+      managed = mk_published_post!(slug, scope)
+      managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      assert scoped_conn() |> authed() |> get(path) |> json_response(200) == expected
+
+      assert scoped_conn() |> authed() |> get("/v1/graph/#{slug}") |> json_response(404)
+    end
+
     test "roots on a NON-task content doc (gap #4 generic root)", %{conn: conn, scope: scope} do
       doc_id = uniq("graph-post")
       _post = mk_published_post!(doc_id, scope)
