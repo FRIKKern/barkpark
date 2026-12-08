@@ -74,6 +74,7 @@ defmodule Barkpark.Content.Mutations do
     DiffMatchPatch,
     DraftId,
     Envelope,
+    Lifecycle,
     MutateDoorFences,
     PatchPath,
     ReferenceIntegrity,
@@ -371,30 +372,30 @@ defmodule Barkpark.Content.Mutations do
 
       result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)
 
-      case result do
-        {:ok, _} ->
-          Barkpark.Content.BatchFault.after_commit!()
-          if audit_owner?, do: Barkpark.Audit.finish_deferred(:committed)
-          Broadcast.flush_deferred_broadcasts(visibility: Keyword.get(opts, :visibility, :sync))
-          result
+      if match?({:ok, _}, result), do: Barkpark.Content.BatchFault.after_commit!()
+      result
+    catch
+      kind, reason ->
+        if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    else
+      {:ok, _} = result ->
+        if audit_owner?, do: Barkpark.Audit.finish_deferred(:committed)
+        Broadcast.flush_deferred_broadcasts(visibility: Keyword.get(opts, :visibility, :sync))
+        result
 
-        {:error, {@dry_run_key, would_be}} ->
-          Broadcast.clear_deferred_broadcasts()
-          {:ok, would_be}
+      {:error, reason} = result ->
+        # Compensation starts its own transaction and needs to write its own audit row.
+        if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
+        Broadcast.clear_deferred_broadcasts()
 
-        # A failed dry run answers the real error, but never runs the
-        # compensating discard: that is a write of its own.
-        _ when dry_run? ->
-          Broadcast.clear_deferred_broadcasts()
-          result
-
-        _ ->
-          Broadcast.clear_deferred_broadcasts()
-          compensating_discard(result, mutations, dataset, opts)
-      end
+        case reason do
+          {@dry_run_key, would_be} -> {:ok, would_be}
+          _ when dry_run? -> result
+          _ -> compensating_discard(result, mutations, dataset, opts)
+        end
     after
       Process.delete(@dry_run_key)
-      if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
     end
   end
 
@@ -821,62 +822,53 @@ defmodule Barkpark.Content.Mutations do
   defp strings_with_paths(value, prefix) when is_binary(value), do: [{prefix, byte_size(value)}]
   defp strings_with_paths(_value, _prefix), do: []
 
-  # ── The `duplicate_of` compensation, OUTSIDE the batch transaction ─────────
-  #
-  # A pre-transaction dedup refusal discards the draft inside the batch, so
-  # rollback restores it. A refusal during the locked recheck records the draft
-  # in the error payload and leaves the discard to this compensation.
-  #
-  # After rollback, use Lifecycle's `payload.refused_draft_id` to discard the
-  # refused draft. The locked recheck also supplies the refused revision so a
-  # later edit survives. `Content.Errors` omits both from the wire body.
-  #
-  #   * it fires ONLY on `{:duplicate_of, _}` — the other four wall refusals
-  #     (label_spine / unknown_tag / invalid_epic_paper_quality / the transient
-  #     dedup_unavailable) are author-fixable or retryable and their draft must
-  #     survive, so they never reach this clause.
-  #   * the id must be named by a `publish` op IN THIS BATCH, so a rollback
-  #     reason can never authorise a delete the caller did not ask for. A batch
-  #     that created the draft in the same transaction needs no compensation —
-  #     the rollback already removed it, and `discard_draft/4` then answers
-  #     `{:error, :not_found}`, which is discarded here.
-  #
-  # The refusal itself is returned UNCHANGED: the caller still gets the 409 and
-  # the incumbent id.
+  # After rollback, discard only the exact draft refused by an explicit publish.
+  # Its revision protects concurrent edits. Keep the duplicate refusal even if
+  # the draft disappeared in the rollback or the discard itself fails.
   defp compensating_discard(
-         {:error, {:duplicate_of, %{refused_draft_id: draft_id} = payload}} = result,
+         {:error,
+          {:duplicate_of, %{refused_draft_id: draft_id, refused_draft_type: type} = payload}} =
+           result,
          mutations,
          dataset,
          opts
        )
-       when is_binary(draft_id) do
+       when is_binary(draft_id) and is_binary(type) do
     # A nested rollback leaves the enclosing transaction unable to run queries.
     with false <- Repo.in_transaction?(),
-         type when not is_nil(type) <- publish_op_type(mutations, draft_id) do
+         true <- batch_publishes?(mutations, draft_id, type) do
       expected_rev = Map.get(payload, :refused_draft_rev, opts[:expected_rev])
+      opts = Keyword.put(opts, :expected_rev, expected_rev)
 
-      Content.discard_draft(
-        draft_id,
-        type,
-        dataset,
-        Keyword.put(opts, :expected_rev, expected_rev)
-      )
+      case Content.discard_draft(draft_id, type, dataset, opts) do
+        {:ok, draft} -> {:error, {:duplicate_of, Lifecycle.annotate_discard(payload, draft)}}
+        {:error, _reason} -> result
+      end
+    else
+      _ -> result
     end
+  rescue
+    e ->
+      require Logger
 
-    result
+      Logger.warning(
+        "duplicate draft compensation failed for #{draft_id}: #{Exception.message(e)}"
+      )
+
+      result
   end
 
   defp compensating_discard(result, _mutations, _dataset, _opts), do: result
 
-  defp publish_op_type(mutations, draft_id) do
+  defp batch_publishes?(mutations, draft_id, type) do
     bare = DraftId.published_id(draft_id)
 
-    Enum.find_value(mutations, fn
-      %{"publish" => %{"id" => id, "type" => type}} when is_binary(id) ->
-        if DraftId.published_id(id) == bare, do: type
+    Enum.any?(mutations, fn
+      %{"publish" => %{"id" => id, "type" => ^type}} when is_binary(id) ->
+        DraftId.published_id(id) == bare
 
       _ ->
-        nil
+        false
     end)
   end
 
@@ -1056,7 +1048,12 @@ defmodule Barkpark.Content.Mutations do
   defp apply_one(%{"publish" => %{"id" => id, "type" => type}}, dataset, opts) do
     {after_noop_create?, opts} = Keyword.pop(opts, :after_create_if_not_exists_noop, false)
 
-    case Content.publish_document(id, type, dataset, opts) do
+    case Content.publish_document(
+           id,
+           type,
+           dataset,
+           Keyword.put(opts, :defer_duplicate_discard, true)
+         ) do
       {:ok, doc} ->
         {:ok, doc, "publish"}
 

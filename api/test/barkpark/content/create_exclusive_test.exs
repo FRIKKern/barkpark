@@ -14,8 +14,11 @@ defmodule Barkpark.Content.CreateExclusiveTest do
   """
   use Barkpark.ConcurrencyCase, async: false
 
+  import ExUnit.CaptureLog
+
   alias Barkpark.{Audit, Content, LabelFixtures, QueryCounter, Tenancy, TenancyFixtures, Unboxed}
-  alias Barkpark.Content.{Broadcast, Document, Errors, Revision}
+  alias Barkpark.Content.{Broadcast, Document, Errors, InsertOnly, Revision}
+  alias Barkpark.Content.Writer.CreateDestination
   alias Barkpark.Tenancy.DefaultScopeCache
   alias BarkparkWeb.{HistoryController, MutateController}
 
@@ -492,6 +495,57 @@ defmodule Barkpark.Content.CreateExclusiveTest do
       refute Repo.get(Document, draft.id)
     end
 
+    test "a failed compensating discard event keeps the draft and the duplicate refusal",
+         %{dataset: dataset, scope: scope, draft: draft, publish: publish} do
+      Repo.query!("""
+      ALTER TABLE mutation_events ADD CONSTRAINT bp_test_fail_compensating_discard
+      CHECK (dataset <> '#{dataset}' OR doc_id <> 'drafts.contender') NOT VALID
+      """)
+
+      on_exit(fn ->
+        Repo.query!(
+          "ALTER TABLE mutation_events DROP CONSTRAINT bp_test_fail_compensating_discard"
+        )
+      end)
+
+      {result, log} = with_log(fn -> Content.apply_mutations([publish], dataset, scope) end)
+
+      assert_dedup_refusal(result)
+      {:error, {:duplicate_of, payload}} = result
+      refute payload.message =~ "was discarded"
+      assert log =~ "bp_test_fail_compensating_discard"
+      assert Repo.get!(Document, draft.id).rev == draft.rev
+    end
+
+    test "the compensating discard commits its audit row",
+         %{dataset: dataset, scope: scope, draft: draft, publish: publish} do
+      assert_dedup_refusal(Content.apply_mutations([publish], dataset, scope))
+      refute Repo.get(Document, draft.id)
+
+      assert %Audit.Event{action: "document.discardDraft", metadata: %{"rev" => rev}} =
+               Repo.one(
+                 from e in Audit.Event,
+                   where: e.workspace_id == ^draft.workspace_id and e.subject == ^draft.doc_id,
+                   where: e.action == "document.discardDraft",
+                   where: fragment("?->>'dataset' = ?", e.metadata, ^dataset)
+               )
+
+      assert rev == draft.rev
+    end
+
+    test "compensation discards only the refused type when two publishes share one id",
+         %{dataset: dataset, scope: scope, draft: paper_draft, publish: publish_paper} do
+      assert {:ok, other_draft} =
+               Content.create_document(@type_name, attrs("contender"), dataset, scope)
+
+      result = Content.apply_mutations([publish("contender"), publish_paper], dataset, scope)
+
+      assert_dedup_refusal(result)
+      assert Repo.get!(Document, other_draft.id).rev == other_draft.rev
+      refute Repo.get(Document, paper_draft.id)
+      assert {:error, :not_found} = Content.get_document("contender", @type_name, dataset, scope)
+    end
+
     test "batch inside an outer transaction returns 409 and leaves the draft",
          %{dataset: dataset, scope: scope, draft: draft, publish: publish} do
       assert {:error, result} =
@@ -575,6 +629,62 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert {:error, :not_found} = Content.get_document(id, @type_name, dataset, scope)
     assert {:ok, draft} = Content.get_document(clone.doc_id, @type_name, dataset, scope)
     assert draft.rev == clone.rev
+  end
+
+  test "a workspace-only conditional publish and clone use one destination lock across UUID case",
+       %{dataset: dataset, ws_id: ws_id} do
+    id = "case-insensitive-destination"
+    upper_scope = [workspace_id: String.upcase(ws_id)]
+    lower_scope = [workspace_id: ws_id]
+    assert upper_scope != lower_scope
+    owner = self()
+    handler = make_ref()
+
+    :ok =
+      :telemetry.attach(
+        handler,
+        [:barkpark, :repo, :query],
+        fn
+          _,
+          _,
+          %{query: "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", params: [key]},
+          owner
+          when owner == self() ->
+            send(owner, {:destination_lock, key})
+
+          _, _, _, _ ->
+            :ok
+        end,
+        owner
+      )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    assert {:ok, _} =
+             Content.clone_document(
+               %{title: "Source"},
+               @type_name,
+               dataset,
+               lower_scope ++ [doc_id: id]
+             )
+
+    key = Jason.encode!(["document-destination", ws_id, dataset, id])
+    assert_received {:destination_lock, ^key}
+
+    assert {:error, {:draft_twin_exists, ^id}} =
+             Content.apply_mutations(
+               [%{"createIfNotExists" => attrs(id)}],
+               dataset,
+               upper_scope ++ [exact_ids: true]
+             )
+
+    assert_received {:destination_lock, ^key}
+    assert {:ok, ^lower_scope} = CreateDestination.resolve_project_scope(upper_scope)
+
+    assert {:ok, :ok} =
+             Repo.transaction(fn -> InsertOnly.lock!(id, dataset, upper_scope[:workspace_id]) end)
+
+    assert_received {:destination_lock, ^key}
   end
 
   test "the same production destination in two workspaces takes independent locks" do

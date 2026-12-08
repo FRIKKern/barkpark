@@ -85,6 +85,7 @@ defmodule Barkpark.Content.InsertOnly do
   def lock!(published_id, dataset, workspace_id) do
     # Workspace-only reads span projects. Use the workspace and dataset slug
     # so both scopes lock the same identity, including legacy rows with no dataset_id.
+    workspace_id = Repo.uuid_or_nil(workspace_id) || workspace_id
     key = Jason.encode!(["document-destination", workspace_id, dataset, published_id])
     Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key])
     :ok

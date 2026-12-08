@@ -7,19 +7,21 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
   def resolve_project_scope(opts) do
-    case opts[:project_id] do
-      nil ->
+    workspace_id = opts[:workspace_id]
+
+    case {opts[:project_id], Repo.uuid_or_nil(workspace_id)} do
+      {nil, nil} ->
         {:ok, opts}
 
-      project_id ->
-        workspace_id = opts[:workspace_id]
+      {nil, workspace_uuid} ->
+        {:ok, Keyword.put(opts, :workspace_id, workspace_uuid)}
 
+      {project_id, workspace_uuid} ->
         # A project alone identifies the workspace for both lookups and writes.
         with true <- is_binary(project_id),
              %Tenancy.Project{workspace_id: project_workspace_id} <-
                Tenancy.get_project_by_id(project_id),
-             true <-
-               is_nil(workspace_id) or Repo.uuid_or_nil(workspace_id) == project_workspace_id do
+             true <- is_nil(workspace_id) or workspace_uuid == project_workspace_id do
           {:ok, Keyword.put(opts, :workspace_id, project_workspace_id)}
         else
           _ -> {:error, {:not_found, "project not found"}}

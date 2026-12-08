@@ -628,17 +628,17 @@ defmodule Barkpark.Content.Lifecycle do
       #     bounded scan could not RUN) — the remedy is to resend, which needs
       #     the draft to still be there.
       #
-      # Under `Content.Mutations` this delete is inside the batch transaction
-      # and is rolled back with it; `Mutations.compensating_discard/4` re-runs
-      # it after the rollback off `payload.refused_draft_id`, so both doors
-      # (a direct `publish_document/4` and `POST /v1/data/mutate`) end with no
-      # draft. A batch that CREATED the draft in the same transaction needs
-      # neither: the rollback already removed it.
+      # A batch publish defers the discard until its rollback has finished.
+      # If the batch created the draft, the rollback already removed it.
       {:error, {:duplicate_of, _}} = refused when built_draft ->
         refused
 
       {:error, {:duplicate_of, payload}} ->
-        discard_draft_refused_as_duplicate(draft, payload, type, dataset, opts)
+        if opts[:defer_duplicate_discard] do
+          {:error, {:duplicate_of, deferred_duplicate_payload(draft, payload)}}
+        else
+          discard_draft_refused_as_duplicate(draft, payload, type, dataset, opts)
+        end
 
       # Every other wall rejection ({:label_spine,…}/{:unknown_tag,…}/
       # {:invalid_epic_paper_quality,…}/{:dedup_unavailable,…}) falls straight
@@ -761,8 +761,15 @@ defmodule Barkpark.Content.Lifecycle do
 
   defp deferred_duplicate_payload(draft, payload) do
     case claim_holder(draft) do
-      nil -> Map.merge(payload, %{refused_draft_id: draft.doc_id, refused_draft_rev: draft.rev})
-      worker -> annotate_claimed_survivor(payload, draft, worker)
+      nil ->
+        Map.merge(payload, %{
+          refused_draft_id: draft.doc_id,
+          refused_draft_rev: draft.rev,
+          refused_draft_type: draft.type
+        })
+
+      worker ->
+        annotate_claimed_survivor(payload, draft, worker)
     end
   end
 
@@ -925,8 +932,9 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp annotate_discard(%{message: message} = payload, %Document{} = draft)
-       when is_binary(message) do
+  @doc false
+  def annotate_discard(%{message: message} = payload, %Document{} = draft)
+      when is_binary(message) do
     Map.put(
       payload,
       :message,
@@ -936,7 +944,7 @@ defmodule Barkpark.Content.Lifecycle do
     )
   end
 
-  defp annotate_discard(payload, _draft), do: payload
+  def annotate_discard(payload, _draft), do: payload
 
   # ── Supersession stamp (the DedupWall pairwise exemption's other half) ─────
   #
