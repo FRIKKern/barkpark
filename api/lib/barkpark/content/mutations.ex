@@ -74,6 +74,7 @@ defmodule Barkpark.Content.Mutations do
     DiffMatchPatch,
     DraftId,
     Envelope,
+    Lifecycle,
     MutateDoorFences,
     PatchPath,
     ReferenceIntegrity,
@@ -82,6 +83,10 @@ defmodule Barkpark.Content.Mutations do
     WriteScope,
     Writer
   }
+
+  alias Barkpark.Content.Writer.CreateDestination
+
+  @direct_publish_refused_types ["paper" | Writer.system_types()]
 
   # ── dryRun (task-ca600d55736bc9ca) ──────────────────────────────────────────
   #
@@ -266,6 +271,52 @@ defmodule Barkpark.Content.Mutations do
   defp again_if_draft_forked_under(result, _mutations, _dataset, _opts, _warnings), do: result
 
   defp do_apply_mutations(mutations, dataset, opts) do
+    with {:ok, scoped_opts} <- CreateDestination.resolve_project_scope(opts) do
+      apply_scoped_batch(mutations, dataset, scoped_opts)
+    end
+  rescue
+    # task-f8233616de3513d4 — a refused or lost DB checkout on the BATCH'S own
+    # transaction (the pool shed it: "request was dropped from queue").
+    # `Content.Writer.create_document/4` already types this fault for its own
+    # Repo calls (#15489), but the batch transaction's checkout is above it,
+    # so under a pool shed 8,011 batches answered 503 `internal_error`
+    # "unknown error (DBConnection.ConnectionError)" (run8-sweep2 probe).
+    # Same typed tuple as the write twin, so the caller gets 503
+    # `storage_unavailable` / reason `connection_unavailable`. Narrow on
+    # purpose: only this struct; every other exception keeps propagating.
+    e in DBConnection.ConnectionError ->
+      Broadcast.clear_deferred_broadcasts()
+      require Logger
+
+      Logger.error(
+        "Barkpark.Content.Mutations.apply_mutations/3: the database connection was " <>
+          "refused or lost on the batch transaction (dataset=#{inspect(dataset)}, " <>
+          "#{length(mutations)} mutation(s)) — answering 503 storage_unavailable/" <>
+          "connection_unavailable. exception=#{Exception.message(e)}"
+      )
+
+      {:error, {:connection_unavailable, batch_fault_message(e)}}
+
+    e ->
+      Broadcast.clear_deferred_broadcasts()
+
+      cond do
+        # task-0f07d4c008199ba0 (rehearsal #24192): a statement cancelled by
+        # Postgres (57014) when the pool's checkout deadline fired mid-write.
+        # The transaction rolled back, so it goes back as a value and
+        # `Content.Errors` answers 503 storage_unavailable. Only this code.
+        Barkpark.Content.Errors.query_canceled?(e) ->
+          {:error, e}
+
+        true ->
+          case classify_search_vector_overflow(e, mutations) do
+            {:ok, reason} -> {:error, reason}
+            :no -> reraise(e, __STACKTRACE__)
+          end
+      end
+  end
+
+  defp apply_scoped_batch(mutations, dataset, opts) do
     dry_run? = Keyword.get(opts, :dry_run, false) == true
 
     # Initialise the deferred-broadcast queue for this process so
@@ -288,6 +339,9 @@ defmodule Barkpark.Content.Mutations do
       result =
         Repo.transaction(fn ->
           Barkpark.Content.BatchFault.before_write!()
+
+          :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
+
           :ok = serialize_unscoped_batch(opts)
           tx_id = Writer.generate_rev()
 
@@ -318,70 +372,30 @@ defmodule Barkpark.Content.Mutations do
 
       result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)
 
-      case result do
-        {:ok, _} ->
-          Barkpark.Content.BatchFault.after_commit!()
-          if audit_owner?, do: Barkpark.Audit.finish_deferred(:committed)
-          Broadcast.flush_deferred_broadcasts(visibility: Keyword.get(opts, :visibility, :sync))
-          result
+      if match?({:ok, _}, result), do: Barkpark.Content.BatchFault.after_commit!()
+      result
+    catch
+      kind, reason ->
+        if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    else
+      {:ok, _} = result ->
+        if audit_owner?, do: Barkpark.Audit.finish_deferred(:committed)
+        Broadcast.flush_deferred_broadcasts(visibility: Keyword.get(opts, :visibility, :sync))
+        result
 
-        {:error, {@dry_run_key, would_be}} ->
-          Broadcast.clear_deferred_broadcasts()
-          {:ok, would_be}
-
-        # A failed dry run answers the real error, but never runs the
-        # compensating discard: that is a write of its own.
-        _ when dry_run? ->
-          Broadcast.clear_deferred_broadcasts()
-          result
-
-        _ ->
-          Broadcast.clear_deferred_broadcasts()
-          compensating_discard(result, mutations, dataset, opts)
-      end
-    rescue
-      # task-f8233616de3513d4 — a refused or lost DB checkout on the BATCH'S own
-      # transaction (the pool shed it: "request was dropped from queue").
-      # `Content.Writer.create_document/4` already types this fault for its own
-      # Repo calls (#15489), but the batch transaction's checkout is above it,
-      # so under a pool shed 8,011 batches answered 503 `internal_error`
-      # "unknown error (DBConnection.ConnectionError)" (run8-sweep2 probe).
-      # Same typed tuple as the write twin, so the caller gets 503
-      # `storage_unavailable` / reason `connection_unavailable`. Narrow on
-      # purpose: only this struct; every other exception keeps propagating.
-      e in DBConnection.ConnectionError ->
-        Broadcast.clear_deferred_broadcasts()
-        require Logger
-
-        Logger.error(
-          "Barkpark.Content.Mutations.apply_mutations/3: the database connection was " <>
-            "refused or lost on the batch transaction (dataset=#{inspect(dataset)}, " <>
-            "#{length(mutations)} mutation(s)) — answering 503 storage_unavailable/" <>
-            "connection_unavailable. exception=#{Exception.message(e)}"
-        )
-
-        {:error, {:connection_unavailable, batch_fault_message(e)}}
-
-      e ->
+      {:error, reason} = result ->
+        # Compensation starts its own transaction and needs to write its own audit row.
+        if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
         Broadcast.clear_deferred_broadcasts()
 
-        cond do
-          # task-0f07d4c008199ba0 (rehearsal #24192): a statement cancelled by
-          # Postgres (57014) when the pool's checkout deadline fired mid-write.
-          # The transaction rolled back, so it goes back as a value and
-          # `Content.Errors` answers 503 storage_unavailable. Only this code.
-          Barkpark.Content.Errors.query_canceled?(e) ->
-            {:error, e}
-
-          true ->
-            case classify_search_vector_overflow(e, mutations) do
-              {:ok, reason} -> {:error, reason}
-              :no -> reraise(e, __STACKTRACE__)
-            end
+        case reason do
+          {@dry_run_key, would_be} -> {:ok, would_be}
+          _ when dry_run? -> result
+          _ -> compensating_discard(result, mutations, dataset, opts)
         end
     after
       Process.delete(@dry_run_key)
-      if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
     end
   end
 
@@ -561,15 +575,18 @@ defmodule Barkpark.Content.Mutations do
   end
 
   defp exact_id(%{"createIfNotExists" => %{} = attrs} = m, dataset, opts) do
-    with {:bare, id, type} <- bare(attrs["_id"], attrs["_type"] || attrs["type"]),
-         false <- row?(id, type, dataset, opts),
-         :ok <- no_draft_twin(id, type, dataset, opts) do
-      {:ok, %{"createOrReplace" => attrs, "publish" => true}}
-    else
-      # `x` exists: today's createIfNotExists answers the noop.
-      true -> {:ok, m}
-      :not_bare -> {:ok, m}
-      error -> error
+    case bare(CreateDestination.requested_id(attrs), attrs["_type"] || attrs["type"]) do
+      {:bare, id, type} ->
+        case CreateDestination.exact_create_if_not_exists(id, type, dataset, opts) do
+          decision when decision in [:publish, :noop] ->
+            {:ok, {:publish_if_not_exists, Map.put(attrs, "_id", id)}}
+
+          error ->
+            error
+        end
+
+      :not_bare ->
+        {:ok, m}
     end
   end
 
@@ -584,6 +601,9 @@ defmodule Barkpark.Content.Mutations do
       error -> error
     end
   end
+
+  defp exact_id(%{"delete" => %{"id" => "drafts.drafts." <> _ = id}}, _dataset, _opts),
+    do: Writer.refuse_repeated_draft_prefix(id)
 
   defp exact_id(%{"delete" => %{"id" => id} = op} = m, dataset, opts) when is_binary(id) do
     type = op["type"] || type_of(id, dataset, opts)
@@ -802,59 +822,53 @@ defmodule Barkpark.Content.Mutations do
   defp strings_with_paths(value, prefix) when is_binary(value), do: [{prefix, byte_size(value)}]
   defp strings_with_paths(_value, _prefix), do: []
 
-  # ── The `duplicate_of` compensation, OUTSIDE the batch transaction ─────────
-  #
-  # `Lifecycle.publish_after_gate/5` discards the draft a `duplicate_of` (E4)
-  # refusal rejected — the wall's ONE terminal code, whose body names the
-  # incumbent published document that survives. That delete is correct and
-  # commits for a direct `Content.publish_document/4` caller, but under THIS
-  # door it runs inside the batch transaction and `Repo.rollback/1` above puts
-  # the draft straight back. A publish refused through `POST /v1/data/mutate`
-  # would therefore still strand a `drafts.<id>` that no published-first reader
-  # (`bp task ready`, the board, the epic roster) can see — the exact row the
-  # 2026-09-04 census counted 409 of.
-  #
-  # So the delete is re-run HERE, after the rollback has unwound, keyed on
-  # `payload.refused_draft_id` (stamped by Lifecycle, and dropped from the wire
-  # body by `Content.Errors.build/1`'s `Map.take`). Two properties make this
-  # safe rather than a second guess at the batch's intent:
-  #
-  #   * it fires ONLY on `{:duplicate_of, _}` — the other four wall refusals
-  #     (label_spine / unknown_tag / invalid_epic_paper_quality / the transient
-  #     dedup_unavailable) are author-fixable or retryable and their draft must
-  #     survive, so they never reach this clause.
-  #   * the id must be named by a `publish` op IN THIS BATCH, so a rollback
-  #     reason can never authorise a delete the caller did not ask for. A batch
-  #     that created the draft in the same transaction needs no compensation —
-  #     the rollback already removed it, and `discard_draft/4` then answers
-  #     `{:error, :not_found}`, which is discarded here.
-  #
-  # The refusal itself is returned UNCHANGED: the caller still gets the 409 and
-  # the incumbent id.
+  # After rollback, discard only the exact draft refused by an explicit publish.
+  # Its revision protects concurrent edits. Keep the duplicate refusal even if
+  # the draft disappeared in the rollback or the discard itself fails.
   defp compensating_discard(
-         {:error, {:duplicate_of, %{refused_draft_id: draft_id}}} = result,
+         {:error,
+          {:duplicate_of, %{refused_draft_id: draft_id, refused_draft_type: type} = payload}} =
+           result,
          mutations,
          dataset,
          opts
        )
-       when is_binary(draft_id) do
-    case publish_op_type(mutations, draft_id) do
-      nil -> result
-      type -> with _ <- Content.discard_draft(draft_id, type, dataset, opts), do: result
+       when is_binary(draft_id) and is_binary(type) do
+    # A nested rollback leaves the enclosing transaction unable to run queries.
+    with false <- Repo.in_transaction?(),
+         true <- batch_publishes?(mutations, draft_id, type) do
+      expected_rev = Map.get(payload, :refused_draft_rev, opts[:expected_rev])
+      opts = Keyword.put(opts, :expected_rev, expected_rev)
+
+      case Content.discard_draft(draft_id, type, dataset, opts) do
+        {:ok, draft} -> {:error, {:duplicate_of, Lifecycle.annotate_discard(payload, draft)}}
+        {:error, _reason} -> result
+      end
+    else
+      _ -> result
     end
+  rescue
+    e ->
+      require Logger
+
+      Logger.warning(
+        "duplicate draft compensation failed for #{draft_id}: #{Exception.message(e)}"
+      )
+
+      result
   end
 
   defp compensating_discard(result, _mutations, _dataset, _opts), do: result
 
-  defp publish_op_type(mutations, draft_id) do
+  defp batch_publishes?(mutations, draft_id, type) do
     bare = DraftId.published_id(draft_id)
 
-    Enum.find_value(mutations, fn
-      %{"publish" => %{"id" => id, "type" => type}} when is_binary(id) ->
-        if DraftId.published_id(id) == bare, do: type
+    Enum.any?(mutations, fn
+      %{"publish" => %{"id" => id, "type" => ^type}} when is_binary(id) ->
+        DraftId.published_id(id) == bare
 
       _ ->
-        nil
+        false
     end)
   end
 
@@ -931,13 +945,10 @@ defmodule Barkpark.Content.Mutations do
   # deletes it. `ifRevisionID` is checked against the published row, the row
   # this replaces. Not offered for system types and papers, whose writes carry
   # their own fences (`@direct_publish_refused_types`).
-  @direct_publish_refused_types ["paper" | Writer.system_types()]
-
   defp apply_one(%{"createOrReplace" => attrs, "publish" => true}, dataset, opts)
        when is_map(attrs) do
     type = attrs["_type"] || attrs["type"]
     id = attrs["_id"] || attrs["doc_id"]
-    expected = if_rev(attrs)
 
     if type in @direct_publish_refused_types do
       {:error, {:direct_publish_unsupported, type}}
@@ -948,24 +959,7 @@ defmodule Barkpark.Content.Mutations do
           _ -> nil
         end
 
-      with :ok <- run_mutate_door_fences(:before_rev, type, existing, attrs, dataset, opts),
-           :ok <- ensure_rev(existing, expected, id && DraftId.published_id(id)),
-           :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
-           :ok <-
-             ensure_read_only_unchanged(
-               type,
-               existing,
-               incoming_content(attrs),
-               id,
-               dataset,
-               opts
-             ),
-           attrs = TitleDerivation.follow_on_publish(attrs, type, dataset, id, existing, opts),
-           {:ok, draft} <- Writer.build_document(type, attrs, dataset, opts),
-           {:ok, published} <-
-             Content.publish_built_draft(draft, type, dataset, [incumbent: existing] ++ opts) do
-        {:ok, published, "createOrReplace"}
-      end
+      direct_publish(type, attrs, id, existing, dataset, opts)
     end
   end
 
@@ -1002,38 +996,64 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
+  # The dated route publishes a bare conditional create through this internal operation.
+  defp apply_one({:publish_if_not_exists, attrs}, dataset, opts) do
+    type = attrs["_type"] || attrs["type"]
+    id = attrs["_id"]
+
+    case Content.get_document(id, type, dataset, opts) do
+      {:ok, existing} ->
+        create_if_not_exists_noop(existing, attrs)
+
+      {:error, :not_found} when type in @direct_publish_refused_types ->
+        {:error, {:direct_publish_unsupported, type}}
+
+      {:error, :not_found} ->
+        direct_publish(type, attrs, id, nil, dataset, Keyword.put(opts, :insert_only, true))
+    end
+  end
+
   # A PUBLISHED row occupies its id (owner ruling #41, task-e27126ee5e796e47). The lookup used
   # to read the draft alone, so on a published document with no draft the call minted a fresh
   # draft over the live content and the next publish replaced the page with the "if not
   # exists" payload. The SDK docs and Sanity both call this a no-op; the server now agrees. A
   # caller who names `drafts.<id>` asks for the draft row itself, so only that row is checked.
   defp apply_one(%{"createIfNotExists" => attrs}, dataset, opts) do
-    type = attrs["_type"] || attrs["type"]
-    id = attrs["_id"] || attrs["doc_id"]
+    id = CreateDestination.requested_id(attrs)
 
-    case id && type && create_if_not_exists_existing(id, type, dataset, opts) do
-      {:ok, existing} ->
-        case ensure_rev(existing, if_rev(attrs)) do
-          :ok -> {:ok, existing, "noop"}
-          err -> err
-        end
+    with :ok <- Writer.refuse_repeated_draft_prefix(id) do
+      type = attrs["_type"] || attrs["type"]
 
-      _ ->
-        with :ok <-
-               run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
-             :ok <-
-               ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
-             {:ok, doc} <- Content.create_document(type, attrs, dataset, opts) do
-          warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
-          {:ok, doc, "create"}
-        end
+      case id && type && CreateDestination.find_for_create_if_not_exists(id, type, dataset, opts) do
+        {:ok, existing} ->
+          create_if_not_exists_noop(existing, attrs)
+
+        _ ->
+          with :ok <- run_mutate_door_fences(:before_rev, type, nil, attrs, dataset, opts),
+               :ok <-
+                 ensure_read_only_unchanged(type, nil, incoming_content(attrs), id, dataset, opts),
+               {:ok, doc, op} <-
+                 CreateDestination.create_if_not_exists(type, attrs, dataset, id, opts) do
+            if op == "create" do
+              warn_create_over_published("createIfNotExists", type, id, dataset, opts, doc)
+              {:ok, doc, op}
+            else
+              create_if_not_exists_noop(doc, attrs)
+            end
+          end
+      end
     end
   end
 
   defp apply_one(%{"publish" => %{"id" => id, "type" => type}}, dataset, opts) do
     {after_noop_create?, opts} = Keyword.pop(opts, :after_create_if_not_exists_noop, false)
 
-    case Content.publish_document(id, type, dataset, opts) do
+    case Content.publish_document(
+           id,
+           type,
+           dataset,
+           Keyword.put(opts, :defer_duplicate_discard, true)
+         ) do
       {:ok, doc} ->
         {:ok, doc, "publish"}
 
@@ -1080,6 +1100,10 @@ defmodule Barkpark.Content.Mutations do
     with {:ok, doc} <- Content.delete_exact_draft(id, type, dataset, if_rev(op), opts),
          do: {:ok, doc, "deleteExactDraft"}
   end
+
+  # deleteExactDraft can still remove a legacy ID at a named revision.
+  defp apply_one(%{"delete" => %{"id" => "drafts.drafts." <> _ = id}}, _dataset, _opts),
+    do: Writer.refuse_repeated_draft_prefix(id)
 
   # A `delete` naming a `drafts.` id deletes ONLY that draft; the published row
   # survives (Sanity semantics, task-47f8394f07b97f8b). Before, the id was
@@ -1220,7 +1244,6 @@ defmodule Barkpark.Content.Mutations do
     # on whether the document exists. See Writer.refuse_bare_id/2.
     with :ok <- Writer.refuse_bare_id(Map.get(patch, "set"), :patch),
          :ok <- Writer.refuse_bare_id(Map.get(patch, "setIfMissing"), :patch),
-         :ok <- lock_patch_target(id, dataset, opts),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          protected = patch_protected_keys(patch, type, dataset, opts),
@@ -1275,7 +1298,6 @@ defmodule Barkpark.Content.Mutations do
        ) do
     # [bare-id-refusal] task-eeaf3a622b6c74c7 — see the ops arm above.
     with :ok <- Writer.refuse_bare_id(fields, :patch),
-         :ok <- lock_patch_target(id, dataset, opts),
          {:ok, existing} <- get_patch_base(id, type, dataset, opts),
          {:ok, fence_rev} <- patch_fence(existing, patch, dataset, opts),
          prior = existing.content || %{},
@@ -1360,20 +1382,28 @@ defmodule Barkpark.Content.Mutations do
 
   defp apply_one(_, _, _), do: {:error, :malformed}
 
+  defp direct_publish(type, attrs, id, existing, dataset, opts) do
+    with :ok <- run_mutate_door_fences(:before_rev, type, existing, attrs, dataset, opts),
+         :ok <- ensure_rev(existing, if_rev(attrs), id && DraftId.published_id(id)),
+         :ok <- run_mutate_door_fences(:after_claim, type, existing, attrs, dataset, opts),
+         :ok <-
+           ensure_read_only_unchanged(type, existing, incoming_content(attrs), id, dataset, opts),
+         attrs = TitleDerivation.follow_on_publish(attrs, type, dataset, id, existing, opts),
+         {:ok, draft} <- Writer.build_document(type, attrs, dataset, opts) do
+      case Content.publish_built_draft(draft, type, dataset, [incumbent: existing] ++ opts) do
+        {:ok, published} -> {:ok, published, "createOrReplace"}
+        {:noop, existing} -> create_if_not_exists_noop(existing, attrs)
+        {:error, _} = error -> error
+      end
+    end
+  end
+
   @doc "Every key a mutation object may carry: its verbs (`publish` is also the direct-publish flag beside `createOrReplace`)."
   @spec mutation_verbs() :: [String.t()]
   def mutation_verbs, do: @mutation_verbs
 
-  defp create_if_not_exists_existing(id, type, dataset, opts) do
-    case Content.get_document(DraftId.draft_id(id), type, dataset, opts) do
-      {:ok, _} = found ->
-        found
-
-      _ ->
-        if DraftId.draft?(id),
-          do: {:error, :not_found},
-          else: Content.get_document(DraftId.published_id(id), type, dataset, opts)
-    end
+  defp create_if_not_exists_noop(existing, attrs) do
+    with :ok <- ensure_rev(existing, if_rev(attrs)), do: {:ok, existing, "noop"}
   end
 
   # The first @id_type_verbs key present with a MAP payload that omits `id` or
@@ -2269,27 +2299,6 @@ defmodule Barkpark.Content.Mutations do
 
     content
   end
-
-  # Serialize patches on one document (task-bfb66a2ff491f6e7 c1). Without this,
-  # two clients patching sibling nested fields (seo.metaTitle, seo.metaDescription)
-  # both read the same base, and the later UPDATE writes its stale merge over the
-  # earlier one. A transaction-scoped advisory lock on the document's published
-  # id makes the second patch wait and read the first one's result. It covers
-  # the fork-from-published case too, where no draft row exists yet to lock.
-  # Released at commit or rollback. Two-key form, so it never shares a lock
-  # with the single-key audit-chain locks.
-  @patch_lock_class 0x7061
-
-  defp lock_patch_target(id, dataset, opts) when is_binary(id) do
-    key =
-      :erlang.crc32("#{Keyword.get(opts, :workspace_id)}:#{dataset}:#{DraftId.published_id(id)}") -
-        2_147_483_648
-
-    Repo.query!("SELECT pg_advisory_xact_lock($1::int, $2::int)", [@patch_lock_class, key])
-    :ok
-  end
-
-  defp lock_patch_target(_id, _dataset, _opts), do: :ok
 
   # setIfMissing: put each field only if absent (Map.put_new), so it fills
   # defaults without clobbering existing values. Protected keys are skipped; a
