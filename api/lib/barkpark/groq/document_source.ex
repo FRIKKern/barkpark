@@ -643,12 +643,10 @@ defmodule Barkpark.Groq.DocumentSource do
 
     cond do
       copy? ->
-        narrowing =
-          keys
-          |> Enum.map(&narrowing(&1, perspective))
-          |> Enum.reduce(fn c, acc -> dynamic(^acc or ^c) end)
-
-        query |> where(^narrowing) |> join_content(:copy) |> where(^condition)
+        query
+        |> where(^narrow_batch(keys, mode, perspective))
+        |> join_content(:copy)
+        |> where(^condition)
 
       Enum.any?(keys, &(content_reads(&1) > 0)) ->
         query |> join_content(:stored) |> where(^condition)
@@ -656,6 +654,66 @@ defmodule Barkpark.Groq.DocumentSource do
       true ->
         where(query, ^condition)
     end
+  end
+
+  # A projection can ask for the same join with dozens of different parent
+  # values. An OR of their separate index predicates can cost enough that
+  # Postgres scans the type and repeatedly detoasts each row. Merge the
+  # positive probes into one list per index. A row that matches any key
+  # still passes the combined probe. The original per-key SQL conditions
+  # run on the copy before admission, and GROQ rechecks the rendered rows.
+  defp narrow_batch([_, _ | _] = keys, :key, perspective) do
+    case union_probes(keys, &key_probes/1) do
+      nil -> narrow_separately(keys, perspective)
+      probes -> batch_probe_condition(Enum.uniq(probes), perspective)
+    end
+  end
+
+  defp narrow_batch(keys, _mode, perspective), do: narrow_separately(keys, perspective)
+
+  defp narrow_separately(keys, perspective) do
+    keys
+    |> Enum.map(&narrowing(&1, perspective))
+    |> Enum.reduce(fn condition, acc -> dynamic(^acc or ^condition) end)
+  end
+
+  # One jsonpath probes all the content values together. An @> ANY list
+  # reads the stored value once per alternative on a bitmap recheck or
+  # sequential scan. The lax path is a superset of the containment tests.
+  defp batch_probe_condition(probes, perspective) do
+    {maps, other} = Enum.split_with(probes, &is_map/1)
+
+    with [_ | _] <- maps,
+         test when is_binary(test) <- probes_test(maps) do
+      dynamic(^stored_jsonpath("lax $ ? (" <> test <> ")") or ^stored_probes(other, perspective))
+    else
+      _ -> stored_probes(probes, perspective)
+    end
+  end
+
+  # One conjunct is sufficient to narrow a key, but every disjunct must
+  # supply a probe. A missing probe for any key keeps the existing plan.
+  defp key_probes({_types, ids, _eq, _any, _checks}) when is_list(ids), do: [{:ids, ids}]
+  defp key_probes({_types, _ids, _eq, [probes | _], _checks}), do: probes
+
+  defp key_probes({_types, _ids, eq, _any, checks}) do
+    Enum.find_value(eq, fn
+      {["title"], _value} -> nil
+      {path, value} -> [Pushdown.nest(path, value)]
+    end) ||
+      Enum.find_value(checks, fn
+        {:or, branches} -> union_probes(branches, &key_probes(cache_key(&1)))
+        _check -> nil
+      end)
+  end
+
+  defp union_probes(items, probes_for) do
+    Enum.reduce_while(items, [], fn item, acc ->
+      case probes_for.(item) do
+        nil -> {:halt, nil}
+        probes -> {:cont, probes ++ acc}
+      end
+    end)
   end
 
   defp join_content(query, :copy) do
