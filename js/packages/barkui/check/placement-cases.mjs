@@ -2,7 +2,9 @@
 // other property, a box property off a box, an anchor name no box hangs from, and a property held only while a box
 // was open fail by name; on an element that holds a stage only UI SDK's scroll lock passes, on the root element or
 // body while a dialog is open; and on a stage with no script any style attribute fails.
+import { once } from 'node:events'
 import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -747,6 +749,64 @@ const SHADOW_CALLBACK_STYLES = `
 }
 `
 
+async function reportOnlyHTMLParity(page, ref) {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, {
+      'Content-Type': 'text/html',
+      'Content-Security-Policy': "frame-src 'none'; trusted-types default",
+      'Content-Security-Policy-Report-Only': "require-trusted-types-for 'script'",
+    })
+    res.end('<!doctype html><main data-part="button"></main>')
+  })
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/`
+    const probe = async () => {
+      const host = document.querySelector('main').appendChild(document.createElement('div'))
+      const target = host.attachShadow({ mode: 'open', customElementRegistry: null })
+      const samples = []
+      const delivered = new Promise((resolve) => {
+        document.addEventListener('securitypolicyviolation', ({ disposition, effectiveDirective, sample }) => {
+          if (disposition === 'report' && effectiveDirective === 'require-trusted-types-for' &&
+              sample.startsWith('Element innerHTML|')) resolve()
+          else samples.push(sample)
+        })
+      })
+      target.setHTMLUnsafe('<b>no policy</b>')
+      trustedTypes.createPolicy('default', {
+        createHTML: (html) => html.includes('null') ? null : undefined,
+      })
+      target.setHTMLUnsafe('<b>null</b>')
+      target.setHTMLUnsafe('<b>undefined</b>')
+      // This last violation runs in the same event queue as the ones being counted.
+      document.createElement('div').innerHTML = '<b>done</b>'
+      let timeout
+      try {
+        await Promise.race([
+          delivered,
+          new Promise((_resolve, reject) => {
+            timeout = setTimeout(() => reject(new Error('report-only violation did not arrive')), 1000)
+          }),
+        ])
+      } finally {
+        clearTimeout(timeout)
+      }
+      return { samples, contents: target.innerHTML }
+    }
+    await page.goto(url)
+    await ref.goto(url)
+    const native = await ref.evaluate(probe)
+    const watched = await page.evaluate(probe)
+    const counts = ['no policy', 'null', 'undefined'].map((input) => native.samples.filter((sample) => sample.endsWith(`<b>${input}</b>`)).length)
+    if (counts.every((count) => count === 1) && JSON.stringify(native) === JSON.stringify(watched)) return true
+    console.log(`    report-only HTML policy: native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}`)
+    return false
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
+}
+
 async function setHTMLUnsafeParity() {
   const browser = await launch()
   try {
@@ -797,7 +857,8 @@ async function setHTMLUnsafeParity() {
         target.setHTMLUnsafe('<form id="inner"><input name="pick"></form>')
         out.push(target.innerHTML)
         for (const args of [[], [Symbol()], ['<p></p>', { sanitizer: 'unknown' }],
-          ['<p></p>', { sanitizer: { elements: [], removeElements: [] } }]]) {
+          ['<p></p>', { sanitizer: { elements: [], removeElements: [] } }],
+          ['<p></p>', { sanitizer: { removeElements: [{ name: Symbol() }] } }]]) {
           try {
             target.setHTMLUnsafe(...args)
             invalidArguments.push('accepted an invalid argument')
@@ -859,7 +920,7 @@ async function setHTMLUnsafeParity() {
       const trustedReceiver = stage.appendChild(document.createElement('div'))
       trustedReceiver.setHTMLUnsafe(trusted)
       const trustedContents = [trustedReceiver.innerHTML]
-      let scopedArguments, removedOptions = false
+      let scopedArguments, indexedSanitizer, coercedSanitizer, removedOptions = false
       if (hasScopedRegistry) {
         const registry = new CustomElementRegistry()
         const scopedHost = stage.appendChild(document.createElement('div'))
@@ -889,6 +950,19 @@ async function setHTMLUnsafeParity() {
           ['first', 'second'].map((id) => '<option id="scoped-' + id + '" style="color:red"></option>').join('') +
           '</select></x-clear-options>') + '</div>')
         scopedArguments = parseOnce(scoped, 'scoped-arguments')
+        const html = '<span>Removed</span><b>Kept</b>'
+        let iteratorCalls = 0
+        const removeElements = ['span']
+        removeElements[Symbol.iterator] = function* () {
+          iteratorCalls++
+          yield 'dialog'
+        }
+        scoped.setHTMLUnsafe(html, { sanitizer: { removeElements } })
+        indexedSanitizer = { contents: scoped.innerHTML, iteratorCalls }
+        let nameConversions = 0
+        const name = { toString: () => ++nameConversions === 1 ? 'span' : 'dialog' }
+        scoped.setHTMLUnsafe(html, { sanitizer: { removeElements: [{ name }] } })
+        coercedSanitizer = { contents: scoped.innerHTML, nameConversions }
         scoped.setHTMLUnsafe(trusted)
         trustedContents.push(scoped.innerHTML)
       }
@@ -897,7 +971,7 @@ async function setHTMLUnsafeParity() {
       trustedReceiver.setHTMLUnsafe('<em>Plain</em>')
       return {
         out, calls, invalidArguments, hasScopedRegistry, annotationChildren, inertArguments, scopedArguments, removedOptions,
-        trustedContents, unusedPolicyCalls, plainContents: trustedReceiver.innerHTML,
+        indexedSanitizer, coercedSanitizer, trustedContents, unusedPolicyCalls, plainContents: trustedReceiver.innerHTML,
       }
     }
     const errors = []
@@ -979,6 +1053,7 @@ async function setHTMLUnsafeParity() {
       console.log(`    default HTML policy: native ${JSON.stringify(nativePolicy)}, watched ${JSON.stringify(watchedPolicy)}, styles ${JSON.stringify(policyStyles)}`)
       ok = false
     }
+    if (!await reportOnlyHTMLParity(page, ref)) ok = false
     if (errors.length) console.log(`    page errors: ${JSON.stringify(errors)}`)
     return ok && !errors.length
   } finally {

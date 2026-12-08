@@ -197,7 +197,10 @@ function census(placement, script) {
   }
   const up = (n, dom) => n instanceof ShadowRoot ? n.host : dom.parent(n)
   const owner = (n, dom) => {
-    for (let e = n; e; e = up(e, dom)) if (e.dataset?.part) return e.dataset.part
+    for (let e = n; e; e = up(e, dom)) {
+      const part = dom.attribute(e, 'data-part')
+      if (part) return part
+    }
     return null
   }
   const records = (list) => {
@@ -300,19 +303,43 @@ function census(placement, script) {
     const tree = e.relatedTarget
     if (tree instanceof Element || tree instanceof ShadowRoot) watchParsedRoots(tree)
   }, true)
-  addEventListener('barkui-parsed-shadow', (e) => {
-    const tree = e.relatedTarget
-    const target = e.composedPath()[0]
+  const readParsedShadow = (tree, target, ancestry = live) => {
     if (!(tree instanceof Element || tree instanceof ShadowRoot) ||
         !(target instanceof Element || target instanceof ShadowRoot) || tree.ownerDocument === document) return
     // Read the snapshot in the live host's stage. The parsed copy itself will never enter the document.
     const context = tree instanceof ShadowRoot ? tree.host : tree
-    const dom = { ...live, parent: (node) => node === context ? target : live.parent(node) }
+    const dom = { ...ancestry, parent: (node) => node === context ? target : ancestry.parent(node) }
     if (tree instanceof ShadowRoot) take(tree, dom, true)
     else {
       if (tree.shadowRoot) take(tree.shadowRoot, dom, true)
       for (const el of tree.querySelectorAll('*')) if (el.shadowRoot) take(el.shadowRoot, dom, true)
     }
+  }
+  addEventListener('barkui-parsed-shadow', (e) => readParsedShadow(e.relatedTarget, e.composedPath()[0]), true)
+  const pendingParses = new WeakMap()
+  addEventListener('barkui-live-parse', (e) => {
+    const tree = e.relatedTarget
+    const target = e.composedPath()[0]
+    if (!(tree instanceof Node) || tree.ownerDocument === document) return
+    e.stopImmediatePropagation()
+    const ancestors = new Map()
+    for (let n = target; n; n = up(n, live)) {
+      const attrs = new Map(['data-part', 'type', 'data-orientation'].map((name) => [name, live.attribute(n, name)]))
+      ancestors.set(n, { attrs, parent: live.parent(n) })
+    }
+    pendingParses.set(tree, { target, ancestry: {
+      ...live,
+      parent: (node) => ancestors.has(node) ? ancestors.get(node).parent : live.parent(node),
+      attribute: (node, name) => ancestors.get(node)?.attrs.has(name) ? ancestors.get(node).attrs.get(name) : live.attribute(node, name),
+    } })
+  }, true)
+  addEventListener('barkui-live-parsed', (e) => {
+    const tree = e.relatedTarget
+    const pending = pendingParses.get(tree)
+    if (!pending) return
+    e.stopImmediatePropagation()
+    pendingParses.delete(tree)
+    readParsedShadow(tree, pending.target, pending.ancestry)
   }, true)
   const takeConnected = (target) => {
     records(mo.takeRecords())
@@ -396,77 +423,34 @@ function tellRoots() {
   const isTrustedHTML = trustedTypes?.isHTML
   const sanitizerGet = Sanitizer?.prototype.get
   const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
-  const { iterator } = Symbol
-  const arrayIterator = Array.prototype[iterator]
-  // Let the DOM operation read the dictionaries and sequences, so it owns conversion and validation errors.
-  // Keep the values it read for the live parse, including the items of a one-shot iterator.
+  const NativeTypeError = TypeError
+  const { startsWith, slice } = String.prototype
   const snapshotDictionary = (value, member) => new NativeProxy({ __proto__: null }, {
     get(cache, key) {
       if (!(key in cache)) cache[key] = member(key, read(value, key))
       return cache[key]
     },
   })
-  const snapshotSequence = (value) => {
-    if (!isObject(value)) return value
-    let items
-    return {
-      get [iterator]() {
-        if (items) return () => apply(arrayIterator, items, [])
-        const iterate = read(value, iterator)
-        if (typeof iterate !== 'function') return iterate
-        return () => {
-          const cursor = apply(iterate, value, [])
-          if (!isObject(cursor)) return cursor
-          const captured = []
-          return {
-            get next() {
-              const next = read(cursor, 'next')
-              if (typeof next !== 'function') return next
-              return () => {
-                const step = apply(next, cursor, [])
-                if (!isObject(step)) return step
-                const index = captured.length
-                let done = false
-                return {
-                  get done() {
-                    done = !!read(step, 'done')
-                    if (done) {
-                      // Chromium can read value before done, even on the terminal step.
-                      captured.length = index
-                      items = captured
-                    }
-                    return done
-                  },
-                  get value() {
-                    const item = read(step, 'value')
-                    const copy = isObject(item) ? snapshotDictionary(item, sanitizerMember) : item
-                    if (!done) captured[index] = copy
-                    return copy
-                  },
-                }
-              }
-            },
-            get return() {
-              const close = read(cursor, 'return')
-              return typeof close === 'function' ? () => apply(close, cursor, []) : close
-            },
-          }
-        }
-      },
-    }
-  }
-  const sanitizerLists = {
-    __proto__: null, attributes: true, removeAttributes: true, elements: true, removeElements: true,
-    replaceWithChildrenElements: true, processingInstructions: true, removeProcessingInstructions: true,
-  }
-  const sanitizerMember = (key, value) => sanitizerLists[key] ? snapshotSequence(value) : value
-  const snapshotSanitizer = (value) => {
+  const invalidSanitizer = { __proto__: null, elements: [], removeElements: [] }
+  const sanitizerProperty = "Failed to read the 'sanitizer' property from 'SetHTMLUnsafeOptions': "
+  // Web IDL includes the outer property read in the constructor's exception context.
+  const constructorPrefix = "Failed to construct 'Sanitizer': " + sanitizerProperty
+  const normalizeSanitizer = (value, receiver) => {
     if (!isObject(value)) return value
     try {
       apply(sanitizerGet, value, [])
       return value
     } catch {
-      return snapshotDictionary(value, sanitizerMember)
+      // Chromium converts the dictionary, including sequences and strings, only once for both parses.
+      try {
+        return new Sanitizer(value)
+      } catch (error) {
+        if (!(error instanceof NativeTypeError) || !apply(startsWith, error.message, [constructorPrefix])) throw error
+        const message = apply(slice, error.message, [constructorPrefix.length])
+        // Let the sink reject incompatible members at its usual validation step.
+        if (message === 'Invalid Sanitizer configuration.') return invalidSanitizer
+        throw new NativeTypeError(`Failed to execute 'setHTMLUnsafe' on '${receiver}': ` + sanitizerProperty + message)
+      }
     }
   }
   let htmlPass
@@ -477,12 +461,11 @@ function tellRoots() {
       if (!pass || args[0] !== pass.input || args[1] !== 'TrustedHTML' || args[2] !== pass.sink) {
         return apply(callback, undefined, args)
       }
-      // Each native parse checks Trusted Types. Reuse the page's callback result for the second check.
+      // A replay follows a successful first parse, including when report-only CSP allowed the input.
       htmlPass = undefined
-      if (!('html' in pass)) {
-        const html = apply(callback, undefined, args)
-        pass.html = html === null || html === undefined ? html : `${html}`
-      }
+      if ('html' in pass) return pass.html ?? pass.input
+      const html = apply(callback, undefined, args)
+      pass.html = html === null || html === undefined ? html : `${html}`
       return pass.html
     }
   }
@@ -515,6 +498,23 @@ function tellRoots() {
   const { get: nodeTypeOf } = descriptor(node, 'nodeType')
   const { get: ownerElementOf } = descriptor(Attr.prototype, 'ownerElement')
   const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
+  // Chromium clears the execution context of a detached frame document. Use it for inert snapshots
+  // when the live receiver must run the parser and own the Trusted Types check.
+  let snapshotImplementation
+  const frameOwner = win.frameElement
+  const scriptsAllowed = !(frameOwner?.localName === 'iframe' && apply(getAttr, frameOwner, ['sandbox']) !== null) ||
+    frameOwner.sandbox.contains('allow-scripts')
+  if (scriptsAllowed && TrustedTypePolicyFactory && element.setHTMLUnsafe) {
+    const frame = apply(createElementNS, doc, ['http://www.w3.org/1999/xhtml', 'iframe'])
+    apply(setAttribute, frame, ['sandbox', 'allow-same-origin'])
+    const parent = apply(documentElementOf, doc, []) || doc
+    apply(node.appendChild, parent, [frame])
+    try {
+      snapshotImplementation = frame.contentDocument?.implementation
+    } finally {
+      apply(node.removeChild, parent, [frame])
+    }
+  }
   const parentOf = (el) => apply(getParent, el, [])
   const inDoc = (el) => !!el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc
   const isShadowRoot = (root) => apply(isPrototypeOf, shadow, [root])
@@ -799,6 +799,8 @@ function tellRoots() {
     watchRoots(el)
     watchRoots(parent)
   })
+  const { exec: match } = RegExp.prototype
+  const shadowDeclaration = /shadowrootmode/i
   for (const prototype of [element, shadow]) {
     watchSetter(prototype, 'innerHTML', watchParent, watchRoots)
     watchMethods(prototype, ['setHTML'], watchParent, watchRoots)
@@ -814,36 +816,55 @@ function tellRoots() {
       // Replay the same arguments if the fragment needs the live parser. Preserve the TrustedHTML brand.
       const trusted = isTrustedHTML && apply(isTrustedHTML, trustedTypes, [markup])
       if (!trusted) args[0] = `${markup}`
+      const inShadow = prototype === shadow
+      const receiver = inShadow ? 'ShadowRoot' : 'Element'
       if (Sanitizer && isObject(options) &&
           !(TrustedHTMLParserOptions && apply(isPrototypeOf, TrustedHTMLParserOptions.prototype, [options]))) {
-        args[1] = snapshotDictionary(options, (key, value) => key === 'sanitizer' ? snapshotSanitizer(value) : value)
+        args[1] = snapshotDictionary(options, (key, value) => key === 'sanitizer' ? normalizeSanitizer(value, receiver) : value)
       }
-      const inShadow = prototype === shadow
       const ctx = inShadow ? apply(hostOf, this, []) : this
-      const inert = apply(createHTMLDocument, implementation, [''])
       const ns = apply(namespaceOf, ctx, [])
       const name = apply(localNameOf, ctx, [])
-      const inertHost = apply(createElementNS, inert, [ns, name])
-      // The annotation-xml receiver integrates HTML only for the matching encodings.
-      if (ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml') {
-        const encoding = apply(getAttributeNS, ctx, [null, 'encoding'])
-        if (encoding !== null) apply(setAttribute, inertHost, ['encoding', encoding])
-      }
-      // The fragment parser looks for a form in the context's ancestors.
+      const encoding = ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml'
+        ? apply(getAttributeNS, ctx, [null, 'encoding']) : null
       const form = apply(closest, ctx, ['form'])
-      if (form !== ctx && form instanceof HTMLFormElement) {
-        const inertForm = apply(createElementNS, inert, [apply(namespaceOf, form, []), 'form'])
-        apply(replaceElementChildren, inertForm, [inertHost])
+      const formNS = form !== ctx && form instanceof HTMLFormElement ? apply(namespaceOf, form, []) : null
+      const makeTarget = (impl) => {
+        const inert = apply(createHTMLDocument, impl, [''])
+        const host = apply(createElementNS, inert, [ns, name])
+        // The fragment parser uses the annotation-xml encoding and any containing form.
+        if (encoding !== null) apply(setAttribute, host, ['encoding', encoding])
+        if (formNS !== null) {
+          const inertForm = apply(createElementNS, inert, [formNS, 'form'])
+          apply(replaceElementChildren, inertForm, [host])
+        }
+        return inShadow ? apply(attach, host, [{ mode: 'open' }]) : host
       }
-      const inertTarget = inShadow ? apply(attach, inertHost, [{ mode: 'open' }]) : inertHost
       const pass = trusted ? undefined : {
-        __proto__: null, input: args[0], sink: inShadow ? 'ShadowRoot setHTMLUnsafe' : 'Element setHTMLUnsafe',
+        __proto__: null, input: args[0], sink: `${receiver} setHTMLUnsafe`,
       }
-      parseHTML(parse, inertTarget, args, pass)
-      const directRoot = !inShadow && apply(shadowOf, inertHost, [])
       // Adoption from an inert document binds the nodes to the global registry. A scoped or
       // explicitly absent registry needs the live parser to preserve how custom elements are resolved.
       const scoped = registryOf && apply(registryOf, this, []) !== globalRegistry
+      const rawDirectRoot = () => {
+        if (inShadow || !apply(match, shadowDeclaration, [pass.input])) return false
+        const probe = makeTarget(snapshotImplementation)
+        parseHTML(parse, probe, [pass.input])
+        return !!apply(shadowOf, probe, [])
+      }
+      if (pass && snapshotImplementation && (scoped || rawDirectRoot())) {
+        const tree = makeTarget(snapshotImplementation)
+        const event = new ParentEvent('barkui-live-parse', { composed: true, relatedTarget: tree })
+        apply(send, this, [event])
+        const result = parseHTML(parse, this, args, pass)
+        args[0] = pass.html ?? pass.input
+        parseHTML(parse, tree, args)
+        tellParent(tree, 'barkui-live-parsed')
+        return result
+      }
+      const inertTarget = makeTarget(implementation)
+      parseHTML(parse, inertTarget, args, pass)
+      const directRoot = !inShadow && apply(shadowOf, inertTarget, [])
       if (directRoot || scoped) {
         const event = new ParentEvent('barkui-parsed-shadow', { composed: true, relatedTarget: inertTarget })
         apply(send, this, [event])
@@ -943,8 +964,9 @@ export async function installCensus(page, own, { script = true } = {}) {
   // A script to evaluate on a new document runs only for a session with the Page domain on.
   await cdp.send('Page.enable')
   const code = (on) => `(${source(census)})(${placementSource(source)}, ${on})`
-  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
+  // Prepare the snapshot document before either the census or the page observes DOM mutations.
   await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: `(${source(tellRoots)})()` })
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: code(script), worldName: 'barkui-census' })
   const run = async (expression) => {
     const { result, exceptionDetails } = await cdp.send('Runtime.evaluate', { expression, contextId: id, returnByValue: true })
     if (exceptionDetails) throw new Error(`the census: ${String(exceptionDetails.exception?.description ?? exceptionDetails.text).split('\n')[0]}`)
