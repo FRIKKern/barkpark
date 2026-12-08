@@ -12,6 +12,7 @@
     },
     {
       "name": "the touch target",
+      "case": true,
       "why": "Under a coarse pointer UI SDK lays an empty box over each radio, at least 2.75rem each way, so a tap near it reaches it. It draws nothing, so no light reads it; at phone width the radio itself is 2.75rem tall, so there the box is the radio's own size."
     }
   ]

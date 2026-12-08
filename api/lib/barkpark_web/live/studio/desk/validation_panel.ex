@@ -378,7 +378,7 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
             class="problem"
             data-level={problem.level}
             data-desk-problem={problem.path}
-            phx-click={pick(problem, assigns)}
+            phx-click={goto(problem, assigns)}
           >
             <span class="error-icon" data-level={problem.level} aria-hidden="true"><.glyph level={problem.level} /></span>
             <span>
@@ -392,19 +392,19 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     """
   end
 
-  # Picking a problem, as the TanStack Studio's `goTo`: the field's own group
-  # when a group is chosen and it is another one (All fields for a field in
-  # none), the field's path in the URL, and the jump itself in the browser
-  # once the field is drawn.
-  defp pick(problem, assigns) do
-    to =
-      patch(
-        assigns.chain,
-        assigns.index,
-        %{path: problem.path},
-        assigns.base,
-        assigns.perspective
-      )
+  @doc """
+  The jump to a field, as the TanStack Studio's `goTo`: the field's own
+  group when a group is chosen and it is another one (All fields for a field
+  in none), the field's path in the URL, and the jump itself in the browser
+  once the field is drawn. `assigns` carries the pane's `chain`, `index`,
+  `base`, `perspective` and chosen `group`. Picking a problem here, and a
+  comment's field in `CommentsPanel`.
+  """
+  def goto(problem, assigns, opts \\ []) do
+    close_comments? = Keyword.get(opts, :close_comments, false)
+    params = %{path: problem.path}
+    params = if close_comments?, do: Map.put(params, :inspect, nil), else: params
+    to = patch(assigns.chain, assigns.index, params, assigns.base, assigns.perspective)
 
     js =
       if assigns.group && assigns.group != problem.group,
@@ -414,7 +414,9 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     # A field inside an array item replaces the URL, as TanStack's.
     js
     |> JS.patch(to, replace: problem.item != nil)
-    |> JS.dispatch("desk:goto-field", detail: %{path: problem.path, item: problem.item})
+    |> JS.dispatch("desk:goto-field",
+      detail: %{path: problem.path, item: problem.item, closeComments: close_comments?}
+    )
   end
 
   defp patch(chain, index, params, base, perspective),
@@ -452,19 +454,14 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
   def button_sheet(assigns) do
     ~H"""
     <style>
-      /* studio-literal-check: skip-begin (the desk's own look: the TanStack Studio's
-         measured values, barkpark-studio app/src/styles.css, light and dark; main's ruling 11-13) */
-      .dk .dk-doc > .pane-header .validation-btn { position: relative; cursor: pointer; --dk-critical-icon: #ef3d2f; --dk-caution-icon: #cf8212; }
-      html[data-theme="dark"] .dk .dk-doc > .pane-header .validation-btn { --dk-critical-icon: #f3503e; --dk-caution-icon: #da951b; }
-      /* studio-literal-check: skip-end */
-      .dk .dk-doc > .pane-header .validation-btn[data-problems], .dk .dk-doc > .pane-header .validation-btn[data-problems]:hover { color: var(--dk-critical-icon); }
-      .dk .dk-doc > .pane-header .validation-btn[data-level="warning"], .dk .dk-doc > .pane-header .validation-btn[data-level="warning"]:hover { color: var(--dk-caution-icon); }
-      .dk .dk-doc > .pane-header .validation-btn[aria-pressed="true"] { background: var(--dk-selected-fill); }
-      .dk .dk-doc > .pane-header .validation-btn::after { content: ""; position: absolute; top: calc(50% - 6.5px); left: calc(50% + 2.5px); width: 4px; height: 4px; border-radius: 3px; box-shadow: 0 0 0 1px var(--dk-bg); background: var(--dk-published); }
-      .dk .dk-doc > .pane-header .validation-btn[data-level="warning"]::after { background: var(--dk-caution-dot); }
-      .dk .dk-doc > .pane-header .validation-btn[data-level="error"]::after { background: var(--dk-critical-icon); }
-      .dk .dk-doc > .pane-header .validation-btn[aria-pressed="true"]::after { box-shadow: 0 0 0 1px var(--dk-selected-fill); }
-      .dk .dk-doc > .pane-header .validation-btn:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
+      .dk .dk-doc > .pane-header .validation-btn { position: relative; cursor: pointer; }
+      .dk .dk-doc > .pane-header .validation-btn[data-problems], .dk .dk-doc > .pane-header .validation-btn[data-problems]:hover { color: var(--bark-base-danger-text); }
+      .dk .dk-doc > .pane-header .validation-btn[data-level="warning"], .dk .dk-doc > .pane-header .validation-btn[data-level="warning"]:hover { color: var(--bark-base-warning-text); }
+      .dk .dk-doc > .pane-header .validation-btn[aria-pressed="true"] { background: var(--bark-base-selected); }
+      .dk .dk-doc > .pane-header .validation-btn::after { content: ""; position: absolute; top: calc(50% - 6.5px); left: calc(50% + 2.5px); width: 4px; height: 4px; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); box-shadow: 0 0 0 1px var(--bark-base-background); background: var(--bark-base-success-text); }
+      .dk .dk-doc > .pane-header .validation-btn[data-level="warning"]::after { background: var(--bark-base-warning-text); }
+      .dk .dk-doc > .pane-header .validation-btn[data-level="error"]::after { background: var(--bark-base-danger-text); }
+      .dk .dk-doc > .pane-header .validation-btn[aria-pressed="true"]::after { box-shadow: 0 0 0 1px var(--bark-base-selected); }
       @media (pointer: coarse) { .dk .dk-doc > .pane-header .validation-btn { min-width: 44px; min-height: 44px; } }
     </style>
     """
@@ -483,33 +480,27 @@ defmodule BarkparkWeb.Studio.Desk.ValidationPanel do
     ~H"""
     <style>
       .dk .dk-edit-body:has(> .dk-inspector.validation) { position: relative; padding-right: max(320px, 33.333%) !important; }
-      .dk .dk-edit-body > .dk-inspector.validation { position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--dk-border); background: var(--dk-bg); color: var(--dk-fg); font-size: 13px; line-height: 19px; }
+      .dk .dk-edit-body > .dk-inspector.validation { position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--bark-base-border); background: var(--bark-base-background); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px; }
       @media (max-width: 599px) {
         .dk .dk-edit-body:has(> .dk-inspector.validation) { padding-right: 0 !important; }
         .dk .dk-edit-body > .dk-inspector.validation { left: 0; width: auto; border-left: 0; z-index: 2; }
         .dk .dk-edit-body:has(> .dk-inspector.validation) > :not(.dk-inspector, .dk-inspect-layer, [data-desk-dialogs]) { display: none; }
       }
       .dk .validation .dk-inspector-head { display: flex; align-items: center; justify-content: space-between; padding: 0 0 12px 8px; }
-      .dk .validation .dk-inspector-head h2 { margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); }
-      .dk .validation .dk-inspector-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--dk-icon-muted); cursor: pointer; }
-      .dk .validation .dk-inspector-close:hover { background: var(--dk-icon-btn-hover); color: var(--dk-fg); }
-      .dk .validation .dk-inspector-close:focus-visible, .dk .validation .problem:focus-visible { outline: 2px solid var(--dk-focus-ring); outline-offset: -2px; }
-      .dk .validation .dk-problems-none { margin: 0; padding: 0 8px; color: var(--dk-muted); }
+      .dk .validation .dk-inspector-head h2 { margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--bark-base-foreground); }
+      .dk .validation .dk-inspector-close { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; color: var(--bark-base-muted-foreground); cursor: pointer; }
+      .dk .validation .dk-inspector-close:hover { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
+      .dk .validation .dk-problems-none { margin: 0; padding: 0 8px; color: var(--bark-base-muted-foreground); }
       .dk .validation .problems { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-      /* studio-literal-check: skip-begin (the desk's own look: the TanStack Studio's
-         measured values, barkpark-studio app/src/styles.css, light and dark; main's ruling 11-13) */
-      .dk .validation .problem { --tone-bg: #fff6f5; --tone-fg: #4d1714; --tone-muted: #a8554f; --tone-icon: #cc2719; width: 100%; display: flex; gap: 6px; align-items: flex-start; text-align: left; font: inherit; font-size: 13px; padding: 8px 12px 7px 6px; border: 0; border-radius: 3px; background: var(--tone-bg); color: var(--tone-muted); cursor: pointer; }
-      .dk .validation .problem[data-level="warning"] { --tone-bg: #fefae1; --tone-fg: #3b2212; --tone-muted: #8b6946; --tone-icon: #955712; }
-      html[data-theme="dark"] .dk .validation .problem { --tone-bg: #24161b; --tone-fg: #ffdfdd; --tone-muted: #c78a85; --tone-icon: #f87c6f; }
-      html[data-theme="dark"] .dk .validation .problem[data-level="warning"] { --tone-bg: #1e1a1b; --tone-fg: #f9ea98; --tone-muted: #c2a74b; --tone-icon: #f9bf1e; }
-      /* studio-literal-check: skip-end */
+      .dk .validation .problem { width: 100%; display: flex; gap: 6px; align-items: flex-start; text-align: left; font: inherit; font-size: 13px; padding: 8px 12px 7px 6px; border: 1px solid var(--bark-raised-input); border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-raised-background); color: var(--bark-raised-foreground); cursor: pointer; }
       .dk .validation .problem svg { flex: none; width: 21px; height: 21px; }
       .dk .validation .problem span { display: flex; flex-direction: column; }
       .dk .validation .problem > span > span { line-height: 19px; }
-      .dk .validation .problem strong { color: var(--tone-fg); font-weight: 500; }
+      .dk .validation .problem strong { color: inherit; font-weight: 500; }
       .dk .validation .problem strong span { display: inline; }
-      .dk .validation .problem .problem-slash { color: var(--tone-muted); font-weight: 400; }
-      .dk .validation .problem .error-icon { display: inline-grid; place-items: center; margin: -2px 0 0; color: var(--tone-icon); }
+      .dk .validation .problem .problem-slash { color: inherit; font-weight: 400; }
+      .dk .validation .problem .error-icon { display: inline-grid; place-items: center; margin: -2px 0 0; color: var(--bark-raised-danger-text); }
+      .dk .validation .problem[data-level="warning"] .error-icon { color: var(--bark-raised-warning-text); }
       @media (pointer: coarse) { .dk .validation .dk-inspector-close { min-width: 44px; min-height: 44px; } }
     </style>
     """

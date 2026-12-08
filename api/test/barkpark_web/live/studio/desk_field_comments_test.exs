@@ -193,14 +193,17 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
 
     assert has_element?(
              view,
-             ~s(#{count}.comment-count[popovertarget="field-comment-composer"][aria-label="Add comment"][title="Add comment"][data-desk-comment-field="excerpt"][data-desk-comment-title="Excerpt"]),
+             ~s(#{count}.comment-count[aria-label="Open comments"]),
              "1"
            )
 
-    html = render(view)
-    assert attrs(html, "#field-comments-excerpt-button", "phx-click") == []
-    refute html =~ "inspect=sanity%2Fcomments"
-    refute html =~ "Other views and inspectors are not shown here."
+    assert has_element?(
+             view,
+             ~s(#field-comment-add-excerpt.comment-add[popovertarget="field-comment-composer"][aria-label="Add comment"][data-desk-comment-field="excerpt"])
+           )
+
+    assert_patch(view)
+    assert has_element?(view, "[data-desk-comments-panel]", "Look here, @ada@example.com.")
 
     # Posting a second comment on the same field increments the count cleanly.
     send_comment(view, "excerpt", "Second comment on excerpt.")
@@ -215,14 +218,11 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
 
     assert has_element?(
              view,
-             ~s(#{count}.comment-count[popovertarget="field-comment-composer"][aria-label="Add comment"][title="Add comment"][data-desk-comment-field="excerpt"][data-desk-comment-title="Excerpt"]),
+             ~s(#{count}.comment-count[aria-label="Open comments"]),
              "2"
            )
 
-    html2 = render(view)
-    assert attrs(html2, "#field-comments-excerpt-button", "phx-click") == []
-    refute html2 =~ "inspect=sanity%2Fcomments"
-    refute html2 =~ "Other views and inspectors are not shown here."
+    assert has_element?(view, "[data-desk-comments-panel]", "Second comment on excerpt.")
 
     # The other fields still offer Add comment.
     assert has_element?(view, ~s(#field-comments-title-button.comment-add))
@@ -321,9 +321,8 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
       |> Ecto.Changeset.change(permissions: ["read"])
       |> Barkpark.Repo.update()
 
-    html = send_comment(view, "excerpt", "Hello")
-
-    assert html =~ "You don&#39;t have access to do that."
+    send_comment(view, "excerpt", "Hello")
+    assert_comment_warning(view, "You don't have access to do that.")
     assert comments(c) == []
   end
 
@@ -333,10 +332,24 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     ws = Tenancy.get_default_workspace()
     {:ok, _} = Barkpark.Tenancy.Quota.set_quota(ws, Barkpark.Tenancy.Quota.usage(ws.id))
 
-    html = send_comment(view, "excerpt", "Hello")
+    send_comment(view, "excerpt", "Hello")
 
-    assert html =~ "reached its document quota"
+    assert_comment_warning(
+      view,
+      "This workspace has reached its document quota. Delete documents or ask an admin to raise it."
+    )
+
     assert comments(c) == []
     assert has_element?(view, "#field-comments-excerpt-button.comment-add")
+  end
+
+  defp assert_comment_warning(view, message) do
+    refute has_element?(view, ~s(#dk-flash [data-kind="error"]))
+
+    assert_push_event(view, "desk:field-toast", %{
+      tone: "warning",
+      target: "comments",
+      title: ^message
+    })
   end
 end

@@ -60,8 +60,10 @@ defmodule Barkpark.MixProject do
   end
 
   # Specifies which paths to compile per environment.
-  defp elixirc_paths(:test), do: ["lib", "test/support"]
-  defp elixirc_paths(_), do: ["lib"]
+  defp elixirc_paths(env) do
+    support = if env == :test, do: ["test/support"], else: []
+    ["lib" | support] ++ Path.wildcard("priv/plugins/*/lib")
+  end
 
   # Specifies your project dependencies.
   #

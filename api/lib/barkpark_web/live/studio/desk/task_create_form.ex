@@ -59,7 +59,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskCreateForm do
             name={"task[tags][#{i}][tag]"}
             list="dk-task-tag-suggestions"
             aria-label={gettext("Tag")}
-            placeholder={gettext("Tag name")}
+            placeholder={gettext("Choose a tag")}
             autocomplete="off"
           />
           <input

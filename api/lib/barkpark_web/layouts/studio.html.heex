@@ -21,15 +21,19 @@
         builds). Reads :instance_env from config internally, so no assign to
         plumb; renders nothing on prod/dev. Layout chrome, outside the diff. --%>
   <BarkparkWeb.StudioComponents.Nav.studio_env_banner />
+  <BarkparkWeb.StudioComponents.Nav.studio_asset_update changed?={assigns[:studio_assets_changed?] == true} />
 
-  <%!-- On the desk, TanStack's `<nav class="navbar" data-perspective>` (J63). --%>
+  <link :if={assigns[:desk_chrome?]} rel="stylesheet" href="/barkui/tokens.css" />
+  <BarkparkWeb.Studio.Desk.NavbarStyle.sheet :if={assigns[:desk_chrome?]} />
+  <BarkparkWeb.Studio.Desk.NavDrawerStyle.sheet :if={assigns[:desk_chrome?]} />
+
+  <%!-- The desk and its sibling tools share navigation. Only DeskLive owns
+        the document controls, which are gated by `:desk_base`. --%>
   <.studio_topbar
-    class={is_binary(assigns[:desk_base]) && "navbar"}
-    tag={if is_binary(assigns[:desk_base]), do: "nav", else: "div"}
-    perspective={
-      is_binary(assigns[:desk_base]) &&
-        BarkparkWeb.Studio.Desk.Panes.perspective(assigns[:desk_uri])
-    }
+    class={assigns[:desk_chrome?] && "navbar"}
+    tag={if assigns[:desk_chrome?], do: "nav", else: "div"}
+    skin={Barkpark.Tenancy.workspace_theme(assigns[:current_workspace])}
+    perspective={BarkparkWeb.Studio.Desk.Panes.perspective(assigns[:desk_nav_uri])}
   >
     <:brand>
       <div class="studio-bar-brand">
@@ -59,11 +63,12 @@
               workspace's name as the switcher's button (`Desk.ScopeSwitch`). --%>
         <%= cond do %>
           <% is_binary(assigns[:desk_base]) and assigns[:current_workspace] != nil -> %>
-            <%!-- Under 900 px the tools and the user menu are in a drawer
+            <%!-- Under 900 px the user menu and tools are also in a drawer
                   this opens (`Desk.NavDrawer`), as TanStack's. --%>
             <BarkparkWeb.Studio.Desk.NavDrawer.drawer
               dataset={@dataset}
               desk_base={@desk_base}
+              desk_mode={assigns[:desk_nav_mode]}
               scope_prefix={assigns[:scope_prefix] || ""}
               current_path={assigns[:current_path]}
               admin?={assigns[:shares_admin?] == true}
@@ -72,7 +77,8 @@
               api_token={assigns[:api_token]}
               workspace={assigns[:current_workspace]}
               tasks?={assigns[:desk_tasks?] == true}
-              desk_uri={assigns[:desk_uri]}
+              desk_uri={assigns[:desk_nav_uri]}
+              ops?={assigns[:ops_access?] != false}
             />
             <span class="logo" aria-hidden="true">{BarkparkWeb.Studio.Desk.ScopeSwitch.brand_initials(assigns[:current_workspace].name)}</span>
             <BarkparkWeb.Studio.Desk.ScopeSwitch.switcher
@@ -85,7 +91,7 @@
             <BarkparkWeb.Studio.WorkspaceSwitcher.switcher
               current_workspace={assigns[:current_workspace]}
               current_project={assigns[:current_project]}
-              current_dataset={assigns[:dataset]}
+              current_dataset={assigns[:desk_nav_dataset] || assigns[:dataset]}
               menu={assigns[:scope_menu]}
               can_create={BarkparkWeb.Studio.ScopeResolver.principal_from_assigns(assigns) != nil}
               create_open={assigns[:create_open]}
@@ -120,22 +126,20 @@
       </div>
     </:brand>
     <:tabs :if={assigns[:dataset]}>
-      <%!-- The desk (the one host that sets `:desk_base`) draws the same
-            tabs as the TanStack navbar: Structure, Media and API as text, the
-            rest under one More. Every other page keeps the icon tabs. --%>
       <BarkparkWeb.Studio.Desk.Navbar.tabs
-        :if={is_binary(assigns[:desk_base])}
-        dataset={@dataset}
-        desk_base={@desk_base}
+        :if={assigns[:desk_chrome?]}
+        dataset={assigns[:desk_nav_dataset] || @dataset}
+        desk_base={assigns[:desk_nav_base]}
+        desk_mode={assigns[:desk_nav_mode]}
         scope_prefix={assigns[:scope_prefix] || ""}
         current_path={assigns[:current_path]}
         admin?={assigns[:shares_admin?] == true}
         ops?={assigns[:ops_access?] != false}
         workspace_id={assigns[:current_workspace] && assigns[:current_workspace].id}
-        desk_uri={assigns[:desk_uri]}
+        desk_uri={assigns[:desk_nav_uri]}
       />
       <.studio_tabs
-        :if={!is_binary(assigns[:desk_base])}
+        :if={!assigns[:desk_chrome?]}
         dataset={@dataset}
         scope_prefix={assigns[:scope_prefix] || ""}
         current_path={assigns[:current_path]}
@@ -162,7 +166,7 @@
         <%!-- The way to the desk from every other Studio page, for the
               admins the desk admits (`DeskLive`'s gate). --%>
         <a
-          :if={!is_binary(assigns[:desk_base]) and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
+          :if={!assigns[:desk_chrome?] and assigns[:shares_admin?] == true and (assigns[:scope_prefix] || "") != ""}
           href={BarkparkWeb.Studio.StudioLive.Paths.studio_path(@scope_prefix, ["_desk"], @dataset) <> "?classic=0"}
           class="btn btn-ghost btn-sm bar-focusable nav-desk"
           data-test-id="try-desk"

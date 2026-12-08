@@ -26,6 +26,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias Barkpark.Content.Broadcast
   alias BarkparkWeb.Presence
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.ItemRefs
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
@@ -119,8 +120,13 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   the same rule (`EditorHost.refs_changed/1`).
   """
   def refresh(socket) do
+    cancel_pending_timer(socket)
+
     stale = socket.assigns.stale
     types = MapSet.new(stale, &elem(&1, 0))
+
+    comments_changed? =
+      MapSet.member?(types, FieldComments.type_name()) or MapSet.member?(types, "comment")
 
     panes =
       for %{pane: pane, id: id, index: index} <- socket.assigns.desk_panes,
@@ -128,7 +134,10 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
           stale?(pane, stale, types) or refers?(pane, types, socket.assigns),
           do: {id, pane}
 
-    active_due? = active_doc_due?(socket.assigns, stale, types)
+    active_due? =
+      active_doc_due?(socket.assigns, stale, types) or
+        (comments_changed? and is_tuple(socket.assigns[:editing]))
+
     before_viewer = socket.assigns[:desk_viewer]
 
     # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
@@ -153,6 +162,11 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
         do: refresh_editor_refs(socket, viewer_state),
         else: socket
 
+    socket =
+      if viewer_state != :error and (comments_changed? or viewer_changed?),
+        do: FieldComments.refresh(socket),
+        else: socket
+
     next_stale =
       if viewer_state == :error or socket.assigns[:viewer_recheck_pending] == true,
         do: stale,
@@ -164,6 +178,25 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
       last_read_ms: System.monotonic_time(:millisecond)
     )
   end
+
+  defp cancel_pending_timer(%{assigns: %{refresh_timer: ref}}) when is_reference(ref) do
+    case Process.cancel_timer(ref, async: false, info: true) do
+      false ->
+        # Timer already expired before cancellation and may have placed a
+        # now-superseded `:desk_refresh` in this process's mailbox; drain
+        # that single tick so it does not trigger an extra unscheduled refresh.
+        receive do
+          :desk_refresh -> :ok
+        after
+          0 -> :ok
+        end
+
+      _remaining_ms ->
+        :ok
+    end
+  end
+
+  defp cancel_pending_timer(_socket), do: :ok
 
   defp refresh_panes(socket, panes, active_due?) do
     if active_due? or Enum.any?(panes, &match?({_, %{kind: :doc}}, &1)) do

@@ -34,6 +34,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   alias BarkparkWeb.Studio.StudioLive.KeptCodes
   alias BarkparkWeb.Studio.StudioLive.KeptPicks
   alias BarkparkWeb.Studio.StudioLive.KeptRows
+  alias BarkparkWeb.Studio.StudioLive.PostBases
   alias BarkparkWeb.Studio.StudioLive.PostedEdits
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.RefusedSave
@@ -489,6 +490,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
 
     socket =
       socket
+      |> PostBases.reset()
       |> Shared.rebuild_panes()
       |> RichTextRemote.repaint(was)
       |> assign(editor_text_born: false)
@@ -869,7 +871,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Fields do
   # replaced (`RowMounts`, task-dd336795aff64006).
   defp autosave(socket, params, trigger, origin) do
     before = socket.assigns[:editor_form]
-    written = ParseMemo.around(fn -> Shared.do_autosave(socket, params, trigger) end)
+    written = ParseMemo.around(fn -> Shared.do_autosave(socket, params, trigger, origin) end)
     if origin == :page, do: written, else: RowMounts.replaced(written, before)
   end
 

@@ -32,12 +32,12 @@ defmodule BarkparkWeb.Studio.Desk.TasksStyle do
       .dk.dk-tasks-host[data-tasks-open] > .panes { margin-right: 360px; }
       .dk .tasks-panel { box-sizing: border-box; position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: 360px; max-width: 100%; display: flex; flex-direction: column; border-left: 1px solid var(--bark-raised-border); background: var(--bark-raised-background); color: var(--bark-raised-foreground); font-size: 13px; }
       .dk .tasks-panel {
-        --bark-knit: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0,
+        --task-corner-clip: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0,
           calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px),
           calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%,
           2px calc(100% - 2px), 0 calc(100% - 2px));
       }
-      .dk .tasks-panel, .dk .tasks-panel :is(button, input, textarea, a, summary) { border-radius: 0; }
+      .dk .tasks-panel, .dk .tasks-panel :is(button, input, textarea, a, summary) { border-radius: var(--bark-corner); corner-shape: var(--bark-knit); }
       .dk .tasks-head { display: flex; align-items: center; gap: 4px; min-height: 49px; padding: 9px 12px 7px 20px; }
       .dk .tasks-head:has(.tasks-crumbs) { padding-left: 12px; border-bottom: 1px solid var(--bark-raised-border); }
       .dk .tasks-head h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; font-weight: 600; color: var(--bark-raised-foreground); }
@@ -121,7 +121,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksStyle do
           calc(100% - var(--task-gap-inset)) calc(100% - var(--task-gap-inset) - 4px),
           calc(100% - var(--task-edge-inset) - 4px) calc(100% - var(--task-edge-inset)),
           calc(100% - var(--task-edge-inset)) calc(100% - var(--task-edge-inset) - 4px);
-        clip-path: var(--bark-knit);
+        clip-path: var(--task-corner-clip);
       }
       .dk .tasks-panel :is(.btn-primary, .tasks-new, .task-create-actions .btn-text, input:not([type="hidden"]), textarea):focus-visible {
         --task-edge: var(--bark-raised-ring-border);
@@ -162,7 +162,7 @@ defmodule BarkparkWeb.Studio.Desk.TasksStyle do
       .dk .task-open { display: inline-flex; align-items: center; margin-top: 20px; color: var(--bark-raised-primary); }
       @media (max-width: 900px) {
         .dk.dk-tasks-host[data-tasks-open] > .panes { margin-right: 0; }
-        .dk .tasks-panel { box-shadow: 0 0 0 1px var(--bark-raised-border); }
+        .dk .tasks-panel { box-shadow: 0 0 0 1px var(--bark-raised-input); }
       }
       @media (max-width: 600px) {
         .dk .tasks-panel { left: 0; width: auto; border-left: 0; }

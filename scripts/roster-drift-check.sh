@@ -62,15 +62,14 @@ fi
 #   3. git's `*` in a pathspec CROSSES `/`, so `api/lib/barkpark/plugins/*.ex`
 #      also matched `plugins/registry/resolver_chain.ex` one level down.
 # Hence: a real `use` at the start of a line (never inside prose), and a
-# maxdepth-1 file list (never a crossing glob).
+# shell globs bounded to the two entry module locations.
 derive_plugins() {
-  local root="$1" d="$1/api/lib/barkpark/plugins" f
-  [ -d "$d" ] || return 0
-  find "$d" -maxdepth 1 -type f -name '*.ex' 2>/dev/null | LC_ALL=C sort | while read -r f; do
-    if grep -qE '^[[:space:]]*use Barkpark\.Plugin([,[:space:]]|$)' "$f"; then
+  local root="$1" f
+  for f in "$root"/api/lib/barkpark/plugins/*.ex "$root"/api/priv/plugins/*/lib/*.ex; do
+    if [ -f "$f" ] && grep -qE '^[[:space:]]*use Barkpark\.Plugin([,[:space:]]|$)' "$f"; then
       basename "$f" .ex
     fi
-  done
+  done | LC_ALL=C sort -u
 }
 
 # TASK MUTATION EVENTS. Only EMITTED event names count. The owner is the
@@ -221,9 +220,9 @@ if [ "$MODE" = "selftest" ]; then
   st_case "pristine fixture passes both rosters" 0 "matching the code" ':'
   st_case "a moduledoc example is NOT counted as a plugin" 0 \
     "plugin roster — CLAUDE.md names all 2" ':'
-  st_case "a new plugin module reds the plugin roster" 1 \
+  st_case "a plugin under its own priv folder updates the roster" 1 \
     "IN CODE, NOT IN THE DOC: gamma" \
-    'printf "defmodule G do\n  use Barkpark.Plugin, manifest_path: \"z\"\nend\n" > api/lib/barkpark/plugins/gamma.ex'
+    'mkdir -p api/priv/plugins/gamma/lib && printf "defmodule G do\n  use Barkpark.Plugin\nend\n" > api/priv/plugins/gamma/lib/gamma.ex'
   st_case "a plugin the doc invents but code lacks reds" 1 \
     "IN THE DOC, NOT IN CODE: delta" \
     'sed -i.bak "s/(Alpha, Beta)/(Alpha, Beta, Delta)/" CLAUDE.md'

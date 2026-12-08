@@ -37,32 +37,41 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
     old_item = Enum.at(old_l, old_bi)
     salt = is_map(tags) && tags[:salt]
     base_tags = if is_map(tags), do: tags[:base_tags] || %{}, else: %{}
+    raw_tags = if is_map(tags), do: tags[:raw_tags] || %{}, else: %{}
     parent_prefixes = candidate_parent_prefixes(old_l, old_item, old_bi, old_prefix)
 
+    child_tag_groups = collect_child_tag_groups(base_tags, raw_tags, parent_prefixes)
+
     {has_hmac?, hmac_overlap} =
-      Enum.reduce(base_tags, {false, 0}, fn {path, old_child_tags}, {seen_hmac, total} ->
-        case relative_child_path(path, parent_prefixes) do
-          {:ok, rel_path} when is_list(old_child_tags) ->
-            old_non_nil = Enum.filter(old_child_tags, &is_binary/1)
+      Enum.reduce(child_tag_groups, {false, 0}, fn {rel_path, {old_base, old_raw}},
+                                                   {seen_hmac, total} ->
+        if old_base == [] and old_raw == [] do
+          {seen_hmac, total}
+        else
+          base_ov =
+            child_hmac_overlap(
+              old_base,
+              new_item,
+              raw_item,
+              rel_path,
+              :base,
+              salt,
+              ownership.hmac
+            )
 
-            if old_non_nil == [] do
-              {seen_hmac, total}
-            else
-              overlap =
-                child_hmac_overlap(
-                  old_non_nil,
-                  new_item,
-                  raw_item,
-                  rel_path,
-                  salt,
-                  ownership.hmac
-                )
+          raw_ov =
+            child_hmac_overlap(
+              old_raw,
+              new_item,
+              raw_item,
+              rel_path,
+              :raw,
+              salt,
+              ownership.hmac
+            )
 
-              {true, total + overlap}
-            end
-
-          _ ->
-            {seen_hmac, total}
+          overlap = max(base_ov, raw_ov)
+          {seen_hmac or old_base != [] or raw_ov > 0, total + overlap}
         end
       end)
 
@@ -142,7 +151,8 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
   defp build_ownership_index(old_l, new_l, raw_l, old_prefix, tags) do
     salt = is_map(tags) && tags[:salt]
     base_tags = if is_map(tags), do: tags[:base_tags] || %{}, else: %{}
-    {old_hmac, rel_paths} = old_hmac_parent_counts(old_l, old_prefix, base_tags)
+    raw_tags = if is_map(tags), do: tags[:raw_tags] || %{}, else: %{}
+    {old_hmac, rel_paths} = old_hmac_parent_counts(old_l, old_prefix, base_tags, raw_tags)
     new_hmac = new_hmac_parent_counts(new_l, raw_l, rel_paths, salt)
 
     %{
@@ -151,38 +161,79 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
     }
   end
 
-  defp old_hmac_parent_counts(old_l, old_prefix, base_tags) when is_list(old_l) do
+  defp collect_child_tag_groups(base_tags, raw_tags, parent_prefixes) do
+    groups =
+      Enum.reduce(base_tags, %{}, fn
+        {path, child_tags}, acc when is_list(child_tags) ->
+          case relative_child_path(path, parent_prefixes) do
+            {:ok, rel_path} ->
+              bins = Enum.filter(child_tags, &is_binary/1)
+              Map.update(acc, rel_path, {bins, []}, fn {_b, r} -> {bins, r} end)
+
+            :error ->
+              acc
+          end
+
+        _, acc ->
+          acc
+      end)
+
+    Enum.reduce(raw_tags, groups, fn
+      {path, child_tags}, acc when is_list(child_tags) ->
+        case relative_child_path(path, parent_prefixes) do
+          {:ok, rel_path} ->
+            bins = Enum.filter(child_tags, &is_binary/1)
+            Map.update(acc, rel_path, {[], bins}, fn {b, _r} -> {b, bins} end)
+
+          :error ->
+            acc
+        end
+
+      _, acc ->
+        acc
+    end)
+  end
+
+  defp old_hmac_parent_counts(old_l, old_prefix, base_tags, raw_tags) when is_list(old_l) do
     old_l
     |> Enum.with_index()
     |> Enum.reduce({%{}, MapSet.new()}, fn {old_item, oi}, {owners, paths} ->
       prefixes = candidate_parent_prefixes(old_l, old_item, oi, old_prefix)
 
       {parent_keys, paths} =
-        Enum.reduce(base_tags, {MapSet.new(), paths}, fn
-          {path, child_tags}, {pkeys, p_acc} when is_list(child_tags) ->
-            case relative_child_path(path, prefixes) do
-              {:ok, rel_path} ->
-                pkeys =
-                  Enum.reduce(child_tags, pkeys, fn
-                    tag, acc when is_binary(tag) -> MapSet.put(acc, {rel_path, tag})
-                    _, acc -> acc
-                  end)
+        collect_old_tag_map_keys(base_tags, :base, prefixes, {MapSet.new(), paths})
 
-                {pkeys, MapSet.put(p_acc, rel_path)}
-
-              :error ->
-                {pkeys, p_acc}
-            end
-
-          _, acc ->
-            acc
-        end)
+      {parent_keys, paths} =
+        collect_old_tag_map_keys(raw_tags, :raw, prefixes, {parent_keys, paths})
 
       {increment_owners(owners, parent_keys), paths}
     end)
   end
 
-  defp old_hmac_parent_counts(_old_l, _old_prefix, _base_tags), do: {%{}, MapSet.new()}
+  defp old_hmac_parent_counts(_old_l, _old_prefix, _base_tags, _raw_tags),
+    do: {%{}, MapSet.new()}
+
+  defp collect_old_tag_map_keys(tag_map, kind, prefixes, init) do
+    Enum.reduce(tag_map, init, fn
+      {path, child_tags}, {pkeys, p_acc} when is_list(child_tags) ->
+        case relative_child_path(path, prefixes) do
+          {:ok, rel_path} ->
+            pkeys =
+              Enum.reduce(child_tags, pkeys, fn
+                tag, acc when is_binary(tag) -> MapSet.put(acc, {kind, rel_path, tag})
+                _, acc -> acc
+              end)
+
+            {pkeys, MapSet.put(p_acc, rel_path)}
+
+          :error ->
+            {pkeys, p_acc}
+        end
+
+      _, acc ->
+        acc
+    end)
+  end
 
   defp new_hmac_parent_counts(new_l, raw_l, rel_paths, salt)
        when is_binary(salt) and is_list(new_l) and is_list(raw_l) and
@@ -197,16 +248,20 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
             new_child = map_path_get(new_item, rel_path)
             raw_child = map_path_get(raw_item, rel_path)
 
-            case RowDigest.tag_list(raw_child, new_child, salt) do
-              new_tags when is_list(new_tags) ->
-                Enum.reduce(new_tags, pkeys, fn
-                  tag, acc when is_binary(tag) -> MapSet.put(acc, {rel_path, tag})
-                  _, acc -> acc
-                end)
+            pkeys =
+              add_new_child_keys(
+                pkeys,
+                RowDigest.tag_list(raw_child, new_child, salt),
+                :base,
+                rel_path
+              )
 
-              _ ->
-                pkeys
-            end
+            add_new_child_keys(
+              pkeys,
+              restricted_raw_child_tags(raw_child, new_child, salt),
+              :raw,
+              rel_path
+            )
           end)
 
         increment_owners(owners, parent_keys)
@@ -215,6 +270,15 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
   end
 
   defp new_hmac_parent_counts(_new_l, _raw_l, _rel_paths, _salt), do: %{}
+
+  defp add_new_child_keys(pkeys, tags, kind, rel_path) when is_list(tags) do
+    Enum.reduce(tags, pkeys, fn
+      tag, acc when is_binary(tag) -> MapSet.put(acc, {kind, rel_path, tag})
+      _, acc -> acc
+    end)
+  end
+
+  defp add_new_child_keys(pkeys, _tags, _kind, _rel_path), do: pkeys
 
   defp visible_child_parent_counts(list) when is_list(list) do
     Enum.reduce(list, %{}, fn item, owners ->
@@ -270,10 +334,18 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
         _ -> nil
       end
 
+    old_raw = list_at(is_map(tags) && get_in(tags, [:raw_tags, old_prefix]), old_bi)
+
+    new_raw =
+      if is_binary(salt) and is_map(raw_item), do: RowDigest.raw_tag_item(raw_item, salt)
+
     has_restricted? =
       is_binary(old_full) or is_binary(old_rest) or is_binary(new_full) or is_binary(new_rest)
 
-    full_match? = is_binary(old_full) and old_full == new_full
+    full_match? =
+      (is_binary(old_full) and old_full == new_full) or
+        (is_binary(old_raw) and old_raw == new_raw)
+
     has_restricted? and not full_match?
   end
 
@@ -314,22 +386,30 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
          new_item,
          raw_item,
          rel_path,
+         kind,
          salt,
          {old_owners, new_owners}
        )
-       when is_binary(salt) and is_map(raw_item) do
+       when old_non_nil != [] and is_binary(salt) and is_map(raw_item) do
     new_child = map_path_get(new_item, rel_path)
     raw_child = map_path_get(raw_item, rel_path)
 
-    case RowDigest.tag_list(raw_child, new_child, salt) do
-      new_tags when is_list(new_tags) ->
+    new_tags =
+      case kind do
+        :base -> RowDigest.tag_list(raw_child, new_child, salt)
+        :raw -> restricted_raw_child_tags(raw_child, new_child, salt)
+      end
+
+    case new_tags do
+      list when is_list(list) ->
         unique? = fn tag ->
-          Map.get(old_owners, {rel_path, tag}) == 1 and Map.get(new_owners, {rel_path, tag}) == 1
+          Map.get(old_owners, {kind, rel_path, tag}) == 1 and
+            Map.get(new_owners, {kind, rel_path, tag}) == 1
         end
 
         multiset_overlap(
           Enum.filter(old_non_nil, unique?),
-          Enum.filter(new_tags, &(is_binary(&1) and unique?.(&1)))
+          Enum.filter(list, &(is_binary(&1) and unique?.(&1)))
         )
 
       _ ->
@@ -337,7 +417,22 @@ defmodule BarkparkWeb.Studio.Desk.ViewerRestore.RowChildSubset do
     end
   end
 
-  defp child_hmac_overlap(_old_non_nil, _new_item, _raw_item, _rel_path, _salt, _owners), do: 0
+  defp child_hmac_overlap(_old_non_nil, _new_item, _raw_item, _rel_path, _kind, _salt, _owners),
+    do: 0
+
+  # Only child rows that actually carry hidden/restricted fields under the
+  # current viewer may contribute `:raw` child HMAC evidence; purely public
+  # child rows must stay subject to `restricted_tag_mismatch?/5` fail-closed
+  # checks (P2 #36c).
+  defp restricted_raw_child_tags(raw_child, new_child, salt)
+       when is_list(raw_child) and is_list(new_child) and length(raw_child) == length(new_child) do
+    Enum.zip_with(raw_child, new_child, fn r_item, n_item ->
+      if is_binary(RowDigest.tag_item(r_item, n_item, salt)),
+        do: RowDigest.raw_tag_item(r_item, salt)
+    end)
+  end
+
+  defp restricted_raw_child_tags(_raw_child, _new_child, _salt), do: nil
 
   defp map_path_get(val, []), do: val
   defp map_path_get(%{} = map, [k | rest]), do: map_path_get(Map.get(map, k), rest)

@@ -106,6 +106,8 @@ defmodule BarkparkWeb.Studio.Caps do
   import Phoenix.LiveView, only: [attach_hook: 4, put_flash: 3]
   import Ecto.Query, only: [from: 2]
 
+  use Gettext, backend: BarkparkWeb.Gettext
+
   require Logger
 
   alias Barkpark.Access
@@ -113,6 +115,8 @@ defmodule BarkparkWeb.Studio.Caps do
   alias Barkpark.Content
   alias Barkpark.Repo
   alias Barkpark.Tenancy
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.DeskLive
 
   # ── event classification (default-DENY: unclassified ⇒ :deny) ───────────────
 
@@ -164,6 +168,7 @@ defmodule BarkparkWeb.Studio.Caps do
   # navbar's switcher (`Desk.ScopeSwitch`), the `scope-menu-*` / `scope-open`
   # pair's twins: they list the principal's own membership places and go to
   # one after the same reachability gate, and they write nothing.
+  @desk_comment_reads ~w(desk-comments-status desk-comments-focus)
   @safe_events ~w(
     select select-group select-desk select-pane expand-pane desk-leave-stay desk-leave-go studio-leave
     switch-workspace switch-project switch-dataset toggle-create
@@ -185,7 +190,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-toggle-edit bulk-clear shares-close item-share-close
     airdrop-close airdrop-suggest
     access-open access-close desk-schedule-close
-  )
+  ) ++ @desk_comment_reads
 
   # Held-capability share flows — the handler + Access.mint/2 re-check
   # no-escalation, so the gate only requires the caller be able to read here.
@@ -231,6 +236,7 @@ defmodule BarkparkWeb.Studio.Caps do
   # Mutations — every event that writes persisted state. Everything NOT listed
   # in a set above ALSO falls here-or-stricter via the :deny default, so a new
   # unclassified event fails closed (require admin) until explicitly classified.
+  @desk_comment_mutations ~w(desk-comment-post desk-comment-state)
   @write_events ~w(
     create-workspace create-project new-document save slug-generate autosave
     array_op
@@ -247,8 +253,7 @@ defmodule BarkparkWeb.Studio.Caps do
     pt-def-open pt-def-insert pt-inline-open pt-inline-insert object-dialog-remove
     sidebar-description-change sidebar-label-add
     paper-insert-master paper-detach-master paper-pin-master
-    desk-comment-post
-  )
+  ) ++ @desk_comment_mutations
 
   @doc """
   Classify a Studio `phx` event into its required-capability tier. DEFAULT-DENY:
@@ -269,6 +274,14 @@ defmodule BarkparkWeb.Studio.Caps do
   end
 
   def classify(_), do: :deny
+
+  @doc "Classifies an event on the mounted surface."
+  def classify(event, %{view: DeskLive}), do: classify(event)
+
+  def classify(event, _socket) when event in @desk_comment_reads or event == "desk-comment-state",
+    do: :deny
+
+  def classify(event, _socket), do: classify(event)
 
   # ── capability derivation ───────────────────────────────────────────────────
 
@@ -384,6 +397,22 @@ defmodule BarkparkWeb.Studio.Caps do
   """
   @spec derive_from_assigns(map()) :: %{read: boolean, write: boolean, admin: boolean}
   def derive_from_assigns(assigns) when is_map(assigns) do
+    assigns |> derive_from_assigns(:with_memberships) |> elem(0)
+  end
+
+  @doc """
+  Like `derive_from_assigns/1`, also returning the `{principal, membership}`
+  snapshot loaded for this decision so callers such as `ViewerClamp.viewer/1`
+  can build a consistent `CallerContext` from the same seat read without a
+  second membership query (avoiding a TOCTOU mismatch during live seat
+  promotion/demotion).
+  """
+  @spec derive_with_memberships(map()) :: {map(), [{term(), map() | nil}]}
+  def derive_with_memberships(assigns) when is_map(assigns) do
+    derive_from_assigns(assigns, :with_memberships)
+  end
+
+  defp derive_from_assigns(assigns, :with_memberships) do
     ws = Map.get(assigns, :current_workspace)
     ws_id = ws && Map.get(ws, :id)
 
@@ -428,8 +457,10 @@ defmodule BarkparkWeb.Studio.Caps do
     # the pre-#16586 tree: zero callers; this loop is the first). Deleting it
     # because "nothing produces a crossed pair" removes the only thing that
     # makes that still true. Added on lead-studio-10's review.
+    memberships = load_memberships(principals, ws_id)
+
     seats =
-      for {principal, membership} <- load_memberships(principals, ws_id),
+      for {principal, membership} <- memberships,
           do: Tenancy.Auth.seat_capabilities(principal, membership, ws_id)
 
     member = fn action -> Enum.any?(seats, & &1[action]) end
@@ -438,13 +469,15 @@ defmodule BarkparkWeb.Studio.Caps do
       is_map(desk) and Enum.any?(grants, &(Access.admits_desk?(&1, action, desk) == true))
     end
 
-    %{
+    caps = %{
       read: member.(:read) or granted.(:read),
       write: member.(:write) or granted.(:write),
       # NEVER unioned with `granted` — a grant confers working access, not
       # tenant control (see the module doc's seat-authority section).
       admin: member.(:admin)
     }
+
+    {caps, memberships}
   end
 
   @doc """
@@ -713,7 +746,7 @@ defmodule BarkparkWeb.Studio.Caps do
   end
 
   defp gate(event, params, socket) do
-    case classify(event) do
+    case classify(event, socket) do
       tier when tier in [:none, :read] ->
         {:cont, socket}
 
@@ -731,7 +764,7 @@ defmodule BarkparkWeb.Studio.Caps do
         cond do
           write_capable?(socket.assigns, derive(socket)) -> {:cont, socket}
           reader_write_allowed?(event, params, socket.assigns) -> {:cont, socket}
-          true -> {:halt, deny(socket)}
+          true -> {:halt, deny(event, socket)}
         end
 
       # :publish — everything :write needs, and a seat that may publish. A
@@ -742,14 +775,14 @@ defmodule BarkparkWeb.Studio.Caps do
         cond do
           write_capable?(socket.assigns, derive(socket)) ->
             if publish_refused?(socket.assigns),
-              do: {:halt, deny_publish(socket)},
+              do: {:halt, deny_publish(event, socket)},
               else: {:cont, socket}
 
           reader_write_allowed?(event, params, socket.assigns) ->
             {:cont, socket}
 
           true ->
-            {:halt, deny(socket)}
+            {:halt, deny(event, socket)}
         end
 
       # :admin and :deny (default) both require admin, enforced on ALL sockets.
@@ -757,7 +790,7 @@ defmodule BarkparkWeb.Studio.Caps do
         if derive(socket).admin do
           {:cont, socket}
         else
-          {:halt, deny(socket)}
+          {:halt, deny(event, socket)}
         end
     end
   rescue
@@ -769,7 +802,8 @@ defmodule BarkparkWeb.Studio.Caps do
       {:halt, deny_store_unavailable(event, socket)}
 
     error in [Ecto.QueryError] ->
-      if event in ["bulk-publish", "bulk-unpublish"] do
+      if event in ["bulk-publish", "bulk-unpublish"] or
+           (socket.view == DeskLive and event in @desk_comment_mutations) do
         Logger.warning(
           "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
         )
@@ -785,16 +819,26 @@ defmodule BarkparkWeb.Studio.Caps do
     if Map.has_key?(socket.assigns, :desk_bulk) do
       BarkparkWeb.Studio.Desk.Bulk.store_unavailable(socket, event)
     else
-      deny_unavailable(socket)
+      deny_unavailable(event, socket)
     end
   end
 
-  defp deny_store_unavailable(_event, socket), do: deny_unavailable(socket)
+  defp deny_store_unavailable(event, socket), do: deny_unavailable(event, socket)
 
-  defp deny(socket),
-    do: put_flash(socket, :error, "You don't have access to do that.")
+  defp deny(event, %{view: DeskLive} = socket),
+    do: refusal_notice(event, socket, gettext("You don't have access to do that."))
 
-  defp deny_unavailable(socket),
+  defp deny(_event, socket), do: put_flash(socket, :error, "You don't have access to do that.")
+
+  defp deny_unavailable(event, %{view: DeskLive} = socket),
+    do:
+      refusal_notice(
+        event,
+        socket,
+        pgettext("desk access", "Could not verify access right now. Retry in a moment.")
+      )
+
+  defp deny_unavailable(_event, socket),
     do:
       put_flash(
         socket,
@@ -805,16 +849,22 @@ defmodule BarkparkWeb.Studio.Caps do
         )
       )
 
-  defp deny_publish(socket),
+  defp deny_publish(event, socket),
     do:
-      put_flash(
+      refusal_notice(
+        event,
         socket,
-        :error,
-        Gettext.gettext(
-          BarkparkWeb.Gettext,
+        gettext(
           "Your role can edit drafts but cannot publish, unpublish or delete published documents. Ask a workspace admin."
         )
       )
+
+  @doc "Shows the reason a Studio event was refused."
+  def refusal_notice(event, %{view: DeskLive} = socket, message)
+      when event in @desk_comment_mutations,
+      do: CommentsPanel.warning(socket, message)
+
+  def refusal_notice(_event, socket, message), do: put_flash(socket, :error, message)
 
   @doc """
   True when the socket acts through a draft-only seat (`contributor`) in its

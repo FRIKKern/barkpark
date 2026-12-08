@@ -73,11 +73,10 @@ defmodule BarkparkWeb.Studio.Desk.DocStatus do
   def chips(assigns) do
     ~H"""
     <style>
-      .dk button.dk-chip { font: inherit; font-size: 13px; font-weight: 500; border: 0; background: var(--dk-bg); cursor: pointer; }
-      .dk button.dk-chip:hover { box-shadow: inset 0 0 0 1px var(--dk-line-strong); }
+      .dk button.dk-chip { font: inherit; font-size: 13px; font-weight: 500; border: 0; background: var(--bark-base-background); cursor: pointer; }
+      .dk button.dk-chip:hover { box-shadow: inset 0 0 0 1px var(--bark-base-input); }
       @media (max-width: 768px) and (pointer: coarse) {
-        .dk button.dk-chip, .dk button.dk-chip:hover, .dk button.dk-chip[data-active] { border-style: solid; border-color: transparent; border-width: 10px 0; border-radius: 12.5px / 22.5px; background-clip: padding-box; }
-        .dk button.dk-chip:focus-visible { outline: none; box-shadow: inset 0 0 0 1px var(--dk-focus-ring); }
+        .dk button.dk-chip, .dk button.dk-chip:hover, .dk button.dk-chip[data-active] { border-style: solid; border-color: transparent; border-width: 10px 0; border-radius: 0; background-clip: padding-box; }
       }
       @media (max-width: 480px) and (pointer: coarse) {
         .dk .dk-chips .dk-chip { box-sizing: border-box; flex: 0 1 auto; width: 44px; min-width: 0; padding-left: 6px; padding-right: 6px; gap: 6px; }

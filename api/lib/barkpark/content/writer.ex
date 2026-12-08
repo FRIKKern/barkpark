@@ -22,6 +22,7 @@ defmodule Barkpark.Content.Writer do
     Document,
     DraftId,
     Encryption,
+    Envelope,
     LabelSpine,
     Labels,
     SchemaDefinition,
@@ -38,6 +39,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.LinkHrefFence
+  alias Barkpark.Content.Writer.CreateDestination
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
 
@@ -485,6 +487,8 @@ defmodule Barkpark.Content.Writer do
   `%Document{}` (its `id` is the existing draft row's id when one exists, else
   nil). No revision, event, audit row or `:after_save` hook.
 
+  With `:insert_only`, an existing draft returns a `:draft_twin_exists` error.
+
   The mutate door's direct publish (`{"createOrReplace": doc, "publish": true}`)
   hands this to `Lifecycle.publish_built_draft/4`, so a document lands on its
   published row in one row write instead of a draft insert, a publish and a
@@ -712,19 +716,6 @@ defmodule Barkpark.Content.Writer do
   defp do_create_document!(type, attrs, dataset, doc_id, opts) do
     ctx = WriteScope.build_ctx(opts)
 
-    # Scope the prev-doc lookup to the writer's workspace/project. An UNSCOPED
-    # lookup here would resolve (and then UPDATE/overwrite) another workspace's
-    # row that happens to share the (doc_id, type, dataset) leaf — the inner
-    # half of the B3 mutate leak. Scoped, a same-id write from a different
-    # workspace sees no prev_doc and falls through to an insert of its own row.
-    inject_write_fault!(:prev_doc_lookup)
-
-    prev_doc =
-      case Content.get_document(doc_id, type, dataset, opts) do
-        {:ok, d} -> d
-        _ -> nil
-      end
-
     # Transition gate first (the Tasks plugin's first pre-write fence,
     # `Tasks.ChangeGuards.transition_legal/6`: a side-effect-free refusal,
     # before dedup and :before_save), then the find-or-create gate (task-obsession layer 1): a
@@ -745,13 +736,17 @@ defmodule Barkpark.Content.Writer do
     # required, born adjudicated, surface declared, find-or-create dedup) keep
     # the order they had when this chain named them. With plugins off the list
     # is empty and this step is `:ok`.
-    with :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
+    inject_write_fault!(:prev_doc_lookup)
+
+    with {:ok, prev_doc} <-
+           CreateDestination.previous_document(type, attrs, dataset, doc_id, opts),
+         :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
       create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts)
     end
   end
 
   defp create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts) do
-    exclusive = Keyword.get(opts, :exclusive, false)
+    exclusive = opts[:exclusive] in [true, :clone]
     # THE CREATOR STAMP (task-aa3502ad7645afbd). Server-set, here, so the
     # `:before_save` payload below already carries it. See
     # `stamp_task_creator/6`.
@@ -869,9 +864,8 @@ defmodule Barkpark.Content.Writer do
                   |> Ecto.Changeset.apply_action(:insert)
                 else
                   Broadcast.write_atomically(fn ->
-                    %Document{}
-                    |> Document.changeset(enc_attrs)
-                    |> Repo.insert()
+                    enc_attrs
+                    |> CreateDestination.insert(type, dataset, doc_id, opts)
                     |> Broadcast.tap_broadcast(
                       dataset,
                       type,
@@ -888,25 +882,13 @@ defmodule Barkpark.Content.Writer do
 
         # The other order of the same race: both found the id free and both inserted;
         # the later insert met the earlier one in the unique index.
-        result = if exclusive, do: taken_is_conflict(result), else: result
+        result = if exclusive, do: InsertOnly.conflict_on_duplicate(result), else: result
 
         if Keyword.get(opts, :build_only),
           do: result,
           else: finish_deferred_after_save(result, payload)
     end
   end
-
-  defp taken_is_conflict({:error, %Ecto.Changeset{errors: errors}} = error) do
-    case Keyword.get(errors, :doc_id) do
-      {_, meta} ->
-        if Keyword.get(meta, :constraint) == :unique, do: {:error, :conflict}, else: error
-
-      _ ->
-        error
-    end
-  end
-
-  defp taken_is_conflict(result), do: result
 
   @doc false
   def finish_deferred_after_save(result, payload) when is_map(payload) do
@@ -918,9 +900,9 @@ defmodule Barkpark.Content.Writer do
   @doc """
   Clone a document into a fresh draft. Copies `title` (with " (copy)"
   suffix) and the full `content` map verbatim, assigns a new id (`:doc_id`,
-  else `generate_id/1`'s), and inserts via `create_document/3` so the draft
+  else `generate_id/1`'s), and inserts via `create_document/4` so the draft
   prefix, status, and PubSub broadcast all go through the canonical write path.
-  Returns `{:ok, new_doc}` or `{:error, changeset}`. Used by "Duplicate".
+  An existing draft or published row with that identity returns `{:error, :conflict}`.
 
   `:title_suffix` (task-141c0bba8070ef02) replaces the English `" (copy)"`
   with the caller's own (the Studio passes it in the workspace language). A
@@ -932,22 +914,24 @@ defmodule Barkpark.Content.Writer do
           {:ok, Document.t()} | {:error, term()}
   def clone_document(doc, type, dataset, opts \\ [])
       when is_map(doc) and is_binary(type) and is_binary(dataset) do
-    {suffix, opts} = Keyword.pop(opts, :title_suffix)
-    {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
-    {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
-    src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
+    with {:ok, opts} <- CreateDestination.resolve_project_scope(opts) do
+      {suffix, opts} = Keyword.pop(opts, :title_suffix)
+      {new_id, opts} = Keyword.pop_lazy(opts, :doc_id, fn -> generate_id(type) end)
+      {src_title, new_title} = copy_title(Map.get(doc, :title), suffix)
+      src_content = doc |> clone_content(type, dataset) |> retitle_copy(src_title, new_title)
 
-    create_document(
-      type,
-      %{
-        "doc_id" => new_id,
-        "title" => new_title,
-        "status" => "draft",
-        "content" => src_content
-      },
-      dataset,
-      opts
-    )
+      create_document(
+        type,
+        %{
+          "doc_id" => new_id,
+          "title" => new_title,
+          "status" => "draft",
+          "content" => src_content
+        },
+        dataset,
+        Keyword.put(opts, :exclusive, :clone)
+      )
+    end
   end
 
   defp copy_title(title, nil) do
@@ -1356,7 +1340,8 @@ defmodule Barkpark.Content.Writer do
     # refused dataset resolution errors out here, never a silent NULL stamp.
     # The stamp stays BEFORE Sheets.hydrate_sheet_embed_snapshots and the
     # body_html render path (both read the stamped scope keys).
-    with :ok <- refuse_non_map_block_elements(attrs, opts),
+    with :ok <- refuse_repeated_draft_prefix(raw_id),
+         :ok <- refuse_non_map_block_elements(attrs, opts),
          {:ok, attrs} <- WriteScope.put_scope_attrs(attrs, opts),
          attrs =
            attrs
@@ -2182,15 +2167,14 @@ defmodule Barkpark.Content.Writer do
 
   # ── Envelope coercion + id/rev generation ─────────────────────────────────
 
-  @reserved_in ~w(_id _type _rev _draft _publishedId _createdAt _updatedAt doc_id type dataset rev title status content)
-  @derived_on_read ~w(_draft _publishedId _createdAt _updatedAt)
+  @reserved_in Envelope.reserved_keys() ++ ~w(doc_id type dataset rev title status content)
 
   @doc false
   def from_envelope(attrs, own_status? \\ false) do
     cond do
       # Legacy shape: honor a Sanity "_id" with no "doc_id"; drop what a read derives.
       Map.has_key?(attrs, "content") and is_map(Map.get(attrs, "content")) ->
-        attrs = Map.update!(attrs, "content", &Map.drop(&1, @derived_on_read))
+        attrs = Envelope.drop_reserved_from_content(attrs)
 
         case {Map.get(attrs, "doc_id"), Map.get(attrs, "_id")} do
           {nil, id} when is_binary(id) and id != "" -> Map.put(attrs, "doc_id", id)
@@ -2362,18 +2346,14 @@ defmodule Barkpark.Content.Writer do
   @doc false
   def refuse_bare_id(attrs, door)
 
-  def refuse_bare_id(%{} = attrs, :create) do
-    if Map.has_key?(attrs, "id") do
-      {:error,
-       bare_id_changeset(
-         "`id` is not the document id here — this envelope keys the document as `_id`, " <>
-           "and a bare top-level `id` is folded INTO content as an ordinary field while the " <>
-           "row gets a GENERATED id. Send `_id` to choose the address, or move `id` inside a " <>
-           "`content` map if you really meant a content field named `id`."
-       )}
-    else
-      :ok
-    end
+  def refuse_bare_id(%{"id" => _}, :create) do
+    {:error,
+     bare_id_changeset(
+       "`id` is not the document id here — this envelope keys the document as `_id`, " <>
+         "and a bare top-level `id` is folded INTO content as an ordinary field while the " <>
+         "row gets a GENERATED id. Send `_id` to choose the address, or move `id` inside a " <>
+         "`content` map if you really meant a content field named `id`."
+     )}
   end
 
   # A patch addresses the document by the op's own `id`, and `set` /
@@ -2382,21 +2362,23 @@ defmodule Barkpark.Content.Writer do
   # arm's `protected` list) and `id` was silently STORED; both moved nothing and
   # both said nothing. `unset` is deliberately not guarded: `unset: ["id"]` is
   # how a caller removes a junk key an unpatched writer already stored.
-  def refuse_bare_id(%{} = fields, :patch) do
-    case Enum.filter(~w(id _id), &Map.has_key?(fields, &1)) do
-      [] ->
-        :ok
+  def refuse_bare_id(%{"id" => _}, :patch) do
+    {:error,
+     bare_id_changeset(
+       "`id` is not the document id here — a patch addresses the document by the op's " <>
+         "own `id`, and `set`/`setIfMissing` fields are merged INTO content, so `id` " <>
+         "would move nothing. Drop it (a create/createOrReplace carrying a nested `content` " <>
+         "map is the way to store a content field named `id`); `unset: [\"id\"]` " <>
+         "deletes such a key if an older writer already stored one."
+     )}
+  end
 
-      [key | _] ->
-        {:error,
-         bare_id_changeset(
-           "`#{key}` is not the document id here — a patch addresses the document by the op's " <>
-             "own `id`, and `set`/`setIfMissing` fields are merged INTO content, so `#{key}` " <>
-             "would move nothing. Drop it (a create/createOrReplace carrying a nested `content` " <>
-             "map is the way to store a content field named `#{key}`); `unset: [\"#{key}\"]` " <>
-             "deletes such a key if an older writer already stored one."
-         )}
-    end
+  def refuse_bare_id(%{"_id" => _}, :patch) do
+    {:error,
+     bare_id_changeset(
+       "`_id` is not the document id here. A patch addresses the document by the op's " <>
+         "own `id`. The envelope reserves `_id`."
+     )}
   end
 
   # Malformed op payloads (a non-map `setIfMissing`, say) are ignored rather
@@ -2417,28 +2399,26 @@ defmodule Barkpark.Content.Writer do
   # see `Errors.build/1`'s `versions_id_not_supported` clause.
   @doc false
   def refuse_versions_id(attrs) do
-    # Checked BEFORE `from_envelope/2` runs (that call sits inside
-    # `do_create_document_from_attrs/4`, after every gate in the `with`
-    # chain `admitted_create_document/4` runs first) — so a caller's
-    # Sanity-style `"_id"` has not been promoted to `"doc_id"` yet. Read
-    # both, `doc_id` first, matching `from_envelope/2`'s own precedence for
-    # the shape it is about to apply.
+    # Match the ID precedence of the nested and flat envelopes.
     id =
-      Map.get(attrs, "doc_id") || Map.get(attrs, :doc_id) ||
-        Map.get(attrs, "_id") || Map.get(attrs, :_id)
+      if is_map(attrs["content"]),
+        do: attrs["doc_id"] || attrs["_id"] || attrs[:doc_id],
+        else: attrs["_id"] || attrs["doc_id"]
 
-    case id do
-      id when is_binary(id) ->
-        if String.starts_with?(DraftId.published_id(id), "versions.") do
-          {:error, {:versions_id_not_supported, id}}
-        else
-          :ok
-        end
-
-      _ ->
-        :ok
+    with :ok <- refuse_repeated_draft_prefix(id) do
+      if is_binary(id) && String.starts_with?(DraftId.published_id(id), "versions."),
+        do: {:error, {:versions_id_not_supported, id}},
+        else: :ok
     end
   end
+
+  @doc false
+  def refuse_repeated_draft_prefix("drafts.drafts." <> _) do
+    changeset = Ecto.Changeset.change(%Document{})
+    {:error, Ecto.Changeset.add_error(changeset, :doc_id, "use a single drafts. prefix")}
+  end
+
+  def refuse_repeated_draft_prefix(_), do: :ok
 
   # Same `validation_failed` / `unknown_fields` envelope the orphan-key refusal
   # uses, so a machine consumer keys on one field for both routing refusals.

@@ -83,7 +83,7 @@ defmodule Barkpark.Content.Revisions do
 
   alias Barkpark.Repo
   alias Barkpark.Content
-  alias Barkpark.Content.{InsertOnly, Revision}
+  alias Barkpark.Content.{InsertOnly, Revision, Writer}
   alias Barkpark.Content.Papers.PushRevision
 
   import Barkpark.Content.Scope,
@@ -496,7 +496,10 @@ defmodule Barkpark.Content.Revisions do
       # It puts back what was stored: the link-href fence does not re-check
       # it (`LinkHrefFence`, task-b923a915151d2038 r2).
       opts = Keyword.put(opts, :restore_revision, true)
-      Content.upsert_document(type, attrs, dataset, write_opts(opts))
+
+      type
+      |> Content.upsert_document(attrs, dataset, write_opts(opts))
+      |> InsertOnly.conflict_on_duplicate()
     end
   end
 
@@ -516,6 +519,7 @@ defmodule Barkpark.Content.Revisions do
     with {:ok, rev} <- get_revision(revision_id, dataset, opts),
          :ok <- assert_revision_dataset(rev, dataset),
          :ok <- assert_revision_type(rev, type),
+         :ok <- Writer.refuse_repeated_draft_prefix(rev.doc_id),
          :ok <- assert_current_rev(rev.doc_id, type, dataset, opts),
          do: {:ok, rev}
   end

@@ -326,7 +326,7 @@ async function decodeErrorAndThrow(
 
   // 409 conflict without precondition — create of existing id, etc.
   if (status === 409 || code === 'conflict') {
-    throw new BarkparkConflictError(message, base)
+    throw new BarkparkConflictError(message, { ...base, body: parsed })
   }
 
   // 404 not_found

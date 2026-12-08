@@ -155,6 +155,38 @@ defmodule BarkparkWeb.Studio.DeskPublishedViewTest do
     assert title_value(view, @form) == "Pub title"
   end
 
+  test "a keyless press reloads the URL of the published perspective", c do
+    id = doc!(c, %{"title" => "Pub title"}, %{"title" => "Draft title"})
+    draft_id = Content.draft_id(id)
+    before = {row(c.type, id), row(c.type, draft_id)}
+
+    view = open(c, "#{c.type};#{id}")
+    path = "#{c.base}/#{c.type};#{id}?perspective=published"
+
+    view
+    |> element(~s(#{@pane} .pane-header button.dk-chip[aria-pressed]), "Published")
+    |> render_click()
+
+    assert_patch(view, path)
+    assert has_element?(view, @form)
+
+    assert {:error, {:redirect, %{to: to}}} = render_click(view, "confirm-unpublish", %{})
+    assert {row(c.type, id), row(c.type, draft_id)} == before
+    assert to == path
+  end
+
+  test "a keyless press at a path beginning with // is refused", c do
+    id = doc!(c, %{"title" => "Pub title"}, %{"title" => "Draft title"})
+    draft_id = Content.draft_id(id)
+    before = {row(c.type, id), row(c.type, draft_id)}
+
+    base = BarkparkWeb.Endpoint.url() <> "/" <> c.base
+    view = open(%{c | base: base}, "#{c.type};#{id}")
+
+    assert is_binary(render_click(view, "publish", %{}))
+    assert {row(c.type, id), row(c.type, draft_id)} == before
+  end
+
   test "Unpublish keeps the form, empty and read-only, says Unpublished just now, and keeps the draft as stored",
        c do
     id =

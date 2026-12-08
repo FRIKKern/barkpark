@@ -478,7 +478,7 @@ defmodule Barkpark.Content.ValidationFindingsTest do
                  list_not_unique number_too_small number_too_large not_a_number
                  number_not_positive number_not_negative number_not_greater_than
                  number_not_less_than number_too_precise
-                 string_too_short string_too_long portable_text_not_portabledoc custom
+                 string_too_short string_too_long portable_text_not_portabledoc custom json_schema
                  string_wrong_length list_wrong_length string_not_uppercase string_not_lowercase
                  cross_validation unknown_desk_icon unknown_desk_preset
                  pt_shape pt_type_missing pt_key_missing pt_key_duplicate pt_span_text

@@ -88,6 +88,14 @@ defmodule BarkparkWeb.StudioRedirectPathShapeTest do
                "/w/#{ws.slug}/p/#{project.slug}/d/#{@dataset}/studio/post/p1"
     end
 
+    test "flat studio rejects an unsafe path before the scoped hop", %{conn: conn} do
+      TenancyFixtures.ensure_default_scope!()
+
+      conn = get(conn, "/studio/#{@dataset}/%5Cexample?classic=1")
+
+      assert redirected_to(conn, 302) == "/login"
+    end
+
     test "flat studio with no tail redirects to the scoped root", %{conn: conn} do
       {ws, project} = TenancyFixtures.ensure_default_scope!()
 

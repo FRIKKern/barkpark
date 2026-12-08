@@ -29,7 +29,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
     * `BarkparkWeb.Studio.Desk.EditorHost`  the active document's editor
     * `BarkparkWeb.Studio.Desk.LiveRefresh` someone else saved
     * `BarkparkWeb.Studio.Desk.Style`       the desk's CSS
-    * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's look (TanStack's)
+    * `BarkparkWeb.Studio.Desk.DocStyle`    the document pane's BarkUI styles
   """
 
   require Logger
@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias Barkpark.Structure
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.Bulk
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.DocClip
   alias BarkparkWeb.Studio.Desk.DocFrame
   alias BarkparkWeb.Studio.Desk.DocUndo
@@ -72,6 +73,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
   alias BarkparkWeb.Studio.Desk.Tree
   alias BarkparkWeb.Studio.Desk.Vision
   alias BarkparkWeb.Studio.Desk.VisionListen
+  alias BarkparkWeb.Studio.Desk.VisionSaved
   alias BarkparkWeb.Studio.Desk.WhoMenu
   alias BarkparkWeb.Studio.StructureCopy
   alias BarkparkWeb.Studio.StudioLive.Handlers.ArrayItems
@@ -216,7 +218,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
            desk_tool: :vision,
            page_title: gettext("Vision"),
            vision_datasets: Vision.datasets(socket.assigns)
-         )}
+         )
+         |> then(&assign(&1, vision_saved: VisionSaved.mount(&1)))}
 
       true ->
         follow(params, uri, socket)
@@ -292,6 +295,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     titles = Map.take(socket.assigns.titles, keep_ids)
     last = List.last(views)
+
+    comments_opened? =
+      CommentsPanel.open?(last.pane) and
+        !CommentsPanel.open?(List.last(socket.assigns[:chain] || []))
+
     # Following a hit (or any link) puts the search away. The Inspect dialog
     # is open while the URL says so (`inspect=on` on the last document, as
     # Sanity's), so Back after closing it opens it again.
@@ -335,6 +343,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
         desk_uri: uri,
         desk_tool: nil,
         vision_datasets: [],
+        vision_saved: nil,
         titles: titles,
         doc_titles: if(drop_writer_state?, do: %{}, else: socket.assigns.doc_titles),
         warm: if(drop_writer_state?, do: %{}, else: socket.assigns.warm),
@@ -394,7 +403,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
           socket
       end
 
-    socket = socket |> EditorHost.follow(panes, dataset) |> left(socket.assigns)
+    socket = socket |> EditorHost.follow(panes, dataset, comments_opened?) |> left(socket.assigns)
 
     # The pane's frame goes out with this patch; the editor follows in the
     # next message, so a click is answered before the document is loaded.
@@ -460,8 +469,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
     with true <- String.starts_with?(path, base <> "/"),
          true <- byte_size(path) - byte_size(base) <= @splat_max,
          splat = path |> String.replace_prefix(base <> "/", "") |> Text.text_only(),
-         chain =
-           splat |> Tree.parse(desk.root) |> Panes.with_perspective(Panes.perspective(href)),
+         perspective = Panes.perspective(href),
+         chain = splat |> Tree.parse(desk.root) |> Panes.with_perspective(perspective),
          last = List.last(chain),
          # A list in the sort its pane will read in: the pane takes this read.
          sort = ListMenu.kept(socket.assigns.list_sorts, desk.menus, last[:type]),
@@ -694,6 +703,14 @@ defmodule BarkparkWeb.Studio.DeskLive do
   def handle_event("desk-comment-post" = event, params, socket),
     do: FieldComments.handle_event(event, params, socket)
 
+  # The Comments inspector: its Open / Resolved, the field a count opened
+  # it at, and a thread's Resolve and Re-open (`CommentsPanel`).
+  def handle_event("desk-comments-" <> _ = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
+
+  def handle_event("desk-comment-state" = event, params, socket),
+    do: CommentsPanel.handle_event(event, params, socket)
+
   # The header menu's Copy document and Paste document (`DocClip`).
   def handle_event("desk-doc-" <> _ = event, params, socket),
     do: DocClip.handle_event(event, params, socket)
@@ -745,6 +762,10 @@ defmodule BarkparkWeb.Studio.DeskLive do
   # Vision's Listen and its Stop (`VisionListen`).
   def handle_event("vision-listen-" <> _ = event, params, socket),
     do: VisionListen.handle_event(event, params, socket)
+
+  # Vision's saved queries (`VisionSaved`).
+  def handle_event("vision-saved-" <> _ = event, params, socket),
+    do: VisionSaved.handle_event(event, params, socket)
 
   # The rest is the editor's; a list's buttons (`array_op`) are a step of the
   # document's undo when they landed (`DocUndo`).
@@ -1003,10 +1024,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
   @impl true
   def render(assigns) do
     ~H"""
-    <Style.sheet />
+    <Style.sheet barkui_loaded?={assigns[:desk_chrome?] == true} />
     <DocStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavbarStyle.sheet />
-    <BarkparkWeb.Studio.Desk.NavDrawerStyle.sheet />
     <BarkparkWeb.Studio.Desk.VisionStyle.sheet :if={@desk_tool == :vision} />
     <BarkparkWeb.Studio.Desk.TasksStyle.sheet :if={@desk_tasks?} />
     <div
@@ -1083,6 +1102,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       class="pane-layout panes dk"
       id="desk-panes"
       data-testid="panes"
+      data-skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       role={if is_nil(@active), do: "main"}
       data-focus-mode={@desk_focus != nil}
       data-desk-expand={gettext("Expand %{title}", title: "%{title}")}
@@ -1116,6 +1136,11 @@ defmodule BarkparkWeb.Studio.DeskLive do
         dataset={@dataset}
         datasets={@vision_datasets}
         scope_prefix={@scope_prefix}
+      />
+      <VisionSaved.panel
+        :if={@desk_tool == :vision and @vision_saved}
+        saved={@vision_saved}
+        skin={Barkpark.Tenancy.workspace_theme(@current_workspace)}
       />
       <%!-- One loop, so the panes are in the page in chain order: the layout
             and the keys read that order. --%>
