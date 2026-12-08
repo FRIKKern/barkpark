@@ -5,7 +5,7 @@ defmodule BarkparkWeb.ScimUsersControllerTest do
   alias Barkpark.{Accounts, Auth, Repo, Scim, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Audit.Event
-  alias Barkpark.Tenancy.Membership
+  alias Barkpark.Tenancy.{AccessRequests, Membership}
   import Ecto.Query
 
   defp org_with_ws(slug) do
@@ -113,6 +113,39 @@ defmodule BarkparkWeb.ScimUsersControllerTest do
 
       # soft: the user row survives
       assert Accounts.get_user(user.id)
+    end
+
+    test "PATCH active:false closes pending requests only in the deprovisioned organization" do
+      %{token: token, ws: ws} = org_with_ws("request-soft")
+      %{ws: other} = org_with_ws("request-soft-other")
+      assert provision(token, "soft@request.com") |> json_response(201)
+      user = Accounts.get_user_by_email("soft@request.com")
+      assert {:ok, %{id: id}} = AccessRequests.request(user, ws.slug, nil, "admin")
+      assert {:ok, %{id: other_id}} = AccessRequests.request(user, other.slug, nil)
+
+      body = Jason.encode!(%{"active" => false})
+      assert scim(token) |> patch("/scim/v2/Users/#{user.id}", body) |> json_response(200)
+      refute Tenancy.Auth.membership(user.id, ws.id, :user)
+
+      assert AccessRequests.list_pending(ws.id) == []
+      assert {:error, :not_found} = AccessRequests.approve(ws.id, id, nil, nil)
+      assert [%{id: ^other_id}] = AccessRequests.list_pending(other.id)
+    end
+
+    test "DELETE preserves a pending request to join a workspace outside the organization" do
+      %{token: token, ws: ws} = org_with_ws("request-hard")
+      %{ws: other} = org_with_ws("request-hard-other")
+      assert provision(token, "hard@request.com") |> json_response(201)
+      user = Accounts.get_user_by_email("hard@request.com")
+      assert {:ok, %{id: id}} = AccessRequests.request(user, ws.slug, nil, "admin")
+      assert {:ok, %{id: other_id}} = AccessRequests.request(user, other.slug, nil)
+
+      assert scim(token) |> delete("/scim/v2/Users/#{user.id}") |> response(204)
+      refute Tenancy.Auth.membership(user.id, ws.id, :user)
+
+      assert [%{id: ^other_id}] = AccessRequests.list_pending(other.id)
+      assert AccessRequests.list_pending(ws.id) == []
+      assert {:error, :not_found} = AccessRequests.approve(ws.id, id, nil, nil)
     end
   end
 

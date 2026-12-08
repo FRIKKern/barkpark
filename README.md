@@ -2,14 +2,9 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/readme/wordmark-dark.svg">
-    <img src="docs/readme/wordmark-light.svg" width="644" alt="Barkpark">
+    <img src="docs/readme/wordmark-light.svg" width="760" alt="Barkpark">
   </picture>
 </h1>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/park-scene-dark.svg">
-  <img src="docs/readme/park-scene-light.svg" width="384" height="96" alt="Maske trots through a Nordic park and sits beside a rose.">
-</picture>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme/milestones-dark.svg">
@@ -124,7 +119,7 @@ Start with [the docs](docs/INDEX.md), [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLA
 | Project | What it does |
 |---|---|
 | [Barkpark](https://github.com/FRIKKern/barkpark) | The server, API and CLI. |
-| [Agility Editor](https://github.com/FRIKKern/agility-editor) | Visual page editing with blocks that carry their content across surfaces. |
+| [Agility Editor](https://github.com/FRIKKern/agility-editor) | True 1:1 visual editing built as web and adapted with taste for email, terminal, and documents. |
 | [Barkpark Studio](https://github.com/FRIKKern/barkpark-studio) | A browser desk for editing content side by side. |
 | [PortableDoc](https://github.com/FRIKKern/portable-doc) | One document format for apps and renderers. |
 | [Fluid Editor](https://github.com/FRIKKern/fluid-editor) | A responsive grid for moving and resizing page blocks. |
@@ -133,5 +128,12 @@ Start with [the docs](docs/INDEX.md), [AGENTS.md](AGENTS.md) and [CLAUDE.md](CLA
 | [Barkdown](https://github.com/FRIKKern/barkdown) | Notes, agents and browsing in one desktop app. |
 | [MinMacs](https://github.com/FRIKKern/minmacs) | A macOS menu bar app for Macs that run coding agents. |
 | [Supervision](https://github.com/FRIKKern/barkpark-supervision) | News, planning and oversight for the Barkpark family. |
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme/park-scene-dark.svg">
+  <img src="docs/readme/park-scene-light.svg" width="768" alt="Maske trots through a Nordic park and sits beside a rose.">
+</picture></p>
+
+---
 
 Barkpark is licensed under [Apache-2.0](LICENSE). Maske and the knitted letters with their rose stitch are Barkpark house art.

@@ -14,11 +14,10 @@ defmodule BarkparkWeb.StaticAssetsTest do
 
   @immutable ["public, max-age=31536000, immutable"]
 
-  # The 27 files the root layout linked as plain /assets names before this
-  # change, in page order.
+  # The hashed assets linked by the root layout, in page order.
   @root_files ~w(
     bp-paper-editor-shell.css bp-media-picker.css bp-asset-explorer-bulk.css
-    bp-rich-text-editor.js bp-search-intel.js bp-asset-explorer-bulk.js bp-asset-explorer-usage.js
+    bp-rich-text-editor.js bp-rt-remote.js bp-search-intel.js bp-asset-explorer-bulk.js bp-asset-explorer-usage.js
     bp-asset-explorer.js
     bp-asset-browser.js bp-media-picker.js bp-reference-picker.js
     bp-document-preview.js bp-overflow-menu.js bp-paper-editor.bundle.js

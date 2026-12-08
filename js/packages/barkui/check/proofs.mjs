@@ -1,6 +1,7 @@
 // One function per proof light. Each opens its own page, so a light never
 // borrows state from another, and returns { pass, detail } (plus numbers).
 import { click, pointTo, press } from './acts.mjs'
+import { captureInk } from './capture.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { SHEET_WAITS, waitsFor } from '../build/sheet-waits.mjs'
@@ -114,10 +115,10 @@ export async function styleBaseline(browser, url) {
 const stillStyled = (ctx, page, light) => (page.barkStyles ? assertStyles(page, ctx.styles, `by the end of the ${light} run`) : null)
 
 /** Runs a function with the part's root and the helpers in one of the page's isolated worlds, under a time limit. */
-const inWorld = (run, fn, name, what, ms = STEP_MS) =>
-  limit(run(([src, n]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck), [source(fn), name]), ms, what)
-/** press.mjs code: its own world. */
-const inPage = (page, fn, name, what, ms) => inWorld(page.barkPress, fn, name, what, ms)
+const inWorld = (run, fn, name, what, ms = STEP_MS, data = null) =>
+  limit(run(([src, n, d]) => (0, eval)(`(${src})`)(document.querySelector(`[data-part="${n}"]`), window.__barkCheck, d), [source(fn), name, data]), ms, what)
+/** press.mjs code: its own world, with a step's ink reading when it asks for one. */
+const inPage = (page, fn, name, what, ink) => inWorld(page.barkPress, fn, name, what, STEP_MS, ink)
 /** The check's own code: the check's world. */
 const inCheck = (page, fn, name, what, ms) => inWorld(page.barkCheck, fn, name, what, ms)
 const settle = (page) => limit(page.barkCheck(() => window.__barkCheck.settle()), STEP_MS, 'settling the page')
@@ -201,7 +202,8 @@ async function pressFace(ctx, part, skins) {
           await page.clock.runFor(step.wait ?? 50)
           await settle(page)
         })(), STEP_MS + (step.wait ?? 0), `step "${step.name}"`)
-        result = await inPage(page, step.expect, part.name, `step "${step.name}"`)
+        const ink = step.ink ? await limit(captureInk(page, part.name, step.ink), STEP_MS, `step "${step.name}" reading ink`) : null
+        result = await inPage(page, step.expect, part.name, `step "${step.name}"`, ink)
         const unnamed = await unnamedNow(page, part)
         if (result === true && unnamed.length) result = unnamed[0]
         for (const [selector, want] of Object.entries(result === true ? step.ax ?? {} : {})) {
