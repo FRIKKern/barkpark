@@ -121,7 +121,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
            )
   end
 
-  test "a reply's id, another document's thread and a read seat resolve nothing", c do
+  test "a reply's id and another document's thread resolve nothing", c do
     comment_schema!()
     root = stored_comment!(c, "excerpt", "Root")
     reply = stored_comment!(c, "excerpt", "Reply", parent: root)
@@ -146,24 +146,40 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     refute Map.has_key?(content, "state")
     assert state_of(elsewhere) == "open"
+  end
 
-    hash = Barkpark.Auth.ApiToken.hash_token(c.raw)
+  test "a downgraded token cannot resolve, re-open or send comments", c do
+    comment_schema!()
+    open = stored_comment!(c, "excerpt", "Open thread")
+    resolved = stored_comment!(c, "title", "Resolved thread")
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    resolve(view, resolved)
+    assert state_of(resolved) == "resolved"
 
-    {:ok, _} =
-      Barkpark.Auth.ApiToken
-      |> Barkpark.Repo.get_by!(token_hash: hash)
-      |> Ecto.Changeset.change(permissions: ["read"])
-      |> Barkpark.Repo.update()
+    before = comment_rows()
 
-    html =
-      render_hook(
-        view,
-        "desk-comment-state",
-        Map.merge(pressed, %{"id" => root, "state" => "resolved"})
-      )
+    Auth.ApiToken
+    |> Repo.get_by!(token_hash: Auth.ApiToken.hash_token(c.raw))
+    |> Ecto.Changeset.change(permissions: ["read"])
+    |> Repo.update!()
 
-    assert html =~ "You don&#39;t have access to do that."
-    assert state_of(root) == "open"
+    resolve(view, open)
+    assert_comment_denied(view, before)
+    assert has_element?(view, ~s(#{@panel} [data-thread="#{open}"][data-status="open"]))
+
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+
+    view
+    |> element(~s(#{@panel} [data-thread="#{resolved}"] [aria-label="Re-open"]))
+    |> render_click()
+
+    assert_comment_denied(view, before)
+    assert has_element?(view, ~s(#{@panel} [data-thread="#{resolved}"][data-status="resolved"]))
+
+    send_comment(view, "excerpt", "Denied send")
+    assert_comment_denied(view, before)
   end
 
   test "patching projects reloads threads and rejects stale status buttons with a matching id",
@@ -288,7 +304,9 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     assert "admin" in roles
 
-    assert resolve(view, root) =~ "You don&#39;t have access to do that."
+    before = comment_rows()
+    resolve(view, root)
+    assert_comment_denied(view, before)
     assert state_of(root) == "open"
   end
 
@@ -332,6 +350,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
     assert_push_event(view, "desk:field-toast", %{
       tone: "warning",
+      target: "comments",
       title: "Could not update the comment"
     })
   end
@@ -341,6 +360,20 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     |> element(~s(#{@panel} [data-thread="#{id}"] [phx-value-state="resolved"]))
     |> render_click()
   end
+
+  defp assert_comment_denied(view, before) do
+    assert comment_rows() == before
+    refute has_element?(view, ~s(#dk-flash [data-kind="error"]))
+    assert has_element?(view, "#{@panel} [data-desk-comments-warning][role=alert]")
+
+    assert_push_event(view, "desk:field-toast", %{
+      tone: "warning",
+      target: "comments",
+      title: "You don't have access to do that."
+    })
+  end
+
+  defp comment_rows, do: Content.Document |> Repo.all_by(type: "studioComment") |> MapSet.new()
 
   defp thread_press(view, id) do
     html = view |> element(~s(#{@panel} [data-thread="#{id}"])) |> render()

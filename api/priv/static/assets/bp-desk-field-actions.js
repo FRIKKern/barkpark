@@ -48,6 +48,7 @@
 
   var pending = null;
   var toastTimer = null;
+  var commentsWarningTimer = null;
   // The click handed on to LiveView is this script's own.
   var passing = false;
 
@@ -432,8 +433,22 @@
 
   window.addEventListener("phx:desk:field-toast", function (event) {
     var detail = event.detail || {};
+    if (!detail.title) return;
+
+    // A composer can also send while the inspector is closed.
+    var warning = detail.target === "comments" &&
+      document.querySelector("[data-desk-comments-warning]");
+    if (warning) {
+      window.clearTimeout(commentsWarningTimer);
+      warning.textContent = detail.title;
+      commentsWarningTimer = window.setTimeout(function () {
+        warning.textContent = "";
+      }, TOAST_MS);
+      return;
+    }
+
     var tone = ["critical", "warning"].includes(detail.tone) ? detail.tone : "default";
-    if (detail.title) toast(tone, detail.title, detail.description);
+    toast(tone, detail.title, detail.description);
   });
 
   window.addEventListener("phx:desk:field-copied", function (event) {

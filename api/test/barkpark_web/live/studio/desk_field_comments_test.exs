@@ -321,9 +321,8 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
       |> Ecto.Changeset.change(permissions: ["read"])
       |> Barkpark.Repo.update()
 
-    html = send_comment(view, "excerpt", "Hello")
-
-    assert html =~ "You don&#39;t have access to do that."
+    send_comment(view, "excerpt", "Hello")
+    assert_comment_warning(view, "You don't have access to do that.")
     assert comments(c) == []
   end
 
@@ -333,10 +332,24 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     ws = Tenancy.get_default_workspace()
     {:ok, _} = Barkpark.Tenancy.Quota.set_quota(ws, Barkpark.Tenancy.Quota.usage(ws.id))
 
-    html = send_comment(view, "excerpt", "Hello")
+    send_comment(view, "excerpt", "Hello")
 
-    assert html =~ "reached its document quota"
+    assert_comment_warning(
+      view,
+      "This workspace has reached its document quota. Delete documents or ask an admin to raise it."
+    )
+
     assert comments(c) == []
     assert has_element?(view, "#field-comments-excerpt-button.comment-add")
+  end
+
+  defp assert_comment_warning(view, message) do
+    refute has_element?(view, ~s(#dk-flash [data-kind="error"]))
+
+    assert_push_event(view, "desk:field-toast", %{
+      tone: "warning",
+      target: "comments",
+      title: ^message
+    })
   end
 end

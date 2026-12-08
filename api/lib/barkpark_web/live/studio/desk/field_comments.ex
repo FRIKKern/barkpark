@@ -36,6 +36,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   alias Barkpark.Content.DraftId
   alias Barkpark.Content.Schema
   alias BarkparkWeb.ScopeHelpers
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
@@ -46,7 +47,6 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @type_name "studioComment"
   @composer_id "field-comment-composer"
   @posted "desk:comment-posted"
-  @toast "desk:field-toast"
   @limit 1000
   # TanStack's mention: an @ before an email address (`comment-threads.ts`).
   @mention ~r/@([^\s@]+@[^\s@]+\.[^\s@.,;:!?)]+)/u
@@ -364,8 +364,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
            |> push_event(@posted, %{field: name, identity: PostIdentity.of(socket), message: text})}
 
         _ ->
-          {:noreply,
-           push_event(socket, @toast, %{tone: "warning", title: gettext("Failed to send.")})}
+          {:noreply, CommentsPanel.warning(socket, gettext("Failed to send."))}
       end
     else
       _ -> {:noreply, socket}

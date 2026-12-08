@@ -95,7 +95,7 @@ defmodule BarkparkWeb.Studio.QuotaGate do
   defp studio_event(event, _params, socket) do
     cond do
       event in @exempt -> {:cont, socket}
-      Caps.classify(event) in [:write, :publish] -> gate(socket, needed(event))
+      Caps.classify(event) in [:write, :publish] -> gate(socket, needed(event), event)
       true -> {:cont, socket}
     end
   end
@@ -123,10 +123,10 @@ defmodule BarkparkWeb.Studio.QuotaGate do
   defp info({:paper_op, %{"op" => _}}, socket), do: gate(socket, 0)
   defp info(_msg, socket), do: {:cont, socket}
 
-  defp gate(socket, needed) do
+  defp gate(socket, needed, event \\ nil) do
     case check(workspace_id(socket), needed) do
       :ok -> {:cont, socket}
-      {:error, message} -> {:halt, put_flash(socket, :error, message)}
+      {:error, message} -> {:halt, Caps.refusal_notice(event, socket, message)}
     end
   end
 

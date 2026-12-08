@@ -146,6 +146,13 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           <BarkparkWeb.Icons.desk_icon name="close" size={21} />
         </button>
       </header>
+      <div
+        id={"#{@id}-warning"}
+        class="dk-comment-warning"
+        role="alert"
+        data-desk-comments-warning
+        phx-update="ignore"
+      ></div>
       <div class="dk-comments-list">
         <div :if={@groups == []} class="dk-comments-empty">
           <p class="title">{if @status == "open", do: gettext("No open comments yet"), else: gettext("No resolved comments yet")}</p>
@@ -212,6 +219,10 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
 
   # ── Events ─────────────────────────────────────────────────────────────────
 
+  @doc "Reports a refused or failed comment write."
+  def warning(socket, message),
+    do: push_event(socket, @toast, %{tone: "warning", target: "comments", title: message})
+
   @doc """
   The inspector's events: `desk-comments-status` (Open or Resolved),
   `desk-comments-focus` (the field a count opened it at) and
@@ -249,11 +260,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
           {:noreply, FieldComments.refresh(socket)}
 
         _ ->
-          {:noreply,
-           push_event(socket, @toast, %{
-             tone: "warning",
-             title: gettext("Could not update the comment")
-           })}
+          {:noreply, warning(socket, gettext("Could not update the comment"))}
       end
     else
       _ -> {:noreply, socket}
@@ -335,6 +342,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     }
     .dk .comments .dk-inspector-head { display: flex; align-items: center; gap: 8px; padding: 0 4px 12px 8px; }
     .dk .comments .dk-inspector-head h2 { flex: 1; margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; }
+    .dk .dk-comment-warning:not(:empty) { margin: 0 0 12px; padding: 10px 14px; font-weight: 600; }
     .dk .comments .dk-comments-status { display: inline-flex; align-items: center; height: 25px; padding: 0 4px 0 8px; border: 0; border-radius: 0; background: none; font: inherit; font-weight: 500; color: inherit; cursor: pointer; }
     .dk .dk-comments-menu { box-sizing: border-box; min-width: 180px; max-width: calc(100% - 16px); padding: 5px; border: 1px solid var(--bark-raised-input); border-radius: 0; background: var(--bark-raised-background); color: var(--bark-raised-foreground); clip-path: var(--bark-knit); }
     .dk .dk-comments-menu:popover-open { display: grid; gap: 5px; }

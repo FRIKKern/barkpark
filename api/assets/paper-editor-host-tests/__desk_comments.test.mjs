@@ -2099,9 +2099,21 @@ assert.deepEqual(bubbleSubmits[1], {
   assert.equal(doc.activeElement, field, "the field takes focus once the form is visible");
 
   win.eval(FIELD_ACTIONS_SRC);
-  win.dispatchEvent(new win.CustomEvent("phx:desk:field-toast", {
-    detail: { tone: "warning", title: "Could not update the comment" },
+  const title = "Could not update the comment";
+  const warn = () => win.dispatchEvent(new win.CustomEvent("phx:desk:field-toast", {
+    detail: { tone: "warning", target: "comments", title },
   }));
+  overlay.insertAdjacentHTML("beforeend", '<div data-desk-comments-warning role="alert"></div>');
+  doc.getElementById("desk-panes").append(overlay);
+  warn();
+  const inline = overlay.querySelector("[role=alert]");
+  assert.equal(inline.textContent, title);
+  assert.equal(doc.querySelector(".dk-field-toast"), null);
+  frames.shift()();
+  assert.equal(inline.textContent, "");
+
+  overlay.remove();
+  warn();
   const warning = doc.querySelector(".dk-field-toast");
   assert.equal(warning.dataset.tone, "warning");
   assert.equal(warning.dataset.skin, "fjord");

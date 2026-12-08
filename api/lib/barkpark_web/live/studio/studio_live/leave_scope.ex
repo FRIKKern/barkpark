@@ -85,7 +85,7 @@ defmodule BarkparkWeb.Studio.StudioLive.LeaveScope do
       event in @held_reads -> {:halt, put_flash(socket, :error, held_notice())}
       event in @held_opens -> {:halt, put_flash(socket, :error, held_opens_notice())}
       Caps.classify(event) in [:none, :read] -> {:cont, socket}
-      true -> {:halt, refuse(socket)}
+      true -> {:halt, Caps.refusal_notice(event, socket, notice())}
     end
   end
 
