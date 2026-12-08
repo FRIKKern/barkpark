@@ -81,6 +81,14 @@ defmodule BarkparkWeb.Studio.SheetGrid.GridData do
 
   def delta_viewer(_socket), do: :error
 
+  def write_scope(socket) do
+    scope = session_scope(socket)
+
+    if socket.assigns[:desk_field_locks] == true,
+      do: Keyword.put(scope || [], :desk_field_locks, true),
+      else: scope
+  end
+
   def assign_content(%{assigns: %{viewer: %{} = viewer, doc: doc} = assigns} = socket, content) do
     projected = ViewerClamp.for_viewer(%{doc | content: content}, assigns[:schema], viewer)
     assign(socket, content: projected.content)

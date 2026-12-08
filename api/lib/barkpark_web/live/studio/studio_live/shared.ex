@@ -2588,8 +2588,26 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   """
   @spec sheet_write_capable?(map()) :: boolean
   def sheet_write_capable?(assigns) when is_map(assigns) do
-    Caps.write_capable_now?(assigns) and
-      not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
+    {write?, _desk_field_locks?} = sheet_write_authority(assigns)
+    write?
+  end
+
+  @doc false
+  def sheet_write_authority(assigns) do
+    desk? = assigns[:desk_seat_only?] == true
+
+    assigns =
+      if desk? and not is_nil(assigns[:api_token]),
+        do: Map.delete(assigns, :current_user),
+        else: assigns
+
+    caps = Caps.derive_from_assigns(assigns)
+
+    write? =
+      Caps.write_capable?(assigns, caps) and
+        not sheet_grant_target_denied?(assigns, fresh_sheet_grants(assigns))
+
+    {write?, desk? and not caps.admin}
   end
 
   @doc """

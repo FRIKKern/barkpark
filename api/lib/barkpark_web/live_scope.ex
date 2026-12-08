@@ -40,11 +40,15 @@ defmodule BarkparkWeb.LiveScope do
   import Phoenix.LiveView,
     only: [attach_hook: 4, redirect: 2, put_flash: 3, get_connect_info: 2]
 
+  import Ecto.Query, only: [from: 2]
+
   require Logger
 
   alias Barkpark.Access
+  alias Barkpark.Auth.ApiToken
   alias Barkpark.Content
   alias Barkpark.Content.CallerContext
+  alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias BarkparkWeb.Studio.{DeskLive, ReturnTo}
 
@@ -287,26 +291,34 @@ defmodule BarkparkWeb.LiveScope do
   end
 
   @doc "Whether the caller holds a readable workspace seat for Desk."
-  def workspace_reader?(%{id: ws_id}, assigns) do
+  def workspace_reader?(%{id: ws_id} = workspace, assigns) do
     case seat_principal(assigns) do
-      %Barkpark.Auth.ApiToken{} = token -> Tenancy.Auth.live_token_reader?(token, ws_id)
-      user -> Tenancy.Auth.authorize(user, ws_id, :read) == :ok
+      %ApiToken{} ->
+        match?(
+          {:ok, _, _},
+          workspace_read_seat(Map.put(assigns, :current_workspace, workspace), :admit)
+        )
+
+      user ->
+        Tenancy.Auth.authorize(user, ws_id, :read) == :ok
     end
   end
 
   def workspace_reader?(_workspace, _assigns), do: false
 
   @doc "The current readable seat and its authorization state for a Desk subscription."
-  def workspace_read_seat(%{current_workspace: %{id: ws_id}} = assigns) do
+  def workspace_read_seat(assigns), do: workspace_read_seat(assigns, :subscribe)
+
+  defp workspace_read_seat(%{current_workspace: %{id: ws_id}} = assigns, mode) do
     with {principal, membership} <- live_seat(assigns, ws_id),
          %{read: true} = caps <- Tenancy.Auth.seat_capabilities(principal, membership, ws_id) do
       token_access =
-        case principal do
-          %Barkpark.Auth.ApiToken{} = token ->
+        case {mode, principal} do
+          {:subscribe, %ApiToken{} = token} ->
             holder = Tenancy.Auth.membership(token.owner_user_id, ws_id, :user)
             {token.permissions, Barkpark.Auth.ApiToken.bound_dataset(token), seat_stamp(holder)}
 
-          _user ->
+          _ ->
             nil
         end
 
@@ -316,15 +328,32 @@ defmodule BarkparkWeb.LiveScope do
     end
   end
 
-  def workspace_read_seat(_assigns), do: :error
+  defp workspace_read_seat(_assigns, _mode), do: :error
 
   defp seat_stamp(nil), do: nil
   defp seat_stamp(seat), do: Map.take(seat, [:id, :role, :updated_at])
 
   defp live_seat(assigns, ws_id) do
     case seat_principal(assigns) do
-      %Barkpark.Auth.ApiToken{} = token -> Tenancy.Auth.live_token_seat(token, ws_id)
+      %ApiToken{} = token -> live_token_seat(token, ws_id)
       user -> {user, Tenancy.Auth.membership(user, ws_id)}
+    end
+  end
+
+  defp live_token_seat(%ApiToken{id: id}, workspace_id) do
+    with id when is_binary(id) <- Repo.uuid_or_nil(id),
+         ws_id when is_binary(ws_id) <- Repo.uuid_or_nil(workspace_id) do
+      tokens = ApiToken.active_query()
+
+      Repo.one(
+        from(m in Tenancy.Membership,
+          join: t in subquery(tokens),
+          on: t.id == m.principal_id,
+          where: m.workspace_id == ^ws_id and m.principal_id == ^id,
+          where: m.principal_type == "api_token",
+          select: {t, m}
+        )
+      )
     end
   end
 

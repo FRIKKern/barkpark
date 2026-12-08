@@ -35,11 +35,11 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
   import Phoenix.LiveView, only: [push_event: 3]
 
   alias Barkpark.Auth.ApiToken
+  alias Barkpark.Content.CallerContext
   alias BarkparkWeb.ListenFilter
   alias BarkparkWeb.LiveScope
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.VisionListenStream, as: Stream
-  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   @event "desk-vision-listen"
   @type_name ~r/^[A-Za-z0-9_-]+$/
@@ -57,9 +57,12 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
          assigns = fresh_assigns(socket.assigns, principal),
          {:ok, dataset, filter} <- request(params, assigns) do
       ref = make_ref()
-      scope = ScopeHelpers.scope_opts_from_assigns(assigns)
-      viewer = ViewerClamp.viewer(%{socket | assigns: assigns})
-      scope = if viewer, do: Keyword.put(scope, :caller_context, viewer), else: scope
+
+      scope =
+        assigns
+        |> ScopeHelpers.scope_opts_from_assigns()
+        |> Keyword.put(:caller_context, seat_context(principal, seat))
+
       seat_assigns = Map.take(assigns, [:api_token, :current_user, :current_workspace])
 
       {:ok, pid} =
@@ -111,6 +114,14 @@ defmodule BarkparkWeb.Studio.Desk.VisionListen do
 
   defp fresh_assigns(assigns, %ApiToken{} = token), do: Map.put(assigns, :api_token, token)
   defp fresh_assigns(assigns, _user), do: assigns
+
+  defp seat_context(%ApiToken{} = token, {_ws, _membership, caps, _token_access}) do
+    %{CallerContext.from_token(token) | is_admin: caps.admin}
+  end
+
+  defp seat_context(user, {_ws, %{role: role}, caps, _token_access}) do
+    CallerContext.from_user(user.id, roles: [role], is_admin: caps.admin, load_grants: false)
+  end
 
   @doc "A message from this socket's Listen; one from an ended Listen is dropped."
   def handle_info({:vision_listen, ref, message}, socket) do

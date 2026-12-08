@@ -169,6 +169,72 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
     refute_push_event(view, @event, %{kind: "mutation"}, 300)
   end
 
+  test "a personal token on a member seat hears only readable rows and fields", c do
+    scope = [workspace_id: c.ws.id, project_id: c.proj.id]
+    type = "listen_owned"
+
+    {:ok, _} =
+      Barkpark.Content.upsert_schema(
+        %{
+          "name" => type,
+          "title" => "Listen owned",
+          "owner_scoped" => true,
+          "fields" => [%{"name" => "notes", "type" => "string", "private" => true}]
+        },
+        @dataset,
+        scope
+      )
+
+    {:ok, holder} =
+      Barkpark.Accounts.register_user(%{
+        email: "listen-holder-#{c.tag}@example.com",
+        password: "correct-horse-battery"
+      })
+
+    {:ok, _} = Tenancy.Auth.create_membership(c.ws.id, holder.id, "admin", "user")
+    raw = "dvl-pat-" <> Ecto.UUID.generate()
+
+    {:ok, token} =
+      Auth.create_token(raw, "dvl", @dataset, ~w(read write admin), c.ws.id,
+        owner_user_id: holder.id
+      )
+
+    {:ok, _} = Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "member")
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _} = live(conn, c.vision)
+    assert :sys.get_state(view.pid).socket.assigns.caps.write
+    listen(view, %{"type" => type, "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+
+    for {id, uid} <- [{"foreign", Ecto.UUID.generate()}, {"mine", holder.id}] do
+      {:ok, _} =
+        Barkpark.Content.create_document(
+          type,
+          %{"doc_id" => id, "title" => id, "content" => %{"notes" => "Private notes"}},
+          @dataset,
+          [caller_context: Barkpark.Content.CallerContext.from_user(uid, load_grants: false)] ++
+            scope
+        )
+    end
+
+    assert_push_event(
+      view,
+      @event,
+      %{kind: "mutation", event: %{documentId: "drafts.mine", result: result}},
+      2_000
+    )
+
+    assert result["title"] == "mine"
+    refute Map.has_key?(result, "notes")
+
+    refute_push_event(
+      view,
+      @event,
+      %{kind: "mutation", event: %{documentId: "drafts.foreign"}},
+      200
+    )
+  end
+
   test "a lost seat cannot start Listen or receive another mutation", c do
     {view, token} = token_view(c)
     listen(view, %{"type" => "post", "qs" => "perspective=drafts"})

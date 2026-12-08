@@ -284,32 +284,6 @@ defmodule Barkpark.Tenancy.Auth do
     Enum.uniq(Membership.roles() ++ custom)
   end
 
-  @doc "The active API token and its workspace seat from the same read."
-  def live_token_seat(%ApiToken{id: id}, workspace_id) do
-    with id when is_binary(id) <- Repo.uuid_or_nil(id),
-         ws_id when is_binary(ws_id) <- Repo.uuid_or_nil(workspace_id) do
-      tokens = ApiToken.active_query()
-
-      Repo.one(
-        from(m in Membership,
-          join: t in subquery(tokens),
-          on: t.id == m.principal_id,
-          where: m.workspace_id == ^ws_id and m.principal_id == ^id,
-          where: m.principal_type == "api_token",
-          select: {t, m}
-        )
-      )
-    end
-  end
-
-  @doc "Whether the live API token still has read access through its workspace seat."
-  def live_token_reader?(%ApiToken{} = token, workspace_id) do
-    case live_token_seat(token, workspace_id) do
-      {fresh, seat} -> token_seat_decision(fresh, seat, workspace_id, :read) == :ok
-      nil -> false
-    end
-  end
-
   @doc """
   Fetch the Membership for a token (or principal id) in a workspace, or nil.
 

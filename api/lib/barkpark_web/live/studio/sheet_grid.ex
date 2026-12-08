@@ -1721,7 +1721,7 @@ defmodule BarkparkWeb.Studio.SheetGrid do
                socket.assigns.slug,
                socket.assigns.dataset,
                title,
-               GridData.session_scope(socket)
+               GridData.write_scope(socket)
              ) do
           :ok ->
             {:noreply,
@@ -1885,8 +1885,10 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   # query, no new permission.
   defp refresh_write_capable(%{assigns: %{write_capable: false}} = socket), do: socket
 
-  defp refresh_write_capable(%{assigns: %{write_authz: %{} = ctx}} = socket),
-    do: assign(socket, write_capable: Shared.sheet_write_capable?(ctx))
+  defp refresh_write_capable(%{assigns: %{write_authz: %{} = ctx}} = socket) do
+    {write?, desk_field_locks?} = Shared.sheet_write_authority(ctx)
+    assign(socket, write_capable: write?, desk_field_locks: desk_field_locks?)
+  end
 
   defp refresh_write_capable(socket), do: socket
 
@@ -2588,16 +2590,21 @@ defmodule BarkparkWeb.Studio.SheetGrid do
   # (draft) Session, so a host not entitled to draft bytes must never reach it
   # — a forged commit event would otherwise leak draft cell values through
   # @status, the one path that reads the session outside update/2. Fail closed.
-  defp announce_commit(%{assigns: %{live_session: false}} = socket, _pos), do: socket
+  defp announce_commit(
+         %{assigns: %{live_session: true, write_capable: true, notice: nil}} = socket,
+         pos
+       ) do
+    case GridData.delta_viewer(socket) do
+      {:ok, nil} ->
+        ref = Sheets.format_ref(pos)
+        assign(socket, status: "#{ref}: #{Cells.spoken(committed_display(socket, ref))}")
 
-  defp announce_commit(socket, pos) do
-    if socket.assigns.notice == nil do
-      ref = Sheets.format_ref(pos)
-      assign(socket, status: "#{ref}: #{Cells.spoken(committed_display(socket, ref))}")
-    else
-      assign(socket, status: "")
+      _ ->
+        assign(socket, status: "")
     end
   end
+
+  defp announce_commit(socket, _pos), do: assign(socket, status: "")
 
   defp committed_display(socket, ref) do
     with {:ok, content} <-

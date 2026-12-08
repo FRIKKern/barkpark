@@ -82,7 +82,7 @@ defmodule Barkpark.Content.Envelope do
   """
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, SchemaDefinition}
+  alias Barkpark.Content.{CallerContext, RichTextFormat, SchemaDefinition, Validation}
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.Projection
 
@@ -854,25 +854,15 @@ defmodule Barkpark.Content.Envelope do
   defp redact_nested(value, _field, _ctx, _owner_id, depth) when depth > @max_nested_depth,
     do: value
 
-  defp redact_nested(value, field, ctx, owner_id, depth) when is_map(value) do
-    case nested_kids(field) do
-      [] ->
-        value
-
-      kids ->
-        Enum.reduce(value, %{}, fn {key, v}, acc ->
-          if drop_field?(key, v, kids, ctx, owner_id) do
-            acc
-          else
-            Map.put(
-              acc,
-              key,
-              redact_nested(v, find_raw_field(kids, key), ctx, owner_id, depth + 1)
-            )
-          end
-        end)
+  defp redact_nested(value, %{"type" => "richText"} = field, ctx, owner_id, depth) do
+    case Validation.object_block_types(field) do
+      objects when map_size(objects) == 0 -> value
+      objects -> redact_rich_text(value, field, objects, ctx, owner_id, depth)
     end
   end
+
+  defp redact_nested(value, field, ctx, owner_id, depth) when is_map(value),
+    do: redact_children(value, nested_kids(field), ctx, owner_id, depth)
 
   defp redact_nested(value, field, ctx, owner_id, depth) when is_list(value) do
     case item_field(field) do
@@ -882,6 +872,31 @@ defmodule Barkpark.Content.Envelope do
   end
 
   defp redact_nested(value, _field, _ctx, _owner_id, _depth), do: value
+
+  defp redact_children(value, [], _ctx, _owner_id, _depth), do: value
+
+  defp redact_children(value, kids, ctx, owner_id, depth) do
+    Map.reject(value, fn {key, v} -> drop_field?(key, v, kids, ctx, owner_id) end)
+    |> Map.new(fn {key, v} ->
+      {key, redact_nested(v, find_raw_field(kids, key), ctx, owner_id, depth + 1)}
+    end)
+  end
+
+  # Follow the stored block tree at any depth, as edge extraction does.
+  # The depth limit still applies when following a field's declared schema.
+  defp redact_rich_text(value, field, objects, ctx, owner_id, depth) when is_map(value) do
+    type = RichTextFormat.node_type(field, value)
+    value = redact_children(value, Map.get(objects, type, []), ctx, owner_id, depth)
+
+    Map.new(value, fn {key, child} ->
+      {key, redact_rich_text(child, field, objects, ctx, owner_id, depth)}
+    end)
+  end
+
+  defp redact_rich_text(value, field, objects, ctx, owner_id, depth) when is_list(value),
+    do: Enum.map(value, &redact_rich_text(&1, field, objects, ctx, owner_id, depth))
+
+  defp redact_rich_text(value, _field, _objects, _ctx, _owner_id, _depth), do: value
 
   # Does this declaration carry ANY visibility restriction? Used to put the
   # restrictive twin first when two array member shapes declare the same kid.

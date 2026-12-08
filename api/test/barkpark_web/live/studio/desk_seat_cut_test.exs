@@ -367,6 +367,51 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
     end)
   end
 
+  for event <- ["edit-commit", "bar-commit"] do
+    test "a refused #{event} never announces a fresh private value", c do
+      with_sheet(c, %{"private" => true}, fn sheet ->
+        {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+        assert render_async(view, 5_000) =~ "Initial"
+        target = with_target(view, "#sheet-grid-#{sheet}")
+
+        membership = TenancyAuth.membership(c.user.id, c.ws.id, :user)
+        membership |> Ecto.Changeset.change(role: "reader") |> Repo.update!()
+        assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Fresh private cell")
+
+        assert :sys.get_state(view.pid).socket.assigns.caps.write
+        html = render_hook(target, unquote(event), %{"value" => "Refused", "move" => "none"})
+        refute html =~ "Fresh private cell"
+        assert {:ok, content} = SheetSession.peek(sheet, @dataset, c.scope)
+        assert get_in(content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Fresh private cell"
+      end)
+    end
+  end
+
+  test "a non-admin sheet edit cannot change locked tabs", c do
+    change_role(c, "member")
+
+    with_sheet(c, %{"readOnly" => true}, fn sheet ->
+      assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Initial")
+      {:ok, view, _} = live(c.conn, sheet_path(c, sheet))
+      assert render_async(view, 5_000) =~ "Initial"
+      target = with_target(view, "#sheet-grid-#{sheet}")
+
+      assert {:ok, before} = SheetSession.peek(sheet, @dataset, c.scope)
+      Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
+      render_hook(target, "edit-commit", %{"value" => "Locked change", "move" => "none"})
+      assert :ok = SheetSession.flush(sheet, @dataset, c.scope)
+      assert {:ok, ^before} = SheetSession.peek(sheet, @dataset, c.scope)
+      refute_received {:sheets_op, %{changed: %{"A1" => %{"v" => "Locked change"}}}}
+
+      change_role(c, "admin")
+      :sys.get_state(view.pid)
+      render_hook(target, "edit-commit", %{"value" => "Admin change", "move" => "none"})
+      assert :ok = SheetSession.flush(sheet, @dataset, c.scope)
+      {:ok, stored} = Content.get_document(Content.draft_id(sheet), "sheet", @dataset, c.scope)
+      assert get_in(stored.content, ["tabs", Access.at(0), "cells", "A1", "v"]) == "Admin change"
+    end)
+  end
+
   test "a viewer's sheet hides private tabs on mount, in live deltas and after a seat cut", c do
     with_sheet(c, %{"private" => true}, fn sheet ->
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Before viewer mounted")
@@ -386,6 +431,10 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
       Phoenix.PubSub.subscribe(Barkpark.PubSub, SheetSession.topic(sheet, @dataset, c.scope))
       assert {:ok, %{applied: 1}} = sheet_op(c, sheet, "Private live update")
       assert_receive {:sheets_op, %{changed: %{"A1" => %{"v" => "Private live update"}}}}
+
+      # Each host relays the PubSub frame to its grid with send_update.
+      :sys.get_state(writer.pid)
+      :sys.get_state(viewer.pid)
       assert render(writer) =~ "Private live update"
       viewer_html = render(viewer)
       refute viewer_html =~ "Private live update"

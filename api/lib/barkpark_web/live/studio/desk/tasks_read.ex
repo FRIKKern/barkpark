@@ -136,10 +136,11 @@ defmodule BarkparkWeb.Studio.Desk.TasksRead do
     dataset = Keyword.fetch!(opts, :dataset)
     published = DraftId.published_id(id)
 
-    dataset
-    |> ListQuery.scoped_rows(scope(opts))
+    base = ListQuery.scoped_rows(dataset, scope(opts))
+
+    base
     |> then(&from(d in &1, where: d.doc_id in ^[published, "drafts." <> published]))
-    |> Query.collapse_twins()
+    |> Query.collapse_twins(base)
     |> Repo.all()
     |> Enum.sort_by(&DraftId.draft?(&1.doc_id))
     |> List.first()

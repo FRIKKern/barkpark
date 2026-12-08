@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   alias Barkpark.Content.TitleDerivation
   alias Barkpark.Structure
   alias BarkparkWeb.LiveAuth
+  alias BarkparkWeb.LiveScope
   alias BarkparkWeb.PreviewDay
   alias BarkparkWeb.Studio.Desk.Bulk
   alias BarkparkWeb.Studio.Desk.BulkBar
@@ -117,7 +118,7 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
       |> assign(
         Map.take(
           assigns,
-          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames writable? admin?)a
+          ~w(id pane index panes base scope_prefix ops? dataset scope viewer node follows orderings sorts default hint focus bulk bulk_confirm choices held frames writable? admin? seat_authz seat_caps)a
         )
       )
       |> assign_new(:bulk, fn -> nil end)
@@ -291,13 +292,13 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # The next page is back. A whole read started since then answers for it.
   def handle_async(
         :more,
-        {:ok, {request, %{entries: [_ | _] = rows, more?: more?}}},
+        {:ok, {request, seat, %{entries: [_ | _] = rows, more?: more?}}},
         %{assigns: %{more_out: request}} = socket
       ) do
     %{data: %AsyncResult{result: held}, limit: limit, in_flight: in_flight} = socket.assigns
     socket = assign(socket, :more_out, false)
 
-    if in_flight do
+    if in_flight or pagination_seat(socket) != {:ok, seat} do
       {:noreply, socket}
     else
       data = AsyncResult.ok(%{held | entries: held.entries ++ rows, more?: more?})
@@ -327,6 +328,24 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
   # (`setLimit(LIST_MAX)`): a page a read was a round trip per 100 rows, and a
   # fast scroll on guerrilla reached about 300 rows, never the end.
   defp read_more(socket) do
+    case pagination_seat(socket) do
+      {:ok, seat} -> read_more(socket, seat)
+      :error -> socket
+    end
+  end
+
+  defp pagination_seat(%{assigns: %{seat_authz: authz, seat_caps: caps}}) do
+    with {:ok, _, {_, _, live_caps, _} = seat} <- LiveScope.workspace_read_seat(authz),
+         ^caps <- Map.take(live_caps, [:read, :write, :admin]) do
+      {:ok, seat}
+    else
+      _ -> :error
+    end
+  rescue
+    _ in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] -> :error
+  end
+
+  defp read_more(socket, seat) do
     %{pane: pane, node: node, dataset: dataset, scope: scope} = socket.assigns
     %{panes: panes, index: index, limit: held, sort: sort} = socket.assigns
     step = Rows.max_rows() - held
@@ -337,7 +356,10 @@ defmodule BarkparkWeb.Studio.Desk.PaneComponent do
 
     socket
     |> assign(:more_out, request)
-    |> start_async(:more, in_locale(fn -> {request, read_pane(pane, node, dataset, scope)} end))
+    |> start_async(
+      :more,
+      in_locale(fn -> {request, seat, read_pane(pane, node, dataset, scope)} end)
+    )
   end
 
   # A read is back. A save that came while it was out is read now.

@@ -146,11 +146,17 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
     dataset = Keyword.fetch!(opts, :dataset)
     readable? = Keyword.fetch!(opts, :readable?)
     base = scoped_rows(dataset, opts)
+    title_readable? = readable?.("title")
+
+    filters =
+      if not title_readable? and Map.get(filters, :sort) == "title",
+        do: %{filters | sort: "updated"},
+        else: filters
 
     matched =
       base
-      |> Query.collapse_twins()
-      |> apply_filters(filters)
+      |> Query.collapse_twins(base)
+      |> apply_filters(filters, title_readable?)
       |> filter_target(Map.get(filters, :target), readable?)
 
     total = Repo.aggregate(matched, :count)
@@ -165,7 +171,7 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
       )
       |> Repo.all()
 
-    parent_ids = if readable?.("parent_id"), do: parent_ids(docs), else: []
+    parent_ids = if title_readable? and readable?.("parent_id"), do: parent_ids(docs), else: []
     titles = parent_titles(parent_ids, base)
 
     %{rows: Enum.map(docs, &row(&1, titles, readable?)), total: total, page: page, pages: pages}
@@ -208,9 +214,9 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
 
   # ── filters ─────────────────────────────────────────────────────────────────
 
-  defp apply_filters(query, f) do
+  defp apply_filters(query, f, title_readable?) do
     query
-    |> filter_text(f.q)
+    |> filter_text(f.q, title_readable?)
     |> filter_statuses(f.statuses)
     |> filter_priorities(f.priorities)
     |> filter_assignee(f.assignee)
@@ -218,14 +224,14 @@ defmodule Barkpark.Plugins.Tasks.Web.ListQuery do
     |> filter_parent(f.parent)
   end
 
-  defp filter_text(query, ""), do: query
+  defp filter_text(query, "", _title_readable?), do: query
 
-  defp filter_text(query, q) do
+  defp filter_text(query, q, title_readable?) do
     pattern = "%" <> escape_like(q) <> "%"
 
     from(d in query,
       where:
-        ilike(d.title, ^pattern) or
+        (^title_readable? and ilike(d.title, ^pattern)) or
           fragment("regexp_replace(?, '^drafts\\.', '') ILIKE ?", d.doc_id, ^pattern)
     )
   end

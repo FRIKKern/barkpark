@@ -1827,26 +1827,8 @@ defmodule Barkpark.Plugins.Sheets.Session.Ops do
     end
   end
 
-  defp broadcast_delta(state, tab_idx, changed, structure \\ nil) do
-    payload = %{
-      sheet_id: state.slug,
-      rev: state.rev,
-      epoch: state.epoch,
-      tab: tab_idx,
-      changed: changed
-    }
-
-    payload = if structure, do: Map.put(payload, :structure, structure), else: payload
-
-    Phoenix.PubSub.broadcast(
-      Barkpark.PubSub,
-      Session.topic(state.slug, state.dataset,
-        workspace_id: state.workspace_id,
-        project_id: state.project_id
-      ),
-      {:sheets_op, payload}
-    )
-  end
+  defp broadcast_delta(state, tab_idx, changed, structure \\ nil),
+    do: Session.broadcast_delta(state, tab_idx, changed, structure)
 
   # ── cross-tab dependency (CT / wave-1) ───────────────────────────────────
   #

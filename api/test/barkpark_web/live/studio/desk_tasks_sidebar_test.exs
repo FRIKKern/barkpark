@@ -108,6 +108,65 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     refute has_element?(view, "#{@panel} .task-facts dt", "Status")
   end
 
+  test "list, parent and detail omit titles derived from a private preview field", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "title" => "Tasks",
+                 "list_preview" => %{"title" => "summary.label"},
+                 "fields" => [
+                   %{
+                     "name" => "summary",
+                     "type" => "object",
+                     "fields" => [%{"name" => "label", "type" => "string", "private" => true}]
+                   }
+                 ]
+               },
+               @dataset,
+               scope
+             )
+
+    parent = task("preview-parent", "Private parent title", c.scope, %{})
+    child = task("preview-child", "Private child title", c.scope, %{"parent_id" => parent.doc_id})
+
+    assert %{title: "preview-child", parent_title: nil} =
+             Enum.find(TasksRead.list("all", scope).todo, &(&1.doc_id == child.doc_id))
+
+    assert %{title: "preview-child"} = TasksRead.get(child.doc_id, scope)
+    assert %{title: "preview-parent"} = TasksRead.get(parent.doc_id, scope)
+  end
+
+  test "a hidden published twin cannot suppress a visible owned draft", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{"name" => "task", "title" => "Tasks", "owner_scoped" => true, "fields" => []},
+               @dataset,
+               scope
+             )
+
+    uid = Ecto.UUID.generate()
+    opts = [caller_context: Content.CallerContext.from_user(uid, load_grants: false)] ++ scope
+    twin = task("paired-task", "Foreign published twin", c.scope, %{})
+    draft = task("drafts.paired-task", "My draft", c.scope, %{})
+
+    twin |> Ecto.Changeset.change(owner_id: Ecto.UUID.generate()) |> Repo.update!()
+    draft |> Ecto.Changeset.change(owner_id: uid) |> Repo.update!()
+
+    assert [%{doc_id: "paired-task", title: "My draft"}] = TasksRead.list("all", opts).todo
+    assert %{title: "My draft"} = TasksRead.get("paired-task", opts)
+
+    twin |> Ecto.Changeset.change(owner_id: uid) |> Repo.update!()
+    assert [%{title: "Foreign published twin"}] = TasksRead.list("all", opts).todo
+    assert %{title: "Foreign published twin"} = TasksRead.get("paired-task", opts)
+  end
+
   test "a viewer lists and opens only accessible tasks on an owner-scoped schema", c do
     {workspace_id, project_id} = c.scope
     scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]

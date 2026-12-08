@@ -312,14 +312,8 @@ defmodule Barkpark.Content.Graph do
 
     real_nodes = Enum.map(hydrated_docs, &node_map(&1, titles[&1.id]))
 
-    # Owner/tenancy ACL on the EDGE list (MEDIUM-5, edge-half). The BFS crosses
-    # ownership boundaries freely (no per-node ACL inside `bfs/7`), and node
-    # hydration drops an owner_scoped node owned by another user — but the raw
-    # edge list still references that hidden node's `documents.id` UUID, leaking
-    # its existence + internal id + subgraph topology to a non-owner. Drop any
-    # edge whose endpoint did NOT survive hydration, mirroring
-    # `reverse_referencers/2`'s "drop the unhydrated source" posture so the edge
-    # list can never out a node the node list hides.
+    # Retain edges only when both endpoints survived the final hydration.
+    # The walk already checks field visibility before following each edge.
     surviving_ids = MapSet.new(real_nodes, & &1.id)
 
     edges =
@@ -1049,6 +1043,7 @@ defmodule Barkpark.Content.Graph do
         id
         |> neighbor_edges(dir, persp, opts)
         |> filter_edges(opts)
+        |> visible_published_edges(opts)
         |> Enum.any?(fn edge ->
           neighbor = other_end(edge, frontier)
           not is_nil(neighbor) and not MapSet.member?(state.visited, neighbor)
@@ -1071,6 +1066,7 @@ defmodule Barkpark.Content.Graph do
         frontier
         |> Enum.flat_map(fn id -> neighbor_edges(id, dir, persp, opts) end)
         |> filter_edges(opts)
+        |> visible_published_edges(opts)
 
       {kept_edges, fanned?} =
         if length(level_edges) > @fan_out do
@@ -1133,6 +1129,54 @@ defmodule Barkpark.Content.Graph do
     case Keyword.get(opts, :kinds) do
       [single] when is_binary(single) -> [kind: single]
       _ -> []
+    end
+  end
+
+  # Materialized core edges name their source field. Confirm that the
+  # projected source still contains the reference before crossing it.
+  defp visible_published_edges([], _opts), do: []
+
+  defp visible_published_edges(edges, opts) do
+    case opts[:caller_context] do
+      %CallerContext{is_admin: false} ->
+        ids = edges |> Enum.flat_map(&[&1.from_id, &1.to_id]) |> Enum.uniq()
+        docs = hydrate_docs(ids, opts)
+        by_id = Map.new(docs, &{&1.id, &1})
+        edge_opts_for = schema_prefetch_fun(docs, Keyword.put(opts, :dangling, :skip))
+
+        edges
+        |> Enum.group_by(& &1.from_id)
+        |> Map.new(fn {id, outgoing} ->
+          {id, readable_outbound_edges(outgoing, by_id, edge_opts_for)}
+        end)
+        |> then(fn visible -> Enum.filter(edges, &MapSet.member?(visible[&1.from_id], &1)) end)
+
+      _ ->
+        edges
+    end
+  end
+
+  defp readable_outbound_edges([edge | _] = edges, docs, edge_opts_for) do
+    with %Document{} = source <- docs[edge.from_id],
+         opts = edge_opts_for.(source),
+         %{} = schema <- Enum.find(opts[:schemas], &(&1.name == source.type)) do
+      fields = MapSet.new(schema.fields || [], & &1["name"])
+      visible_refs = MapSet.new(viewer_edges(source, opts), &{&1.kind, &1.to_id})
+
+      edges
+      |> Enum.filter(fn edge ->
+        case docs[edge.to_id] do
+          nil ->
+            false
+
+          target ->
+            edge.plugin_source != nil or not MapSet.member?(fields, edge.kind) or
+              MapSet.member?(visible_refs, {edge.kind, Content.published_id(target.doc_id)})
+        end
+      end)
+      |> MapSet.new()
+    else
+      _ -> MapSet.new()
     end
   end
 

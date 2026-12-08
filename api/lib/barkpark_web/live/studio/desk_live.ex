@@ -1212,6 +1212,8 @@ defmodule BarkparkWeb.Studio.DeskLive do
         dataset={@dataset}
         scope={@scope}
         viewer={@desk_viewer}
+        seat_authz={Map.take(assigns, [:api_token, :current_user, :current_workspace])}
+        seat_caps={Map.take(@caps, [:read, :write, :admin])}
         list_sort={ListMenu.kept(@list_sorts, @desk.menus, view.pane[:type])}
         orderings={menu(@desk, view).orderings}
         choices={if is_nil(@desk_viewer), do: @desk.new[view.pane[:type]] || [], else: []}

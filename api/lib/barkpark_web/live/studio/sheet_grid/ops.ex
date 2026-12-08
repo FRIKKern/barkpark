@@ -510,7 +510,7 @@ defmodule BarkparkWeb.Studio.SheetGrid.Ops do
                socket.assigns.dataset,
                chunk,
                nil,
-               GridData.session_scope(socket)
+               GridData.write_scope(socket)
              ) do
           {:ok, %{errors: chunk_errors}} ->
             acc = errors ++ chunk_errors
