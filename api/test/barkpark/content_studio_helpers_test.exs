@@ -205,6 +205,30 @@ defmodule Barkpark.ContentStudioHelpersTest do
       assert copy.status == "draft"
     end
 
+    test "refuses an id already used by a draft and preserves that draft" do
+      src = seed_post("c-draft-src", title: "Source", body: "source body")
+      target = seed_post("c-draft-target", title: "Target", body: "target body")
+      assert {:ok, stored_target} = Content.get_document(target.doc_id, @doc_type, @dataset)
+
+      result = Content.clone_document(src, @doc_type, @dataset, doc_id: "c-draft-target")
+      stored = Content.get_document(target.doc_id, @doc_type, @dataset)
+
+      assert {{:error, :conflict}, {:ok, ^stored_target}} = {result, stored}
+    end
+
+    test "refuses a draft-prefixed id already used by a published document" do
+      src = seed_post("c-published-src", title: "Source", body: "source body")
+      draft = seed_post("c-published-target", title: "Target", body: "target body")
+      assert {:ok, target} = Content.publish_document("c-published-target", @doc_type, @dataset)
+      assert {:ok, stored_target} = Content.get_document(target.doc_id, @doc_type, @dataset)
+
+      assert {:error, :conflict} =
+               Content.clone_document(src, @doc_type, @dataset, doc_id: draft.doc_id)
+
+      assert {:error, :not_found} = Content.get_document(draft.doc_id, @doc_type, @dataset)
+      assert {:ok, ^stored_target} = Content.get_document(target.doc_id, @doc_type, @dataset)
+    end
+
     # task-141c0bba8070ef02: the suffix is the caller's; without one the
     # title is exactly as before, including an untitled source.
     test "a :title_suffix replaces the English suffix; an untitled source then stays untitled" do

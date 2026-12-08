@@ -25,6 +25,7 @@ defmodule Barkpark.Content.Writer do
     LabelSpine,
     Labels,
     SchemaDefinition,
+    Scope,
     Sheets,
     TitleDerivation,
     Today,
@@ -712,19 +713,6 @@ defmodule Barkpark.Content.Writer do
   defp do_create_document!(type, attrs, dataset, doc_id, opts) do
     ctx = WriteScope.build_ctx(opts)
 
-    # Scope the prev-doc lookup to the writer's workspace/project. An UNSCOPED
-    # lookup here would resolve (and then UPDATE/overwrite) another workspace's
-    # row that happens to share the (doc_id, type, dataset) leaf — the inner
-    # half of the B3 mutate leak. Scoped, a same-id write from a different
-    # workspace sees no prev_doc and falls through to an insert of its own row.
-    inject_write_fault!(:prev_doc_lookup)
-
-    prev_doc =
-      case Content.get_document(doc_id, type, dataset, opts) do
-        {:ok, d} -> d
-        _ -> nil
-      end
-
     # Transition gate first (the Tasks plugin's first pre-write fence,
     # `Tasks.ChangeGuards.transition_legal/6`: a side-effect-free refusal,
     # before dedup and :before_save), then the find-or-create gate (task-obsession layer 1): a
@@ -745,13 +733,28 @@ defmodule Barkpark.Content.Writer do
     # required, born adjudicated, surface declared, find-or-create dedup) keep
     # the order they had when this chain named them. With plugins off the list
     # is empty and this step is `:ok`.
-    with :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
+    with {:ok, prev_doc} <- previous_create_document(type, attrs, dataset, doc_id, opts),
+         :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
       create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts)
     end
   end
 
+  defp previous_create_document(type, attrs, dataset, doc_id, opts) do
+    inject_write_fault!(:prev_doc_lookup)
+
+    if opts[:exclusive] == :clone do
+      with :ok <- check_clone_destination(attrs, type, dataset, doc_id), do: {:ok, nil}
+    else
+      # Resolve an update target in the caller's workspace and project.
+      case Content.get_document(doc_id, type, dataset, opts) do
+        {:ok, doc} -> {:ok, doc}
+        _ -> {:ok, nil}
+      end
+    end
+  end
+
   defp create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts) do
-    exclusive = Keyword.get(opts, :exclusive, false)
+    exclusive = opts[:exclusive] in [true, :clone]
     # THE CREATOR STAMP (task-aa3502ad7645afbd). Server-set, here, so the
     # `:before_save` payload below already carries it. See
     # `stamp_task_creator/6`.
@@ -869,9 +872,8 @@ defmodule Barkpark.Content.Writer do
                   |> Ecto.Changeset.apply_action(:insert)
                 else
                   Broadcast.write_atomically(fn ->
-                    %Document{}
-                    |> Document.changeset(enc_attrs)
-                    |> Repo.insert()
+                    enc_attrs
+                    |> insert_created_document(type, dataset, doc_id, opts)
                     |> Broadcast.tap_broadcast(
                       dataset,
                       type,
@@ -896,6 +898,38 @@ defmodule Barkpark.Content.Writer do
     end
   end
 
+  defp insert_created_document(attrs, type, dataset, doc_id, opts) do
+    changeset = Document.changeset(%Document{}, attrs)
+
+    if opts[:exclusive] == :clone do
+      # Serialize insert-only writers and recheck both rows in the write
+      # transaction. The unique index also covers concurrent draft writers
+      # that skip the lock. A savepoint keeps their conflict local to the insert.
+      InsertOnly.lock!(DraftId.published_id(doc_id), type, dataset)
+
+      with :ok <- check_clone_destination(attrs, type, dataset, doc_id) do
+        Repo.insert(changeset, mode: :savepoint)
+      end
+    else
+      Repo.insert(changeset)
+    end
+  end
+
+  defp check_clone_destination(attrs, type, dataset, doc_id) do
+    ids = [doc_id, DraftId.published_id(doc_id)]
+    workspace_id = attrs["workspace_id"] || :shared_only
+    project_id = attrs["project_id"]
+
+    # Use the stamped destination scope. Read both variants in one snapshot
+    # so a concurrent publish or unpublish cannot move the row between reads.
+    query =
+      from(d in Document, where: d.type == ^type and d.doc_id in ^ids)
+      |> Scope.scope_to_workspace(workspace_id, project_id)
+      |> WriteScope.scope_to_dataset(dataset, workspace_id: workspace_id, project_id: project_id)
+
+    if Repo.exists?(query), do: {:error, :conflict}, else: :ok
+  end
+
   defp taken_is_conflict({:error, %Ecto.Changeset{errors: errors}} = error) do
     case Keyword.get(errors, :doc_id) do
       {_, meta} ->
@@ -918,9 +952,9 @@ defmodule Barkpark.Content.Writer do
   @doc """
   Clone a document into a fresh draft. Copies `title` (with " (copy)"
   suffix) and the full `content` map verbatim, assigns a new id (`:doc_id`,
-  else `generate_id/1`'s), and inserts via `create_document/3` so the draft
+  else `generate_id/1`'s), and inserts via `create_document/4` so the draft
   prefix, status, and PubSub broadcast all go through the canonical write path.
-  Returns `{:ok, new_doc}` or `{:error, changeset}`. Used by "Duplicate".
+  An existing draft or published row with that identity returns `{:error, :conflict}`.
 
   `:title_suffix` (task-141c0bba8070ef02) replaces the English `" (copy)"`
   with the caller's own (the Studio passes it in the workspace language). A
@@ -946,7 +980,7 @@ defmodule Barkpark.Content.Writer do
         "content" => src_content
       },
       dataset,
-      opts
+      Keyword.put(opts, :exclusive, :clone)
     )
   end
 

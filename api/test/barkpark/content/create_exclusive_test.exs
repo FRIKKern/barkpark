@@ -157,4 +157,23 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     {:ok, doc} = Content.get_document("drafts." <> id, @type_name, dataset, scope)
     assert doc.title == "from A"
   end
+
+  test "two clones racing for one id leave the winner's draft intact",
+       %{dataset: dataset, ws_id: ws_id, scope: scope} do
+    id = "clone-race-#{System.unique_integer([:positive])}"
+    opts = Keyword.put(scope, :doc_id, id)
+
+    {a_result, b_result} =
+      race!(
+        ws_id,
+        fn -> Content.clone_document(%{title: "from A"}, @type_name, dataset, opts) end,
+        fn -> Content.clone_document(%{title: "from B"}, @type_name, dataset, opts) end
+      )
+
+    assert {:ok, winner} = a_result
+    assert {:error, :conflict} = b_result
+    assert {:ok, draft} = Content.get_document("drafts." <> id, @type_name, dataset, scope)
+    assert draft.rev == winner.rev
+    assert draft.title == "from A (copy)"
+  end
 end
