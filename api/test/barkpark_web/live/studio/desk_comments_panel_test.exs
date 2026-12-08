@@ -365,9 +365,9 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     view |> element(@header_button) |> render_click()
     assert_patch(view)
 
-    assert has_element?(view, ~s(link[rel="stylesheet"][href="/assets/barkui/tokens.css"]))
+    assert has_element?(view, ~s(link[rel="stylesheet"][href="/barkui/tokens.css"]))
     assert has_element?(view, ~s(#desk-panes[data-skin="evergreen"]))
-    tokens = c.conn |> get("/assets/barkui/tokens.css") |> response(200)
+    tokens = c.conn |> get("/barkui/tokens.css") |> response(200)
     assert tokens =~ ~s([data-skin="evergreen"])
     assert has_element?(view, "#{@panel} .comment-item .comment-meta")
 

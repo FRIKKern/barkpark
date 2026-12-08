@@ -59,6 +59,8 @@ export interface PluginManifest {
   module?: string;
   /** CLI noun tokens this plugin owns, for /v1/capabilities provenance. */
   nouns?: string[];
+  /** List the plugin in /v1/capabilities for authorized readers when enabled in the workspace. */
+  workspace_capability?: boolean;
   dependencies?: PluginDependency[];
   schemas?: PluginSchemaRef[];
   routes?: string[];

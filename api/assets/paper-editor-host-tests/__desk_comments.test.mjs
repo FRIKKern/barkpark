@@ -2063,13 +2063,18 @@ assert.deepEqual(bubbleSubmits[1], {
   const panel = fs.readFileSync(
     path.join(API, "lib/barkpark_web/live/studio/desk/comments_panel.ex"), "utf8"
   );
+  const deskStyle = fs.readFileSync(
+    path.join(API, "lib/barkpark_web/live/studio/desk/style.ex"), "utf8"
+  );
   for (const source of [panel, FIELD_COMMENTS_EX]) {
     const css = source.split("def css do")[1];
     assert.doesNotMatch(css, /var\(--dk-/);
-    assert.doesNotMatch(css, /border-radius:(?!\s*0;)[^;]+;/);
-    assert.match(css, /:focus-visible[^}]+var\(--bark-[\w-]+-ring-border\)/);
+    assert.doesNotMatch(css, /border-radius:\s*(?!0;|var\(--bark-corner\);)\S/);
+    assert.doesNotMatch(css, /outline(?:-offset)?:\s*\d+px/);
   }
-  assert.match(panel, /clip-path: var\(--bark-knit\)/);
+  assert.match(panel, /clip-path: var\(--bark-desk-comment-clip\)/);
+  assert.match(deskStyle, /\.dk \.dk-comments-menu, \.dk \.dk-composer,[^{}]+\{\s*--bark-desk-focus-ink: var\(--bark-raised-ring-border\)/);
+  assert.match(deskStyle, /:focus-visible\s*\{\s*outline: var\(--bark-desk-focus-width\) solid var\(--bark-desk-focus-ink\);\s*outline-offset: var\(--bark-desk-focus-offset\);/);
 }
 
 // A phone jump waits while the overlay hides the form, then focuses the field.

@@ -343,7 +343,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     """
     .dk .dk-edit-body:has(> .dk-inspector.comments) { position: relative; padding-right: max(320px, 33.333%) !important; }
     .dk .dk-edit-body > .dk-inspector.comments {
-      --bark-knit: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
+      --bark-desk-comment-clip: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
       position: absolute; top: 0; right: 0; bottom: 0; box-sizing: border-box; display: flex; flex-direction: column; width: max(320px, 33.333%); overflow: auto; padding: 11px 12px 12px; border-left: 1px solid var(--bark-base-border); background: var(--bark-base-background); color: var(--bark-base-foreground); font-size: 13px; line-height: 19px;
     }
     .dk .comments .dk-comment-field[data-phone] { display: none; }
@@ -358,16 +358,14 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     .dk .comments .dk-inspector-head h2 { flex: 1; margin: 0; font-size: 13px; line-height: 19px; font-weight: 500; }
     .dk .dk-comment-warning:not(:empty) { margin: 0 0 12px; padding: 10px 14px; font-weight: 600; }
     .dk .comments .dk-comments-status { display: inline-flex; align-items: center; height: 25px; padding: 0 4px 0 8px; border: 0; border-radius: 0; background: none; font: inherit; font-weight: 500; color: inherit; cursor: pointer; }
-    .dk .dk-comments-menu { box-sizing: border-box; min-width: 180px; max-width: calc(100% - 16px); padding: 5px; border: 1px solid var(--bark-raised-input); border-radius: 0; background: var(--bark-raised-background); color: var(--bark-raised-foreground); clip-path: var(--bark-knit); }
-    .dk .dk-comments-menu:popover-open { display: grid; gap: 5px; }
+    .dk .dk-comments-menu { box-sizing: border-box; min-width: 180px; max-width: calc(100% - 16px); padding: calc(var(--bark-desk-focus-width) + var(--bark-desk-focus-offset)); border: 1px solid var(--bark-raised-input); border-radius: 0; background: var(--bark-raised-background); color: var(--bark-raised-foreground); clip-path: var(--bark-desk-comment-clip); }
+    .dk .dk-comments-menu:popover-open { display: grid; gap: calc(var(--bark-desk-focus-width) + var(--bark-desk-focus-offset)); }
     .dk .dk-comments-menu button { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 7px 12px; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
     .dk .dk-comments-menu [aria-checked="true"] { background: var(--bark-raised-selected); }
     .dk .dk-comments-menu [aria-checked="true"]::after { content: "✓"; }
     .dk .dk-comments-menu button:hover { background: var(--bark-raised-muted-hover); }
     .dk .dk-doc > .pane-header .comments-btn, .dk .comments .icon-btn { display: grid; place-items: center; width: 25px; height: 25px; padding: 0; border: 0; border-radius: 0; background: none; color: var(--bark-base-foreground); cursor: pointer; }
     .dk .dk-doc > .pane-header .comments-btn:is(:hover, [aria-pressed="true"]), .dk .comments :is(.icon-btn:hover, .dk-comments-status:hover, .dk-comments-status[aria-expanded="true"]) { background: var(--bark-base-muted-hover); color: var(--bark-base-foreground); }
-    .dk .dk-doc > .pane-header .comments-btn:focus-visible, .dk .comments button:focus-visible { outline: 2px solid var(--bark-base-ring-border); outline-offset: 2px; }
-    .dk .dk-comments-menu button:focus-visible { outline-color: var(--bark-raised-ring-border); }
     .dk .dk-comments-list { display: flex; flex-direction: column; gap: 16px; }
     .dk .dk-comments-list:has(> .dk-comments-empty) { flex: 1; justify-content: center; padding-top: 12px; }
     .dk .dk-comments-empty { box-sizing: border-box; max-width: 320px; margin: 0 auto; padding: 0 20px; text-align: center; line-height: 19.5px; }
@@ -377,9 +375,9 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
     .dk .dk-comment-group[data-focused] .dk-comment-thread { background: var(--bark-base-selected); border-color: var(--bark-base-input); }
     .dk .dk-comment-field { align-self: flex-start; padding: 2px 4px; border: 0; border-radius: 0; background: none; font: inherit; font-size: 12px; font-weight: 600; color: var(--bark-base-foreground); cursor: pointer; }
     .dk .dk-comment-field:hover { background: var(--bark-base-muted-hover); text-decoration: underline; }
-    .dk .dk-comment-thread { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--bark-base-border); border-radius: 0; clip-path: var(--bark-knit); }
+    .dk .dk-comment-thread { display: flex; flex-direction: column; gap: 12px; padding: 12px; border: 1px solid var(--bark-base-border); border-radius: 0; clip-path: var(--bark-desk-comment-clip); }
     .dk .dk-comment-item { display: flex; gap: 8px; }
-    .dk .dk-comment-avatar { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 0; clip-path: var(--bark-knit); background: var(--bark-base-highlight); color: var(--bark-base-foreground); font-size: 11px; font-weight: 600; }
+    .dk .dk-comment-avatar { flex: none; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 0; clip-path: var(--bark-desk-comment-clip); background: var(--bark-base-highlight); color: var(--bark-base-foreground); font-size: 11px; font-weight: 600; }
     .dk .dk-comment-body { flex: 1; min-width: 0; }
     .dk .dk-comment-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--bark-base-foreground); }
     .dk .dk-comment-meta strong { color: var(--bark-base-foreground); font-weight: 600; }

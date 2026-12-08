@@ -23,14 +23,13 @@ defmodule BarkparkWeb.Studio.Desk.LocalizedStyle do
     .dk .dk-edit .bp-field-localized:has(> .localized) { margin: 0; padding: 0; border: 0; border-radius: 0; background: none; min-inline-size: 0; }
     .dk .dk-edit .localized { display: flex; flex-direction: column; gap: 6px; }
     .dk .dk-edit .lang-tabs { display: flex; gap: 2px; }
-    .dk .dk-edit .lang-tabs [role=tab] { position: relative; padding: 4px 10px; border: 0; border-radius: 3px; background: none; font: inherit; font-size: 12px; font-weight: 600; text-transform: uppercase; color: var(--dk-muted); cursor: pointer; }
-    .dk .dk-edit .lang-tabs [role=tab]:hover { background: var(--dk-card-hover); }
-    .dk .dk-edit .lang-tabs [role=tab][aria-selected=true] { background: var(--dk-hover-strong); color: var(--dk-fg); }
-    .dk .dk-edit .lang-tabs [role=tab]:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--dk-bg), 0 0 0 3px var(--dk-focus-ring); }
-    .dk .dk-edit .lang-tabs .filled { display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: middle; border-radius: 50%; background: var(--dk-published); }
-    .dk .dk-edit .localized-warning { margin: 0; font-size: 12px; color: var(--dk-warn-fg); }
-    .dk .dk-edit .lang-tabs .has-error { display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: middle; border-radius: 50%; background: var(--dk-critical-icon); }
-    .dk .dk-edit .localized [role=tabpanel] > .error { display: block; margin-top: 4px; font-size: 12px; color: var(--dk-danger-text); }
+    .dk .dk-edit .lang-tabs [role=tab] { position: relative; padding: 4px 10px; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; font: inherit; font-size: 12px; font-weight: 600; text-transform: uppercase; color: var(--bark-base-muted-foreground); cursor: pointer; }
+    .dk .dk-edit .lang-tabs [role=tab]:hover { background: var(--bark-base-muted-hover); }
+    .dk .dk-edit .lang-tabs [role=tab][aria-selected=true] { background: var(--bark-base-muted-pressed); color: var(--bark-base-foreground); }
+    .dk .dk-edit .lang-tabs .filled { display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: middle; border-radius: 50%; background: var(--bark-base-success-text); }
+    .dk .dk-edit .localized-warning { margin: 0; font-size: 12px; color: var(--bark-base-warning-text); }
+    .dk .dk-edit .lang-tabs .has-error { display: inline-block; width: 5px; height: 5px; margin-left: 5px; vertical-align: middle; border-radius: 50%; background: var(--bark-base-danger-text); }
+    .dk .dk-edit .localized [role=tabpanel] > .error { display: block; margin-top: 4px; font-size: 12px; color: var(--bark-base-danger-text); }
     @media (pointer: coarse) { .dk .dk-edit .lang-tabs [role=tab] { min-width: 44px; min-height: 44px; } }
     """
   end

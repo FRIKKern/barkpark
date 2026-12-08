@@ -182,7 +182,6 @@ defmodule BarkparkWeb.Studio.Desk.VisionSaved do
 
     ~H"""
     <aside id="dk-vision-saved" class="dk-vision-saved" data-skin={@skin} aria-label={gettext("Saved queries")}>
-      <link rel="stylesheet" href="/barkui/tokens.css" />
       <header class="dk-vision-saved-top">
         <h2>{gettext("Saved queries")}</h2>
         <button

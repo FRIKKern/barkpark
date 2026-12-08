@@ -100,21 +100,21 @@ console.log("\ndesign/check.mjs — Part M: rule-ladder consumer census + heavy-
 // in a heredoc) and `.html` (the styleguide), and teaching the shared helper
 // those extensions would silently move every frozen COLOUR baseline.
 const motionBlank = (m) => m.replace(/[^\n]/g, " ");
+function motionBlankTemplateComments(text, path) {
+  if (!/\.(heex|html)$/.test(path)) return text;
+  return text
+    .replace(/<!--[\s\S]*?-->/g, motionBlank)
+    .replace(/<%!--[\s\S]*?--%>/g, motionBlank)
+    .replace(/<%#[\s\S]*?%>/g, motionBlank);
+}
 // Comments only. Arm 1 uses this one and NOT the generated-region blanker, for the
 // obvious reason that the declarations it is looking for live inside those regions.
 function motionBlankComments(text, path) {
-  let s = text.replace(/\/\*[\s\S]*?\*\//g, motionBlank); // CSS / <style> block comments
-  if (/\.(heex|html)$/.test(path)) {
-    s = s
-      .replace(/<!--[\s\S]*?-->/g, motionBlank)
-      .replace(/<%!--[\s\S]*?--%>/g, motionBlank)
-      .replace(/<%#[\s\S]*?%>/g, motionBlank);
-  }
-  return s;
+  return motionBlankTemplateComments(text.replace(/\/\*[\s\S]*?\*\//g, motionBlank), path);
 }
 // Arm 2 additionally blanks every BEGIN/END GENERATED region: a duration the
 // emitter wrote is not a hand-stamp.
 const motionBlankAll = (text, path) =>
   motionBlankComments(text.replace(LEDGER_MARKER, motionBlank), path);
 
-export { motionBlankAll, motionBlankComments };
+export { motionBlankAll, motionBlankComments, motionBlankTemplateComments };

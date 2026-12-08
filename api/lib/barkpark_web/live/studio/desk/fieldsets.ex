@@ -207,16 +207,15 @@ defmodule BarkparkWeb.Studio.Desk.Fieldsets do
   def css do
     """
     .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group { min-width: 0; margin: 0 0 59px; padding: 0; border: 0; }
-    .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group > legend { display: flex; align-items: center; margin: 0 0 11px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--dk-fg); }
-    .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group > .fieldset { border-left: 1px solid var(--dk-border); padding-left: 12px; }
+    .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group > legend { display: flex; align-items: center; margin: 0 0 11px; padding: 0; font-size: 13px; line-height: 19px; font-weight: 500; color: var(--bark-base-foreground); }
+    .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group > .fieldset { border-left: 1px solid var(--bark-base-border); padding-left: 12px; }
     .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group > .fieldset > .editor-field { margin-bottom: 32px; }
     .dk :is(.dk-edit, .dk-docframe) fieldset.fieldset-group > .fieldset > .editor-field:last-child { margin-bottom: 0; }
     .dk .dk-edit .fieldset-columns { display: grid; grid-template-columns: repeat(var(--bp-columns), minmax(0, 1fr)); column-gap: 20px; row-gap: 32px; }
     .dk .dk-edit fieldset.fieldset-group > .fieldset-columns > .editor-field { margin-bottom: 0; }
-    .dk .dk-edit .object-toggle { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px 2px 0; border: 0; border-radius: 3px; background: none; font: inherit; color: inherit; cursor: pointer; }
+    .dk .dk-edit .object-toggle { display: inline-flex; align-items: center; gap: 3px; padding: 2px 4px 2px 0; border: 0; border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: none; font: inherit; color: inherit; cursor: pointer; }
     .dk .dk-edit .object-toggle svg { width: 21px; height: 21px; margin: -2px -6px; }
-    .dk .dk-edit .object-toggle:focus-visible { outline: 2px solid var(--dk-focus-ring); }
-    .dk .dk-edit .toggle-arrow { display: inline-grid; place-items: center; width: 9px; color: var(--dk-muted); transition: transform 100ms; }
+    .dk .dk-edit .toggle-arrow { display: inline-grid; place-items: center; width: 9px; color: var(--bark-base-muted-foreground); transition: transform 100ms; }
     .dk .dk-edit .object-toggle[aria-expanded="true"] .toggle-arrow { transform: rotate(90deg); }
     .dk .dk-edit fieldset[data-collapsible] > legend { display: flex; align-items: center; min-height: 25px; }
     .dk .dk-edit fieldset[data-collapsible]:has(> legend > .object-toggle[aria-expanded="false"]) > legend { margin-bottom: 0; }
