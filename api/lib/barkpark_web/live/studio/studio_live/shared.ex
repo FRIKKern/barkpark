@@ -28,7 +28,17 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   alias BarkparkWeb.Studio.{Desk.NewDoc, PaneBuilder, PresenceState}
   alias BarkparkWeb.Studio.StudioLive.Handlers.{Lifecycle, RemoteValues, TextConfirmed}
   alias BarkparkWeb.Studio.StudioLive.Handlers.Shares, as: SharesHandler
-  alias BarkparkWeb.Studio.StudioLive.{Mount, Path, Paths, PostedEdits, PostPath, RefusedSave}
+
+  alias BarkparkWeb.Studio.StudioLive.{
+    Mount,
+    Path,
+    Paths,
+    PostBases,
+    PostedEdits,
+    PostPath,
+    RefusedSave
+  }
+
   alias BarkparkWeb.Studio.StudioLive.MergedRows
   alias BarkparkWeb.Studio.StudioLive.Shared.{BulkTally, Paper, WallText}
   alias BarkparkWeb.Studio.StudioLive.ViewerClamp
@@ -485,7 +495,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
   # other type, so it must not shadow the two refusals that carry their own
   # user-facing wording.
   @doc false
-  def do_autosave(socket, params, trigger \\ :unknown) do
+  def do_autosave(socket, params, trigger \\ :unknown, origin \\ :built) do
     # Whether this write landed (`:editor_write_landed`), for the desk's undo.
     socket = assign(socket, :editor_write_landed, nil)
     doc = socket.assigns[:editor_doc]
@@ -519,7 +529,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
         |> assign(save_status: "Read-only")
 
       true ->
-        RefusedSave.write(socket, params, trigger, &autosave_write/3)
+        RefusedSave.write(socket, params, trigger, &autosave_write(&1, &2, &3, origin))
     end
   end
 
@@ -559,9 +569,9 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
 
   defp sanity_asset_ids(_doc, _schema), do: []
 
-  defp autosave_write(socket, params, trigger) do
+  defp autosave_write(socket, params, trigger, origin) do
     # This tab's row, the post's own field as the store last showed it.
-    doc = Lifecycle.post_base(socket)
+    doc = Lifecycle.post_base(socket, origin)
     schema = socket.assigns[:editor_schema]
     type = socket.assigns[:editor_type]
 
@@ -589,6 +599,10 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
     # what the page drew (`PostPath`, task-04e50efa8405b956).
     params = PostPath.only_changed(params, socket, doc)
     raw_params = PostPath.only_changed(raw_params, socket, doc)
+    posted = Forms.with_posted_rich_text(params, raw_params, schema)
+    untouched = if origin == :page, do: PostBases.untouched_keys(socket, posted), else: []
+    params = Map.drop(params, untouched)
+    raw_params = Map.drop(raw_params, untouched)
 
     changed? = autosave_changes_something?(doc, schema, params)
 
@@ -619,7 +633,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
              doc,
              type,
              schema,
-             Barkpark.Content.Forms.with_posted_rich_text(params, raw_params, schema),
+             Map.drop(posted, untouched),
              socket.assigns.dataset,
              RemoteValues.write_opts(socket) ++ hook_opts(socket)
            ) do
@@ -664,6 +678,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
             validation_warnings: findings.warnings,
             cross_violations: compute_cross_violations(schema, form)
           )
+          |> PostBases.remember(saved_doc)
           |> RemoteValues.push_rows(posted_form, form)
           |> maybe_refresh_content_preview()
           |> assign_page_title()
@@ -1706,6 +1721,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Shared do
           socket.assigns[:diff_visible] &&
             editor_doc != nil && is_draft && has_published
       )
+      |> PostBases.remember(editor_doc)
       |> maybe_refresh_content_preview()
       |> clear_secondary_on_doc_change(same_doc?)
       |> Paper.push_document_table_echo()
