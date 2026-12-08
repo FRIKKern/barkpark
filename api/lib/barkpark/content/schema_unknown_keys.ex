@@ -152,7 +152,7 @@ defmodule Barkpark.Content.SchemaUnknownKeys do
     end
   end
 
-  defp known_rule?("uniqueBy", field), do: field["type"] in ~w(array arrayOf)
+  defp known_rule?("uniqueBy", field), do: field["type"] == "arrayOf"
 
   # Validation runs jsonSchema on composites, leaves, and each localized string.
   defp known_rule?("jsonSchema", %{"type" => type}) when type in ~w(arrayOf codelist), do: false

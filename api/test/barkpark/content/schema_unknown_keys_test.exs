@@ -44,7 +44,7 @@ defmodule Barkpark.Content.SchemaUnknownKeysTest do
     assert paths(attrs) == []
   end
 
-  test "uniqueBy is recognized on arrays and advised on other types" do
+  test "uniqueBy is recognized only on arrayOf" do
     rule = %{"uniqueBy" => "id"}
 
     attrs = %{
@@ -60,7 +60,7 @@ defmodule Barkpark.Content.SchemaUnknownKeysTest do
       ]
     }
 
-    assert paths(attrs) == ["/fields/2/validation/0/uniqueBy"]
+    assert paths(attrs) == ["/fields/0/validation/uniqueBy", "/fields/2/validation/0/uniqueBy"]
   end
 
   test "jsonSchema is advised where the field walker skips it" do
