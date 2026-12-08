@@ -32,7 +32,7 @@ defmodule Barkpark.Accounts.Privacy do
   alias Barkpark.Repo
   alias Barkpark.Accounts.{User, UserSession, UserEmailToken, WebauthnCredential}
   alias Barkpark.Sso.SocialIdentity
-  alias Barkpark.Tenancy.{AccessRequest, Invitation, Membership}
+  alias Barkpark.Tenancy.{AccessRequest, Invitation, Members, Membership}
   alias Barkpark.UserPrefs.UserPref
   alias Barkpark.Audit.Event
 
@@ -370,9 +370,10 @@ defmodule Barkpark.Accounts.Privacy do
   end
 
   defp do_erase(%User{id: user_id}) do
-    # Restore takes users before workspace tables. Keep the global audit lock
-    # ahead of the user row, as in SCIM deprovision and account reclaim.
+    # Restore takes users before workspaces. SCIM deprovision and approvals
+    # take the global audit lock before the user row.
     Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+    Members.lock_workspace_table_for_seats!()
     Audit.lock_chain!(nil)
 
     # A request replacement locks the user before deleting its stale request.
@@ -412,15 +413,6 @@ defmodule Barkpark.Accounts.Privacy do
     # below it.
     {invitations, _} = Repo.delete_all(from i in Invitation, where: i.user_id == ^user.id)
 
-    # The same for an access request (task-1b99ba8512bb758e): erase keeps the
-    # users row, so nothing cascades. Left alone, a pending row still shows
-    # the note to the workspace's admins, and approving it would seat the
-    # erased account. Decided rows carry the note too. Deleted outright.
-    requests = from r in AccessRequest, where: r.user_id == ^user.id
-    # Bulk seat removal locks pending requests by ID before touching seats.
-    Repo.all(from r in requests, order_by: r.id, lock: "FOR UPDATE", select: r.id)
-    {access_requests, _} = Repo.delete_all(requests)
-
     erased_email = "erased-#{user.id}@#{@erased_domain}"
 
     Repo.update_all(from(t in ApiToken, where: t.created_by == ^user.email),
@@ -435,11 +427,22 @@ defmodule Barkpark.Accounts.Privacy do
 
     grants_pseudonymised = pseudonymise_grants(user, erased_email)
 
-    {memberships, _} =
-      Repo.delete_all(
-        from m in Membership,
-          where: m.principal_type == "user" and m.principal_id == ^user.id
-      )
+    # Seating takes KEY SHARE on the user, so the user lock keeps new seats
+    # out of this snapshot. Include non-owners that might be promoted. Lock
+    # these chains after token writes, as token rotation does, and before
+    # requests or seats, as roster removal does.
+    user_seats =
+      from m in Membership, where: m.principal_type == "user" and m.principal_id == ^user_id
+
+    workspace_ids = Repo.all(from m in user_seats, select: m.workspace_id)
+    Audit.lock_chains!(workspace_ids)
+
+    # Erase pending and decided requests, which both retain the subject's
+    # notes. Match bulk seat removal's request-before-seat order.
+    requests = from r in AccessRequest, where: r.user_id == ^user.id
+    Repo.all(from r in requests, order_by: r.id, lock: "FOR UPDATE", select: r.id)
+    {access_requests, _} = Repo.delete_all(requests)
+    {memberships, _} = Repo.delete_all(user_seats)
 
     _erased =
       user

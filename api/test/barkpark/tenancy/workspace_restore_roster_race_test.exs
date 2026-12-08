@@ -7,7 +7,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Scim.Group
   alias Barkpark.Tenancy.{AccessRequests, Auth, Invitation, Members, Workspace, WorkspaceBundle}
-  alias Barkpark.Tenancy.WorkspaceBundle.Archive
+  alias Barkpark.Tenancy.WorkspaceBundle.{Archive, InvalidBundleError}
 
   setup do
     Barkpark.DeletedWorkspaceResidue.purge_on_exit()
@@ -207,7 +207,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
     end)
   end
 
-  test "roster removal waits on erasure's pending request before locking the seat", %{
+  test "roster removal waits for erasure before touching requests or seats", %{
     workspace: workspace,
     user: user
   } do
@@ -221,9 +221,7 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
           fn -> Privacy.erase_subject(user) end,
           fn -> Members.remove_member(workspace.id, %{type: :user, id: user.id}) end,
           &check_waiting_query(&1, fn query ->
-            String.starts_with?(query, "SELECT") and
-              String.contains?(query, ~s(FROM "workspace_access_requests")) and
-              String.ends_with?(query, "FOR UPDATE")
+            String.contains?(query, "pg_advisory_xact_lock")
           end)
         )
 
@@ -286,6 +284,103 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
       assert count == 0
       assert Auth.membership(user, workspace.id).role == "owner"
     end)
+  end
+
+  test "OIDC removal sees the remaining owner after account erasure commits", %{
+    org: org,
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      other = register_user("#{workspace.slug}-erase-owner@example.com")
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(Accounts.get_user(other.id)) end) end)
+
+      for owner <- [user, other],
+          do: assert({:ok, _} = Auth.create_membership(workspace.id, owner.id, "owner", "user"))
+
+      connection = %{
+        id: Ecto.UUID.generate(),
+        organization_id: org.id,
+        group_role_mappings: %{"owners" => "owner"}
+      }
+
+      {erasure, count} =
+        race(
+          &String.starts_with?(&1, ~s(DELETE FROM "workspace_memberships")),
+          fn -> Privacy.erase_subject(other) end,
+          fn -> Sso.remove_unmapped_user(connection, user) end,
+          &check_waiting_query(&1, fn query ->
+            String.contains?(query, "pg_advisory_xact_lock")
+          end),
+          allow_completion: true
+        )
+
+      assert {:ok, %{memberships_deleted: 1}} = erasure
+      refute Auth.membership(other, workspace.id)
+      assert %{role: "owner"} = Auth.membership(user, workspace.id)
+      assert count == 0
+    end)
+  end
+
+  for foreign_reference <- [:workspace_id, :id] do
+    @foreign_reference foreign_reference
+
+    test "a seats-only restore with a foreign #{foreign_reference} leaves its audit writer free",
+         %{
+           workspace: workspace,
+           user: user
+         } do
+      Unboxed.run(fn ->
+        slug = "#{workspace.slug}-foreign"
+        {:ok, foreign} = Tenancy.create_workspace(%{slug: slug, name: slug})
+        on_exit(fn -> Unboxed.run(fn -> Tenancy.delete_workspace(foreign) end) end)
+
+        {:ok, root_seat} = Auth.create_membership(workspace.id, user.id, "admin", "user")
+        {:ok, foreign_seat} = Auth.create_membership(foreign.id, user.id, "member", "user")
+
+        bundle = partial_bundle(workspace, ["workspace_memberships"])
+        {manifest, dumps} = Archive.unpack(bundle)
+        dump = String.replace(dumps["workspace_memberships"], root_seat.id, foreign_seat.id)
+
+        dump =
+          if @foreign_reference == :workspace_id,
+            do: String.replace(dump, workspace.id, foreign.id),
+            else: dump
+
+        # Leave room for the old import to upsert the foreign seat by primary key.
+        Repo.delete!(root_seat)
+        bundle = pack(manifest, %{dumps | "workspace_memberships" => dump})
+
+        {audit, restore} =
+          race(
+            &String.contains?(&1, "pg_advisory_xact_lock"),
+            fn ->
+              Audit.emit(%{
+                category: "membership",
+                action: "fixture_checkpoint",
+                workspace_id: foreign.id
+              })
+            end,
+            fn ->
+              try do
+                WorkspaceBundle.import_bundle(bundle, mode: :merge)
+              rescue
+                error in InvalidBundleError -> {:error, error}
+              end
+            end,
+            fn _pid -> :ok end,
+            allow_completion: true
+          )
+
+        assert {:ok, %{workspace_id: id}} = audit
+        assert id == foreign.id
+        assert {:error, %InvalidBundleError{code: "invalid_bundle", message: message}} = restore
+        assert message =~ "outside the bundle's workspace"
+        assert %{role: "member"} = Auth.membership(user, foreign.id)
+        refute Auth.membership(user, workspace.id)
+        assert :ok = Audit.verify_chain(foreign.id)
+      end)
+    end
   end
 
   test "roster removal cannot remove the last owner while SCIM demotes the other", %{

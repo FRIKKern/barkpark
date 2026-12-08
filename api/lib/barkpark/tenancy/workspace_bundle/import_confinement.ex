@@ -143,13 +143,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   def import!(state, entry, dumps, mode, import_member)
 
   def import!(
-        {:unconfined, _, {_, _} = staged},
+        {:unconfined, manifest, {_, _} = staged},
         %{"name" => "workspace_memberships"} = entry,
         dumps,
         mode,
         _
       ) do
-    result = Rows.restore_seats!(entry, staged, mode)
+    result = Rows.restore_seats!(entry, staged, mode, manifest)
     release!(dumps["workspace_memberships"])
     result
   end
