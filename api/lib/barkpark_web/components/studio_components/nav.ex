@@ -46,8 +46,8 @@ defmodule BarkparkWeb.StudioComponents.Nav do
 
   def studio_asset_update(assigns) do
     ~H"""
-    <div id="studio-asset-update-status" role="status">
-      <div :if={@changed?} id="studio-asset-update" class="bp-update-bar">
+    <div :if={@changed?} id="studio-asset-update-status" role="status">
+      <div id="studio-asset-update" class="bp-update-bar">
         <div class="bp-update-bar-main">
           <span class="bp-update-msg">{gettext("Studio has been updated. Finish editing before reloading.")}</span>
           <a class="btn btn-ghost btn-sm" href="">{gettext("Reload")}</a>

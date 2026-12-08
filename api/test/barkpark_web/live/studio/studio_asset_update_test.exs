@@ -71,7 +71,12 @@ defmodule BarkparkWeb.Studio.AssetUpdateTest do
 
         assert view.module == @module
 
-        assert has_element?(view, "#studio-asset-update", "Studio has been updated")
+        assert has_element?(
+                 view,
+                 "#studio-asset-update-status[role=status] #studio-asset-update",
+                 "Studio has been updated"
+               )
+
         assert has_element?(view, ~s(#studio-asset-update a[href=""]), "Reload")
       end
     end
@@ -82,6 +87,7 @@ defmodule BarkparkWeb.Studio.AssetUpdateTest do
     {:ok, view, _html} = live(conn, studio <> "/_desk")
 
     refute has_element?(view, "#studio-asset-update")
+    refute has_element?(view, "#studio-asset-update-status")
   end
 
   defp connect_params(conn, stale \\ nil) do
