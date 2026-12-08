@@ -14,8 +14,8 @@ defmodule Barkpark.Content.CreateExclusiveTest do
   """
   use Barkpark.ConcurrencyCase, async: false
 
-  alias Barkpark.{Audit, Content, Tenancy, TenancyFixtures, Unboxed}
-  alias Barkpark.Content.{Broadcast, Document, Revision}
+  alias Barkpark.{Audit, Content, QueryCounter, Tenancy, TenancyFixtures, Unboxed}
+  alias Barkpark.Content.{Broadcast, Document, Errors, Revision}
   alias Barkpark.Tenancy.DefaultScopeCache
   alias BarkparkWeb.{HistoryController, MutateController}
 
@@ -129,7 +129,7 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     )
   end
 
-  defp park_after_query(matches?, fun) do
+  defp park_after_query(matches?, fun, on_start \\ fn _backend -> :ok end) do
     parent = self()
     handler = make_ref()
 
@@ -164,6 +164,7 @@ defmodule Barkpark.Content.CreateExclusiveTest do
         fun.()
       end)
 
+    on_start.(backend)
     assert_receive {:document_read, pid}, 5_000
     assert pid == task.pid
     {task, backend}
@@ -284,6 +285,14 @@ defmodule Barkpark.Content.CreateExclusiveTest do
 
   defp invalid_project_id(:malformed), do: "not-a-uuid"
   defp invalid_project_id(:non_binary), do: 42
+  defp invalid_project_id(:missing), do: Ecto.UUID.generate()
+
+  defp invalid_project_id(:cross_workspace) do
+    Barkpark.DeletedWorkspaceResidue.purge_on_exit()
+    workspace = TenancyFixtures.create_workspace!()
+    on_exit(fn -> assert {:ok, _} = Tenancy.delete_workspace(workspace) end)
+    TenancyFixtures.create_project!(workspace).id
+  end
 
   for kind <- [:deleted, :malformed, :non_binary] do
     test "batch refuses a #{kind} project id without writing to Default", %{dataset: dataset} do
@@ -311,6 +320,93 @@ defmodule Barkpark.Content.CreateExclusiveTest do
       refute Repo.exists?(from d in Document, where: d.dataset == ^dataset)
       assert {:error, {:not_found, "project not found"}} = result
     end
+  end
+
+  for kind <- [:malformed, :non_binary, :missing, :deleted, :cross_workspace] do
+    test "batch refuses a #{kind} project id with an explicit workspace before starting the transaction",
+         %{dataset: dataset, ws_id: workspace_id} do
+      opts = [workspace_id: workspace_id, project_id: invalid_project_id(unquote(kind))]
+
+      {result, queries} =
+        QueryCounter.sql(fn ->
+          Content.apply_mutations([%{"create" => attrs("disallowed")}], dataset, opts)
+        end)
+
+      assert {:error, {:not_found, "project not found"}} = result
+
+      refute Enum.any?(queries, fn query ->
+               String.contains?(String.downcase(query), ["begin", "pg_advisory", ~s("documents")])
+             end)
+    end
+
+    test "clone refuses a #{kind} project id with an explicit workspace",
+         %{dataset: dataset, ws_id: workspace_id} do
+      opts = [
+        workspace_id: workspace_id,
+        project_id: invalid_project_id(unquote(kind)),
+        doc_id: "disallowed"
+      ]
+
+      assert {:error, {:not_found, "project not found"}} =
+               Content.clone_document(%{title: "Source"}, @type_name, dataset, opts)
+
+      refute Repo.exists?(from d in Document, where: d.dataset == ^dataset)
+    end
+  end
+
+  test "a project-only batch reports the revision mismatch inside an outer transaction",
+       %{dataset: dataset, scope: scope} do
+    assert {:ok, draft} =
+             Content.create_document(@type_name, attrs("revision-mismatch"), dataset, scope)
+
+    patch = %{
+      "id" => draft.doc_id,
+      "type" => draft.type,
+      "ifRevisionID" => "stale",
+      "set" => %{"title" => "Refused"}
+    }
+
+    assert {:error, result} =
+             Repo.transaction(fn ->
+               result =
+                 Content.apply_mutations([%{"patch" => patch}], dataset,
+                   project_id: scope[:project_id]
+                 )
+
+               Repo.rollback(result)
+             end)
+
+    id = draft.doc_id
+    rev = draft.rev
+
+    assert {:error, {:rev_mismatch, %{expected: "stale", actual: ^rev, id: ^id, index: 0}}} =
+             result
+
+    assert %{status: 412, code: "precondition_failed"} = Errors.to_envelope(result)
+    assert Repo.get!(Document, draft.id).rev == rev
+  end
+
+  test "a project-only batch reports a duplicate refusal inside an outer transaction",
+       %{dataset: dataset, scope: scope} do
+    assert {:ok, draft} =
+             Content.create_document(@type_name, attrs("duplicate-draft"), dataset, scope)
+
+    refusal = {:duplicate_of, %{duplicate_of: "incumbent", refused_draft_id: draft.doc_id}}
+
+    assert {:error, result} =
+             Repo.transaction(fn ->
+               result =
+                 Content.apply_mutations([publish("duplicate-draft")], dataset,
+                   project_id: scope[:project_id],
+                   in_transaction: fn -> Repo.rollback(refusal) end
+                 )
+
+               Repo.rollback(result)
+             end)
+
+    assert {:error, ^refusal} = result
+    assert %{status: 409, code: "duplicate_of"} = Errors.to_envelope(result)
+    assert Repo.get!(Document, draft.id).rev == draft.rev
   end
 
   test "a malformed project UUID returns no dataset", %{dataset: dataset} do
@@ -917,16 +1013,14 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert {:error, {:draft_twin_exists, ^id}} = result
   end
 
-  test "dated createIfNotExists treats a concurrent published insert as a no-op and commits the batch",
-       %{dataset: dataset, scope: scope} do
-    id = "published-insert-race"
+  defp uncommitted_document(id, status, dataset, scope) do
     parent = self()
     %{id: dataset_id} = Tenancy.get_dataset(scope[:project_id], dataset)
 
-    {create, create_pid} =
+    result =
       writer(fn ->
         Repo.transaction(fn ->
-          published =
+          doc =
             Repo.insert!(%Document{
               doc_id: id,
               type: @type_name,
@@ -934,23 +1028,31 @@ defmodule Barkpark.Content.CreateExclusiveTest do
               dataset_id: dataset_id,
               workspace_id: scope[:workspace_id],
               project_id: scope[:project_id],
-              status: "published",
+              status: status,
               title: "Winner",
               rev: "winner-rev",
               content: %{}
             })
 
-          send(parent, :published_inserted)
+          send(parent, :winner_inserted)
 
           receive do
-            :commit -> published
+            :commit -> doc
           after
             15_000 -> Repo.rollback(:commit_barrier_timeout)
           end
         end)
       end)
 
-    assert_receive :published_inserted, 5_000
+    assert_receive :winner_inserted, 5_000
+    result
+  end
+
+  test "dated createIfNotExists treats a concurrent published insert as a no-op and commits the batch",
+       %{dataset: dataset, scope: scope} do
+    id = "published-insert-race"
+    parent = self()
+    {create, create_pid} = uncommitted_document(id, "published", dataset, scope)
 
     report_tx = fn checkpoint ->
       %{rows: [[tx_id]]} = Repo.query!("SELECT txid_current()", [])
@@ -989,6 +1091,46 @@ defmodule Barkpark.Content.CreateExclusiveTest do
     assert_received {:after_collision, ^tx_id}
     assert Repo.get!(Document, published.id).rev == published.rev
     assert {:ok, _} = Content.get_document("drafts.sibling", @type_name, dataset, scope)
+  end
+
+  for {route, exact_ids, status, id, operation} <- [
+        {"dated", true, "published", "vanishing-winner", "createOrReplace"},
+        {"legacy", false, "draft", "drafts.vanishing-winner", "create"}
+      ] do
+    test "#{route} createIfNotExists retries after the competing row disappears",
+         %{dataset: dataset, scope: scope} do
+      id = unquote(id)
+      {create, create_pid} = uncommitted_document(id, unquote(status), dataset, scope)
+
+      {mutation, _backend} =
+        park_after_query(
+          &match?(%{result: {:error, %Postgrex.Error{postgres: %{code: :unique_violation}}}}, &1),
+          fn ->
+            Content.apply_mutations(
+              [%{"createIfNotExists" => attrs(id)}, %{"create" => attrs("drafts.sibling")}],
+              dataset,
+              Keyword.put(scope, :exact_ids, unquote(exact_ids))
+            )
+          end,
+          fn mutation_pid ->
+            assert mutation_pid != create_pid
+            wait_until_blocked!(mutation_pid, 250)
+            send(create.pid, :commit)
+          end
+        )
+
+      assert {:ok, winner} = Task.await(create, 5_000)
+      assert {:ok, _} = Repo.delete(winner)
+      send(mutation.pid, :resume_write)
+
+      operation = unquote(operation)
+
+      assert {:ok, {_, [%{id: ^id, operation: ^operation}, %{id: "drafts.sibling"}]}} =
+               Task.await(mutation, 15_000)
+
+      assert {:ok, %{title: ^id, status: unquote(status)}} =
+               Content.get_document(id, @type_name, dataset, scope)
+    end
   end
 
   test "ifAbsent restore retries when the row that won the insert disappears",

@@ -270,6 +270,52 @@ defmodule Barkpark.Content.Mutations do
   defp again_if_draft_forked_under(result, _mutations, _dataset, _opts, _warnings), do: result
 
   defp do_apply_mutations(mutations, dataset, opts) do
+    with {:ok, scoped_opts} <- CreateDestination.resolve_project_scope(opts) do
+      apply_scoped_batch(mutations, dataset, scoped_opts)
+    end
+  rescue
+    # task-f8233616de3513d4 — a refused or lost DB checkout on the BATCH'S own
+    # transaction (the pool shed it: "request was dropped from queue").
+    # `Content.Writer.create_document/4` already types this fault for its own
+    # Repo calls (#15489), but the batch transaction's checkout is above it,
+    # so under a pool shed 8,011 batches answered 503 `internal_error`
+    # "unknown error (DBConnection.ConnectionError)" (run8-sweep2 probe).
+    # Same typed tuple as the write twin, so the caller gets 503
+    # `storage_unavailable` / reason `connection_unavailable`. Narrow on
+    # purpose: only this struct; every other exception keeps propagating.
+    e in DBConnection.ConnectionError ->
+      Broadcast.clear_deferred_broadcasts()
+      require Logger
+
+      Logger.error(
+        "Barkpark.Content.Mutations.apply_mutations/3: the database connection was " <>
+          "refused or lost on the batch transaction (dataset=#{inspect(dataset)}, " <>
+          "#{length(mutations)} mutation(s)) — answering 503 storage_unavailable/" <>
+          "connection_unavailable. exception=#{Exception.message(e)}"
+      )
+
+      {:error, {:connection_unavailable, batch_fault_message(e)}}
+
+    e ->
+      Broadcast.clear_deferred_broadcasts()
+
+      cond do
+        # task-0f07d4c008199ba0 (rehearsal #24192): a statement cancelled by
+        # Postgres (57014) when the pool's checkout deadline fired mid-write.
+        # The transaction rolled back, so it goes back as a value and
+        # `Content.Errors` answers 503 storage_unavailable. Only this code.
+        Barkpark.Content.Errors.query_canceled?(e) ->
+          {:error, e}
+
+        true ->
+          case classify_search_vector_overflow(e, mutations) do
+            {:ok, reason} -> {:error, reason}
+            :no -> reraise(e, __STACKTRACE__)
+          end
+      end
+  end
+
+  defp apply_scoped_batch(mutations, dataset, opts) do
     dry_run? = Keyword.get(opts, :dry_run, false) == true
 
     # Initialise the deferred-broadcast queue for this process so
@@ -291,12 +337,6 @@ defmodule Barkpark.Content.Mutations do
     try do
       result =
         Repo.transaction(fn ->
-          opts =
-            case CreateDestination.resolve_project_scope(opts) do
-              {:ok, scoped_opts} -> scoped_opts
-              {:error, reason} -> Repo.rollback(reason)
-            end
-
           Barkpark.Content.BatchFault.before_write!()
 
           :ok = CreateDestination.lock_batch_destinations!(mutations, dataset, opts)
@@ -329,7 +369,6 @@ defmodule Barkpark.Content.Mutations do
           if dry_run?, do: Repo.rollback({@dry_run_key, {tx_id, results}}), else: {tx_id, results}
         end)
 
-      {result, opts} = scope_batch_recovery(result, opts)
       result = Barkpark.Content.Mutations.CommittedRev.on_412(result, mutations, dataset, opts)
 
       case result do
@@ -353,62 +392,11 @@ defmodule Barkpark.Content.Mutations do
           Broadcast.clear_deferred_broadcasts()
           compensating_discard(result, mutations, dataset, opts)
       end
-    rescue
-      # task-f8233616de3513d4 — a refused or lost DB checkout on the BATCH'S own
-      # transaction (the pool shed it: "request was dropped from queue").
-      # `Content.Writer.create_document/4` already types this fault for its own
-      # Repo calls (#15489), but the batch transaction's checkout is above it,
-      # so under a pool shed 8,011 batches answered 503 `internal_error`
-      # "unknown error (DBConnection.ConnectionError)" (run8-sweep2 probe).
-      # Same typed tuple as the write twin, so the caller gets 503
-      # `storage_unavailable` / reason `connection_unavailable`. Narrow on
-      # purpose: only this struct; every other exception keeps propagating.
-      e in DBConnection.ConnectionError ->
-        Broadcast.clear_deferred_broadcasts()
-        require Logger
-
-        Logger.error(
-          "Barkpark.Content.Mutations.apply_mutations/3: the database connection was " <>
-            "refused or lost on the batch transaction (dataset=#{inspect(dataset)}, " <>
-            "#{length(mutations)} mutation(s)) — answering 503 storage_unavailable/" <>
-            "connection_unavailable. exception=#{Exception.message(e)}"
-        )
-
-        {:error, {:connection_unavailable, batch_fault_message(e)}}
-
-      e ->
-        Broadcast.clear_deferred_broadcasts()
-
-        cond do
-          # task-0f07d4c008199ba0 (rehearsal #24192): a statement cancelled by
-          # Postgres (57014) when the pool's checkout deadline fired mid-write.
-          # The transaction rolled back, so it goes back as a value and
-          # `Content.Errors` answers 503 storage_unavailable. Only this code.
-          Barkpark.Content.Errors.query_canceled?(e) ->
-            {:error, e}
-
-          true ->
-            case classify_search_vector_overflow(e, mutations) do
-              {:ok, reason} -> {:error, reason}
-              :no -> reraise(e, __STACKTRACE__)
-            end
-        end
     after
       Process.delete(@dry_run_key)
       if audit_owner?, do: Barkpark.Audit.finish_deferred(:rolled_back)
     end
   end
-
-  # Recovery runs after rollback and must use the same project workspace.
-  defp scope_batch_recovery({:error, {reason, _}} = result, opts)
-       when reason in [:rev_mismatch, :duplicate_of] do
-    case CreateDestination.resolve_project_scope(opts) do
-      {:ok, scoped_opts} -> {result, scoped_opts}
-      {:error, _} = error -> {error, opts}
-    end
-  end
-
-  defp scope_batch_recovery(result, opts), do: {result, opts}
 
   # Scan referrers once per consecutive run of removals (task-6b5e4b3e572d38c9).
   # A run starts after preceding mutations have landed, so their writes are
@@ -869,10 +857,13 @@ defmodule Barkpark.Content.Mutations do
          opts
        )
        when is_binary(draft_id) do
-    case publish_op_type(mutations, draft_id) do
-      nil -> result
-      type -> with _ <- Content.discard_draft(draft_id, type, dataset, opts), do: result
+    # A nested rollback leaves the enclosing transaction unable to run queries.
+    with false <- Repo.in_transaction?(),
+         type when not is_nil(type) <- publish_op_type(mutations, draft_id) do
+      Content.discard_draft(draft_id, type, dataset, opts)
     end
+
+    result
   end
 
   defp compensating_discard(result, _mutations, _dataset, _opts), do: result

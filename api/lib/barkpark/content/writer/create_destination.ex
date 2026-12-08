@@ -7,18 +7,22 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   alias Barkpark.Content.{Document, DraftId, InsertOnly, Scope, WriteScope, Writer}
 
   def resolve_project_scope(opts) do
-    # A project alone identifies the workspace for both lookups and writes.
-    case {opts[:workspace_id], opts[:project_id]} do
-      {nil, project_id} when not is_nil(project_id) ->
+    case opts[:project_id] do
+      nil ->
+        {:ok, opts}
+
+      project_id ->
+        workspace_id = opts[:workspace_id]
+
+        # A project alone identifies the workspace for both lookups and writes.
         with true <- is_binary(project_id),
-             %Tenancy.Project{workspace_id: workspace_id} <- Tenancy.get_project_by_id(project_id) do
-          {:ok, Keyword.put(opts, :workspace_id, workspace_id)}
+             %Tenancy.Project{workspace_id: project_workspace_id} <-
+               Tenancy.get_project_by_id(project_id),
+             true <- is_nil(workspace_id) or workspace_id == project_workspace_id do
+          {:ok, Keyword.put(opts, :workspace_id, project_workspace_id)}
         else
           _ -> {:error, {:not_found, "project not found"}}
         end
-
-      _ ->
-        {:ok, opts}
     end
   end
 
@@ -90,16 +94,26 @@ defmodule Barkpark.Content.Writer.CreateDestination do
   end
 
   def create_if_not_exists(type, attrs, dataset, id, opts) do
-    # Other writers may skip the destination lock. Use an exclusive create so
-    # a row they just committed can only turn this operation into a no-op.
-    case Content.create_document(type, attrs, dataset, Keyword.put(opts, :exclusive, true)) do
+    create_if_not_exists(type, attrs, dataset, id, Keyword.put(opts, :exclusive, true), true)
+  end
+
+  defp create_if_not_exists(type, attrs, dataset, id, opts, retry?) do
+    # Other writers may skip the destination lock. Read the winner after the
+    # savepoint rolls back, and retry once if the row has disappeared.
+    case Content.create_document(type, attrs, dataset, opts) do
       {:ok, doc} ->
         {:ok, doc, "create"}
 
       {:error, :conflict} = conflict when is_binary(id) ->
         case find_for_create_if_not_exists(id, type, dataset, opts) do
-          {:ok, doc} -> {:ok, doc, "noop"}
-          _ -> conflict
+          {:ok, doc} ->
+            {:ok, doc, "noop"}
+
+          {:error, :not_found} when retry? ->
+            create_if_not_exists(type, attrs, dataset, id, opts, false)
+
+          _ ->
+            conflict
         end
 
       error ->

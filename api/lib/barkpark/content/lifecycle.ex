@@ -647,7 +647,7 @@ defmodule Barkpark.Content.Lifecycle do
     end
   end
 
-  defp insert_published_if_missing(pid, type, dataset, attrs, opts) do
+  defp insert_published_if_missing(pid, type, dataset, attrs, opts, retry? \\ true) do
     scoped_opts = CreateDestination.destination_opts(attrs, opts)
 
     case read_incumbent(pid, type, dataset, scoped_opts) do
@@ -665,8 +665,14 @@ defmodule Barkpark.Content.Lifecycle do
           |> case do
             {:error, :conflict} = conflict ->
               case read_incumbent(pid, type, dataset, scoped_opts) do
-                nil -> conflict
-                existing -> {:noop, existing}
+                nil when retry? ->
+                  insert_published_if_missing(pid, type, dataset, attrs, opts, false)
+
+                nil ->
+                  conflict
+
+                existing ->
+                  {:noop, existing}
               end
 
             result ->
