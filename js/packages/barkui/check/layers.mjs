@@ -192,6 +192,7 @@ function census(placement, script) {
   const live = {
     parent: (n) => n.parentNode,
     children: (n) => n.children ?? [],
+    attribute: (n, name) => n?.getAttribute?.(name) ?? null,
     connected: (n) => n.isConnected,
   }
   const up = (n, dom) => n instanceof ShadowRoot ? n.host : dom.parent(n)
@@ -207,6 +208,7 @@ function census(placement, script) {
       return false
     }
     const dom = {
+      ...live,
       parent: (n) => parents.has(n) ? parents.get(n) : live.parent(n),
       children: (n) => children.has(n) ? [...children.get(n)] : live.children(n),
       connected: connectedAt,
@@ -374,7 +376,7 @@ function tellRoots() {
   const { prototype: element } = Element
   const { prototype: shadow } = ShadowRoot
   const getAttr = element.getAttribute
-  const { closest, replaceChildren: replaceElementChildren } = element
+  const { closest, setAttribute, replaceChildren: replaceElementChildren } = element
   const { replaceChildren: replaceFragmentChildren } = DocumentFragment.prototype
   const { createElementNS } = Document.prototype
   const { implementation } = doc
@@ -390,6 +392,20 @@ function tellRoots() {
   const { get: namespaceOf } = descriptor(element, 'namespaceURI')
   const { get: localNameOf } = descriptor(element, 'localName')
   const globalRegistry = win.customElements
+  const { trustedTypes, Sanitizer, TrustedHTMLParserOptions } = win
+  const isTrustedHTML = trustedTypes?.isHTML
+  const sanitizerGet = Sanitizer?.prototype.get
+  const isObject = (value) => value !== null && (typeof value === 'object' || typeof value === 'function')
+  const snapshotSanitizer = (value) => {
+    if (!isObject(value)) return value
+    try {
+      apply(sanitizerGet, value, [])
+      return value
+    } catch {
+      // A config can contain getters and iterables. Let Chromium convert it to a Sanitizer once.
+      return new Sanitizer(value)
+    }
+  }
   const { get: connected } = descriptor(node, 'isConnected')
   const { get: ownerDocOf } = descriptor(node, 'ownerDocument')
   const { get: getParent } = descriptor(node, 'parentNode')
@@ -688,10 +704,27 @@ function tellRoots() {
     if (!parse) continue
     fix(prototype, 'setHTMLUnsafe', watching(prototype, function (...args) {
       if (!inDoc(this) || this instanceof HTMLTemplateElement) return apply(parse, this, args)
+      const [markup, options] = args
+      if (typeof markup === 'symbol' || (Sanitizer && options != null && !isObject(options))) {
+        return apply(parse, this, args)
+      }
+      // Replay the same arguments if the fragment needs the live parser. Preserve the TrustedHTML brand.
+      if (isObject(markup) && !(isTrustedHTML && apply(isTrustedHTML, trustedTypes, [markup]))) args[0] = `${markup}`
+      if (Sanitizer && isObject(options) &&
+          !(TrustedHTMLParserOptions && apply(isPrototypeOf, TrustedHTMLParserOptions.prototype, [options]))) {
+        args[1] = { __proto__: null, runScripts: !!options.runScripts, sanitizer: snapshotSanitizer(options.sanitizer) }
+      }
       const inShadow = prototype === shadow
       const ctx = inShadow ? apply(hostOf, this, []) : this
       const inert = apply(createHTMLDocument, implementation, [''])
-      const inertHost = apply(createElementNS, inert, [apply(namespaceOf, ctx, []), apply(localNameOf, ctx, [])])
+      const ns = apply(namespaceOf, ctx, [])
+      const name = apply(localNameOf, ctx, [])
+      const inertHost = apply(createElementNS, inert, [ns, name])
+      // The annotation-xml receiver integrates HTML only for the matching encodings.
+      if (ns === 'http://www.w3.org/1998/Math/MathML' && name === 'annotation-xml') {
+        const encoding = apply(getAttr, ctx, ['encoding'])
+        if (encoding !== null) apply(setAttribute, inertHost, ['encoding', encoding])
+      }
       // The fragment parser looks for a form in the context's ancestors.
       const form = apply(closest, ctx, ['form'])
       if (form !== ctx && form instanceof HTMLFormElement) {

@@ -812,7 +812,46 @@ async function setHTMLUnsafeParity() {
         receiver.setHTMLUnsafe(html)
         out.push([...receiver.querySelectorAll('*')].map((el) => [el.localName, el.namespaceURI]))
       }
+      const annotationChildren = [null, 'application/xml', 'text/html', 'APPLICATION/XHTML+XML'].map((encoding) => {
+        const receiver = stage.appendChild(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'annotation-xml'))
+        if (encoding !== null) receiver.setAttribute('encoding', encoding)
+        receiver.setHTMLUnsafe('<mark>Annotation</mark>')
+        return [encoding, receiver.firstElementChild.namespaceURI]
+      })
+      const parseOnce = (target, id) => {
+        const reads = []
+        const html = {
+          toString() {
+            reads.push('markup')
+            return '<div>' + declared('<dialog id="' + id + '-' + reads.length + '"><span></span></dialog>') + '</div>'
+          },
+        }
+        const options = Object.create({
+          get runScripts() {
+            reads.push('runScripts')
+            return false
+          },
+          get sanitizer() {
+            reads.push('sanitizer')
+            return {
+              get removeElements() {
+                reads.push('removeElements')
+                return reads.length === 4 ? ['span'] : ['dialog']
+              },
+            }
+          },
+        })
+        target.setHTMLUnsafe(html, options)
+        return { reads, contents: target.firstElementChild.shadowRoot.innerHTML }
+      }
+      const inertArguments = parseOnce(stage.appendChild(document.createElement('div')), 'inert-arguments')
       const hasScopedRegistry = !!CustomElementRegistry.prototype.initialize
+      const trusted = trustedTypes.createPolicy('placement-test', { createHTML: (html) => html }).createHTML('<em>Trusted</em>')
+      Object.defineProperty(trusted, 'toString', { value() { throw new Error('TrustedHTML was coerced') } })
+      const trustedReceiver = stage.appendChild(document.createElement('div'))
+      trustedReceiver.setHTMLUnsafe(trusted)
+      const trustedContents = [trustedReceiver.innerHTML]
+      let scopedArguments, removedOptions = false
       if (hasScopedRegistry) {
         const registry = new CustomElementRegistry()
         const scopedHost = stage.appendChild(document.createElement('div'))
@@ -826,20 +865,54 @@ async function setHTMLUnsafeParity() {
         registry.define('x-scoped', ScopedElement)
         scoped.setHTMLUnsafe('<x-scoped></x-scoped><div>' + declared('<dialog id="scoped-parsed"></dialog>') + '</div>')
         out.push(scoped.firstElementChild instanceof ScopedElement)
+
+        class ClearOptions extends HTMLElement {
+          connectedCallback() {
+            // The indexed setters remove both styled options before a watched DOM read can see them.
+            const select = document.evaluate('descendant::select', this, null, XPathResult.FIRST_ORDERED_NODE_TYPE).singleNodeValue
+            select[0] = null
+            select[0] = null
+            removedOptions = select.length === 0
+          }
+        }
+        Object.freeze(ClearOptions.prototype)
+        customElements.define('x-clear-options', ClearOptions)
+        scoped.setHTMLUnsafe('<div>' + declared('<x-clear-options><select>' +
+          ['first', 'second'].map((id) => '<option id="scoped-' + id + '" style="color:red"></option>').join('') +
+          '</select></x-clear-options>') + '</div>')
+        scopedArguments = parseOnce(scoped, 'scoped-arguments')
+        scoped.setHTMLUnsafe(trusted)
+        trustedContents.push(scoped.innerHTML)
       }
-      return { out, calls, hasScopedRegistry }
+      return { out, calls, hasScopedRegistry, annotationChildren, inertArguments, scopedArguments, removedOptions, trustedContents }
     }
+    const errors = []
+    page.on('pageerror', (error) => errors.push(error.message))
     const native = await ref.evaluate(probe)
     const watched = await page.evaluate(probe)
-    if (JSON.stringify(native) !== JSON.stringify(watched)) {
-      console.log(`    native ${JSON.stringify(native)}, watched ${JSON.stringify(watched)}`)
-      return false
+    let ok = true
+    for (const key of Object.keys(native)) {
+      if (JSON.stringify(native[key]) === JSON.stringify(watched[key])) continue
+      console.log(`    ${key}: native ${JSON.stringify(native[key])}, watched ${JSON.stringify(watched[key])}`)
+      ok = false
     }
     const found = await census({ name: 'button', json: {} })
-    const want = watched.hasScopedRegistry ? [UNNAMED_CAN('dialog#scoped-parsed ""')] : []
-    if (JSON.stringify(found) === JSON.stringify(want)) return true
-    console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`)
-    return false
+    const dialogs = ['inert-arguments-1', ...(watched.hasScopedRegistry ? ['scoped-parsed', 'scoped-arguments-1'] : [])]
+    const want = dialogs.map((id) => UNNAMED_CAN('dialog#' + id + ' ""'))
+    if (JSON.stringify(found.toSorted()) !== JSON.stringify(want.toSorted())) {
+      console.log(`    expected ${JSON.stringify(want)}, found ${JSON.stringify(found)}`)
+      ok = false
+    }
+    if (watched.hasScopedRegistry) {
+      const styles = await census.placement('button')
+      const wantStyles = ['first', 'second'].map((id) => NOT_PLACEMENT('option#scoped-' + id + ' ""', 'color'))
+      if (!watched.removedOptions || !wantStyles.every((s) => styles.includes(s))) {
+        console.log(`    expected removed options and ${JSON.stringify(wantStyles)}, found ${JSON.stringify(styles)}`)
+        ok = false
+      }
+    }
+    if (errors.length) console.log(`    page errors: ${JSON.stringify(errors)}`)
+    return ok && !errors.length
   } finally {
     await browser.close()
   }
