@@ -65,6 +65,7 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
       return root
     },
     querySelector: () => null,
+    querySelectorAll: () => [],
     matches: (selector) => selector === 'ui-slider ' + slot && parent?.localName === 'ui-slider',
     closest: (selector) => parent?.closest?.(selector) ?? null,
     getAttribute: (name) => name === 'style' ? style : null,
@@ -76,10 +77,13 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
   }
   class MutationObserver {
     constructor(take) { deliver = () => take(takeRecords()) }
+    observe() {}
     takeRecords() { return takeRecords() }
   }
-  const setup = new Function('document', 'MutationObserver', 'ShadowRoot', 'return ' + placementSource(String))
-  const checker = setup(document, MutationObserver, class {})(true, () => [], () => slot)
+  class DocumentFragment {}
+  class ShadowRoot extends DocumentFragment {}
+  const setup = new Function('document', 'MutationObserver', 'DocumentFragment', 'ShadowRoot', 'return ' + placementSource(String))
+  const checker = setup(document, MutationObserver, DocumentFragment, ShadowRoot)(true, () => [], () => slot)
   const move = (target) => {
     if (parent) records.push({ type: 'childList', target: parent, addedNodes: [], removedNodes: [piece] })
     parent = target

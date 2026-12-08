@@ -301,26 +301,28 @@ export function placementWorld(lists, script, say, boxes, describe) {
     children: (el) => el.children,
     attribute: (el, name) => el?.getAttribute?.(name) ?? null,
   }
-  // Find the nearest marker and the nearest recorded stage, crossing from a shadow root to its host.
-  const ancestry = (el, dom) => {
+  // Find the nearest marker, recorded stage and former stage owner, crossing from a shadow root to its host.
+  const ancestry = (el, dom, detachedParts) => {
     let part
     let realPart = null
+    let detachedPart = null
     let root = el
     for (let n = el; n; n = n instanceof ShadowRoot ? n.host : dom.parent(n)) {
       root = n
       const marker = dom.attribute(n, 'data-part')
       part ||= marker
       if (realPart === null && marker !== null && stages.get(marker)?.has(n)) realPart = marker
+      if (detachedPart === null && detachedParts?.has(n)) detachedPart = detachedParts.get(n)
     }
-    return { part, realPart, root }
+    return { part, realPart, detachedPart, root }
   }
   const wrapperPlacement = (el, parts) => ({ parts, root: el === document.documentElement || el === document.body, dialog: dialogOpen() })
   // A wrapper's stages are its light DOM descendants at the time of the record.
   const place = (el, dom, detachedParts) => {
-    const { part, realPart, root } = ancestry(el, dom)
+    const { part, realPart, detachedPart, root } = ancestry(el, dom, detachedParts)
     if (root !== document) {
-      const detachedPart = realPart || detachedParts?.get(root)
-      if (detachedPart) return { part: detachedPart }
+      const ownerPart = realPart || detachedPart
+      if (ownerPart) return { part: ownerPart }
     } else if (part) return { part }
     const parts = new Set()
     const pending = [...dom.children(el)]
@@ -457,13 +459,16 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const m of records) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
-        const { part, realPart, root } = ancestry(m.target, dom)
-        const owner = root === document ? part : (realPart || detachedParts.get(root))
+        const { part, realPart, detachedPart, root } = ancestry(m.target, dom, detachedParts)
+        const owner = root === document ? part : (realPart || detachedPart)
         for (const n of m.removedNodes) {
           list.delete(n)
           parents.set(n, null)
           if (owner) {
             detachedParts.set(n, owner)
+            watchDetachedOwned(n)
+          } else if (m.target instanceof DocumentFragment && detachedParts.has(n)) {
+            // extractContents can move a node into its fragment before the fragment is observed.
             watchDetachedOwned(n)
           } else {
             detachedParts.delete(n)
@@ -530,7 +535,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
   const detachedObserved = new WeakSet()
   const treeOptions = { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true }
   const watchDetachedOwned = (node) => {
-    if (node.ownerDocument !== document || (node.nodeType !== 1 && node.nodeType !== 11)) return
+    if (node.nodeType !== 1 && node.nodeType !== 11) return
     if (node instanceof ShadowRoot && node.mode !== 'open') return
     if (!watchedRoots.has(node) && !detachedObserved.has(node)) {
       detachedObserved.add(node)
@@ -545,11 +550,11 @@ export function placementWorld(lists, script, say, boxes, describe) {
     return node
   }
   const observeDetached = (node) => {
-    if (node instanceof Node && !node.isConnected) watchDetachedOwned(node)
+    if (node instanceof Node && node.getRootNode() !== document) watchDetachedOwned(node)
   }
   // Put otherwise unseen moves and style writes in the same queue.
   const watchDetachedParent = (parent) => {
-    if (!(parent instanceof Node) || parent.isConnected || parent.ownerDocument !== document) return
+    if (!(parent instanceof Node) || parent.getRootNode() === document) return
     const root = detachedRoot(parent)
     observeDetached(root)
     if (parent !== root) observeDetached(parent)

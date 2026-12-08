@@ -187,10 +187,16 @@ const opaqueRangeFail = (id) => has(SLOT_VALUE(inputName(id), 'opacity', '1', in
 
 const SHADOW_TRACK_CASES = ['slider', 'nested', 'append', 'before', 'light-hop', 'write-before', 'return-opaque', 'formerly-connected']
 const DETACHED_DIALOG = `
-const host = document.createElement('div')
-const dialog = document.createElement('dialog')
-dialog.id = 'button-detached-shadow-dialog'
-host.attachShadow({ mode: 'open' }).append(dialog)
+for (const id of ['button-detached-shadow-dialog', 'button-late-shadow-dialog']) {
+  const host = document.createElement('div')
+  if (id === 'button-late-shadow-dialog') {
+    document.body.append(host)
+    host.remove()
+  }
+  const dialog = document.createElement('dialog')
+  dialog.id = id
+  host.attachShadow({ mode: 'open' }).append(dialog)
+}
 `
 const SHADOW_TRACKS = SHADOW_TRACK_CASES.map((id) => rangeFixture(`shadow-${id}`)).join('\n')
 const SHADOW_MOVES = `
@@ -386,6 +392,96 @@ const DETACHED_MUTATION_FIXTURES = `${rangeFixture('range-insert')}
   <ui-slider-indicator id="button-detached-indicator"></ui-slider-indicator>
 </ui-slider-track></ui-slider>`
 
+const colorFail = (id, tag = 'span') => has(NOT_PLACEMENT(`${tag}#button-${id} ""`, 'color'))
+const parsedHost = (id) => JSON.stringify(`<div><template shadowrootmode="open"><span id="button-${id}"></span></template></div>`)
+const transientWrite = `
+const write = (el, value) => {
+  el.setAttribute(S, value)
+  el.removeAttribute(S)
+}
+`
+const extractTrack = `
+const extract = (id) => {
+  const input = root.querySelector('#button-range-' + id)
+  const track = input.closest('ui-slider-track')
+  const slider = track.parentElement
+  const selection = document.createRange()
+  selection.selectNode(track)
+  return { input, track, slider, fragment: selection.extractContents() }
+}
+`
+
+const SHADOW_ADOPTION_WRITES = `
+const container = root.querySelector('#button-shadow-container')
+container.setHTMLUnsafe(${parsedHost('connected-html')})
+write(container.firstElementChild.shadowRoot.firstElementChild, 'color: red')
+
+const shadow = container.attachShadow({ mode: 'open' })
+shadow.setHTMLUnsafe(${parsedHost('connected-shadow-html')})
+write(shadow.firstElementChild.shadowRoot.firstElementChild, 'color: red')
+
+const connectedHost = Document.parseHTMLUnsafe(${parsedHost('parsed-connected')}).body.firstElementChild
+root.append(connectedHost)
+write(connectedHost.shadowRoot.firstElementChild, 'color: red')
+
+const detachedHost = Document.parseHTMLUnsafe(${parsedHost('parsed-detached')}).body.firstElementChild
+const parent = root.parentElement, next = root.nextSibling
+root.remove()
+root.append(detachedHost)
+write(detachedHost.shadowRoot.firstElementChild, 'color: red')
+parent.insertBefore(root, next)
+`
+
+const OFFSCREEN_STAGE_WRITES = `
+const off = document.implementation.createHTMLDocument()
+for (const id of ['adopted-loose', 'adopted-in-body']) {
+  root.insertAdjacentHTML('afterend', '<div id="button-' + id + '" data-part="button"></div>')
+  const stage = document.getElementById('button-' + id)
+  setTimeout(() => {
+    off.adoptNode(stage)
+    if (id === 'adopted-in-body') off.body.append(stage)
+    setTimeout(() => {
+      write(stage, 'color: red')
+      root.after(stage)
+    }, 0)
+  }, 0)
+}
+`
+
+const EXTRACTED_TRACK_WRITES = `
+${extractTrack}
+const now = extract('extract-now')
+write(now.input, 'opacity: 0')
+now.slider.append(now.fragment)
+
+const later = extract('extract-later')
+const removed = extract('extract-removed')
+setTimeout(() => {
+  write(later.input, 'opacity: 0')
+  later.slider.append(later.fragment)
+  removed.track.remove()
+  setTimeout(() => {
+    write(removed.input, 'opacity: 0')
+    removed.slider.append(removed.track)
+  }, 0)
+}, 0)
+`
+
+const EXTRACTED_TRACK_MOVES = `
+${extractTrack}
+const movedFragment = extract('extract-moved-fragment')
+const movedTrack = extract('extract-moved-track')
+setTimeout(() => {
+  document.createElement('ui-slider').append(movedFragment.fragment)
+  write(movedFragment.input, 'opacity: 1')
+  const shadow = document.createElement('div').attachShadow({ mode: 'open' })
+  shadow.append(movedTrack.track)
+  write(movedTrack.input, 'opacity: 0')
+  movedFragment.slider.append(movedFragment.track)
+  movedTrack.slider.append(movedTrack.track)
+}, 0)
+`
+
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
 async function noScriptStage() {
@@ -428,6 +524,7 @@ export const PLACEMENT_CASES = [
       'every press step passed, the select opened and closed among them': (p) => lights(p).pressed?.pass === true && (p?.parts?.button?.steps ?? []).length > 0,
       "no fail names a style attribute: the select's trigger, its box, or the empty one": (p) => !STYLE_FAIL.test(said(p)),
       'a dialog in a detached shadow root stays out of the top-layer census': (p) => !said(p).includes('button-detached-shadow-dialog'),
+      'a dialog in a shadow root attached after its host left stays out of the census': (p) => !said(p).includes('button-late-shadow-dialog'),
     }),
   },
   {
@@ -435,7 +532,8 @@ export const PLACEMENT_CASES = [
     only: ['pressed'],
     plant: all(
       (d) => row(d, `${PLACED}\n${SHADOW_TRACKS}\n${DETACHED_RANGES.map(rangeFixture).join('\n')}\n${DETACHED_MUTATION_FIXTURES}`),
-      (d) => inDemo(d, `${WRITES}\n${SHADOW_MOVES}\n${DETACHED_WRITES}\n${DETACHED_MUTATIONS}`),
+      (d) => row(d, ['extract-now', 'extract-later', 'extract-removed'].map(rangeFixture).join('\n')),
+      (d) => inDemo(d, `${WRITES}\n{\n${transientWrite}\n${EXTRACTED_TRACK_WRITES}\n}\n${SHADOW_MOVES}\n${DETACHED_WRITES}\n${DETACHED_MUTATIONS}`),
     ),
     expect: each({
       'opacity beside position on a box fails by opacity, and position passes': (p) => has(NOT_PLACEMENT('div#button-box "A box"', 'opacity'))(p) && !/div#button-box \\"A box\\" was given position/.test(said(p)),
@@ -488,6 +586,9 @@ export const PLACEMENT_CASES = [
       'a detached wrapper with a never-connected stage marker passes': (p) => !said(p).includes('button-detached-fake-'),
       'horizontal top on a detached vertical thumb fails by name': has(SLOT_ORIENTATION('ui-slider-thumb#button-detached-thumb ""', 'top', '50%', 'ui-slider-thumb', [{ orientation: 'horizontal' }])),
       'horizontal width on a detached vertical indicator fails by name': has(SLOT_ORIENTATION('ui-slider-indicator#button-detached-indicator ""', 'width', '50%', 'ui-slider-indicator', [{ orientation: 'horizontal' }])),
+      'opacity on an extracted track fails in the same task': rangeFail('extract-now'),
+      'opacity on an extracted track fails after observer delivery': rangeFail('extract-later'),
+      'opacity on an extracted track fails after removal from the fragment': rangeFail('extract-removed'),
     }),
   },
   {
@@ -508,7 +609,10 @@ export const PLACEMENT_CASES = [
   {
     name: 'placement: on an element that holds a stage, a property off the scroll lock on the root element, the scroll lock on body with no dialog open, and any property on a wrapper fail by name',
     only: ['pressed'],
-    plant: all((d) => inDemo(d, ABOVE)),
+    plant: all(
+      (d) => row(d, '<div id="button-shadow-container"></div>'),
+      (d) => inDemo(d, `${ABOVE}\n${transientWrite}\n{\n${SHADOW_ADOPTION_WRITES}\n}\n${OFFSCREEN_STAGE_WRITES}`),
+    ),
     expect: each({
       'color on the root element fails by name': has(NOT_LOCK('html', 'color')),
       'the scroll lock on body with no dialog open fails by name': has(NO_DIALOG('body', 'overflow-y')),
@@ -518,6 +622,12 @@ export const PLACEMENT_CASES = [
       'color on a wrapper before its stage moves and changes name fails by name': has(ON_ANCESTOR('div#button-wrapper-moved', 'color')),
       'color on an empty wrapper fails once a stage moves in, even if it leaves before color is cleared': has(ON_ANCESTOR('div#button-prestyled-wrap', 'color')),
       'color on a wrapper fails when its child gains and loses a stage marker before color is cleared': has(ON_ANCESTOR('div#button-marked-wrap', 'color')),
+      'a write in a shadow root parsed in a connected element fails by name': colorFail('connected-html'),
+      'a write in a shadow root parsed in a connected shadow root fails by name': colorFail('connected-shadow-html'),
+      'a write in a parsed host appended to a connected stage fails by name': colorFail('parsed-connected'),
+      'a write in a parsed host appended to a detached stage fails by name': colorFail('parsed-detached'),
+      'a later write on a loose adopted stage fails by name': colorFail('adopted-loose', 'div'),
+      'a later write on an adopted stage in the offscreen body fails by name': colorFail('adopted-in-body', 'div'),
     }),
   },
   {
@@ -552,10 +662,15 @@ export const PLACEMENT_CASES = [
     name: 'placement: a stage moved into a new plain wrapper, with no shadow root anywhere, passes',
     only: ['pressed'],
     green: true,
-    plant: all((d) => inDemo(d, PLAIN)),
+    plant: all(
+      (d) => row(d, ['extract-moved-fragment', 'extract-moved-track'].map(rangeFixture).join('\n')),
+      (d) => inDemo(d, `${PLAIN}\n{\n${S}\n${transientWrite}\n${EXTRACTED_TRACK_MOVES}\n}`),
+    ),
     expect: each({
       'every press step passed': (p) => lights(p).pressed?.pass === true,
       'no fail names a shadow root, the document or an unread holder': (p) => !ROOT_FAIL.test(said(p)),
+      'appending the fragment to an unrelated detached slider clears former ownership': rangePass('extract-moved-fragment'),
+      'appending the track to an unrelated detached shadow root clears former ownership': rangePass('extract-moved-track'),
     }),
   },
   {

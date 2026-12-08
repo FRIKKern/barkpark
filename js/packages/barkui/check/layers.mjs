@@ -206,11 +206,12 @@ function census(placement, script) {
     placed.watch(r)
   }
   function take(n, from = n) {
-    if (n.nodeType !== 1) return
-    for (const e of [n, ...n.querySelectorAll('*')]) {
+    if (!n || (n.nodeType !== 1 && n.nodeType !== 11)) return
+    const elements = n.nodeType === 1 ? [n, ...n.querySelectorAll('*')] : n.querySelectorAll('*')
+    for (const e of elements) {
       if (e.matches(CAN)) note(e, from, 'can')
       if (e.matches(FRAMES)) note(e, from, 'frame')
-      if (e.shadowRoot && !roots.has(e.shadowRoot)) {
+      if (e.shadowRoot && e.isConnected && !roots.has(e.shadowRoot)) {
         roots.add(e.shadowRoot)
         watch(e.shadowRoot)
         for (const c of e.shadowRoot.children) take(c)
@@ -220,6 +221,7 @@ function census(placement, script) {
   watch(document)
   if (document.documentElement) take(document.documentElement)
   addEventListener('barkui-placement-parent', (e) => placed.watchDetachedParent(e.relatedTarget), true)
+  addEventListener('barkui-census-roots', (e) => take(e.relatedTarget), true)
   // The host, at once inside attachShadow, before the page can put anything in its new root.
   addEventListener('barkui-census-root', (e) => take(e.composedPath()[0]), true)
   for (const at of ['window.open', 'document.write', 'document.writeln', 'document.open'])
@@ -266,14 +268,22 @@ function tellRoots() {
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
   const { prototype: node } = Node
   const { get: connected } = descriptor(node, 'isConnected')
+  const { get: ownerDocOf } = descriptor(node, 'ownerDocument')
   const { get: getParent } = descriptor(node, 'parentNode')
+  const { get: documentElementOf } = descriptor(Document.prototype, 'documentElement')
   const parentOf = (el) => apply(getParent, el, [])
+  const inDoc = (el) => Boolean(el && apply(connected, el, []) && apply(ownerDocOf, el, []) === doc)
   const ParentEvent = MouseEvent
   const watchParent = (parent) => {
-    if (parent && !apply(connected, parent, [])) {
+    if (parent && !inDoc(parent)) {
       // relatedTarget carries a DOM node into the isolated world, even when it is detached.
       apply(send, win, [new ParentEvent('barkui-placement-parent', { relatedTarget: parent })])
     }
+  }
+  const watchRoots = (target) => {
+    const el = target === doc ? apply(documentElementOf, doc, []) : target
+    if (inDoc(el)) apply(send, win, [new ParentEvent('barkui-census-roots', { relatedTarget: el })])
+    else watchParent(el)
   }
   const watchArg = (arg) => {
     if (arg === null || typeof arg !== 'object') return
@@ -302,7 +312,7 @@ function tellRoots() {
     if (!receiver) return apply(method, this, args)
     const parent = before(this, args)
     const result = apply(method, this, args)
-    if (after) after(this, args, parent)
+    if (after) after(this, args, parent, result)
     return result
   }
   const watchMethods = (prototype, methods, before, after) => {
@@ -319,23 +329,24 @@ function tellRoots() {
   watchMethods(node, ['appendChild', 'insertBefore', 'replaceChild'], (target, args) => {
     watchParent(target)
     watchArg(args[0])
-  })
+  }, watchRoots)
   watchMethods(node, ['removeChild'], watchParent)
   watchSetter(node, 'textContent', watchParent)
-  for (const { prototype } of [Element, DocumentFragment]) {
+  for (const { prototype } of [Element, DocumentFragment, Document]) {
     watchMethods(prototype, ['append', 'prepend', 'replaceChildren', 'moveBefore'], (target, args) => {
       watchParent(target)
       for (let i = 0; i < args.length; i++) watchArg(args[i])
-    })
+    }, watchRoots)
   }
   for (const { prototype } of [Element, CharacterData, DocumentType]) {
     watchMethods(prototype, ['before', 'after', 'replaceWith'], (el, args) => {
-      watchContainer(el)
+      const parent = watchContainer(el)
       for (let i = 0; i < args.length; i++) watchArg(args[i])
-    })
+      return parent
+    }, (_el, _args, parent) => watchRoots(parent))
     watchMethods(prototype, ['remove'], watchContainer)
   }
-  watchSetter(Element.prototype, 'outerHTML', watchContainer, (_el, _args, parent) => watchParent(parent))
+  watchSetter(Element.prototype, 'outerHTML', watchContainer, (_el, _args, parent) => watchRoots(parent))
   const watchAdjacent = (el) => {
     watchParent(el)
     return watchContainer(el)
@@ -343,14 +354,14 @@ function tellRoots() {
   watchMethods(Element.prototype, ['insertAdjacentElement'], (el, args) => {
     watchAdjacent(el)
     watchArg(args[1])
-  })
+  }, (_el, _args, _parent, result) => watchRoots(result))
   watchMethods(Element.prototype, ['insertAdjacentHTML'], watchAdjacent, (el, _args, parent) => {
-    watchParent(el)
-    watchParent(parent)
+    watchRoots(el)
+    watchRoots(parent)
   })
   for (const prototype of [Element.prototype, ShadowRoot.prototype]) {
-    watchSetter(prototype, 'innerHTML', watchParent, watchParent)
-    watchMethods(prototype, ['setHTMLUnsafe', 'setHTML'], watchParent, watchParent)
+    watchSetter(prototype, 'innerHTML', watchParent, watchRoots)
+    watchMethods(prototype, ['setHTMLUnsafe', 'setHTML'], watchParent, watchRoots)
   }
   watchSetter(HTMLElement.prototype, 'innerText', watchParent)
   watchSetter(HTMLElement.prototype, 'outerText', watchContainer)
@@ -358,30 +369,33 @@ function tellRoots() {
   const { prototype: range } = Range
   const { get: startOf } = descriptor(range, 'startContainer') ?? descriptor(getPrototypeOf(range), 'startContainer')
   const { get: commonOf } = descriptor(range, 'commonAncestorContainer')
-  const watchRangeStart = (selection) => {
+  const watchRangeStart = (selection, observe = watchParent) => {
     const start = apply(startOf, selection, [])
-    watchParent(start)
-    watchContainer(start)
+    observe(start)
+    observe(parentOf(start))
   }
   watchMethods(range, ['insertNode'], (selection, args) => {
     watchRangeStart(selection)
     watchArg(args[0])
-  }, watchRangeStart)
+  }, (selection) => watchRangeStart(selection, watchRoots))
   watchMethods(range, ['surroundContents'], (selection, args) => {
     watchParent(apply(commonOf, selection, []))
     watchRangeStart(selection)
     watchArg(args[0])
   }, (selection, args) => {
-    watchParent(apply(commonOf, selection, []))
-    watchParent(args[0])
+    watchRoots(apply(commonOf, selection, []))
+    watchRoots(args[0])
   })
-  watchMethods(range, ['deleteContents', 'extractContents'], (selection) => {
+  const watchRangeContents = (selection) => {
     const common = apply(commonOf, selection, [])
     watchParent(common)
     watchContainer(common)
     watchRangeStart(selection)
-  })
-  watchMethods(Document.prototype, ['adoptNode'], (_doc, args) => watchArg(args[0]))
+  }
+  watchMethods(range, ['deleteContents'], watchRangeContents)
+  watchMethods(range, ['extractContents'], watchRangeContents, (_range, _args, _parent, result) => watchParent(result))
+  const watchAdoption = (_doc, args) => watchArg(args[0])
+  watchMethods(Document.prototype, ['adoptNode'], watchAdoption, watchAdoption)
   fix(Element.prototype, 'attachShadow', function attachShadow(init) {
     const root = apply(attach, this, [init])
     watchParent(this)
