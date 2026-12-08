@@ -3,9 +3,10 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
 
   import Phoenix.LiveViewTest
 
-  alias Barkpark.{Auth, Tenancy}
+  alias Barkpark.{Auth, Repo, Tenancy}
   alias Barkpark.Plugins.Registry
   alias BarkparkWeb.Studio.Desk.Navbar
+  alias BarkparkWeb.Studio.DeskDefault
 
   defmodule ToolExtension do
     def default_enabled?, do: false
@@ -37,6 +38,40 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     }
   end
 
+  test "saved Classic Studio wins on sibling pages whether Desk is the workspace default or not",
+       %{conn: conn, studio: studio, workspace: workspace} do
+    for desk_default <- [false, true] do
+      workspace
+      |> Ecto.Changeset.change(
+        settings: Map.put(workspace.settings, "desk_default", desk_default)
+      )
+      |> Repo.update!()
+
+      res = get(conn, studio <> "?classic=1")
+      assert redirected_to(res) == studio
+      assert DeskDefault.classic?(get_session(res), workspace)
+
+      classic_conn = recycle(res)
+      {:ok, _media, html} = live(classic_conn, studio <> "/media")
+      assert href_for(html, "Structure") == studio
+
+      {:ok, classic, _html} = live(classic_conn, href_for(html, "Structure"))
+      assert has_element?(classic, "#studio-bar [data-test-id=try-desk]")
+    end
+  end
+
+  test "an explicit Desk visit keeps its Structure target through a sibling page",
+       %{conn: conn, studio: studio} do
+    desk = studio <> "/_desk"
+    media = studio <> "/media"
+    classic_conn = conn |> get(studio <> "?classic=1") |> recycle()
+    {:ok, _desk, html} = live(classic_conn, desk)
+    assert href_for(html, "Structure") == desk
+    assert URI.parse(href_for(html, "Media")).path == media
+    {:ok, _media, html} = live(classic_conn, href_for(html, "Media"))
+    assert href_for(html, "Structure") == desk
+  end
+
   @tag :requires_plugins
   test "Desk and the seven sibling routes share the navbar on direct loads and in both directions",
        %{conn: conn, prefix: prefix, studio: studio} do
@@ -54,9 +89,9 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
         else: Application.delete_env(:barkpark, :claude_chat)
     end)
 
-    desk = studio <> "/_desk?perspective=published"
-    {:ok, _view, desk_html} = live(conn, desk)
-    assert_nav(desk_html, "Structure")
+    desk = studio <> "/_desk"
+    {:ok, _view, desk_html} = live(conn, desk <> "?perspective=published")
+    assert_nav(desk_html, "Structure", :published)
     expected = labels(desk_html)
 
     for {label, path} <- [
@@ -69,11 +104,11 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
           {"chat", prefix <> "/studio/chat"}
         ] do
       direct_html = conn |> get(path <> "?perspective=published") |> html_response(200)
-      assert_nav(direct_html, label)
+      assert_nav(direct_html, label, :published)
 
       href = href_for(desk_html, label)
       assert URI.parse(href).path == path
-      assert URI.decode_query(URI.parse(href).query)["perspective"] == "published"
+      refute Map.has_key?(URI.decode_query(URI.parse(href).query || ""), "perspective")
 
       {:ok, view, sibling_html} = live(conn, href)
       assert_nav(sibling_html, label)
@@ -100,15 +135,15 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
   test "project-level Settings links preserve a non-default Desk dataset",
        %{conn: conn, prefix: prefix, project: project} do
     {:ok, _} = Tenancy.create_dataset(project, %{slug: "review", name: "Review"})
-    desk = prefix <> "/d/review/studio/_desk?perspective=published"
+    desk = prefix <> "/d/review/studio/_desk"
 
-    {:ok, _desk, html} = live(conn, desk)
+    {:ok, _desk, html} = live(conn, desk <> "?perspective=published")
     settings = href_for(html, "Settings")
     assert URI.parse(settings).path == prefix <> "/studio/settings"
 
     assert URI.decode_query(URI.parse(settings).query) == %{
              "dataset" => "review",
-             "perspective" => "published"
+             "structure" => "desk"
            }
 
     {:ok, _settings, html} = live(conn, settings)
@@ -172,14 +207,18 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     assert has_element?(view, ~s(#dk-nav-more a[data-desk-tool][href="/studio/example-tool"]))
   end
 
-  defp assert_nav(html, active) do
+  defp assert_nav(html, active, perspective \\ :drafts) do
     doc = LazyHTML.from_document(html)
 
-    assert Enum.count(LazyHTML.query(doc, "nav#studio-bar.navbar[data-perspective=published]")) ==
-             1
+    [bar] = doc |> LazyHTML.query("nav#studio-bar.navbar") |> Enum.to_list()
+    expected_perspective = if perspective == :published, do: ["published"], else: []
+    assert LazyHTML.attribute(bar, "data-perspective") == expected_perspective
 
     assert Enum.empty?(
-             LazyHTML.query(doc, "#studio-bar nav, #studio-bar [data-test-id=try-desk]")
+             LazyHTML.query(
+               doc,
+               "#studio-bar nav:not(#dk-drawer nav), #studio-bar [data-test-id=try-desk]"
+             )
            )
 
     assert Enum.count(LazyHTML.query(doc, ".dk-nav > button[popovertarget=dk-nav-more]")) == 1

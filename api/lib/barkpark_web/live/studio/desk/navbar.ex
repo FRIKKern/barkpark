@@ -2,9 +2,10 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   @moduledoc """
   The shared tabs for Desk and its sibling Studio tools. The canonical
   Studio nav model supplies tab order, access, and disabled reasons.
-  Structure points to Desk wherever the viewer can open it. Vision and
-  plugin-contributed Desk tools extend the menu without changing the tab
-  set measured by `data-test-id="top-menu-tab"`.
+  Structure follows an explicit Desk visit or the workspace default and
+  saved Classic Studio choice. Vision and plugin-contributed Desk tools
+  extend the menu without changing the tab set measured by
+  `data-test-id="top-menu-tab"`.
 
   Below 900 px, More also lists the tabs that normally sit beside it.
   The browser handles the popover's Tab and Escape behavior. The enclosing
@@ -20,6 +21,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
 
   attr :dataset, :string, required: true
   attr :desk_base, :string, default: nil
+  attr :desk_mode, :atom, default: :classic
   attr :scope_prefix, :string, default: ""
   attr :current_path, :string, default: nil
   attr :admin?, :boolean, default: false
@@ -40,6 +42,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
         :for={tab <- @main}
         href={tab.href}
         class={["studio-tab dk-nav-tab", tab.active && "active"]}
+        aria-label={tab.label}
         aria-current={tab.active && "page"}
         data-test-id={tab.test_id}
       >{tab.label}</a>
@@ -65,6 +68,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
           :for={tab <- @main}
           href={tab.href}
           class={["studio-tab dk-nav-item dk-nav-narrow", tab.active && "active"]}
+          aria-label={tab.label}
           aria-current={tab.active && "page"}
         >{tab.label}</a>
         <%= for tab <- @more do %>
@@ -81,6 +85,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
             :if={!tab.disabled}
             href={tab.href}
             class={["studio-tab dk-nav-item", tab.active && "active"]}
+            aria-label={tab.label}
             aria-current={tab.active && "page"}
             data-test-id={tab.test_id}
             data-desk-tool={tab.desk_tool?}
@@ -115,8 +120,13 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
 
     desk_base = assigns[:desk_base]
 
+    structure_href =
+      if desk_base && assigns[:desk_mode] in [:default_desk, :explicit_desk],
+        do: desk_base,
+        else: structure.path
+
     in_bar = %{
-      structure.path => desk_base || structure.path,
+      structure.path => structure_href,
       media.path => media.path,
       api.path => api.path
     }
@@ -135,7 +145,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
     {main, more} =
       tabs
       |> Enum.map(fn tab ->
-        if tab.href == desk_base and on_tool?, do: %{tab | active: false}, else: tab
+        if tab.href == structure_href and on_tool?, do: %{tab | active: false}, else: tab
       end)
       |> Enum.split_with(&(&1.in_bar and not &1.disabled))
 
@@ -149,7 +159,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
           test_id: nil
         }
 
-        index = Enum.find_index(main, &(&1.href == desk_base))
+        index = Enum.find_index(main, &(&1.href == structure_href))
         List.insert_at(main, if(index, do: index + 1, else: 0), vision)
       else
         main
@@ -164,6 +174,11 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
     uri = URI.parse(tab.href)
     prefix = assigns[:scope_prefix] || ""
     dataset = assigns.dataset
+    desk_base = assigns[:desk_base]
+
+    desk_link? =
+      is_binary(desk_base) and is_binary(uri.path) and
+        (uri.path == desk_base or String.starts_with?(uri.path, desk_base <> "/"))
 
     # These project-level routes have no dataset segment. Carry a selection
     # other than the default so returning to Structure opens the same desk.
@@ -174,8 +189,18 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       end
 
     query =
-      if Panes.perspective(assigns[:desk_uri]) == :published do
+      if desk_link? and Panes.perspective(assigns[:desk_uri]) == :published do
         Map.put(query || URI.decode_query(uri.query || ""), "perspective", "published")
+      else
+        query
+      end
+
+    # Keep the return target across scoped sibling pages after an explicit
+    # Desk visit, even when the browser has a saved Classic choice.
+    query =
+      if assigns[:desk_mode] == :explicit_desk and is_binary(desk_base) and
+           not desk_link? and String.starts_with?(uri.path || "", prefix <> "/") do
+        Map.put(query || URI.decode_query(uri.query || ""), "structure", "desk")
       else
         query
       end

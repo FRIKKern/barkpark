@@ -292,7 +292,6 @@ defmodule BarkparkWeb.StudioChrome do
      socket
      |> assign(:current_path, normalize_path(parsed.path))
      |> assign(:current_uri, parsed)
-     |> assign_desk_nav(params, uri)
      |> assign(
        :desk_classic?,
        desk_classic?(
@@ -300,7 +299,8 @@ defmodule BarkparkWeb.StudioChrome do
          socket.assigns[:current_workspace],
          params
        )
-     )}
+     )
+     |> assign_desk_nav(params, uri)}
   end
 
   defp chrome_path(params, _uri, socket) do
@@ -320,10 +320,27 @@ defmodule BarkparkWeb.StudioChrome do
     # Settings and Chat have project-level URLs. Use their URL's selected
     # dataset for navigation even when the view uses its own mount dataset.
     dataset = chrome_dataset(assigns[:api_token], params)
+    desk_base = Navbar.desk_base(assigns, dataset)
+
+    mode =
+      cond do
+        is_nil(desk_base) ->
+          :classic
+
+        DeskDefault.on?(assigns[:current_workspace]) and not assigns.desk_classic? ->
+          :default_desk
+
+        socket.view == BarkparkWeb.Studio.DeskLive or params["structure"] == "desk" ->
+          :explicit_desk
+
+        true ->
+          :classic
+      end
 
     assign(socket,
       desk_nav_dataset: dataset,
-      desk_nav_base: Navbar.desk_base(assigns, dataset),
+      desk_nav_base: desk_base,
+      desk_nav_mode: mode,
       desk_nav_uri: uri
     )
   end

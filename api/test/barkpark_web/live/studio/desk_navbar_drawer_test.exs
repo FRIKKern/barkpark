@@ -182,7 +182,7 @@ defmodule BarkparkWeb.Studio.DeskNavbarDrawerTest do
          %{conn: conn, base: base} do
       {:ok, view, _html} = live(conn, base)
 
-      tools = ~s(#{@drawer} .drawer-tools[role="group"][aria-label="Tools"])
+      tools = ~s(#{@drawer} nav.drawer-tools[aria-label="Tools"])
 
       assert has_element?(
                view,

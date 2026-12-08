@@ -51,7 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawerStyle do
       .studio-bar.navbar .drawer-item[aria-disabled="true"] { font-style: italic; cursor: not-allowed; }
       .studio-bar.navbar .drawer-item.check { justify-content: flex-start; gap: 8px; }
       .studio-bar.navbar .drawer-item.check[aria-pressed="true"] { background: var(--dk-nav-selected); color: var(--dk-nav-selected-fg); }
-      .studio-bar.navbar .drawer-item.check[aria-pressed="true"]::after { content: "✓"; margin-left: auto; color: var(--dk-muted); }
+      .studio-bar.navbar .drawer-item.check[aria-pressed="true"]::after { content: "\2713"; margin-left: auto; color: var(--dk-muted); }
       .studio-bar.navbar .drawer-item .menu-icon-text { display: inline-flex; align-items: center; gap: 8px; }
       .studio-bar.navbar .drawer-item svg { flex: none; width: 21px; height: 21px; }
       .studio-bar.navbar .drawer-foot { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 8px; border-top: 1px solid var(--dk-border); }
@@ -83,7 +83,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawerStyle do
         .studio-bar.navbar .scope-switcher { flex: 1 1 0; min-width: 64px; }
         .studio-bar.navbar .scope-button { max-width: 100%; }
         .studio-bar.navbar .studio-bar-right { order: 2; flex: 0 1 auto; margin-left: auto; min-width: 0; flex-wrap: nowrap; }
-        .studio-bar.navbar .nav-shares { display: none; }
+        .studio-bar.navbar:has(#dk-drawer .drawer-shares) .nav-shares { display: none; }
         .studio-bar.navbar .nav-search { order: 3; flex: none; }
         .studio-bar.navbar #dk-help > #help-menu { display: none; }
         .studio-bar.navbar #dk-help-menu { inset: 52px 4px auto auto !important; margin: 0 !important; }

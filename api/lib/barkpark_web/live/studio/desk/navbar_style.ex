@@ -198,7 +198,7 @@ defmodule BarkparkWeb.Studio.Desk.NavbarStyle do
       .studio-bar.navbar .dk-menu-item.studio-version { align-items: flex-start; justify-content: space-between; gap: 12px; }
       .studio-bar.navbar .version-text { display: flex; flex-direction: column; text-align: left; }
       .studio-bar.navbar .version-text .muted { margin-top: -2px; color: var(--dk-icon-muted); }
-      .studio-bar.navbar .version-badge { padding: 1px 5px; background: var(--dk-icon-hover); color: var(--dk-muted); font-size: 12px; text-decoration: none; }
+      .studio-bar.navbar .version-badge { padding: 1px 5px; background: var(--bark-raised-muted); color: var(--dk-fg); font-size: 12px; text-decoration: none; }
       .studio-bar.navbar .studio-version[data-update] .version-text .muted { color: var(--dk-nav-fg); }
       .studio-bar.navbar .dk-nav-dialog { box-sizing: border-box; padding: 0; border: 0; background: var(--dk-bg); color: var(--dk-fg); box-shadow: var(--dk-popover-shadow); font-weight: 400; }
       .studio-bar.navbar .dk-nav-dialog::backdrop { background: var(--dk-backdrop); }

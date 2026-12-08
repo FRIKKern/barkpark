@@ -40,6 +40,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
 
   attr :dataset, :string, required: true
   attr :desk_base, :string, required: true
+  attr :desk_mode, :atom, required: true
   attr :scope_prefix, :string, default: ""
   attr :current_path, :string, default: nil
   attr :admin?, :boolean, default: false
@@ -98,7 +99,7 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
             <BarkparkWeb.Icons.desk_icon name="close" size={21} />
           </button>
         </header>
-        <div class="drawer-tools" role="group" aria-label={gettext("Tools")}>
+        <nav class="drawer-tools" aria-label={gettext("Tools")}>
           <%= for tool <- @tools do %>
             <span
               :if={tool.disabled}
@@ -115,10 +116,10 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawer do
               data-desk-drawer-pick
             >{tool.label}</a>
           <% end %>
-        </div>
+        </nav>
         <div class="drawer-foot">
           <BarkparkWeb.Studio.Desk.TasksPanel.drawer_item :if={@tasks?} />
-          <button :if={@shares?} type="button" class="drawer-item" phx-click="shares-open" data-desk-drawer-pick>
+          <button :if={@shares?} type="button" class="drawer-item drawer-shares" phx-click="shares-open" data-desk-drawer-pick>
             <span class="menu-icon-text">
               <BarkparkWeb.Icons.desk_icon name="share-2" size={21} />{gettext("Network shares")}
             </span>

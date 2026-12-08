@@ -68,6 +68,7 @@
             <BarkparkWeb.Studio.Desk.NavDrawer.drawer
               dataset={@dataset}
               desk_base={@desk_base}
+              desk_mode={assigns[:desk_nav_mode]}
               scope_prefix={assigns[:scope_prefix] || ""}
               current_path={assigns[:current_path]}
               admin?={assigns[:shares_admin?] == true}
@@ -129,6 +130,7 @@
         :if={assigns[:desk_chrome?]}
         dataset={assigns[:desk_nav_dataset] || @dataset}
         desk_base={assigns[:desk_nav_base]}
+        desk_mode={assigns[:desk_nav_mode]}
         scope_prefix={assigns[:scope_prefix] || ""}
         current_path={assigns[:current_path]}
         admin?={assigns[:shares_admin?] == true}
