@@ -330,6 +330,9 @@ defmodule BarkparkWeb.StudioChrome do
         DeskDefault.on?(assigns[:current_workspace]) and not assigns.desk_classic? ->
           :default_desk
 
+        socket.view != BarkparkWeb.Studio.DeskLive and params["classic"] == "1" ->
+          :classic
+
         socket.view == BarkparkWeb.Studio.DeskLive or params["structure"] == "desk" ->
           :explicit_desk
 

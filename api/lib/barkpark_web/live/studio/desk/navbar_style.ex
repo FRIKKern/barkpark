@@ -236,6 +236,13 @@ defmodule BarkparkWeb.Studio.Desk.NavbarStyle do
         .studio-bar.navbar .icon-btn { width: 44px; height: 44px; }
         .studio-bar.navbar .scope-place { min-height: 44px; }
       }
+
+      #studio-bar.navbar :is(.phx-click-loading, .phx-submit-loading) {
+        opacity: 1;
+        background: var(--dk-nav-hover);
+        color: var(--dk-nav-fg);
+        cursor: progress;
+      }
     </style>
     """
   end

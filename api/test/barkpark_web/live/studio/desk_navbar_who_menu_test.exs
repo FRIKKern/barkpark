@@ -141,7 +141,9 @@ defmodule BarkparkWeb.Studio.DeskNavbarWhoMenuTest do
     [row] = desk |> LazyHTML.query("#dk-who-menu .who-row[disabled]") |> Enum.to_list()
     assert LazyHTML.attribute(row, "phx-click") == []
     assert row |> LazyHTML.query(".who-name") |> LazyHTML.text() == "grace"
-    assert row |> LazyHTML.query(".avatar") |> LazyHTML.text() |> String.trim() == "G"
+    avatar = LazyHTML.query(row, ".avatar")
+    assert avatar |> LazyHTML.text() |> String.trim() == "G"
+    assert LazyHTML.attribute(avatar, "style") == []
     assert row |> LazyHTML.query(".who-doc") |> LazyHTML.text() == "Not in a document"
 
     studio = render_component(&EditorFields.presence_nav/1, assigns) |> LazyHTML.from_fragment()

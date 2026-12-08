@@ -72,6 +72,28 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     assert href_for(html, "Structure") == desk
   end
 
+  test "a fresh Classic choice on Media clears the stale Desk return target",
+       %{conn: conn, studio: studio, workspace: workspace} do
+    media = studio <> "/media"
+    res = get(conn, media <> "?structure=desk&classic=1&keep=a%20b")
+    assert DeskDefault.classic?(get_session(res), workspace)
+
+    target = redirected_to(res)
+    {:ok, _media, html} = live(recycle(res), target)
+    assert href_for(html, "Structure") == studio
+    assert target == media <> "?keep=a%20b"
+  end
+
+  test "a fresh Classic choice on a Settings live patch takes precedence over the Desk return target",
+       %{conn: conn, prefix: prefix, studio: studio} do
+    settings = prefix <> "/studio/settings"
+    {:ok, view, html} = live(conn, settings <> "?structure=desk")
+    assert href_for(html, "Structure") == studio <> "/_desk"
+
+    html = render_patch(view, settings <> "?structure=desk&classic=1")
+    assert href_for(html, "Structure") == studio
+  end
+
   @tag :requires_plugins
   test "Desk and the seven sibling routes share the navbar on direct loads and in both directions",
        %{conn: conn, prefix: prefix, studio: studio} do
