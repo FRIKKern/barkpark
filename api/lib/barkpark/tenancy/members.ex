@@ -58,6 +58,7 @@ defmodule Barkpark.Tenancy.Members do
   alias Barkpark.Auth.ApiToken
   alias Barkpark.Repo
   alias Barkpark.Sso
+  alias Barkpark.Tenancy.AccessRequests
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
   alias Barkpark.Tenancy.Invitation
   alias Barkpark.Tenancy.Membership
@@ -481,7 +482,7 @@ defmodule Barkpark.Tenancy.Members do
   end
 
   @doc """
-  Remove a seat.
+  Remove a seat and close any pending access requests from that user in the workspace.
 
   Refuses to remove the last owner (`{:error, :last_owner}`). Removing a token
   seat revokes nothing — the token keeps existing and simply loses its
@@ -512,6 +513,30 @@ defmodule Barkpark.Tenancy.Members do
       %Membership{} = membership ->
         delete_membership(membership)
     end
+  end
+
+  @doc """
+  Delete a user's seats matched by `scope`, and close their pending requests
+  in the workspaces they lost in the same transaction. The caller supplies the
+  removal policy through the query. Returns the count and workspace/role pairs.
+  """
+  @spec delete_user_memberships(binary(), Ecto.Queryable.t()) ::
+          {:ok, {non_neg_integer(), [{binary(), String.t()}]}}
+  def delete_user_memberships(user_id, scope) do
+    memberships =
+      from m in scope, where: m.principal_type == "user" and m.principal_id == ^user_id
+
+    Repo.transaction(fn ->
+      AccessRequests.lock_pending_for_removal(user_id, memberships)
+
+      {count, removed} =
+        Repo.delete_all(from m in memberships, select: {m.workspace_id, m.role})
+
+      {:ok, _closed_count} =
+        AccessRequests.close_pending(user_id, Enum.map(removed, &elem(&1, 0)))
+
+      {count, removed}
+    end)
   end
 
   # ── The role ceiling (OWNER RULING 2026-10-03 #5) ─────────────────────────
@@ -727,7 +752,7 @@ defmodule Barkpark.Tenancy.Members do
   # ── internals ──────────────────────────────────────────────────────────────
 
   defp delete_membership(%Membership{} = membership) do
-    case Repo.delete(membership) do
+    case delete_with_pending_requests(membership) do
       {:ok, deleted} ->
         announce_seats_changed(deleted.workspace_id)
         {:ok, decorate_one(deleted)}
@@ -736,6 +761,17 @@ defmodule Barkpark.Tenancy.Members do
         {:error, :delete_failed}
     end
   end
+
+  defp delete_with_pending_requests(%Membership{principal_type: "user"} = membership) do
+    Repo.transact(fn ->
+      {:ok, _closed_count} =
+        AccessRequests.close_pending(membership.principal_id, [membership.workspace_id])
+
+      Repo.delete(membership)
+    end)
+  end
+
+  defp delete_with_pending_requests(membership), do: Repo.delete(membership)
 
   @doc """
   Tell every open LiveView mounted in `workspace_id` that its seat roster

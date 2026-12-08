@@ -14,8 +14,12 @@ parts/<name>/
                 boundary, such as a ghost button); optional layers (each box the part opens in the top
                 layer, with the real input that opens and closes it: see "The top layer"); optional
                 notCovered ({ name, why } for each thing of its element the part does not style or prove,
-                printed under the part; a summary or part.css note that says something is not covered
-                must name a row of it: the build reads exactly the words in NOT_COVERED_WORDS
+                or { name, why, case: true } for a case rather than a thing, printed under the part;
+                each thing row must name an element, attribute, attribute value, property, event or
+                data-* hook the part's element or imports have in UI SDK, or discovery refuses the row;
+                a case row cannot be checked by machine against the element, so the showroom marks it
+                as a case for a reader to judge; a summary or part.css note that says something is not
+                covered must name a row of it: the build reads exactly the words in NOT_COVERED_WORDS
                 (build/parts.mjs), in any case and across line breaks, in the summary and part.css's
                 comments; a row names a sentence where its name stands in it as whole words, in any
                 case and across line breaks; null, another shape, an empty name or reason, and a name

@@ -109,7 +109,10 @@ defmodule BarkparkWeb.StudioChrome do
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3, assign_new: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, push_navigate: 2, put_flash: 3]
+
+  import Phoenix.LiveView,
+    only: [attach_hook: 4, connected?: 1, push_navigate: 2, put_flash: 3, static_changed?: 1]
+
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.{Content, Tenancy}
@@ -150,6 +153,7 @@ defmodule BarkparkWeb.StudioChrome do
 
     socket =
       socket
+      |> assign(:studio_assets_changed?, connected?(socket) and static_changed?(socket))
       |> assign_new(:api_token, fn -> nil end)
       |> then(fn s ->
         assign_new(s, :dataset, fn -> chrome_dataset(s.assigns[:api_token], params) end)
@@ -271,9 +275,12 @@ defmodule BarkparkWeb.StudioChrome do
   # trailing slash (except bare root) so `active_when` boundary matches
   # ("/studio/media" vs "/studio/media/") stay deterministic.
   defp chrome_path(params, uri, socket) when is_binary(uri) do
+    uri = URI.parse(uri)
+
     {:cont,
      socket
-     |> assign(:current_path, normalize_path(URI.parse(uri).path))
+     |> assign(:current_path, normalize_path(uri.path))
+     |> assign(:current_uri, uri)
      |> assign(
        :desk_classic?,
        desk_classic?(

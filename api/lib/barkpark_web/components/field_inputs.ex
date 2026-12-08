@@ -352,6 +352,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     # Native picker needs a #rrggbb value; use a neutral fallback when unset.
     picker_v = if has_value, do: stored, else: "#000000"
     label = if has_value, do: stored, else: gettext("No color")
+    doc = Barkpark.Content.DraftId.published_id(to_string(assigns.doc_key))
 
     picker_style =
       "width:36px;height:36px;border:1px solid var(--input);border-radius:6px;cursor:pointer;background:transparent;" <>
@@ -360,6 +361,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
     assigns =
       assign(assigns,
         n: name,
+        doc: doc,
         hidden_v: hidden_v,
         picker_v: picker_v,
         label: label,
@@ -368,7 +370,7 @@ defmodule BarkparkWeb.Components.FieldInputs do
       )
 
     ~H"""
-    <div id={"bp-color-wrap-#{@n}"} phx-hook="BarkparkColorField" style="display:flex;align-items:center;gap:10px;">
+    <div id={"bp-color-wrap-#{@n}"} phx-hook="BarkparkColorField" data-value={@hidden_v} data-doc={@doc} style="display:flex;align-items:center;gap:10px;">
       <input type="hidden" data-color-value name={"doc[#{@n}]"} value={@hidden_v} phx-debounce="300" />
       <input id={@id_prefix && @id_prefix <> @n} type="color" value={@picker_v} data-color-unset={to_string(not @has_value)} style={@picker_style} />
       <span style="font-family:var(--font-mono);font-size:13px;"><%= @label %></span>
