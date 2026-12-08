@@ -83,35 +83,36 @@ defmodule BarkparkWeb.Studio.DeskPublishedLinksTest do
     end
   end
 
-  # The pane ×, the editor's × and Split right, and the navbar's Structure,
-  # Vision and Media, once the editor is up.
+  # The pane ×, the editor's × and Split right, and the navbar's main tools,
+  # once the editor is up.
   defp links(view) do
     eventually(fn -> has_element?(view, "[data-desk-split-right]") end)
 
     %{
       closes: hrefs(view, "a.dk-close"),
       split: hrefs(view, "a[data-desk-split-right]"),
-      tools:
-        hrefs(
-          view,
-          ~s(#studio-bar .dk-nav > a[data-test-id="top-menu-tab"], #studio-bar .dk-nav > a)
-        )
+      tools: hrefs(view, "#studio-bar .dk-nav > a")
     }
   end
 
-  test "published: the ×s, Split and the desk's own tools keep ?perspective=published", c do
+  test "published: close, split and Studio tool links keep the Published perspective", c do
     {:ok, view, _html} = live(c.conn, "#{c.base}/#{c.type};#{c.a}#{@published}")
     %{closes: closes, split: [split], tools: tools} = links(view)
 
     assert closes != [] and Enum.all?(closes, &String.ends_with?(&1, @published)), inspect(closes)
     assert String.ends_with?(split, @published)
-    assert "#{c.base}#{@published}" in tools, inspect(tools)
+    studio = String.replace_suffix(c.base, "/_desk", "")
 
-    assert Enum.any?(tools, &String.ends_with?(&1, "/_desk/_tools/vision#{@published}")),
-           inspect(tools)
+    assert Enum.map(tools, &URI.parse(&1).path) == [
+             c.base,
+             c.base <> "/_tools/vision",
+             studio <> "/media",
+             studio <> "/api-tester"
+           ]
 
-    # Media and API are pages of their own, not the desk's: they take no perspective.
-    assert Enum.count(tools, &String.contains?(&1, "perspective")) == 2, inspect(tools)
+    for tool <- tools do
+      assert URI.decode_query(URI.parse(tool).query || "")["perspective"] == "published", tool
+    end
   end
 
   test "an incoming reference keeps ?perspective=published", c do
@@ -158,7 +159,10 @@ defmodule BarkparkWeb.Studio.DeskPublishedLinksTest do
     %{closes: closes, split: split, tools: tools} = links(view)
 
     assert closes != []
-    refute Enum.any?(closes ++ split ++ tools, &String.contains?(&1, "perspective"))
+
+    for href <- closes ++ split ++ tools do
+      refute Map.has_key?(URI.decode_query(URI.parse(href).query || ""), "perspective"), href
+    end
   end
 
   test "a search hit keeps the page's perspective" do

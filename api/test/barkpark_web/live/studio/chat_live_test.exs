@@ -854,11 +854,14 @@ defmodule BarkparkWeb.Studio.ChatLiveTest do
       refute has_element?(view, "button[type=submit][disabled]")
     end
 
-    test "renders the composer and the chat tab in the top menu", %{html: html} do
+    test "renders the composer and the chat tab in the top menu", %{html: html, view: view} do
       assert html =~ ~s(phx-submit="send")
       assert html =~ ~s(phx-hook="PaperMermaid")
-      assert html =~ ~s(href="/studio/chat")
-      assert html =~ "studio-tab active"
+
+      assert has_element?(
+               view,
+               ~s(#studio-bar #dk-nav-more a.dk-nav-item.active[aria-current="page"][href="/studio/chat"])
+             )
     end
 
     # Keyboard-first affordances are documented from the very first mount

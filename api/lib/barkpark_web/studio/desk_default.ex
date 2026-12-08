@@ -198,14 +198,16 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   @doc """
   Strips any `classic` query parameter from a raw query string while preserving
   all other parameters, encodings, duplicates, and ordering byte-for-byte.
+  When `drop_desk?` is true, also strips `structure=desk`.
   """
-  @spec strip_classic_query(String.t() | nil) :: String.t() | nil
-  def strip_classic_query(query) when query in [nil, ""], do: nil
+  @spec strip_classic_query(String.t() | nil, boolean()) :: String.t() | nil
+  def strip_classic_query(query, drop_desk? \\ false)
+  def strip_classic_query(query, _drop_desk?) when query in [nil, ""], do: nil
 
-  def strip_classic_query(query) when is_binary(query) do
+  def strip_classic_query(query, drop_desk?) when is_binary(query) do
     case query
          |> String.split("&")
-         |> Enum.reject(&classic_param?/1)
+         |> Enum.reject(&classic_toggle_param?(&1, drop_desk?))
          |> Enum.join("&") do
       "" -> nil
       stripped -> stripped
@@ -337,17 +339,15 @@ defmodule BarkparkWeb.Studio.DeskDefault do
   defp workspace_id(id) when is_binary(id) and id != "", do: id
   defp workspace_id(_), do: nil
 
-  defp classic_param?(segment) do
-    raw_key =
-      case :binary.split(segment, "=") do
-        [key, _] -> key
-        [key] -> key
-      end
+  defp classic_toggle_param?(segment, drop_desk?) do
+    [key | values] = :binary.split(segment, "=")
 
-    try do
-      URI.decode_www_form(raw_key) == "classic"
-    rescue
-      ArgumentError -> false
+    case {URI.decode_www_form(key), values} do
+      {"classic", _} -> true
+      {"structure", [value]} when drop_desk? -> URI.decode_www_form(value) == "desk"
+      _ -> false
     end
+  rescue
+    ArgumentError -> false
   end
 end

@@ -118,12 +118,23 @@ defmodule BarkparkWeb.StudioChrome do
   alias Barkpark.{Content, Tenancy}
   alias Barkpark.Auth.ApiToken
   alias BarkparkWeb.Studio.Caps
-  alias BarkparkWeb.Studio.Desk.Text
+  alias BarkparkWeb.Studio.Desk.{Navbar, Text}
   alias BarkparkWeb.Studio.DeskDefault
   alias BarkparkWeb.Studio.ScopeResolver
   alias BarkparkWeb.Studio.StudioLive.Shared
 
   @studio_live BarkparkWeb.Studio.StudioLive
+  @desk_nav_views [
+    BarkparkWeb.Studio.DeskLive,
+    BarkparkWeb.Studio.MediaLive,
+    BarkparkWeb.Studio.ApiTesterLive,
+    BarkparkWeb.Studio.SearchLive,
+    BarkparkWeb.Studio.SettingsLive,
+    BarkparkWeb.Studio.ConnectorsLive,
+    BarkparkWeb.Studio.WebhooksLive,
+    BarkparkWeb.Studio.AuditLive,
+    BarkparkWeb.Studio.ChatLive
+  ]
 
   # `open_scope/2`'s single answer to every failed dataset pick — see the note
   # above that function for why it is ONE sentence (no existence oracle).
@@ -212,6 +223,7 @@ defmodule BarkparkWeb.StudioChrome do
           BarkparkWeb.LiveAuth.ops_access?(s.assigns[:api_token], s.assigns[:current_user])
         end)
       end)
+      |> assign(:desk_chrome?, desk_chrome?(socket, params))
       |> assign_new(:current_path, fn -> nil end)
       |> assign_new(:create_open, fn -> nil end)
       |> assign_new(:scope_menu, fn -> nil end)
@@ -275,12 +287,13 @@ defmodule BarkparkWeb.StudioChrome do
   # trailing slash (except bare root) so `active_when` boundary matches
   # ("/studio/media" vs "/studio/media/") stay deterministic.
   defp chrome_path(params, uri, socket) when is_binary(uri) do
-    uri = URI.parse(uri)
+    parsed = URI.parse(uri)
 
     {:cont,
      socket
-     |> assign(:current_path, normalize_path(uri.path))
-     |> assign(:current_uri, uri)
+     |> assign(:current_path, normalize_path(parsed.path))
+     |> assign(:current_uri, parsed)
+     |> assign(:desk_chrome?, desk_chrome?(socket, params))
      |> assign(
        :desk_classic?,
        desk_classic?(
@@ -288,7 +301,8 @@ defmodule BarkparkWeb.StudioChrome do
          socket.assigns[:current_workspace],
          params
        )
-     )}
+     )
+     |> assign_desk_nav(params, uri)}
   end
 
   defp chrome_path(params, _uri, socket) do
@@ -303,6 +317,45 @@ defmodule BarkparkWeb.StudioChrome do
        )
      )}
   end
+
+  defp desk_chrome?(%{view: @studio_live}, %{"path" => ["graph", _id], "structure" => "desk"}),
+    do: true
+
+  defp desk_chrome?(socket, _params), do: socket.view in @desk_nav_views
+
+  defp assign_desk_nav(%{assigns: %{desk_chrome?: true} = assigns} = socket, params, uri) do
+    # Settings, Chat and Connectors have project-level URLs. Use their URL's selected
+    # dataset for navigation even when the view uses its own mount dataset.
+    dataset = chrome_dataset(assigns[:api_token], params)
+    desk_base = Navbar.desk_base(assigns, dataset)
+
+    mode =
+      cond do
+        is_nil(desk_base) ->
+          :classic
+
+        DeskDefault.on?(assigns[:current_workspace]) and not assigns.desk_classic? ->
+          :default_desk
+
+        socket.view != BarkparkWeb.Studio.DeskLive and params["classic"] == "1" ->
+          :classic
+
+        socket.view == BarkparkWeb.Studio.DeskLive or params["structure"] == "desk" ->
+          :explicit_desk
+
+        true ->
+          :classic
+      end
+
+    assign(socket,
+      desk_nav_dataset: dataset,
+      desk_nav_base: desk_base,
+      desk_nav_mode: mode,
+      desk_nav_uri: uri
+    )
+  end
+
+  defp assign_desk_nav(socket, _params, _uri), do: socket
 
   defp desk_classic?(classic_workspaces, workspace, params) do
     case params do

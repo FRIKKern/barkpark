@@ -400,6 +400,11 @@ defmodule Barkpark.Plugins.Registry.ResolverChain do
       # never has to branch on whether the key exists.
       enabled_in: nil
     }
+    |> then(fn tab ->
+      if entry[:desk_tool?] == true or entry["desk_tool?"] == true,
+        do: Map.put(tab, :desk_tool?, true),
+        else: tab
+    end)
   end
 
   # ─── Disabled-but-enabled-elsewhere top-menu entries ────────────────────
