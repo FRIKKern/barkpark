@@ -186,6 +186,36 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
     assert content_rows == length(graph.nodes)
   end
 
+  for kind <- ~w(wave_paper papers) do
+    @tag :requires_plugins
+    test "published fan-in skips stale #{kind} citations to a different paper" do
+      kind = unquote(kind)
+      stale_value = if kind == "wave_paper", do: "other-paper", else: ["other-paper"]
+
+      Repo.insert!(%Document{
+        doc_id: "other-paper",
+        type: "paper",
+        dataset: @dataset,
+        status: "published",
+        rev: Ecto.UUID.generate()
+      })
+
+      {graph, content_rows, sources} =
+        fan_in("task", kind, "tasks", 300, fn
+          i when i <= 100 -> %{kind => stale_value}
+          i when rem(i, 3) == 0 -> %{kind => "fan-in-0"}
+          i when rem(i, 3) == 1 -> %{kind => ["other-paper", "\u00A0drafts.fan-in-0\u3000"]}
+          _ -> %{kind => "drafts.drafts.fan-in-0"}
+        end)
+
+      assert length(graph.nodes) == 201
+      assert %{truncated: false, truncation_reason: nil} = graph
+      assert Enum.map(graph.edges, & &1.from_id) == Enum.map(Enum.drop(sources, 100), & &1.id)
+      assert content_rows <= 233, "hydrated #{content_rows} document rows"
+      assert content_rows == length(graph.nodes)
+    end
+  end
+
   test "published fan-in ignores an unreadable tail after 200 readable edges" do
     # A tolerant reference resolves phantom targets using metadata reads.
     {:ok, _} =
@@ -247,13 +277,14 @@ defmodule Barkpark.Content.GraphBoundedReadsTest do
 
   defp fan_in(source_type, kind, plugin_source, fan_in, content_for) do
     now = DateTime.utc_now()
+    root_type = if plugin_source == "tasks", do: "paper", else: "bnode"
 
     docs =
       for i <- 0..fan_in do
         %{
           id: Ecto.UUID.generate(),
           doc_id: "fan-in-#{i}",
-          type: if(i == 0, do: "bnode", else: source_type),
+          type: if(i == 0, do: root_type, else: source_type),
           dataset: @dataset,
           status: "published",
           rev: Ecto.UUID.generate(),

@@ -435,6 +435,37 @@ defmodule Barkpark.Content.GraphTest do
       assert [%{doc_id: "collapsed-target", inbound_count: 1}] = graph.dependents
     end
 
+    test "draft fan-out counts distinct visible edges to published and draft twins" do
+      source = publish!("fan-out-source") |> age!()
+      target = publish!("fan-out-target-1")
+      twin = draft_only!("node", target.doc_id, %{})
+      store_edge!(source, target, "references")
+      store_edge!(source, twin, "references")
+
+      for i <- 2..200 do
+        store_edge!(source, publish!("fan-out-target-#{i}"), "references")
+      end
+
+      opts = [
+        dataset: @dataset,
+        perspective: :drafts,
+        direction: :out,
+        depth: 1,
+        visible_to: CallerContext.anonymous()
+      ]
+
+      graph = Graph.traverse(source, opts)
+      expected = Enum.map(1..200, &"fan-out-target-#{&1}")
+      assert Enum.map(graph.edges, & &1.to_id) == expected
+      assert %{truncated: false, truncation_reason: nil} = graph
+
+      store_edge!(source, publish!("fan-out-target-201"), "references")
+
+      graph = Graph.traverse(source, opts)
+      assert Enum.map(graph.edges, & &1.to_id) == expected
+      assert %{truncated: true, truncation_reason: :fan_out} = graph
+    end
+
     test "a draft-only edge appears under :drafts and is ABSENT under :published" do
       # `dn-target` is a published node; `dn-src` is a DRAFT-ONLY linker whose
       # `rel` reference points at it. The published materialised table holds no

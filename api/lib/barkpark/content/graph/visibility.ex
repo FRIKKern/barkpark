@@ -3,12 +3,20 @@ defmodule Barkpark.Content.Graph.Visibility do
 
   import Ecto.Query
   alias Barkpark.{Content, Repo}
-  alias Barkpark.Content.{CallerContext, Envelope}
+  alias Barkpark.Content.{CallerContext, DraftId, Envelope}
 
   # The composition root installs the plugin extractor collector so the
   # content graph can run the same pure extractors as the projector.
   @edge_extractor_collector_key :edge_extractor_collector
   @payload_batch_size 32
+
+  # String.trim/1 uses Unicode White_Space, including non-breaking spaces.
+  @citation_whitespace List.to_string(
+                         Enum.to_list(0x09..0x0D) ++
+                           [0x20, 0x85, 0xA0, 0x1680] ++
+                           Enum.to_list(0x2000..0x200A) ++
+                           [0x2028, 0x2029, 0x202F, 0x205F, 0x3000]
+                       )
 
   def caller(opts) do
     case Keyword.fetch(opts, :visible_to) do
@@ -76,7 +84,8 @@ defmodule Barkpark.Content.Graph.Visibility do
 
   # Each candidate carries its traversal value and, for a stored edge, its
   # projection and endpoint metadata. Live edges have already been redacted.
-  def take_visible(candidates, opts, docs_query, limit, cached) do
+  # When provided, distinct_by counts only distinct values that passed visibility.
+  def take_visible(candidates, opts, docs_query, limit, cached, distinct_by \\ nil) do
     if caller = caller(opts) do
       sources =
         for {_value, {_edge, source, _to}} <- candidates,
@@ -94,24 +103,43 @@ defmodule Barkpark.Content.Graph.Visibility do
 
       # A traversal limit counts visible edges. Read payloads in candidate
       # order until the caller has enough visible edges to decide truncation.
-      {values, docs, _checked, _remaining} =
+      {values, docs, _checked, _remaining, _seen} =
         candidates
         |> Stream.chunk_every(@payload_batch_size)
-        |> Enum.reduce_while({[], cached, %{}, limit}, fn batch,
-                                                          {values, docs, checked, remaining} ->
+        |> Enum.reduce_while({[], cached, %{}, limit, MapSet.new()}, fn batch,
+                                                                        {values, docs, checked,
+                                                                         remaining, seen} ->
           {visible, docs, checked} =
             inspect_batch(batch, docs_query, docs, checked, schemas, caller, opts_for)
 
+          {visible, seen} = distinct_visible(visible, distinct_by, seen)
           visible = take(visible, remaining)
           remaining = if remaining == :all, do: :all, else: remaining - length(visible)
-          acc = {Enum.reverse(visible, values), docs, checked, remaining}
+          acc = {Enum.reverse(visible, values), docs, checked, remaining, seen}
           if remaining == 0, do: {:halt, acc}, else: {:cont, acc}
         end)
 
       {Enum.reverse(values), docs}
     else
-      {candidates |> take(limit) |> Enum.map(&elem(&1, 0)), cached}
+      values = Stream.map(candidates, &elem(&1, 0))
+      values = if distinct_by, do: Stream.uniq_by(values, distinct_by), else: values
+      {take(values, limit), cached}
     end
+  end
+
+  defp distinct_visible(values, nil, seen), do: {values, seen}
+
+  defp distinct_visible(values, key, seen) do
+    {kept, seen} =
+      Enum.reduce(values, {[], seen}, fn value, {kept, seen} ->
+        identity = key.(value)
+
+        if MapSet.member?(seen, identity),
+          do: {kept, seen},
+          else: {[value | kept], MapSet.put(seen, identity)}
+      end)
+
+    {Enum.reverse(kept), seen}
   end
 
   defp take(items, :all), do: Enum.to_list(items)
@@ -193,6 +221,34 @@ defmodule Barkpark.Content.Graph.Visibility do
   defp payload_matches({:field, name}),
     do: dynamic([d], fragment("jsonb_exists(?, ?)", d.content, type(^name, :string)))
 
+  # The Tasks extractor accepts a scalar string or a list of strings. Compare
+  # the decoded strings after trimming, then let the extractor verify the edge.
+  defp payload_matches({:citation, name, targets}) do
+    dynamic(
+      [d],
+      fragment(
+        """
+        EXISTS (
+          SELECT 1
+          FROM (SELECT jsonb_extract_path(?, ?) AS field) AS payload,
+               jsonb_array_elements(
+                 CASE jsonb_typeof(payload.field)
+                   WHEN 'array' THEN payload.field
+                   ELSE jsonb_build_array(payload.field)
+                 END
+               ) AS citation(value)
+          WHERE jsonb_typeof(citation.value) = 'string'
+            AND btrim(citation.value #>> '{}', ?) = ANY(?)
+        )
+        """,
+        d.content,
+        type(^name, :string),
+        type(^@citation_whitespace, :string),
+        type(^targets, {:array, :string})
+      )
+    )
+  end
+
   defp visible_candidate?(:visible, _stored, _checked), do: true
   defp visible_candidate?(:hidden, _stored, _checked), do: false
 
@@ -206,12 +262,20 @@ defmodule Barkpark.Content.Graph.Visibility do
        do: :visible
 
   defp payload_requirement(
-         {%{plugin_source: "tasks", kind: kind}, source, _to},
+         {%{plugin_source: "tasks", kind: kind, to_id: target_id}, source, to},
          {schema, _},
          caller
        )
-       when kind in ["papers", "wave_paper"],
-       do: field_payload(kind, schema, caller, source.owner_id)
+       when kind in ["papers", "wave_paper"] do
+    published = Content.published_id(to)
+    prefix = DraftId.drafts_prefix()
+
+    # The extractor and edge_key/1 can each remove one draft prefix.
+    targets =
+      Enum.uniq([target_id, to, published, prefix <> published, prefix <> prefix <> published])
+
+    field_payload(kind, {:citation, kind, targets}, schema, caller, source.owner_id)
+  end
 
   defp payload_requirement(
          {%{plugin_source: nil, kind: kind}, source, _to},
@@ -220,7 +284,7 @@ defmodule Barkpark.Content.Graph.Visibility do
        ) do
     # Explicit edge kinds outside the schema have no payload to validate.
     if MapSet.member?(fields, kind),
-      do: field_payload(kind, schema, caller, source.owner_id),
+      do: field_payload(kind, {:field, kind}, schema, caller, source.owner_id),
       else: :visible
   end
 
@@ -236,11 +300,11 @@ defmodule Barkpark.Content.Graph.Visibility do
   # Other collectors can use document metadata as well as content.
   defp payload_requirement(_stored, _schema, _caller), do: {:inspect, :any}
 
-  defp field_payload(name, schema, caller, owner_id) do
+  defp field_payload(name, condition, schema, caller, owner_id) do
     # Probe the top-level field with a value that carries no content rules.
     # Using the actual owner preserves owner_only and readable_by grants.
     if Map.has_key?(Envelope.redact(%{name => nil}, schema, caller, owner_id), name),
-      do: {:inspect, {:field, name}},
+      do: {:inspect, condition},
       else: :hidden
   end
 

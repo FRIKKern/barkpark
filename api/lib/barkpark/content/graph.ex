@@ -960,9 +960,12 @@ defmodule Barkpark.Content.Graph do
     if MapSet.size(state.visited) >= @node_budget do
       %{state | truncated: true, reason: state.reason || :node_budget}
     else
+      seen = MapSet.new(state.edges, &render_drafts_edge/1)
+
       level_edges =
         frontier
         |> Enum.flat_map(&drafts_candidates(&1, dir, indexes))
+        |> Enum.reject(fn {_slug, edge} -> MapSet.member?(seen, render_drafts_edge(edge)) end)
         |> visible_drafts_edges(opts, @fan_out + 1)
 
       {kept, extra} = Enum.split(level_edges, @fan_out)
@@ -1004,9 +1007,20 @@ defmodule Barkpark.Content.Graph do
   end
 
   defp drafts_candidates(slug, dir, {out_index, in_index}) do
-    slug
-    |> drafts_neighbor_edges(dir, out_index, in_index)
-    |> Enum.map(&{slug, &1})
+    edges = drafts_neighbor_edges(slug, dir, out_index, in_index)
+
+    # Live edges have already passed visibility. A resolving variant keeps a
+    # shared rendered edge traversable when two types have the same slug.
+    resolved_live =
+      for %{dangling: false} = edge <- edges,
+          not Map.has_key?(edge, :stored),
+          into: %{},
+          do: {render_drafts_edge(edge), edge}
+
+    Enum.map(edges, fn
+      %{dangling: true} = edge -> {slug, Map.get(resolved_live, render_drafts_edge(edge), edge)}
+      edge -> {slug, edge}
+    end)
   end
 
   defp visible_drafts_edges(edges, opts, limit) do
@@ -1014,7 +1028,8 @@ defmodule Barkpark.Content.Graph do
     # metadata-only for the rest of the corpus.
     candidates = Enum.map(edges, fn {_slug, edge} = value -> {value, Map.get(edge, :stored)} end)
     query = maybe_published_only(scope_query(Document, opts), opts)
-    {visible, _docs} = Visibility.take_visible(candidates, opts, query, limit, %{})
+    distinct_by = fn {_slug, edge} -> render_drafts_edge(edge) end
+    {visible, _docs} = Visibility.take_visible(candidates, opts, query, limit, %{}, distinct_by)
     visible
   end
 
