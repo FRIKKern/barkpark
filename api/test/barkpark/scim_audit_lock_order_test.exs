@@ -8,7 +8,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
   alias Barkpark.Accounts.Privacy
   alias Barkpark.Audit.Event
   alias Barkpark.Scim.Group
-  alias Barkpark.Tenancy.{Auth, Workspace, WorkspaceBundle}
+  alias Barkpark.Tenancy.{AccessRequests, Auth, Workspace, WorkspaceBundle}
   alias Ecto.Adapters.SQL.Sandbox
 
   test "group replacement and user deprovision can contend for the same seat" do
@@ -337,6 +337,111 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     assert {:ok, %{hard: false, memberships_dropped: 1}} = Task.await(deprovision, 10_000)
     assert Accounts.get_user(user.id)
     assert Auth.membership(user, outside.id).id == seat.id
+  end
+
+  test "restore holding users finishes before a seat request is approved" do
+    {workspace, user} = setup_access_request_workspace()
+    {:ok, %{id: request_id}} = AccessRequests.request(user, workspace.slug, nil)
+    {:ok, bundle} = WorkspaceBundle.export(workspace.id)
+
+    {restore, approval} =
+      race_after_query(
+        &(&1 == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"),
+        "RowExclusiveLock",
+        fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+        fn -> AccessRequests.approve(workspace.id, request_id, "member", nil) end
+      )
+
+    assert {:ok, %{attempts: 1, access_requests_left_out: 1}} = restore
+    assert {:ok, %{access_request: %{status: "approved"}}} = approval
+    assert Auth.membership(user, workspace.id).role == "member"
+  end
+
+  test "approval holding the pending role request finishes before restore locks users" do
+    {workspace, user} = setup_access_request_workspace()
+    {:ok, bundle} = WorkspaceBundle.export(workspace.id)
+    {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+    {:ok, %{id: request_id}} = AccessRequests.request(user, workspace.slug, nil, "admin")
+
+    {approval, restore} =
+      race_after_query(
+        &(&1 =~ ~s(FROM "workspace_access_requests") and &1 =~ "FOR UPDATE"),
+        "AccessExclusiveLock",
+        fn -> AccessRequests.approve(workspace.id, request_id, nil, nil) end,
+        fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end
+      )
+
+    assert {:ok, %{access_request: %{status: "approved"}, member: %{role: "admin"}}} = approval
+    assert {:ok, %{attempts: 1}} = restore
+    assert Auth.membership(user, workspace.id).role == "admin"
+    assert role_changes(workspace, user) == 1
+  end
+
+  defp setup_access_request_workspace do
+    Barkpark.DeletedWorkspaceResidue.purge_on_exit()
+    :ok = Sandbox.checkout(Repo, sandbox: false)
+    slug = "access-request-race-#{System.unique_integer([:positive])}"
+    {:ok, workspace} = Tenancy.create_workspace(%{slug: slug, name: slug})
+    user = register_user("#{slug}@example.com")
+
+    on_exit(fn ->
+      Unboxed.run(Repo, fn ->
+        {:ok, _} = Tenancy.delete_workspace(workspace)
+        Repo.delete!(user)
+      end)
+    end)
+
+    {workspace, user}
+  end
+
+  defp race_after_query(query_matches?, waiting_mode, first, second) do
+    parent = self()
+    trace = {__MODULE__, make_ref()}
+    supervisor = start_supervised!(Task.Supervisor)
+    first_pid = backend_pid()
+
+    contender =
+      Task.Supervisor.async_nolink(supervisor, fn ->
+        Unboxed.run(Repo, fn ->
+          send(parent, {trace, :backend, backend_pid()})
+          assert_receive {^trace, :start}, 5_000
+          second.()
+        end)
+      end)
+
+    assert_receive {^trace, :backend, second_pid}, 5_000
+    assert first_pid != second_pid
+
+    trace_queries(trace, fn query, _params ->
+      if query_matches?.(query) and Process.get(trace) == nil do
+        Process.put(trace, true)
+        send(contender.pid, {trace, :start})
+        await_blocked_by(second_pid, first_pid, deadline())
+
+        %{rows: modes} =
+          Repo.query!(
+            """
+            SELECT mode FROM pg_locks
+            WHERE pid = $1 AND relation = 'public.users'::regclass AND NOT granted
+            """,
+            [second_pid]
+          )
+
+        send(parent, {trace, :wait_modes, modes})
+      end
+    end)
+
+    first_result =
+      try do
+        first.()
+      after
+        :telemetry.detach(trace)
+        Process.delete(trace)
+      end
+
+    second_result = Task.await(contender, 30_000)
+    assert_received {^trace, :wait_modes, [[^waiting_mode]]}
+    {first_result, second_result}
   end
 
   defp during_workspace_transfer(workspace, operation) do

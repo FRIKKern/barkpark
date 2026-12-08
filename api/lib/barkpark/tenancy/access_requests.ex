@@ -456,6 +456,11 @@ defmodule Barkpark.Tenancy.AccessRequests do
   defp lock_pending(workspace_id, id, other_chains \\ []) do
     with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
          uuid when is_binary(uuid) <- Repo.uuid_or_nil(id) do
+      # Restore takes ACCESS EXCLUSIVE on users before touching workspaces or
+      # dropping member-table FKs (including workspace_access_requests). Lock
+      # users first so approval/denial and restore serialize on users.
+      Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+
       # SCIM deprovision also locks the workspace chain before pending requests.
       Audit.lock_chains!([ws | other_chains])
 
