@@ -645,6 +645,20 @@ steps.push({
   ...WALL_CASES,
   ...TIME_CASES,
   ...HIGHLIGHT_CASES,
+  ...[
+    ['with a transparent slash layer', (slash) => slash.replaceAll('currentColor', 'transparent')],
+    ['drawn like the hidden eye', () => ''],
+  ].map(([plant, replace]) => ({
+    name: 'password eye: a shown eye ' + plant + ' fails the press check',
+    part: 'password-input',
+    only: ['pressed'],
+    plant: (d) => edit(join(d, 'part.css'), (s) => s.replace(/^[^\S\n]*linear-gradient\(to top right, [^\n]+\),\n/m, replace)),
+    expect: (p) => {
+      const part = p?.parts['password-input']
+      const failed = part?.steps.filter((s) => !s.pass) ?? []
+      return part?.lights.pressed?.pass === false && failed.length === 1 && failed[0].detail.startsWith('the shown eye is drawn like the hidden eye')
+    },
+  })),
   {
     name: 'one part more than one CI job holds is refused, with the sentence that says how many it holds',
     plant: (d) => {
