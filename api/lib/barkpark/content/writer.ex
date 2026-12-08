@@ -25,7 +25,6 @@ defmodule Barkpark.Content.Writer do
     LabelSpine,
     Labels,
     SchemaDefinition,
-    Scope,
     Sheets,
     TitleDerivation,
     Today,
@@ -39,6 +38,7 @@ defmodule Barkpark.Content.Writer do
   alias Barkpark.ManagedRuntime.WriteAdmission.Door
   alias Barkpark.Content.{FixedDocuments, InsertOnly, PreWriteFences, PreWriteTransforms}
   alias Barkpark.Content.LinkHrefFence
+  alias Barkpark.Content.Writer.CreateDestination
 
   alias Barkpark.PortableDoc.{FieldVocabulary, HtmlSanitizer, Projection, Render, Synthesis}
 
@@ -733,23 +733,12 @@ defmodule Barkpark.Content.Writer do
     # required, born adjudicated, surface declared, find-or-create dedup) keep
     # the order they had when this chain named them. With plugins off the list
     # is empty and this step is `:ok`.
-    with {:ok, prev_doc} <- previous_create_document(type, attrs, dataset, doc_id, opts),
-         :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
-      create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts)
-    end
-  end
-
-  defp previous_create_document(type, attrs, dataset, doc_id, opts) do
     inject_write_fault!(:prev_doc_lookup)
 
-    if opts[:exclusive] == :clone do
-      with :ok <- check_clone_destination(attrs, type, dataset, doc_id), do: {:ok, nil}
-    else
-      # Resolve an update target in the caller's workspace and project.
-      case Content.get_document(doc_id, type, dataset, opts) do
-        {:ok, doc} -> {:ok, doc}
-        _ -> {:ok, nil}
-      end
+    with {:ok, prev_doc} <-
+           CreateDestination.previous_document(type, attrs, dataset, doc_id, opts),
+         :ok <- PreWriteFences.run(fences, [type, attrs, dataset, doc_id, prev_doc, opts]) do
+      create_after_dedup(type, attrs, dataset, doc_id, ctx, prev_doc, opts)
     end
   end
 
@@ -873,7 +862,7 @@ defmodule Barkpark.Content.Writer do
                 else
                   Broadcast.write_atomically(fn ->
                     enc_attrs
-                    |> insert_created_document(type, dataset, doc_id, opts)
+                    |> CreateDestination.insert(type, dataset, doc_id, opts)
                     |> Broadcast.tap_broadcast(
                       dataset,
                       type,
@@ -896,38 +885,6 @@ defmodule Barkpark.Content.Writer do
           do: result,
           else: finish_deferred_after_save(result, payload)
     end
-  end
-
-  defp insert_created_document(attrs, type, dataset, doc_id, opts) do
-    changeset = Document.changeset(%Document{}, attrs)
-
-    if opts[:exclusive] == :clone do
-      # Serialize insert-only writers and recheck both rows in the write
-      # transaction. The unique index also covers concurrent draft writers
-      # that skip the lock. A savepoint keeps their conflict local to the insert.
-      InsertOnly.lock!(DraftId.published_id(doc_id), type, dataset)
-
-      with :ok <- check_clone_destination(attrs, type, dataset, doc_id) do
-        Repo.insert(changeset, mode: :savepoint)
-      end
-    else
-      Repo.insert(changeset)
-    end
-  end
-
-  defp check_clone_destination(attrs, type, dataset, doc_id) do
-    ids = [doc_id, DraftId.published_id(doc_id)]
-    workspace_id = attrs["workspace_id"] || :shared_only
-    project_id = attrs["project_id"]
-
-    # Use the stamped destination scope. Read both variants in one snapshot
-    # so a concurrent publish or unpublish cannot move the row between reads.
-    query =
-      from(d in Document, where: d.type == ^type and d.doc_id in ^ids)
-      |> Scope.scope_to_workspace(workspace_id, project_id)
-      |> WriteScope.scope_to_dataset(dataset, workspace_id: workspace_id, project_id: project_id)
-
-    if Repo.exists?(query), do: {:error, :conflict}, else: :ok
   end
 
   defp taken_is_conflict({:error, %Ecto.Changeset{errors: errors}} = error) do
