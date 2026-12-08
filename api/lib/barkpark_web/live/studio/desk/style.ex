@@ -31,7 +31,8 @@ defmodule BarkparkWeb.Studio.Desk.Style do
         --bark-desk-focus-offset: 2px;
         --bark-desk-focus-ink: var(--bark-base-ring-border);
       }
-      :is(.dk .dk-menu, .dk .dk-inspector, .dk dialog, .dk-search-dialog,
+      :is(.dk .dk-menu, .dk .dk-inspector, .dk .dk-comments-menu, .dk .dk-composer,
+          .dk dialog, .dk-search-dialog,
           .dk-search-dialog .dk, .dk-toasts) {
         --bark-desk-focus-ink: var(--bark-raised-ring-border);
       }
@@ -363,6 +364,7 @@ defmodule BarkparkWeb.Studio.Desk.Style do
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.BulkBar.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.SlugInUse.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.FieldComments.css()) %>
+      <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.CommentsPanel.css()) %>
     </style>
     """
   end

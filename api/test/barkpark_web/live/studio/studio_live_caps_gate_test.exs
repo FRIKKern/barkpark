@@ -114,6 +114,21 @@ defmodule BarkparkWeb.Studio.StudioLiveCapsGateTest do
 
   # ── 1. LOAD-BEARING forged-event admin deny (hidden ≠ denied) ────────────────
 
+  test "Classic Studio keeps its denial flash literal in a Norwegian workspace", %{
+    conn: conn,
+    ws: ws
+  } do
+    {:ok, _} = Barkpark.Tenancy.set_workspace_locale(ws, "nb-NO")
+    {:ok, view, _html} = token_view(conn, @readonly)
+    assert view.module == BarkparkWeb.Studio.StudioLive
+
+    assert {:dictionary, dictionary} = Process.info(view.pid, :dictionary)
+    assert dictionary[BarkparkWeb.Gettext] == "nb_NO"
+
+    render_hook(view, "new-document", %{"type" => "post"})
+    assert flash_error(view) == "You don't have access to do that."
+  end
+
   describe "forged admin-event deny — the security core" do
     test "a non-admin MEMBER forging shares-add is server-DENIED — no share created", %{
       conn: conn

@@ -27,6 +27,7 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
   alias BarkparkWeb.Presence
   alias BarkparkWeb.Studio.Desk.IncomingRefs
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.Desk.FieldComments
   alias BarkparkWeb.Studio.Desk.ItemRefs
   alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
@@ -125,13 +126,19 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     stale = socket.assigns.stale
     types = MapSet.new(stale, &elem(&1, 0))
 
+    comments_changed? =
+      MapSet.member?(types, FieldComments.type_name()) or MapSet.member?(types, "comment")
+
     panes =
       for %{pane: pane, id: id, index: index} <- socket.assigns.desk_panes,
           index != socket.assigns.active,
           stale?(pane, stale, types) or refers?(pane, types, socket.assigns),
           do: {id, pane}
 
-    active_due? = active_doc_due?(socket.assigns, stale, types)
+    active_due? =
+      active_doc_due?(socket.assigns, stale, types) or
+        (comments_changed? and is_tuple(socket.assigns[:editing]))
+
     before_viewer = socket.assigns[:desk_viewer]
 
     # Who a document pane's read redacts for, asked again (`ViewerClamp.viewer/1`).
@@ -154,6 +161,11 @@ defmodule BarkparkWeb.Studio.Desk.LiveRefresh do
     socket =
       if viewer_changed? or editor_refers?(socket.assigns, types),
         do: refresh_editor_refs(socket, viewer_state),
+        else: socket
+
+    socket =
+      if viewer_state != :error and (comments_changed? or viewer_changed?),
+        do: FieldComments.refresh(socket),
         else: socket
 
     next_stale =

@@ -126,6 +126,7 @@ defmodule BarkparkWeb.Studio.Desk.DocStyle do
       .dk-field-toast { box-sizing: border-box; inset: auto 16px 56px auto; margin: 0; max-width: min(420px, calc(100vw - 32px)); padding: 10px 14px; border: 1px solid var(--bark-raised-input); border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-raised-background); color: var(--bark-raised-foreground); font-size: 13px; line-height: 19px; }
       .dk-field-toast strong { display: block; font-weight: 600; }
       .dk-field-toast[data-tone="caution"] strong { color: var(--bark-raised-warning-text); }
+      .dk-field-toast[data-tone="warning"], .dk-comment-warning:not(:empty) { border: 1px solid var(--bark-raised-warning-text); border-radius: var(--bark-corner); corner-shape: var(--bark-knit); background: var(--bark-raised-warning-soft); color: var(--bark-raised-warning-text); }
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.Fieldsets.css()) %>
       <%= Phoenix.HTML.raw(BarkparkWeb.Studio.Desk.ArrayItemStyle.css()) %>
     </style>

@@ -200,6 +200,18 @@ test("sources load from this repo", () => {
   assert.ok(ctx.env.has("BARKPARK_API_TOKEN"));
 });
 
+test("root Plug.Static mount exposes the entries in BarkparkWeb.static_paths()", () => {
+  const { routes } = ctx.rt;
+  for (const path of [
+    "/assets/phoenix.js", "/assets/phoenix_live_view.js",
+    "/fonts/example.woff2", "/images/example.png", "/favicon.ico", "/robots.txt",
+  ]) {
+    assert.ok(routeMatches(path, routes), path);
+  }
+  assert.ok(!routeMatches("/robots.txt/extra", routes));
+  assert.ok(!routeMatches("/unknown-static-dir/example.js", routes));
+});
+
 test("every planted wrong fact is caught, and nothing else", () => {
   const found = checkDocText(ctx, "docs/setup/PLANTED.md", PLANTED);
   const got = found.map((f) => `${f.line} ${f.kind} ${f.value}`).sort();
