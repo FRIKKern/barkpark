@@ -109,7 +109,6 @@ describe('discoverParts', () => {
     ['a <script> element', '<script>document.body.remove()</script>'],
     ['a <font> element', '<font color="red">X</font>'],
     ['a bgcolor= attribute', '<table bgcolor="#ff0000"><tr><td>X</td></tr></table>'],
-    ['a declared shadow root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
     ['a <canvas> element', '<canvas width="40" height="10"></canvas>'],
     ['an <iframe> element', '<iframe src="data:text/html,x"></iframe>'],
     ['a <video> element', '<video></video>'],
@@ -120,6 +119,62 @@ describe('discoverParts', () => {
       expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: /)
     })
   }
+
+  describe('declared shadow roots in example.html', () => {
+    it.each([
+      ['an open root', '<div><template shadowrootmode="open"><b>Ghost</b></template></div>'],
+      ['mixed case and single quotes', "<div><TeMpLaTe ShAdOwRoOtMoDe='ClOsEd'></TeMpLaTe></div>"],
+      ['an unquoted value between other attributes', '<div><template data-first shadowrootmode=OPEN data-last></template></div>'],
+      ['attributes on later lines', '<div><template\n\tdata-first\r\n\tshadowrootmode\n\t=\t"closed"\n\tdata-last></template></div>'],
+      ['numeric references in a value', '<div><template shadowrootmode=&#x6f;p&#101;n></template></div>'],
+      ['the first of two attributes is valid', '<div><template SHADOWROOTMODE=closed shadowrootmode=invalid></template></div>'],
+      ['a greater-than sign inside a quoted attribute', '<div><template data-first=">" shadowrootmode=open></template></div>'],
+      ['a template in ordinary template content', '<template><div><template shadowrootmode=open></template></div></template>'],
+      ['an empty template directly inside a template', '<template><template shadowrootmode=closed></template></template>'],
+      ['a template at the top of the stage', '<template shadowrootmode=open></template>'],
+      ['an HTML template inside SVG foreignObject', '<svg><foreignObject><div><template shadowrootmode=open></template></div></foreignObject></svg>'],
+      ['an HTML template inside MathML annotation-xml', '<math><annotation-xml encoding=text/html><div><template shadowrootmode=open></template></div></annotation-xml></math>'],
+    ])('refuses %s by name at the template start tag', (_what, example) => {
+      const root = scratch()
+      plantPart(root, 'aa', [], `<p>fine</p>\n${example}\n`)
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
+    })
+
+    it('reports the first declaration in source order with HTML line endings', () => {
+      const root = scratch()
+      plantPart(root, 'aa', [], '<p>fine</p>\r<div><template shadowrootmode=open></template></div>\r\n<div><template shadowrootmode=closed></template></div>')
+      expect(() => discoverParts(root)).toThrow(/parts\/aa\/example\.html line 2: a declared shadow root/)
+    })
+
+    it.each([
+      ['an HTML comment', '<!-- <template shadowrootmode=open></template> -->'],
+      ['escaped markup', '&lt;template shadowrootmode=open&gt;'],
+      ['markup in another attribute', '<div data-text="<template shadowrootmode=open>"></div>'],
+      ...['textarea', 'title', 'xmp', 'noscript'].map((tag) => [tag, `<${tag}><template shadowrootmode=open></template></${tag}>`]),
+      ['plaintext', '<plaintext><template shadowrootmode=open></template>'],
+      ['an SVG template', '<svg><template shadowrootmode=open></template></svg>'],
+      ['a MathML template', '<math><template shadowrootmode=open></template></math>'],
+      ['a different HTML element', '<div shadowrootmode=open></div>'],
+      ['the obsolete shadowroot attribute', '<template shadowroot=open></template>'],
+      ['an invalid value', '<template shadowrootmode=foo></template>'],
+      ['a value with trailing whitespace', '<template shadowrootmode="open "></template>'],
+      ['an empty value', '<template shadowrootmode=""></template>'],
+      ['a missing value', '<template shadowrootmode></template>'],
+      ['the first of two attributes is invalid', '<template shadowrootmode=foo SHADOWROOTMODE=open></template>'],
+      ['a slash in an unquoted value', '<template shadowrootmode=closed/>'],
+      ['an unfinished start tag', '<template shadowrootmode=open'],
+    ])('accepts %s', (_what, example) => {
+      const root = scratch()
+      plantPart(root, 'aa', [], example)
+      expect(discoverParts(root)).toHaveLength(1)
+    })
+
+    it.each(['script', 'style'])('refuses %s for its own rule when it contains template text', (tag) => {
+      const root = scratch()
+      plantPart(root, 'aa', [], `<${tag}><template shadowrootmode=open></template></${tag}>`)
+      expect(() => discoverParts(root)).toThrow(`parts/aa/example.html line 1: a <${tag}> element`)
+    })
+  })
 
   const withDemo = (line, css = '') => {
     const root = scratch()
