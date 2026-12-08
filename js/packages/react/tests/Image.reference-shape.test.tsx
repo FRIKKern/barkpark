@@ -17,6 +17,9 @@ const cover: ImageAsset = {
   asset: { _ref: `image-${SHA1}-1440x813-jpg`, _type: 'reference' },
   hotspot: { x: 0.5, y: 0.5, height: 1, width: 1 },
 }
+const crossDataset: ImageAsset = {
+  asset: { _ref: `image-${SHA1}-1440x813-jpg`, _dataset: 'staging' },
+}
 const base = 'https://cms.example.com'
 const scope = '/w/acme/p/blog'
 const file = `${base}${scope}/images/barkpark/production/${SHA1}-1440x813.jpg`
@@ -56,6 +59,20 @@ describe('BarkparkImage on the reference image shape', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { scenario: 'without a dataset', props: {} },
+    { scenario: 'with a mismatched dataset', props: { dataset: 'production' } },
+  ])('renders nothing $scenario when process is unavailable', ({ props }) => {
+    let markup: string
+    vi.stubGlobal('process', undefined)
+    try {
+      markup = html({ asset: crossDataset, baseUrl: base, pathPrefix: scope, ...props })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    expect(markup).toBe('')
+  })
+
   it('warns once in development when the dataset prop is missing', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const onMissingBaseUrl = vi.fn()
@@ -73,8 +90,9 @@ describe('BarkparkImage on the reference image shape', () => {
   })
 
   it('renders nothing for a ref that names another dataset', () => {
-    const cross: ImageAsset = { asset: { _ref: `image-${SHA1}-1440x813-jpg`, _dataset: 'staging' } }
-    expect(html({ asset: cross, baseUrl: base, pathPrefix: scope, dataset: 'production' })).toBe('')
+    expect(
+      html({ asset: crossDataset, baseUrl: base, pathPrefix: scope, dataset: 'production' }),
+    ).toBe('')
   })
 
   it('the legacy {url, assetId} value renders as before', () => {

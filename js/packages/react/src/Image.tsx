@@ -232,10 +232,12 @@ function computeImageSrc(
       src = imageUrl(asset, imgOpts) ?? undefined
       if (!src) {
         if (
-          process.env.NODE_ENV !== 'production' &&
-          !dataset &&
           !warnedMissingDataset &&
-          hasImageRef(asset)
+          !dataset &&
+          hasImageRef(asset) &&
+          typeof process !== 'undefined' &&
+          process.env &&
+          process.env.NODE_ENV !== 'production'
         ) {
           warnedMissingDataset = true
           console.warn('[BarkparkImage] Pass the dataset prop to render a reference-shape image.')
