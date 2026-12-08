@@ -140,6 +140,50 @@ defmodule BarkparkWeb.Studio.DeskTasksSidebarTest do
     assert %{title: "preview-parent"} = TasksRead.get(parent.doc_id, scope)
   end
 
+  test "list rows, parent labels and detail hide titles derived from private content status", c do
+    {workspace_id, project_id} = c.scope
+    scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]
+
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "task",
+                 "title" => "Tasks",
+                 "list_preview" => %{"title" => %{"field" => "status"}},
+                 "fields" => [%{"name" => "status", "type" => "string", "private" => true}]
+               },
+               @dataset,
+               scope
+             )
+
+    parent_id = "status-title-parent"
+    child_id = "status-title-child"
+    titles = %{parent_id => "Secret glacier itinerary", child_id => "Hidden observatory schedule"}
+
+    for {id, links} <- [{parent_id, %{}}, {child_id, %{"parent_id" => parent_id}}] do
+      content =
+        Map.merge(
+          %{"kind" => "task", "lifecycle_status" => "open", "status" => titles[id]},
+          links
+        )
+
+      attrs = %{"doc_id" => id, "content" => content}
+      assert {:ok, doc} = Content.create_document("task", attrs, @dataset, scope)
+      assert doc.title == titles[id]
+    end
+
+    viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+    opts = [caller_context: viewer] ++ scope
+    rows = Map.new(TasksRead.list("all", opts).todo, &{&1.doc_id, &1})
+    detail = TasksRead.get(child_id, opts)
+
+    assert {rows[parent_id].title, rows[child_id].title, rows[child_id].parent_title,
+            detail.title} ==
+             {parent_id, child_id, nil, child_id}
+
+    assert rows[child_id].parent_id == parent_id
+  end
+
   test "a hidden published twin cannot suppress a visible owned draft", c do
     {workspace_id, project_id} = c.scope
     scope = [dataset: @dataset, workspace_id: workspace_id, project_id: project_id]

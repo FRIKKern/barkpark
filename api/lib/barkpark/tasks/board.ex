@@ -327,7 +327,7 @@ defmodule Barkpark.Tasks.Board do
 
         Map.has_key?(title, "title") and
           (is_nil(title_source) or
-             Barkpark.Content.Envelope.field_readable?(schema, title_source, viewer))
+             Barkpark.Content.Envelope.content_field_readable?(schema, title_source, viewer))
 
       field ->
         Barkpark.Content.Envelope.field_readable?(

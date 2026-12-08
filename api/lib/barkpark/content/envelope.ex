@@ -82,7 +82,15 @@ defmodule Barkpark.Content.Envelope do
   """
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, RichTextFormat, SchemaDefinition, Validation}
+
+  alias Barkpark.Content.{
+    CallerContext,
+    PreviewText,
+    RichTextFormat,
+    SchemaDefinition,
+    Validation
+  }
+
   alias Barkpark.Crypto.FieldCipher
   alias Barkpark.PortableDoc.Projection
 
@@ -1029,6 +1037,20 @@ defmodule Barkpark.Content.Envelope do
   # — an unrecognized principal is the most restrictive, never a bypass).
   def field_readable?(_schema, _field_name, _ctx), do: false
 
+  @doc """
+  Whether a preview source is readable in stored content. The preview reader
+  accepts a literal key or a nested path, so a schema-level gate checks both.
+  """
+  @spec content_field_readable?(term(), String.t(), CallerContext.t()) :: boolean()
+  def content_field_readable?(_schema, _path, %CallerContext{is_admin: true}), do: true
+
+  def content_field_readable?(schema, path, %CallerContext{} = ctx) when is_binary(path) do
+    fields = raw_fields(schema)
+
+    field_visible?(find_raw_field(fields, path), ctx, nil) and
+      path_readable?(PreviewText.path_segments(path), fields, ctx, 1)
+  end
+
   # Walk EVERY segment of a dotted filter/order path against the declared shape
   # (task-777b7903d79fb32e). The first undeclared segment ends the walk as
   # public (legacy parity); any declared segment the caller cannot see makes
@@ -1164,7 +1186,7 @@ defmodule Barkpark.Content.Envelope do
     do: not Enum.any?(fields, &restricted_anywhere?/1) and Enum.all?(fields, &kidless?/1)
 
   defp kidless?(field) do
-    nested_kids(field) == [] and
+    nested_kids(field) == [] and block_fields(field) == [] and
       case item_field(field) do
         nil -> true
         item -> kidless?(item)
@@ -1173,6 +1195,7 @@ defmodule Barkpark.Content.Envelope do
 
   defp restricted_anywhere?(field) when is_map(field) do
     restricted?(field) or Enum.any?(nested_kids(field), &restricted_anywhere?/1) or
+      Enum.any?(block_fields(field), &restricted_anywhere?/1) or
       case item_field(field) do
         nil -> false
         item -> restricted_anywhere?(item)
@@ -1180,6 +1203,11 @@ defmodule Barkpark.Content.Envelope do
   end
 
   defp restricted_anywhere?(_field), do: false
+
+  defp block_fields(%{"type" => "richText"} = field),
+    do: field |> Validation.object_block_types() |> Map.values() |> List.flatten()
+
+  defp block_fields(_field), do: []
 
   # The top-level fields by name, the first declaration of a name winning as
   # in `find_raw_field/2` over the list. Redaction looks up every key of

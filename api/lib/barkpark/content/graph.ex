@@ -1132,8 +1132,7 @@ defmodule Barkpark.Content.Graph do
     end
   end
 
-  # Materialized core edges name their source field. Confirm that the
-  # projected source still contains the reference before crossing it.
+  # Check the caller's projected source before crossing materialized edges.
   defp visible_published_edges([], _opts), do: []
 
   defp visible_published_edges(edges, opts) do
@@ -1160,8 +1159,10 @@ defmodule Barkpark.Content.Graph do
     with %Document{} = source <- docs[edge.from_id],
          opts = edge_opts_for.(source),
          %{} = schema <- Enum.find(opts[:schemas], &(&1.name == source.type)) do
+      visible_source = clamp_edge_source(source, opts)
       fields = MapSet.new(schema.fields || [], & &1["name"])
-      visible_refs = MapSet.new(viewer_edges(source, opts), &{&1.kind, &1.to_id})
+      visible_refs = MapSet.new(Content.extract_edges(visible_source, opts), &{&1.kind, &1.to_id})
+      hidden_plugin_refs = hidden_plugin_refs(edges, source, visible_source)
 
       edges
       |> Enum.filter(fn edge ->
@@ -1170,14 +1171,37 @@ defmodule Barkpark.Content.Graph do
             false
 
           target ->
-            edge.plugin_source != nil or not MapSet.member?(fields, edge.kind) or
-              MapSet.member?(visible_refs, {edge.kind, Content.published_id(target.doc_id)})
+            to_id = Content.published_id(target.doc_id)
+
+            if edge.plugin_source do
+              not MapSet.member?(hidden_plugin_refs, {edge.plugin_source, edge.kind, to_id})
+            else
+              not MapSet.member?(fields, edge.kind) or
+                MapSet.member?(visible_refs, {edge.kind, to_id})
+            end
         end
       end)
       |> MapSet.new()
     else
       _ -> MapSet.new()
     end
+  end
+
+  # The pure plugin extractors see the source content without projector
+  # hydration. Comparing their output preserves materialized dependencies
+  # backed by task_edges and identifies references lost to field redaction.
+  defp hidden_plugin_refs(edges, source, visible_source) do
+    if source.content != visible_source.content and Enum.any?(edges, & &1.plugin_source) do
+      MapSet.difference(plugin_ref_keys(source), plugin_ref_keys(visible_source))
+    else
+      MapSet.new()
+    end
+  end
+
+  defp plugin_ref_keys(doc) do
+    []
+    |> collect_plugin_edges(%{doc: doc, dataset: doc.dataset})
+    |> MapSet.new(&{Map.get(&1, :plugin_source), &1.kind, &1.to_id})
   end
 
   # Given an edge and the set of frontier ids, return the id on the OTHER side

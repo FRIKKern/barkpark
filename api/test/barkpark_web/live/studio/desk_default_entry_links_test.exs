@@ -2,12 +2,11 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
   @moduledoc """
   task-b90877907cb44663 — the ways between the two Studios.
 
-    * The old Studio's top bar shows an admin "Try the new desk"
-      (`…/studio/_desk`); a member does not see it.
+    * Workspace admins can try Desk from Classic Studio. With Desk enabled,
+      editors and viewers can also use "Try the new desk" from Media.
     * The desk's Help menu holds "Classic Studio" (`…/studio`).
-    * In the shared navbar, Structure follows the Studio choice for this
-      visit. Without an explicit choice, it follows the workspace's
-      `desk_default` setting for admins and opens Classic Studio for members.
+    * In the shared navbar, Structure follows an explicit Desk visit or the
+      workspace's default for callers with a readable seat.
   """
   use BarkparkWeb.ConnCase, async: false
 
@@ -94,6 +93,18 @@ defmodule BarkparkWeb.Studio.DeskDefaultEntryLinksTest do
   end
 
   describe "desk_default off" do
+    test "a viewer's explicit Desk visit keeps Structure in Desk", ctx do
+      conn = seated(ctx, ["read"], "member")
+      {:ok, desk, _html} = live(conn, ctx.desk)
+
+      assert structure_href(desk) == ctx.desk
+      assert has_element?(desk, ~s(#dk-drawer nav a[href="#{ctx.desk}"]), "Structure")
+      refute has_element?(desk, ~s(button[phx-click="shares-open"]))
+
+      {:ok, media, _html} = live(conn, ctx.studio <> "/media?structure=desk")
+      assert structure_href(media) == ctx.desk
+    end
+
     test "MediaLive as an admin: the Structure tab opens Classic Studio", ctx do
       {:ok, view, _html} = live(admin(ctx), ctx.studio <> "/media")
       assert structure_href(view) == ctx.studio

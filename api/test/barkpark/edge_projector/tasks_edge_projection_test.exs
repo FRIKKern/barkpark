@@ -305,6 +305,76 @@ defmodule Barkpark.EdgeProjector.TasksEdgeProjectionTest do
       assert kinds == ["papers", "wave_paper"]
     end
 
+    test "published traversal hides private Tasks citations and keeps readable plugin edges",
+         %{scope: scope} do
+      {:ok, schema} = Content.resolve_schema("task", @dataset, scope)
+
+      fields =
+        Enum.map(schema.fields, fn
+          %{"name" => "papers"} = field -> Map.put(field, "private", true)
+          field -> field
+        end)
+
+      assert {:ok, _} =
+               Content.upsert_schema(
+                 %{"name" => "task", "visibility" => "public", "fields" => fields},
+                 @dataset,
+                 scope
+               )
+
+      {:ok, _} =
+        Content.upsert_schema(%{"name" => "paper", "visibility" => "public"}, @dataset, scope)
+
+      papers =
+        for id <- ~w(private-citation readable-citation), into: %{} do
+          attrs =
+            Barkpark.LabelFixtures.paper_attrs(%{
+              slug: id,
+              body_html: "<p>#{id}</p>",
+              event_type: "plan-written"
+            })
+
+          {:ok, paper} = Content.upsert_paper(attrs, scope)
+          {id, paper}
+        end
+
+      private = papers["private-citation"]
+      visible = papers["readable-citation"]
+
+      source =
+        publish_task!("citation-source", scope, %{
+          "papers" => [private.doc_id],
+          "wave_paper" => visible.doc_id
+        })
+
+      dependency = publish_task!("dependency-target", scope)
+      {:ok, _} = Tasks.add_dep(source.id, dependency.id, :blocks)
+      opts = [dataset: @dataset] ++ scope
+
+      assert {:ok, %{added: 3}} =
+               Barkpark.EdgeProjector.Projector.upsert_record(
+                 TasksPlugin.hydrate_edges(source),
+                 opts
+               )
+
+      graph = Barkpark.Content.Graph
+      unrestricted = graph.traverse(source.id, [direction: :out] ++ opts)
+      assert Enum.any?(unrestricted.edges, &(&1.kind == "papers" and &1.plugin_source == "tasks"))
+      assert Enum.any?(unrestricted.nodes, &(&1.id == private.id))
+
+      viewer = Content.CallerContext.from_user(Ecto.UUID.generate(), load_grants: false)
+      restricted_opts = [caller_context: viewer] ++ opts
+      outward = graph.traverse(source.id, [direction: :out] ++ restricted_opts)
+      inward = graph.traverse(private.id, [direction: :in] ++ restricted_opts)
+
+      assert MapSet.new(outward.nodes, & &1.id) ==
+               MapSet.new([source.id, visible.id, dependency.id])
+
+      assert MapSet.new(outward.edges, & &1.kind) == MapSet.new(~w(wave_paper blocks))
+      assert %{nodes: [%{id: id}], edges: []} = inward
+      assert id == private.id
+    end
+
     test "a task with neither key projects no paper edge", %{scope: scope} do
       src = publish_task!("t-none", scope)
 

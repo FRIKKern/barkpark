@@ -104,6 +104,66 @@ defmodule BarkparkWeb.SearchHitPreviewTest do
         Keyword.merge([q: "Eventyrnettene", type: "product"], params)
       )
 
+  test "full search redacts private fields inside readable custom rich-text blocks", c do
+    assert {:ok, _} =
+             Content.upsert_schema(
+               %{
+                 "name" => "rich_article",
+                 "title" => "Rich article",
+                 "visibility" => "public",
+                 "fields" => [
+                   %{
+                     "name" => "body",
+                     "type" => "richText",
+                     "blocks" => %{
+                       "of" => [
+                         %{
+                           "name" => "card",
+                           "fields" => [
+                             %{"name" => "label", "type" => "string"},
+                             %{"name" => "internal_note", "type" => "string", "private" => true}
+                           ]
+                         }
+                       ]
+                     }
+                   }
+                 ]
+               },
+               @ds
+             )
+
+    block = %{
+      "id" => "card-1",
+      "type" => "card",
+      "label" => "Public card",
+      "internal_note" => "Private card note"
+    }
+
+    assert {:ok, _} =
+             Content.create_document(
+               "rich_article",
+               %{
+                 "doc_id" => "rich-article",
+                 "title" => "Searchable article",
+                 "content" => %{"body" => %{"blocks" => [block]}}
+               },
+               @ds
+             )
+
+    assert {:ok, published} = Content.publish_document("rich-article", "rich_article", @ds)
+    assert published.content["body"]["blocks"] == [block]
+
+    result =
+      c.conn
+      |> put_req_header("authorization", "Bearer " <> c.token)
+      |> get("/v1/data/search/#{@ds}", q: "Searchable", type: "rich_article", view: "full")
+      |> json_response(200)
+
+    assert [%{"_id" => "rich-article", "body" => %{"blocks" => [card]}}] = result["documents"]
+    assert card["label"] == "Public card"
+    refute Map.has_key?(card, "internal_note")
+  end
+
   test "each hit carries its list preview", %{conn: conn, token: token} do
     body =
       conn
