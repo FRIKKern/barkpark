@@ -9,7 +9,7 @@ defmodule BarkparkWeb.Studio.QuotaGate do
   `Quota.check/2` from a `:handle_event` hook, and from the few write paths a
   hook cannot see (a `handle_info` op, a LiveComponent's own events).
 
-    * Which events: `Caps.classify/1`'s `:write` and `:publish` tiers, read
+    * Which events: `Caps.classify/2`'s `:write` and `:publish` tiers, read
       here, never copied. `:admin` events and the writes that touch no
       workspace document (`@exempt`) pass.
     * Room: 1 for an event that adds a document (`@creates`), 0 for any other
@@ -95,7 +95,7 @@ defmodule BarkparkWeb.Studio.QuotaGate do
   defp studio_event(event, _params, socket) do
     cond do
       event in @exempt -> {:cont, socket}
-      Caps.classify(event) in [:write, :publish] -> gate(socket, needed(event), event)
+      Caps.classify(event, socket) in [:write, :publish] -> gate(socket, needed(event), event)
       true -> {:cont, socket}
     end
   end

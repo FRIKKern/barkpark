@@ -13,13 +13,121 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
 
   alias Barkpark.{Auth, Content, Repo, Tenancy}
   alias Barkpark.Content.{Broadcast, Document}
+  alias Barkpark.Crypto.FieldCipher
   alias Barkpark.Tenancy.{Membership, Role, RolePermission}
   alias Barkpark.TenancyFixtures
+  alias BarkparkWeb.Studio.Desk.CommentsPanel
 
   @panel ~s(aside.dk-inspector.comments[aria-label="Comments"])
   @header_button ~s(button.comments-btn[aria-label="Comments"])
 
   setup %{conn: conn}, do: {:ok, desk_setup(conn, "cpanel")}
+
+  test "a sealed comment body keeps the editor and badge available with the inspector closed",
+       c do
+    comment_schema!([], %{"message" => %{"encrypted" => true}})
+    root = stored_comment!(c, "excerpt", "Sealed comment")
+    {:ok, doc} = Content.get_document(root, "studioComment", "production")
+    assert FieldCipher.encrypted?(doc.content["message"])
+
+    view = desk(c)
+
+    assert has_element?(view, "#field-comments-excerpt-button.comment-count", "1")
+    refute has_element?(view, @panel)
+  end
+
+  test "the open inspector renders sealed root and reply bodies without exposing their fields",
+       c do
+    encrypted =
+      for field <- ~w(message authorEmail createdAt),
+          into: %{},
+          do: {field, %{"encrypted" => true}}
+
+    comment_schema!([], encrypted)
+    root = stored_comment!(c, "excerpt", "Sealed root", author: "sealed@example.com")
+    reply = stored_comment!(c, "excerpt", "Sealed reply", parent: root)
+
+    {:ok, doc} = Content.get_document(root, "studioComment", "production")
+    envelopes = Map.take(doc.content, Map.keys(encrypted))
+    assert map_size(envelopes) == 3
+    assert Enum.all?(Map.values(envelopes), &FieldCipher.encrypted?/1)
+
+    view = desk(c)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+
+    thread = ~s(#{@panel} [data-thread="#{root}"])
+
+    assert has_element?(
+             view,
+             "#{thread} #comment-#{root} .dk-comment-message",
+             "Comment unavailable"
+           )
+
+    assert has_element?(
+             view,
+             "#{thread} #comment-#{reply} .dk-comment-message",
+             "Comment unavailable"
+           )
+
+    assert has_element?(view, "#{thread} .dk-comment-meta strong", "Studio")
+    refute has_element?(view, "#{thread} time")
+
+    html = render(view)
+
+    for plaintext <- ["Sealed root", "Sealed reply", "sealed@example.com"],
+        do: refute(html =~ plaintext)
+
+    for envelope <- Map.values(envelopes), do: refute(html =~ envelope["v"])
+  end
+
+  test "the closed inspector does not enumerate cached threads" do
+    threads = Stream.map([:thread], fn _ -> flunk("closed inspector read a thread") end)
+    assert render_comment_holder(threads, nil) == ""
+  end
+
+  test "the inspector preserves first-seen field order and thread order within each field" do
+    threads =
+      for {id, field, state} <- [
+            {"resolved", "flag", "resolved"},
+            {"first", "title", "open"},
+            {"second", "excerpt", "open"},
+            {"third", "title", "open"},
+            {"fourth", "flag", "open"},
+            {"fifth", "excerpt", "open"}
+          ] do
+        %{
+          id: id,
+          field: field,
+          state: state,
+          replies: [],
+          author: nil,
+          created_at: nil,
+          message: id
+        }
+      end
+
+    html = threads |> render_comment_holder("comments") |> LazyHTML.from_fragment()
+    groups = LazyHTML.query(html, ".dk-comment-group")
+
+    assert LazyHTML.attribute(groups, "data-field") == ["title", "excerpt", "flag"]
+
+    assert groups |> LazyHTML.query(".dk-comment-thread") |> LazyHTML.attribute("data-thread") ==
+             ["first", "third", "second", "fifth", "fourth"]
+  end
+
+  defp render_comment_holder(threads, inspect) do
+    render_component(&CommentsPanel.holder/1, %{
+      id: "comments",
+      button: "toggle",
+      pane: %{kind: :doc, inspect: inspect},
+      parent: %{desk_comments: %{key: nil, threads: threads}},
+      chain: [],
+      index: 0,
+      base: "/studio",
+      perspective: :drafts
+    })
+  end
 
   test "Open comments opens the inspector at the field's thread; resolve moves it to Resolved",
        c do

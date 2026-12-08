@@ -168,6 +168,7 @@ defmodule BarkparkWeb.Studio.Caps do
   # navbar's switcher (`Desk.ScopeSwitch`), the `scope-menu-*` / `scope-open`
   # pair's twins: they list the principal's own membership places and go to
   # one after the same reachability gate, and they write nothing.
+  @desk_comment_reads ~w(desk-comments-status desk-comments-focus)
   @safe_events ~w(
     select select-group select-desk select-pane expand-pane desk-leave-stay desk-leave-go studio-leave
     switch-workspace switch-project switch-dataset toggle-create
@@ -189,8 +190,7 @@ defmodule BarkparkWeb.Studio.Caps do
     paper-toggle-edit bulk-clear shares-close item-share-close
     airdrop-close airdrop-suggest
     access-open access-close desk-schedule-close
-    desk-comments-status desk-comments-focus
-  )
+  ) ++ @desk_comment_reads
 
   # Held-capability share flows — the handler + Access.mint/2 re-check
   # no-escalation, so the gate only requires the caller be able to read here.
@@ -274,6 +274,14 @@ defmodule BarkparkWeb.Studio.Caps do
   end
 
   def classify(_), do: :deny
+
+  @doc "Classifies an event on the mounted surface."
+  def classify(event, %{view: DeskLive}), do: classify(event)
+
+  def classify(event, _socket) when event in @desk_comment_reads or event == "desk-comment-state",
+    do: :deny
+
+  def classify(event, _socket), do: classify(event)
 
   # ── capability derivation ───────────────────────────────────────────────────
 
@@ -738,7 +746,7 @@ defmodule BarkparkWeb.Studio.Caps do
   end
 
   defp gate(event, params, socket) do
-    case classify(event) do
+    case classify(event, socket) do
       tier when tier in [:none, :read] ->
         {:cont, socket}
 
@@ -794,7 +802,8 @@ defmodule BarkparkWeb.Studio.Caps do
       {:halt, deny_store_unavailable(event, socket)}
 
     error in [Ecto.QueryError] ->
-      if event in ["bulk-publish", "bulk-unpublish"] or event in @desk_comment_mutations do
+      if event in ["bulk-publish", "bulk-unpublish"] or
+           (socket.view == DeskLive and event in @desk_comment_mutations) do
         Logger.warning(
           "studio caps gate: #{event} refused, the store failed: #{Exception.message(error)}"
         )
@@ -816,15 +825,28 @@ defmodule BarkparkWeb.Studio.Caps do
 
   defp deny_store_unavailable(event, socket), do: deny_unavailable(event, socket)
 
-  defp deny(event, socket),
+  defp deny(event, %{view: DeskLive} = socket),
     do: refusal_notice(event, socket, gettext("You don't have access to do that."))
 
-  defp deny_unavailable(event, socket),
+  defp deny(_event, socket), do: put_flash(socket, :error, "You don't have access to do that.")
+
+  defp deny_unavailable(event, %{view: DeskLive} = socket),
     do:
       refusal_notice(
         event,
         socket,
-        gettext("Could not verify access right now. Retry in a moment.")
+        pgettext("desk access", "Could not verify access right now. Retry in a moment.")
+      )
+
+  defp deny_unavailable(_event, socket),
+    do:
+      put_flash(
+        socket,
+        :error,
+        Gettext.gettext(
+          BarkparkWeb.Gettext,
+          "Could not verify access right now. Retry in a moment."
+        )
       )
 
   defp deny_publish(event, socket),

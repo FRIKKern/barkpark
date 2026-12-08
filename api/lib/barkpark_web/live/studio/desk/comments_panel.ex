@@ -82,18 +82,19 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
   attr :perspective, :atom, default: :drafts
 
   @doc "The panel beside the form: the threads of one status, by field."
-  def holder(assigns) do
+  def holder(assigns), do: holder(assigns, open?(assigns.pane))
+
+  defp holder(assigns, false), do: ~H""
+
+  defp holder(assigns, true) do
     parent = assigns.parent
     status = if parent[:desk_comments_status] == "resolved", do: "resolved", else: "open"
-    threads = Enum.filter(threads(parent), &(&1.state == status))
-    fields = threads |> Enum.map(& &1.field) |> Enum.uniq()
     menu = "#{assigns.id}-status"
 
     assigns =
       assign(assigns,
-        open: open?(assigns.pane),
         status: status,
-        groups: for(f <- fields, do: {f, Enum.filter(threads, &(&1.field == f))}),
+        groups: group_threads(threads(parent), status),
         focus: parent[:desk_comment_field],
         identity: identity(parent),
         scope: scope_marker(parent),
@@ -108,7 +109,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       )
 
     ~H"""
-    <aside :if={@open} id={@id} class="dk-inspector inspector comments" aria-label={gettext("Comments")} data-desk-comments-panel>
+    <aside id={@id} class="dk-inspector inspector comments" aria-label={gettext("Comments")} data-desk-comments-panel>
       <header class="dk-inspector-head">
         <h2>{gettext("Comments")}</h2>
         <button
@@ -217,7 +218,7 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
             </button>
           </span>
         </div>
-        <p class="dk-comment-message">{@comment.message}</p>
+        <p class="dk-comment-message">{@comment.message || gettext("Comment unavailable")}</p>
       </div>
     </div>
     """
@@ -311,6 +312,23 @@ defmodule BarkparkWeb.Studio.Desk.CommentsPanel do
       %{threads: threads} -> threads
       _ -> []
     end
+  end
+
+  # Prepend on each visit, then restore first-seen fields and oldest-first threads.
+  defp group_threads(threads, status) do
+    {fields, groups} =
+      Enum.reduce(threads, {[], %{}}, fn
+        %{state: ^status, field: field} = thread, {fields, groups} ->
+          case groups do
+            %{^field => group} -> {fields, Map.put(groups, field, [thread | group])}
+            %{} -> {[field | fields], Map.put(groups, field, [thread])}
+          end
+
+        _thread, acc ->
+          acc
+      end)
+
+    for field <- Enum.reverse(fields), do: {field, Enum.reverse(Map.fetch!(groups, field))}
   end
 
   defp identity(%{editor_doc: %{doc_id: id, type: type}, dataset: dataset}),

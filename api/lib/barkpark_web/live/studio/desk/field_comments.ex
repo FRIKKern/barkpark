@@ -399,15 +399,22 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
 
   defp comment_of(doc_id, c) do
     %{
-      id: DraftId.published_id(to_string(doc_id)),
+      id: DraftId.published_id(doc_id),
       field: c["fieldPath"],
       parent: c["parentCommentId"],
       state: Map.get(c, "state", :redacted),
-      message: to_string(c["message"] || ""),
-      author: c["authorEmail"],
-      created_at: c["createdAt"]
+      message: comment_body(c["message"]),
+      author: comment_text(c["authorEmail"]),
+      created_at: comment_text(c["createdAt"])
     }
   end
+
+  defp comment_body(nil), do: ""
+  defp comment_body(value), do: comment_text(value)
+
+  # Stored encrypted fields are envelopes. The inspector only displays text.
+  defp comment_text(value) when is_binary(value), do: value
+  defp comment_text(_value), do: nil
 
   defp blank?(value), do: value in [nil, ""]
 

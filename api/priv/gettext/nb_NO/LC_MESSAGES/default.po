@@ -17027,27 +17027,18 @@ msgstr "Merk som løst"
 msgid "Could not update the comment"
 msgstr "Kunne ikke oppdatere kommentaren"
 
-#: lib/barkpark_web/live/studio/studio_live/shared.ex:1050
+#: lib/barkpark_web/studio/caps.ex:838
 #, elixir-autogen, elixir-format
-msgid "Other documents still reference this document. Remove those references before unpublishing."
-msgstr "Andre dokumenter refererer fortsatt til dette dokumentet. Fjern referansene før du avpubliserer."
-
-#: lib/barkpark_web/live/studio/studio_live/handlers/delete.ex:121
-#, elixir-autogen, elixir-format
-msgid "“%{title}” is a fixed document of its type and cannot be deleted."
-msgstr "«%{title}» er et fast dokument av denne typen og kan ikke slettes."
-
-#: lib/barkpark_web/studio/caps.ex:827
-#, elixir-autogen, elixir-format
+msgctxt "desk access"
 msgid "Could not verify access right now. Retry in a moment."
 msgstr "Kunne ikke sjekke tilgangen akkurat nå. Prøv igjen om litt."
 
-#: lib/barkpark_web/studio/caps.ex:820
+#: lib/barkpark_web/studio/caps.ex:829
 #, elixir-autogen, elixir-format
 msgid "You don't have access to do that."
 msgstr "Du har ikke tilgang til å gjøre det."
 
-#: lib/barkpark_web/components/studio_components/nav.ex:52
+#: lib/barkpark_web/live/studio/desk/comments_panel.ex:221
 #, elixir-autogen, elixir-format
-msgid "Studio has been updated. Finish editing before reloading."
-msgstr "Studio er oppdatert. Fullfør redigeringen før du laster inn siden på nytt."
+msgid "Comment unavailable"
+msgstr "Kommentaren er utilgjengelig"
