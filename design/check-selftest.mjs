@@ -433,6 +433,58 @@ export async function selftest() {
       ["a declaration after a quoted CSS comment opener in a raw sigil", `
 <div style={~S(--hint: "/*"; max-width: 644px;)}>Example</div>
 `, "max-width: 644px;", layout],
+      ["a declaration name split across concatenated literals", String.raw`
+<div style={"\x6dax-" <> "width: 644px;"}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["a declaration value split across three concatenated literals", String.raw`
+<div style={"max-width: " <> "644" <> "p\x78;"}>Example</div>
+`, "max-width: 644px;", layout, "max-width: "],
+      ["a CSS comment split across concatenated literals", `
+<div style={"/* " <> "max-width: 644px; */"}>Example</div>
+`, null, layout],
+      ["a CSS value comment split across concatenated literals", `
+<div style={"max-width: /* " <> "644px */ var(--size);"}>Example</div>
+`, null, layout],
+      ["an interpolation inside a concatenated CSS comment", `
+<div style={"/" <> "* #{"max-width: 644px;"} *" <> "/"}>Example</div>
+`, null, layout],
+      ["a literal value after an interpolation in concatenated CSS", `
+<div style={"max-" <> "width: calc(#{String.trim(" 10% ")} + 644px);"}>Example</div>
+`, "max-width: calc(x + 644px);", layout, '"max-"'],
+      ["the source line of a declaration split across a multiline concatenation", String.raw`
+<div style={
+  ~S|--note: var(--note); | <> # font-size: 13px;
+  "\x6dax-" <>
+  ~s"""
+  width: 644px;
+  """
+}>Example</div>
+`, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["an opaque operand between concatenated style literals", `
+<div style={"max-width: " <> @value <> "; height: 20px;"}>Example</div>
+`, null, layout],
+      ["the source line of a declaration after an opaque operand", `
+<div style={"max-width: " <> @value <> "20px; " <>
+  "line-height: 1.25;"}>Example</div>
+`, "line-height: 1.25;", layout],
+      ["a declaration beside an unrelated if branch", `
+<div style={if @wide?, do: "max-width: var(--size)", else: "height: 20px;"}>Example</div>
+`, null, layout],
+      ["the source line of a declaration in a case branch", `
+<div style={case @mode do
+  :wide -> "max-width: var(--size)"
+  :tall -> "height: 20px;"
+  _ -> "font-size: 13px;"
+end}>Example</div>
+`, "font-size: 13px;", layout],
+      ["independent cond branches and boolean operands", `
+<div style={cond do
+  @wide? -> "max-width: var(--size)"
+  true -> "height: 20px;"
+end}>Example</div>
+<div style={"max-width: var(--size)" || "height: 20px;"}>Example</div>
+<div style={"max-width: var(--size)" && "height: 20px;"}>Example</div>
+`, null, layout],
       ["a CSS escaped quote in a raw sigil", String.raw`
 <div style={~S(--hint: "\"/*"; max-width: 644px;)}>Example</div>
 `, "max-width: 644px;", layout],

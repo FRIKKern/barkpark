@@ -61,6 +61,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const ATTRIBUTE_BOUNDARY = /[ \t\r\n\f=<>/"'{]/;
   const ELIXIR_SIGIL = /~([a-z]|[A-Z][A-Z0-9]*)("""|'''|[([{</|"'])/y;
   const SIGIL_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"]]);
+  const ELIXIR_CONCAT = /^(?:\s|#[^\n]*\n)*<>(?:\s|#[^\n]*\n)*$/;
   const ELIXIR_CHAR = /(?<![\p{ID_Continue}@])\?\\?./suy;
   const ELIXIR_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|(\r\n|.))/suy;
   const ELIXIR_ESCAPES = new Map(Object.entries({
@@ -198,7 +199,8 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return end === -1 ? source.length : end;
     }
 
-    function elixirQuotedEnd(start, delimiter, escaped, parts) {
+    function elixirLiteralEnd(literalStart, delimiter, escaped, parts, sigilPrefixLength = 0) {
+      const start = literalStart + sigilPrefixLength + delimiter.length;
       const close = SIGIL_CLOSERS.get(delimiter) ?? delimiter;
       const interpolations = parts && [];
       let i = start;
@@ -216,8 +218,12 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           i = end - 1;
         }
       }
-      parts?.push({ start, end: Math.min(i, source.length), interpolations, escaped, close });
-      return Math.min(i + close.length, source.length);
+      let literalEnd = Math.min(i + close.length, source.length);
+      if (sigilPrefixLength) {
+        while (literalEnd < source.length && /[a-z]/i.test(source[literalEnd])) literalEnd++;
+      }
+      parts?.push({ literalStart, literalEnd, start, end: Math.min(i, source.length), interpolations, escaped, close });
+      return literalEnd;
     }
 
     function expressionEnd(start, parts) {
@@ -227,19 +233,21 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
         if (isQuote(char)) {
           const triple = char.repeat(3);
           const delimiter = source.startsWith(triple, i) ? triple : char;
-          i = elixirQuotedEnd(i + delimiter.length, delimiter, true, parts) - 1;
+          i = elixirLiteralEnd(i, delimiter, true, parts) - 1;
         } else if (char === "~") {
           ELIXIR_SIGIL.lastIndex = i;
           const sigil = ELIXIR_SIGIL.exec(source);
-          if (sigil) i = elixirQuotedEnd(i + sigil[0].length, sigil[2], /[a-z]/.test(sigil[1]), parts) - 1;
+          if (sigil) {
+            const [, name, delimiter] = sigil;
+            i = elixirLiteralEnd(i, delimiter, /[a-z]/.test(name), parts, 1 + name.length) - 1;
+          }
         } else if (char === "?") {
           ELIXIR_CHAR.lastIndex = i;
           if (ELIXIR_CHAR.test(source)) i = ELIXIR_CHAR.lastIndex - 1;
         } else if (char === "#") {
           const newline = source.indexOf("\n", i + 1);
           const end = newline === -1 ? source.length : newline;
-          if (parts) parts.push({ start: i, end });
-          else blank(i, end);
+          if (!parts) blank(i, end);
           i = end;
         } else if (char === "{") {
           depth++;
@@ -251,59 +259,89 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return source.length;
     }
 
-    function blankStyleLiteral({ start, end, interpolations, escaped, close }) {
+    function scanStyleLiterals(literals, fragments) {
       let css = "";
-      const spans = [];
-      for (let i = start, interpolationIndex = 0; i < end;) {
-        const interpolation = interpolations[interpolationIndex];
-        if (interpolation?.start === i) {
-          // The CSS scanner sees one opaque value for the entire interpolation.
-          spans.push({ cssIndex: css.length, ...interpolation });
-          css += "x";
-          i = interpolation.end;
-          interpolationIndex++;
-          continue;
-        }
-
-        let value = source[i], next = i + 1;
-        if (value === "\\") {
-          if (escaped) {
-            ELIXIR_ESCAPE.lastIndex = i;
-            const match = ELIXIR_ESCAPE.exec(source);
-            if (match && ELIXIR_ESCAPE.lastIndex <= end) {
-              value = decodeElixirEscape(match);
-              next = ELIXIR_ESCAPE.lastIndex;
-            }
-          } else if (next + close.length <= end && source.startsWith(close, next)) {
-            // Raw sigils drop only the backslash escaping their own closer.
-            value = "";
-          } else {
-            next = Math.min(next + 1, end);
-            value = source.slice(i, next);
+      const offsets = [], nested = [];
+      for (const { start, end, interpolations, escaped, close } of literals) {
+        let i = start, indent = 0;
+        if (close.length === 3) {
+          const openingLineEnd = source.indexOf("\n", start);
+          if (openingLineEnd !== -1 && openingLineEnd < end && /^[ \t\r]*$/.test(source.slice(start, openingLineEnd))) {
+            i = openingLineEnd + 1;
           }
+          if (source.startsWith(close, end)) indent = end - (source.lastIndexOf("\n", end - 1) + 1);
         }
-        spans.push({ cssIndex: css.length, start: i, end: next, length: value.length });
-        css += value;
-        i = next;
+        for (let interpolationIndex = 0; i < end;) {
+          if (indent && source[i - 1] === "\n") {
+            // A heredoc removes the closing delimiter's indentation from each line.
+            const lineStart = i;
+            while (i < end && i - lineStart < indent && /[ \t]/.test(source[i])) i++;
+            if (i === end) break;
+          }
+          const interpolation = interpolations[interpolationIndex];
+          if (interpolation?.start === i) {
+            // The CSS scanner sees one opaque value for the entire interpolation.
+            nested.push({ cssIndex: css.length, parts: interpolation.parts });
+            offsets.push(i);
+            css += "x";
+            i = interpolation.end;
+            interpolationIndex++;
+            continue;
+          }
+
+          let value = source[i], next = i + 1;
+          if (value === "\\") {
+            if (escaped) {
+              ELIXIR_ESCAPE.lastIndex = i;
+              const match = ELIXIR_ESCAPE.exec(source);
+              if (match && ELIXIR_ESCAPE.lastIndex <= end) {
+                value = decodeElixirEscape(match);
+                next = ELIXIR_ESCAPE.lastIndex;
+              }
+            } else if (next + close.length <= end && source.startsWith(close, next)) {
+              // Raw sigils drop only the backslash escaping their own closer.
+              value = "";
+            } else {
+              next = Math.min(next + 1, end);
+              value = source.slice(i, next);
+            }
+          }
+          for (let j = 0; j < value.length; j++) offsets.push(value.length === next - i ? i + j : i);
+          css += value;
+          i = next;
+        }
       }
 
       const masked = blankTypeCss(css);
-      for (const span of spans) {
-        if (span.parts) {
-          if (masked[span.cssIndex] === " ") blank(span.start, span.end);
-          else blankStyleParts(span.parts);
-        } else {
-          const value = masked.slice(span.cssIndex, span.cssIndex + span.length);
-          if (value !== source.slice(span.start, span.end)) replace(span.start, span.end, value);
-        }
+      fragments.push({ text: masked, offsets });
+      // Scan visible interpolation literals separately so the outer CSS can
+      // still carry a declaration through the interpolation.
+      for (const { cssIndex, parts } of nested) {
+        if (masked[cssIndex] !== " ") scanStyleParts(parts, fragments);
       }
     }
 
-    function blankStyleParts(parts) {
-      for (const part of parts) {
-        if (part.interpolations) blankStyleLiteral(part);
-        else blank(part.start, part.end);
+    function scanStyleParts(parts, fragments) {
+      for (let i = 0; i < parts.length;) {
+        const start = i++;
+        while (i < parts.length && ELIXIR_CONCAT.test(source.slice(parts[i - 1].literalEnd, parts[i].literalStart))) i++;
+        scanStyleLiterals(parts.slice(start, i), fragments);
       }
+    }
+
+    function replaceStyleExpression(start, end, parts) {
+      const fragments = [];
+      scanStyleParts(parts, fragments);
+      copyThrough(start + 1);
+      for (const { text, offsets } of fragments) {
+        if (!text.length) continue;
+        // Finish any declaration from an independent branch or operand.
+        sourceOffsets[result.length] = offsets[0];
+        result += ";";
+        sourceOffsets.set(offsets, result.length);
+        result += text;
+      }
+      copiedThrough = source[end - 1] === "}" ? end - 1 : end;
     }
 
     function eexEnd(start, blankComment) {
@@ -343,7 +381,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           if (source[i] === "{") {
             const parts = isStyle ? [] : undefined;
             const end = expressionEnd(i, parts);
-            if (parts) blankStyleParts(parts);
+            if (parts) replaceStyleExpression(i, end, parts);
             i = end;
           } else if (isQuote(source[i])) {
             const end = htmlQuotedEnd(i);
@@ -430,7 +468,10 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       ? blankTypeHeex(source)
       : { text: blankTypeCss(source) };
     let count = 0, firstNew = null;
-    for (const m of text.matchAll(TYPE_DECL)) {
+    const declarations = [...text.matchAll(TYPE_DECL)];
+    // Interpolation fragments follow their outer CSS in the scan buffer.
+    if (sourceOffsets) declarations.sort((a, b) => sourceOffsets[a.index] - sourceOffsets[b.index]);
+    for (const m of declarations) {
       const units = (m[2].match(TYPE_UNIT) || []).length;
       count += m[1].toLowerCase() === "line-height"
         // Strip the unit-bearing numbers first so `1.5rem` is not counted twice.
