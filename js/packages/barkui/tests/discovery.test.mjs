@@ -177,6 +177,19 @@ describe('discoverParts', () => {
      expect(withList([{ name: 'ui-tabs-indicator', why: 'x' }, { name: 'UI-TABS-INDICATOR', why: 'y' }])).toThrow(/part\.json "notCovered" names "UI-TABS-INDICATOR" twice/)
   })
 
+  it('names the selection highlight in notCovered for every part that takes typed text', () => {
+    const nonTextType = /\stype\s*=\s*["']?(?:button|checkbox|color|file|hidden|image|radio|range|reset|submit)(?=[\s"'/>])/i
+    const missing = discoverParts(realParts)
+      .filter(({ example }) => {
+        const html = example.replace(/<!--[\s\S]*?-->/g, '')
+        const inputs = html.match(/<input(?=[\s/>])[^>]*>/gi) ?? []
+        return /<textarea(?=[\s/>])/i.test(html) || inputs.some((tag) => !nonTextType.test(tag))
+      })
+      .filter(({ json }) => !json.notCovered?.some(({ name }) => name === 'the selection highlight'))
+      .map(({ name }) => name)
+    expect(missing).toEqual([])
+  })
+
   it('excuses a sentence by a row only where the row’s name stands in it as whole words, in any case and across a line break', () => {
     const root = scratch()
     const dir = plantPart(root, 'aa')

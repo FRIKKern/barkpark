@@ -9,6 +9,7 @@
   ],
   "textOnly": ["[data-slot=\"trigger-menu-item\"]:not([data-highlighted])"],
   "notCovered": [
+    { "name": "the selection highlight", "why": "The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text." },
     { "name": "command arguments and the hint", "why": "A trigger item with arguments asks for each one and shows ui-trigger-menu-hint as ghost text at the caret, which UI SDK places by writing position and pointer-events into the hint's style attribute, which the check refuses off a top-layer box. No item here takes arguments and the stage holds no hint." },
     { "name": "items loaded as data", "why": "A trigger's items can be data or a loader, rendered by UI SDK into the list with a loading state. Every item here is composed in example.html, so the list is UI SDK's printed markup with no script, and nothing loads." },
     { "name": "item icons", "why": "A ui-trigger-menu-item-icon holds a picture before an item's words, and UI SDK lines the items up around it (data-has-icon, data-has-icons). The stage holds none, so no light reads them." },

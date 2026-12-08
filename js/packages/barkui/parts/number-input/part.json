@@ -25,8 +25,8 @@
       "why": "The check does not drag; a drag changes the value as the arrow keys do, and the part gives data-scrubbing no look of its own, so the stage draws as it does at rest while the value moves."
     },
     {
-      "name": "the selected value",
-      "why": "A click on the label that does not drag puts focus in the input and selects its value; the browser draws the selection in its own colours, which no skin variable sets and the check does not read, and the part sets none."
+      "name": "the selection highlight",
+      "why": "Clicking the label without dragging puts focus in the input and selects the value. The shared ::selection rule in base.css paints selected text. The check hides the highlight before measuring the text."
     },
     {
       "name": "the touch target",
