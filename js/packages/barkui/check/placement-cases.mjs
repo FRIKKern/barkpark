@@ -125,7 +125,11 @@ const ROOT_FAIL = /hosts a shadow root above a stage|outside the document itself
 
 // Each written as the page loads; the last is written while its box is open and taken away as it closes, in one task,
 // so no look ever finds it.
-const RANGE_CASES = ['move-after', 'move-before', 'type-after', 'type-before', 'type-removed', 'type-restored', 'track-detached', 'track-detached-popover', 'slider-detached', 'slider-detached-opaque']
+const RANGE_CASES = [
+  'move-after', 'move-before', 'type-after', 'type-before', 'type-removed', 'type-restored',
+  'track-detached', 'track-detached-popover', 'track-detached-other-slider', 'track-detached-other-slider-return-opaque',
+  'slider-detached', 'slider-detached-opaque',
+]
 const WRITES = [
   S,
   "root.querySelector('#button-box').setAttribute(S, 'position: fixed; opacity: 0.5')",
@@ -142,10 +146,12 @@ const WRITES = [
   "  const range = root.querySelector('#button-range-' + id)",
   "  const track = range.closest('ui-slider-track'), slider = track.parentElement",
   "  const parent = slider.parentElement",
-  "  const popover = id === 'track-detached-popover' ? root.querySelector('#button-flash') : null",
+  "  const otherSlider = id.startsWith('track-detached-other-slider')",
+  "  const popover = id === 'track-detached-popover' || otherSlider ? root.querySelector('#button-flash') : null",
   "  if (id === 'move-before') root.append(track)",
   "  if (id.startsWith('track-detached')) track.remove()",
   "  popover?.showPopover()",
+  "  if (otherSlider) document.createElement('ui-slider').append(track)",
   "  if (id.startsWith('slider-detached')) slider.remove()",
   "  if (id === 'type-before') range.type = 'text'",
   "  if (id === 'type-removed' || id === 'type-restored') range.removeAttribute('type')",
@@ -154,6 +160,7 @@ const WRITES = [
   "  range.removeAttribute(S)",
   "  if (id === 'move-after') root.append(track)",
   "  if (id === 'move-before' || id.startsWith('track-detached')) slider.append(track)",
+  "  if (id === 'track-detached-other-slider-return-opaque') { range.setAttribute(S, 'opacity: 1'); range.removeAttribute(S) }",
   "  popover?.hidePopover()",
   "  if (id.startsWith('slider-detached')) parent.append(slider)",
   "  if (id === 'type-after') range.type = 'text'",
@@ -176,6 +183,7 @@ const inputName = (id) => `input#button-range-${id} ""`
 const rangeFail = (id) => has(NOT_PLACEMENT(inputName(id), 'opacity'))
 const rangePass = (id) => (p) => !has(`${inputName(id)} was given `)(p) && !has(NO_SCRIPT(inputName(id)))(p)
 const inputSlot = SLOTS.find((s) => s.at.endsWith('input[type="range"]'))
+const opaqueRangeFail = (id) => has(SLOT_VALUE(inputName(id), 'opacity', '1', inputSlot.slot, inputSlot.writes.find((w) => w.property === 'opacity')))
 
 /** The no-script stage with a box holding a listed property and a span holding an empty attribute: example.html may
     carry neither (the build refuses style=), so they are written into the built page. */
@@ -241,8 +249,10 @@ export const PLACEMENT_CASES = [
       'opacity written while the input has no type fails even if its type is restored before clearing': rangeFail('type-restored'),
       'opacity written and cleared while the track is detached from the slider fails': rangeFail('track-detached'),
       'opacity on a detached track fails after an unrelated popover opens before the write': rangeFail('track-detached-popover'),
+      'opacity on a track that moves to a detached slider outside the stage after an unrelated popover opens passes': rangePass('track-detached-other-slider'),
+      'opacity: 1 fails with its value after the track returns from the other slider': opaqueRangeFail('track-detached-other-slider-return-opaque'),
       'opacity: 0 on the range input of a whole detached slider passes': rangePass('slider-detached'),
-      'opacity: 1 on the range input of a whole detached slider fails with its value': has(SLOT_VALUE(inputName('slider-detached-opaque'), 'opacity', '1', inputSlot.slot, inputSlot.writes.find((w) => w.property === 'opacity'))),
+      'opacity: 1 on the range input of a whole detached slider fails with its value': opaqueRangeFail('slider-detached-opaque'),
     }),
   },
   {

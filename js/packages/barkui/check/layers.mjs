@@ -219,6 +219,7 @@ function census(placement, script) {
   }
   watch(document)
   if (document.documentElement) take(document.documentElement)
+  addEventListener('barkui-placement-parent', (e) => placed.watchDetachedParent(e.relatedTarget), true)
   // The host, at once inside attachShadow, before the page can put anything in its new root.
   addEventListener('barkui-census-root', (e) => take(e.composedPath()[0]), true)
   for (const at of ['window.open', 'document.write', 'document.writeln', 'document.open'])
@@ -252,14 +253,46 @@ function census(placement, script) {
     the rest). removeAttribute and removeAttributeNS bring a style attribute up to date before they run: Chromium
     writes a style set through el.style or attributeStyleMap into the attribute only when it is next read, and
     removeAttribute does not read it first, so the record the placement log gets would hold the value before that
-    write, not the one the element held (placement.mjs). The page cannot remove or replace any of these, and they
-    call nothing it can change afterwards. */
+    write, not the one the element held (placement.mjs). The insertion hooks let placement observe detached
+    parents before a move, which the document observer would miss. The page cannot remove or replace any of
+    these hooks, and they call nothing it can change afterwards. */
 function tellRoots() {
   const [apply, define, send, Ev, doc] = [Reflect.apply, Object.defineProperty, EventTarget.prototype.dispatchEvent, Event, document]
   const [getAttr, removeAttr, removeAttrNS] = [Element.prototype.getAttribute, Element.prototype.removeAttribute, Element.prototype.removeAttributeNS]
   const [attach, write, writeln, ready] = [Element.prototype.attachShadow, Document.prototype.write, Document.prototype.writeln, Object.getOwnPropertyDescriptor(Document.prototype, 'readyState').get]
   const tell = (target, type) => apply(send, target, [new Ev(type, { bubbles: true, composed: true })])
   const fix = (o, k, value) => define(o, k, { value, writable: false, enumerable: true, configurable: false })
+  const { prototype: node } = Node
+  const { get: connected } = Object.getOwnPropertyDescriptor(node, 'isConnected')
+  const { get: parentOf } = Object.getOwnPropertyDescriptor(node, 'parentNode')
+  const ParentEvent = MouseEvent
+  const watchParent = (parent) => {
+    if (parent && !apply(connected, parent, [])) {
+      // relatedTarget carries a DOM node into the isolated world, even when it is detached.
+      apply(send, window, [new ParentEvent('barkui-placement-parent', { relatedTarget: parent })])
+    }
+  }
+  const watchInsertions = (prototype, methods, before) => {
+    for (const name of methods) {
+      const insert = prototype[name]
+      if (!insert) continue
+      fix(prototype, name, function (...args) {
+        before(this)
+        return apply(insert, this, args)
+      })
+    }
+  }
+  watchInsertions(node, ['appendChild', 'insertBefore', 'replaceChild'], watchParent)
+  for (const { prototype } of [Element, DocumentFragment]) {
+    watchInsertions(prototype, ['append', 'prepend', 'replaceChildren', 'moveBefore'], watchParent)
+  }
+  for (const { prototype } of [Element, CharacterData, DocumentType]) {
+    watchInsertions(prototype, ['before', 'after', 'replaceWith'], (el) => watchParent(apply(parentOf, el, [])))
+  }
+  watchInsertions(Element.prototype, ['insertAdjacentElement'], (el) => {
+    watchParent(el)
+    watchParent(apply(parentOf, el, []))
+  })
   fix(Element.prototype, 'attachShadow', function attachShadow(init) {
     const root = apply(attach, this, [init])
     tell(this, 'barkui-census-root')

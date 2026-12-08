@@ -236,8 +236,9 @@ export const NO_SCRIPT = (at) => `${at} carries a style attribute on the stage w
     SCROLL_LOCK, slots: SLOTS }; `script` is false on a page with no script; `say` holds the fails' wording;
     `boxes(part)` gives the elements the census has seen can open in
     the top layer for that part, and boxes() all of them; `describe(el)` names an element. Returns { watch(root): observe a document or an open
-    shadow root from now on, look(part): the fails for that part, in the order first seen, holders(part): each
-    element that holds a stage of the part, for the check to ask the browser whether it hosts a shadow root }. */
+    shadow root from now on, watchDetachedParent(node): observe child-list changes before an insertion into a
+    detached parent, look(part): the fails for that part, in the order first seen, holders(part): each element that
+    holds a stage of the part, for the check to ask the browser whether it hosts a shadow root }. */
 export function placementWorld(lists, script, say, boxes, describe) {
   const entries = new Map()
   for (const e of lists.allowed) for (const name of [e.property, ...(e.longhands ?? [])]) entries.set(name, e)
@@ -375,6 +376,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
   // A synchronous beforetoggle flush can take the removal record while the observer still sees the
   // detached subtree. Keep its former stage across flushes and clear it when the node is added again.
   const detachedParts = new WeakMap()
+  const detachedParents = new WeakSet()
   const rangeSetupWrites = (records, after) => {
     const setup = new Set()
     for (const [index, m] of records.entries()) {
@@ -449,23 +451,24 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const m of records) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
-        if (m.removedNodes.length) {
-          // The observer can still see writes in a removed subtree. Keep its stage
-          // for those writes, while the slider slot follows the actual replayed parent links.
-          const { part, root } = ancestry(m.target, dom)
-          for (const n of m.removedNodes) {
-            list.delete(n)
-            parents.set(n, null)
-            detachedParts.set(n, part || detachedParts.get(root))
-          }
+        const { part, root } = ancestry(m.target, dom)
+        // A parent watched only for detached insertions contributes links, so a move there ends the old stage ownership.
+        const inWatchedTree = root === document || detachedParts.has(root) || !detachedParents.has(m.target)
+        for (const n of m.removedNodes) {
+          list.delete(n)
+          parents.set(n, null)
+          if (inWatchedTree) detachedParts.set(n, part || detachedParts.get(root))
+          else detachedParts.delete(n)
         }
         for (const n of m.addedNodes) {
           if (n.nodeType === 1) list.add(n)
           parents.set(n, m.target)
           detachedParts.delete(n)
         }
-        const slider = sliderAt(m.target, dom)
-        for (const n of m.addedNodes) arrive(n, slider)
+        if (inWatchedTree && m.addedNodes.length) {
+          const slider = sliderAt(m.target, dom)
+          for (const n of m.addedNodes) arrive(n, slider)
+        }
         continue
       }
       const { target, attributeName: name, oldValue } = m
@@ -504,6 +507,14 @@ export function placementWorld(lists, script, say, boxes, describe) {
     }
   }
   const so = new MutationObserver(take)
+  const watchDetachedParent = (parent) => {
+    // A shadow root has its own observation, which also watches attribute changes.
+    if (!(parent instanceof Node) || parent instanceof ShadowRoot || parent.isConnected ||
+        parent.ownerDocument !== document || detachedParents.has(parent)) return
+    detachedParents.add(parent)
+    // Put the otherwise unseen move in the same queue as the transient style writes.
+    so.observe(parent, { childList: true })
+  }
   const watch = (root) => {
     so.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: attributes, attributeOldValue: true })
     root.addEventListener('beforetoggle', toggles, true)
@@ -571,7 +582,7 @@ export function placementWorld(lists, script, say, boxes, describe) {
     for (const s of stages.get(part) ?? []) if (s.getRootNode() === document) for (let e = s.parentElement; e; e = e.parentElement) out.add(e)
     return [...out].flatMap((e) => [e, named(e)])
   }
-  return { watch, look, holders }
+  return { watch, watchDetachedParent, look, holders }
 }
 
 /** placementWorld as code for the census's world, the list and the fails' wording in it: a function of
