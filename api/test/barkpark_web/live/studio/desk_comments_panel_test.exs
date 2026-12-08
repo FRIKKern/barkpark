@@ -243,6 +243,118 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     refute has_element?(view, thread)
   end
 
+  test "a root between the retained comment windows counts on open and live refresh", c do
+    scope = [workspace_id: c.ws.id, project_id: c.project.id]
+    comment_schema!(scope)
+    gap = seed_comment_cap(c)
+    insert_comment_rows(c, [{"gap-root", %{"message" => "Between the pages"}}], gap)
+
+    insert_comment_rows(
+      c,
+      [
+        {"other-document", %{"documentId" => c.id <> "-b"}},
+        {"other-type", %{"documentType" => c.type <> "_other"}}
+      ],
+      gap
+    )
+
+    other_project = TenancyFixtures.create_project!(c.ws, "comments-elsewhere")
+    insert_comment_rows(%{c | project: other_project}, [{"other-project", %{}}], gap)
+    insert_comment_rows(c, [{"other-dataset", %{}}], gap, "other")
+    view = desk(c)
+
+    view |> element(@header_button) |> render_click()
+    path = assert_patch(view)
+    badge = "#field-comments-excerpt-button"
+    assert has_element?(view, badge <> ".comment-count", ~r/\A1\z/)
+    refute has_element?(view, ~s(#{@panel} [data-thread="gap-root"]))
+
+    insert_comment_rows(c, [{"gap-reply", %{"parentCommentId" => "gap-root"}}], gap)
+    refresh_comments(view, c, "gap-reply")
+    assert has_element?(view, badge <> ".comment-count", ~r/\A1\z/)
+
+    draft = "drafts.gap-root"
+    insert_comment_rows(c, [{draft, %{"state" => "resolved"}}], gap)
+    refresh_comments(view, c, draft)
+    assert has_element?(view, badge <> ".comment-add")
+
+    comment_schema!(scope, %{
+      "state" => %{"private" => true},
+      "parentCommentId" => %{"visibility" => "owner_only"}
+    })
+
+    read_only_seat!(c)
+    render_patch(view, path)
+
+    assert %Content.CallerContext{is_admin: false} =
+             :sys.get_state(view.pid).socket.assigns.desk_viewer
+
+    assert has_element?(view, badge <> ".comment-count", ~r/\A2\z/)
+
+    for field <- ~w(documentType documentId fieldPath) do
+      comment_schema!(scope, %{field => %{"private" => true}})
+      refresh_comments(view, c, draft)
+      assert has_element?(view, badge <> ".comment-add")
+      assert :sys.get_state(view.pid).socket.assigns.desk_comments.open == %{}
+    end
+  end
+
+  test "two local posts between the retained comment windows survive reopening and refresh", c do
+    comment_schema!()
+    seed_comment_cap(c)
+    view = desk(c)
+
+    send_comment(view, "excerpt", "First local thread")
+    assert_patch(view)
+    assert has_element?(view, @panel, "First local thread")
+
+    send_comment(view, "excerpt", "Second local thread")
+    assert has_element?(view, @panel, "First local thread")
+    assert has_element?(view, @panel, "Second local thread")
+
+    view |> element(~s(#{@panel} button[aria-label="Close comments"])) |> render_click()
+    assert_patch(view)
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    assert has_element?(view, @panel, "First local thread")
+    assert has_element?(view, @panel, "Second local thread")
+
+    refresh_comments(view, c, "recent-1")
+    assert has_element?(view, @panel, "First local thread")
+    assert has_element?(view, @panel, "Second local thread")
+    assert has_element?(view, "#field-comments-excerpt-button.comment-count", "2")
+  end
+
+  defp seed_comment_cap(c) do
+    now = DateTime.utc_now()
+
+    # The filler takes page slots but has no field to display, even if state is hidden.
+    for {prefix, count, at} <- [
+          {"old", 5_000, DateTime.add(now, -60)},
+          {"recent", 1_000, DateTime.add(now, 300)}
+        ] do
+      rows =
+        for n <- 1..count, do: {"#{prefix}-#{n}", %{"state" => "resolved", "fieldPath" => nil}}
+
+      insert_comment_rows(c, rows, at)
+    end
+
+    # The sandbox's bulk inserts are invisible to autovacuum's planner stats.
+    Repo.query!("ANALYZE documents")
+    now
+  end
+
+  defp refresh_comments(view, c, id) do
+    send(
+      view.pid,
+      {:document_changed,
+       %{type: "studioComment", doc_id: id, workspace_id: c.ws.id, project_id: c.project.id}}
+    )
+
+    send(view.pid, :desk_refresh)
+    render(view)
+  end
+
   for filler_count <- [1_001, 5_001] do
     test "posting a thread shows it after #{filler_count} older comment records", c do
       comment_schema!()
@@ -294,8 +406,13 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     end
   end
 
-  defp insert_comment_rows(c, comments, at \\ ~U[2026-01-02 00:00:00.000000Z]) do
-    {:ok, dataset} = Tenancy.get_or_create_dataset(c.project, "production")
+  defp insert_comment_rows(
+         c,
+         comments,
+         at \\ ~U[2026-01-02 00:00:00.000000Z],
+         dataset_name \\ "production"
+       ) do
+    {:ok, dataset} = Tenancy.get_or_create_dataset(c.project, dataset_name)
 
     rows =
       for {id, overrides} <- comments do
@@ -314,11 +431,11 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
         %{
           doc_id: id,
           type: "studioComment",
-          dataset: "production",
+          dataset: dataset_name,
           dataset_id: dataset.id,
           workspace_id: c.ws.id,
           project_id: c.project.id,
-          status: "published",
+          status: if(Content.DraftId.draft?(id), do: "draft", else: "published"),
           content: content,
           rev: "comment-test-#{id}",
           inserted_at: at,
@@ -482,24 +599,7 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     assert has_element?(view, @panel, "PRIVATE REPLY")
     assert has_element?(view, "#{@panel} .comment-item .comment-meta time")
 
-    {:ok, role} =
-      Repo.insert(Role.changeset(%Role{}, %{name: "comment-reader", workspace_id: c.ws.id}))
-
-    for action <- ~w(read admin) do
-      Repo.insert!(
-        RolePermission.changeset(%RolePermission{}, %{role_id: role.id, action: action})
-      )
-    end
-
-    token = Repo.get_by!(Auth.ApiToken, token_hash: Auth.ApiToken.hash_token(c.raw))
-
-    Repo.get_by!(Membership,
-      workspace_id: c.ws.id,
-      principal_id: token.id,
-      principal_type: "api_token"
-    )
-    |> Ecto.Changeset.change(role: role.name)
-    |> Repo.update!()
+    read_only_seat!(c)
 
     html = render_patch(view, path)
 
@@ -569,6 +669,27 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
       target: "comments",
       title: "Could not update the comment"
     })
+  end
+
+  defp read_only_seat!(c) do
+    {:ok, role} =
+      Repo.insert(Role.changeset(%Role{}, %{name: "comment-reader", workspace_id: c.ws.id}))
+
+    for action <- ~w(read admin) do
+      Repo.insert!(
+        RolePermission.changeset(%RolePermission{}, %{role_id: role.id, action: action})
+      )
+    end
+
+    token = Repo.get_by!(Auth.ApiToken, token_hash: Auth.ApiToken.hash_token(c.raw))
+
+    Repo.get_by!(Membership,
+      workspace_id: c.ws.id,
+      principal_id: token.id,
+      principal_type: "api_token"
+    )
+    |> Ecto.Changeset.change(role: role.name)
+    |> Repo.update!()
   end
 
   defp resolve(view, id) do

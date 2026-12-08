@@ -38,6 +38,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   alias Barkpark.Content.Schema
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.CommentsPanel
+  alias BarkparkWeb.Studio.Desk.FieldComments.OpenCounts
   alias BarkparkWeb.Studio.Desk.HistoryPanel
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
@@ -50,6 +51,7 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @posted "desk:comment-posted"
   @limit 1000
   @max_pages 5
+  @max_posted_ids 50
   # TanStack's mention: an @ before an email address (`comment-threads.ts`).
   @mention ~r/@([^\s@]+@[^\s@]+\.[^\s@.,;:!?)]+)/u
 
@@ -224,17 +226,28 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   defp load(socket, refresh?, posted_id) do
     case {key(socket.assigns), socket.assigns[:desk_comments]} do
       {nil, _} ->
-        socket |> assign(:desk_comments, nil) |> forget()
+        socket |> assign(desk_comments: nil, desk_comment_posts: nil) |> forget()
 
       {key, %{key: key}} when not refresh? ->
         socket
 
-      {{target, _, _} = key, %{key: {target, _, _}} = previous} ->
-        assign(socket, :desk_comments, read(socket, key, posted_id || previous[:posted_id]))
+      {{target, _, _} = key, _} ->
+        {socket, ids} =
+          case socket.assigns[:desk_comment_posts] do
+            {^target, ids} -> {socket, ids}
+            _ -> {forget(socket), []}
+          end
 
-      {key, _} ->
-        socket |> assign(:desk_comments, read(socket, key, posted_id)) |> forget()
+        ids = if posted_id, do: Enum.take([posted_id | ids], @max_posted_ids), else: ids
+
+        socket
+        |> assign(:desk_comment_posts, {target, ids})
+        |> read_cache(key, ids)
     end
+  end
+
+  defp read_cache(socket, key, posted_ids) do
+    assign(socket, :desk_comments, read(socket, key, posted_ids))
   rescue
     error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
       Logger.warning("desk: comments could not be read: #{Exception.message(error)}")
@@ -246,10 +259,10 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   defp schema?(%{desk: %{menus: %{@type_name => _}}}), do: true
   defp schema?(_assigns), do: false
 
-  defp read(_socket, {_target, false, _viewer} = key, _posted_id),
+  defp read(_socket, {_target, false, _viewer} = key, _posted_ids),
     do: %{key: key, on: false, open: %{}, threads: []}
 
-  defp read(socket, {{_scope, {dataset, type, id}}, true, viewer} = key, posted_id) do
+  defp read(socket, {{_scope, {dataset, type, id}}, true, viewer} = key, posted_ids) do
     document_id = DraftId.published_id(id)
     scope = ScopeHelpers.scope_opts(socket)
     scope = if viewer, do: Keyword.replace!(scope, :caller_context, viewer), else: scope
@@ -262,25 +275,27 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
           filter_map: %{"documentId" => document_id, "documentType" => type}
         ]
 
-    threads =
-      with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
-        dataset
-        |> comment_rows(opts, posted_id)
+    with {:ok, schema} <- comment_schema(dataset, scope, viewer) do
+      {rows, truncated} = comment_rows(dataset, opts, posted_ids)
+
+      threads =
+        rows
         |> Enum.map(&ViewerClamp.for_viewer(&1, schema, viewer))
         |> threads_of(type, document_id)
-      else
-        :error -> []
-      end
 
-    open =
-      threads
-      |> Enum.filter(&(&1.state == "open"))
-      |> Enum.frequencies_by(& &1.field)
+      open =
+        case truncated do
+          :cap -> OpenCounts.count(@type_name, dataset, opts, schema, viewer)
+          nil -> threads |> Enum.filter(&(&1.state == "open")) |> Enum.frequencies_by(& &1.field)
+        end
 
-    %{key: key, on: true, open: open, threads: threads, posted_id: posted_id}
+      %{key: key, on: true, open: open, threads: threads}
+    else
+      :error -> %{key: key, on: true, open: %{}, threads: []}
+    end
   end
 
-  defp comment_rows(dataset, opts, posted_id) do
+  defp comment_rows(dataset, opts, posted_ids) do
     {rows, truncated} =
       Content.collect_all_documents(
         @type_name,
@@ -288,27 +303,47 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
         opts ++ [page_size: @limit, max_pages: @max_pages]
       )
 
-    if truncated == :cap do
-      # Keep the oldest pages and a recent page so new activity stays visible.
-      recent_opts = Keyword.merge(opts, limit: @limit, order: :created_at_desc)
-      recent = Content.list_documents(@type_name, dataset, recent_opts)
+    rows =
+      if truncated == :cap do
+        # Keep the oldest pages and a recent page so new activity stays visible.
+        recent_opts = Keyword.merge(opts, limit: @limit, order: :created_at_desc)
+        rows = Content.list_documents(@type_name, dataset, recent_opts) ++ rows
 
-      rows = recent ++ rows
+        rows
+        |> retain_posts(dataset, opts, posted_ids)
+        |> Enum.uniq_by(&DraftId.published_id(&1.doc_id))
+        |> Enum.sort_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id})
+      else
+        Enum.uniq_by(rows, &DraftId.published_id(&1.doc_id))
+      end
 
-      # A burst at the cap can leave a successful local post outside both windows.
-      rows =
-        if posted_id && !Enum.any?(rows, &(DraftId.published_id(&1.doc_id) == posted_id)) do
-          thread_opts = Keyword.update!(opts, :filter_map, &Map.put(&1, "threadId", posted_id))
-          Content.list_documents(@type_name, dataset, thread_opts ++ [limit: @limit]) ++ rows
-        else
-          rows
-        end
+    {rows, truncated}
+  end
 
-      rows
-      |> Enum.uniq_by(&DraftId.published_id(&1.doc_id))
-      |> Enum.sort_by(&{DateTime.to_unix(&1.inserted_at, :microsecond), &1.id})
-    else
-      Enum.uniq_by(rows, &DraftId.published_id(&1.doc_id))
+  defp retain_posts(rows, _dataset, _opts, []), do: rows
+
+  defp retain_posts(rows, dataset, opts, posted_ids) do
+    retained = MapSet.new(rows, &DraftId.published_id(&1.doc_id))
+    missing = Enum.reject(posted_ids, &MapSet.member?(retained, &1))
+
+    case missing do
+      [] ->
+        rows
+
+      ids ->
+        # Fetch roots by id so a thread with many replies cannot crowd out a
+        # different local post. Give replies their own bounded page.
+        doc_ids = Enum.flat_map(ids, &[&1, DraftId.draft_id(&1)])
+        root_opts = Keyword.update!(opts, :filter_map, &Map.put(&1, "doc_id", %{"in" => doc_ids}))
+        roots = Content.list_documents(@type_name, dataset, root_opts ++ [limit: length(ids)])
+
+        replies_opts =
+          Keyword.update!(opts, :filter_map, fn filters ->
+            Map.merge(filters, %{"threadId" => %{"in" => ids}, "doc_id" => %{"nin" => doc_ids}})
+          end)
+
+        replies = Content.list_documents(@type_name, dataset, replies_opts ++ [limit: @limit])
+        roots ++ replies ++ rows
     end
   end
 
