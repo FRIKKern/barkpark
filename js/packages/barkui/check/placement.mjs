@@ -233,12 +233,12 @@ export const NO_SCRIPT = (at) => `${at} carries a style attribute on the stage w
 
 /** Runs in the census's world (it is serialised): the placement log and its judge; docs/PARTS.md "Placement"
     says what is read and when. `lists` is { allowed: ALLOWED, root:
-    SCROLL_LOCK, slots: SLOTS }; `script` is false on a page with no script; `say` holds the fails' wording; `owner(el)` names the
-    part whose stage holds el (null outside every stage); `boxes(part)` the elements the census has seen can open in
+    SCROLL_LOCK, slots: SLOTS }; `script` is false on a page with no script; `say` holds the fails' wording;
+    `boxes(part)` gives the elements the census has seen can open in
     the top layer for that part, and boxes() all of them; `describe(el)` names an element. Returns { watch(root): observe a document or an open
     shadow root from now on, look(part): the fails for that part, in the order first seen, holders(part): each
     element that holds a stage of the part, for the check to ask the browser whether it hosts a shadow root }. */
-export function placementWorld(lists, script, say, owner, boxes, describe) {
+export function placementWorld(lists, script, say, boxes, describe) {
   const entries = new Map()
   for (const e of lists.allowed) for (const name of [e.property, ...(e.longhands ?? [])]) entries.set(name, e)
   const lock = new Map(lists.root.map((e) => [e.property, e]))
@@ -292,11 +292,15 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
   const DIALOG = 'dialog, [role="dialog"], [role="alertdialog"]'
   const dialogOpen = () => boxes().some((b) => b.isConnected && b.matches(':modal, :popover-open, dialog[open]') && (b.matches(DIALOG) || !!b.querySelector(DIALOG)))
   const toggles = () => take(so.takeRecords())
-  // Where an element stands: in a part's stage ({ part }), or holding stages ({ parts, root: the root element or
-  // body, dialog: a dialog box open }); null when neither.
-  const place = (el) => {
-    const part = owner(el)
-    if (part !== null) return { part }
+  const liveParent = (node) => node.parentNode
+  // Use the parent links at the time of the record to find the nearest stage in the document.
+  // A stage can also hold elements in an open shadow root, through its host.
+  const place = (el, parent = liveParent) => {
+    let part
+    let n = el
+    for (; n && n !== document; n = n instanceof ShadowRoot ? n.host : parent(n)) part ||= n.dataset?.part
+    if (n !== document) return null
+    if (part) return { part }
     if (el.nodeType !== 1 || !el.querySelector('[data-part]')) return null
     return { parts: [...el.querySelectorAll('[data-part]')].map((e) => e.dataset.part), root: el === document.documentElement || el === document.body, dialog: dialogOpen() }
   }
@@ -308,36 +312,19 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     const inSlider = slider !== null
     const orientation = attribute(slider, 'data-orientation', orientations)
     if (!held.has(el)) held.set(el, new Map())
-    const key = JSON.stringify([at.dialog, inSlider, orientation, text, before])
+    const key = JSON.stringify([at, inSlider, orientation, text, before])
     if (!held.get(el).has(key)) held.get(el).set(key, { text, at, inSlider, orientation, before })
-  }
-  const up = (n) => (n.parentNode instanceof ShadowRoot ? n.parentNode.host : n.parentNode)
-  // Where a node stood when record i was made: one taken out later in the same delivery stood where it was taken
-  // from. `gone` maps each node taken out in the delivery to [its record's index, the parent it left].
-  const where = (node, i, gone) => {
-    let top = node
-    for (let n = node; n; n = up(n)) top = n
-    if (top === document) return place(node)
-    const g = gone.get(top)
-    if (!g || g[0] <= i) return null
-    const from = where(g[1], g[0], gone)
-    if (from?.part !== undefined) return from
-    const p = place(node)
-    return p?.parts ? p : null
   }
   // Every stage seen, by part: each element that carried data-part as it arrived, or at a look.
   const stages = new Map()
   const stage = (e) => e.dataset?.part !== undefined && (stages.get(e.dataset.part) ?? stages.set(e.dataset.part, new Set()).get(e.dataset.part)).add(e)
   const named = (el) => `${el.localName}${el.id ? '#' + el.id : ''}${el.dataset?.part !== undefined ? `[data-part="${el.dataset.part}"]` : ''}`
   const take = (records) => {
-    const gone = new Map()
-    records.forEach((m, i) => {
-      if (m.type === 'childList') for (const n of m.removedNodes) gone.set(n, [i, m.target])
-    })
     const styles = new Map()
     const orientations = new Map()
     const children = new Map()
     const parents = new Map()
+    const parentAt = (node) => parents.has(node) ? parents.get(node) : liveParent(node)
     const after = new Map()
     // Rewind to the start of the delivery, then restore parent links and attributes in record order.
     for (let i = records.length - 1; i >= 0; i--) {
@@ -365,22 +352,22 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
     const turned = new Set()
     const sliderAt = (node) => {
       // Follow DOM parents so the walk stops at a shadow root, as closest() does.
-      for (let n = node; n; n = parents.has(n) ? parents.get(n) : n.parentNode) {
+      for (let n = node; n; n = parentAt(n)) {
         if (n.localName === 'ui-slider') return n
       }
       return null
     }
-    const arrive = (el, i, slider) => {
+    const arrive = (el, slider) => {
       if (el.nodeType !== 1) return
       if (el.localName === 'ui-slider') slider = el
       stage(el)
       seen.add(el)
       const text = attribute(el, 'style', styles)
-      if (text !== null) hold(el, text, where(el, i, gone), slider, orientations)
-      for (const c of children.get(el) ?? el.children) arrive(c, i, slider)
-      if (el.shadowRoot) for (const c of children.get(el.shadowRoot) ?? el.shadowRoot.children) arrive(c, i, null)
+      if (text !== null) hold(el, text, place(el, parentAt), slider, orientations)
+      for (const c of children.get(el) ?? el.children) arrive(c, slider)
+      if (el.shadowRoot) for (const c of children.get(el.shadowRoot) ?? el.shadowRoot.children) arrive(c, null)
     }
-    records.forEach((m, i) => {
+    for (const m of records) {
       if (m.type === 'childList') {
         const list = children.get(m.target)
         for (const n of m.removedNodes) {
@@ -392,10 +379,10 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
           parents.set(n, m.target)
         }
         const slider = sliderAt(m.target)
-        for (const n of m.addedNodes) arrive(n, i, slider)
+        for (const n of m.addedNodes) arrive(n, slider)
       } else if (m.attributeName === 'style') {
         const slider = sliderAt(m.target)
-        const at = where(m.target, i, gone)
+        const at = place(m.target, parentAt)
         if (!seen.has(m.target)) hold(m.target, m.oldValue, at, slider, initialOrientations)
         seen.add(m.target)
         // During a turn, UI SDK removes old declarations one at a time. Judge changed values here
@@ -408,11 +395,11 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
         orientations.set(m.target, orientation)
         if (m.oldValue !== orientation) turned.add(m.target)
       }
-    })
+    }
     for (const slider of turned) {
       for (const el of slider.querySelectorAll('[style]')) {
         if (el.closest('ui-slider') !== slider) continue
-        hold(el, el.getAttribute('style'), where(el, records.length, gone), slider)
+        hold(el, el.getAttribute('style'), place(el), slider)
       }
     }
   }
@@ -491,9 +478,9 @@ export function placementWorld(lists, script, say, owner, boxes, describe) {
 }
 
 /** placementWorld as code for the census's world, the list and the fails' wording in it: a function of
-    (script, owner, boxes, describe). `source` is probes.mjs's. */
+    (script, boxes, describe). `source` is probes.mjs's. */
 export function placementSource(source) {
   const say = { NOT_PLACEMENT, NOT_A_BOX, NOT_ANCHORED, NOT_VALUE, SLOT_VALUE, SLOT_ORIENTATION, NO_SCRIPT, NOT_LOCK, LOCK_VALUE, NO_DIALOG, ON_ANCESTOR, OUT_OF_DOCUMENT, SHADOW_ABOVE }
   const said = `{ ${Object.entries(say).map(([k, f]) => `${k}: ${source(f)}`).join(', ')} }`
-  return `((script, owner, boxes, describe) => (${source(placementWorld)})(${JSON.stringify({ allowed: ALLOWED, root: SCROLL_LOCK, slots: SLOTS })}, script, ${said}, owner, boxes, describe))`
+  return `((script, boxes, describe) => (${source(placementWorld)})(${JSON.stringify({ allowed: ALLOWED, root: SCROLL_LOCK, slots: SLOTS })}, script, ${said}, boxes, describe))`
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { placementSource } from '../check/placement.mjs'
 
-function sliderPlacement(slot, orientation, style, { attached = true, connected = true, otherOrientation } = {}) {
+function sliderPlacement(slot, orientation, style, { attached = true, connected = true, otherOrientation, otherPart = 'slider' } = {}) {
   // Use the same checker the browser runs, with just the DOM calls these rows need.
   let records = []
   let deliver
@@ -21,15 +21,24 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
         },
       }
     },
-    get children() { return [stage] },
-    querySelectorAll: (selector) => parent === stage || parent?.parentNode === stage ? styled(selector) : [],
+    get children() { return [...new Set([stage, otherStage, outside])] },
+    querySelectorAll: (selector) => piece.getRootNode() === document ? styled(selector) : [],
   }
-  const stage = {
+  const makeStage = (part) => ({
+    nodeType: 1,
+    dataset: { part },
+    parentNode: document,
+    get children() { return [slider, other, piece].filter((el) => el?.parentNode === this) },
+  })
+  const stage = makeStage('slider')
+  const otherStage = otherPart === 'slider' ? stage : makeStage(otherPart)
+  const outside = {
     nodeType: 1,
     parentNode: document,
-    get children() { return [slider, other, piece].filter((el) => el?.parentNode === stage) },
+    get children() { return parent === this ? [piece] : [] },
+    querySelector: () => null,
   }
-  const sliderElement = (orientation, isConnected) => ({
+  const sliderElement = (orientation, isConnected, stage) => ({
     localName: 'ui-slider',
     nodeType: 1,
     orientation,
@@ -41,14 +50,20 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
     getAttribute(name) { return name === 'data-orientation' ? this.orientation : null },
     querySelectorAll(selector) { return parent === this ? styled(selector) : [] },
   })
-  const slider = sliderElement(orientation, connected)
-  const other = otherOrientation === undefined ? null : sliderElement(otherOrientation, true)
+  const slider = sliderElement(orientation, connected, stage)
+  const other = otherOrientation === undefined ? null : sliderElement(otherOrientation, true, otherStage)
   let parent = attached ? slider : null
   const piece = {
     localName: slot,
     nodeType: 1,
     children: [],
     get parentNode() { return parent },
+    getRootNode() {
+      let root = this
+      while (root.parentNode) root = root.parentNode
+      return root
+    },
+    querySelector: () => null,
     matches: (selector) => selector === 'ui-slider ' + slot && parent?.localName === 'ui-slider',
     closest: (selector) => parent?.closest?.(selector) ?? null,
     getAttribute: (name) => name === 'style' ? style : null,
@@ -63,11 +78,11 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
     takeRecords() { return takeRecords() }
   }
   const setup = new Function('document', 'MutationObserver', 'ShadowRoot', 'return ' + placementSource(String))
-  const checker = setup(document, MutationObserver, class {})(true, () => 'slider', () => [], () => slot)
+  const checker = setup(document, MutationObserver, class {})(true, () => [], () => slot)
   const move = (target) => {
     if (parent) records.push({ type: 'childList', target: parent, addedNodes: [], removedNodes: [piece] })
     parent = target
-    records.push({ type: 'childList', target, addedNodes: [piece], removedNodes: [] })
+    if (target) records.push({ type: 'childList', target, addedNodes: [piece], removedNodes: [] })
   }
   return {
     connect() {
@@ -75,8 +90,10 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
       records.push({ type: 'childList', target: stage, addedNodes: [slider], removedNodes: [] })
     },
     insert: () => move(slider),
+    detach: () => move(null),
     moveToOtherSlider: () => move(other),
     moveOutsideSlider: () => move(stage),
+    moveOutsideStage: () => move(outside),
     turn(next) {
       records.push({ type: 'attributes', attributeName: 'data-orientation', oldValue: slider.orientation, target: slider })
       slider.orientation = next
@@ -86,7 +103,7 @@ function sliderPlacement(slot, orientation, style, { attached = true, connected 
       style = next
     },
     deliver,
-    look: () => checker.look('slider'),
+    look: (part = 'slider') => checker.look(part),
   }
 }
 
@@ -139,6 +156,46 @@ describe('slider placement', () => {
     slider.write(null)
     slider.moveToOtherSlider()
     expect(slider.look()).toEqual([expect.stringContaining(`${slot} was given ${invalid} in a style attribute`)])
+  })
+
+  it('ignores styles written and cleared between detaching a thumb and moving it to another stage', () => {
+    const slider = sliderPlacement('ui-slider-thumb', 'horizontal', null, { otherOrientation: 'vertical', otherPart: 'other' })
+    slider.detach()
+    slider.write('--slider-thumb-position: 30%')
+    slider.write(null)
+    slider.moveToOtherSlider()
+    expect(slider.look('other')).toEqual([])
+    expect(slider.look()).toEqual([])
+  })
+
+  it('reports a transient violation in the stage the thumb was in when it was written', () => {
+    const slider = sliderPlacement('ui-slider-thumb', 'horizontal', null, { otherOrientation: 'vertical', otherPart: 'other' })
+    slider.write('bottom: 30%')
+    slider.write(null)
+    slider.moveToOtherSlider()
+    expect(slider.look()).toEqual([expect.stringContaining('ui-slider-thumb was given bottom: 30% in a style attribute')])
+    expect(slider.look('other')).toEqual([])
+  })
+
+  it.each(['outside every stage', 'detached'])('reports a transient violation when the thumb ends the delivery %s', (destination) => {
+    const slider = sliderPlacement('ui-slider-thumb', 'horizontal', null)
+    slider.write('bottom: 30%')
+    slider.write(null)
+    slider.moveOutsideStage()
+    if (destination === 'detached') slider.detach()
+    expect(slider.look()).toEqual([expect.stringContaining('ui-slider-thumb was given bottom: 30% in a style attribute')])
+  })
+
+  it('reports the same violation in both stages when written in each', () => {
+    const slider = sliderPlacement('ui-slider-thumb', 'horizontal', null, { otherOrientation: 'horizontal', otherPart: 'other' })
+    slider.write('bottom: 30%')
+    slider.write(null)
+    slider.moveToOtherSlider()
+    slider.write('bottom: 30%')
+    slider.write(null)
+    const failure = expect.stringContaining('ui-slider-thumb was given bottom: 30% in a style attribute')
+    expect(slider.look()).toEqual([failure])
+    expect(slider.look('other')).toEqual([failure])
   })
 
   it('uses the orientation at the write when a thumb stays in its slider through a turn', () => {

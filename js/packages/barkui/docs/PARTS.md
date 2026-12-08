@@ -446,16 +446,18 @@ not placement: the look belongs in part.css"; "… was given top: 10px in a styl
 ui-slider-thumb only as "50%""). What is read is each declaration the browser applies, by its name: a shorthand by its
 longhands (`inset` is `top`, `right`, `bottom` and `left`), and `all` by its own name. From the page's first
 frame, a log in the check's own world takes each change to a `style`
-attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`,
-`attributeStyleMap`), with where the element stood as the browser's record of the change shows it, and the values
-held in a stage are judged; so a property written while a box is open and taken away as it closes fails by name.
+attribute in the document and in each open shadow root, however it is written (the attribute, `el.style`, or
+`attributeStyleMap`). The check also judges transient values, such as a property written while a box is open and
+taken away as it closes.
 A hook set before any of the page's script makes `removeAttribute` bring the attribute up to date first, since the
 browser does not. On the stage with no script, any `style` attribute fails: nothing there can write one.
 
-The check replays style changes, moves and `data-orientation` changes in the browser's record order. When a slider
-piece arrives or a declaration changes, the check uses the slider that holds the piece at that point and its
-orientation then. When UI SDK turns a slider, it changes the orientation before it finishes removing the old
-declarations. The check judges each changed declaration as it is written and checks every declaration still present
+The check replays style changes, moves and `data-orientation` changes in the browser's record order. It uses the
+replayed parent links to find the stage that held the element at each change and judges any declarations still
+present when the element enters a stage. When a slider piece arrives or a declaration changes, the check
+uses the slider that holds the piece at that point and its orientation then. When UI SDK turns a slider, it
+changes the orientation before it finishes removing the old declarations.
+The check judges each changed declaration as it is written and checks every declaration still present
 when the browser delivers the turn.
 
 The values the same log holds for an element that holds a stage, up to and including the root element, are judged
