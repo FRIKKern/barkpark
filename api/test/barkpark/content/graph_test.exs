@@ -83,13 +83,13 @@ defmodule Barkpark.Content.GraphTest do
     doc
   end
 
-  defp register_untyped_linker! do
+  defp register_untyped_linker!(reference_options \\ %{}) do
     {:ok, _} =
       Content.upsert_schema(
         %{
           "name" => "untyped_linker",
           "title" => "Untyped linker",
-          "fields" => [%{"name" => "rel", "type" => "reference"}]
+          "fields" => [Map.merge(%{"name" => "rel", "type" => "reference"}, reference_options)]
         },
         @dataset
       )
@@ -245,6 +245,67 @@ defmodule Barkpark.Content.GraphTest do
              "a graph fully explored within the clamped depth must report truncated:false"
 
       assert result.truncation_reason == nil
+    end
+  end
+
+  describe "traverse/2 with an empty refType" do
+    for {path, perspective, aged?} <- [
+          {"live drafts", :drafts, false},
+          {"aged drafts", :drafts, true},
+          {"published", :published, false}
+        ] do
+      test "suppresses a phantom for a managed-only slug in #{path}" do
+        register_untyped_linker!(%{"refType" => ""})
+        slug = "empty-ref-type-target"
+        source = "empty-ref-type-source"
+        draft_only!("untyped_linker", source, %{"rel" => slug})
+        {:ok, root} = Content.publish_document(source, "untyped_linker", @dataset)
+
+        root =
+          if unquote(aged?) do
+            root
+            |> Ecto.Changeset.change(updated_at: DateTime.add(DateTime.utc_now(), -3600, :second))
+            |> Repo.update!()
+          else
+            root
+          end
+
+        opts = [
+          dataset: @dataset,
+          direction: :out,
+          perspective: unquote(perspective),
+          workspace_id: root.workspace_id
+        ]
+
+        assert %{nodes: [%{doc_id: ^source}, %{broken_id: ^slug, refType: "", phantom: true}]} =
+                 Graph.traverse(root, opts)
+
+        managed = publish!(slug)
+        managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+        assert %{nodes: [%{doc_id: ^source}], edges: []} = Graph.traverse(root, opts)
+      end
+    end
+
+    test "preserves a resolved drafts edge when a visible target shares a managed slug" do
+      register_untyped_linker!(%{"refType" => ""})
+      slug = "empty-ref-type-shared-slug"
+      managed = publish!(slug)
+      draft_only!("untyped_linker", slug, %{})
+      {:ok, _visible} = Content.publish_document(slug, "untyped_linker", @dataset)
+      source = draft_only!("untyped_linker", "empty-ref-type-source", %{"rel" => slug})
+      managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      result =
+        Graph.traverse(source,
+          dataset: @dataset,
+          direction: :out,
+          perspective: :drafts,
+          workspace_id: source.workspace_id
+        )
+
+      assert [%{from_id: "empty-ref-type-source", to_id: ^slug, kind: "rel"}] = result.edges
+      assert Enum.sort(Enum.map(result.nodes, & &1.doc_id)) == [slug, "empty-ref-type-source"]
     end
   end
 

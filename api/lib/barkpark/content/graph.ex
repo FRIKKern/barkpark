@@ -800,14 +800,19 @@ defmodule Barkpark.Content.Graph do
     targets = edges |> Enum.map(& &1.to_id) |> Enum.uniq()
     managed = managed_targets(targets, dataset, opts)
 
-    Enum.reject(edges, fn
-      %{refType: nil} = edge ->
-        edge.dangling == true and MapSet.member?(managed, {edge.to_id, nil})
+    Enum.reject(edges, fn edge ->
+      case managed_ref_type(Map.get(edge, :refType)) do
+        nil ->
+          edge.dangling == true and MapSet.member?(managed, {edge.to_id, nil})
 
-      edge ->
-        MapSet.member?(managed, {edge.to_id, edge.refType})
+        ref_type ->
+          MapSet.member?(managed, {edge.to_id, ref_type})
+      end
     end)
   end
+
+  defp managed_ref_type(ref_type) when is_binary(ref_type) and ref_type != "", do: ref_type
+  defp managed_ref_type(_ref_type), do: nil
 
   defp managed_targets(slugs, dataset, opts) when slugs != [] and is_binary(dataset) do
     ids = slugs ++ Enum.map(slugs, &DraftId.draft_id/1)
@@ -1283,10 +1288,10 @@ defmodule Barkpark.Content.Graph do
 
       dangling
       |> Enum.flat_map(fn {doc, edges} ->
+        managed = Map.fetch!(targets_by_dataset, doc.dataset)
+
         edges
-        |> Enum.reject(
-          &MapSet.member?(Map.fetch!(targets_by_dataset, doc.dataset), {&1.to_id, &1.refType})
-        )
+        |> Enum.reject(&MapSet.member?(managed, {&1.to_id, managed_ref_type(&1.refType)}))
         |> cap_ghosts(doc.doc_id)
       end)
       |> Enum.uniq_by(& &1.broken_id)
