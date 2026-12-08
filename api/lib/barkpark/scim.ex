@@ -786,7 +786,11 @@ defmodule Barkpark.Scim do
     principal = %{type: :user, id: user_id}
 
     Enum.reduce_while(seated_workspaces, {:ok, 0}, fn ws_id, {:ok, n} ->
-      case Members.update_role(ws_id, principal, role_name, audit_actor: {"scim", org.id}) do
+      # Group sync needs the write result without reading users after writing the seat.
+      case Members.update_role(ws_id, principal, role_name,
+             audit_actor: {"scim", org.id},
+             return: :membership
+           ) do
         {:ok, _} -> {:cont, {:ok, n + 1}}
         {:error, :not_found} -> {:cont, {:ok, n}}
         {:error, _} -> {:halt, {:error, :invalid_role}}

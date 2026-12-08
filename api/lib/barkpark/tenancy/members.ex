@@ -453,9 +453,10 @@ defmodule Barkpark.Tenancy.Members do
   identify their service with `audit_actor: {type, id}`. Pass
   `return_audit_id: true` to receive `{:ok, {member, audit_id}}` so a related
   event can reference the transition. Setting the current role returns a nil audit ID.
+  Pass `return: :membership` for the stored seat without loading the principal's identity.
   """
   @spec update_role(binary(), principal_ref(), String.t(), keyword()) ::
-          {:ok, member_row() | {member_row(), integer() | nil}}
+          {:ok, member_row() | Membership.t() | {member_row() | Membership.t(), integer() | nil}}
           | {:error, atom() | Ecto.Changeset.t()}
   def update_role(workspace_id, %{type: type, id: principal_id}, role, opts \\ [])
       when is_binary(workspace_id) and is_binary(role) do
@@ -469,7 +470,7 @@ defmodule Barkpark.Tenancy.Members do
            end),
          {:ok, updated, audit_id} <- result do
       announce_seats_changed(updated.workspace_id)
-      member = decorate_one(updated)
+      member = if opts[:return] == :membership, do: updated, else: decorate_one(updated)
       if opts[:return_audit_id], do: {:ok, {member, audit_id}}, else: {:ok, member}
     else
       nil -> {:error, :not_found}

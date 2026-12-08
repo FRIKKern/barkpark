@@ -195,10 +195,10 @@ defmodule Barkpark.Tenancy.AccessRequests do
     ws_id = ws && ws.id
 
     Repo.transaction(fn ->
-      if stale do
-        # Match hard deprovision's user-before-request lock order.
-        Accounts.lock_user_for_reference(user_id)
+      # Restore and hard deprovision lock users before access requests.
+      Accounts.lock_user_for_reference(user_id)
 
+      if stale do
         Repo.delete_all(
           from r in AccessRequest, where: r.id == ^stale.id and r.status == "pending"
         )

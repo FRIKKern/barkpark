@@ -128,7 +128,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
         send(test, {trace, :seat_backend, pid})
         assert_receive {^trace, :insert}, 5_000
         result = Auth.create_membership(outside.id, user.id, "member", "user")
-        send(test, {trace, :insert_completed})
+        send(test, {trace, :completed})
         result
       end)
 
@@ -142,7 +142,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
         # deprovision transaction here until the other connection tries its insert.
         send(seat.pid, {trace, :insert})
         deadline = System.monotonic_time(:millisecond) + 5_000
-        outcome = await_seat_attempt(trace, seat_pid, deprovision_pid, deadline)
+        outcome = await_attempt(trace, seat_pid, deprovision_pid, deadline)
         send(test, {trace, :seat_attempt, outcome})
       end
     end)
@@ -339,6 +339,48 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     assert Auth.membership(user, outside.id).id == seat.id
   end
 
+  test "a fresh access request waits for restore on users before writing the request" do
+    {workspace, user} = setup_access_request_workspace()
+    {:ok, bundle} = WorkspaceBundle.export(workspace.id)
+
+    {restore, request} =
+      Unboxed.run(Repo, fn ->
+        assert AccessRequests.list_for_user(user.id) == []
+
+        race_after_query(
+          &(&1 == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"),
+          [["RowShareLock"]],
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          fn -> AccessRequests.request(user, workspace.slug, nil) end
+        )
+      end)
+
+    assert {:ok, %{attempts: 1, access_requests_left_out: 0}} = restore
+    assert {:ok, %{status: "pending", workspace: slug}} = request
+    assert slug == workspace.slug
+  end
+
+  test "SCIM group sync can write a seat while restore holds users" do
+    {org, workspace, outside, user} = setup_seats()
+
+    group =
+      Repo.insert!(%Group{organization_id: org.id, display_name: "Admins", role_name: "admin"})
+
+    {:ok, bundle} = WorkspaceBundle.export(outside.id)
+
+    {restore, sync} =
+      race_after_query(
+        &(&1 == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"),
+        :completed,
+        fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+        fn -> Scim.add_group_member(org, group, user.id) end
+      )
+
+    assert {:ok, %{attempts: 1}} = restore
+    assert {:ok, 1} = sync
+    assert Auth.membership(user, workspace.id).role == "admin"
+  end
+
   test "restore holding users finishes before a seat request is approved" do
     {workspace, user} = setup_access_request_workspace()
     {:ok, %{id: request_id}} = AccessRequests.request(user, workspace.slug, nil)
@@ -347,7 +389,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     {restore, approval} =
       race_after_query(
         &(&1 == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"),
-        "RowExclusiveLock",
+        [["RowExclusiveLock"]],
         fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
         fn -> AccessRequests.approve(workspace.id, request_id, "member", nil) end
       )
@@ -366,7 +408,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     {approval, restore} =
       race_after_query(
         &(&1 =~ ~s(FROM "workspace_access_requests") and &1 =~ "FOR UPDATE"),
-        "AccessExclusiveLock",
+        [["AccessExclusiveLock"]],
         fn -> AccessRequests.approve(workspace.id, request_id, nil, nil) end,
         fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end
       )
@@ -394,7 +436,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
     {workspace, user}
   end
 
-  defp race_after_query(query_matches?, waiting_mode, first, second) do
+  defp race_after_query(query_matches?, expected_wait, first, second) do
     parent = self()
     trace = {__MODULE__, make_ref()}
     supervisor = start_supervised!(Task.Supervisor)
@@ -405,7 +447,9 @@ defmodule Barkpark.ScimAuditLockOrderTest do
         Unboxed.run(Repo, fn ->
           send(parent, {trace, :backend, backend_pid()})
           assert_receive {^trace, :start}, 5_000
-          second.()
+          result = second.()
+          send(parent, {trace, :completed})
+          result
         end)
       end)
 
@@ -416,18 +460,14 @@ defmodule Barkpark.ScimAuditLockOrderTest do
       if query_matches?.(query) and Process.get(trace) == nil do
         Process.put(trace, true)
         send(contender.pid, {trace, :start})
-        await_blocked_by(second_pid, first_pid, deadline())
 
-        %{rows: modes} =
-          Repo.query!(
-            """
-            SELECT mode FROM pg_locks
-            WHERE pid = $1 AND relation = 'public.users'::regclass AND NOT granted
-            """,
-            [second_pid]
-          )
+        wait =
+          case await_attempt(trace, second_pid, first_pid, deadline()) do
+            :blocked -> restore_race_lock_modes(second_pid)
+            outcome -> outcome
+          end
 
-        send(parent, {trace, :wait_modes, modes})
+        send(parent, {trace, :wait, wait})
       end
     end)
 
@@ -440,8 +480,28 @@ defmodule Barkpark.ScimAuditLockOrderTest do
       end
 
     second_result = Task.await(contender, 30_000)
-    assert_received {^trace, :wait_modes, [[^waiting_mode]]}
+    assert_received {^trace, :wait, ^expected_wait}
     {first_result, second_result}
+  end
+
+  defp restore_race_lock_modes(pid) do
+    # A foreign key check or roster email lookup can also wait on users
+    # after taking a write lock that blocks restore.
+    %{rows: modes} =
+      Repo.query!(
+        """
+        SELECT mode FROM pg_locks
+        WHERE pid = $1
+          AND ((relation = 'public.users'::regclass AND NOT granted)
+            OR (relation IN ('public.workspace_access_requests'::regclass,
+                             'public.workspace_memberships'::regclass)
+              AND granted AND mode = 'RowExclusiveLock'))
+        ORDER BY mode
+        """,
+        [pid]
+      )
+
+    modes
   end
 
   defp during_workspace_transfer(workspace, operation) do
@@ -556,15 +616,13 @@ defmodule Barkpark.ScimAuditLockOrderTest do
 
   defp workspace_key(workspace), do: :erlang.crc32("barkpark.audit.chain:" <> workspace.id)
 
-  defp await_seat_attempt(trace, pid, blocking_pid, deadline) do
+  defp await_attempt(trace, pid, blocking_pid, deadline) do
     receive do
-      {^trace, :insert_completed} -> :completed
+      {^trace, :completed} -> :completed
     after
       0 ->
-        %{rows: [[blockers]]} = Repo.query!("SELECT pg_blocking_pids($1::integer)", [pid])
-
         cond do
-          blocking_pid in blockers ->
+          blocking_pid in blocking_pids(pid) ->
             :blocked
 
           System.monotonic_time(:millisecond) >= deadline ->
@@ -572,7 +630,7 @@ defmodule Barkpark.ScimAuditLockOrderTest do
 
           true ->
             Process.sleep(10)
-            await_seat_attempt(trace, pid, blocking_pid, deadline)
+            await_attempt(trace, pid, blocking_pid, deadline)
         end
     end
   end
