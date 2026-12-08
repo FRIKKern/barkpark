@@ -63,15 +63,24 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const SIGIL_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"]]);
   const ELIXIR_CALL_TARGET = /(?:[\p{ID_Continue}?!.\])}]|>>)$/u;
   const ELIXIR_CHAR = /(?<![\p{ID_Continue}@])\?\\?./suy;
-  const ELIXIR_STYLE_TOKEN = /:?[\p{ID_Start}_][\p{ID_Continue}]*[?!]?|<<<|>>>|<<~|<~>|~>>|<>|<<|>>|\+\+\+?|---?|\.\.\.|\.\.|->|!=|\\\\|./uy;
+  // Match symbolic operators longest first, including those that share a prefix with a group opener.
+  const ELIXIR_STYLE_TOKEN = new RegExp([
+    String.raw`:?[\p{ID_Start}_][\p{ID_Continue}]*[?!]?`,
+    String.raw`\.\.//|<<<|>>>|<<~|<~>|~>>|===|!==|\+\+\+|---|\.\.\.|&&&|\|\|\||\^\^\^`,
+    String.raw`<>|<<|>>|<-|->|<=|>=|==|!=|=~|=>|&&|\|\||\|>|<~|~>|\+\+|--|\.\.|//|\*\*|::|\\\\`,
+    ".",
+  ].join("|"), "uy");
   const ELIXIR_STYLE_CALL_ARG = /[ \t]+(?!(?:do|end|in|not|and|or|when)\b)(?=["'~@%{[:?\d\p{ID_Start}_])/uy;
   const ELIXIR_GROUP_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<<", ">>"]]);
   // Operators at or below the precedence of <> and separators between expressions.
   const ELIXIR_STYLE_BOUNDARY = new Set([
     ",", ";", ":", "->", "else", "rescue", "catch", "after",
-    "++", "--", "+++", "---", "..", "in", "<<<", ">>>", "<<~", "<~>", "~>>", "~",
-    "<", ">", "=", "!=", "&", "|", "...", "and", "or", "when", "\\\\",
+    "++", "--", "+++", "---", "..", "//", "..//", "in", "|>", "<<<", ">>>", "<<~", "<~>", "~>>", "<~", "~>",
+    "<", ">", "<=", ">=", "==", "!=", "===", "!==", "=~", "&&", "&&&", "|||", "||", "^^^", "and", "or",
+    "=", "&", "...", "=>", "|", "::", "when", "<-", "\\\\",
   ]);
+  const ELIXIR_STYLE_INFIX_CONTINUATION = new Set(["<>", ".", "**", "*", "/"]);
+  const ELIXIR_STYLE_PREFIX_CONTINUATION = new Set(["+", "-", "!", "^", "@", "not"]);
   const ELIXIR_ESCAPE = /\\(?:x([0-9a-fA-F]{2})|u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]{1,6})\})|(\r\n|.))/suy;
   const ELIXIR_ESCAPES = new Map(Object.entries({
     a: "\x07", b: "\b", e: "\x1b", f: "\f", n: "\n", r: "\r", s: " ", t: "\t", v: "\v",
@@ -237,12 +246,8 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return literalEnd;
     }
 
-    function styleTokenEnd(start, previousTokenEnd, frames) {
-      ELIXIR_STYLE_TOKEN.lastIndex = start;
-      const [token] = ELIXIR_STYLE_TOKEN.exec(source);
-      const end = ELIXIR_STYLE_TOKEN.lastIndex;
+    function addStyleToken(token, end, prefix, frames) {
       const frame = frames.at(-1);
-      const prefix = source.slice(Math.max(0, previousTokenEnd - 2), previousTokenEnd);
       const keyword = !/[.@]$/.test(prefix) && source[end] !== ":";
       if (token === frame.close && (token !== "end" || keyword)) {
         frames.pop();
@@ -263,16 +268,50 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           frame.parts.push({ kind });
         }
       }
-      return end;
     }
 
     function expressionEnd(start, parts) {
       let depth = 1;
       let previousTokenEnd = start + 1;
+      let previousToken, lineBreak = false;
       const frames = parts && [{ close: "}", parts }];
       for (let i = start + 1; i < source.length; i++) {
         const char = source[i];
-        const frameParts = frames?.at(-1).parts;
+        if (/\s/.test(char)) {
+          if (char === "\n") lineBreak = true;
+          continue;
+        }
+        if (char === "#") {
+          const newline = source.indexOf("\n", i + 1);
+          const end = newline === -1 ? source.length : newline;
+          if (!parts) blank(i, end);
+          i = end - 1;
+          continue;
+        }
+        if (char === "\\" && (source[i + 1] === "\n" || source.startsWith("\r\n", i + 1))) {
+          i += source[i + 1] === "\n" ? 1 : 2;
+          continue;
+        }
+
+        const frame = frames?.at(-1);
+        const frameParts = frame?.parts;
+        let token, tokenEnd, prefix;
+        if (frame) {
+          ELIXIR_STYLE_TOKEN.lastIndex = i;
+          [token] = ELIXIR_STYLE_TOKEN.exec(source);
+          tokenEnd = ELIXIR_STYLE_TOKEN.lastIndex;
+          const statementBreak = lineBreak &&
+            !ELIXIR_STYLE_BOUNDARY.has(previousToken) && !ELIXIR_STYLE_BOUNDARY.has(token) &&
+            !ELIXIR_STYLE_INFIX_CONTINUATION.has(previousToken) && !ELIXIR_STYLE_INFIX_CONTINUATION.has(token) &&
+            !ELIXIR_STYLE_PREFIX_CONTINUATION.has(previousToken);
+          // Delimit statements within this frame. A closer finishes the frame itself.
+          if (statementBreak && frameParts.length && token !== frame.close) {
+            frameParts.push({ kind: "separator" });
+          }
+          prefix = statementBreak ? "" : source.slice(Math.max(0, previousTokenEnd - 2), previousTokenEnd);
+          previousToken = token;
+          lineBreak = false;
+        }
         if (isQuote(char)) {
           const triple = char.repeat(3);
           const delimiter = source.startsWith(triple, i) ? triple : char;
@@ -299,18 +338,12 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
             continue;
           }
         }
-        if (char === "#") {
-          const newline = source.indexOf("\n", i + 1);
-          const end = newline === -1 ? source.length : newline;
-          if (!parts) blank(i, end);
-          i = end;
-          continue;
-        }
         if (char === "{") depth++;
         else if (char === "}" && --depth === 0) return i + 1;
-        if (frames && /\S/.test(char)) {
-          previousTokenEnd = styleTokenEnd(i, previousTokenEnd, frames);
-          i = previousTokenEnd - 1;
+        if (frame) {
+          addStyleToken(token, tokenEnd, prefix, frames);
+          previousTokenEnd = tokenEnd;
+          i = tokenEnd - 1;
         }
       }
       return source.length;

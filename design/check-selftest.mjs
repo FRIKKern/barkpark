@@ -527,6 +527,13 @@ end)}>Example</div>
   """
 }>Example</div>
 `, "max-width: 644px;", layout, String.raw`\x6dax-`],
+      ["a grouped concatenation with newlines before and after the operator", `
+<div style={(
+  "max-width: " # continued below
+  <>
+  ("644px;")
+)}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
       ["an opaque operand between concatenated style literals", `
 <div style={"max-width: " <> @value <> "; height: 20px;"}>Example</div>
 `, null, layout],
@@ -537,6 +544,33 @@ end)}>Example</div>
       ["a declaration beside an unrelated if branch", `
 <div style={if @wide?, do: "max-width: var(--size)", else: "height: 20px;"}>Example</div>
 `, null, layout],
+      ["a concatenated declaration before the next case clause", `
+<div style={case @wide? do
+  true -> "max-width: " <> "644px;"
+  false -> ""
+end}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
+      ["a concatenated CSS comment before the next case clause", `
+<div style={case @wide? do
+  true -> "/* " <> "max-width: 644px; */"
+  false -> ""
+end}>Example</div>
+`, null, layout],
+      ["a concatenated declaration after a statement in a parenthesized block", `
+<div style={(
+  width = @width
+  "max-width: " <> "644px;"
+)}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
+      ["a concatenated sigil after a statement with a trailing comment", `
+<div style={(
+  width = @width # Use the default below.
+  ~S(max-width: ) <> "644px;"
+)}>Example</div>
+`, "max-width: 644px;", layout, "~S(max-width: )"],
+      ["a concatenated declaration on the right of a with generator", `
+<div style={with width <- "max-width: " <> "644px;", do: width}>Example</div>
+`, "max-width: 644px;", layout, '"max-width: "'],
       ["the source line of a declaration in a case branch", `
 <div style={case @mode do
   :wide -> "max-width: var(--size)"
