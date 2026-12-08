@@ -281,6 +281,7 @@ defmodule Barkpark.Plugins.Tasks.Web.BoardLive do
   def handle_params(params, uri, socket) do
     socket =
       socket
+      |> assign(:return_to, BarkparkWeb.Studio.ReturnTo.sanitize(params["return_to"]))
       |> assign(:list_path, ListLive.list_path(uri))
       |> assign(:group_by, parse_group(params["group"]))
       |> assign(:filters, parse_filters(params))

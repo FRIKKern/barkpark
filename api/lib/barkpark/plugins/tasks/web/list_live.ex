@@ -38,6 +38,7 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
   alias Barkpark.Tasks.Board
   alias BarkparkWeb.OpsOperatorGate
   alias BarkparkWeb.Studio.Desk.Navbar
+  alias BarkparkWeb.Studio.ReturnTo
 
   @dataset "production"
 
@@ -49,14 +50,19 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
   def list_path(board_uri) when is_binary(board_uri) do
     uri = URI.parse(board_uri)
     path = String.trim_trailing(uri.path || "/admin/projects", "/") <> "/list"
-    Navbar.keep_context(path, uri)
+    contextual_path(path, uri)
   end
 
   @doc "The board URL from its corresponding list, retaining Desk context."
   def board_path(list_uri, query \\ []) do
     uri = URI.parse(list_uri)
     path = uri.path |> String.trim_trailing("/") |> String.replace_suffix("/list", "")
-    path |> Navbar.keep_context(uri) |> append_query(query)
+    path |> contextual_path(uri) |> append_query(query)
+  end
+
+  defp contextual_path(path, uri) do
+    return_to = URI.decode_query(uri.query || "")["return_to"] |> ReturnTo.sanitize()
+    path |> ReturnTo.with_return_to(return_to) |> Navbar.keep_context(uri)
   end
 
   @impl true
@@ -81,7 +87,8 @@ defmodule Barkpark.Plugins.Tasks.Web.ListLive do
 
     socket =
       socket
-      |> assign(:path, Navbar.keep_context(path, uri))
+      |> assign(:path, contextual_path(path, uri))
+      |> assign(:return_to, ReturnTo.sanitize(params["return_to"]))
       |> assign(:board_path, board_path(uri))
 
     cond do

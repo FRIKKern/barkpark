@@ -15,7 +15,7 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.Content
-  alias BarkparkWeb.Studio.Desk.{Panes, PerspectivePicker}
+  alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.ReturnTo
   alias BarkparkWeb.Studio.StudioLive.Paths
   alias BarkparkWeb.StudioComponents.Nav
@@ -110,14 +110,17 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
 
   @doc "Carry the Desk context over a sibling page's own navigation."
   def keep_context(target, %URI{query: query}) when is_binary(query) do
-    context = query |> URI.decode_query() |> Map.take(~w(dataset perspective structure))
+    context =
+      query
+      |> URI.decode_query()
+      |> Map.take(~w(dataset perspective structure))
+      |> Map.filter(fn
+        {"perspective", value} -> value == "published"
+        {"structure", value} -> value == "desk"
+        {"dataset", _value} -> true
+      end)
 
-    if map_size(context) == 0 do
-      target
-    else
-      separator = if String.contains?(target, "?"), do: "&", else: "?"
-      target <> separator <> URI.encode_query(context)
-    end
+    if map_size(context) == 0, do: target, else: put_query(URI.parse(target), context)
   end
 
   def keep_context(target, _uri), do: target
@@ -154,7 +157,6 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
       assigns
       |> Map.put(:desk_tools?, assigns[:admin?] == true and is_binary(desk_base))
       |> Nav.top_menu_tabs()
-      |> Enum.map(&scope_projects(&1, assigns[:scope_prefix], published?))
       |> Enum.map(&view(&1, in_bar, assigns[:current_path]))
 
     on_tool? = on_vision? or Enum.any?(tabs, &(&1.desk_tool? and &1.active))
@@ -186,14 +188,6 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
      Enum.map(more, &with_context(&1, assigns, published?))}
   end
 
-  # Published opens the workspace's Projects console, which can return to this Desk.
-  defp scope_projects(%{path: "/admin/projects"} = tab, "/w/" <> _ = prefix, true) do
-    path = prefix <> tab.path
-    %{tab | path: path, active_when: path}
-  end
-
-  defp scope_projects(tab, _prefix, _published?), do: tab
-
   defp with_context(%{disabled: true} = tab, _assigns, _published?), do: tab
 
   defp with_context(tab, assigns, published?) do
@@ -207,52 +201,66 @@ defmodule BarkparkWeb.Studio.Desk.Navbar do
   end
 
   defp local_context(tab, uri, assigns, published?) do
+    context = link_context(uri.path, assigns, published?)
+
+    # Projects keeps the instance-wide board path. Its return link carries
+    # the Studio scope, as do Chat and Style's existing return links.
+    return_to =
+      if uri.path == "/admin/projects",
+        do: assigns[:current_path],
+        else: URI.decode_query(uri.query || "")["return_to"]
+
+    context =
+      case ReturnTo.sanitize(return_to) do
+        nil ->
+          context
+
+        path ->
+          source = URI.parse(path)
+          return_url = put_query(source, link_context(source.path, assigns, published?))
+          Map.put(context, "return_to", return_url)
+      end
+
+    if map_size(context) == 0, do: tab, else: %{tab | href: put_query(uri, context)}
+  end
+
+  defp link_context(path, assigns, published?) do
     prefix = assigns[:scope_prefix] || ""
     dataset = assigns.dataset
     desk_base = assigns[:desk_base]
 
     desk_link? =
-      is_binary(desk_base) and is_binary(uri.path) and
-        (uri.path == desk_base or String.starts_with?(uri.path, desk_base <> "/"))
+      is_binary(desk_base) and
+        (path == desk_base or String.starts_with?(path, desk_base <> "/"))
 
-    # These project-level routes have no dataset segment. Carry a selection
-    # other than the default so returning to Structure opens the same desk.
-    query =
-      if uri.path in [
-           prefix <> "/studio/settings",
-           prefix <> "/studio/chat",
-           prefix <> "/admin/projects"
-         ] and
-           dataset != Content.default_dataset() do
-        Map.put(URI.decode_query(uri.query || ""), "dataset", dataset)
-      end
-
-    query =
-      if published? do
-        (query || URI.decode_query(uri.query || ""))
-        |> Map.put("perspective", "published")
-        |> Map.replace_lazy("return_to", fn path ->
-          if ReturnTo.valid?(path), do: PerspectivePicker.href(path, :published), else: path
-        end)
-      else
-        query
-      end
+    project_page? =
+      path in [
+        prefix <> "/studio/settings",
+        prefix <> "/studio/chat",
+        prefix <> "/studio/connectors"
+      ]
 
     # Keep the return target across scoped sibling pages after an explicit
     # Desk visit, even when the browser has a saved Classic choice.
-    query =
-      if assigns[:desk_mode] == :explicit_desk and is_binary(desk_base) and
-           not desk_link? and String.starts_with?(uri.path || "", prefix <> "/") do
-        Map.put(query || URI.decode_query(uri.query || ""), "structure", "desk")
-      else
-        query
-      end
+    explicit_desk? =
+      assigns[:desk_mode] == :explicit_desk and is_binary(desk_base) and
+        not desk_link? and String.starts_with?(path, prefix <> "/")
 
-    if is_map(query) do
-      %{tab | href: URI.to_string(%{uri | query: URI.encode_query(query)})}
-    else
-      tab
-    end
+    for {key, value, keep?} <- [
+          {"dataset", dataset, project_page? and dataset != Content.default_dataset()},
+          {"perspective", "published", published?},
+          {"structure", "desk", explicit_desk?}
+        ],
+        keep?,
+        into: %{},
+        do: {key, value}
+  end
+
+  defp put_query(uri, context) when map_size(context) == 0, do: URI.to_string(uri)
+
+  defp put_query(uri, context) do
+    query = URI.decode_query(uri.query || "") |> Map.merge(context)
+    URI.to_string(%{uri | query: URI.encode_query(query)})
   end
 
   defp view(tab, in_bar, current_path) do

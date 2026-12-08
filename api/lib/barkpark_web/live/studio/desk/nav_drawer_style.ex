@@ -24,6 +24,9 @@ defmodule BarkparkWeb.Studio.Desk.NavDrawerStyle do
     ~H"""
     <style>
       .studio-bar.navbar .perspective-picker { box-sizing: border-box; display: inline-flex; align-items: center; height: 33px; padding: 0 5px 0 13px; border: 0; box-shadow: inset 0 0 0 1px var(--dk-nav-border); background: var(--dk-nav-bg); font: inherit; font-size: 13px; font-weight: 500; color: var(--dk-nav-fg); white-space: nowrap; cursor: pointer; }
+      @media (forced-colors: active) {
+        .studio-bar.navbar .perspective-picker { border: 1px solid ButtonBorder; }
+      }
       .studio-bar.navbar .perspective-picker:hover { background: var(--dk-nav-hover); }
       .studio-bar.navbar .perspective-picker > .dot { margin-right: 20px; }
       .studio-bar.navbar .perspective-picker > svg { flex: none; width: 21px; height: 21px; margin-left: 12px; color: var(--dk-icon-muted); }

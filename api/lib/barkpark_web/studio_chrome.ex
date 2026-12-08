@@ -130,14 +130,10 @@ defmodule BarkparkWeb.StudioChrome do
     BarkparkWeb.Studio.ApiTesterLive,
     BarkparkWeb.Studio.SearchLive,
     BarkparkWeb.Studio.SettingsLive,
+    BarkparkWeb.Studio.ConnectorsLive,
     BarkparkWeb.Studio.WebhooksLive,
     BarkparkWeb.Studio.AuditLive,
     BarkparkWeb.Studio.ChatLive
-  ]
-
-  @scoped_tasks_views [
-    Barkpark.Plugins.Tasks.Web.BoardLive,
-    Barkpark.Plugins.Tasks.Web.ListLive
   ]
 
   # `open_scope/2`'s single answer to every failed dataset pick — see the note
@@ -325,14 +321,10 @@ defmodule BarkparkWeb.StudioChrome do
   defp desk_chrome?(%{view: @studio_live}, %{"path" => ["graph", _id], "structure" => "desk"}),
     do: true
 
-  defp desk_chrome?(%{view: view}, %{"perspective" => "published"} = params)
-       when view in @scoped_tasks_views,
-       do: scope_prefix_from(params) != ""
-
   defp desk_chrome?(socket, _params), do: socket.view in @desk_nav_views
 
   defp assign_desk_nav(%{assigns: %{desk_chrome?: true} = assigns} = socket, params, uri) do
-    # Settings, Chat and Projects have project-level URLs. Use their URL's selected
+    # Settings, Chat and Connectors have project-level URLs. Use their URL's selected
     # dataset for navigation even when the view uses its own mount dataset.
     dataset = chrome_dataset(assigns[:api_token], params)
     desk_base = Navbar.desk_base(assigns, dataset)

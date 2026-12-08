@@ -203,39 +203,114 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
   end
 
   @tag :requires_plugins
-  test "Projects and All tasks keep the Published return to Desk", %{
+  test "Projects opens the instance-wide board in both perspectives and keeps the Desk return", %{
     conn: conn,
     prefix: prefix,
-    studio: studio
+    project: project
   } do
+    {:ok, _} = Tenancy.create_dataset(project, %{slug: "review", name: "Review"})
+    desk = prefix <> "/d/review/studio/_desk"
+
+    for query <- ["?perspective=published", ""] do
+      target = desk <> query
+      {:ok, _desk, html} = live(conn, target)
+
+      projects = href_for(html, "Projects")
+      assert URI.parse(projects).path == "/admin/projects"
+
+      {:ok, board, html} = live(conn, projects)
+      assert return_href(html) == target
+
+      html = render_click(board, "clear-filters", %{})
+      assert return_href(html) == target
+
+      [list_path] =
+        html
+        |> LazyHTML.from_document()
+        |> LazyHTML.query("[data-role=list-link]")
+        |> LazyHTML.attribute("href")
+
+      assert URI.parse(list_path).path == "/admin/projects/list"
+      {:ok, list, html} = live(conn, list_path)
+      assert return_href(html) == target
+
+      html = render_click(list, "toggle-no-parent", %{})
+      assert return_href(html) == target
+    end
+  end
+
+  for action <- ["filter", "clear", "actor"] do
+    test "Activity #{action} preserves the Published return to Desk with desk_default off",
+         %{conn: conn, studio: studio, workspace: workspace} do
+      refute DeskDefault.on?(workspace)
+      desk = studio <> "/_desk?perspective=published"
+      {:ok, _desk, html} = live(conn, desk)
+      activity = href_for(html, "Activity")
+      actor = Ecto.UUID.generate()
+
+      start = if unquote(action) == "clear", do: activity <> "&category=token", else: activity
+      {:ok, view, _html} = live(conn, start)
+
+      {html, filter} =
+        case unquote(action) do
+          "filter" ->
+            {view |> form("#audit-filter", filter: %{category: "token"}) |> render_submit(),
+             %{"category" => "token"}}
+
+          "clear" ->
+            {view |> element("button", "Clear filters") |> render_click(), %{}}
+
+          "actor" ->
+            {render_click(view, "actor", %{"id" => actor}), %{"actor" => actor}}
+        end
+
+      assert query(assert_patch(view)) ==
+               Map.merge(filter, %{"perspective" => "published", "structure" => "desk"})
+
+      assert href_for(html, "Structure") == desk
+      {:ok, back, _html} = live(conn, href_for(html, "Structure"))
+      assert has_element?(back, ".perspective-label", "Published")
+    end
+  end
+
+  @tag :requires_plugins
+  test "Chat returns through Settings to the Published Desk in review with desk_default off",
+       %{conn: conn, prefix: prefix, project: project, workspace: workspace} do
+    enable_chat()
+    refute DeskDefault.on?(workspace)
+    {:ok, _} = Tenancy.create_dataset(project, %{slug: "review", name: "Review"})
+    desk = prefix <> "/d/review/studio/_desk?perspective=published"
+
+    {:ok, _desk, html} = live(conn, desk)
+    settings = href_for(html, "Settings")
+    {:ok, _settings, html} = live(conn, settings)
+    {:ok, chat, html} = live(conn, href_for(html, "chat"))
+    assert return_href(html) == settings
+
+    html = chat |> element("aside a[data-phx-link=patch]", "New") |> render_click()
+    assert return_href(html) == settings
+
+    {:ok, _settings, html} = live(conn, return_href(html))
+    assert href_for(html, "Structure") == desk
+    {:ok, back, _html} = live(conn, href_for(html, "Structure"))
+    assert has_element?(back, ".perspective-label", "Published")
+  end
+
+  @tag :requires_plugins
+  test "an unknown perspective renders Drafts and stays out of Desk and Chat links",
+       %{conn: conn, prefix: prefix, studio: studio} do
+    enable_chat()
     desk = studio <> "/_desk"
-    {:ok, _desk, html} = live(conn, desk <> "?perspective=published")
+    {:ok, view, html} = live(conn, desk <> "?perspective=unknown")
+    assert has_element?(view, ".perspective-label", "Drafts")
+    refute Map.has_key?(query(href_for(html, "chat")), "perspective")
+    refute Map.has_key?(query(href_for(html, "Activity")), "perspective")
 
-    projects = href_for(html, "Projects")
-    assert URI.parse(projects).path == prefix <> "/admin/projects"
-
-    {:ok, board, html} = live(conn, projects)
-    assert href_for(html, "Structure") == desk <> "?perspective=published"
-
-    assert has_element?(
-             board,
-             ~s(.dk-nav a[aria-label="Vision"][href="#{desk}/_tools/vision?perspective=published"])
-           )
-
-    html = render_click(board, "clear-filters", %{})
-    assert href_for(html, "Structure") == desk <> "?perspective=published"
-
-    [list_path] =
-      html
-      |> LazyHTML.from_document()
-      |> LazyHTML.query("[data-role=list-link]")
-      |> LazyHTML.attribute("href")
-
-    {:ok, list, html} = live(conn, list_path)
-    assert href_for(html, "Structure") == desk <> "?perspective=published"
-
-    html = render_click(list, "toggle-no-parent", %{})
-    assert href_for(html, "Structure") == desk <> "?perspective=published"
+    for path <- [prefix <> "/studio/chat", "/studio/chat"] do
+      {:ok, chat, _html} = live(conn, path <> "?perspective=unknown")
+      chat |> element("aside a[data-phx-link=patch]", "New") |> render_click()
+      refute Map.has_key?(query(assert_patch(chat)), "perspective")
+    end
   end
 
   test "project-level Settings links preserve a non-default Desk dataset",
@@ -256,6 +331,21 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
     {:ok, _settings, html} = live(conn, settings)
     assert href_for(html, "Structure") == desk <> "?perspective=published"
     assert URI.parse(href_for(html, "Media")).path == prefix <> "/d/review/studio/media"
+  end
+
+  test "Connectors and Style links can return to the Published Desk in review",
+       %{conn: conn, prefix: prefix, project: project} do
+    {:ok, _} = Tenancy.create_dataset(project, %{slug: "review", name: "Review"})
+    desk = prefix <> "/d/review/studio/_desk?perspective=published"
+    {:ok, _desk, html} = live(conn, desk)
+
+    connectors = href_for(html, "Connectors")
+    {:ok, _connectors, html} = live(conn, connectors)
+    assert href_for(html, "Structure") == desk
+
+    {:ok, _style, html} = live(conn, href_for(html, "Style"))
+    {:ok, _connectors, html} = live(conn, return_href(html))
+    assert href_for(html, "Structure") == desk
   end
 
   test "Desk tools mount only in an enabled workspace while ordinary disabled tabs explain why",
@@ -357,4 +447,14 @@ defmodule BarkparkWeb.Studio.DeskSharedNavbarTest do
   end
 
   defp text(element), do: element |> LazyHTML.text() |> String.trim()
+
+  defp query(href), do: URI.decode_query(URI.parse(href).query || "")
+
+  defp return_href(html) do
+    html
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query(~s([data-test-id="return-to-scope"]))
+    |> LazyHTML.attribute("href")
+    |> List.first()
+  end
 end

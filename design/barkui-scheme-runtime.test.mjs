@@ -122,11 +122,12 @@ document.getElementById("out").textContent = JSON.stringify({ systemDark: matchM
 </script></body></html>`;
 }
 
-function dumpDom(chrome, file, systemDark, preferredContrast = 2) {
+function dumpDom(chrome, file, systemDark, preferredContrast = 2, forcedColors = false) {
   const dir = mkdtempSync(join(tmpdir(), "barkui-scheme-"));
   const args = [
     "--headless=new", "--disable-gpu", "--no-sandbox", "--no-first-run", "--no-default-browser-check",
     `--user-data-dir=${dir}`, `--blink-settings=preferredColorScheme=${systemDark ? 0 : 1},preferredContrast=${preferredContrast}`,
+    ...(forcedColors ? ["--force-high-contrast"] : []),
     "--dump-dom", pathToFileURL(file).href,
   ];
   return new Promise((resolve, reject) => {
@@ -258,7 +259,7 @@ test("BarkUI sheet: surfaces and depth nest inside skin, scheme and each other",
   }
 });
 
-test("Desk perspective pickers use the base input boundary at 3:1 or higher", { skip }, async () => {
+test("Desk perspective pickers have a contrasting boundary in normal and forced colors", { skip }, async () => {
   assert.ok(chrome, "no Chrome found under CI: install google-chrome or set BARKUI_CHROME");
   const styles = ["navbar_style", "nav_drawer_style"].map((name) => {
     const source = readFileSync(join(REPO, `api/lib/barkpark_web/live/studio/desk/${name}.ex`), "utf8");
@@ -291,10 +292,13 @@ const rows = [...document.querySelectorAll(".studio-bar")].flatMap(bar => {
     const outline = /^(.+) 0px 0px 0px 1px inset$/.exec(css.boxShadow)?.[1];
     const navbar = getComputedStyle(bar);
     return { label: label + " " + perspective, outline, token: navbar.borderBottomColor,
+      border: css.borderTopColor, borderWidth: parseFloat(css.borderTopWidth),
+      borderStyle: css.borderTopStyle, background: css.backgroundColor,
       outer: rgb(navbar.backgroundColor), inner: rgb(css.backgroundColor), edge: outline && rgb(outline) };
   });
 });
 document.getElementById("out").textContent = JSON.stringify({
+  forcedColors: matchMedia("(forced-colors: active)").matches,
   more: matchMedia("(prefers-contrast: more)").matches,
   normal: matchMedia("(prefers-contrast: no-preference)").matches,
   rows
@@ -306,6 +310,7 @@ document.getElementById("out").textContent = JSON.stringify({
     writeFileSync(file, html);
     for (const [preferredContrast, more] of [[2, false], [0, true]]) {
       const result = await dumpDom(chrome, file, false, preferredContrast);
+      assert.equal(result.forcedColors, false);
       assert.equal(result.more, more, "Chrome did not apply the requested contrast preference");
       assert.equal(result.normal, !more, "Chrome did not apply the requested contrast preference");
       assert.equal(result.rows.length, 20);
@@ -315,6 +320,15 @@ document.getElementById("out").textContent = JSON.stringify({
         assert.ok(ratio >= 3, `${label} outline contrast is ${ratio.toFixed(2)}:1`);
         assert.equal(outline, token, `${label} outline must use --bark-base-input`);
       }
+    }
+
+    const forced = await dumpDom(chrome, file, false, 2, true);
+    assert.equal(forced.forcedColors, true, "Chrome did not activate forced colors");
+    assert.equal(forced.rows.length, 20);
+    for (const { label, border, borderWidth, borderStyle, background } of forced.rows) {
+      assert.ok(borderWidth >= 1 && borderStyle === "solid", `${label} needs a solid border in forced colors`);
+      assert.notEqual(border, "rgba(0, 0, 0, 0)", label);
+      assert.notEqual(border, background, label);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
