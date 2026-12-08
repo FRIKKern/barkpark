@@ -59,6 +59,9 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
   const HTML_SPACE = /[ \t\r\n\f]/;
   const TAG_NAME_END = /[ \t\r\n\f/>]/;
   const ATTRIBUTE_BOUNDARY = /[ \t\r\n\f=<>/"'{]/;
+  const ELIXIR_SIGIL = /~([a-z]|[A-Z][A-Z0-9]*)("""|'''|[([{</|"'])/y;
+  const SIGIL_CLOSERS = new Map([["(", ")"], ["[", "]"], ["{", "}"], ["<", ">"]]);
+  const ELIXIR_CHAR = /(?<![\p{ID_Continue}@])\?\\?./suy;
   const isQuote = (char) => char === '"' || char === "'";
 
   function decodeCssName(name) {
@@ -167,26 +170,93 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
       return end === -1 ? source.length : end + close.length;
     }
 
-    function quotedEnd(start) {
-      for (let i = start + 1; i < source.length; i++) {
-        if (source[i] === source[start]) return i;
-        if (source[i] === "\\") i++;
-      }
-      return source.length;
+    function htmlQuotedEnd(start) {
+      const end = source.indexOf(source[start], start + 1);
+      return end === -1 ? source.length : end;
     }
 
-    function expressionEnd(start) {
+    function elixirQuotedEnd(start, delimiter, interpolates, literals) {
+      const close = SIGIL_CLOSERS.get(delimiter) ?? delimiter;
+      const interpolations = literals && [];
+      let i = start;
+      for (; i < source.length; i++) {
+        if (source.startsWith(close, i) &&
+            (close.length === 1 || /^[ \t]*$/.test(source.slice(source.lastIndexOf("\n", i - 1) + 1, i)))) {
+          break;
+        }
+        if (source[i] === "\\") {
+          i++;
+        } else if (interpolates && source.startsWith("#{", i)) {
+          const nested = literals && [];
+          const end = expressionEnd(i + 1, nested);
+          interpolations?.push({ start: i, end, literals: nested });
+          i = end - 1;
+        }
+      }
+      literals?.push({ start, end: Math.min(i, source.length), interpolations });
+      return Math.min(i + close.length, source.length);
+    }
+
+    function expressionEnd(start, literals) {
       let depth = 1;
       for (let i = start + 1; i < source.length; i++) {
         const char = source[i];
-        if (isQuote(char)) i = quotedEnd(i);
-        else if (char === "{") depth++;
-        else if (char === "}") {
+        if (isQuote(char)) {
+          const triple = char.repeat(3);
+          const delimiter = source.startsWith(triple, i) ? triple : char;
+          i = elixirQuotedEnd(i + delimiter.length, delimiter, true, literals) - 1;
+        } else if (char === "~") {
+          ELIXIR_SIGIL.lastIndex = i;
+          const sigil = ELIXIR_SIGIL.exec(source);
+          if (sigil) i = elixirQuotedEnd(i + sigil[0].length, sigil[2], /[a-z]/.test(sigil[1]), literals) - 1;
+        } else if (char === "?") {
+          ELIXIR_CHAR.lastIndex = i;
+          if (ELIXIR_CHAR.test(source)) i = ELIXIR_CHAR.lastIndex - 1;
+        } else if (char === "#") {
+          const end = source.indexOf("\n", i + 1);
+          if (end === -1) return source.length;
+          i = end;
+        } else if (char === "{") {
+          depth++;
+        } else if (char === "}") {
           depth--;
           if (depth === 0) return i + 1;
         }
       }
       return source.length;
+    }
+
+    function blankStyleLiteral(start, end, interpolations) {
+      // Treat each interpolation as one opaque CSS value. Elixir quotes and
+      // comment markers inside it cannot change the surrounding CSS context.
+      let css = "", cursor = start;
+      for (const span of interpolations) {
+        css += source.slice(cursor, span.start) + "x".padEnd(span.end - span.start);
+        cursor = span.end;
+      }
+      const blanked = blankTypeCss(css + source.slice(cursor, end));
+
+      let result = "";
+      cursor = start;
+      for (const span of interpolations) {
+        result += blanked.slice(cursor - start, span.start - start);
+        // If the placeholder was blanked, preserve the original line breaks.
+        // Otherwise visit the literals inside the interpolation on their own.
+        result += blanked[span.start - start] === "x"
+          ? blankStyleExpression(span.start, span.end, span.literals)
+          : typeBlank(source.slice(span.start, span.end));
+        cursor = span.end;
+      }
+      return result + blanked.slice(cursor - start);
+    }
+
+    function blankStyleExpression(start, end, literals) {
+      let result = "", cursor = start;
+      for (const literal of literals) {
+        result += source.slice(cursor, literal.start) + blankStyleLiteral(literal.start, literal.end, literal.interpolations);
+        cursor = literal.end;
+      }
+      return result + source.slice(cursor, end);
     }
 
     function eexEnd(start, blankComment) {
@@ -213,7 +283,7 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
 
         selfClosing = char === "/";
         if (char === "{") i = expressionEnd(i);
-        else if (isQuote(char)) i = quotedEnd(i) + 1;
+        else if (isQuote(char)) i = htmlQuotedEnd(i) + 1;
         else if (ATTRIBUTE_BOUNDARY.test(char)) i++;
         else {
           const nameStart = i++;
@@ -222,13 +292,17 @@ console.log("\ndesign/check.mjs — Part O: hand-stamped type/measure literal ra
           i = skipSpace(i);
           if (source[i] !== "=") continue;
           i = skipSpace(i + 1);
-          if (!isQuote(source[i])) continue;
-
-          const end = quotedEnd(i);
-          if (source.slice(nameStart, nameEnd).toLowerCase() === "style") {
-            replace(i + 1, end, blankTypeCss(source.slice(i + 1, end)));
+          const isStyle = source.slice(nameStart, nameEnd).toLowerCase() === "style";
+          if (source[i] === "{") {
+            const literals = isStyle ? [] : undefined;
+            const end = expressionEnd(i, literals);
+            if (literals?.length) replace(i, end, blankStyleExpression(i, end, literals));
+            i = end;
+          } else if (isQuote(source[i])) {
+            const end = htmlQuotedEnd(i);
+            if (isStyle) replace(i + 1, end, blankTypeCss(source.slice(i + 1, end)));
+            i = end + 1;
           }
-          i = end + 1;
         }
       }
       return { end: source.length, selfClosing };

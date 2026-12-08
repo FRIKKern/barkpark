@@ -403,6 +403,46 @@ export async function selftest() {
       ["a declaration after a CSS comment in an inline style", `
 <div style="/* font-size: 13px; */ max-width: 644px;">Example</div>
 `, "max-width: 644px;", layout],
+      ["a CSS comment before the colon in a HEEx style expression", `
+<div style={"max-width/**/: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a declaration after a CSS comment in a HEEx style expression", `
+<div style={"/* font-size: 13px; */ max-width: 644px;"}>Example</div>
+`, "max-width: 644px;", layout],
+      ["an inline style after an escaped brace in a sigil", String.raw`
+<div data-note={~s(\{)} style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["an inline style after a backslash in a quoted HTML attribute", String.raw`
+<div data-a="foo\" style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["an inline style after character literals, a line comment, and a predicate", String.raw`
+<div data-note={{?\{, ?\}, ?\", ?#, ?}, # an ignored } and "
+                 @active?}} style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["an inline style after raw and interpolated sigils", `
+<div data-note={{~S|#{ {|, ~s[#{inspect({"]", "{"})}], ~C<"{>, ~R/{/, ~w'{', ~s{{}, ~s"{"}}
+     style="max-width/**/: 644px;">Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["CSS comments in multiple literals in a HEEx style expression", `
+<div style={if @wide?, do: ~s(max-width/**/: 644px;),
+                  else: '/* line-height: 1.25; */'}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a multiline CSS comment through HEEx string interpolation", `
+<div style={"/* #{elem({byte_size("*/"), byte_size("{")}, 0)}
+   font-size: 13px; */ max-width/**/: 644px;"}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["CSS comments in a style heredoc and in a literal inside its interpolation", `
+<div style={"""
+  /* font-size: 13px; */
+  #{"/* line-height: 1.25; */ max-width/**/: 644px;"}
+  """}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
+      ["a CSS comment in a raw sigil heredoc", `
+<div style={~S'''
+  /* #{ font-size: 13px; */
+  max-width/**/: 644px;
+  '''}>Example</div>
+`, "max-width : 644px;", layout, "max-width/**/: 644px;"],
       ["a multiline CSS comment in a single-quoted style attribute", `
 <div style='/* font-size: 13px;
   a second comment line */ max-width: 644px;'>Example</div>
