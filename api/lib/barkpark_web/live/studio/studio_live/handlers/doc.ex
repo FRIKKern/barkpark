@@ -386,7 +386,7 @@ defmodule BarkparkWeb.Studio.StudioLive.Handlers.Doc do
            |> assign(show_unpublish_guard: false, unpublish_refs: [])
            |> put_flash(:error, Content.Errors.to_envelope({:error, reason}).message)}
 
-        _ ->
+        :ok ->
           force? = not disconnect? and confirms_referenced_unpublish?(socket)
 
           socket

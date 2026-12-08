@@ -425,7 +425,8 @@ defmodule BarkparkWeb.Studio.Caps do
         []
       end
 
-    desk = desk_scope(assigns)
+    # Desk admits workspace seats. Classic Studio has its own grant gates.
+    desk = unless assigns[:desk_seat_only?], do: desk_scope(assigns)
     grants = if is_map(desk), do: active_grants(assigns), else: []
 
     # ONE load per principal, ONE decision per principal, made by the chokepoint
@@ -876,7 +877,8 @@ defmodule BarkparkWeb.Studio.Caps do
   @spec reader_write_allowed?(String.t(), map(), map()) :: boolean
   def reader_write_allowed?(event, params, assigns)
       when event in ~w(autosave save publish) and is_map(assigns) do
-    with false <- readonly_posture?(assigns),
+    with false <- assigns[:desk_seat_only?] == true,
+         false <- readonly_posture?(assigns),
          false <- restricted?(assigns),
          true <- has_principal?(assigns),
          type when is_binary(type) <- Map.get(assigns, :editor_type),
@@ -995,6 +997,7 @@ defmodule BarkparkWeb.Studio.Caps do
     cond do
       readonly_posture?(assigns) -> false
       Map.get(caps, :write) == true -> true
+      assigns[:desk_seat_only?] -> false
       restricted?(assigns) -> false
       has_principal?(assigns) -> false
       true -> true

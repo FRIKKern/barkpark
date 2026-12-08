@@ -106,7 +106,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
 
     # The active document is edited by the Studio's own editor, so this page
     # mounts as the Studio does: the same state, capability gate and quota gate.
-    {:ok, socket} = EditorHost.mount(params, session, socket)
+    {:ok, socket} = EditorHost.mount(params, session, assign(socket, :desk_seat_only?, true))
 
     socket =
       socket
@@ -173,6 +173,7 @@ defmodule BarkparkWeb.Studio.DeskLive do
       socket
       |> assign(caps: caps, shares_admin?: Caps.admin?(socket), scope: fresh_scope(socket))
       |> then(&assign(&1, :desk_publish?, publish_allowed?(&1.assigns)))
+      |> VisionListen.recheck_seat()
 
     socket =
       case fresh_viewer(socket, "desk seat change") do
@@ -183,7 +184,6 @@ defmodule BarkparkWeb.Studio.DeskLive do
     if caps != previous_caps or socket.assigns[:desk_viewer] != previous_viewer or
          socket.assigns[:desk_publish?] != previous_publish? do
       socket
-      |> VisionListen.seat_changed()
       |> assign(
         desk_bulk: %{},
         desk_bulk_confirm: nil,

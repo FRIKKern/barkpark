@@ -115,8 +115,56 @@ defmodule Barkpark.Tasks.Internal do
         admitted_fenced_content_write(doc, observed_rev, new_content, new_rev)
       end)
 
+  @doc "Run a Desk task action with field locks and announce its writes after commit."
+  def with_desk_field_locks(fun) when is_function(fun, 0) do
+    Process.put({__MODULE__, :desk_task_broadcasts}, [])
+
+    try do
+      transaction =
+        Repo.transaction(fn ->
+          case fun.() do
+            {:error, {:read_only_fields, _} = reason} -> Repo.rollback(reason)
+            result -> result
+          end
+        end)
+
+      case transaction do
+        {:ok, result} ->
+          {__MODULE__, :desk_task_broadcasts}
+          |> Process.get()
+          |> Enum.reverse()
+          |> Enum.each(&emit_committed_broadcasts/1)
+
+          result
+
+        {:error, reason} ->
+          {:error, reason}
+      end
+    after
+      Process.delete({__MODULE__, :desk_task_broadcasts})
+    end
+  end
+
+  defp check_desk_fields!(doc, new_content) do
+    if Process.get({__MODULE__, :desk_task_broadcasts}) do
+      opts = [
+        desk_field_locks: true,
+        workspace_id: doc.workspace_id || :shared_only,
+        project_id: doc.project_id
+      ]
+
+      attrs = %{"content" => new_content}
+
+      case Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts) do
+        :ok -> :ok
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end
+  end
+
   defp admitted_fenced_content_write(%Document{} = doc, observed_rev, new_content, new_rev) do
     new_content = resync_brief_on_mirrored_change(doc, new_content)
+    check_desk_fields!(doc, new_content)
     # Postgres stores no NUL: a 422 naming the path, not a 500.
     :ok = Barkpark.Content.NulByte.refuse!(:content, new_content)
 
@@ -1206,6 +1254,17 @@ defmodule Barkpark.Tasks.Internal do
   end
 
   def emit_broadcasts(broadcasts) when is_list(broadcasts) do
+    case Process.get({__MODULE__, :desk_task_broadcasts}) do
+      nil ->
+        emit_committed_broadcasts(broadcasts)
+
+      queued ->
+        Process.put({__MODULE__, :desk_task_broadcasts}, [broadcasts | queued])
+        :ok
+    end
+  end
+
+  defp emit_committed_broadcasts(broadcasts) do
     Enum.each(broadcasts, fn %{doc: doc, kind: kind, event_id: eid, previous_rev: prev} ->
       Content.broadcast_document_mutation(doc, kind, event_id: eid, previous_rev: prev)
     end)

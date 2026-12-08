@@ -11,6 +11,7 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
 
   alias Barkpark.Auth
   alias Barkpark.Content.Broadcast
+  alias Barkpark.Repo
   alias Barkpark.Tenancy
   alias Barkpark.TenancyFixtures
   alias BarkparkWeb.Studio.Desk.VisionListen
@@ -166,6 +167,63 @@ defmodule BarkparkWeb.Studio.DeskVisionListenTest do
     )
 
     refute_push_event(view, @event, %{kind: "mutation"}, 300)
+  end
+
+  test "a lost seat cannot start Listen or receive another mutation", c do
+    {view, token} = token_view(c)
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+
+    pid = stream_pid(view)
+    monitor = Process.monitor(pid)
+
+    # A lost seat notification must not be required for the stream to stop.
+    c.ws.id |> then(&Tenancy.Auth.membership(token, &1)) |> Repo.delete!()
+
+    TenancyFixtures.create_document_in!(
+      c.ws,
+      c.proj,
+      "post",
+      %{"doc_id" => probe(c), "title" => "Cut seat"},
+      @dataset
+    )
+
+    assert_push_event(view, @event, %{kind: "stopped"}, 2_000)
+    refute_push_event(view, @event, %{kind: "mutation"}, 100)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 2_000
+
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "error"})
+    assert stream_pid(view) == nil
+  end
+
+  test "an admin to owner role change stops Listen even with identical caps", c do
+    {view, token} = token_view(c)
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+
+    pid = stream_pid(view)
+    monitor = Process.monitor(pid)
+    caps = :sys.get_state(view.pid).socket.assigns.caps
+
+    {:ok, _} =
+      Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: token.id}, "owner")
+
+    assert_push_event(view, @event, %{kind: "stopped"}, 2_000)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, _}, 2_000
+    assert :sys.get_state(view.pid).socket.assigns.caps == caps
+
+    listen(view, %{"type" => "post", "qs" => "perspective=drafts"})
+    assert_push_event(view, @event, %{kind: "open"})
+    assert is_pid(stream_pid(view))
+  end
+
+  defp token_view(c) do
+    raw = "dvl-seat-" <> Ecto.UUID.generate()
+    {:ok, token} = Auth.create_token(raw, "dvl", @dataset, ~w(read write admin), c.ws.id)
+    conn = Plug.Test.init_test_session(scoped_conn(), %{"api_token" => raw})
+    {:ok, view, _html} = live(conn, c.vision)
+    {view, token}
   end
 
   test "workspace B's changes never reach A, even on A's own topic", c do

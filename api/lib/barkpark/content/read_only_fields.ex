@@ -36,8 +36,8 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   WHAT IT DOES NOT COVER. Plugin code that writes through `Content` directly
   (the ticket thread, form ingestion) never reaches these doors, so the server
-  keeps setting the fields it owns. Only top-level `content` keys are checked;
-  `readOnly` inside an object field's own `fields` is not.
+  keeps setting the fields it owns. API checks cover top-level fields. Desk
+  checks also walk nested fields in stored objects and array members.
   """
 
   alias Barkpark.Content
@@ -45,6 +45,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
   alias Barkpark.Content.Document
   alias Barkpark.Content.Envelope
   alias Barkpark.Content.FieldVisibility
+  alias Barkpark.Content.Forms
 
   @doc """
   `:ok`, or `{:error, {:read_only_fields, names}}` naming every readOnly field
@@ -73,7 +74,7 @@ defmodule Barkpark.Content.ReadOnlyFields do
   @doc "Check a Desk write against the stored record before it reaches the writer."
   def check_desk(type, previous, attrs, dataset, opts) do
     with true <- opts[:desk_field_locks],
-         [_ | _] = rules <- read_only_rules(type, dataset, opts) do
+         [_ | _] = fields <- schema_fields(type, dataset, opts) do
       previous = previous || published_base(type, attrs["doc_id"], dataset, opts)
       {base, row} = as_read(previous)
       base = with_title(base, Map.get(previous, :title, base["title"]))
@@ -81,7 +82,10 @@ defmodule Barkpark.Content.ReadOnlyFields do
       merged =
         with_title(Map.get(attrs, "content", base) || %{}, Map.get(attrs, "title", base["title"]))
 
-      check_changes(rules, base, Map.merge(row, base), merged)
+      fields
+      |> desk_changes(base, merged, {base, Map.merge(row, base)}, [])
+      |> Enum.uniq()
+      |> result()
     else
       _ -> :ok
     end
@@ -90,11 +94,112 @@ defmodule Barkpark.Content.ReadOnlyFields do
   defp check_changes(rules, base, row, merged) do
     names = for {name, rule} <- rules, locked?(rule, base) or locked?(rule, row), do: name
 
-    case Enum.filter(names, &(Map.get(base, &1) != Map.get(merged, &1))) do
-      [] -> :ok
-      changed -> {:error, {:read_only_fields, changed}}
+    names |> Enum.filter(&(Map.get(base, &1) != Map.get(merged, &1))) |> result()
+  end
+
+  defp result([]), do: :ok
+  defp result(changed), do: {:error, {:read_only_fields, changed}}
+
+  defp desk_changes(_fields, same, same, _root, _path), do: []
+
+  defp desk_changes(fields, before, after_write, root, path) do
+    before = map_or_empty(before)
+    after_write = map_or_empty(after_write)
+
+    Enum.flat_map(fields, fn field ->
+      case field_name(field) do
+        name when is_binary(name) ->
+          field_changes(field, before[name], after_write[name], before, root, [name | path])
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  defp field_changes(_field, same, same, _parent, _root, _path), do: []
+
+  defp field_changes(field, before, after_write, parent, {base, row} = root, path) do
+    rule = read_only_rule(field)
+
+    if locked?(rule, base, parent) or locked?(rule, row, parent) do
+      [path |> Enum.reverse() |> Enum.join(".")]
+    else
+      child_changes(field, before, after_write, root, path)
     end
   end
+
+  defp child_changes(%{"type" => "arrayOf", "of" => members}, before, after_write, root, path) do
+    compare_members(members, before, after_write, root, path)
+  end
+
+  defp child_changes(%{"fields" => fields}, before, after_write, root, path)
+       when is_list(fields) do
+    desk_changes(fields, before, after_write, root, path)
+  end
+
+  defp child_changes(_field, _before, _after_write, _root, _path), do: []
+
+  # A keyed item can move without changing its fields. Keep duplicate keys in
+  # separate occurrences and compare unkeyed legacy items by position.
+  defp compare_members(members, before, after_write, root, path) do
+    before = indexed_members(before)
+    after_write = indexed_members(after_write)
+
+    (Map.keys(before) ++ Map.keys(after_write))
+    |> Enum.uniq()
+    |> Enum.flat_map(fn key ->
+      old = Map.get(before, key, [])
+      new = Map.get(after_write, key, [])
+
+      Enum.zip(
+        old ++ List.duplicate(nil, max(length(new) - length(old), 0)),
+        new ++ List.duplicate(nil, max(length(old) - length(new), 0))
+      )
+      |> Enum.flat_map(fn {a, b} ->
+        members
+        |> member_fields(a || b)
+        |> Enum.flat_map(&field_changes(&1, a, b, map_or_empty(a), root, path))
+      end)
+    end)
+  end
+
+  defp indexed_members(items) when is_list(items) do
+    items
+    |> Enum.with_index()
+    |> Enum.group_by(
+      fn {item, index} ->
+        case item do
+          %{"_key" => key} when is_binary(key) -> {key, item["_type"]}
+          _ -> {index, map_or_empty(item)["_type"]}
+        end
+      end,
+      &elem(&1, 0)
+    )
+  end
+
+  defp indexed_members(_), do: %{}
+
+  defp member_fields(%{} = member, _item), do: [member]
+  defp member_fields([%{} = member], _item), do: [member]
+
+  defp member_fields(members, item) when is_list(members) do
+    case Forms.member_for(members, map_or_empty(item)["_type"]) do
+      %{} = member -> [member]
+      nil -> Enum.filter(members, &is_map/1)
+    end
+  end
+
+  defp member_fields(_, _), do: []
+
+  defp map_or_empty(%{} = map), do: map
+  defp map_or_empty(_), do: %{}
+
+  defp locked?(nil, _doc, _parent), do: false
+  defp locked?(true, _doc, _parent), do: true
+
+  defp locked?(predicate, doc, parent),
+    do: FieldVisibility.visible?(%{"visibleWhen" => predicate}, doc, parent)
 
   defp with_title(fields, title), do: Map.put(fields, "title", title)
 
@@ -125,22 +230,23 @@ defmodule Barkpark.Content.ReadOnlyFields do
 
   # `{name, true | predicate}` for every top-level field `type`'s schema marks
   # readOnly, unconditionally or by a condition.
-  defp read_only_rules(type, dataset, opts) when is_binary(type) do
-    case Content.resolve_schema(type, dataset, opts) do
-      {:ok, %{fields: fields}} when is_list(fields) ->
-        for f when is_map(f) <- fields,
-            rule = read_only_rule(f),
-            rule != nil,
-            name = field_name(f),
-            is_binary(name),
-            do: {name, rule}
+  defp read_only_rules(type, dataset, opts) do
+    for f when is_map(f) <- schema_fields(type, dataset, opts),
+        rule = read_only_rule(f),
+        rule != nil,
+        name = field_name(f),
+        is_binary(name),
+        do: {name, rule}
+  end
 
-      _ ->
-        []
+  defp schema_fields(type, dataset, opts) when is_binary(type) do
+    case Content.resolve_schema(type, dataset, opts) do
+      {:ok, %{fields: fields}} when is_list(fields) -> fields
+      _ -> []
     end
   end
 
-  defp read_only_rules(_type, _dataset, _opts), do: []
+  defp schema_fields(_type, _dataset, _opts), do: []
 
   defp read_only_rule(f) do
     case Map.get(f, "readOnly", Map.get(f, :readOnly)) do
@@ -164,5 +270,6 @@ defmodule Barkpark.Content.ReadOnlyFields do
   defp locked?(true, _base), do: true
   defp locked?(predicate, base), do: FieldVisibility.visible?(%{"visibleWhen" => predicate}, base)
 
-  defp field_name(f), do: Map.get(f, "name") || Map.get(f, :name)
+  defp field_name(%{} = f), do: Map.get(f, "name") || Map.get(f, :name)
+  defp field_name(_), do: nil
 end

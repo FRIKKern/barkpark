@@ -36,30 +36,22 @@ defmodule Barkpark.Content.Query.StructuralReferences do
           )
       )
 
-    # A custom block's declared reference field can also hold a bare id. Its
-    # discriminator narrows this probe, and the schema check confirms the field.
-    additional =
+    # This pass includes bare ids nested at least two levels deep, even
+    # without a type discriminator. Edges confirms each match against its
+    # schema. The scalar scan already covers top-level reference fields.
+    bare_ids =
       where(
         scoped,
         [d],
         fragment(
-          ~S"""
-          jsonb_path_exists(?, 'strict $.** \? (
-            (@.type == "wikilink" && (
-              @.doc_id == $ids[*] || @.attrs.docId == $ids[*] ||
-              @.attrs.doc_id == $ids[*] || @.attrs.target == $ids[*]
-            )) ||
-            ((exists(@._type) || exists(@.type)) &&
-              exists(@.keyvalue() \? (@.value == $ids[*])))
-          )', jsonb_build_object('ids', ?::text[]))
-          """,
+          ~S"jsonb_path_exists(?, 'strict $.**{2 to last} \? (@ == $ids[*])', jsonb_build_object('ids', ?::text[]))",
           d.content,
           type(^ids, {:array, :string})
         )
       )
 
     indexed
-    |> union(^additional)
+    |> union(^bare_ids)
     |> Repo.all()
   end
 end

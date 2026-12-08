@@ -2,6 +2,7 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
   @moduledoc false
   use BarkparkWeb.ConnCase, async: false
 
+  import Barkpark.AccessFixtures
   import Phoenix.LiveViewTest
 
   alias Barkpark.Accounts
@@ -204,6 +205,155 @@ defmodule BarkparkWeb.Studio.DeskSeatCutTest do
 
     assert draft(c).rev == before.rev
     refute has_element?(view, ~s(button[phx-click="shares-open"]))
+  end
+
+  test "a document grant cannot write another Desk document", c do
+    view = with_document_grant(c)
+    before = draft(c)
+    params = Map.merge(EditorPost.marks(view), %{"doc" => %{"bio" => "Changed"}})
+
+    assert render_hook(view, "autosave", params) =~ "have access to do that"
+    assert draft(c).rev == before.rev
+  end
+
+  test "a document grant cannot unredact another Desk document", c do
+    view = with_document_grant(c)
+    assert render(view) =~ "Draft biography"
+    refute render(view) =~ @secret
+    assert has_element?(view, "#dk-readonly-fields[disabled]")
+  end
+
+  for event <- ~w(save autosave publish) do
+    test "Desk refuses #{event} on a readerWrites schema", c do
+      {:ok, schema} = Content.resolve_schema(c.type, @dataset, c.scope)
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => c.type,
+            "title" => schema.title,
+            "visibility" => "public",
+            "fields" => schema.fields,
+            "readerWrites" => %{"patchFields" => ~w(title bio email fixed)}
+          },
+          @dataset,
+          c.scope
+        )
+
+      original = draft(c)
+      {:ok, published} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+      {:ok, before} =
+        Content.upsert_document(
+          c.type,
+          %{
+            "doc_id" => c.id,
+            "title" => original.title,
+            "content" => %{original.content | "bio" => "Different draft"}
+          },
+          @dataset,
+          c.scope
+        )
+
+      change_role(c, "reader")
+      {:ok, view, _} = live(c.conn, c.at)
+      render_async(view, 5_000)
+
+      event = unquote(event)
+      form = %{"bio" => "Changed"}
+      params = Map.merge(EditorPost.marks(view), %{"doc" => form})
+
+      # Save checks the held form. Supply an allowed edit so the assertion
+      # exercises the seat policy before any handler-specific refusal.
+      socket = :sys.get_state(view.pid).socket
+
+      socket =
+        if event == "save", do: Phoenix.Component.assign(socket, :editor_form, form), else: socket
+
+      gate = Enum.find(socket.private.lifecycle.handle_event, &(&1.id == :studio_caps_gate))
+      assert {:halt, _} = gate.function.(event, params, socket)
+
+      assert render_hook(view, event, params) =~ "have access to do that"
+      assert draft(c).rev == before.rev
+      assert {:ok, %{rev: rev}} = Content.get_document(c.id, c.type, @dataset, c.scope)
+      assert rev == published.rev
+    end
+  end
+
+  for {open_dialog, event} <- [
+        {"delete-doc", "confirm-delete"},
+        {"unpublish", "confirm-unpublish"}
+      ] do
+    test "Desk refuses #{event} when disconnecting would remove a nested protected reference",
+         c do
+      {:ok, schema} = Content.resolve_schema(c.type, @dataset, c.scope)
+
+      locked_reference = %{
+        "name" => "link",
+        "type" => "object",
+        "fields" => [
+          %{"name" => "target", "type" => "reference", "refType" => c.type, "readOnly" => true}
+        ]
+      }
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => c.type,
+            "title" => schema.title,
+            "visibility" => "public",
+            "fields" => schema.fields ++ [locked_reference]
+          },
+          @dataset,
+          c.scope
+        )
+
+      {:ok, _} = Content.publish_document(c.id, c.type, @dataset, c.scope)
+
+      {:ok, source} =
+        Content.upsert_document(
+          c.type,
+          %{
+            "doc_id" => c.id <> "-ref",
+            "title" => "Reference source",
+            "content" => %{"link" => %{"target" => c.id}}
+          },
+          @dataset,
+          c.scope
+        )
+
+      change_role(c, "member")
+      {:ok, view, _} = live(c.conn, c.at)
+      render_async(view, 5_000)
+      EditorPost.press(view, unquote(open_dialog))
+      assert EditorPost.press(view, unquote(event), %{"disconnect" => "true"}) =~ "link.target"
+      assert {:ok, _} = Content.get_document(c.id, c.type, @dataset, c.scope)
+      assert Repo.reload!(source).content == source.content
+    end
+  end
+
+  defp with_document_grant(c) do
+    change_role(c, "reader")
+
+    {:ok, _} =
+      Content.upsert_document(
+        c.type,
+        %{"doc_id" => c.id <> "-granted", "title" => "Granted document"},
+        @dataset,
+        c.scope
+      )
+
+    bind_grant!(c.ws, c.user, %{
+      project_id: c.scope[:project_id],
+      dataset: @dataset,
+      type: c.type,
+      doc_id: c.id <> "-granted",
+      capabilities: ~w(read write)
+    })
+
+    {:ok, view, _} = live(c.conn, c.at)
+    render_async(view, 5_000)
+    view
   end
 
   test "an editor can save a draft while the protected field stays locked", c do

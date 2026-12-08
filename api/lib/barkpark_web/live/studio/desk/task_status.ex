@@ -35,6 +35,8 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   alias Barkpark.Content.Errors
   alias Barkpark.Content.DraftId
   alias Barkpark.Tasks
+  alias Barkpark.Tasks.Internal
+  alias BarkparkWeb.Studio.Caps
   alias BarkparkWeb.Studio.Desk.TaskWriteGate
   alias BarkparkWeb.Studio.Desk.TasksRead
   alias BarkparkWeb.TasksController
@@ -77,21 +79,27 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
         {:error, Params.reason_to_string(:not_found)}
 
       %Document{} = doc ->
-        case status_allowed(doc, authz) do
-          :ok -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts)
-          {:error, reason} -> {:error, Errors.to_envelope({:error, reason}).message}
+        scope = BarkparkWeb.ScopeHelpers.scope_opts_from_assigns(authz)
+        change = fn -> if done?(doc), do: reopen(doc, actor), else: finish(doc, actor, opts) end
+
+        result =
+          with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, scope) do
+            if Caps.admin_seat?(authz),
+              do: change.(),
+              else: Internal.with_desk_field_locks(change)
+          end
+
+        case result do
+          {:error, message} when is_binary(message) ->
+            {:error, message}
+
+          {:error, reason} ->
+            {:error, Errors.to_envelope({:error, reason}).message}
+
+          :ok ->
+            :ok
         end
     end
-  end
-
-  defp status_allowed(doc, authz) do
-    scope = BarkparkWeb.ScopeHelpers.scope_opts_from_assigns(authz)
-    opts = Keyword.put(scope, :desk_field_locks, not BarkparkWeb.Studio.Caps.admin_seat?(authz))
-    target = if done?(doc), do: "open", else: "done"
-    attrs = %{"content" => Map.put(doc.content || %{}, "lifecycle_status", target)}
-
-    with :ok <- Barkpark.Content.LiveWriteGate.check(doc.doc_id, scope),
-         do: Barkpark.Content.ReadOnlyFields.check_desk(doc.type, doc, attrs, doc.dataset, opts)
   end
 
   defp done?(%Document{content: content}), do: (content || %{})["lifecycle_status"] == "done"
@@ -99,6 +107,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
   defp reopen(doc, actor) do
     case Tasks.stage(doc.id, "open", caller(actor)) do
       {:ok, _doc} -> :ok
+      {:error, {:read_only_fields, _}} = error -> error
       {:error, reason} -> {:error, words(reason, :stage)}
     end
   end
@@ -112,6 +121,9 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
       case Tasks.close(doc.id, actor.worker, close_opts) do
         {:ok, _doc} ->
           :ok
+
+        {:error, {:read_only_fields, _}} = error ->
+          error
 
         {:error, reason} ->
           if took?, do: release(doc, actor, opts)
@@ -137,6 +149,7 @@ defmodule BarkparkWeb.Studio.Desk.TaskStatus do
         case Tasks.claim_by_id(DraftId.published_id(doc.doc_id), actor.worker, claim_opts) do
           {:ok, %Document{content: %{"claim" => %{"epoch" => epoch}}}} -> {:ok, epoch, true}
           {:error, :not_ready} -> {:error, not_ready(doc, actor.worker)}
+          {:error, {:read_only_fields, _}} = error -> error
           {:error, reason} -> {:error, words(reason, :claim)}
         end
     end

@@ -19,6 +19,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
   import Phoenix.LiveViewTest
 
   alias Barkpark.Auth
+  alias Barkpark.Content
   alias Barkpark.Content.Document
   alias Barkpark.Repo
   alias Barkpark.Tasks
@@ -44,6 +45,7 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
      base: "/w/#{ws.slug}/p/#{proj.slug}/d/#{@dataset}/studio/_desk",
      ws: ws,
      scope: {ws_id, proj.id},
+     token_id: token_id(token),
      worker: "desk:token-#{token_id(token)}",
      n: System.unique_integer([:positive])}
   end
@@ -191,6 +193,41 @@ defmodule BarkparkWeb.Studio.DeskTasksStatusTest do
     assert row.rev == before.rev
     assert row.content["claim"] == before.content["claim"]
     assert row.content["lifecycle_status"] == "in_progress"
+  end
+
+  for field <- ~w(assignee close_reason) do
+    test "an editor cannot change protected task #{field}", c do
+      field = unquote(field)
+      id = "dts-lock-#{c.n}"
+      opts = claim_opts(c.scope)
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "task",
+            "title" => "Tasks",
+            "fields" => [%{"name" => field, "type" => "string", "readOnly" => true}]
+          },
+          @dataset,
+          opts
+        )
+
+      task(id, "Protected task", c.scope, %{
+        "lifecycle_status" => "open",
+        "acceptance_criteria" => criterion(true)
+      })
+
+      {:ok, _} =
+        Tenancy.Members.update_role(c.ws.id, %{type: :api_token, id: c.token_id}, "member")
+
+      before = stored(id)
+      view = open_view(c, id)
+      view |> element("#{@panel} .task-view-title #{@toggle}") |> render_click()
+
+      assert has_element?(view, "#{@panel} [role=alert]", field)
+      assert stored(id).rev == before.rev
+      assert stored(id).content == before.content
+    end
   end
 
   # As DeskChromeCreateFreshTokenTest: a token cut to read, revoked or expired while

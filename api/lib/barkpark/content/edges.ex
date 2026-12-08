@@ -202,8 +202,8 @@ defmodule Barkpark.Content.Edges do
 
   `opts[:source_guard]`, when given, is `fun(type, doc_id) -> boolean` — may the
   caller write that referencing document? If any referencer fails it, nothing is
-  stripped and the call returns `{:error, {:outside_write_grant, [{doc_id, type}]}}`;
-  otherwise it returns `:ok`.
+  stripped and the call returns `{:error, {:outside_write_grant, [{doc_id, type}]}}`.
+  A failed rewrite rolls back the disconnect and returns its error.
   """
   def disconnect_references(doc_id, dataset, opts \\ []),
     do: Door.admit!(fn -> admitted_disconnect_references(doc_id, dataset, opts) end)
@@ -361,28 +361,33 @@ defmodule Barkpark.Content.Edges do
   defp strip_all_referencers(sources, doc_id, pub_id, dataset, opts, source_guard) do
     opts = if source_guard, do: Keyword.put(opts, :source_guard, source_guard), else: opts
 
-    Enum.each(sources, fn {ref_doc_id, type} ->
-      disconnect_one_source(ref_doc_id, type, pub_id, dataset, opts)
+    # The indexed pass and both fallback scans commit together. A refusal
+    # discovered on a locked row rolls back earlier rewrites and their events.
+    Broadcast.with_deferred_queue(fn ->
+      Repo.transaction(fn ->
+        with :ok <- disconnect_sources(sources, pub_id, dataset, opts),
+             :ok <- drain_scalar_referencers(doc_id, pub_id, dataset, opts, MapSet.new()),
+             :ok <- drain_array_referencers(pub_id, dataset, opts, MapSet.new()) do
+          :ok
+        else
+          {:error, reason} -> Repo.rollback(reason)
+        end
+      end)
     end)
+    |> case do
+      {:ok, :ok} -> :ok
+      {:error, _} = error -> error
+    end
+  end
 
-    # Scalar `reference` referencers come from `find_referencing_docs/3`, whose
-    # SQL scan is capped (`limit: 1000`). A target with >1000 scalar referencers
-    # would otherwise leave the overflow DANGLING after the doc is removed. Drain
-    # them in pages instead: each `disconnect_one_source` DELETES the matching
-    # scalar field, so that row no longer satisfies `content->>field == pub_id`
-    # and the next scan returns the following batch — no OFFSET (so no page-skip
-    # on ordering ties) and provably complete. For ≤1000 referencers this is a
-    # single disconnect pass then one empty confirming scan — the same set of
-    # docs is disconnected as before.
-    drain_scalar_referencers(doc_id, pub_id, dataset, opts, MapSet.new())
-
-    # arrayOf-of-reference holders, read from the DOCUMENTS themselves. The edge
-    # scan above sees only what the async projector has already materialised: a
-    # referrer written moments before the disconnect — or on an instance whose
-    # projector has not caught up — kept its reference, published row included.
-    # Both stored shapes (bare id, `{"_ref": id}`) are matched; drained in passes
-    # exactly like the scalar scan.
-    drain_array_referencers(pub_id, dataset, opts, MapSet.new())
+  defp disconnect_sources(sources, pub_id, dataset, opts) do
+    Enum.reduce_while(sources, :ok, fn {id, type}, :ok ->
+      case disconnect_one_source(id, type, pub_id, dataset, opts) do
+        {:ok, _} -> {:cont, :ok}
+        :ok -> {:cont, :ok}
+        {:error, _} = error -> {:halt, error}
+      end
+    end)
   end
 
   defp drain_array_referencers(pub_id, dataset, opts, attempted) do
@@ -396,16 +401,14 @@ defmodule Barkpark.Content.Edges do
         :ok
 
       _ ->
-        Enum.each(fresh, fn {ref_doc_id, type} ->
-          disconnect_one_source(ref_doc_id, type, pub_id, dataset, opts)
-        end)
-
-        drain_array_referencers(
-          pub_id,
-          dataset,
-          opts,
-          Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
-        )
+        with :ok <- disconnect_sources(fresh, pub_id, dataset, opts) do
+          drain_array_referencers(
+            pub_id,
+            dataset,
+            opts,
+            Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
+          )
+        end
     end
   end
 
@@ -456,40 +459,33 @@ defmodule Barkpark.Content.Edges do
         :ok
 
       _ ->
-        Enum.each(fresh, fn {ref_doc_id, type} ->
-          disconnect_one_source(ref_doc_id, type, pub_id, dataset, opts)
-        end)
-
-        drain_scalar_referencers(
-          doc_id,
-          pub_id,
-          dataset,
-          opts,
-          Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
-        )
+        with :ok <- disconnect_sources(fresh, pub_id, dataset, opts) do
+          drain_scalar_referencers(
+            doc_id,
+            pub_id,
+            dataset,
+            opts,
+            Enum.reduce(fresh, attempted, &MapSet.put(&2, &1))
+          )
+        end
     end
   end
 
   defp disconnect_one_source(ref_doc_id, type, target_pub_id, dataset, opts) do
     {source_guard, opts} = Keyword.pop(opts, :source_guard)
 
-    # The pre-pass already refused when a referencer was outside the guard; a
-    # source a later drain page surfaces is re-checked here and left untouched.
     with true <- is_nil(source_guard) or source_guard.(type, ref_doc_id),
          {:ok, source} <- Content.get_document(ref_doc_id, type, dataset, opts),
          {:ok, schema} <- doc_scoped_schema(source, type, dataset) do
-      # Compute the rewrite on the locked row so a concurrent edit to another
-      # part of the source survives. The rewrite and its event commit together.
-      Broadcast.write_atomically(fn ->
-        case Repo.one(from d in Document, where: d.id == ^source.id, lock: "FOR UPDATE") do
-          %Document{} = doc -> rewrite_source(doc, schema.fields, target_pub_id, dataset, opts)
-          nil -> :ok
-        end
-      end)
-
-      :ok
+      # The transaction holds this row until every referrer has been processed.
+      case Repo.one(from d in Document, where: d.id == ^source.id, lock: "FOR UPDATE") do
+        %Document{} = doc -> rewrite_source(doc, schema.fields, target_pub_id, dataset, opts)
+        nil -> :ok
+      end
     else
-      _ -> :ok
+      false -> {:error, {:outside_write_grant, [{ref_doc_id, type}]}}
+      {:error, :not_found} -> :ok
+      {:error, _} = error -> error
     end
   end
 

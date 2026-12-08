@@ -286,16 +286,45 @@ defmodule BarkparkWeb.LiveScope do
 
   @doc "Whether the caller holds a readable workspace seat for Desk."
   def workspace_reader?(%{id: ws_id}, assigns) do
-    principal =
-      case seat_principal(assigns) do
-        %Barkpark.Auth.ApiToken{} = token -> Caps.fresh_api_token(token)
-        user -> user
-      end
-
-    Tenancy.Auth.authorize(principal, ws_id, :read) == :ok
+    Tenancy.Auth.authorize(fresh_seat_principal(assigns), ws_id, :read) == :ok
   end
 
   def workspace_reader?(_workspace, _assigns), do: false
+
+  @doc "The current readable seat and its authorization state for a Desk subscription."
+  def workspace_read_seat(%{current_workspace: %{id: ws_id}} = assigns) do
+    principal = fresh_seat_principal(assigns)
+    membership = Tenancy.Auth.membership(principal, ws_id)
+    caps = Tenancy.Auth.seat_capabilities(principal, membership, ws_id)
+
+    if caps.read do
+      token_access =
+        case principal do
+          %Barkpark.Auth.ApiToken{} = token ->
+            holder = Tenancy.Auth.membership(token.owner_user_id, ws_id, :user)
+            {token.permissions, Barkpark.Auth.ApiToken.bound_dataset(token), seat_stamp(holder)}
+
+          _user ->
+            nil
+        end
+
+      {:ok, principal, {ws_id, seat_stamp(membership), caps, token_access}}
+    else
+      :error
+    end
+  end
+
+  def workspace_read_seat(_assigns), do: :error
+
+  defp seat_stamp(nil), do: nil
+  defp seat_stamp(seat), do: Map.take(seat, [:id, :role, :updated_at])
+
+  defp fresh_seat_principal(assigns) do
+    case seat_principal(assigns) do
+      %Barkpark.Auth.ApiToken{} = token -> Caps.fresh_api_token(token)
+      user -> user
+    end
+  end
 
   # Desk admits workspace seats. Classic Studio also supports share links,
   # grant-only sessions and the anonymous Default demo.
