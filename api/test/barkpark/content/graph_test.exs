@@ -25,7 +25,7 @@ defmodule Barkpark.Content.GraphTest do
   use Barkpark.DataCase, async: true
 
   alias Barkpark.Content
-  alias Barkpark.Content.{CallerContext, Graph}
+  alias Barkpark.Content.{CallerContext, Edge, Graph}
 
   @dataset "graph_engine_test"
 
@@ -81,6 +81,14 @@ defmodule Barkpark.Content.GraphTest do
       )
 
     doc
+  end
+
+  defp store_edge!(source, target, kind, plugin_source \\ nil) do
+    Repo.insert!(
+      %Edge{from_id: source.id, to_id: target.id, kind: kind, plugin_source: plugin_source},
+      on_conflict: :nothing,
+      conflict_target: [:from_id, :to_id, :kind]
+    )
   end
 
   defp register_linker_with_ref_type!(ref_type) do
@@ -360,18 +368,31 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  test "published traversal ignores stored edges bound to a draft-only document" do
+    root = publish!("published-root")
+    draft = draft_only!("node", "draft-only-neighbor", %{"title" => "Unpublished title"})
+    store_edge!(root, draft, "references")
+    store_edge!(draft, root, "references")
+
+    for direction <- [:out, :in, :both] do
+      assert %{nodes: [%{id: id}], edges: [], dependents: [], truncated: false} =
+               Graph.traverse(root, dataset: @dataset, direction: direction)
+
+      assert id == root.id
+    end
+  end
+
   describe "traverse/2 perspective: :drafts (live-extract path)" do
-    test "a drafts root without a workspace does not consult tenant ownership" do
+    test "a bare managed-only slug and a missing slug have the same draft traversal" do
       doc = publish!("scoped-managed-root")
+      opts = [dataset: @dataset, perspective: :drafts, workspace_id: doc.workspace_id]
       doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+      managed = Graph.traverse(doc.doc_id, opts)
+      Repo.delete!(doc)
+      missing = Graph.traverse(doc.doc_id, opts)
 
-      opts = [dataset: @dataset, perspective: :drafts]
-
-      assert %{root: nil, nodes: []} =
-               Graph.traverse(doc.doc_id, opts ++ [workspace_id: doc.workspace_id])
-
-      assert %{root: "scoped-managed-root", nodes: [%{id: "scoped-managed-root"}]} =
-               Graph.traverse(doc.doc_id, opts)
+      assert %{root: "scoped-managed-root", nodes: [%{id: "scoped-managed-root"}]} = missing
+      assert managed == missing
     end
 
     test "a materialised draft-view edge cannot expose its managed target" do
@@ -832,6 +853,97 @@ defmodule Barkpark.Content.GraphTest do
     end
   end
 
+  describe "visibility of projected edges" do
+    @describetag :requires_plugins
+
+    setup do
+      reference = %{"type" => "reference", "refType" => "node"}
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{
+            "name" => "projected_graph_source",
+            "title" => "Projected source",
+            "fields" => [
+              Map.put(reference, "name", "rel"),
+              Map.merge(reference, %{"name" => "secret_rel", "private" => true}),
+              %{"name" => "secret_body", "type" => "richText", "private" => true}
+            ]
+          },
+          @dataset
+        )
+
+      public = publish!("readable-edge-target")
+      secret_core = publish!("hidden-core-target")
+      secret_plugin = publish!("hidden-plugin-target")
+
+      draft_only!("projected_graph_source", "projected-source", %{
+        "rel" => public.doc_id,
+        "secret_rel" => secret_core.doc_id,
+        "body" => [%{"type" => "valueref", "target" => public.doc_id}],
+        "secret_body" => [%{"type" => "valueref", "target" => secret_plugin.doc_id}]
+      })
+
+      {:ok, source} =
+        Content.publish_document("projected-source", "projected_graph_source", @dataset)
+
+      store_edge!(source, public, "rel")
+      store_edge!(source, public, "valueref", "bulldocs")
+      store_edge!(source, secret_core, "secret_rel")
+      store_edge!(source, secret_plugin, "valueref", "bulldocs")
+      reader = %CallerContext{principal_type: :api_token}
+      admin = %CallerContext{reader | is_admin: true}
+
+      %{
+        source: source,
+        public: public,
+        hidden: [secret_core, secret_plugin],
+        reader: reader,
+        admin: admin
+      }
+    end
+
+    for lens <- [:live_drafts, :stored_drafts, :published] do
+      test "#{lens} traverses readable core and plugin refs only", ctx do
+        assert_projection_visibility(ctx, unquote(lens))
+      end
+    end
+
+    defp assert_projection_visibility(ctx, lens) do
+      perspective = if lens == :published, do: :published, else: :drafts
+      source = if lens == :stored_drafts, do: age!(ctx.source), else: ctx.source
+      opts = [dataset: @dataset, perspective: perspective, direction: :out]
+
+      for {caller, targets} <-
+            [{ctx.reader, [ctx.public]}, {ctx.admin, [ctx.public | ctx.hidden]}] do
+        graph = Graph.traverse(source, opts ++ [visible_to: caller])
+
+        assert MapSet.new(graph.nodes, & &1.doc_id) ==
+                 MapSet.new([source | targets], & &1.doc_id)
+
+        assert length(graph.edges) == length(targets) + 1
+
+        assert MapSet.new(graph.edges, & &1.kind) ==
+                 MapSet.new(
+                   if caller.is_admin,
+                     do: ["rel", "valueref", "secret_rel"],
+                     else: ["rel", "valueref"]
+                 )
+      end
+
+      for target <- ctx.hidden do
+        graph =
+          Graph.traverse(
+            target,
+            Keyword.merge(opts, direction: :in, caller_context: ctx.reader)
+          )
+
+        assert %{nodes: [%{doc_id: slug}], edges: [], dependents: []} = graph
+        assert slug == target.doc_id
+      end
+    end
+  end
+
   describe "orphans/1" do
     test "returns docs with zero inbound and zero outbound edges" do
       _orphan = publish!("orph-1")
@@ -986,6 +1098,54 @@ defmodule Barkpark.Content.GraphTest do
       # node list hides — existence, internal id, and topology all stay hidden).
       refute secret_pk in edge_endpoints.(user_ctx(b))
       refute secret_pk in edge_endpoints.(anon_ctx())
+    end
+
+    test "stored draft traversal scopes the target by owner", %{user_a: owner, user_b: reader} do
+      root = age!(publish!("aged-owner-source"))
+      target = owned_publish!("owned-stored-target", owner)
+      store_edge!(root, target, "references")
+
+      opts = [dataset: @dataset, perspective: :drafts, direction: :out]
+
+      assert %{edges: [%{to_id: "owned-stored-target"}]} =
+               Graph.traverse(root, opts ++ user_ctx(owner))
+
+      assert %{nodes: [%{doc_id: "aged-owner-source"}], edges: [], dependents: []} =
+               Graph.traverse(root, opts ++ user_ctx(reader))
+    end
+
+    test "stored draft traversal and orphans ignore cross-tenant edges" do
+      root = age!(publish!("aged-tenant-source"))
+      ws = Barkpark.TenancyFixtures.create_workspace!()
+      project = Barkpark.TenancyFixtures.create_project!(ws)
+      {:ok, _} = Barkpark.Tenancy.create_dataset(project, %{slug: @dataset, name: @dataset})
+      other_scope = [workspace_id: ws.id, project_id: project.id]
+
+      {:ok, _} =
+        Content.upsert_schema(
+          %{"name" => "node", "title" => "Node", "fields" => []},
+          @dataset,
+          other_scope
+        )
+
+      {:ok, _} =
+        Content.create_document(
+          "node",
+          %{"_id" => "other-tenant-target", "title" => "Other tenant"},
+          @dataset,
+          other_scope
+        )
+
+      {:ok, target} =
+        Content.publish_document("other-tenant-target", "node", @dataset, other_scope)
+
+      store_edge!(root, target, "references")
+      opts = [dataset: @dataset, workspace_id: root.workspace_id, project_id: root.project_id]
+
+      assert %{nodes: [%{doc_id: "aged-tenant-source"}], edges: [], dependents: []} =
+               Graph.traverse(root, opts ++ [perspective: :drafts, direction: :out])
+
+      assert root.id in Enum.map(Graph.orphans(opts), & &1.id)
     end
 
     test "orphans hides an owner_scoped orphan owned by another user",

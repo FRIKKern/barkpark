@@ -20,6 +20,13 @@ defmodule Barkpark.Repo.Migrations.AddPluginManagedToContent do
       execute("UPDATE #{table} SET plugin_managed = true WHERE type = 'barkifact'")
     end
 
+    execute("""
+    DELETE FROM content_edges AS edge
+    USING documents AS artifact
+    WHERE artifact.type = 'barkifact'
+      AND (edge.from_id = artifact.id OR edge.to_id = artifact.id)
+    """)
+
     execute("ALTER TABLE revisions ENABLE TRIGGER revisions_immutable")
   end
 

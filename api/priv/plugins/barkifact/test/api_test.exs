@@ -9,6 +9,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   alias Barkpark.Content.{
     Document,
     DocumentAccess,
+    Edge,
     EventLog,
     Graph,
     MutationEvent,
@@ -145,6 +146,26 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       deleted_revision = Repo.get_by!(Revision, doc_id: deleted["id"], action: "publish")
       deleted_event = Repo.get_by!(MutationEvent, doc_id: deleted["id"], mutation: "delete")
 
+      visible_docs =
+        for slug <- ["migration-before", "migration-after"] do
+          Repo.insert!(%Document{
+            doc_id: slug,
+            type: "post",
+            dataset: doc.dataset,
+            dataset_id: doc.dataset_id,
+            project_id: doc.project_id,
+            workspace_id: doc.workspace_id,
+            title: slug,
+            rev: Ecto.UUID.generate()
+          })
+        end
+
+      [outgoing, incoming] = visible_docs
+
+      for {from, to} <- [{outgoing, doc}, {doc, incoming}, {outgoing, incoming}] do
+        Repo.insert!(%Edge{from_id: from.id, to_id: to.id, kind: "references"})
+      end
+
       Repo.query!("SET CONSTRAINTS ALL IMMEDIATE")
 
       for table <- ~w(documents revisions mutation_events) do
@@ -152,9 +173,11 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       end
 
       without_managed_type_registry()
-      Code.require_file("priv/repo/migrations/20261208090000_add_plugin_managed_to_content.exs")
       migration = Barkpark.Repo.Migrations.AddPluginManagedToContent
-      operation = if function_exported?(migration, :up, 0), do: :up, else: :change
+
+      unless Code.ensure_loaded?(migration) do
+        Code.require_file("priv/repo/migrations/20261208090000_add_plugin_managed_to_content.exs")
+      end
 
       Ecto.Migration.Runner.run(
         Repo,
@@ -162,7 +185,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         20_261_208_090_000,
         migration,
         :forward,
-        operation,
+        :up,
         :up,
         log: false
       )
@@ -172,6 +195,9 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert Repo.reload!(event).plugin_managed
       assert Repo.reload!(deleted_revision).plugin_managed
       assert Repo.reload!(deleted_event).plugin_managed
+
+      refute Repo.exists?(from(e in Edge, where: e.from_id == ^doc.id or e.to_id == ^doc.id))
+      assert Repo.get_by!(Edge, from_id: outgoing.id, to_id: incoming.id)
 
       assert_hidden_from_generic_reads(ctx, receipt, ctx.token)
 
@@ -466,6 +492,36 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         })
         |> json_response(422)
       end
+    end
+
+    test "preserves stored legacy capabilities on an entry-only update", ctx do
+      receipt = publish(ctx, %{"entry" => "<title>Legacy capabilities</title>"})
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      legacy = %{"network" => true, "capabilities" => ["network", "db"]}
+
+      doc
+      |> Ecto.Changeset.change(content: Map.put(doc.content, "capabilities", legacy))
+      |> Repo.update!()
+
+      path = item(ctx, receipt)
+
+      updated =
+        request(:put, path, ctx.token, %{
+          "ifRev" => receipt["rev"],
+          "entry" => "<title>Edited</title>"
+        })
+        |> json_response(200)
+
+      assert updated["title"] == "Edited"
+      assert Repo.reload!(doc).content["capabilities"] == legacy
+
+      request(:put, path, ctx.token, %{"ifRev" => updated["rev"], "capabilities" => legacy})
+      |> json_response(422)
+
+      request(:put, path, ctx.token, %{"ifRev" => updated["rev"], "capabilities" => ["db"]})
+      |> json_response(200)
+
+      assert Repo.reload!(doc).content["capabilities"] == ["db"]
     end
 
     test "uses the explicit title when the first title is blank or beyond 8 KB", ctx do

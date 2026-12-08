@@ -12,10 +12,12 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     content = Map.put_new(content, "visibility", "private")
     entry = Map.get(params, "entry", previous.content["entry"])
 
+    validate_capabilities? = is_nil(previous.id) or Map.has_key?(params, "capabilities")
+
     with :ok <- validate_entry(entry),
          :ok <- validate_text([content, params["title"], params["files"]]),
          {:ok, title} <- title(params, previous.title),
-         :ok <- validate_metadata(content),
+         :ok <- validate_metadata(content, validate_capabilities?),
          {:ok, files} <- merge_files(params, previous.content["files"] || [], previous.id != nil) do
       {:ok, title, Map.merge(content, %{"entry" => entry, "files" => files})}
     end
@@ -82,7 +84,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   defp nonblank(_value), do: nil
 
-  defp validate_metadata(content) do
+  defp validate_metadata(content, validate_capabilities?) do
     cond do
       content["visibility"] not in ["private", "workspace"] ->
         invalid("visibility must be private or workspace")
@@ -93,7 +95,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
       ) ->
         invalid("description, icon, and typeRef must be strings")
 
-      not valid_capabilities?(content["capabilities"]) ->
+      validate_capabilities? and not valid_capabilities?(content["capabilities"]) ->
         invalid("capabilities must be an object or a list of declared names")
 
       not (is_nil(content["contract"]) or is_map(content["contract"])) ->

@@ -85,6 +85,57 @@ defmodule BarkparkWeb.GraphControllerTest do
     end
   end
 
+  test "an owner-scoped graph root returns the same 404 as a missing root", %{scope: scope} do
+    owner = Barkpark.AccountsFixtures.register_user("graph-owner@example.com")
+    reader = Barkpark.AccountsFixtures.register_user("graph-reader@example.com")
+
+    {:ok, _} =
+      Barkpark.Tenancy.Auth.create_membership(scope[:workspace_id], reader.id, "member", "user")
+
+    token = uniq("graph-owner-reader")
+
+    {:ok, _} =
+      Auth.create_token(token, "Scoped reader", @dataset, ["read"], scope[:workspace_id],
+        owner_user_id: reader.id
+      )
+
+    {:ok, _} =
+      Content.upsert_schema(
+        %{
+          "name" => "owned_graph_root",
+          "title" => "Owned graph root",
+          "owner_scoped" => true,
+          "fields" => []
+        },
+        @dataset,
+        scope
+      )
+
+    owner_scope = scope ++ [caller_context: Barkpark.Content.CallerContext.from_user(owner.id)]
+    slug = uniq("owned-graph-root")
+
+    {:ok, _} =
+      Content.create_document(
+        "owned_graph_root",
+        %{"doc_id" => slug, "title" => "Owner's title"},
+        @dataset,
+        owner_scope
+      )
+
+    {:ok, doc} = Content.publish_document(slug, "owned_graph_root", @dataset, owner_scope)
+    assert doc.owner_id == owner.id
+    reader_conn = put_req_header(scoped_conn(), "authorization", "Bearer " <> token)
+
+    for suffix <- ["", "?perspective=drafts", "/tasks"] do
+      missing = reader_conn |> get("/v1/graph/#{uniq("missing")}#{suffix}") |> json_response(404)
+      hidden = reader_conn |> get("/v1/graph/#{slug}#{suffix}") |> json_response(404)
+
+      assert hidden == missing
+
+      assert authed(scoped_conn()) |> get("/v1/graph/#{slug}#{suffix}") |> json_response(200)
+    end
+  end
+
   test "the graph API answers for a managed root as it does for a missing root", %{scope: scope} do
     doc = mk_published_post!(uniq("graph-managed"), scope)
     doc |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
@@ -215,6 +266,33 @@ defmodule BarkparkWeb.GraphControllerTest do
   end
 
   describe "GET /v1/graph/orphans" do
+    test "stored edges in either direction cannot expose a managed connection", %{scope: scope} do
+      outgoing = mk_published_post!(uniq("visible-outgoing"), scope)
+      incoming = mk_published_post!(uniq("visible-incoming"), scope)
+      managed = mk_published_post!(uniq("hidden-managed"), scope)
+
+      read = fn ->
+        authed(scoped_conn())
+        |> get("/v1/graph/orphans?dataset=#{@dataset}")
+        |> json_response(200)
+      end
+
+      for {from, to} <- [{outgoing, managed}, {managed, incoming}] do
+        Repo.insert!(%Barkpark.Content.Edge{from_id: from.id, to_id: to.id, kind: "references"})
+      end
+
+      connected = MapSet.new(read.()["orphans"], & &1["id"])
+      refute outgoing.id in connected
+      refute incoming.id in connected
+
+      managed |> Ecto.Changeset.change(plugin_managed: true) |> Repo.update!()
+
+      orphans = MapSet.new(read.()["orphans"], & &1["id"])
+      assert outgoing.id in orphans
+      assert incoming.id in orphans
+      refute managed.id in orphans
+    end
+
     test "returns 200 with an orphans list", %{conn: conn, scope: scope} do
       _orphan = mk_post!(uniq("orphan"), scope)
 
@@ -332,7 +410,7 @@ defmodule BarkparkWeb.GraphControllerTest do
   describe "GET /v1/graph/:id/tasks" do
     # The REAL task schemas (edge extraction is schema-declared; the
     # `design_doc` reference field must be the genuine article).
-    defp register_task_schemas!(scope) do
+    defp register_task_schemas!(scope, transform \\ &Function.identity/1) do
       for schema_def <- Tasks.schema_definitions(@dataset) do
         attrs =
           schema_def
@@ -340,7 +418,7 @@ defmodule BarkparkWeb.GraphControllerTest do
           |> Map.drop([:__meta__, :id, :inserted_at, :updated_at])
           |> Map.new(fn {k, v} -> {to_string(k), v} end)
 
-        {:ok, _} = Content.upsert_schema(attrs, @dataset, scope)
+        {:ok, _} = Content.upsert_schema(transform.(attrs), @dataset, scope)
       end
     end
 
@@ -377,6 +455,110 @@ defmodule BarkparkWeb.GraphControllerTest do
       end
 
       :ok
+    end
+
+    for restriction <- [:criteria, :evidence] do
+      test "the reverse view filters restricted citations and redacts #{restriction}", %{
+        scope: scope
+      } do
+        restriction = unquote(restriction)
+
+        register_task_schemas!(scope, fn
+          %{"name" => "task"} = attrs ->
+            Map.update!(attrs, "fields", fn fields ->
+              Enum.map(fields, fn
+                %{"name" => name} = field
+                when name in ["title", "lifecycle_status", "design_doc"] ->
+                  Map.put(field, "private", true)
+
+                %{"name" => "acceptance_criteria"} = field ->
+                  restrict_criteria(field, restriction)
+
+                field ->
+                  field
+              end) ++ [%{"name" => "public_citation", "type" => "reference", "refType" => "post"}]
+            end)
+
+          attrs ->
+            attrs
+        end)
+
+        root = mk_published_post!(uniq("restricted-citations"), scope)
+        private = publish_task_citing!(root.doc_id, uniq("private-citation"), scope, %{})
+
+        visible =
+          publish_task_citing!(root.doc_id, uniq("public-citation"), scope, %{
+            "public_citation" => root.doc_id,
+            "acceptance_criteria" => [
+              %{"criterion" => "Visible claim", "met" => true, "evidence" => "Private evidence"}
+            ]
+          })
+
+        for {source, kind} <- [
+              {private, "design_doc"},
+              {visible, "design_doc"},
+              {visible, "public_citation"}
+            ] do
+          Repo.insert!(
+            %Barkpark.Content.Edge{from_id: source.id, to_id: root.id, kind: kind},
+            on_conflict: :nothing,
+            conflict_target: [:from_id, :to_id, :kind]
+          )
+        end
+
+        path = "/v1/graph/#{root.doc_id}/tasks"
+        admin = authed(scoped_conn()) |> get(path) |> json_response(200)
+        assert admin["count"] == 2
+        admin_task = Enum.find(admin["tasks"], &(&1["doc_id"] == visible.doc_id))
+        assert Enum.sort(admin_task["via"]) == ["design_doc", "public_citation"]
+
+        assert admin_task["criteria"] == [
+                 %{
+                   "criterion" => "Visible claim",
+                   "met" => true,
+                   "evidence" => "Private evidence"
+                 }
+               ]
+
+        raw = uniq("graph-reverse-reader")
+
+        {:ok, _} =
+          Auth.create_token(raw, "Graph reader", @dataset, ["read"], scope[:workspace_id])
+
+        reader = scoped_conn() |> put_req_header("authorization", "Bearer " <> raw)
+
+        assert %{"count" => 1, "tasks" => [task], "unhydrated" => []} =
+                 reader |> get(path) |> json_response(200)
+
+        assert task["doc_id"] == visible.doc_id
+        assert task["via"] == ["public_citation"]
+        assert task["title"] == nil
+        assert task["lifecycle_status"] == nil
+
+        assert_criteria_visibility(task, restriction)
+      end
+    end
+
+    defp restrict_criteria(field, :criteria), do: Map.put(field, "private", true)
+
+    defp restrict_criteria(field, :evidence) do
+      update_in(field, ["of", "fields"], fn fields ->
+        Enum.map(fields, fn
+          %{"name" => "evidence"} = field -> Map.put(field, "private", true)
+          field -> field
+        end)
+      end)
+    end
+
+    defp assert_criteria_visibility(task, :criteria) do
+      assert task["criteria"] == []
+      refute Map.has_key?(task, "criteria_progress")
+    end
+
+    defp assert_criteria_visibility(task, :evidence) do
+      assert task["criteria"] == [
+               %{"criterion" => "Visible claim", "met" => true, "evidence" => nil}
+             ]
     end
 
     test "lists a published citing task with its expectation state",

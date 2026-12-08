@@ -317,14 +317,7 @@ defmodule Barkpark.Content.Graph do
     hydrated_docs = hydrate_docs(node_ids, opts)
     real_nodes = Enum.map(hydrated_docs, &node_map/1)
 
-    # Owner/tenancy ACL on the EDGE list (MEDIUM-5, edge-half). The BFS crosses
-    # ownership boundaries freely (no per-node ACL inside `bfs/7`), and node
-    # hydration drops an owner_scoped node owned by another user — but the raw
-    # edge list still references that hidden node's `documents.id` UUID, leaking
-    # its existence + internal id + subgraph topology to a non-owner. Drop any
-    # edge whose endpoint did NOT survive hydration, mirroring
-    # `reverse_referencers/2`'s "drop the unhydrated source" posture so the edge
-    # list can never out a node the node list hides.
+    # Keep only edges whose endpoints still exist and pass scope at hydration.
     surviving_ids = MapSet.new(real_nodes, & &1.id)
 
     if MapSet.member?(surviving_ids, root_id) do
@@ -368,21 +361,10 @@ defmodule Barkpark.Content.Graph do
 
   # ── Drafts live-extract path ────────────────────────────────────────────────
   #
-  # The materialised `content_edges` table is published-only, so a drafts graph
-  # CANNOT be served from it (gap: a token-gated drafts request must never fall
-  # through to the published table — that is a silent-200-with-wrong-data bug).
-  # Instead we build the whole drafts edge set in memory by extracting edges over
-  # the drafts corpus, then run the SAME BFS bound over it. Edges here are keyed
-  # by published-coalesced slug (`extract_edges/2`'s key model). For callers
-  # without a resolved row, check the slug in the supplied scope.
+  # Drafts traversal combines live and stored edges keyed by published slug.
   defp traverse_drafts(root_id, opts) do
     root_slug = Keyword.get(opts, :root_pub_id) || Content.published_id(root_id)
-
-    if managed_root?(root_slug, Keyword.get(opts, :dataset), opts) do
-      empty_traversal()
-    else
-      walk_drafts(root_slug, opts)
-    end
+    walk_drafts(root_slug, opts)
   end
 
   defp walk_drafts(root_slug, opts) do
@@ -604,7 +586,13 @@ defmodule Barkpark.Content.Graph do
         both_classes.(fn types, o ->
           if types == [],
             do: {[], nil},
-            else: materialised_drafts_edges(types, live_slugs, dataset, Keyword.merge(opts, o))
+            else:
+              materialised_drafts_edges(
+                types,
+                live_slugs,
+                dataset,
+                opts |> Keyword.merge(o) |> Keyword.put(:schemas, schemas)
+              )
         end)
       else
         {[], nil}
@@ -691,15 +679,16 @@ defmodule Barkpark.Content.Graph do
   # (graph-edge-seam), which is what live extraction emits too, so kind-filtering
   # behaves identically across both arms.
   #
-  # SCOPE. `content_edges` carries no tenancy columns — an edge is scoped by its
-  # endpoints. Scoping the FROM document is sufficient: `Content.Edges.add_edge/4`
-  # resolves both endpoint slugs under one writer scope, so a stored edge cannot
-  # straddle two scopes. Join the TO document under the generic access policy
-  # so a materialised edge cannot introduce a plugin-managed target.
+  # Scope each endpoint independently. The edge table carries no tenancy or
+  # ownership columns, and a stored UUID can outlive a change in access.
   defp materialised_drafts_edges(types, live_slugs, dataset, opts) do
     limit = Keyword.get(opts, :materialised_edge_limit, materialised_edge_limit())
     scoped_ids = Content.corpus_scope_ids_query(types, dataset, opts)
-    visible_targets = DocumentAccess.scope_generic(from(t in Document))
+
+    visible_targets =
+      Document
+      |> Content.WriteScope.scope_to_dataset(dataset, opts)
+      |> scope_query(opts)
 
     rows =
       from(e in Edge,
@@ -708,12 +697,7 @@ defmodule Barkpark.Content.Graph do
         join: t in subquery(visible_targets),
         on: t.id == e.to_id,
         where: e.from_id in subquery(scoped_ids),
-        select: %{
-          from_id: f.doc_id,
-          to_id: t.doc_id,
-          kind: e.kind,
-          plugin_source: e.plugin_source
-        },
+        select: {e, f.doc_id, f.type, t.doc_id},
         limit: ^(limit + 1)
       )
       |> Repo.all()
@@ -723,23 +707,22 @@ defmodule Barkpark.Content.Graph do
 
     edges =
       rows
-      |> Enum.map(fn row ->
+      # The current live extraction supersedes stored edges from the same slug.
+      |> Enum.reject(fn {_edge, from, _type, _to} ->
+        MapSet.member?(live_slugs, Content.published_id(from))
+      end)
+      |> filter_visible_stored_edges(opts)
+      |> Enum.map(fn {edge, from, _type, to} ->
         %{
-          from_id: Content.published_id(row.from_id),
-          to_id: Content.published_id(row.to_id),
-          kind: row.kind,
+          from_id: Content.published_id(from),
+          to_id: Content.published_id(to),
+          kind: edge.kind,
           field: nil,
           refType: nil,
-          plugin_source: row.plugin_source,
+          plugin_source: edge.plugin_source,
           dangling: false
         }
       end)
-      # THE OVERRIDE. A document in the live-extract set has just been extracted
-      # from its CURRENT content; its materialised rows are the previous
-      # published state and would double-count or resurrect a removed reference.
-      # Keyed on the SOURCE only — an edge INTO a live doc is still that other
-      # document's edge and stays.
-      |> Enum.reject(fn e -> MapSet.member?(live_slugs, e.from_id) end)
 
     {edges, truncated}
   end
@@ -791,18 +774,6 @@ defmodule Barkpark.Content.Graph do
       |> Enum.reject(fn e -> MapSet.member?(already, {e.from_id, e.to_id, e.kind}) end)
     end
   end
-
-  defp managed_root?(slug, dataset, opts) when is_binary(dataset) do
-    ids = [slug, DraftId.draft_id(slug)]
-
-    Document
-    |> where([d], d.dataset == ^dataset and d.doc_id in ^ids)
-    |> Scope.scope_to_workspace(opts[:workspace_id], opts[:project_id])
-    |> DocumentAccess.scope_managed()
-    |> Repo.exists?()
-  end
-
-  defp managed_root?(_slug, _dataset, _opts), do: false
 
   # The visited slugs' documents, drafts-preferred, in ONE keyed read bounded by
   # `@node_budget`. Never the corpus.
@@ -883,16 +854,114 @@ defmodule Barkpark.Content.Graph do
   # published-graph-only. Hydrating here would be a per-doc query over the
   # whole corpus — exactly the per-request storm this path must avoid.
   defp drafts_edges_for_doc(doc, corpus_slugs, corpus_capped?, opts) do
-    dataset = Map.get(doc, :dataset) || Map.get(doc, "dataset") || Keyword.get(opts, :dataset)
-    core = Content.extract_edges(doc, opts)
-
-    core
-    |> collect_plugin_edges(%{doc: doc, dataset: dataset})
+    doc
+    |> extract_graph_edges(opts)
     |> Enum.map(fn
       # Core edges arrive fully formed (dangling/field/refType resolved).
       %{dangling: _} = edge -> edge
       edge -> normalize_plugin_drafts_edge(edge, corpus_slugs, corpus_capped?)
     end)
+  end
+
+  defp extract_graph_edges(doc, opts) do
+    doc = redact_edge_source(doc, opts)
+    core = Content.extract_edges(doc, Keyword.delete(opts, :visible_to))
+    collect_plugin_edges(core, %{doc: doc, dataset: doc.dataset})
+  end
+
+  defp redact_edge_source(doc, opts) do
+    if caller = field_visibility_caller(opts) do
+      schema = edge_source_schema(doc, opts)
+      content = Envelope.redact(doc.content || %{}, schema, caller, doc.owner_id)
+      title = Envelope.redact(%{"title" => doc.title}, schema, caller, doc.owner_id)["title"]
+      %{doc | content: content, title: title}
+    else
+      doc
+    end
+  end
+
+  defp edge_source_schema(doc, opts) do
+    opts
+    |> Keyword.get_lazy(:schemas, fn -> Content.list_schemas(doc.dataset, opts) end)
+    |> Enum.find(&(&1.name == doc.type))
+  end
+
+  defp field_visibility_caller(opts) do
+    case Keyword.fetch(opts, :visible_to) do
+      {:ok, %CallerContext{is_admin: true}} -> nil
+      {:ok, %CallerContext{} = caller} -> caller
+      {:ok, :internal} -> nil
+      {:ok, _} -> CallerContext.anonymous()
+      :error -> nil
+    end
+  end
+
+  # Plugin kinds can come from several fields. Verify the target and kind
+  # against the readable projection before a stored edge affects the walk.
+  defp filter_visible_stored_edges(rows, opts) do
+    if caller = field_visibility_caller(opts) do
+      restricted_types =
+        if schemas = opts[:schemas] do
+          schemas
+          |> Enum.filter(&restricted_source?(&1, caller))
+          |> MapSet.new(& &1.name)
+        end
+
+      needs_check? = fn {_edge, _from, type, _to} ->
+        is_nil(restricted_types) or is_nil(type) or MapSet.member?(restricted_types, type)
+      end
+
+      sources =
+        rows
+        |> Enum.filter(needs_check?)
+        |> Enum.map(fn {edge, _, _, _} -> edge.from_id end)
+        |> docs_by_id(opts)
+
+      edge_opts_for =
+        schema_prefetch_fun(Map.values(sources), Keyword.put(opts, :dangling, :skip))
+
+      allowed =
+        Map.new(sources, fn {id, doc} ->
+          edge_opts = edge_opts_for.(doc)
+          schema = edge_source_schema(doc, edge_opts)
+          {id, readable_edge_keys(doc, schema, caller, edge_opts)}
+        end)
+
+      Enum.filter(rows, fn {edge, _from, _type, to} = row ->
+        not needs_check?.(row) or visible_stored_edge?(edge, to, Map.get(allowed, edge.from_id))
+      end)
+    else
+      rows
+    end
+  end
+
+  defp visible_stored_edge?(_edge, _to, :all), do: true
+  defp visible_stored_edge?(_edge, _to, nil), do: false
+
+  defp visible_stored_edge?(edge, to, {fields, refs}) do
+    # Explicit edges can have a kind that is neither an extractor nor a field.
+    (is_nil(edge.plugin_source) and not MapSet.member?(fields, edge.kind)) or
+      MapSet.member?(refs, {Content.published_id(to), edge.kind, edge.plugin_source})
+  end
+
+  defp restricted_source?(schema, caller),
+    do:
+      not Envelope.renders_all_fields?(schema, caller) or
+        Envelope.drops_ciphertext?(schema, caller)
+
+  defp readable_edge_keys(doc, schema, caller, opts) do
+    if restricted_source?(schema, caller) do
+      fields = MapSet.new(schema.fields, & &1["name"])
+
+      refs =
+        doc
+        |> extract_graph_edges(opts)
+        |> MapSet.new(fn ref -> {ref.to_id, ref.kind, Map.get(ref, :plugin_source)} end)
+
+      {fields, refs}
+    else
+      :all
+    end
   end
 
   # ── The inverted extractor seam ────────────────────────────────────────────
@@ -1153,17 +1222,25 @@ defmodule Barkpark.Content.Graph do
     end
   end
 
-  # Neighbour edges of a node for the requested direction. This is the MATERIALISED
-  # path only — `traverse/2` routes `:drafts` to `traverse_drafts/2` (a separate
-  # live extract, see below), so `persp` is always `:published` when it reaches
-  # here. We keep the dispatch arity explicit for the trip-wire guard's reuse.
-  defp neighbor_edges(id, :out, _persp, opts),
-    do: Content.list_outbound_edges(id, edge_opts(opts))
+  defp neighbor_edges(id, direction, perspective, opts) do
+    scope =
+      Document
+      |> select([d], d.id)
+      |> scope_query(opts)
+      |> maybe_published_only(published_only: perspective == :published)
 
-  defp neighbor_edges(id, :in, _persp, opts), do: Content.list_inbound_edges(id, edge_opts(opts))
+    scan_opts = Keyword.put(edge_opts(opts), :endpoint_scope, scope)
 
-  defp neighbor_edges(id, :both, persp, opts) do
-    neighbor_edges(id, :out, persp, opts) ++ neighbor_edges(id, :in, persp, opts)
+    case direction do
+      :out ->
+        Content.list_outbound_edges(id, scan_opts)
+
+      :in ->
+        Content.list_inbound_edges(id, scan_opts)
+
+      :both ->
+        Content.list_outbound_edges(id, scan_opts) ++ Content.list_inbound_edges(id, scan_opts)
+    end
   end
 
   defp edge_opts(opts) do
@@ -1194,6 +1271,30 @@ defmodule Barkpark.Content.Graph do
     edges
     |> maybe_filter(kinds, fn e -> e.kind in kinds end)
     |> maybe_filter(sources, fn e -> e.plugin_source in sources end)
+    |> keep_visible_stored_edges(opts)
+  end
+
+  defp keep_visible_stored_edges(edges, opts) do
+    if edges != [] and field_visibility_caller(opts) do
+      target_ids = Enum.map(edges, & &1.to_id)
+
+      slugs =
+        from(d in Document, where: d.id in ^target_ids, select: {d.id, d.doc_id})
+        |> Repo.all()
+        |> Map.new()
+
+      edges
+      |> Enum.flat_map(fn edge ->
+        case Map.fetch(slugs, edge.to_id) do
+          {:ok, slug} -> [{edge, nil, nil, slug}]
+          :error -> []
+        end
+      end)
+      |> filter_visible_stored_edges(opts)
+      |> Enum.map(&elem(&1, 0))
+    else
+      edges
+    end
   end
 
   defp maybe_filter(edges, nil, _pred), do: edges
@@ -1214,6 +1315,9 @@ defmodule Barkpark.Content.Graph do
     Document
     |> where([d], d.id in ^ids)
     |> scope_query(opts)
+    |> maybe_published_only(
+      published_only: Keyword.get(opts, :perspective, :published) == :published
+    )
     |> Repo.all()
   end
 
@@ -1406,7 +1510,10 @@ defmodule Barkpark.Content.Graph do
         []
 
       pk ->
-        inbound = Content.list_inbound_edges(pk, edge_opts(opts))
+        inbound =
+          pk
+          |> Content.list_inbound_edges(edge_opts(opts))
+          |> keep_visible_stored_edges(opts)
 
         from_ids = Enum.map(inbound, & &1.from_id)
         docs_by_id = docs_by_id(from_ids, opts)
@@ -1543,25 +1650,18 @@ defmodule Barkpark.Content.Graph do
           truncated: boolean()
         }
   def orphans_bounded(opts \\ []) do
-    # The connected-set is a correlated NOT EXISTS against the SCOPED document
-    # subquery, not a UNION of every `content_edges` endpoint in the instance.
-    #
-    # The old shape read `select from_id UNION select to_id` over the WHOLE
-    # table with no tenancy predicate and no LIMIT, then built a MapSet in the
-    # BEAM — so a five-document workspace materialised every edge endpoint UUID
-    # belonging to every OTHER tenant on the box, and its cost scaled with the
-    # largest tenant's edge count. `content_edges` carries no scope column BY
-    # DESIGN (migration 20260614230000: scope is inherited from the endpoints),
-    # so the tenancy filter cannot be a `where` on the edge — it has to be this
-    # correlation to the already-scoped document row.
+    docs = scoped_docs_query(opts)
+    ids = select(docs, [d], d.id)
+
     connected =
       from(e in Edge,
         where: e.from_id == parent_as(:doc).id or e.to_id == parent_as(:doc).id,
+        where: e.from_id in subquery(ids) and e.to_id in subquery(ids),
         select: 1
       )
 
     rows =
-      from(d in subquery(scoped_docs_query(opts)),
+      from(d in subquery(docs),
         as: :doc,
         where: not exists(connected),
         order_by: [asc: d.inserted_at, asc: d.id],
@@ -1769,7 +1869,11 @@ defmodule Barkpark.Content.Graph do
     # of its grant scopes, failing CLOSED (`where: false` → nil) on an uncovered
     # target — that nil is what makes `reverse_referencers` return `[]` for a doc
     # outside the grant ladder instead of leaking its referencers.
-    query = Scope.maybe_scope_to_grants(query, opts)
+    query =
+      query
+      |> Scope.scope_to_owner(opts[:caller_context])
+      |> Scope.maybe_scope_to_grants(opts)
+      |> maybe_published_only(opts)
 
     rows = Repo.all(query)
 

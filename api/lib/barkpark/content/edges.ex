@@ -1684,11 +1684,18 @@ defmodule Barkpark.Content.Edges do
   end
 
   defp maybe_scope_generic_endpoints(query, opts) do
-    if Keyword.get(opts, :generic_only, false) do
-      ids = DocumentAccess.scope_generic(from d in Document, select: d.id)
-      where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
-    else
-      query
+    ids = Keyword.get(opts, :endpoint_scope)
+
+    cond do
+      ids ->
+        where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+
+      Keyword.get(opts, :generic_only, false) ->
+        ids = DocumentAccess.scope_generic(from d in Document, select: d.id)
+        where(query, [e], e.from_id in subquery(ids) and e.to_id in subquery(ids))
+
+      true ->
+        query
     end
   end
 
