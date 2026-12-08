@@ -131,14 +131,23 @@ describe('lintPartCss', () => {
 
   it('reads, apart from the skin, only a place UI SDK writes on a piece (check/placement.mjs SLOTS), with no fallback', () => {
     expect(lintPartCss('a { left: var(--active-tab-left); width: var(--segmented-control-indicator-width); }')).toEqual([])
+    expect(lintPartCss('a { left: var(--slider-indicator-start); width: var(--slider-indicator-size); } b { left: var(--slider-thumb-position); }')).toEqual([])
     expect(lintPartCss('a { left: var(--active-tab-lefts); }').join()).toMatch(/line 1: left reads --active-tab-lefts/)
     expect(lintPartCss('a { left: var(--anchor-width); }').join()).toMatch(/line 1: left reads --anchor-width/)
     expect(lintPartCss('a { left: var(--active-tab-left, 0); }').join()).toMatch(/line 1: left gives --active-tab-left a fallback/)
     for (const prop of ['color', 'background', 'border-color', 'fill', 'box-shadow'])
       expect(lintPartCss(`a { ${prop}: var(--active-tab-left); }`).join(), prop).toMatch(new RegExp(`line 1: ${prop} reads --active-tab-left, a place UI SDK writes on a piece; a colour reads only`))
   })
-  it('takes the places it allows from check/placement.mjs SLOTS itself: every custom property a slot names, and no other', () => {
-    expect([...PLACE_VARIABLES].sort()).toEqual(SLOTS.flatMap((s) => s.writes.map((w) => w.property)).filter((p) => p.startsWith('--')).sort())
+
+  it('refuses to read --hold-delay as a width', () => {
+    expect(lintPartCss('a { width: var(--hold-delay); }').join()).toMatch(/line 1: width reads --hold-delay/)
+  })
+
+  it('takes the pixel lengths and percentages from check/placement.mjs SLOTS', () => {
+    const places = SLOTS.flatMap(({ writes }) => writes)
+      .filter(({ property, values }) => property.startsWith('--') && values.every((value) => /(?:px|%)$/.test(value)))
+      .map(({ property }) => property)
+    expect(PLACE_VARIABLES).toEqual(new Set(places))
   })
 
   // R2: every view part.css can target is one the check renders.
