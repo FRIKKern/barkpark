@@ -106,10 +106,8 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
         _ -> false
       end)
 
-    if entry do
-      dump = Map.get(dumps, "workspace_memberships", "")
-      {:unconfined, Rows.prepare_seats!(entry, dump)}
-    end
+    staged = entry && Rows.prepare_seats!(entry, Map.get(dumps, "workspace_memberships", ""))
+    {:unconfined, manifest, staged}
   end
 
   def begin!(%{confine: true, grant: grant}, manifest, _dumps, mode) do
@@ -144,13 +142,37 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   @doc "Hook per member. Unconfined imports use the engine for other tables."
   def import!(state, entry, dumps, mode, import_member)
 
-  def import!({:unconfined, staged}, %{"name" => "workspace_memberships"} = entry, dumps, mode, _) do
+  def import!(
+        {:unconfined, _, {_, _} = staged},
+        %{"name" => "workspace_memberships"} = entry,
+        dumps,
+        mode,
+        _
+      ) do
     result = Rows.restore_seats!(entry, staged, mode)
     release!(dumps["workspace_memberships"])
     result
   end
 
-  def import!({:unconfined, _}, entry, dumps, mode, import_member),
+  def import!(
+        {:unconfined, manifest, _},
+        %{"name" => "audit_events"} = entry,
+        dumps,
+        :merge,
+        _
+      ) do
+    dump = Map.get(dumps, "audit_events", "")
+
+    result =
+      if entry["row_count"] == 0,
+        do: {0, []},
+        else: Rows.restore_audit_events!(entry, dump, manifest)
+
+    release!(dump)
+    result
+  end
+
+  def import!({:unconfined, _, _}, entry, dumps, mode, import_member),
     do: import!(nil, entry, dumps, mode, import_member)
 
   def import!(state, %{"name" => table} = entry, dumps, mode, import_member) do
@@ -188,7 +210,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement do
   would have done (`:confinement_observed`).
   """
   def settle!(stats, nil), do: stats
-  def settle!(stats, {:unconfined, _}), do: stats
+  def settle!(stats, {:unconfined, _, _}), do: stats
 
   def settle!(stats, state) do
     carried = settle_workspace_row!(state)

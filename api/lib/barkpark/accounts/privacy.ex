@@ -416,8 +416,10 @@ defmodule Barkpark.Accounts.Privacy do
     # users row, so nothing cascades. Left alone, a pending row still shows
     # the note to the workspace's admins, and approving it would seat the
     # erased account. Decided rows carry the note too. Deleted outright.
-    {access_requests, _} =
-      Repo.delete_all(from r in AccessRequest, where: r.user_id == ^user.id)
+    requests = from r in AccessRequest, where: r.user_id == ^user.id
+    # Bulk seat removal locks pending requests by ID before touching seats.
+    Repo.all(from r in requests, order_by: r.id, lock: "FOR UPDATE", select: r.id)
+    {access_requests, _} = Repo.delete_all(requests)
 
     erased_email = "erased-#{user.id}@#{@erased_domain}"
 
@@ -550,6 +552,9 @@ defmodule Barkpark.Accounts.Privacy do
   def reclaim_unconfirmed(%User{} = user) do
     result =
       Repo.transaction(fn ->
+        # Restore locks users before the api_tokens FK pass.
+        Repo.query!("LOCK TABLE public.users IN ROW EXCLUSIVE MODE", [])
+
         # SCIM deprovision takes the global chain before it revokes sessions.
         Audit.lock_chains!([nil])
 

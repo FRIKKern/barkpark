@@ -563,12 +563,23 @@ defmodule Barkpark.Tenancy.Members do
   def remove_member(workspace_id, %{type: type, id: principal_id}, opts \\ [])
       when is_binary(workspace_id) do
     with ws when is_binary(ws) <- Repo.uuid_or_nil(workspace_id),
+         id when is_binary(id) <- Repo.uuid_or_nil(principal_id),
          {:ok, result} <-
            Repo.transaction(fn ->
              lock_workspace_table_for_seats!()
              Audit.lock_chain!(ws)
 
-             with %Membership{} = seat <- lock_role_seat(ws, type, principal_id),
+             if type == :user do
+               memberships =
+                 from m in Membership,
+                   where:
+                     m.workspace_id == ^ws and m.principal_type == "user" and
+                       m.principal_id == ^id
+
+               AccessRequests.lock_pending_for_removal(id, memberships)
+             end
+
+             with %Membership{} = seat <- lock_role_seat(ws, type, id),
                   :ok <- role_ceiling(opts[:actor], ws, seat.role, nil),
                   false <- demotes_last_owner?(seat, nil) do
                delete_with_pending_requests(seat)

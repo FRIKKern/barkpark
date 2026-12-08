@@ -256,13 +256,7 @@ defmodule Barkpark.Sso do
       when is_binary(org_id) and is_binary(user_id) and is_binary(role) do
     {:ok, count} =
       Repo.transaction(fn ->
-        Tenancy.Members.lock_workspace_table_for_seats!()
-
-        candidates =
-          Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
-
-        Audit.lock_chains!(candidates)
-        ws_ids = Tenancy.Members.lock_org_workspaces!(org_id, candidates)
+        ws_ids = lock_org_seats!(org_id)
 
         kept =
           if role == "owner" or not keep_owner?(),
@@ -280,6 +274,13 @@ defmodule Barkpark.Sso do
       end)
 
     count
+  end
+
+  defp lock_org_seats!(org_id) do
+    Tenancy.Members.lock_workspace_table_for_seats!()
+    candidates = Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
+    Audit.lock_chains!(candidates)
+    Tenancy.Members.lock_org_workspaces!(org_id, candidates)
   end
 
   # OIDC's configured mappings are authoritative across the organization.
@@ -328,17 +329,18 @@ defmodule Barkpark.Sso do
   @spec remove_unmapped_user(struct(), User.t()) :: non_neg_integer()
   def remove_unmapped_user(%{organization_id: org_id} = c, %User{id: uid} = user)
       when is_binary(org_id) do
-    ws_ids = Repo.all(from w in Workspace, where: w.organization_id == ^org_id, select: w.id)
     roles = Enum.uniq([@default_role | Map.values(c.group_role_mappings || %{})])
-    kept = sole_owner_workspaces(ws_ids, uid)
 
     {:ok, {n, removed}} =
-      Tenancy.Members.delete_user_memberships(
-        uid,
-        from(m in Tenancy.Membership,
-          where: m.workspace_id in ^(ws_ids -- kept) and m.role in ^roles
-        )
-      )
+      Repo.transact(fn ->
+        ws_ids = lock_org_seats!(org_id)
+        removable = ws_ids -- sole_owner_workspaces(ws_ids, uid)
+
+        scope =
+          from m in Tenancy.Membership, where: m.workspace_id in ^removable and m.role in ^roles
+
+        Tenancy.Members.delete_user_memberships(uid, scope)
+      end)
 
     Enum.each(removed, fn {ws_id, role} ->
       Tenancy.Members.announce_seats_changed(ws_id)

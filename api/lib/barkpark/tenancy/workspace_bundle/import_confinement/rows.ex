@@ -34,6 +34,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
 
   alias Barkpark.{Audit, Repo}
   alias Barkpark.Tenancy.{Members, Membership}
+  alias Barkpark.Tenancy.Workspace
   alias Barkpark.Tenancy.WorkspaceBundle
   alias Barkpark.Tenancy.WorkspaceBundle.{Catalog, InvalidBundleError}
 
@@ -226,6 +227,18 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
           "got #{inspect(entry["order_columns"])} — re-export the bundle with a current manifest"
   end
 
+  @doc "Merge operator-restored audit history in the workspace that owns it."
+  def restore_audit_events!(%{"name" => table, "columns" => cols} = entry, dump, manifest) do
+    unless entry["import_strategy"] == "copy" and entry["order_columns"] == ["id"] and
+             "id" in cols and "workspace_id" in cols do
+      refuse!(table, "must carry id and workspace_id and merge on id")
+    end
+
+    # Audit events belong directly to a workspace and have no foreign keys.
+    catalog = %{kinds: %{table => :e1}, fks: %{}, org_fks: %{}}
+    import_member!(entry, dump, :merge, %{manifest: manifest, catalog: catalog, seated: []})
+  end
+
   defp merge_member!(table, col_list, cols, tmp, keys) do
     changes =
       if table == "workspace_memberships" and "role" in (cols -- keys),
@@ -268,13 +281,13 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
     not seats? or Audit.try_lock_chain(ws_id!(manifest))
   end
 
-  @doc "Append only changed roles, after any history carried by the bundle."
-  def audit_role_changes!([], _restored_audit_rows), do: :ok
+  @doc "Advance the sequence after importing explicit IDs or before appending restored roles."
+  def align_audit_sequence!(changes, restored_audit_rows) do
+    if changes != [] or restored_audit_rows > 0 do
+      # Seats-only imports may be repairing a sequence left behind by an
+      # older import. Block concurrent inserts while reading and advancing it.
+      Repo.query!("LOCK TABLE public.audit_events IN SHARE ROW EXCLUSIVE MODE", [])
 
-  def audit_role_changes!(changes, restored_audit_rows) do
-    if restored_audit_rows > 0 do
-      # COPY supplies explicit IDs. The DDL pass holds audit_events against
-      # concurrent inserts, so the next generated ID can follow its new tail.
       Repo.query!(
         """
         SELECT setval('public.audit_events_id_seq', tail.id)
@@ -285,8 +298,25 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
       )
     end
 
+    :ok
+  end
+
+  @doc "Append only changed roles, after any history carried by the bundle."
+  def audit_role_changes!([]), do: :ok
+
+  def audit_role_changes!(changes) do
+    workspace_ids = Enum.map(changes, fn {seat, _} -> seat.workspace_id end) |> Enum.uniq()
+
+    organizations =
+      Repo.all(
+        from w in Workspace,
+          where: w.id in ^workspace_ids,
+          select: {w.id, w.organization_id}
+      )
+      |> Map.new()
+
     for {seat, to} <- changes do
-      case Members.audit_role_change(seat, to, []) do
+      case Members.audit_role_change(seat, to, organization_id: organizations[seat.workspace_id]) do
         {:ok, _} -> :ok
         {:error, reason} -> Repo.rollback(reason)
       end
@@ -511,9 +541,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle.ImportConfinement.Rows do
   def refuse!(table, why) do
     raise InvalidBundleError,
       code: "invalid_bundle",
-      message:
-        "bundle member #{inspect(table)} #{why}. An import by a caller who is not a " <>
-          "listed instance operator writes only into the bundle's own workspace."
+      message: "bundle member #{inspect(table)} #{why}"
   end
 
   # `path` is the engine's own extraction path (Archive.unpack_to_dir/2).

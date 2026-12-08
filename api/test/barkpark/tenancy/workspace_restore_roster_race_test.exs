@@ -178,25 +178,113 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
     end)
   end
 
-  test "erasure holds the user before deleting a request that is being replaced", %{
+  test "reclaim locks users before a token bundle reaches the FK pass", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      user = Repo.update!(Ecto.Changeset.change(user, confirmed_at: nil))
+
+      {:ok, token} =
+        Barkpark.Auth.create_token("reclaim-#{user.id}", "personal", "production", ["read"], nil,
+          owner_user_id: user.id
+        )
+
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(token) end) end)
+      bundle = partial_bundle(workspace, ["api_tokens"])
+
+      {reclaimed, restored} =
+        race(
+          &String.contains?(&1, ~s(FROM "api_tokens")),
+          fn -> Privacy.reclaim_unconfirmed(user) end,
+          fn -> WorkspaceBundle.import_bundle(bundle, mode: :merge) end,
+          &check_waiting_query(&1, fn query -> users_table_lock?(query) end)
+        )
+
+      assert {:ok, %{confirmed_at: %DateTime{}}} = reclaimed
+      assert Repo.reload!(token).revoked_at
+      assert {:ok, %{attempts: 1}} = restored
+    end)
+  end
+
+  test "roster removal waits on erasure's pending request before locking the seat", %{
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      assert {:ok, _} = Auth.create_membership(workspace.id, user.id, "member", "user")
+      assert {:ok, _} = AccessRequests.request(user, workspace.slug, "Please review", "admin")
+
+      {erasure, removal} =
+        race(
+          &String.starts_with?(&1, ~s(DELETE FROM "workspace_access_requests")),
+          fn -> Privacy.erase_subject(user) end,
+          fn -> Members.remove_member(workspace.id, %{type: :user, id: user.id}) end,
+          &check_waiting_query(&1, fn query ->
+            String.starts_with?(query, "SELECT") and
+              String.contains?(query, ~s(FROM "workspace_access_requests")) and
+              String.ends_with?(query, "FOR UPDATE")
+          end)
+        )
+
+      assert {:ok, %{memberships_deleted: 1, access_requests_deleted: 1}} = erasure
+      assert removal == {:error, :not_found}
+      assert AccessRequests.list_for_user(user.id) == []
+    end)
+  end
+
+  test "erasure rejects a replacement request from the stale confirmed user", %{
     workspace: workspace,
     user: user
   } do
     Unboxed.run(fn ->
       {:ok, seat} = Auth.create_membership(workspace.id, user.id, "contributor", "user")
-      assert {:ok, %{id: request_id}} = AccessRequests.request(user, workspace.slug, nil, "admin")
+      assert {:ok, _} = AccessRequests.request(user, workspace.slug, nil, "admin")
       Repo.update!(Ecto.Changeset.change(seat, role: "member"))
 
       {erasure, replacement} =
         race(
           &String.starts_with?(&1, ~s(DELETE FROM "workspace_access_requests")),
           fn -> Privacy.erase_subject(user) end,
-          fn -> AccessRequests.request(user, workspace.slug, nil, "admin") end
+          fn -> AccessRequests.request(user, workspace.slug, "Personal note", "admin") end
         )
 
       assert {:ok, %{access_requests_deleted: 1}} = erasure
-      assert {:ok, %{id: replacement_id}} = replacement
-      assert request_id != replacement_id
+      assert replacement == {:error, :email_unconfirmed}
+      assert AccessRequests.list_for_user(user.id) == []
+    end)
+  end
+
+  test "OIDC removal checks for a sole owner after a concurrent demotion", %{
+    org: org,
+    workspace: workspace,
+    user: user
+  } do
+    Unboxed.run(fn ->
+      other = register_user("#{workspace.slug}-oidc-owner@example.com")
+      on_exit(fn -> Unboxed.run(fn -> Repo.delete!(other) end) end)
+
+      for owner <- [user, other],
+          do: assert({:ok, _} = Auth.create_membership(workspace.id, owner.id, "owner", "user"))
+
+      connection = %{
+        id: Ecto.UUID.generate(),
+        organization_id: org.id,
+        group_role_mappings: %{"owners" => "owner"}
+      }
+
+      {demotion, count} =
+        race(
+          &String.starts_with?(&1, ~s(UPDATE "workspace_memberships")),
+          fn -> Members.update_role(workspace.id, %{type: :user, id: other.id}, "member") end,
+          fn -> Sso.remove_unmapped_user(connection, user) end,
+          fn _pid -> :ok end,
+          allow_completion: true
+        )
+
+      assert {:ok, %{role: "member"}} = demotion
+      assert count == 0
+      assert Auth.membership(user, workspace.id).role == "owner"
     end)
   end
 
@@ -316,8 +404,9 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
       result = first.()
       assert_received {^trace, :wait, wait, check}
 
-      assert (wait == :blocked and check == :ok) or
-               (wait == :completed and opts[:allow_completion])
+      unless wait == :completed and opts[:allow_completion] do
+        assert {wait, check} == {:blocked, :ok}
+      end
 
       other = Task.await(contender, 15_000)
       refute_received {^trace, :deadlock, _}
@@ -355,11 +444,15 @@ defmodule Barkpark.Tenancy.WorkspaceRestoreRosterRaceTest do
   defp users_table_lock?(query), do: query == "LOCK TABLE public.users IN ACCESS EXCLUSIVE MODE"
 
   defp fk_pass_wait?(pid) do
+    check_waiting_query(pid, fn query ->
+      drops_seat_fk?(query) or query == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE"
+    end)
+  end
+
+  defp check_waiting_query(pid, matches?) do
     %{rows: [[query]]} = Repo.query!("SELECT query FROM pg_stat_activity WHERE pid = $1", [pid])
 
-    if drops_seat_fk?(query) or query == "LOCK TABLE public.workspaces IN ACCESS EXCLUSIVE MODE",
-      do: :ok,
-      else: {:unexpected_restore_query, query}
+    if matches?.(query), do: :ok, else: {:unexpected_waiting_query, query}
   end
 
   defp drops_seat_fk?(query),

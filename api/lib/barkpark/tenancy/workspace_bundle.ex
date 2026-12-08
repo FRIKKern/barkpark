@@ -846,6 +846,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         with_ddl_lock_timeout(:restore_member_fks, fn ->
           LocalOnly.enable_user_triggers!(live, &alter_user_triggers!/2)
           restore_member_fks!(member_fks)
+          Rows.align_audit_sequence!(role_changes, Map.get(tables, "audit_events", 0))
         end)
 
         # The manifest's declared root slug is a CLAIM; the workspaces COPY
@@ -867,7 +868,7 @@ defmodule Barkpark.Tenancy.WorkspaceBundle do
         DefaultSeat.settle!(manifest, adopted)
 
         # Append to the chain after all imported audit rows have landed.
-        Rows.audit_role_changes!(role_changes, Map.get(tables, "audit_events", 0))
+        Rows.audit_role_changes!(role_changes)
 
         # Write the grant with the member FKs live so Postgres validates it
         # against the workspace the import just landed. Written INSIDE the

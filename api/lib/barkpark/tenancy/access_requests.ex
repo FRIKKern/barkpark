@@ -195,8 +195,15 @@ defmodule Barkpark.Tenancy.AccessRequests do
     ws_id = ws && ws.id
 
     Repo.transaction(fn ->
-      # Restore and hard deprovision lock users before access requests.
-      Accounts.lock_user_for_reference(user_id)
+      # Erasure keeps the user row and clears confirmation. Recheck after
+      # waiting for the user lock, before replacing or inserting a request.
+      unless Repo.exists?(
+               from u in User,
+                 where: u.id == ^user_id and not is_nil(u.confirmed_at),
+                 lock: "FOR SHARE"
+             ) do
+        Repo.rollback(:email_unconfirmed)
+      end
 
       if stale do
         Repo.delete_all(
@@ -219,6 +226,9 @@ defmodule Barkpark.Tenancy.AccessRequests do
           %AccessRequest{} = row -> {:ok, own_row(row)}
           nil -> {:error, cs}
         end
+
+      {:error, :email_unconfirmed} = error ->
+        error
     end
   end
 
