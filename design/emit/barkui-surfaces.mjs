@@ -21,8 +21,7 @@
 //            base ground (the hairline alone is 1.01:1 there on two dark
 //            skins). Its muted and selected fills keep base's lightness offsets
 //            from the ground, its muted-foreground is walked until it reads at
-//            4.5:1 on that muted fill, and its control edge until 3:1 on the
-//            ground; every other role is base's.
+//            4.5:1 on that muted fill; it starts with the other roles of base.
 //   inverse  the other mode's base, role for role: a dark band on a light page
 //            and a light band on a dark page, in the skin's own designed values.
 //            (The BarkUI base uses the ink as the ground instead; the other
@@ -75,9 +74,12 @@
 // chroma held, for n in -2, -1, 1, 2, 3. In light mode a white ground cannot get
 // lighter, so positive depth there equals the ground and the elevation comes
 // from the depth shadow, as in the base.
+// The field frame (--ui-input) starts at Studio's dim neutral. It must read
+// at 3:1 on every depth of its surface and on the muted fills that meet it
+// inside read-only fields and secondary buttons.
 
 import { aaWalk, contrast, oklchToSrgb, onAccent, parseColor, srgbToOklch } from "../derive.mjs";
-import { css, NEUTRAL, paint, STEP, STEP_L, stateNames, statesOf, stepsFor } from "./barkui-states.mjs";
+import { css, NEUTRAL, paint, STEP, STEP_L, stateNames, statesOf, stepsFor, walkToPaintedContrast } from "./barkui-states.mjs";
 
 export const SURFACES = ["base", "raised", "sunken", "inverse"];
 export const TONES = ["success", "warning", "danger", "info"];
@@ -320,7 +322,6 @@ export function surfaceValues(base, raisedGround) {
       background: sunkGround,
       muted: sunkMuted,
       "muted-foreground": walkTo(b["muted-foreground"], sunkMuted, 4.5),
-      input: walkTo(b.input, sunkGround, 3),
       // The inset rim that marks the well: the hairline, walked off the base
       // ground the well is cut into until it stands RIM_STEP:1 there.
       rim: walkTo(b.border, b.background, RIM_STEP, textSide(b.background)),
@@ -332,10 +333,15 @@ export function surfaceValues(base, raisedGround) {
     const rMuted = atL(b.muted, L(rg) + offset("muted"));
     const raised = {
       ...b, background: rg, muted: rMuted, "muted-foreground": walkTo(b["muted-foreground"], rMuted, 4.5),
-      input: walkTo(b.input, rg, 3), ...tonesOn(b, rg),
+      ...tonesOn(b, rg),
     };
     const out = { base: withSofts(b, false), raised: withSofts(raised, true), sunken: withSofts(sunken, true) };
-    for (const s of Object.keys(out)) out[s] = { ...withStates(out[s], `${mode}/${s}`), depth: depths(out[s].background, mode) };
+    for (const [name, surface] of Object.entries(out)) {
+      const s = withStates(surface, `${mode}/${name}`);
+      const depth = depths(s.background, mode);
+      const input = walkToPaintedContrast(s.input, [s.background, ...Object.values(depth), s.muted, s["muted-hover"], s["muted-pressed"]], 3);
+      out[name] = { ...s, depth, input };
+    }
     const grounds = Object.values(out).flatMap((x) => [x.background, ...Object.values(x.depth)]);
     const ring = ringOf(b["ring-border"], b.ring, grounds);
     for (const x of Object.values(out)) x["ring-border"] = ring;

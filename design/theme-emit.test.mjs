@@ -290,7 +290,6 @@ const BARKUI_SOURCES = {
   "--ui-background": "--bg",
   "--ui-foreground": "--text",
   "--ui-border": "--border",
-  "--ui-input": "--fg-dim",
   "--ui-primary-foreground": "--bg",
   "--ui-destructive": "--danger",
   "--bark-selected": "--bg-accent",
@@ -938,7 +937,8 @@ test("BarkUI sheet: a tone's text keeps its tone on every ground", () => {
 
 // The control edge (--ui-input): the edge of anything a person operates, an
 // outlined button, a text field, a select, a checkbox. It must stand at 3:1
-// against the ground it sits on (WCAG 1.4.11), on every surface, and stay
+// against the ground it sits on (WCAG 1.4.11), including depth and the muted
+// fills next to the edge of read-only fields and secondary buttons, and stay
 // clearly quieter than text: the foreground's contrast is at least 1.5 times
 // the edge's, so a field is not drawn in ink. --ui-border stays the hairline.
 test("BarkUI sheet: the control edge stands at 3:1 on every surface and stays quieter than text", () => {
@@ -946,21 +946,33 @@ test("BarkUI sheet: the control edge stands at 3:1 on every surface and stays qu
   assert.ok(sheet, `${BARKUI_PATH} is not a registered design/emit.mjs artifact`);
   const themes = barkuiSkins();
   const rules = cssRules(sheet.build(themes));
+  const grounds = ["background", ...DEPTHS.map(([, k]) => `depth-${k}`), "muted", "muted-hover", "muted-pressed"];
+  const misses = [];
   let checked = 0;
-  for (const { name } of themes) {
+  for (const { name, spec } of themes) {
     const v = ruleFor(rules, `[data-skin="${name}"]`).vars;
+    const seeds = themePalette(spec).color.studioChrome["fg-dim"];
     for (const mode of ["light", "dark"])
       for (const s of SURFACES) {
-        const get = (r) => arms(v[`--bark-${s}-${r}`])[mode];
+        const written = (r) => arms(v[`--bark-${s}-${r}`])[mode];
+        const get = (r) => paint(written(r));
         const at = `${name}/${mode}/${s}`;
-        const edge = contrast(get("input"), get("background"));
+        const input = get("input");
+        const seed = `hsl(${seeds[s === "inverse" ? (mode === "light" ? "dark" : "light") : mode]})`;
+        if (grounds.every((ground) => contrast(paint(seed), get(ground)) >= 3))
+          assert.equal(written("input"), seed, `${at}: the frame already passed as Studio's dim neutral`);
+        for (const ground of grounds) {
+          const ratio = contrast(input, get(ground));
+          if (ratio < 3) misses.push(`${at}: --ui-input is ${ratio.toFixed(6)}:1 on ${ground}, under 3`);
+          checked++;
+        }
+        const edge = contrast(input, get("background"));
         const text = contrast(get("foreground"), get("background"));
-        assert.ok(edge >= 3, `${at}: --ui-input is ${edge.toFixed(2)}:1 on its ground, under 3`);
-        assert.ok(text >= 1.5 * edge, `${at}: --ui-input ${edge.toFixed(2)}:1 is too close to the foreground's ${text.toFixed(2)}:1`);
-        checked++;
+        if (text < 1.5 * edge) misses.push(`${at}: --ui-input ${edge.toFixed(2)}:1 is too close to the foreground's ${text.toFixed(2)}:1`);
       }
   }
-  assert.equal(checked, themes.length * 2 * SURFACES.length);
+  assert.equal(checked, themes.length * 2 * SURFACES.length * grounds.length);
+  assert.deepEqual(misses, []);
 });
 
 // A Barkpark theme is one rule under both namings, data-skin and Studio's

@@ -105,28 +105,29 @@ export function stepsFor(kind, rest, ground, solid) {
 export const RING_FLOOR = 3;
 
 /**
- * The focus ring for an accent: the accent itself where its weakest contrast
- * over `grounds` already reaches `floor`, else the accent walked in OKLCH
- * lightness, keeping its hue (oklchToSrgb eases chroma only to stay in gamut),
- * by the smallest step either way that brings every ground to `floor`, read on
- * the painted colour. An ink accent already clears the floor, so ink comes back
- * unchanged, byte for byte. `accent` and the return are HSL channels
- * ("H S% L%"); `grounds` are HSL channels or any colour parseColor reads.
+ * Keep `color` when its painted contrast over every ground reaches `floor`.
+ * Otherwise walk its OKLCH lightness by the smallest step that reaches it,
+ * keeping its hue and only easing chroma to stay in gamut. The input color
+ * and result are CSS hsl() colours. Grounds can be any colour paint reads.
  */
-export function ringFor(accent, grounds, floor = RING_FLOOR) {
-  const asCss = (c) => (/^[\d.]+ [\d.]+% [\d.]+%$/.test(c) ? `hsl(${c})` : c);
-  const painted = grounds.map((g) => paint(asCss(g)));
+export function walkToPaintedContrast(color, grounds, floor) {
+  const painted = grounds.map(paint);
   const weakest = (c) => Math.min(...painted.map((g) => contrast(paint(c), g)));
-  if (weakest(asCss(accent)) >= floor) return accent;
-  const o = ok(asCss(accent));
+  if (weakest(color) >= floor) return color;
+  const o = ok(color);
   for (let d = 0.0005; d <= 1; d += 0.0005)
     for (const dir of [-1, 1]) {
       const l = o.L + dir * d;
       if (l < 0 || l > 1) continue;
-      const ch = toHslTriplet(paint(oklchToSrgb(l, o.C, o.h)));
-      if (weakest(`hsl(${ch})`) >= floor) return ch;
+      const c = css(paint(oklchToSrgb(l, o.C, o.h)));
+      if (weakest(c) >= floor) return c;
     }
-  throw new Error(`barkui: no lightness of ${accent} stands ${floor}:1 on every ground`);
+  throw new Error(`barkui: no lightness of ${color} stands ${floor}:1 on every ground`);
+}
+
+// The Studio focus ring takes and returns bare HSL channels.
+export function ringFor(accent, grounds, floor = RING_FLOOR) {
+  return walkToPaintedContrast(`hsl(${accent})`, grounds, floor).slice(4, -1);
 }
 
 /** stepsFor, throwing and naming the case where no step fits. */

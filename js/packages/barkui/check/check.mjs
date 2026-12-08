@@ -10,6 +10,7 @@ import { buildShowroom, foundationHash, outDir, proofPath, root, skinNames, toke
 import { AT_ONCE, capacitySentence, PER_JOB } from './capacity.mjs'
 import { unread } from './coverage.mjs'
 import { readPartCss, sameAsShipped } from './cssom.mjs'
+import { checkFrame } from './frame.mjs'
 import { limit } from './limit.mjs'
 import { noscript, phone, pressed, skinsAndSchemes, styleBaseline, surfacesOf } from './proofs.mjs'
 import { waitLine } from '../build/sheet-waits.mjs'
@@ -47,6 +48,7 @@ function variableNames() {
 // with the stages beside it.
 export async function runCheck(o = {}) {
   const { dir = partsDir, out = outDir, proofFile = proofPath, log = console.log, plantCss = '', names = null } = o
+  if (!checkFrame(readFileSync(tokensPath, 'utf8'), log)) return { ok: false, proof: null }
   if (!names) return readParts(o)
   let whole
   try {
