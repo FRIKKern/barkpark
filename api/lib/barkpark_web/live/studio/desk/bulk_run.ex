@@ -46,7 +46,8 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
   @doc """
   The task's work: the ticked documents, one at a time. `plan` says of each
-  what `stored/2` found: `:write` it, `:skipped` (nothing to do), `:gone`.
+  which documents to write, skip or report as gone. `:force` records a
+  confirmation to unpublish a document with references shown in the dialog.
   Answers `{action, outcomes, written}`, or `{:refused, why}` when the
   references could not be taken out first.
   """
@@ -72,7 +73,9 @@ defmodule BarkparkWeb.Studio.Desk.BulkRun do
 
               result =
                 case what do
-                  :write ->
+                  write when write in [:write, :force] ->
+                    opts = Keyword.put(opts, :force, write == :force)
+
                     action
                     |> outcome(write(action, id, type, dataset, opts))
                     |> settled(fn -> there?(id, type, dataset, scope) end)
