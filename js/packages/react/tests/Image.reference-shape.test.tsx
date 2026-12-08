@@ -5,6 +5,7 @@ import { createElement } from 'react'
 import type { ReactElement } from 'react'
 import { BarkparkImage } from '../src/Image'
 import type { BarkparkImageProps, ImageAsset } from '../src/Image'
+import { imageUrl } from '../src/index'
 
 // Behind BARKPARK_CANONICAL_SHAPE_WRITES the server writes an image as
 // {asset: {_ref: "image-<sha1>-<w>x<h>-<ext>"}, hotspot, crop}
@@ -50,6 +51,32 @@ describe('BarkparkImage on the reference image shape', () => {
     expect(warn).not.toHaveBeenCalled()
   })
 
+  it('renders an on-demand URL built with the React imageUrl export', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const asset: ImageAsset = {
+      ...cover,
+      crop: { top: 0, bottom: 0, left: 0.25, right: 0.25 },
+      hotspot: { x: 0.625, y: 0.25, height: 1, width: 1 },
+    }
+    const opts = {
+      baseUrl: base,
+      pathPrefix: scope,
+      dataset: 'production',
+      width: 640,
+      height: 360,
+      fit: 'crop',
+      format: 'webp',
+      quality: 80,
+    } as const
+    const src = imageUrl(asset, opts)
+    const query = 'w=640&h=360&fit=crop&fm=webp&q=80&rect=360%2C0%2C720%2C813&fp-x=0.75&fp-y=0.25'
+
+    expect(src).toBe(`${file}?${query}`)
+    expect(html({ asset: src })).toContain(`src="${file}?${query.replaceAll('&', '&amp;')}"`)
+    expect(imageUrl(asset, { ...opts, preset: 'thumb' })).toBe(`${file}?w=320&h=320&fit=max`)
+    expect(warn).not.toHaveBeenCalled()
+  })
+
   it('an expanded asset.url renders without a dataset or a warning', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const expanded: ImageAsset = {
@@ -84,7 +111,7 @@ describe('BarkparkImage on the reference image shape', () => {
 
     vi.stubEnv('NODE_ENV', 'development')
     expect(html(props)).toBe('')
-    expect(html(props)).toBe('')
+    expect(html({ ...props, preset: 'thumb' })).toBe('')
     expect(warn).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('dataset prop'))
     expect(onMissingBaseUrl).not.toHaveBeenCalled()
   })
