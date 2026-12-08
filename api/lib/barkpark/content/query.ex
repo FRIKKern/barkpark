@@ -890,6 +890,35 @@ defmodule Barkpark.Content.Query do
     |> Repo.all()
   end
 
+  @doc false
+  # The two expressions match the GROQ references indexes. This is a
+  # candidate scan: Edges re-reads each row under its type's owner scope and
+  # checks the stored field shapes before treating it as a write source.
+  def structural_reference_candidates(pub_id, dataset, opts) do
+    ids = [pub_id, DraftId.draft_id(pub_id)]
+
+    Document
+    |> scope_to_dataset(dataset, opts)
+    |> scope_to_workspace_or_global(opts[:workspace_id], opts[:project_id])
+    |> maybe_scope_to_grants(opts)
+    |> where([d], d.doc_id not in ^ids)
+    |> where(
+      [d],
+      fragment(
+        "jsonb_path_query_array(?, 'strict $.** \\? (exists(@._ref))._ref') \\?| ?",
+        d.content,
+        type(^ids, {:array, :string})
+      ) or
+        fragment(
+          "jsonb_path_query_array(?, 'strict $.** \\? (@.type == \"wikilink\").keyvalue() \\? (@.key == \"docId\" || @.key == \"target\").value') \\?| ?",
+          d.content,
+          type(^ids, {:array, :string})
+        )
+    )
+    |> select([d], {d.doc_id, d.type})
+    |> Repo.all()
+  end
+
   @doc """
   Live reference holders for the authenticated backlinks read, including both
   stored versions. SQL selects matching rows only; no projected edges are needed.
