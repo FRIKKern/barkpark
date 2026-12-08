@@ -9,6 +9,7 @@ import {
   BarkparkValidationError,
   createClient,
   isBarkparkError,
+  type BarkifactsClient,
 } from '../src/index'
 
 const base = 'https://api.example.test/w/studio/p/demos/v1/barkifacts'
@@ -29,19 +30,52 @@ const receipt = {
   updatedAt: '2026-12-08T10:02:00Z',
 } as const
 
-function setup() {
+function setup(dataset = 'production') {
   const fetch = vi.fn<typeof globalThis.fetch>()
   const client = createClient({
     projectUrl: 'https://api.example.test/',
     apiVersion: '2026-04-17',
     workspace: 'studio',
     project: 'demos',
-    dataset: 'production',
+    dataset,
     token: 'fixture-token',
     fetch,
   })
   return { client, fetch }
 }
+
+it.each<{
+  method: string
+  url: string
+  call: (barkifacts: BarkifactsClient) => Promise<unknown>
+}>([
+  { method: 'publish', url: `${base}?dataset=staging`, call: (api) => api.publish({ entry }) },
+  {
+    method: 'update',
+    url: `${endpoint}?dataset=staging`,
+    call: (api) => api.update(id, { ifRev: receipt.rev }),
+  },
+  { method: 'read', url: `${endpoint}?dataset=staging`, call: (api) => api.read(id) },
+  {
+    method: 'readFile',
+    url: `${endpoint}?${new URLSearchParams({ path: file.path })}&dataset=staging`,
+    call: (api) => api.readFile(id, file.path),
+  },
+  {
+    method: 'list',
+    url: `${base}?limit=5&cursor=first%2B%2F%3D%26&dataset=staging`,
+    call: (api) => api.list({ limit: 5, cursor: 'first+/=&' }),
+  },
+  { method: 'versions', url: `${endpoint}/versions?dataset=staging`, call: (api) => api.versions(id) },
+  { method: 'files', url: `${endpoint}/files?dataset=staging`, call: (api) => api.files(id) },
+  { method: 'delete', url: `${endpoint}?dataset=staging`, call: (api) => api.delete(id) },
+])('forwards the staging dataset on $method', async ({ url, call }) => {
+  const { client, fetch } = setup('staging')
+  fetch.mockResolvedValueOnce(Response.json({}))
+
+  await call(client.barkifacts)
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(url, expect.anything())
+})
 
 it('publishes to the project with the standard transport headers', async () => {
   const { client, fetch } = setup()
@@ -51,7 +85,7 @@ it('publishes to the project with the standard transport headers', async () => {
   await expect(client.barkifacts.publish(input)).resolves.toEqual(receipt)
   expect(fetch).toHaveBeenCalledOnce()
   const [url, init] = fetch.mock.calls[0]!
-  expect(url).toBe(base)
+  expect(url).toBe(`${base}?dataset=production`)
   expect(init?.method).toBe('POST')
   expect(JSON.parse(String(init?.body))).toEqual(input)
   const headers = new Headers(init?.headers)
@@ -74,7 +108,7 @@ it('updates with ifRev and sends a map of file changes unchanged', async () => {
 
   await expect(client.barkifacts.update(id, input)).resolves.toEqual(receipt)
   expect(fetch).toHaveBeenCalledWith(
-    endpoint,
+    `${endpoint}?dataset=production`,
     expect.objectContaining({ method: 'PUT', body: JSON.stringify(input) }),
   )
 })
@@ -129,10 +163,17 @@ it('reads details and encodes the file path as one query parameter', async () =>
 
   await expect(client.barkifacts.read(id)).resolves.toEqual(detail)
   await expect(client.barkifacts.readFile(id, file.path)).resolves.toEqual(file)
-  expect(fetch).toHaveBeenNthCalledWith(1, endpoint, expect.objectContaining({ method: 'GET' }))
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    `${endpoint}?dataset=production`,
+    expect.objectContaining({ method: 'GET' }),
+  )
   const url = new URL(String(fetch.mock.calls[1]![0]))
   expect(url.pathname).toBe(new URL(endpoint).pathname)
-  expect([...url.searchParams]).toEqual([['path', file.path]])
+  expect([...url.searchParams]).toEqual([
+    ['path', file.path],
+    ['dataset', 'production'],
+  ])
   expect(fetch.mock.calls[1]![1]?.method).toBe('GET')
 })
 
@@ -145,12 +186,17 @@ it('lists a default page, then sends the requested limit and opaque cursor', asy
 
   await expect(client.barkifacts.list()).resolves.toEqual(first)
   await expect(client.barkifacts.list({ limit: 5, cursor: nextCursor })).resolves.toEqual(last)
-  expect(fetch).toHaveBeenNthCalledWith(1, base, expect.objectContaining({ method: 'GET' }))
+  expect(fetch).toHaveBeenNthCalledWith(
+    1,
+    `${base}?dataset=production`,
+    expect.objectContaining({ method: 'GET' }),
+  )
   const url = new URL(String(fetch.mock.calls[1]![0]))
   expect(url.pathname).toBe(new URL(base).pathname)
   expect([...url.searchParams]).toEqual([
     ['limit', '5'],
     ['cursor', nextCursor],
+    ['dataset', 'production'],
   ])
 })
 
@@ -179,15 +225,19 @@ it('reads versions and file metadata, then deletes the artifact', async () => {
   await expect(client.barkifacts.delete(id)).resolves.toEqual(deleted)
   expect(fetch).toHaveBeenNthCalledWith(
     1,
-    `${endpoint}/versions`,
+    `${endpoint}/versions?dataset=production`,
     expect.objectContaining({ method: 'GET' }),
   )
   expect(fetch).toHaveBeenNthCalledWith(
     2,
-    `${endpoint}/files`,
+    `${endpoint}/files?dataset=production`,
     expect.objectContaining({ method: 'GET' }),
   )
-  expect(fetch).toHaveBeenNthCalledWith(3, endpoint, expect.objectContaining({ method: 'DELETE' }))
+  expect(fetch).toHaveBeenNthCalledWith(
+    3,
+    `${endpoint}?dataset=production`,
+    expect.objectContaining({ method: 'DELETE' }),
+  )
 })
 
 it('rejects a flat client and unsafe IDs before sending a request', async () => {

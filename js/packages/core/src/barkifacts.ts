@@ -117,19 +117,30 @@ export class BarkifactConflictError extends BarkparkConflictError {
 export function createBarkifactsClient(config: BarkparkClientConfig): BarkifactsClient {
   const scope = scopePrefix(config)
 
-  async function send<T>(suffix: string, opts?: TransportRequestOptions): Promise<T> {
+  async function send<T>(
+    suffix: string,
+    opts?: TransportRequestOptions,
+    query = new URLSearchParams(),
+  ): Promise<T> {
     if (!scope) {
       throw new BarkparkValidationError('Barkifacts require a workspace and project', {
         field: 'project',
       })
     }
-    const { data } = await request<T>(config, `${scope}/v1/barkifacts${suffix}`, opts)
+    if (config.dataset) query.set('dataset', config.dataset)
+    const path = `${scope}/v1/barkifacts${suffix}${query.size ? `?${query}` : ''}`
+    const { data } = await request<T>(config, path, opts)
     return data
   }
 
-  async function item<T>(id: string, suffix = '', opts?: TransportRequestOptions): Promise<T> {
+  async function item<T>(
+    id: string,
+    suffix = '',
+    opts?: TransportRequestOptions,
+    query?: URLSearchParams,
+  ): Promise<T> {
     assertSegment(id, 'id')
-    return send(`/${encodeURIComponent(id)}${suffix}`, opts)
+    return send(`/${encodeURIComponent(id)}${suffix}`, opts, query)
   }
 
   return {
@@ -159,14 +170,14 @@ export function createBarkifactsClient(config: BarkparkClientConfig): Barkifacts
       return item(id)
     },
     readFile(id, path) {
-      return item(id, `?${new URLSearchParams({ path })}`)
+      return item(id, '', undefined, new URLSearchParams({ path }))
     },
     async list(opts) {
       assertPaging(opts?.limit)
       const query = new URLSearchParams()
       if (opts?.limit !== undefined) query.set('limit', String(opts.limit))
       if (opts?.cursor !== undefined) query.set('cursor', opts.cursor)
-      return send(query.size ? `?${query}` : '', opts?.signal ? { signal: opts.signal } : undefined)
+      return send('', opts?.signal ? { signal: opts.signal } : undefined, query)
     },
     versions(id) {
       return item(id, '/versions')
