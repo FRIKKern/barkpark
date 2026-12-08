@@ -8,6 +8,12 @@ import { request, type TransportRequestOptions } from './transport'
 import type { BarkparkClientConfig } from './types'
 import { assertSegment } from './util/guards'
 
+export type BarkifactCapabilityName = 'db'
+
+export type BarkifactCapabilities =
+  | BarkifactCapabilityName[]
+  | { capabilities?: BarkifactCapabilityName[]; db?: { read?: string[]; write?: string[] } }
+
 export type BarkifactVisibility = 'private' | 'workspace'
 
 export interface BarkifactFileMetadata {
@@ -23,7 +29,7 @@ export interface BarkifactTextFile extends BarkifactFileMetadata {
 interface BarkifactMetadata {
   description: string | null
   icon: string | null
-  capabilities: string[] | Record<string, unknown> | null
+  capabilities: BarkifactCapabilities | null
   contract: Record<string, unknown> | null
   typeRef: string | null
   visibility: BarkifactVisibility

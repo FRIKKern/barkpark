@@ -214,6 +214,9 @@ defmodule Barkpark.Plugins.Barkifact.Controller do
     })
   end
 
+  defp files_metadata(%{entry_size: size, content: %{"files" => files}}),
+    do: [Input.entry_metadata(size) | files]
+
   defp files_metadata(doc), do: Enum.map(published_files(doc), &Input.file_metadata/1)
 
   defp published_files(doc) do

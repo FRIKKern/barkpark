@@ -1,0 +1,231 @@
+defmodule Barkpark.Plugins.Barkifact.OpenApi do
+  @moduledoc false
+
+  alias Barkpark.Plugins.Barkifact
+
+  @string %{"type" => "string"}
+  @nullable_string %{"type" => ["string", "null"]}
+  @nonempty %{"type" => "string", "minLength" => 1}
+  @size %{"type" => "integer", "minimum" => 0}
+  @inline_size Map.put(@size, "maximum", 65_536)
+  @datetime %{"type" => "string", "format" => "date-time"}
+  @json "application/json"
+
+  def spec do
+    %{
+      operations: %{
+        "barkifact.publish" =>
+          operation("201", ref("Receipt"), errors: ~w(402 413 422 503))
+          |> Map.put("requestBody", body("PublishInput")),
+        "barkifact.list" =>
+          operation("200", ref("List"),
+            errors: ["422"],
+            parameters: [
+              query(
+                "limit",
+                %{"type" => "integer", "minimum" => 1, "maximum" => 100, "default" => 50},
+                "Page size."
+              ),
+              query("cursor", @string, "Continue from the previous nextCursor.")
+            ]
+          ),
+        "barkifact.get" =>
+          operation("200", %{"oneOf" => [ref("Detail"), ref("TextFile")]},
+            parameters: [query("path", @nonempty, "Return one file at this relative path.")]
+          ),
+        "barkifact.update" =>
+          operation("200", ref("Receipt"), errors: ~w(409 413 422 503))
+          |> Map.put("requestBody", body("UpdateInput")),
+        "barkifact.delete" => operation("200", ref("Deleted"), errors: ["503"]),
+        "barkifact.versions" => operation("200", ref("Versions")),
+        "barkifact.files" => operation("200", object(%{"files" => array(ref("FileMetadata"))}))
+      },
+      schemas: Map.new(schemas(), fn {name, schema} -> {"Barkifact" <> name, schema} end)
+    }
+  end
+
+  defp schemas do
+    file = %{"path" => @nonempty, "contentType" => @nonempty, "size" => @size}
+
+    receipt = %{
+      "id" => @nonempty,
+      "rev" => @nonempty,
+      "title" => @nonempty,
+      "description" => @nullable_string,
+      "icon" => @nullable_string,
+      "visibility" => %{"type" => "string", "enum" => ~w(private workspace)},
+      "files" => array(ref("FileMetadata")),
+      "createdAt" => @datetime,
+      "updatedAt" => @datetime
+    }
+
+    metadata = %{
+      "capabilities" => %{"anyOf" => [ref("Capabilities"), %{"type" => "null"}]},
+      "contract" => %{"type" => ["object", "null"]},
+      "typeRef" => @nullable_string
+    }
+
+    input =
+      receipt
+      |> Map.take(~w(title description icon visibility))
+      |> Map.merge(metadata)
+      |> Map.put("title", @string)
+      |> Map.put("entry", @nonempty)
+
+    %{
+      "FileMetadata" => object(file),
+      "TextFile" => object(Map.put(file, "text", @string)),
+      "TextFileInput" => object(Map.merge(file, %{"text" => @string, "size" => @inline_size})),
+      "Detail" =>
+        receipt
+        |> Map.merge(metadata)
+        |> Map.put("entry", @nonempty)
+        |> Map.put(
+          "files",
+          array(%{"oneOf" => [ref("TextFile"), object(Map.put(file, "assetRef", @nonempty))]})
+        )
+        |> object(),
+      "Receipt" => object(receipt),
+      "List" =>
+        object(%{"barkifacts" => array(ref("Receipt")), "nextCursor" => @nullable_string}),
+      "Deleted" =>
+        object(%{"id" => @nonempty, "rev" => @nonempty, "deleted" => %{"const" => true}}),
+      "Versions" => object(%{"versions" => array(version())}),
+      "Capabilities" => portable_capabilities_schema(),
+      "PublishInput" =>
+        input
+        |> Map.put("files", array(ref("TextFileInput")))
+        |> object(["entry"])
+        |> Map.put(
+          "description",
+          "Provide title when the HTML has no nonblank title in its first 8192 bytes."
+        ),
+      "UpdateInput" =>
+        input
+        |> Map.put("ifRev", @nonempty)
+        |> Map.put("files", file_changes(file))
+        |> object(["ifRev"]),
+      "Conflict" => object(Map.put(receipt, "error", error_details("rev_mismatch")))
+    }
+  end
+
+  defp file_changes(file) do
+    null = %{"type" => "null"}
+
+    upsert =
+      file
+      |> Map.merge(%{"text" => @string, "size" => @inline_size})
+      |> object(~w(contentType size text))
+
+    %{
+      "oneOf" => [
+        array(%{
+          "oneOf" => [ref("TextFileInput"), object(%{"path" => @nonempty, "text" => null})]
+        }),
+        %{"type" => "object", "additionalProperties" => %{"oneOf" => [upsert, null]}}
+      ]
+    }
+  end
+
+  defp version do
+    object(%{
+      "rev" => @nonempty,
+      "inserted_at" => @datetime,
+      "actor" =>
+        object(%{
+          "kind" => @nullable_string,
+          "id" => @nullable_string,
+          "label" => @nullable_string
+        }),
+      "action" => %{"const" => "publish"},
+      "title" => @nonempty
+    })
+  end
+
+  defp portable_capabilities_schema do
+    # Express the installed schema's Unicode whitespace pattern in ECMA-262.
+    pattern =
+      "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]"
+
+    Enum.reduce(~w(read write), Barkifact.capabilities_schema(), fn operation, schema ->
+      put_in(
+        schema,
+        ["oneOf", Access.at(1), "properties", "db", "properties", operation, "items", "pattern"],
+        pattern
+      )
+    end)
+  end
+
+  defp operation(status, schema, opts \\ []) do
+    errors = ~w(401 403 404 429) ++ Keyword.get(opts, :errors, [])
+
+    dataset =
+      query(
+        "dataset",
+        %{"type" => "string", "pattern" => "^[a-z0-9][a-z0-9_-]*$", "maxLength" => 63},
+        "Dataset slug. Defaults to production or the dataset bound to the token."
+      )
+
+    %{
+      "parameters" => [dataset | Keyword.get(opts, :parameters, [])],
+      "responses" =>
+        Map.new([{status, response("Success.", schema)} | Enum.map(errors, &error_response/1)])
+    }
+  end
+
+  @shared_errors %{"401" => "Unauthorized", "403" => "Forbidden", "429" => "RateLimited"}
+
+  defp error_response(status) when is_map_key(@shared_errors, status),
+    do: {status, %{"$ref" => "#/components/responses/#{@shared_errors[status]}"}}
+
+  defp error_response("404"),
+    do: {"404", response("Workspace, dataset, document or file unavailable.", error("not_found"))}
+
+  defp error_response("409"),
+    do:
+      {"409",
+       response(
+         "The revision precondition failed. The body includes the live receipt.",
+         ref("Conflict")
+       )}
+
+  defp error_response("422") do
+    schema = %{"anyOf" => [error("invalid_input"), shared_error()]}
+    {"422", response("Invalid request body or pagination parameters.", schema)}
+  end
+
+  defp error_response("402"),
+    do: {"402", response("Workspace document quota reached.", shared_error())}
+
+  defp error_response("413"),
+    do: {"413", response("Document or request body is too large.", shared_error())}
+
+  defp error_response("503"),
+    do: {"503", response("Document storage is temporarily unavailable.", shared_error())}
+
+  defp error(code), do: object(%{"error" => error_details(code)})
+  defp error_details(code), do: object(%{"code" => %{"const" => code}, "message" => @string})
+  defp shared_error, do: %{"$ref" => "#/components/schemas/Error"}
+
+  defp query(name, schema, description),
+    do: %{
+      "in" => "query",
+      "name" => name,
+      "required" => false,
+      "schema" => schema,
+      "description" => description
+    }
+
+  defp ref(name), do: %{"$ref" => "#/components/schemas/Barkifact#{name}"}
+  defp array(items), do: %{"type" => "array", "items" => items}
+  defp object(properties), do: object(properties, properties |> Map.keys() |> Enum.sort())
+
+  defp object(properties, required),
+    do: %{"type" => "object", "properties" => properties, "required" => required}
+
+  defp content(schema), do: %{@json => %{"schema" => schema}}
+  defp body(name), do: %{"required" => true, "content" => content(ref(name))}
+
+  defp response(description, schema),
+    do: %{"description" => description, "content" => content(schema)}
+end

@@ -17,6 +17,8 @@ import type {
 export { createClient } from './client'
 export { BarkifactConflictError } from './barkifacts'
 export type {
+  BarkifactCapabilities,
+  BarkifactCapabilityName,
   BarkifactDeleteResult,
   BarkifactDetail,
   BarkifactFileMetadata,

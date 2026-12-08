@@ -171,6 +171,8 @@ defmodule Barkpark.Content.EventLog do
   # Emitting batches lazily (Stream.unfold → flat_map) keeps at most one batch of
   # structs on the heap regardless of how far back the resume cursor points.
   defp keyset_stream(base_query, since, batch) do
+    base_query = Barkpark.Content.DocumentAccess.scope_generic(base_query)
+
     Stream.unfold(since, fn
       nil ->
         nil

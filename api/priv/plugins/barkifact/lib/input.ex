@@ -1,6 +1,8 @@
 defmodule Barkpark.Plugins.Barkifact.Input do
   @moduledoc false
 
+  alias Barkpark.Plugins.Barkifact
+
   @title_scan_bytes 8192
   @inline_file_bytes 65_536
   @metadata ~w(description icon capabilities contract typeRef visibility)
@@ -21,14 +23,10 @@ defmodule Barkpark.Plugins.Barkifact.Input do
 
   def file_metadata(file), do: Map.drop(file, ["text"])
 
-  def entry_file(entry) do
-    %{
-      "path" => "index.html",
-      "contentType" => "text/html",
-      "size" => byte_size(entry),
-      "text" => entry
-    }
-  end
+  def entry_file(entry), do: Map.put(entry_metadata(byte_size(entry)), "text", entry)
+
+  def entry_metadata(size),
+    do: %{"path" => "index.html", "contentType" => "text/html", "size" => size}
 
   def valid_path?(path) when is_binary(path) do
     not Regex.match?(~r/[\\\x00-\x1F\x7F]|\A[A-Za-z]:/, path) and
@@ -96,7 +94,7 @@ defmodule Barkpark.Plugins.Barkifact.Input do
         invalid("description, icon, and typeRef must be strings")
 
       not valid_capabilities?(content["capabilities"]) ->
-        invalid("capabilities must be an object or a list of names")
+        invalid("capabilities must be an object or a list of declared names")
 
       not (is_nil(content["contract"]) or is_map(content["contract"])) ->
         invalid("contract must be an object")
@@ -106,10 +104,10 @@ defmodule Barkpark.Plugins.Barkifact.Input do
     end
   end
 
-  defp valid_capabilities?(value) when is_list(value),
-    do: Enum.all?(value, &nonblank/1) and Enum.uniq(value) == value
+  defp valid_capabilities?(nil), do: true
 
-  defp valid_capabilities?(value), do: is_nil(value) or is_map(value)
+  defp valid_capabilities?(value),
+    do: ExJsonSchema.Validator.validate(Barkifact.capabilities_schema(), value) == :ok
 
   defp merge_files(%{"files" => files}, previous, true) when is_map(files) do
     changes =

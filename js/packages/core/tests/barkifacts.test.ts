@@ -155,7 +155,7 @@ it('reads details and encodes the file path as one query parameter', async () =>
     ...receipt,
     entry,
     files: [file],
-    capabilities: ['state'],
+    capabilities: ['db'],
     contract: {},
     typeRef: null,
   }

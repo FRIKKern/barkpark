@@ -992,6 +992,23 @@ defmodule Barkpark.Plugin do
   """
   @callback mutate_door_fences() :: [mutate_door_fence()]
 
+  @doc """
+  Declare types served exclusively by the plugin's own document API. The
+  shared API hides their rows even in workspaces where the plugin is disabled.
+  Writers using a plugin's API stamp `:plugin_managed` on new rows so the
+  restriction survives uninstall. Core never dispatches to the plugin to read
+  or write a document of these types.
+  """
+  @callback plugin_managed_document_types() :: [String.t()]
+
+  @doc """
+  Supplement the OpenAPI operations generated for this plugin's commands.
+  Return overrides keyed by command id and any named component schemas.
+  Each override's `parameters`, when supplied, replaces the generated query
+  parameters. The generator still supplies the required path parameters.
+  """
+  @callback openapi() :: %{operations: %{String.t() => map()}, schemas: %{String.t() => map()}}
+
   # ── Lifecycle hooks callback (Goal barkpark-9lq) ─────────────────────
 
   @doc """
@@ -1220,6 +1237,8 @@ defmodule Barkpark.Plugin do
                       pre_write_transforms: 0,
                       paper_task_resolver: 0,
                       mutate_door_fences: 0,
+                      plugin_managed_document_types: 0,
+                      openapi: 0,
                       api_tests: 0,
                       resolve_api_tests: 2,
                       cli_commands: 0,

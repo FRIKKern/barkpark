@@ -1610,6 +1610,7 @@ defmodule Barkpark.Content.Graph do
     query =
       Document
       |> where([d], not like(d.doc_id, ^prefix))
+      |> Barkpark.Content.DocumentAccess.scope_generic()
       |> Barkpark.Content.Scope.scope_to_workspace_or_global(workspace_id, project_id)
       |> Barkpark.Content.Scope.scope_to_owner(Keyword.get(opts, :caller_context))
       |> maybe_scope_to_types(Keyword.get(opts, :types))
@@ -1804,6 +1805,7 @@ defmodule Barkpark.Content.Graph do
       Keyword.get(opts, :workspace_id),
       Keyword.get(opts, :project_id)
     )
+    |> Barkpark.Content.DocumentAccess.scope_generic()
     |> Scope.scope_to_owner(Keyword.get(opts, :caller_context))
     |> Scope.maybe_scope_to_grants(opts)
   end

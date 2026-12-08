@@ -5,7 +5,8 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
   @moduletag :requires_plugins
 
   alias Barkpark.{Accounts, Auth, Repo, Tenancy}
-  alias Barkpark.Content.Document
+  alias Barkpark.Content.{Document, MutationEvent, Revision, Validation}
+  alias Barkpark.Plugins.Barkifact
   alias Barkpark.Tenancy.{Role, RolePermission}
   alias Barkpark.Tenancy.Auth, as: TenancyAuth
 
@@ -64,7 +65,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
           "description" => "A short note",
           "icon" => "star",
           "files" => [file],
-          "capabilities" => %{"example" => true},
+          "capabilities" => %{"db" => %{"read" => ["post"]}},
           "contract" => %{"version" => 1},
           "typeRef" => "example"
         })
@@ -89,6 +90,11 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
       assert doc.type == "barkifact"
       assert doc.status == "published"
+      assert doc.plugin_managed
+      assert Repo.get_by!(Revision, document_id: doc.id).plugin_managed
+
+      assert Repo.get_by!(MutationEvent, doc_id: doc.doc_id, dataset_id: ctx.dataset.id).plugin_managed
+
       assert doc.rev == receipt["rev"]
       assert doc.workspace_id == ctx.workspace.id
       assert doc.project_id == ctx.project.id
@@ -97,7 +103,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       read = request(:get, item(ctx, receipt), ctx.token) |> json_response(200)
       assert read["entry"] == entry
       assert read["files"] == [file]
-      assert read["capabilities"] == %{"example" => true}
+      assert read["capabilities"] == %{"db" => %{"read" => ["post"]}}
       assert read["contract"] == %{"version" => 1}
       assert read["typeRef"] == "example"
       assert read["rev"] == doc.rev
@@ -109,6 +115,123 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert version["title"] == receipt["title"]
       assert version["actor"]["kind"] == "api_token"
       assert {:ok, _, _} = DateTime.from_iso8601(version["inserted_at"])
+    end
+
+    test "generic query and get hide private payloads from workspace viewers", ctx do
+      owner = token!(ctx.workspace, ["read", "write"], "member")
+      role = Repo.insert!(%Role{name: "viewer", workspace_id: ctx.workspace.id})
+      Repo.insert!(%RolePermission{role_id: role.id, action: "read"})
+      viewer = token!(ctx.workspace, ["read"], "viewer")
+      entry = "<title>Private</title><p>Owner HTML</p>"
+      inline_file = file("private.txt", "Owner file")
+      receipt = publish(%{ctx | token: owner}, %{"entry" => entry, "files" => [inline_file]})
+
+      # Rows created before the policy migration have no per-row marker.
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      doc |> Ecto.Changeset.change(plugin_managed: false) |> Repo.update!()
+
+      for enabled <- [true, false] do
+        set_enabled!(ctx.workspace, enabled)
+        assert_hidden_from_generic_reads(ctx, receipt, viewer)
+      end
+
+      set_enabled!(ctx.workspace, true)
+
+      for credential <- [owner, ctx.token] do
+        details = request(:get, item(ctx, receipt), credential) |> json_response(200)
+        assert details["entry"] == entry
+        assert details["files"] == [inline_file]
+      end
+    end
+
+    test "generic patch cannot change another owner's document", ctx do
+      assert_generic_write_denied(ctx, fn id ->
+        %{"patch" => %{"id" => id, "type" => "barkifact", "set" => %{"entry" => "changed"}}}
+      end)
+    end
+
+    test "generic delete cannot remove another owner's document", ctx do
+      assert_generic_write_denied(ctx, fn id ->
+        %{"delete" => %{"id" => id, "type" => "barkifact"}}
+      end)
+    end
+
+    test "disabling the workspace hides existing documents even from owners and admins", ctx do
+      owner = token!(ctx.workspace, ["read", "write"], "member")
+
+      receipt =
+        publish(%{ctx | token: owner}, %{
+          "entry" => "<title>Workspace page</title>",
+          "visibility" => "workspace"
+        })
+
+      set_enabled!(ctx.workspace, false)
+
+      for credential <- [owner, ctx.token] do
+        assert_hidden_from_generic_reads(ctx, receipt, credential)
+        request(:get, ctx.root, credential) |> json_response(404)
+        request(:get, item(ctx, receipt), credential) |> json_response(404)
+
+        generic_mutation(ctx, credential, %{"delete" => %{"id" => receipt["id"]}})
+        |> json_response(404)
+
+        request(:delete, item(ctx, receipt), credential) |> json_response(404)
+      end
+
+      set_enabled!(ctx.workspace, true)
+
+      updated =
+        request(:put, item(ctx, receipt), owner, %{
+          "ifRev" => receipt["rev"],
+          "title" => "Updated"
+        })
+        |> json_response(200)
+
+      assert updated["title"] == "Updated"
+      request(:delete, item(ctx, updated), ctx.token) |> json_response(200)
+    end
+
+    test "publishes both declared capability shapes and stores schema-valid content", ctx do
+      [schema] = Barkifact.register_schemas(dataset: "production")
+
+      for capabilities <- [%{"capabilities" => ["db"], "db" => %{"read" => ["post"]}}, ["db"]] do
+        receipt =
+          publish(ctx, %{
+            "entry" => "<title>Capabilities</title>",
+            "capabilities" => capabilities,
+            "contract" => %{"version" => "1.0.0"},
+            "files" => [file("readme.txt", "text")]
+          })
+
+        doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+        assert doc.content["capabilities"] == capabilities
+        assert {:ok, _} = Validation.validate(doc.content, doc.title, schema)
+      end
+    end
+
+    test "rejects undeclared or malformed capabilities on publish and update", ctx do
+      entry = "<title>Capabilities</title>"
+      receipt = publish(ctx, %{"entry" => entry})
+
+      for invalid <- [
+            ["unknown"],
+            ["db", "db"],
+            [42],
+            "db",
+            %{"unknown" => true},
+            %{"capabilities" => ["unknown"]},
+            %{"db" => %{"read" => [" "]}},
+            %{"db" => %{"delete" => ["post"]}}
+          ] do
+        request(:post, ctx.root, ctx.token, %{"entry" => entry, "capabilities" => invalid})
+        |> json_response(422)
+
+        request(:put, item(ctx, receipt), ctx.token, %{
+          "ifRev" => receipt["rev"],
+          "capabilities" => invalid
+        })
+        |> json_response(422)
+      end
     end
 
     test "uses the explicit title when the first title is blank or beyond 8 KB", ctx do
@@ -240,6 +363,36 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       assert page["nextCursor"] == nil
 
       request(:get, ctx.root <> "?cursor=invalid", ctx.token) |> json_response(422)
+      request(:get, ctx.root <> "?limit=101", ctx.token) |> json_response(422)
+    end
+
+    test "list projects receipts in SQL without returning HTML or inline file text", ctx do
+      entry = "<title>Payload</title>" <> String.duplicate("html å ", 10_000)
+      inline_file = file("large.txt", String.duplicate("file ø ", 7_000))
+
+      receipt =
+        publish(ctx, %{
+          "entry" => entry,
+          "description" => "Receipt description",
+          "icon" => "star",
+          "files" => [inline_file]
+        })
+
+      handler = {__MODULE__, make_ref()}
+
+      :ok =
+        :telemetry.attach(handler, [:barkpark, :repo, :query], &__MODULE__.list_query/4, self())
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      assert request(:get, ctx.root, ctx.token) |> json_response(200) == %{
+               "barkifacts" => [receipt],
+               "nextCursor" => nil
+             }
+
+      assert_received {:list_query, %Postgrex.Result{columns: columns, rows: [row]}}
+      refute "content" in columns
+      assert :erlang.external_size(row) < 2048
     end
 
     test "reads a file and lists metadata, and returns 404 for invalid paths", ctx do
@@ -310,7 +463,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
         request(:put, path, ctx.token, %{
           "ifRev" => receipt["rev"],
           "entry" => "<title>Two</title>",
-          "capabilities" => ["example"],
+          "capabilities" => ["db"],
           "files" => [%{"path" => "remove.txt", "text" => nil}, file("replace.txt", "new")]
         })
         |> json_response(200)
@@ -331,7 +484,7 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
 
       current = request(:get, path, ctx.token) |> json_response(200)
       assert current["entry"] == "<title>Two</title>"
-      assert current["capabilities"] == ["example"]
+      assert current["capabilities"] == ["db"]
       assert current["files"] == [keep, remove_later, file("replace.txt", "new")]
 
       final =
@@ -459,6 +612,51 @@ defmodule Barkpark.Plugins.Barkifact.ApiTest do
       set_enabled!(ctx.workspace, false)
       request(:get, item(ctx, receipt), ctx.token) |> json_response(404)
     end
+  end
+
+  @doc false
+  def list_query(_event, _measurements, metadata, test_pid) do
+    case metadata do
+      %{source: "documents", query: sql, result: {:ok, %Postgrex.Result{} = result}}
+      when self() == test_pid ->
+        if String.contains?(sql, "ORDER BY"), do: send(test_pid, {:list_query, result})
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp assert_hidden_from_generic_reads(ctx, receipt, credential) do
+    base = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data"
+
+    assert request(:get, base <> "/query/production/barkifact", credential)
+           |> json_response(200)
+           |> get_in(["result", "documents"]) == []
+
+    request(:get, base <> "/doc/production/barkifact/" <> receipt["id"], credential)
+    |> json_response(404)
+  end
+
+  defp assert_generic_write_denied(ctx, mutation) do
+    owner = token!(ctx.workspace, ["read", "write"], "member")
+    writer = token!(ctx.workspace, ["read", "write"], "member")
+    entry = "<title>Owner's page</title>"
+
+    for enabled <- [true, false] do
+      set_enabled!(ctx.workspace, true)
+      receipt = publish(%{ctx | token: owner}, %{"entry" => entry})
+      set_enabled!(ctx.workspace, enabled)
+      generic_mutation(ctx, writer, mutation.(receipt["id"])) |> json_response(404)
+      doc = Repo.get_by!(Document, doc_id: receipt["id"], dataset_id: ctx.dataset.id)
+      assert doc.rev == receipt["rev"]
+      assert doc.content["entry"] == entry
+      refute Repo.get_by(Document, doc_id: "drafts." <> doc.doc_id, dataset_id: ctx.dataset.id)
+    end
+  end
+
+  defp generic_mutation(ctx, credential, mutation) do
+    path = "/w/#{ctx.workspace.slug}/p/#{ctx.project.slug}/v1/data/mutate/production"
+    request(:post, path, credential, %{"mutations" => [mutation]})
   end
 
   defp root(workspace, project), do: "/w/#{workspace.slug}/p/#{project.slug}/v1/barkifacts"

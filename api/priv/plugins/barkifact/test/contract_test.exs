@@ -61,6 +61,67 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     end
   end
 
+  test "OpenAPI describes the project API's JSON bodies, dataset and returned statuses" do
+    root = "/w/{workspace_slug}/p/{project_slug}/v1/barkifacts"
+    spec = Barkpark.Api.OpenApi.spec()
+    paths = spec["paths"]
+    assert Map.keys(paths[root]) |> Enum.sort() == ~w(get post)
+    assert Map.keys(paths[root <> "/{id}"]) |> Enum.sort() == ~w(delete get put)
+
+    for {suffix, method, status, schema} <- [
+          {"", "post", "201", "Receipt"},
+          {"", "get", "200", "List"},
+          {"/{id}", "put", "200", "Receipt"},
+          {"/{id}", "delete", "200", "Deleted"},
+          {"/{id}/versions", "get", "200", "Versions"}
+        ] do
+      operation = paths[root <> suffix][method]
+
+      assert %{"$ref" => "#/components/schemas/Barkifact" <> ^schema} =
+               get_in(operation, ["responses", status, "content", "application/json", "schema"])
+    end
+
+    for {method, suffix} <- [
+          {"get", ""},
+          {"post", ""},
+          {"get", "/{id}"},
+          {"put", "/{id}"},
+          {"delete", "/{id}"},
+          {"get", "/{id}/files"},
+          {"get", "/{id}/versions"}
+        ] do
+      operation = paths[root <> suffix][method]
+      assert %{"in" => "query"} = Enum.find(operation["parameters"], &(&1["name"] == "dataset"))
+      assert operation["responses"]["404"]
+    end
+
+    assert paths[root]["get"]["responses"]["422"]
+    assert paths[root]["post"]["responses"]["422"]
+    refute paths[root]["post"]["responses"]["200"]
+
+    for {suffix, method, component, required} <- [
+          {"", "post", "PublishInput", "entry"},
+          {"/{id}", "put", "UpdateInput", "ifRev"}
+        ] do
+      assert %{"application/json" => %{"schema" => %{"$ref" => ref}}} =
+               paths[root <> suffix][method]["requestBody"]["content"]
+
+      assert ref == "#/components/schemas/Barkifact" <> component
+      assert spec["components"]["schemas"]["Barkifact" <> component]["required"] == [required]
+    end
+
+    assert %{"$ref" => "#/components/schemas/BarkifactConflict"} =
+             get_in(paths, [
+               root <> "/{id}",
+               "put",
+               "responses",
+               "409",
+               "content",
+               "application/json",
+               "schema"
+             ])
+  end
+
   test "the plugin adds no workers, tabs, or sandbox handler" do
     assert Barkifact.register_workers(nil) == []
     assert Barkifact.oban_crontab() == []
@@ -166,9 +227,17 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
       end
     end
 
+    test "accepts a list of declared capability names", %{schema: schema} do
+      attrs = document(%{"capabilities" => ["db"]})
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
     test "rejects invalid capabilities manifests", %{schema: schema} do
       for invalid <- [
-            ["db"],
+            ["unknown"],
+            ["db", "db"],
+            [42],
+            %{"capabilities" => ["unknown"]},
             "db",
             %{"capabilities" => "db"},
             %{"capabilities" => [42]},

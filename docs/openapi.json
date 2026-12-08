@@ -81,6 +81,688 @@
       }
     },
     "schemas": {
+      "BarkifactCapabilities": {
+        "oneOf": [
+          {
+            "items": {
+              "enum": [
+                "db"
+              ],
+              "type": "string"
+            },
+            "type": "array",
+            "uniqueItems": true
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "capabilities": {
+                "items": {
+                  "enum": [
+                    "db"
+                  ],
+                  "type": "string"
+                },
+                "type": "array",
+                "uniqueItems": true
+              },
+              "db": {
+                "additionalProperties": false,
+                "properties": {
+                  "read": {
+                    "items": {
+                      "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "write": {
+                    "items": {
+                      "pattern": "[^\\u0009-\\u000D\\u0020\\u0085\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]",
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            },
+            "type": "object"
+          }
+        ]
+      },
+      "BarkifactConflict": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "error": {
+            "properties": {
+              "code": {
+                "const": "rev_mismatch"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ],
+            "type": "object"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/BarkifactFileMetadata"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "rev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "workspace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "description",
+          "error",
+          "files",
+          "icon",
+          "id",
+          "rev",
+          "title",
+          "updatedAt",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "BarkifactDeleted": {
+        "properties": {
+          "deleted": {
+            "const": true
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "rev": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "id",
+          "rev"
+        ],
+        "type": "object"
+      },
+      "BarkifactDetail": {
+        "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BarkifactCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contract": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/BarkifactTextFile"
+                },
+                {
+                  "properties": {
+                    "assetRef": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "contentType": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "path": {
+                      "minLength": 1,
+                      "type": "string"
+                    },
+                    "size": {
+                      "minimum": 0,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "assetRef",
+                    "contentType",
+                    "path",
+                    "size"
+                  ],
+                  "type": "object"
+                }
+              ]
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "rev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "typeRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "workspace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "capabilities",
+          "contract",
+          "createdAt",
+          "description",
+          "entry",
+          "files",
+          "icon",
+          "id",
+          "rev",
+          "title",
+          "typeRef",
+          "updatedAt",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "BarkifactFileMetadata": {
+        "properties": {
+          "contentType": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "contentType",
+          "path",
+          "size"
+        ],
+        "type": "object"
+      },
+      "BarkifactList": {
+        "properties": {
+          "barkifacts": {
+            "items": {
+              "$ref": "#/components/schemas/BarkifactReceipt"
+            },
+            "type": "array"
+          },
+          "nextCursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "barkifacts",
+          "nextCursor"
+        ],
+        "type": "object"
+      },
+      "BarkifactPublishInput": {
+        "description": "Provide title when the HTML has no nonblank title in its first 8192 bytes.",
+        "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BarkifactCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contract": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/BarkifactTextFileInput"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "typeRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "workspace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "entry"
+        ],
+        "type": "object"
+      },
+      "BarkifactReceipt": {
+        "properties": {
+          "createdAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/BarkifactFileMetadata"
+            },
+            "type": "array"
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "rev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "updatedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "workspace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "createdAt",
+          "description",
+          "files",
+          "icon",
+          "id",
+          "rev",
+          "title",
+          "updatedAt",
+          "visibility"
+        ],
+        "type": "object"
+      },
+      "BarkifactTextFile": {
+        "properties": {
+          "contentType": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "size": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentType",
+          "path",
+          "size",
+          "text"
+        ],
+        "type": "object"
+      },
+      "BarkifactTextFileInput": {
+        "properties": {
+          "contentType": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "size": {
+            "maximum": 65536,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "contentType",
+          "path",
+          "size",
+          "text"
+        ],
+        "type": "object"
+      },
+      "BarkifactUpdateInput": {
+        "properties": {
+          "capabilities": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BarkifactCapabilities"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "contract": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "entry": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "files": {
+            "oneOf": [
+              {
+                "items": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BarkifactTextFileInput"
+                    },
+                    {
+                      "properties": {
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "text": {
+                          "type": "null"
+                        }
+                      },
+                      "required": [
+                        "path",
+                        "text"
+                      ],
+                      "type": "object"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "additionalProperties": {
+                  "oneOf": [
+                    {
+                      "properties": {
+                        "contentType": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "path": {
+                          "minLength": 1,
+                          "type": "string"
+                        },
+                        "size": {
+                          "maximum": 65536,
+                          "minimum": 0,
+                          "type": "integer"
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "contentType",
+                        "size",
+                        "text"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "object"
+              }
+            ]
+          },
+          "icon": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ifRev": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "typeRef": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "workspace"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "ifRev"
+        ],
+        "type": "object"
+      },
+      "BarkifactVersions": {
+        "properties": {
+          "versions": {
+            "items": {
+              "properties": {
+                "action": {
+                  "const": "publish"
+                },
+                "actor": {
+                  "properties": {
+                    "id": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "kind": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "label": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "kind",
+                    "label"
+                  ],
+                  "type": "object"
+                },
+                "inserted_at": {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                "rev": {
+                  "minLength": 1,
+                  "type": "string"
+                },
+                "title": {
+                  "minLength": 1,
+                  "type": "string"
+                }
+              },
+              "required": [
+                "action",
+                "actor",
+                "inserted_at",
+                "rev",
+                "title"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "versions"
+        ],
+        "type": "object"
+      },
       "Document": {
         "additionalProperties": true,
         "description": "A Barkpark document. `_id`/`_type`/`_rev` are always present; the remaining fields are schema-defined (see GET /v1/schemas/:dataset).",
@@ -2981,20 +3663,25 @@
             }
           },
           {
-            "description": "Dataset to use.",
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
             "in": "query",
             "name": "dataset",
             "required": false,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
               "type": "string"
             }
           },
           {
-            "description": "Page size (1 to 100).",
+            "description": "Page size.",
             "in": "query",
             "name": "limit",
             "required": false,
             "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
               "type": "integer"
             }
           },
@@ -3013,7 +3700,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "$ref": "#/components/schemas/BarkifactList"
                 }
               }
             },
@@ -3026,7 +3713,71 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "invalid_input"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request body or pagination parameters."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -3061,51 +3812,145 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
-            "application/octet-stream": {
+            "application/json": {
               "schema": {
-                "format": "binary",
-                "type": "string"
+                "$ref": "#/components/schemas/BarkifactPublishInput"
               }
             }
           },
-          "description": "Request body fields: dataset.",
           "required": true
         },
         "responses": {
-          "200": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "$ref": "#/components/schemas/BarkifactReceipt"
                 }
               }
             },
-            "description": "Mutation applied."
+            "description": "Success."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "402": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Workspace document quota reached."
           },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
           },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "412": {
-            "$ref": "#/components/responses/PreconditionFailed"
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Document or request body is too large."
           },
           "422": {
-            "$ref": "#/components/responses/ValidationFailed"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "invalid_input"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request body or pagination parameters."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Document storage is temporarily unavailable."
           }
         },
         "security": [
@@ -5526,6 +6371,17 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5533,11 +6389,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "$ref": "#/components/schemas/BarkifactDeleted"
                 }
               }
             },
-            "description": "Mutation applied."
+            "description": "Success."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -5546,19 +6402,47 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/Conflict"
-          },
-          "412": {
-            "$ref": "#/components/responses/PreconditionFailed"
-          },
-          "422": {
-            "$ref": "#/components/responses/ValidationFailed"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Document storage is temporarily unavailable."
           }
         },
         "security": [
@@ -5600,20 +6484,23 @@
             }
           },
           {
-            "description": "Dataset to use.",
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
             "in": "query",
             "name": "dataset",
             "required": false,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
               "type": "string"
             }
           },
           {
-            "description": "Relative file path to read.",
+            "description": "Return one file at this relative path.",
             "in": "query",
             "name": "path",
             "required": false,
             "schema": {
+              "minLength": 1,
               "type": "string"
             }
           }
@@ -5623,7 +6510,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/BarkifactDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/BarkifactTextFile"
+                    }
+                  ]
                 }
               }
             },
@@ -5636,7 +6530,34 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -5679,18 +6600,27 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
+            "in": "query",
+            "name": "dataset",
+            "required": false,
+            "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
-            "application/octet-stream": {
+            "application/json": {
               "schema": {
-                "format": "binary",
-                "type": "string"
+                "$ref": "#/components/schemas/BarkifactUpdateInput"
               }
             }
           },
-          "description": "Request body fields: dataset.",
           "required": true
         },
         "responses": {
@@ -5698,11 +6628,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "$ref": "#/components/schemas/BarkifactReceipt"
                 }
               }
             },
-            "description": "Mutation applied."
+            "description": "Success."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
@@ -5711,19 +6641,104 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
           },
           "409": {
-            "$ref": "#/components/responses/Conflict"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BarkifactConflict"
+                }
+              }
+            },
+            "description": "The revision precondition failed. The body includes the live receipt."
           },
-          "412": {
-            "$ref": "#/components/responses/PreconditionFailed"
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Document or request body is too large."
           },
           "422": {
-            "$ref": "#/components/responses/ValidationFailed"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "properties": {
+                        "error": {
+                          "properties": {
+                            "code": {
+                              "const": "invalid_input"
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ],
+                      "type": "object"
+                    },
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Invalid request body or pagination parameters."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Document storage is temporarily unavailable."
           }
         },
         "security": [
@@ -5767,11 +6782,13 @@
             }
           },
           {
-            "description": "Dataset to use.",
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
             "in": "query",
             "name": "dataset",
             "required": false,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
               "type": "string"
             }
           }
@@ -5781,7 +6798,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "properties": {
+                    "files": {
+                      "items": {
+                        "$ref": "#/components/schemas/BarkifactFileMetadata"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "files"
+                  ],
+                  "type": "object"
                 }
               }
             },
@@ -5794,7 +6822,34 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"
@@ -12246,11 +13301,13 @@
             }
           },
           {
-            "description": "Dataset to use.",
+            "description": "Dataset slug. Defaults to production or the dataset bound to the token.",
             "in": "query",
             "name": "dataset",
             "required": false,
             "schema": {
+              "maxLength": 63,
+              "pattern": "^[a-z0-9][a-z0-9_-]*$",
               "type": "string"
             }
           }
@@ -12260,7 +13317,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Document"
+                  "$ref": "#/components/schemas/BarkifactVersions"
                 }
               }
             },
@@ -12273,7 +13330,34 @@
             "$ref": "#/components/responses/Forbidden"
           },
           "404": {
-            "$ref": "#/components/responses/NotFound"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "error": {
+                      "properties": {
+                        "code": {
+                          "const": "not_found"
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ],
+                      "type": "object"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Workspace, dataset, document or file unavailable."
           },
           "429": {
             "$ref": "#/components/responses/RateLimited"

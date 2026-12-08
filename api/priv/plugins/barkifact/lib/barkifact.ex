@@ -4,14 +4,23 @@ defmodule Barkpark.Plugins.Barkifact do
   use Barkpark.Plugin
 
   alias Barkpark.Content.SchemaDefinition
-  alias Barkpark.Plugins.Barkifact.Controller
+  alias Barkpark.Plugins.Barkifact.{Controller, OpenApi}
 
   @schema_path Path.expand("../schemas/barkifact.json", __DIR__)
   @external_resource @schema_path
   @schema @schema_path |> File.read!() |> Jason.decode!()
+  @capabilities_field Enum.find(@schema["fields"], &(&1["name"] == "capabilities"))
 
   @impl Barkpark.Plugin
   def default_enabled?, do: false
+
+  @impl Barkpark.Plugin
+  def plugin_managed_document_types, do: [Map.fetch!(@schema, "name")]
+
+  @impl Barkpark.Plugin
+  defdelegate openapi(), to: OpenApi, as: :spec
+
+  def capabilities_schema, do: get_in(@capabilities_field, ["validation", "jsonSchema"])
 
   @impl Barkpark.Plugin
   def register_routes(_ctx) do

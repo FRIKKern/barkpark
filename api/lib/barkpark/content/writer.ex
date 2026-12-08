@@ -497,13 +497,10 @@ defmodule Barkpark.Content.Writer do
     do: create_document(type, attrs, dataset, Keyword.put(opts, :build_only, true))
 
   defp admitted_create_document(type, attrs, dataset, opts) do
-    # Two envelope/user-field NAME COLLISIONS, refused BEFORE the envelope
-    # coercion — [collide-refusal] for the mixed shape, [status-collision] for
-    # a flat `status` that cannot be a lifecycle value. See each function for
-    # its full reasoning. All four create-family verbs (create /
-    # createOrReplace / createIfNotExists / replace) funnel through this one
-    # function, so both gates cover the family rather than one instance.
-    with :ok <- refuse_bare_id(attrs, :create),
+    # Refuse mixed envelopes and collisions with the lifecycle status before
+    # coercion. Every create-family mutation reaches these checks.
+    with :ok <- Barkpark.Content.DocumentAccess.check_generic_write(type),
+         :ok <- refuse_bare_id(attrs, :create),
          :ok <- refuse_versions_id(attrs),
          :ok <- refuse_orphan_top_level_keys(attrs),
          :ok <- refuse_colliding_status(attrs),
@@ -1317,9 +1314,9 @@ defmodule Barkpark.Content.Writer do
   def upsert_document(type, attrs, dataset, opts \\ []),
     do: Door.admit(fn -> fixed_then(type, attrs, dataset, opts, &admitted_upsert_document/4) end)
 
-  # A type with fixed documents takes no new one (Content.FixedDocuments).
   defp fixed_then(type, attrs, dataset, opts, write) do
-    with :ok <- FixedDocuments.check_create(type, attrs, dataset, opts),
+    with :ok <- Barkpark.Content.DocumentAccess.check_generic_write(type),
+         :ok <- FixedDocuments.check_create(type, attrs, dataset, opts),
          do: write.(type, attrs, dataset, opts)
   end
 

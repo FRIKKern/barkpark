@@ -20,6 +20,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
         |> after_cursor(cursor)
         |> order_by([d], desc: d.updated_at, desc: d.doc_id)
         |> limit(^(limit + 1))
+        |> select_receipt_fields()
         |> Repo.all()
 
       {docs, rest} = Enum.split(rows, limit)
@@ -52,6 +53,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
       write(fn ->
         %Document{}
         |> Document.changeset(attrs)
+        |> Ecto.Changeset.put_change(:plugin_managed, true)
         |> Repo.insert()
         |> record(scope, "publish", nil)
       end)
@@ -65,6 +67,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
            {:ok, title, content} <- Input.document(params, doc) do
         doc
         |> Document.changeset(%{title: title, content: content, rev: Writer.generate_rev()})
+        |> Ecto.Changeset.put_change(:plugin_managed, true)
         |> Repo.update()
         |> record(scope, "publish", doc.rev)
       end
@@ -75,7 +78,7 @@ defmodule Barkpark.Plugins.Barkifact.Store do
     write(fn ->
       with {:ok, doc} <- lock_document(scope, id),
            :ok <- may_delete(scope, doc) do
-        doc |> Repo.delete() |> record(scope, "delete", doc.rev)
+        %{doc | plugin_managed: true} |> Repo.delete() |> record(scope, "delete", doc.rev)
       end
     end)
   end
@@ -96,6 +99,34 @@ defmodule Barkpark.Plugins.Barkifact.Store do
           title: r.title
         }
     )
+  end
+
+  defp select_receipt_fields(query) do
+    select(query, [d], %{
+      doc_id: d.doc_id,
+      rev: d.rev,
+      title: d.title,
+      inserted_at: d.inserted_at,
+      updated_at: d.updated_at,
+      entry_size: fragment("COALESCE(octet_length(?->>'entry'), 0)", d.content),
+      content: %{
+        "description" => fragment("?->>'description'", d.content),
+        "icon" => fragment("?->>'icon'", d.content),
+        "visibility" => fragment("?->>'visibility'", d.content),
+        "files" =>
+          fragment(
+            """
+            ARRAY(
+              SELECT file - 'text'
+              FROM jsonb_array_elements(COALESCE(NULLIF(?->'files', 'null'::jsonb), '[]'::jsonb))
+                WITH ORDINALITY AS files(file, position)
+              ORDER BY position
+            )
+            """,
+            d.content
+          )
+      }
+    })
   end
 
   defp readable(scope) do
