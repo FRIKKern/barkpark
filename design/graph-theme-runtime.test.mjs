@@ -16,7 +16,7 @@
 // ground in both modes. That inversion class is what this file closes, and the
 // planted-mutant control below proves the check discriminates it.
 //
-// HOW IT MEASURES: it does not read the source, it RUNS it. Each bp-graph.js is
+// HOW IT MEASURES: it does not read the source, it RUNS it. The canonical script is
 // evaluated in a `node:vm` realm against a minimal DOM stub whose canvas
 // context RECORDS every value assigned to `ctx.fillStyle` / `ctx.strokeStyle` /
 // `ctx.shadowColor`. A frame is then driven by hand (the harness owns
@@ -38,20 +38,17 @@
 // made. This file is the light/dark half only; the identity half of the row's
 // criterion stays open on an owner ruling.
 //
-// ENROLMENT IS A PREDICATE, NOT A LIST — design/bp-graph-copies.mjs, the same
-// walk design/graph-palette-authority.test.mjs and the mirror census use, so a
-// fifth copy is covered the day it lands.
+// The drift check covers the generated copies.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
 import { readFileSync } from "node:fs";
-import { join, dirname, relative, sep } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { findCopies, CANONICAL_REL } from "./bp-graph-copies.mjs";
+import { CANONICAL_REL } from "./bp-graph-copies.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..");
-const rel = (p) => relative(REPO, p).split(sep).join("/");
 
 const TOKENS = JSON.parse(readFileSync(join(REPO, "design", "tokens.json"), "utf8"));
 const G = TOKENS.color.graphCanvas.graph;
@@ -249,20 +246,9 @@ function checkPairs(lightSet, darkSet, scene) {
   return bad;
 }
 
-const COPIES = findCopies(REPO).sort();
-const SRC = new Map(COPIES.map((p) => [p, readFileSync(p, "utf8")]));
-
-// ─────────────────────────────────────────────────────────────────── tests ──
-
-test("enrolment: every bp-graph.js copy in the tree is a subject, canonical included", () => {
-  const rels = COPIES.map(rel);
-  assert.ok(rels.length >= 4, `expected at least the four known copies, found ${rels.length}: ${rels.join(", ")}`);
-  assert.ok(rels.includes(CANONICAL_REL), `canonical ${CANONICAL_REL} missing from the walk: ${rels.join(", ")}`);
-});
+const src = readFileSync(join(REPO, CANONICAL_REL), "utf8");
 
 test("CONTROL: the harness actually paints — a light run records several distinct colours", () => {
-  const src = SRC.get(join(REPO, CANONICAL_REL));
-  assert.ok(src, `canonical source not readable at ${CANONICAL_REL}`);
   const run = mount(src, { theme: "light", scene: "populated" });
   const seen = painted(run.rec);
   // A probe that recorded nothing would "prove" every membership assertion
@@ -276,7 +262,6 @@ test("CONTROL: the harness actually paints — a light run records several disti
 });
 
 test("CONTROL: a planted always-dark mutant is REJECTED by the same predicate", () => {
-  const src = SRC.get(join(REPO, CANONICAL_REL));
   // Invert exactly the ground selector. Every static gate stays green on this
   // mutant — same literals, same marker, same tokens.json — so if checkPairs
   // did not reject it, nothing in the repo would.
@@ -294,37 +279,32 @@ test("CONTROL: a planted always-dark mutant is REJECTED by the same predicate", 
   );
 });
 
-for (const p of COPIES) {
-  const src = SRC.get(p);
-  const name = rel(p);
+test(`${CANONICAL_REL}: explicit theme option selects the canonical light/dark token`, () => {
+  for (const scene of ["populated", "empty"]) {
+    const light = painted(mount(src, { theme: "light", scene }).rec);
+    const dark = painted(mount(src, { theme: "dark", scene }).rec);
+    const bad = checkPairs(light, dark, scene);
+    assert.equal(bad.length, 0, `${scene}: ${bad.join(" | ")}`);
+  }
+});
 
-  test(`${name}: explicit theme option selects the canonical light/dark token`, () => {
-    for (const scene of ["populated", "empty"]) {
-      const light = painted(mount(src, { theme: "light", scene }).rec);
-      const dark = painted(mount(src, { theme: "dark", scene }).rec);
-      const bad = checkPairs(light, dark, scene);
-      assert.equal(bad.length, 0, `${scene}: ${bad.join(" | ")}`);
-    }
-  });
+test(`${CANONICAL_REL}: setTheme() flips the painted palette in place, both directions`, () => {
+  const run = mount(src, { theme: "light", scene: "populated" });
+  run.reset();
+  run.handle.setTheme("dark");
+  run.pump();
+  const afterDark = painted(run.rec);
+  run.reset();
+  run.handle.setTheme("light");
+  run.pump();
+  const afterLight = painted(run.rec);
+  const bad = checkPairs(afterLight, afterDark, "populated");
+  assert.equal(bad.length, 0, bad.join(" | "));
+});
 
-  test(`${name}: setTheme() flips the painted palette in place, both directions`, () => {
-    const run = mount(src, { theme: "light", scene: "populated" });
-    run.reset();
-    run.handle.setTheme("dark");
-    run.pump();
-    const afterDark = painted(run.rec);
-    run.reset();
-    run.handle.setTheme("light");
-    run.pump();
-    const afterLight = painted(run.rec);
-    const bad = checkPairs(afterLight, afterDark, "populated");
-    assert.equal(bad.length, 0, bad.join(" | "));
-  });
-
-  test(`${name}: theme "auto" resolves through prefers-color-scheme`, () => {
-    const light = painted(mount(src, { theme: "auto", prefersLight: true, scene: "populated" }).rec);
-    const dark = painted(mount(src, { theme: "auto", prefersLight: false, scene: "populated" }).rec);
-    const bad = checkPairs(light, dark, "populated");
-    assert.equal(bad.length, 0, bad.join(" | "));
-  });
-}
+test(`${CANONICAL_REL}: theme "auto" resolves through prefers-color-scheme`, () => {
+  const light = painted(mount(src, { theme: "auto", prefersLight: true, scene: "populated" }).rec);
+  const dark = painted(mount(src, { theme: "auto", prefersLight: false, scene: "populated" }).rec);
+  const bad = checkPairs(light, dark, "populated");
+  assert.equal(bad.length, 0, bad.join(" | "));
+});
