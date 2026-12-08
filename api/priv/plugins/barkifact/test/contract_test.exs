@@ -76,47 +76,188 @@ defmodule Barkpark.Plugins.Barkifact.ContractTest do
     refute Enablement.effective(workspace.id)["barkifact"].enabled
   end
 
-  test "schema validation accepts the document fields and rejects malformed values" do
-    [schema] = Barkifact.register_schemas(dataset: "test")
-    assert schema.dataset == "test"
+  describe "document schema" do
+    setup do
+      [schema] = Barkifact.register_schemas(dataset: "test")
+      %{schema: schema}
+    end
 
-    assert Enum.map(schema.fields, & &1["name"]) ==
-             ~w(title description icon entry files capabilities contract typeRef visibility)
+    test "stores an HTML fragment in Entry", %{schema: schema} do
+      assert schema.dataset == "test"
 
-    attrs = %{
-      "description" => "Transit arrivals",
-      "icon" => "train",
-      "entry" => "<title>Arrivals</title>",
-      "files" => [%{"path" => "pages/index.html"}],
-      "capabilities" => ["read"],
-      "contract" => %{},
-      "typeRef" => "arrivals",
-      "visibility" => "workspace"
-    }
+      assert Enum.map(schema.fields, & &1["name"]) ==
+               ~w(title description icon entry files capabilities contract typeRef visibility)
 
-    assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
-    manifest_attrs = %{attrs | "capabilities" => %{"read" => true}, "files" => []}
-    assert {:ok, ^manifest_attrs} = Validation.validate(manifest_attrs, "Arrivals", schema)
+      attrs = document(%{"entry" => "<p>Hello</p>"})
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+      assert %{"title" => "Entry"} = Enum.find(schema.fields, &(&1["name"] == "entry"))
 
-    assert {:error, errors} =
-             Validation.validate(
-               %{attrs | "entry" => "", "files" => [], "visibility" => "public"},
-               " ",
-               schema
-             )
+      for invalid <- [nil, "", 42] do
+        assert {:error, %{"entry" => _}} =
+                 Validation.validate(document(%{"entry" => invalid}), "Arrivals", schema)
+      end
+    end
 
-    assert Map.keys(errors) |> Enum.sort() == ~w(entry title visibility)
+    test "accepts a capabilities manifest with database rules", %{schema: schema} do
+      for rules <- [
+            %{"read" => ["arrivals"], "write" => []},
+            %{"write" => ["arrivals"]},
+            %{"read" => ["\u00A0arrivals\u2003"], "write" => ["ankomster_ø"]},
+            %{"read" => []},
+            %{}
+          ] do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => rules}})
 
-    assert {:error, errors} =
-             Validation.validate(
-               %{
-                 attrs
-                 | "files" => [%{"path" => "/index.html"}]
-               },
-               "Arrivals",
-               schema
-             )
+        assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+      end
+    end
 
-    assert Enum.any?(Map.keys(errors), &String.starts_with?(&1, "files"))
+    test "rejects malformed database rules", %{schema: schema} do
+      for rules <- [
+            %{"read" => 42, "write" => []},
+            %{"read" => "arrivals"},
+            %{"write" => %{"type" => "arrivals"}},
+            %{"read" => ["arrivals", 42]},
+            %{"write" => [nil]},
+            %{"read" => [""]},
+            %{"write" => ["  "]},
+            %{"read" => [], "delete" => ["arrivals"]}
+          ] do
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => rules}})
+
+        assert match?(
+                 {:error, %{"capabilities" => _}},
+                 Validation.validate(attrs, "Arrivals", schema)
+               ),
+               "invalid database rules were accepted: #{inspect(rules)}"
+      end
+    end
+
+    test "rejects database rules made of Unicode whitespace", %{schema: schema} do
+      for operation <- ~w(read write), blank <- ["\u00A0", "\u2003", "\u0085 \t\u202F\u3000"] do
+        db = %{operation => ["arrivals", blank]}
+        attrs = document(%{"capabilities" => %{"capabilities" => ["db"], "db" => db}})
+
+        assert match?(
+                 {:error, %{"capabilities" => _}},
+                 Validation.validate(attrs, "Arrivals", schema)
+               ),
+               "accepted a whitespace-only #{operation} rule: #{inspect(blank)}"
+      end
+    end
+
+    test "rejects invalid capabilities manifests", %{schema: schema} do
+      for invalid <- [
+            ["db"],
+            "db",
+            %{"capabilities" => "db"},
+            %{"capabilities" => [42]},
+            %{"capabilities" => [""]},
+            %{"capabilities" => ["db", "db"]},
+            %{"db" => "read"},
+            %{"unknown" => true}
+          ] do
+        assert {:error, %{"capabilities" => _}} =
+                 Validation.validate(document(%{"capabilities" => invalid}), "Arrivals", schema)
+      end
+    end
+
+    test "accepts text and asset files, including a zero-byte text file", %{schema: schema} do
+      text = file(%{"size" => 0, "text" => ""})
+
+      asset =
+        file(%{
+          "path" => "images/cover.jpg",
+          "contentType" => "image/jpeg",
+          "assetRef" => "cover"
+        })
+        |> Map.delete("text")
+
+      attrs = document(%{"files" => [text, asset]})
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "rejects invalid or incomplete file records", %{schema: schema} do
+      invalid_files =
+        [
+          nil,
+          file(%{"path" => "/main.js"}),
+          file(%{"path" => "scripts/../main.js"}),
+          file(%{"path" => "scripts/main\0.js"}),
+          file(%{"path" => 3}),
+          file(%{"contentType" => "javascript"}),
+          file(%{"contentType" => "text/"}),
+          file(%{"contentType" => 3}),
+          file(%{"size" => -1}),
+          file(%{"size" => 1.5}),
+          file(%{"size" => "1"}),
+          file(%{"text" => false}),
+          file(%{"text" => nil}),
+          file(%{"assetRef" => "cover"}),
+          file(%{"assetRef" => nil}),
+          file(%{"assetRef" => 3}) |> Map.delete("text")
+        ] ++ Enum.map(~w(path contentType size text), &Map.delete(file(), &1))
+
+      for invalid <- invalid_files do
+        attrs = document(%{"files" => [invalid]})
+
+        assert match?({:error, %{"files" => _}}, Validation.validate(attrs, "Arrivals", schema)),
+               "invalid file was accepted: #{inspect(invalid)}"
+      end
+    end
+
+    test "rejects duplicate paths even when file contents differ", %{schema: schema} do
+      attrs = document(%{"files" => [file(), file(%{"text" => "other"})]})
+      assert {:error, %{"files" => _}} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "requires a runtime contract version", %{schema: schema} do
+      attrs = document(%{"contract" => %{"version" => "1.2.3"}})
+
+      assert {:error, %{"contract" => _}} =
+               Validation.validate(Map.delete(attrs, "contract"), "Arrivals", schema)
+
+      for invalid <- [%{}, %{"version" => ""}, %{"version" => "1.2"}, %{"version" => 1}, "1.2.3"] do
+        assert {:error, %{"contract" => _}} =
+                 Validation.validate(document(%{"contract" => invalid}), "Arrivals", schema)
+      end
+
+      assert {:ok, ^attrs} = Validation.validate(attrs, "Arrivals", schema)
+    end
+
+    test "rejects a blank title, an empty file list, and unknown visibility", %{schema: schema} do
+      attrs = document(%{"files" => [], "visibility" => "public"})
+
+      assert {:error, %{"title" => _, "files" => _, "visibility" => _}} =
+               Validation.validate(attrs, " ", schema)
+    end
+  end
+
+  defp document(overrides) do
+    Map.merge(
+      %{
+        "description" => "Transit arrivals",
+        "icon" => "train",
+        "entry" => "<p>Hello</p>",
+        "files" => [file()],
+        "capabilities" => %{},
+        "contract" => %{"version" => "1.0.0"},
+        "typeRef" => "arrivals",
+        "visibility" => "workspace"
+      },
+      overrides
+    )
+  end
+
+  defp file(overrides \\ %{}) do
+    Map.merge(
+      %{
+        "path" => "scripts/main.js",
+        "contentType" => "text/javascript",
+        "size" => 5,
+        "text" => "hello"
+      },
+      overrides
+    )
   end
 end

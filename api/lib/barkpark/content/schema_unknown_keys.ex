@@ -110,7 +110,7 @@ defmodule Barkpark.Content.SchemaUnknownKeys do
       end
 
     own ++
-      rules(f["validation"], path <> "/validation") ++
+      rules(f["validation"], path <> "/validation", f) ++
       fields(f["fields"], path <> "/fields") ++
       of(f["of"], path <> "/of") ++
       blocks(f["blocks"], path <> "/blocks")
@@ -133,28 +133,39 @@ defmodule Barkpark.Content.SchemaUnknownKeys do
 
   defp blocks(_, _), do: []
 
-  defp rules(m, path) when is_map(m), do: rule_map(m, path)
+  defp rules(m, path, field) when is_map(m), do: rule_map(m, path, field)
 
-  defp rules(list, path) when is_list(list) do
+  defp rules(list, path, field) when is_list(list) do
     list
     |> Enum.with_index()
     |> Enum.flat_map(fn
-      {m, i} when is_map(m) -> rule_map(m, "#{path}/#{i}")
+      {m, i} when is_map(m) -> rule_map(m, "#{path}/#{i}", field)
       _ -> []
     end)
   end
 
-  defp rules(_, _), do: []
+  defp rules(_, _, _), do: []
 
-  defp rule_map(m, path) do
-    for {k, _} <- m, k = to_string(k), k not in @rule_keys do
-      advise(
-        "#{path}/#{k}",
-        k,
-        "validation rule `#{k}` is not a rule Barkpark runs; it is ignored"
-      )
+  defp rule_map(m, path, field) do
+    for {k, _} <- m, k = to_string(k), not known_rule?(k, field) do
+      advise("#{path}/#{k}", k, "Barkpark ignores validation rule `#{k}` on this field")
     end
   end
+
+  defp known_rule?("uniqueBy", field), do: field["type"] in ~w(array arrayOf)
+
+  # Validation runs jsonSchema on composites, leaves, and each localized string.
+  defp known_rule?("jsonSchema", %{"type" => type}) when type in ~w(arrayOf codelist), do: false
+
+  defp known_rule?("jsonSchema", %{"type" => type, "fields" => [_ | _]})
+       when type in ~w(file image),
+       do: false
+
+  defp known_rule?("jsonSchema", %{"type" => "image", "options" => %{"hotspot" => true}}),
+    do: false
+
+  defp known_rule?("jsonSchema", %{"type" => type}), do: is_binary(type)
+  defp known_rule?(key, _field), do: key in @rule_keys
 
   defp advise(path, key, message), do: %{path: path, key: key, message: "#{path}: #{message}"}
 end
