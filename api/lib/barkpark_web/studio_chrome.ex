@@ -109,7 +109,10 @@ defmodule BarkparkWeb.StudioChrome do
   """
 
   import Phoenix.Component, only: [assign: 2, assign: 3, assign_new: 3]
-  import Phoenix.LiveView, only: [attach_hook: 4, push_navigate: 2, put_flash: 3]
+
+  import Phoenix.LiveView,
+    only: [attach_hook: 4, connected?: 1, push_navigate: 2, put_flash: 3, static_changed?: 1]
+
   use Gettext, backend: BarkparkWeb.Gettext
 
   alias Barkpark.{Content, Tenancy}
@@ -150,6 +153,7 @@ defmodule BarkparkWeb.StudioChrome do
 
     socket =
       socket
+      |> assign(:studio_assets_changed?, connected?(socket) and static_changed?(socket))
       |> assign_new(:api_token, fn -> nil end)
       |> then(fn s ->
         assign_new(s, :dataset, fn -> chrome_dataset(s.assigns[:api_token], params) end)
