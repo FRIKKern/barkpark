@@ -75,7 +75,7 @@ defmodule Barkpark.Content.ShapeMigrations.FieldScan do
   Names of the fields in `fields` that `kind_fun` classifies as non-nil,
   as `%{name => kind}`.
   """
-  @spec field_kinds([map()] | nil, (map() -> atom() | nil)) :: %{String.t() => atom()}
+  @spec field_kinds([map()] | nil, (map() -> term())) :: %{String.t() => term()}
   def field_kinds(nil, _kind_fun), do: %{}
 
   def field_kinds(fields, kind_fun) do
@@ -93,7 +93,7 @@ defmodule Barkpark.Content.ShapeMigrations.FieldScan do
   all stored schemas, minus the plugin-owned types Studio leaves in their
   stored shape (`CanonicalShapes.exempt_types/0`). Used to narrow the scan.
   """
-  @spec candidate_types(map(), (map() -> atom() | nil)) :: [String.t()]
+  @spec candidate_types(map(), (map() -> term())) :: [String.t()]
   def candidate_types(schemas, kind_fun) do
     schemas
     |> Enum.filter(fn {_k, fields} -> field_kinds(fields, kind_fun) != %{} end)
@@ -116,8 +116,8 @@ defmodule Barkpark.Content.ShapeMigrations.FieldScan do
   (`StringifiedImages`); the flag only guards a move to a new shape.
   """
   @spec convert(
-          (map() -> atom() | nil),
-          (atom(), term() -> {:rewrite, term()} | :keep),
+          (map() -> term()),
+          (term(), term() -> {:rewrite, term()} | :keep),
           keyword()
         ) ::
           map()

@@ -434,6 +434,363 @@
   });
 
   // A field's Add comment (bp-desk-comments.js) comes with this script: bp-desk.js has no room.
+  // While bp-desk-comments.js is still loading, mirror field/doc draft handoff and stale-doc
+  // guards in window.__bpDeskCommentState so clicks, input, and submits before adoption never
+  // leak drafts across fields or documents.
+  var early = window.BarkparkDeskComments
+    ? null
+    : window.__bpDeskCommentState ||
+      (window.__bpDeskCommentState = {
+        drafts: Object.create(null),
+        pendingEdited: Object.create(null),
+        box: null,
+        activeDoc: null,
+        activeKey: null,
+        activeText: null,
+      });
+  if (early && !early.pendingEdited) early.pendingEdited = Object.create(null);
+  var earlyIdentityObserver = null;
+
+  function stopWatchingEarlyIdentity() {
+    if (earlyIdentityObserver) {
+      earlyIdentityObserver.disconnect();
+      earlyIdentityObserver = null;
+    }
+  }
+  if (early) early.stopWatch = stopWatchingEarlyIdentity;
+
+  function earlyDocKey(box) {
+    var idEl = box && box.querySelector("[data-desk-comment-identity]");
+    return idEl ? idEl.value || "" : "";
+  }
+
+  function clearEarlyAnchor() {
+    var old = window.document.querySelectorAll("[data-desk-comment-field][style*='--dk-comment']");
+    for (var i = 0; i < old.length; i++) old[i].style.removeProperty("anchor-name");
+  }
+
+  function unlockEarlyTextarea(text) {
+    if (!text) return;
+    text.readOnly = false;
+    text.removeAttribute("readonly");
+  }
+
+  function lockEarlyTextarea(text) {
+    if (!text) return;
+    text.readOnly = true;
+    text.setAttribute("readonly", "");
+  }
+
+  function resetEarlyStale(box) {
+    stopWatchingEarlyIdentity();
+    var text = box && box.querySelector("textarea");
+    var input = box && box.querySelector("[data-desk-comment-for]");
+    if (text) {
+      text.value = "";
+      lockEarlyTextarea(text);
+    }
+    if (input) {
+      input.value = "";
+      input.setAttribute("value", "");
+    }
+    if (box && box.matches(":popover-open")) box.hidePopover();
+    clearEarlyAnchor();
+    early.box = null;
+    early.activeDoc = null;
+    early.activeKey = null;
+    early.activeText = null;
+  }
+
+  function watchEarlyIdentity(box) {
+    stopWatchingEarlyIdentity();
+    if (!early || window.BarkparkDeskComments || !window.MutationObserver || !box) return;
+    earlyIdentityObserver = new window.MutationObserver(function () {
+      if (window.BarkparkDeskComments || !early) {
+        stopWatchingEarlyIdentity();
+        return;
+      }
+      if (!box.isConnected) {
+        stopWatchingEarlyIdentity();
+        early.box = null;
+        early.activeDoc = null;
+        early.activeKey = null;
+        early.activeText = null;
+        return;
+      }
+      var liveBox = window.document.querySelector("[data-desk-comment-composer]");
+      if (early.activeDoc !== null && (!liveBox || earlyDocKey(liveBox) !== early.activeDoc)) {
+        resetEarlyStale(liveBox || box);
+      }
+    });
+    earlyIdentityObserver.observe(box, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["value"],
+    });
+    for (var p = box.parentNode; p && p.nodeType === 1; p = p.parentNode) {
+      earlyIdentityObserver.observe(p, { childList: true });
+    }
+  }
+
+  if (early) {
+    var bootBox = window.document.querySelector("[data-desk-comment-composer]");
+    if (bootBox && bootBox.matches(":popover-open")) {
+      var bootInput = bootBox.querySelector("[data-desk-comment-for]");
+      var bootField = (bootInput && (bootInput.value || bootInput.getAttribute("value"))) || "";
+      if (!bootField) resetEarlyStale(bootBox);
+    }
+  }
+
+  window.document.addEventListener(
+    "click",
+    function (event) {
+      if (window.BarkparkDeskComments || !early) return;
+      var button =
+        event.target && event.target.closest
+          ? event.target.closest(".field-comments > button[popovertarget][data-desk-comment-field]")
+          : null;
+      var box = button && window.document.querySelector("[data-desk-comment-composer]");
+      if (!box) return;
+      var form = box.querySelector("form");
+      var input = box.querySelector("[data-desk-comment-for]");
+      var text = box.querySelector("textarea");
+      var name = button.getAttribute("data-desk-comment-field") || "";
+      if (!name || !input) return;
+      var docNow = earlyDocKey(box);
+      var nextKey = docNow + "\0" + name;
+      if (
+        early.activeKey &&
+        early.activeDoc === docNow &&
+        text &&
+        text === early.activeText &&
+        box.matches(":popover-open") &&
+        text.value !== ""
+      ) {
+        early.drafts[early.activeKey] = text.value;
+      }
+      if (box.matches(":popover-open") && early.activeKey !== nextKey) {
+        box.hidePopover();
+      }
+      early.box = box;
+      early.activeDoc = docNow;
+      early.activeKey = nextKey;
+      early.activeText = text;
+      watchEarlyIdentity(box);
+      unlockEarlyTextarea(text);
+      var saved = early.drafts[nextKey] || "";
+      if (text && text.value !== saved) text.value = saved;
+      input.setAttribute("value", name);
+      input.value = name;
+      if (text && form) {
+        var label = (form.getAttribute("data-desk-label") || "%{field}").replace(
+          "%{field}",
+          button.getAttribute("data-desk-comment-title") || name
+        );
+        text.setAttribute("aria-label", label);
+        text.setAttribute("placeholder", label);
+      }
+      clearEarlyAnchor();
+      button.style.setProperty("anchor-name", "--dk-comment");
+    },
+    true
+  );
+
+  window.document.addEventListener(
+    "toggle",
+    function (event) {
+      if (window.BarkparkDeskComments || !early) return;
+      var box = event.target;
+      if (!box || !box.matches || !box.matches("[data-desk-comment-composer]")) return;
+      if (event.newState === "closed") stopWatchingEarlyIdentity();
+      else if (event.newState === "open" && early.activeDoc !== null) watchEarlyIdentity(box);
+    },
+    true
+  );
+
+  window.document.addEventListener("input", function (event) {
+    if (window.BarkparkDeskComments || !early) return;
+    var text = event.target;
+    if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
+    var box = window.document.querySelector("[data-desk-comment-composer]");
+    if (!box) return;
+    var docNow = earlyDocKey(box);
+    if (early.activeDoc !== null && docNow !== early.activeDoc) {
+      resetEarlyStale(box);
+      return;
+    }
+    if (early.activeKey && text === early.activeText) {
+      if (Object.prototype.hasOwnProperty.call(early.pendingEdited, early.activeKey)) {
+        early.pendingEdited[early.activeKey] = true;
+      }
+      if (text.value === "") delete early.drafts[early.activeKey];
+      else early.drafts[early.activeKey] = text.value;
+    }
+  });
+
+  window.document.addEventListener("keydown", function (event) {
+    if (window.BarkparkDeskComments || !early) return;
+    if (event.key !== "Enter" || event.shiftKey || event.isComposing || event.keyCode === 229 || event.which === 229) {
+      return;
+    }
+    var text = event.target;
+    if (!text || !text.closest || !text.closest("[data-desk-comment-composer] textarea")) return;
+    var box = window.document.querySelector("[data-desk-comment-composer]");
+    if (!box) {
+      event.preventDefault();
+      return;
+    }
+    var docNow = earlyDocKey(box);
+    var input = box.querySelector("[data-desk-comment-for]");
+    var fieldNow = (input && (input.value || input.getAttribute("value"))) || "";
+    if (
+      (early.activeDoc !== null && docNow !== early.activeDoc) ||
+      !fieldNow ||
+      !early.activeKey ||
+      docNow + "\0" + fieldNow !== early.activeKey ||
+      text !== early.activeText ||
+      !box.matches(":popover-open")
+    ) {
+      event.preventDefault();
+      resetEarlyStale(box);
+      return;
+    }
+    event.preventDefault();
+    if (text.value.trim() && text.form) text.form.requestSubmit();
+  });
+
+  window.document.addEventListener(
+    "submit",
+    function (event) {
+      if (window.BarkparkDeskComments || !early) return;
+      var form = event.target;
+      if (!form || !form.matches || !form.matches("[data-desk-comment-composer] form")) return;
+      var box = window.document.querySelector("[data-desk-comment-composer]");
+      if (!box) return;
+      var docNow = earlyDocKey(box);
+      if (early.activeDoc !== null && docNow !== early.activeDoc) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        resetEarlyStale(box);
+        return;
+      }
+      var input = box.querySelector("[data-desk-comment-for]");
+      var fieldNow = (input && (input.value || input.getAttribute("value"))) || "";
+      if (!fieldNow) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        resetEarlyStale(box);
+        return;
+      }
+      var text = box.querySelector("textarea");
+      if (text && text.value.trim() && early.activeKey) {
+        early.pendingEdited[early.activeKey] = false;
+      }
+    },
+    true
+  );
+
+  window.addEventListener("phx:desk:comment-posted", function (event) {
+    if (window.BarkparkDeskComments || !early) return;
+    var box = window.document.querySelector("[data-desk-comment-composer]");
+    var detail = event.detail || {};
+    var name = detail.field;
+    var postedDoc = typeof detail.identity === "string" ? detail.identity : box ? earlyDocKey(box) : "";
+    var postedKey = name ? postedDoc + "\0" + name : null;
+    var sameDoc = Boolean(box) && (typeof detail.identity !== "string" || earlyDocKey(box) === detail.identity);
+    var input = box && box.querySelector("[data-desk-comment-for]");
+    var fieldNow = (input && (input.value || input.getAttribute("value"))) || "";
+    var sameField = sameDoc && (!name || fieldNow === name);
+    var text = box && box.querySelector("textarea");
+    var postedMsg = typeof detail.message === "string" ? detail.message.trim() : null;
+    var savedVal = postedKey && typeof early.drafts[postedKey] === "string" ? early.drafts[postedKey].trim() : "";
+    var liveVal = sameField && text ? text.value.trim() : "";
+    var hasUnsentEdits =
+      postedMsg !== null
+        ? (savedVal !== "" && savedVal !== postedMsg) || (liveVal !== "" && liveVal !== postedMsg)
+        : Boolean(postedKey && early.pendingEdited[postedKey]);
+    if (box && early.activeDoc !== null && earlyDocKey(box) !== early.activeDoc) {
+      resetEarlyStale(box);
+    }
+    if (hasUnsentEdits) return;
+    if (postedKey) {
+      delete early.pendingEdited[postedKey];
+      delete early.drafts[postedKey];
+    }
+    if (postedKey && early.activeKey === postedKey) {
+      var staleMorphed = Boolean(box && !sameDoc && text && text === early.activeText);
+      stopWatchingEarlyIdentity();
+      if (text && text === early.activeText) {
+        text.value = "";
+        lockEarlyTextarea(text);
+      } else if (early.activeText) {
+        early.activeText.value = "";
+        lockEarlyTextarea(early.activeText);
+      }
+      early.box = null;
+      early.activeDoc = null;
+      early.activeKey = null;
+      early.activeText = null;
+      if (staleMorphed) {
+        if (input) {
+          input.value = "";
+          input.setAttribute("value", "");
+        }
+        if (box.matches(":popover-open")) box.hidePopover();
+        clearEarlyAnchor();
+        return;
+      }
+    }
+    if (!box || !sameField) return;
+    if (text) {
+      text.value = "";
+      lockEarlyTextarea(text);
+    }
+    if (input) {
+      input.value = "";
+      input.setAttribute("value", "");
+    }
+    stopWatchingEarlyIdentity();
+    early.box = null;
+    early.activeDoc = null;
+    early.activeKey = null;
+    early.activeText = null;
+    var wasOpen = box.matches(":popover-open");
+    var hadFocus = Boolean(window.document.activeElement && box.contains(window.document.activeElement));
+    if (wasOpen) {
+      stopWatchingEarlyIdentity();
+      box.hidePopover();
+    }
+    var afterCloseFocus = window.document.activeElement;
+    clearEarlyAnchor();
+    if (
+      wasOpen &&
+      name &&
+      (hadFocus ||
+        !afterCloseFocus ||
+        afterCloseFocus === window.document.body ||
+        afterCloseFocus === window.document.documentElement)
+    ) {
+      window.requestAnimationFrame(function () {
+        var liveBox = window.document.querySelector("[data-desk-comment-composer]");
+        if (!liveBox || liveBox.matches(":popover-open")) return;
+        if (typeof detail.identity === "string" && earlyDocKey(liveBox) !== detail.identity) return;
+        var nowFocus = window.document.activeElement;
+        if (
+          nowFocus &&
+          nowFocus !== window.document.body &&
+          nowFocus !== window.document.documentElement &&
+          nowFocus !== afterCloseFocus &&
+          !liveBox.contains(nowFocus)
+        ) {
+          return;
+        }
+        var button = window.document.getElementById("field-comments-" + name + "-button");
+        if (button) button.focus();
+      });
+    }
+  });
+
   var deskRoot = window.document.querySelector("[data-desk-comments]");
   if (deskRoot && !window.BarkparkDeskComments && !window.document.querySelector("script[data-desk-comments]")) {
     var comments = window.document.createElement("script");

@@ -40,6 +40,8 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   use Phoenix.Component
   use Gettext, backend: BarkparkWeb.Gettext
 
+  require Logger
+
   alias Barkpark.Content
   alias BarkparkWeb.ScopeHelpers
   alias BarkparkWeb.Studio.Desk.EditorHost
@@ -47,11 +49,13 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   alias BarkparkWeb.Studio.Desk.FieldDiff
   alias BarkparkWeb.Studio.Desk.FieldLock
   alias BarkparkWeb.Studio.Desk.HistoryPanel
+  alias BarkparkWeb.Studio.Desk.PaneComponent
   alias BarkparkWeb.Studio.Desk.Panes
   alias BarkparkWeb.Studio.Desk.Refs
   alias BarkparkWeb.Studio.Desk.RevisionView
   alias BarkparkWeb.Studio.StudioLive.PostIdentity
   alias BarkparkWeb.Studio.StudioLive.Shared
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
   alias Phoenix.LiveView.JS
 
   # The snapshots read to credit authors (TanStack's SNAPSHOTS).
@@ -69,6 +73,27 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   def follow(socket) do
     socket |> published() |> changes() |> review()
   end
+
+  @doc """
+  A `handle_info` hook step: on the desk's refresh tick, an open Review changes
+  tab re-evaluates its diff and reference titles for the current viewer.
+  """
+  def on_info(:desk_refresh, %{assigns: assigns} = socket) do
+    pane = List.last(assigns[:chain] || [])
+
+    review_open? =
+      is_map(assigns[:desk_review]) or
+        (is_map(assigns[:editor_doc]) and HistoryPanel.open?(pane || %{}) and
+           HistoryPanel.tab(pane) == :review)
+
+    if review_open?, do: follow(socket), else: socket
+  rescue
+    error in [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError] ->
+      Logger.warning("desk: review changes was not read again: #{Exception.message(error)}")
+      socket
+  end
+
+  def on_info(_message, socket), do: socket
 
   defp published(%{assigns: assigns} = socket) do
     key = published_key(assigns)
@@ -101,18 +126,77 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
     end
   end
 
+  @doc """
+  Recomputes `desk_changes` from the viewer-projected `desk_published` and
+  `editor_doc` assigns, whether the Review changes tab is open or closed.
+  """
+  def recompute_changes(socket), do: changes(socket, socket.assigns[:desk_viewer])
+  def recompute_changes(socket, viewer), do: changes(socket, viewer)
+
+  @doc """
+  Re-clamps an already-open `desk_review` assign in memory for `viewer`
+  without querying the store (dropping writer-era reference titles until the
+  next refresh resolves viewer-scoped titles).
+  """
+  def clamp_for_viewer(%{assigns: %{desk_review: %{}} = assigns} = socket, viewer) do
+    assign(socket, :desk_review, clamp_review(assigns, viewer))
+  end
+
+  def clamp_for_viewer(socket, _viewer), do: socket
+
+  @doc "Viewer-clamped projection of `desk_review` for render-time safety."
+  def clamp_review(%{desk_review: %{}, editor_doc: %{} = doc} = assigns, viewer) do
+    schema = assigns[:editor_schema]
+    revisions = (assigns[:desk_history] && assigns.desk_history[:revisions]) || []
+    published = assigns[:desk_published] && assigns.desk_published.doc
+
+    [doc, published | revisions] =
+      Enum.map([doc, published | revisions], fn
+        nil -> nil
+        version -> ViewerClamp.for_viewer(version, schema, viewer)
+      end)
+
+    shown = compare(%{assigns | editor_doc: doc}, published, revisions)
+
+    titles =
+      case assigns[:desk_review] do
+        %{titles: %{} = known, titles_viewer: ^viewer} -> known
+        _ -> %{}
+      end
+
+    shown
+    |> Map.put(:titles, titles)
+    |> Map.put(:titles_viewer, if(titles == %{}, do: nil, else: viewer))
+  end
+
+  def clamp_review(%{desk_review: review}, _viewer), do: review
+  def clamp_review(_assigns, _viewer), do: nil
+
   # The change bars: the top-level fields the draft changed since publish,
   # and where a bar takes you.
-  defp changes(%{assigns: assigns} = socket) do
+  defp changes(socket), do: changes(socket, socket.assigns[:desk_viewer])
+
+  defp changes(%{assigns: assigns} = socket, viewer) do
     case {assigns[:desk_published], assigns[:editor_doc]} do
       {%{doc: %{} = pub}, %{} = doc} ->
+        schema = assigns[:editor_schema]
+        pub = ViewerClamp.for_viewer(pub, schema, viewer)
+        doc = ViewerClamp.for_viewer(doc, schema, viewer)
+
         names =
-          assigns[:editor_schema]
+          schema
           |> FieldDiff.fields()
           |> FieldDiff.changes(FieldDiff.values(pub), FieldDiff.values(doc))
           |> MapSet.new(& &1.name)
 
-        assign(socket, :desk_changes, %{fields: names, href: href(assigns)})
+        link =
+          case assigns do
+            %{chain: [_ | _], base: _} -> href(assigns)
+            %{desk_changes: %{href: existing}} -> existing
+            _ -> nil
+          end
+
+        assign(socket, :desk_changes, %{fields: names, href: link})
 
       _ ->
         assign(socket, :desk_changes, nil)
@@ -148,8 +232,26 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
          HistoryPanel.tab(pane) == :review do
       revisions = (assigns[:desk_history] && assigns.desk_history[:revisions]) || []
       published = assigns[:desk_published] && assigns.desk_published.doc
-      shown = compare(assigns, published, revisions)
-      assign(socket, :desk_review, Map.put(shown, :titles, titles(socket, shown.changes)))
+
+      # A viewer's diff is drawn redacted, every version in it: the cached
+      # published read may predate a seat cut (task-a22c68296c66f720).
+      viewer = ViewerClamp.viewer(socket)
+
+      [doc, published | revisions] =
+        Enum.map([assigns.editor_doc, published | revisions], fn
+          nil -> nil
+          version -> ViewerClamp.for_viewer(version, assigns[:editor_schema], viewer)
+        end)
+
+      shown = compare(%{assigns | editor_doc: doc}, published, revisions)
+
+      assign(
+        socket,
+        :desk_review,
+        shown
+        |> Map.put(:titles, titles(socket, shown.changes, viewer))
+        |> Map.put(:titles_viewer, viewer)
+      )
     else
       assign(socket, :desk_review, nil)
     end
@@ -230,7 +332,7 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
   defp range_date(_at), do: "…"
 
   # The titles of every document the changes' references point at: one read.
-  defp titles(socket, changes) do
+  defp titles(socket, changes, viewer) do
     ids =
       changes
       |> Enum.flat_map(&[&1.before, &1.after])
@@ -242,18 +344,25 @@ defmodule BarkparkWeb.Studio.Desk.ReviewChanges do
       |> Enum.uniq()
 
     case socket.assigns[:desk_review] do
-      %{titles: %{} = known} when map_size(known) > 0 or ids == [] ->
-        if Enum.all?(ids, &is_map_key(known, &1)), do: known, else: read_titles(socket, ids)
+      %{titles: %{} = known, titles_viewer: ^viewer} when map_size(known) > 0 or ids == [] ->
+        if Enum.all?(ids, &is_map_key(known, &1)),
+          do: known,
+          else: read_titles(socket, ids, viewer)
 
       _ ->
-        read_titles(socket, ids)
+        read_titles(socket, ids, viewer)
     end
   end
 
-  defp read_titles(_socket, []), do: %{}
+  defp read_titles(_socket, [], _viewer), do: %{}
 
-  defp read_titles(%{assigns: assigns}, ids),
-    do: Refs.titles(ids, assigns.dataset, assigns[:scope] || [])
+  defp read_titles(%{assigns: assigns}, ids, viewer),
+    do:
+      Refs.titles(
+        ids,
+        assigns.dataset,
+        PaneComponent.with_viewer(assigns[:scope] || [], viewer)
+      )
 
   # ── Revert ──────────────────────────────────────────────────────────────
 

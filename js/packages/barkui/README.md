@@ -6,6 +6,8 @@
   <img alt="The button's section of the BarkUI showroom: every state, with its proof lights" src="docs/images/showroom-light.png">
 </picture>
 
+<sub>The showroom pictures are pending a retake (task-ab8cf7d42c1e9ca9).</sub>
+
 **One look for every Barkpark app.** BarkUI is meant to draw the parts our apps are made of, from buttons to page trees, and every block of a PortableDoc document, in one set of skins. What stands today: the sheet of skins, the parts the showroom lists, and the showroom check that proves each one. What is not built yet reads as planned, with no dates. It lives in Barkpark for now as the private package `@barkpark/barkui`.
 
 ## Vision
@@ -32,14 +34,13 @@ No app moves before the step written in [0004](docs/decisions/0004-ready-before-
 The daily news run fills this block from merged work that touches BarkUI. Nothing here is written by hand.
 
 <!-- news:start -->
+**Sunday 6 December.** Two pull requests touched BarkUI's paths: the News for 5 December and a timeout fix for BarkUI's counts test, which spawns git and six node runs and had hit 5.7 s against vitest's 5 s default on a loaded runner. It now gets 60 s, matching its sibling walk tests, with a test-only empty changeset. [The full day](../../../docs/news/2026-12-06.md)
+- **Counts test timeout:** BarkUI's scratch-repo counts test gets a 60 s timeout after hitting 5.7 s against vitest's 5 s default on main ([#35841](https://github.com/FRIKKern/barkpark/pull/35841))
+- **News:** the News for 5 December ([#35795](https://github.com/FRIKKern/barkpark/pull/35795))
+
 **Saturday 5 December.** Two pull requests touched BarkUI's paths, one of them the News for 4 December. Buttons, text boxes and chips now step in at each corner in 2px stitches, set by one corner token and one switch, with soft as the default. The focus ring on those boxes is drawn inside them, because the clip that cuts the corner would cut an outside ring away, and the check holds that ring at 3:1 against its gap and its ground; no planted fault proves those new rules go red yet. [The full day](../../../docs/news/2026-12-05.md)
 - **Knit corner:** buttons, text fields, selects, comboboxes and chips step in at the corners; data-corner picks square, stitch, soft or round; the showroom has a Corner control ([#35489](https://github.com/FRIKKern/barkpark/pull/35489))
 - **News:** the News for 4 December ([#35285](https://github.com/FRIKKern/barkpark/pull/35285))
-
-**Friday 4 December.** Eight pull requests touched BarkUI's paths, two of them the News for 2 and 3 December. BarkUI got a neutral skin, pure ink on paper, and made it the default; later the same day the other five skins took their own colour back for the main action, the focus ring and a highlighted row. A highlighted row lost its edge bar, the slider became a solid disc on a solid rail, and Studio draws its main action and selected rows in ink. The check now fails by name a Tab stop whose ground, the colour behind it, cannot be read. [The full day](../../../docs/news/2026-12-04.md)
-- **Skins:** neutral is the default skin; evergreen, charple, ember, fjord and iris colour the main action, the ring and the highlighted row again; Studio draws in ink ([#34192](https://github.com/FRIKKern/barkpark/pull/34192), [#34743](https://github.com/FRIKKern/barkpark/pull/34743), [#34132](https://github.com/FRIKKern/barkpark/pull/34132))
-- **Look:** a highlighted row is its quiet fill alone, with no edge bar; the slider is a solid thumb on a solid rail in every state ([#34742](https://github.com/FRIKKern/barkpark/pull/34742), [#34744](https://github.com/FRIKKern/barkpark/pull/34744))
-- **Check and News:** a Tab stop whose ground cannot be read is red by name, where it was neither measured nor failed; the News for 2 and 3 December refreshed the board numbers ([#34182](https://github.com/FRIKKern/barkpark/pull/34182), [#34506](https://github.com/FRIKKern/barkpark/pull/34506), [#34507](https://github.com/FRIKKern/barkpark/pull/34507))
 <!-- news:end -->
 
 ## Where things stand
@@ -54,8 +55,8 @@ The showroom is the one home for which parts exist and what is proven for each: 
 | Colour names in the sheet | 15 `--ui-*` (UI SDK's), 216 `--bark-*` (BarkUI's own) |
 | UI SDK | `@ui-sdk/core` and `@ui-sdk/web` 0.1.0-beta.10, pinned to that exact version |
 
-Read from the sheet and package.json; last changed on 2026-12-04.
-<!-- stamp: 549154cd89ac853f -->
+Read from the sheet and pnpm-workspace.yaml. Last changed on 2026-12-07.
+<!-- stamp: d05d222d110025ad -->
 <!-- status:end -->
 
 | ember, dark | fjord, light |
@@ -87,7 +88,9 @@ Read from the sheet and package.json; last changed on 2026-12-04.
 build/       the showroom page, part discovery, the page blocks, the pictures
 check/       the browser check, its selftest, the surfaces shot
 css/         base styles: the page ground, type and the one focus ring
+fonts/       the faces, self-hosted with their licences: Geist, Geist Mono, Source Serif 4
 parts/       one folder per part; the build, the check and the tests find parts here
+sdk/         the four behavior families and the UI SDK asset readers
 tests/       the fast tests
 docs/        roadmap, the part folder and the check, decisions, pictures
 ```
@@ -105,12 +108,40 @@ pnpm run check             # press every part in headless Chromium and light the
 pnpm test                  # the fast tests
 node build/pictures.mjs    # retake every picture these pages show (after build and check)
 gh workflow run barkui-readme-capture.yml --ref <branch>   # the same on a hosted runner; commit its artifact
-node build/status.mjs      # refresh the block above from the sheet and package.json
+node build/status.mjs      # refresh the block above from the sheet and workspace pin
 node build/board.mjs <goal-task-id>   # refresh the roadmap's block from the board (needs bp)
 node ../../../design/emit.mjs --write   # rewrite the sheet after a skin changes
 ```
 
-Up to 40 parts, a new part is its folder and a changeset. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
+Up to 40 parts, a new part is its folder and a changeset when it uses a registered behavior. What a part folder needs, what each light reads and how the check runs in CI: [docs/PARTS.md](docs/PARTS.md).
+
+## React
+
+Button, text field, select, dialog, menu and tabs are available from
+`@barkpark/barkui/react`. The components render UI SDK's light-DOM elements.
+Compose them with the same slots and native controls shown in each part's
+`example.html`. React 19 passes refs and native custom-event handlers such as
+`onaction` to those elements.
+
+Build BarkUI before importing its generated styles in an app:
+
+```tsx
+import '@barkpark/barkui/tokens.css'
+import '@barkpark/barkui/styles.css'
+import { Button } from '@barkpark/barkui/react'
+
+export function SaveDraft({ save }: { save: () => void }) {
+  return (
+    <Button onaction={save}>
+      <button type="button" data-slot="button" data-variant="solid">Save draft</button>
+    </Button>
+  )
+}
+```
+
+The showroom opens on the React face of these six parts. Use **Face** to
+switch to Web in the same view. Both faces use the same markup examples,
+styles and proof lights.
 
 ## When BarkUI leaves home
 

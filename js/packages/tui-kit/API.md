@@ -33,8 +33,33 @@ buttonSize(props): Size         // the cells it wants, for layout (planned name:
 
 - A focusable slot registers with tui: Tab and Shift+Tab move through slots in draw order, and a `trap` (a dialog) keeps focus inside it.
 - Each part owns BarkUI's keys and nothing else. Buttons press on Enter or Space; Space is checked as `key.base === "space"`. Lists take the arrows, Home/End, PageUp/PageDown and typeahead, and pass over or stop on disabled items as BarkUI says. Escape closes an open layer and is *consumed*. A key a part does not use falls through to the app's `keys`.
-- Focus shows as one ring, per decisions 0006 and 0009: inside the cut on a knit box, outside on any other part.
+- Focus is one mark, the box's own knit silhouette drawn solid in the ring colour (§3b): over a knit box's own edge, and around any other part (decisions 0006, 0009).
 - `onFocusChange` is not offered. Read focus with `part.focused`, as tui does.
+
+## 3b. Using an app: the keyboard and mouse contract
+
+Every app on the kit gives a person this. The kit's parts and blocks carry it, so an app gets it for free. The owner set it on 2026-12-06, after the first Studio TUI was "incredibly hard to use". Each item says whether it is **built** or **planned** (with Kit.Root and the blocks).
+- **Focus is always visible** (built). There is one focused element, always drawn. Its mark is the box's own knit silhouette from `design/barkui-tui.json`: the same corners, with each line drawn in its heavy form (`━` `┃` `┏`…) in `--ui-ring-border`.
+  - Soft and stitch corners are a notch: the corner cell stays empty and the edges stop one cell short.
+  - Round keeps its quadrant step, which has no heavy form, so only its runs are heavy. Square keeps `┏`.
+  - A part that is not a knit box takes the same mark around it.
+  - One-row boxes (toolbar, segmented, menubar) keep a half-cell band; they have no row for the outline.
+  - Planned: in a list, the focused row is bold on the quiet highlight; the focused pane's title is ink and bold, the others quiet.
+- **Keys.** Built: each part's own keys (arrows, Home/End, Enter, Space, typeahead), Tab and Shift+Tab in draw order, and Esc closing an open layer. Planned: the rest of the contract.
+  - Esc goes back one step and never quits.
+  - Typing in a list filters it.
+  - Ctrl+K opens the command palette.
+  - `?` (F1 in a text field) shows every key for the current place.
+  - `q` quits from the top level only.
+- **Footer** (planned). Built from the focused part's declared keys, by priority. It never cuts a hint mid-word: it drops the least important first and always keeps `? keys`. One `KeyHint[]` table feeds the footer and the `?` sheet.
+- **Mouse on every part.** Built: a click focuses and activates every part. In a text field or textarea, a click puts the cursor at the clicked cell and line. Planned:
+  - the wheel scrolls lists and forms;
+  - a click on a list row selects it;
+  - a click outside a menu, popover or dialog closes it;
+  - pane titles, ⋯ and ✕ are click targets that are not Tab stops;
+  - a pane edge resizes by drag, once tui supports drag.
+- **No dead ends** (planned). Every screen has a way back, and the footer names it. Edits autosave with "Saving…" then "Saved". A destructive action confirms.
+- **Proof.** Built: the focus silhouette for every corner, on edged and filled boxes; click-to-place-cursor, including a scrolled value; typing inside `withKit`. Planned: a keyboard walk and a mouse walk for every part, and a hit-test that every rendered control has a mouse target.
 
 ## 4. Layout
 

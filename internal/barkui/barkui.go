@@ -148,8 +148,9 @@ func Corners() []Corner { return []Corner{"soft", "stitch", "round", "square"} }
 
 // Knit returns the three rows of a knit box `width` cells wide: the top, one
 // row between (its two sides around blank cells) and the bottom. filled is a
-// box of fill with half-row caps; otherwise it is a thin edge with the
-// corner's step as one quadrant stitch. An unknown corner draws DefaultCorner.
+// box of fill with half-row caps; otherwise it is a thin edge, whose soft and
+// stitch corners are a notch (the corner cell empty, the edges one cell
+// short). An unknown corner draws DefaultCorner.
 func Knit(width int, c Corner, filled bool) [3]string {
 	set := edgedShapes
 	if filled {

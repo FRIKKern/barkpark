@@ -19,7 +19,7 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
 
   A tick and a Shift-click go to the list's own pane (`pick/2`), which knows
   the rows and their order; it tells the page which documents
-  (`{:desk_bulk_pick, pane, mode, ids}`, `picked/4`). Only ids of rows the
+  (`{:desk_bulk_pick, pane, mode, ids, last}`, `picked/5`). Only ids of rows the
   pane holds are passed on. Nothing is written by either.
 
   Everything else is the page's own event, so it passes the Studio's
@@ -55,12 +55,16 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   import Phoenix.Component, only: [assign: 3]
   import Phoenix.LiveView, only: [push_event: 3, start_async: 3]
 
+  require Logger
+
   alias BarkparkWeb.Studio.Desk.BulkRun
   alias BarkparkWeb.Studio.Desk.DocDialog
   alias BarkparkWeb.Studio.Desk.EditorHost
+  alias BarkparkWeb.Studio.StudioLive.ViewerClamp
 
   # The Studio's cap (`Handlers.Bulk`), and the TanStack Studio's MAX_SELECTED.
   @max 500
+  @db_errors [DBConnection.ConnectionError, Postgrex.Error, Ecto.QueryError]
 
   @doc "The most documents one selection holds."
   def max_selected, do: @max
@@ -145,8 +149,12 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
           nil
 
         params["range"] == "true" and is_binary(last) and last in held ->
-          [from, to] = Enum.sort([index(held, last), index(held, id)])
-          {:add, Enum.slice(held, from..to//1)}
+          anchor = index(held, last)
+          clicked = index(held, id)
+          range = Enum.slice(held, min(anchor, clicked)..max(anchor, clicked)//1)
+
+          # The cap keeps the rows nearest the anchor in either direction.
+          {:add, if(anchor > clicked, do: Enum.reverse(range), else: range)}
 
         true ->
           {:toggle, [id]}
@@ -236,18 +244,22 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
         {:noreply, socket}
 
       state ->
-        stored = BulkRun.stored(socket, state)
+        case fetch_stored(socket, state) do
+          {:ok, stored} ->
+            plan =
+              for id <- state.ids do
+                case stored[id] do
+                  {true, _published?} -> {id, :write}
+                  {false, true} -> {id, :skipped}
+                  _gone -> {id, :gone}
+                end
+              end
 
-        plan =
-          for id <- state.ids do
-            case stored[id] do
-              {true, _published?} -> {id, :write}
-              {false, true} -> {id, :skipped}
-              _gone -> {id, :gone}
-            end
-          end
+            {:noreply, run(socket, pane, state, :publish, plan, [])}
 
-        {:noreply, run(socket, pane, state, :publish, plan, [])}
+          :error ->
+            {:noreply, publish_failed(socket)}
+        end
     end
   end
 
@@ -263,30 +275,48 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
         {:noreply, assign(socket, :desk_bulk_confirm, nil)}
 
       state ->
-        named = MapSet.new(confirm.docs, & &1.id)
-        stored = BulkRun.stored(socket, state)
+        case fetch_stored(socket, state) do
+          {:ok, stored} ->
+            named = Map.new(confirm.docs, &{&1.id, &1.rows})
+            disconnect? = params["disconnect"] == "true"
 
-        # Only what the dialog named, and only what is still published.
-        plan =
-          for id <- state.ids do
-            case stored[id] do
-              {_draft?, true} -> {id, if(MapSet.member?(named, id), do: :write, else: :skipped)}
-              {true, false} -> {id, :skipped}
-              _gone -> {id, :gone}
-            end
-          end
+            # Only what the dialog named, and only what is still published.
+            plan =
+              for id <- state.ids do
+                case stored[id] do
+                  {_draft?, true} ->
+                    decision =
+                      case Map.fetch(named, id) do
+                        {:ok, [_ | _]} when not disconnect? -> :force
+                        {:ok, _rows} -> :write
+                        :error -> :skipped
+                      end
 
-        live = for {id, :write} <- plan, do: id
+                    {id, decision}
 
-        cut =
-          if params["disconnect"] == "true",
-            do: for(%{id: id, rows: [_ | _]} <- confirm.docs, id in live, do: id),
-            else: []
+                  {true, false} ->
+                    {id, :skipped}
 
-        # The dialog stays while the run runs, its buttons greyed out and the
-        # focus on its Cancel, as the TanStack Studio's; the summary ends both.
-        socket = assign(socket, :desk_bulk_confirm, %{confirm | busy: true})
-        {:noreply, run(socket, pane, state, :unpublish, plan, cut)}
+                  _gone ->
+                    {id, :gone}
+                end
+              end
+
+            live = for {id, :write} <- plan, do: id
+
+            cut =
+              if disconnect?,
+                do: for(%{id: id, rows: [_ | _]} <- confirm.docs, id in live, do: id),
+                else: []
+
+            # The dialog stays while the run runs, its buttons greyed out and the
+            # focus on its Cancel, as the TanStack Studio's; the summary ends both.
+            socket = assign(socket, :desk_bulk_confirm, %{confirm | busy: true})
+            {:noreply, run(socket, pane, state, :unpublish, plan, cut)}
+
+          :error ->
+            {:noreply, ask_failed(socket)}
+        end
     end
   end
 
@@ -317,24 +347,71 @@ defmodule BarkparkWeb.Studio.Desk.Bulk do
   # (its buttons wait). None published: nothing to ask and nothing to write.
   defp ask(socket, pane, state) do
     %{dataset: dataset, scope: scope} = socket.assigns
-    stored = BulkRun.stored(socket, state)
-    ids = for id <- state.ids, match?({_draft?, true}, stored[id]), do: id
 
-    if ids == [] do
-      left =
-        for id <- state.ids,
-            do: if(stored[id] == {true, false}, do: :skipped, else: BulkRun.gone())
+    with {:ok, stored} <- fetch_stored(socket, state),
+         {:ok, writer?} <- fetch_writer(socket) do
+      ids = for id <- state.ids, match?({_draft?, true}, stored[id]), do: id
 
-      socket |> toast(BulkRun.summary(:unpublish, left)) |> stop(pane)
+      if ids == [] do
+        left =
+          for id <- state.ids,
+              do: if(stored[id] == {true, false}, do: :skipped, else: BulkRun.gone())
+
+        socket |> toast(BulkRun.summary(:unpublish, left)) |> stop(pane)
+      else
+        titles = if writer?, do: socket.assigns.doc_titles, else: %{}
+        docs = for id <- ids, do: %{id: id, title: titles[id] || id, rows: []}
+        reader = %{dataset: dataset, scope: scope}
+
+        socket
+        |> assign(:desk_bulk_confirm, %{pane: pane, docs: docs, checking: true, busy: false})
+        |> start_async({:desk_bulk, {:refs, pane}}, fn -> DocDialog.rows_for(ids, reader) end)
+      end
     else
-      titles = socket.assigns.doc_titles
-      docs = for id <- ids, do: %{id: id, title: titles[id] || id, rows: []}
-      reader = %{dataset: dataset, scope: scope}
-
-      socket
-      |> assign(:desk_bulk_confirm, %{pane: pane, docs: docs, checking: true, busy: false})
-      |> start_async({:desk_bulk, {:refs, pane}}, fn -> DocDialog.rows_for(ids, reader) end)
+      :error -> ask_failed(socket)
     end
+  end
+
+  @doc """
+  Handles a store outage at the capability gate or lookup boundary for
+  `bulk-publish` and `bulk-unpublish`: closes any open confirmation dialog,
+  keeps selection intact, and pushes a `"desk:bulk-toast"` retry message.
+  """
+  def store_unavailable(socket, "bulk-publish"), do: publish_failed(socket)
+  def store_unavailable(socket, "bulk-unpublish"), do: ask_failed(socket)
+
+  defp publish_failed(socket) do
+    socket
+    |> assign(:desk_bulk_confirm, nil)
+    |> toast(
+      "critical",
+      gettext("Could not check which documents have changes. Retry before publishing.")
+    )
+  end
+
+  defp ask_failed(socket) do
+    socket
+    |> assign(:desk_bulk_confirm, nil)
+    |> toast(
+      "critical",
+      gettext("Could not check which documents are published. Retry before unpublishing.")
+    )
+  end
+
+  defp fetch_stored(socket, state) do
+    {:ok, BulkRun.stored(socket, state)}
+  rescue
+    error in @db_errors ->
+      Logger.warning("desk bulk: stored lookup failed: #{Exception.message(error)}")
+      :error
+  end
+
+  defp fetch_writer(socket) do
+    {:ok, is_nil(ViewerClamp.viewer(socket))}
+  rescue
+    error in @db_errors ->
+      Logger.warning("desk bulk: viewer check failed: #{Exception.message(error)}")
+      :error
   end
 
   # The run is a task, so the page stays live; the bar says it is running.

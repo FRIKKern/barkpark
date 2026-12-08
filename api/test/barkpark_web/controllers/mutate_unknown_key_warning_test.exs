@@ -47,12 +47,12 @@ defmodule BarkparkWeb.MutateUnknownKeyWarningTest do
   test "unknown keys are named in one advisory warning and the batch still writes" do
     id = "unknown-key-#{System.unique_integer([:positive])}"
 
-    resp = mutate(%{"mutations" => create(id), "dryrun" => true, "returnIds" => true})
+    resp = mutate(%{"mutations" => create(id), "dryrun" => true, "returnId" => true})
 
     assert resp.status == 200, resp.resp_body
     assert [warning] = unknown_key_warnings(resp)
     assert warning["severity"] == "advisory"
-    assert warning["message"] =~ "dryrun, returnIds"
+    assert warning["message"] =~ "dryrun, returnId"
     assert {:ok, _} = Content.get_document("drafts." <> id, "post", @dataset)
   end
 

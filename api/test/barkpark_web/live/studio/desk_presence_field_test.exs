@@ -167,5 +167,64 @@ defmodule BarkparkWeb.Studio.DeskPresenceFieldTest do
   test "a link with a field opens its pane on it", %{conn: conn, base: base, a: a} do
     va = open(person(conn, "a"), "#{base};#{a},path=excerpt")
     assert has_element?(va, ~s([data-pane-editing][data-desk-path="excerpt"]))
+    # The script that focuses it, and sends the field this tab is in.
+    assert has_element?(va, ~s(#desk-panes[data-desk-presence*="bp-desk-presence.js"]))
+  end
+
+  # The editing pane's `data-desk-others` (`Desk.PresenceOthers`), decoded.
+  defp others(view) do
+    html = view |> element("[data-pane-editing]") |> render()
+
+    case Regex.run(~r/data-desk-others="([^"]*)"/, html) do
+      [_, raw] ->
+        raw
+        |> String.replace(["&quot;", "&#39;", "&lt;", "&gt;", "&amp;"], fn
+          "&quot;" -> ~s(")
+          "&#39;" -> "'"
+          "&lt;" -> "<"
+          "&gt;" -> ">"
+          "&amp;" -> "&"
+        end)
+        |> Jason.decode!()
+
+      nil ->
+        []
+    end
+  end
+
+  test "the others in the document reach the pane, each at their field, for the hints", c do
+    %{conn: conn, base: base, a: a, b: b} = c
+    va = open(person(conn, "a"), "#{base};#{a}")
+    vb = open(second(), "#{base};#{a}")
+    vc = open(person(BarkparkWeb.ConnCase.scoped_conn(), "c"), "#{base};#{b}")
+
+    # The layer the script draws in, left alone by the patches.
+    assert has_element?(
+             va,
+             ~s([data-pane-editing] [data-desk-presence-layer][phx-update="ignore"])
+           )
+
+    # Someone in the document but in no field: nothing to draw.
+    assert eventually(fn -> has_element?(va, ~s(.who-row[phx-value-doc-id="#{a}"])) end)
+    assert others(va) == []
+
+    render_hook(vb, "desk-presence-field", %{"doc" => a, "path" => "excerpt"})
+    # In another document, a field is not drawn here.
+    render_hook(vc, "desk-presence-field", %{"doc" => b, "path" => "title"})
+
+    assert eventually(fn -> others(va) != [] end), "B's field never reached A's pane"
+
+    assert [%{"f" => "excerpt", "n" => name, "i" => initials, "c" => "#" <> _, "k" => key}] =
+             others(va)
+
+    assert is_binary(name) and is_binary(initials) and is_binary(key)
+    refute key =~ "dpf-", "the key does not carry the account id"
+
+    # Not oneself: B's own pane draws nobody (A is in no field).
+    assert others(vb) == []
+
+    # B leaves the field: gone from A's pane.
+    render_hook(vb, "desk-presence-field", %{"doc" => a, "path" => nil})
+    assert eventually(fn -> others(va) == [] end)
   end
 end

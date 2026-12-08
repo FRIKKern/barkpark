@@ -58,8 +58,7 @@ function fmt3(v: number): string {
   return v.toFixed(3)
 }
 function tick(v: number): string {
-  const r = Math.round(v * 10) / 10
-  return Number.isInteger(r) ? wholeDigits(r) : r.toFixed(1)
+  return fmt(Math.round(v * 10) / 10)
 }
 function tickCompact(v: number): string {
   if (Math.abs(v) < 10000) return tick(v)
@@ -415,137 +414,110 @@ function heatWidths(grid: number[][], cols: number): Array<[number, number]> {
 
 const heatGap = (pad: number) => (pad > 0 ? `<i style="grid-column:span ${pad}"></i>` : '')
 
-function heatGridHtml(grid: number[][], block: unknown, ctx: RenderCtx): string {
-  const maxNum = numeric(get(block, 'max'))
-  // Mirror data_viz.ex heat_grid_html/2: with no explicit `max`, the divisor is
-  // the actual grid max (NOT floored at 1.0 — that would flatten all intensities),
-  // with 1.0 only as the empty-grid default and 1e-9 as the divide-by-zero floor.
-  const flat = grid.flat()
-  const maxVal =
-    maxNum !== null && maxNum > 0 ? maxNum : Math.max(flat.length ? Math.max(...flat) : 1.0, 1e-9)
-  const rowLabels = stringList(get(block, 'rowLabels'))
-  const colLabels = stringList(get(block, 'colLabels'))
-  const cols = Math.max(...grid.map((r) => r.length), 0)
+interface HeatLabels {
+  cols: number
+  rows: string[]
+  columns: string[]
+}
 
-  let head = ''
-  if (colLabels.length > 0) {
-    const corner = rowLabels.length === 0 ? '' : '<span class="bp-heat__rl"></span>'
-    let cells = ''
-    for (let j = 0; j < cols; j++)
-      cells += `<span class="bp-heat__cl">${escapeHtml(colLabels[j] ?? '')}</span>`
-    head = corner + cells
+function heatHeader(
+  labels: HeatLabels,
+  gutter: boolean,
+  columnClass = 'bp-heat__cl',
+  total = '',
+): string {
+  if (labels.columns.length === 0 && total === '') return ''
+  let head = gutter ? '<span class="bp-heat__rl"></span>' : ''
+  for (let j = 0; j < labels.cols; j++) {
+    head += `<span class="${columnClass}">${escapeHtml(labels.columns[j] ?? '')}</span>`
   }
+  return head + total
+}
 
-  const widths = heatWidths(grid, cols)
+function heatRows(
+  grid: number[][],
+  labels: HeatLabels,
+  gutter: boolean,
+  cell: (value: number, row: number, col: number) => string,
+  total?: (row: number) => string,
+): string {
+  const widths = heatWidths(grid, labels.cols)
   let body = ''
   grid.forEach((row, i) => {
-    const label =
-      rowLabels.length === 0
-        ? ''
-        : `<span class="bp-heat__rl">${escapeHtml(rowLabels[i] ?? '')}</span>`
+    if (gutter) body += `<span class="bp-heat__rl">${escapeHtml(labels.rows[i] ?? '')}</span>`
     const [width, gap] = widths[i]!
-    let cells = ''
-    for (let j = 0; j < width; j++) {
-      const v = row[j] ?? 0.0
-      const iNorm = clamp(v / maxVal, 0.0, 1.0)
-      cells += `<i class="bp-heat__c" style="--i:${fmt3(iNorm)}" title="${fmt(v)}"></i>`
-    }
-    body += label + cells + heatGap(gap)
+    for (let j = 0; j < width; j++) body += cell(row[j] ?? 0, i, j)
+    body += heatGap(gap)
+    if (total) body += total(i)
+  })
+  return body
+}
+
+function heatGridHtml(grid: number[][], labels: HeatLabels, block: Block, ctx: RenderCtx): string {
+  const maxNum = numeric(block.max)
+  // With no positive explicit max, use the grid max with a divide-by-zero floor.
+  // The heatmap dispatcher has already ruled out an empty grid.
+  const maxVal = maxNum !== null && maxNum > 0 ? maxNum : Math.max(...grid.flat(), 1e-9)
+  const gutter = labels.rows.length > 0
+  const head = heatHeader(labels, gutter)
+  const body = heatRows(grid, labels, gutter, (v) => {
+    const intensity = clamp(v / maxVal, 0, 1)
+    return `<i class="bp-heat__c" style="--i:${fmt3(intensity)}" title="${fmt(v)}"></i>`
   })
 
-  const track = rowLabels.length === 0 ? '' : 'auto '
+  const track = gutter ? 'auto ' : ''
   let legend = `<div class="bp-heat__legend">${ctx.t('less')} `
   for (const i of [0.15, 0.35, 0.55, 0.75, 1.0])
     legend += `<i class="bp-heat__c" style="--i:${fmt3(i)}"></i>`
   legend += ` ${ctx.t('more')}</div>`
-  return `<div class="bp-heat"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${cols},minmax(10px,44px))">${head}${body}</div>${legend}</div>`
+  return `<div class="bp-heat"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${labels.cols},minmax(10px,44px))">${head}${body}</div>${legend}</div>`
 }
 
-function heatCalendarHtml(grid: number[][], block: unknown, ctx: RenderCtx): string {
+function heatCalendarHtml(grid: number[][], labels: HeatLabels, ctx: RenderCtx): string {
   const bins = quantileBins(grid)
-  const rowLabels = stringList(get(block, 'rowLabels'))
-  const colLabels = stringList(get(block, 'colLabels'))
-  const weeks = Math.max(...grid.map((r) => r.length), 0)
-
-  let head = ''
-  if (colLabels.length > 0) {
-    const corner = rowLabels.length === 0 ? '' : '<span class="bp-heat__rl"></span>'
-    let cells = ''
-    for (let w = 0; w < weeks; w++)
-      cells += `<span class="bp-heat__ml">${escapeHtml(colLabels[w] ?? '')}</span>`
-    head = corner + cells
-  }
-
-  const widths = heatWidths(grid, weeks)
-  let body = ''
-  grid.forEach((row, i) => {
-    const label =
-      rowLabels.length === 0
-        ? ''
-        : `<span class="bp-heat__rl">${escapeHtml(rowLabels[i] ?? '')}</span>`
-    const binRow = bins[i] ?? []
-    const [width, gap] = widths[i]!
-    let cells = ''
-    for (let w = 0; w < width; w++) {
-      const v = row[w] ?? 0.0
-      const bin = binRow[w] ?? -1
-      cells += `<i class="bp-heat__c ${binClass(bin)}" title="${fmt(v)}"></i>`
-    }
-    body += label + cells + heatGap(gap)
-  })
-
-  const track = rowLabels.length === 0 ? '' : 'auto '
-  return `<div class="bp-heat bp-heat--cal"><div class="bp-heat__scroll"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${weeks},12px)">${head}${body}</div></div>${dualLegend(ctx)}</div>`
+  const gutter = labels.rows.length > 0
+  const head = heatHeader(labels, gutter, 'bp-heat__ml')
+  const body = heatRows(grid, labels, gutter, (v, i, j) => matrixCell(bins[i]?.[j] ?? -1, v, false))
+  const track = gutter ? 'auto ' : ''
+  return `<div class="bp-heat bp-heat--cal"><div class="bp-heat__scroll"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${labels.cols},12px)">${head}${body}</div></div>${dualLegend(ctx)}</div>`
 }
 
 function matrixCell(bin: number, v: number, showVals: boolean): string {
-  if (showVals)
-    return `<i class="bp-heat__c ${binClass(bin)} bp-heat__c--v" title="${fmt(v)}">${fmt(v)}</i>`
-  return `<i class="bp-heat__c ${binClass(bin)}" title="${fmt(v)}"></i>`
+  const value = fmt(v)
+  const cls = showVals ? ' bp-heat__c--v' : ''
+  return `<i class="bp-heat__c ${binClass(bin)}${cls}" title="${value}">${showVals ? value : ''}</i>`
 }
 
-function heatMatrixExtrasHtml(grid: number[][], block: unknown, ctx: RenderCtx): string {
+function heatMatrixExtrasHtml(
+  grid: number[][],
+  labels: HeatLabels,
+  block: Block,
+  ctx: RenderCtx,
+): string {
   const bins = quantileBins(grid)
-  const showVals = get(block, 'values') === true
-  const showMarg = get(block, 'marginals') === true
-  const rowLabels = stringList(get(block, 'rowLabels'))
-  const colLabels = stringList(get(block, 'colLabels'))
-  const cols = Math.max(...grid.map((r) => r.length), 0)
+  const showVals = block.values === true
+  const showMarg = block.marginals === true
+  const gutter = labels.rows.length !== 0 || showMarg
   const rowSums = grid.map((row) => row.reduce((a, b) => a + b, 0))
-  const colSums: number[] = new Array(cols).fill(0)
-  for (const row of grid) row.forEach((v, j) => (colSums[j] = colSums[j]! + v))
-  const grand = rowSums.reduce((a, b) => a + b, 0)
-  const gutter = rowLabels.length !== 0 || showMarg
-
-  let head = ''
-  if (!(colLabels.length === 0 && !showMarg)) {
-    const corner = gutter ? '<span class="bp-heat__rl"></span>' : ''
-    let labels = ''
-    for (let j = 0; j < cols; j++)
-      labels += `<span class="bp-heat__cl">${escapeHtml(colLabels[j] ?? '')}</span>`
-    const sumHead = showMarg ? '<span class="bp-heat__cl bp-heat__cl--sum">Σ</span>' : ''
-    head = corner + labels + sumHead
-  }
-
-  const widths = heatWidths(grid, cols)
-  let body = ''
-  grid.forEach((row, i) => {
-    const label = gutter ? `<span class="bp-heat__rl">${escapeHtml(rowLabels[i] ?? '')}</span>` : ''
-    const binRow = bins[i] ?? []
-    const [width, gap] = widths[i]!
-    let cells = ''
-    for (let j = 0; j < width; j++) {
-      const v = row[j] ?? 0.0
-      const bin = binRow[j] ?? -1
-      cells += matrixCell(bin, v, showVals)
-    }
-    cells += heatGap(gap)
-    const rowSum = showMarg ? `<span class="bp-heat__sum">${fmt(rowSums[i]!)}</span>` : ''
-    body += label + cells + rowSum
-  })
+  const head = heatHeader(
+    labels,
+    gutter,
+    'bp-heat__cl',
+    showMarg ? '<span class="bp-heat__cl bp-heat__cl--sum">Σ</span>' : '',
+  )
+  const body = heatRows(
+    grid,
+    labels,
+    gutter,
+    (v, i, j) => matrixCell(bins[i]?.[j] ?? -1, v, showVals),
+    showMarg ? (i) => `<span class="bp-heat__sum">${fmt(rowSums[i]!)}</span>` : undefined,
+  )
 
   let foot = ''
   if (showMarg) {
+    const colSums: number[] = new Array(labels.cols).fill(0)
+    for (const row of grid) row.forEach((v, j) => (colSums[j] = colSums[j]! + v))
+    const grand = rowSums.reduce((a, b) => a + b, 0)
     foot =
       '<span class="bp-heat__rl">Σ</span>' +
       colSums.map((s) => `<span class="bp-heat__sum">${fmt(s)}</span>`).join('') +
@@ -555,16 +527,21 @@ function heatMatrixExtrasHtml(grid: number[][], block: unknown, ctx: RenderCtx):
   const track = gutter ? 'auto ' : ''
   const cellTrack = showVals ? 'minmax(28px,auto)' : 'minmax(10px,44px)'
   const sumTrack = showMarg ? ' auto' : ''
-  return `<div class="bp-heat bp-heat--mtx"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${cols},${cellTrack})${sumTrack}">${head}${body}${foot}</div>${dualLegend(ctx)}</div>`
+  return `<div class="bp-heat bp-heat--mtx"><div class="bp-heat__grid" style="grid-template-columns:${track}repeat(${labels.cols},${cellTrack})${sumTrack}">${head}${body}${foot}</div>${dualLegend(ctx)}</div>`
 }
 
 const heatmap: Emit = (block, ctx) => {
   const grid = normGrid(block)
   if (grid.length === 0) return empty('heatmap', ctx)
-  if (displayString(get(block, 'mode')) === 'calendar') return heatCalendarHtml(grid, block, ctx)
-  if (get(block, 'marginals') === true || get(block, 'values') === true)
-    return heatMatrixExtrasHtml(grid, block, ctx)
-  return heatGridHtml(grid, block, ctx)
+  const labels = {
+    cols: Math.max(...grid.map((r) => r.length), 0),
+    rows: stringList(block.rowLabels),
+    columns: stringList(block.colLabels),
+  }
+  if (displayString(block.mode) === 'calendar') return heatCalendarHtml(grid, labels, ctx)
+  if (block.marginals === true || block.values === true)
+    return heatMatrixExtrasHtml(grid, labels, block, ctx)
+  return heatGridHtml(grid, labels, block, ctx)
 }
 
 /* ── chart (inline SVG) ────────────────────────────────────────────────────── */

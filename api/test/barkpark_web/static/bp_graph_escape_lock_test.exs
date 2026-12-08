@@ -42,49 +42,15 @@ defmodule BarkparkWeb.Static.BpGraphEscapeLockTest do
        the wrapping at those sinks. Deleting either `esc(` therefore reds this
        test twice over (the operand becomes a violation AND the control loses
        its named argument).
-    4. The four copies of bp-graph.js are byte-identical, refusing on any
-       missing copy — so the mirrors cannot drift behind the canonical file
-       with only an advisory check watching.
-
-  Read-path note: the three mirror copies are cross-tree reads out of `api/`
-  and are therefore declared in `scripts/elixir-path-escape-check.sh`'s
-  `ELIXIR_TEST_ONLY_PATHS`, which is BOTH what keeps that ratchet honest and
-  what puts the mirrors into the Elixir dispatcher's path set — a PR that edits
-  only a mirror now runs this suite instead of skipping it.
+    4. The shared graph drift check verifies that every shipped mirror matches
+       the canonical renderer. A failure names the affected path.
   """
   use ExUnit.Case, async: true
 
   @repo_root Path.expand("../../../..", __DIR__)
   @canonical "api/priv/static/assets/bp-graph.js"
 
-  # The paths are written INLINE at the read site. That used to be LOAD-BEARING:
-  # scripts/elixir-path-escape-check.sh resolved only
-  # `Path.join(@root_anchor, "<literal>")` and could not see a literal that
-  # lived in a separate attribute — measured on the tree of the day, the
-  # mirrors read via an attribute list printed "50 distinct repo-root read(s)
-  # ... OK" and dispatched on none of them. That hole is CLOSED: #18832 added
-  # SHAPE 8 (`-rootattr`), which resolves a DATA attribute's string literals
-  # against a tracked anchor whenever the file joins a non-literal onto it, so
-  # the attribute form is now censused too. Re-MEASURED on this tree: a probe
-  # test joining `@mirrors ["Makefile"]` onto the repo-root anchor takes the
-  # census 66 -> 67, `test-rootattr` 0 -> 1, and reds `UNCOVERED repo-root
-  # read: Makefile` at rc=1; removing it returns 66, `test-rootattr` 0, rc=0.
-  # So inline is now a STYLE choice, not a coverage requirement — either form
-  # is seen. Written either way, the ratchet enforces the
-  # ELIXIR_TEST_ONLY_PATHS declaration that puts these three files into the
-  # Elixir dispatcher's path set, so a mirror-only PR runs this suite instead
-  # of skipping it. (What SHAPE 8 still cannot see is a path built from a
-  # function return or a list literal written inline at the call site; those
-  # must be declared by hand.)
   defp canonical_path, do: Path.join(@repo_root, "api/priv/static/assets/bp-graph.js")
-
-  defp mirror_paths do
-    [
-      Path.join(@repo_root, "web/public/bp-graph.js"),
-      Path.join(@repo_root, "templates/search-starter/public/bp-graph.js"),
-      Path.join(@repo_root, "templates/astro-search-starter/public/bp-graph.js")
-    ]
-  end
 
   # A real bp-graph.js is ~3400 lines. Anything this small is a truncated or
   # replaced read, not a widget: refuse rather than scan it.
@@ -266,30 +232,11 @@ defmodule BarkparkWeb.Static.BpGraphEscapeLockTest do
     end
   end
 
-  describe "mirror copies" do
-    test "all four copies of bp-graph.js are byte-identical" do
-      canonical = read_or_refuse!(canonical_path())
-      canonical_hash = :crypto.hash(:sha256, canonical) |> Base.encode16(case: :lower)
-
-      assert length(mirror_paths()) == 3,
-             "expected three mirror copies of bp-graph.js; scanner lists " <>
-               inspect(mirror_paths())
-
-      for path <- mirror_paths() do
-        mirror = Path.relative_to(path, @repo_root)
-        body = read_or_refuse!(path)
-        hash = :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
-
-        assert hash == canonical_hash,
-               """
-               #{mirror} has drifted from #{@canonical}.
-                 #{@canonical}: #{canonical_hash}
-                 #{mirror}: #{hash}
-               The escape lock is only worth what the mirror serving the page
-               carries. Re-run scripts/check-bp-graph-drift.sh.
-               """
-      end
-    end
+  test "the shipped graph mirrors match the canonical renderer" do
+    node = System.find_executable("node") || flunk("node is required for the graph drift check")
+    script = Path.join(@repo_root, "design/bp-graph-copies.mjs")
+    {output, status} = System.cmd(node, [script], cd: @repo_root, stderr_to_stdout: true)
+    assert status == 0, output
   end
 
   # ── reading ────────────────────────────────────────────────────────────────

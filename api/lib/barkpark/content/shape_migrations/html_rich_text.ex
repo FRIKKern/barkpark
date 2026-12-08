@@ -17,8 +17,9 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
       bin/barkpark eval 'IO.inspect(Barkpark.Content.ShapeMigrations.HtmlRichText.run(), limit: :infinity)'
       bin/barkpark eval 'IO.inspect(Barkpark.Content.ShapeMigrations.HtmlRichText.run(apply: true))'
 
-  Checkout form: `mix barkpark.shape.html_rich_text [--apply]`. Top-level
-  `richText` fields whose format is Portable Text only
+  Checkout form: `mix barkpark.shape.html_rich_text [--apply]`. `richText`
+  fields whose format is Portable Text only, at the top or nested in a
+  `composite` or `arrayOf` (`Barkpark.Content.PortableTextPaths`)
   (`Barkpark.Content.RichTextFormat`); the legacy PortableDoc body region
   (`body`, `blocks` with no declared format) and PortableDoc fields are not
   part of #44.
@@ -28,31 +29,51 @@ defmodule Barkpark.Content.ShapeMigrations.HtmlRichText do
   """
 
   alias Barkpark.Content.PortableText
+  alias Barkpark.Content.PortableTextPaths
   alias Barkpark.Content.ShapeMigrations.FieldScan
 
   @doc false
+  # `:html` for a Portable Text field, `{:nested, field}` for a composite or
+  # array with one inside (`PortableTextPaths`, task-9dabc249e8881015).
   def kind(f) do
-    name = f["name"] || f[:name]
-
-    if (f["type"] || f[:type]) == "richText" and is_binary(name) and
-         Barkpark.Content.RichTextFormat.portable_text?(stringify(f)),
-       do: :html
+    cond do
+      PortableTextPaths.portable_text?(f) -> :html
+      PortableTextPaths.holds_portable_text?(f) -> {:nested, f}
+      true -> nil
+    end
   end
-
-  defp stringify(f), do: Map.new(f, fn {k, v} -> {to_string(k), v} end)
 
   defp rewrite(:html, value) when is_binary(value) do
     if String.trim(value) == "", do: :keep, else: {:rewrite, PortableText.from_html(value)}
+  end
+
+  defp rewrite({:nested, f}, value) do
+    case PortableTextPaths.map_strings(f, value, &PortableText.from_html/1) do
+      ^value -> :keep
+      to -> {:rewrite, to}
+    end
   end
 
   defp rewrite(_kind, _value), do: :keep
 
   @doc """
   Options: `apply:` (default `false`). Returns `%{scanned, changed, applied?,
-  rows}`; each row is `%{doc_id, type, field, from, to}`.
+  rows}`; each row is `%{doc_id, type, field, path, from, to}`, one per string:
+  a nested one names its field by schema path (`meta.inner`, `items[].inner`)
+  and its place by patch path (`items[_key=="k1"].inner`).
   """
   @spec run(keyword()) :: map()
-  def run(opts \\ []), do: FieldScan.convert(&kind/1, &rewrite/2, opts)
+  def run(opts \\ []) do
+    result = FieldScan.convert(&kind/1, &rewrite/2, opts)
+    %{result | rows: Enum.flat_map(result.rows, &per_string/1)}
+  end
+
+  defp per_string(%{from: from} = row) when is_binary(from), do: [Map.put(row, :path, row.field)]
+
+  defp per_string(%{field: field, from: from, to: to} = row) do
+    for {schema_path, path, s, blocks} <- PortableTextPaths.converted(field, from, to),
+        do: %{row | field: schema_path, from: s, to: blocks} |> Map.put(:path, path)
+  end
 
   @doc "What `run(apply: true)` would write, row by row. Nothing is written."
   def dry_run, do: run().rows

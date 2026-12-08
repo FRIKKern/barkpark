@@ -102,6 +102,11 @@ defmodule BarkparkWeb.Studio.DeskCommentsPanelTest do
     comment_schema!()
     view = desk(c)
 
+    view |> element(@header_button) |> render_click()
+    assert_patch(view)
+    view |> element(~s(#{@panel} [phx-value-status="resolved"])) |> render_click()
+    assert has_element?(view, "#{@panel} .dk-comments-status", "Resolved")
+
     send_comment(view, "flag", "Should this be on?")
     assert_patch(view)
 

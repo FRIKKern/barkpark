@@ -13,6 +13,7 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
   alias Barkpark.Auth
   alias Barkpark.Content
   alias Barkpark.Tenancy
+  alias BarkparkWeb.Studio.Desk.FieldComments
 
   @dataset "production"
   @form "[data-pane-editing] #editor-form"
@@ -129,7 +130,14 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     assert after_actions == actions
 
     # One composer for the form, beside it, not in it: its text is no field's.
-    assert has_element?(view, "#{@composer}[popover] textarea[name=message][aria-label]")
+    assert has_element?(
+             view,
+             "#{@composer}[popover] textarea#field-comment-composer-message[name=message][readonly][phx-update=ignore][aria-label]"
+           )
+
+    assert [_] =
+             attrs(html, "#{@composer} input[type=hidden][data-desk-comment-identity]", "value")
+
     assert [_] = attrs(html, "#editor-tabpanel > #{@composer}", "id")
     assert attrs(html, "#editor-form #{@composer}", "id") == []
   end
@@ -147,8 +155,16 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
     comment_schema!()
     view = desk(c)
 
+    [identity] =
+      attrs(render(view), "#{@composer} input[type=hidden][data-desk-comment-identity]", "value")
+
     send_comment(view, "excerpt", "  Look here, @ada@example.com.  ")
-    assert_push_event(view, "desk:comment-posted", %{field: "excerpt"})
+
+    assert_push_event(view, "desk:comment-posted", %{
+      field: "excerpt",
+      identity: ^identity,
+      message: "Look here, @ada@example.com."
+    })
 
     assert [stored] = comments(c)
     assert "comment-" <> _ = stored.doc_id
@@ -177,12 +193,101 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
 
     assert has_element?(
              view,
-             ~s(#{count}.comment-count[aria-label="Open comments"][title="View comment"]),
+             ~s(#{count}.comment-count[aria-label="Open comments"]),
              "1"
            )
 
+    assert has_element?(
+             view,
+             ~s(#field-comment-add-excerpt.comment-add[popovertarget="field-comment-composer"][aria-label="Add comment"][data-desk-comment-field="excerpt"])
+           )
+
+    assert_patch(view)
+    assert has_element?(view, "[data-desk-comments-panel]", "Look here, @ada@example.com.")
+
+    # Posting a second comment on the same field increments the count cleanly.
+    send_comment(view, "excerpt", "Second comment on excerpt.")
+
+    assert_push_event(view, "desk:comment-posted", %{
+      field: "excerpt",
+      identity: ^identity,
+      message: "Second comment on excerpt."
+    })
+
+    assert length(comments(c)) == 2
+
+    assert has_element?(
+             view,
+             ~s(#{count}.comment-count[aria-label="Open comments"]),
+             "2"
+           )
+
+    assert has_element?(view, "[data-desk-comments-panel]", "Second comment on excerpt.")
+
     # The other fields still offer Add comment.
     assert has_element?(view, ~s(#field-comments-title-button.comment-add))
+  end
+
+  test "FieldComments.control/1 renders Open comments and View comment(s) when href is given" do
+    one =
+      render_component(&FieldComments.control/1, %{
+        name: "excerpt",
+        title: "Excerpt",
+        count: 1,
+        href: "/desk/doc?inspect=comments"
+      })
+
+    assert attrs(one, "#field-comments-excerpt-button.comment-count", "aria-label") == [
+             "Open comments"
+           ]
+
+    assert attrs(one, "#field-comments-excerpt-button.comment-count", "title") == ["View comment"]
+    assert attrs(one, "#field-comments-excerpt-button.comment-count", "popovertarget") == []
+
+    assert [patch_cmd] = attrs(one, "#field-comments-excerpt-button.comment-count", "phx-click")
+    assert patch_cmd =~ "/desk/doc?inspect=comments"
+    assert one =~ ">1</button>"
+
+    two =
+      render_component(&FieldComments.control/1, %{
+        name: "excerpt",
+        title: "Excerpt",
+        count: 2,
+        href: "/desk/doc?inspect=comments"
+      })
+
+    assert attrs(two, "#field-comments-excerpt-button.comment-count", "aria-label") == [
+             "Open comments"
+           ]
+
+    assert attrs(two, "#field-comments-excerpt-button.comment-count", "title") == [
+             "View comments"
+           ]
+
+    assert two =~ ">2</button>"
+
+    no_href =
+      render_component(&FieldComments.control/1, %{
+        name: "excerpt",
+        title: "Excerpt",
+        count: 1,
+        href: nil
+      })
+
+    assert attrs(no_href, "#field-comments-excerpt-button.comment-count", "popovertarget") == [
+             "field-comment-composer"
+           ]
+
+    assert attrs(no_href, "#field-comments-excerpt-button.comment-count", "aria-label") == [
+             "Add comment"
+           ]
+
+    assert attrs(no_href, "#field-comments-excerpt-button.comment-count", "title") == [
+             "Add comment"
+           ]
+
+    assert attrs(no_href, "#field-comments-excerpt-button.comment-count", "phx-click") == []
+    assert no_href =~ ">1</button>"
   end
 
   test "an empty text, a field the schema lacks, and another document's post write nothing", c do
@@ -220,5 +325,18 @@ defmodule BarkparkWeb.Studio.DeskFieldCommentsTest do
 
     assert html =~ "You don&#39;t have access to do that."
     assert comments(c) == []
+  end
+
+  test "a full workspace refuses a comment, as /v1 answers 402, and writes nothing", c do
+    comment_schema!()
+    view = desk(c)
+    ws = Tenancy.get_default_workspace()
+    {:ok, _} = Barkpark.Tenancy.Quota.set_quota(ws, Barkpark.Tenancy.Quota.usage(ws.id))
+
+    html = send_comment(view, "excerpt", "Hello")
+
+    assert html =~ "reached its document quota"
+    assert comments(c) == []
+    assert has_element?(view, "#field-comments-excerpt-button.comment-add")
   end
 end

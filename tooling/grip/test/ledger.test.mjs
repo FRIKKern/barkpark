@@ -1455,13 +1455,27 @@ test("CONTROL: the committed rows fold CLEAN under the hardening — unreadable 
 
   const realNow = new Date().toISOString().replace(/\.\d+Z$/, "Z");
   const folded = foldLedger(DEFAULT_LEDGER_DIR, { now: realNow, screen: screenCommand, scope: "attested" });
-  const unexpected = folded.unreadable.filter((u) => !(u.reason === "REFUSED-COMMAND" && String(u.message).includes(BP_DRY_RUN_ROW)));
+  // ── A SECOND NAMED CLASS: THE FAIL-CLOSED PRE-FILTER (PR #35824) ────────────
+  // The screen now refuses, before any parse, every environment prefix, `$`,
+  // backslash and mid-word quote (and, from the review rounds, brace expansion,
+  // `#` comments and unquoted expansions). 21 attested rows carry such a shape
+  // (20 `fail-closed:` + 1 brace expansion; mostly a `CC=clang` prefix on a
+  // go/mix run). They are refused as a CLASS, and the COUNT is pinned, so a
+  // 22nd reds.
+  // Their evidence can no longer be re-derived by the census — the stated
+  // price of refusing what the shell model cannot bound.
+  const PRE_FILTER_ROWS = 21;
+  const isBpDryRun = (u) => u.reason === "REFUSED-COMMAND" && String(u.message).includes(BP_DRY_RUN_ROW);
+  const isPreFilter = (u) => u.reason === "REFUSED-COMMAND" && /fail-closed:|brace expansion|# comment|unquoted parameter expansion/.test(String(u.message));
+  const unexpected = folded.unreadable.filter((u) => !isBpDryRun(u) && !isPreFilter(u));
   assert.equal(unexpected.length, 0, `every row the write path admitted must still fold clean: ${JSON.stringify(unexpected.slice(0, 3))}`);
-  // …and the exception is asserted to still BE there. A named exception that
+  // …and both exceptions are asserted to still BE there. A named exception that
   // silently stops applying is how a scoped control dies quietly — the same
   // failure mode the run/row floors below exist for.
-  assert.equal(folded.unreadable.length, 1, `the bp write-set tightening rejects EXACTLY the one named row: ${JSON.stringify(folded.unreadable.map((u) => u.reason))}`);
-  assert.match(folded.unreadable[0].message, /declared WRITING by bp's own capabilities manifest/, "and for the stated reason, not some other refusal that happens to name the same row");
+  assert.equal(folded.unreadable.filter(isPreFilter).length, PRE_FILTER_ROWS, "the pre-filter refuses EXACTLY the counted rows");
+  const bpRows = folded.unreadable.filter(isBpDryRun);
+  assert.equal(bpRows.length, 1, `the bp write-set tightening rejects EXACTLY the one named row: ${JSON.stringify(folded.unreadable.map((u) => u.reason))}`);
+  assert.match(bpRows[0].message, /declared WRITING by bp's own capabilities manifest/, "and for the stated reason, not some other refusal that happens to name the same row");
   assert.ok(folded.stats.runs >= ATTESTED_RUNS_FLOOR, `the attested scope must not SHRINK: ${folded.stats.runs} run(s) < floor ${ATTESTED_RUNS_FLOOR}`);
   assert.ok(folded.stats.rows >= ATTESTED_ROWS_FLOOR, `a vacuous clean fold proves nothing: ${folded.stats.rows} row(s) < floor ${ATTESTED_ROWS_FLOOR}`);
 

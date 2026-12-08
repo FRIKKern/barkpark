@@ -70,12 +70,12 @@ defmodule Barkpark.Content.Mutations do
     BoundFieldSync,
     Broadcast,
     CallerContext,
+    ClientFieldChecks,
     DiffMatchPatch,
     DraftId,
     Envelope,
     MutateDoorFences,
     PatchPath,
-    ReadOnlyFields,
     ReferenceIntegrity,
     TitleDerivation,
     Warnings,
@@ -385,41 +385,14 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
-  # task-6b5e4b3e572d38c9 — `ensure_unreferenced/5` (called from the plain
-  # `"delete"` clause below) ran `ReferenceIntegrity.referrers/3` once PER
-  # delete: a query per reference-typed field across every schema in the
-  # dataset, PER delete, so a batch of N deletes cost O(N × reference
-  # fields) queries inside one transaction (task-c801daf4efd35a74, the
-  # 250-delete 500). Batched here: a RUN of 2+ CONSECUTIVE `"delete"`
-  # mutations gets its referrers precomputed in ONE pass
-  # (`ReferenceIntegrity.referrers_for_ids/3`) before any of them run, so the
-  # whole run costs the SAME query count as a single delete, not that count
-  # times the run's length.
-  #
-  # WHY ONLY A CONSECUTIVE RUN, NOT THE WHOLE BATCH AT ONCE: precomputing
-  # referrers for every delete in the batch BEFORE the batch starts would
-  # miss a reference CREATED earlier in the SAME transaction by an EARLIER,
-  # non-delete mutation — the live per-id check sees it (Postgres read-committed:
-  # your own transaction's earlier writes are visible to its later reads);
-  # a single global precompute, run before mutation 1, would not. Chunking
-  # on "is this a delete" and precomputing ONLY within each consecutive run —
-  # right when that run begins, after every PRECEDING mutation in the batch
-  # (delete or not) has already applied — preserves that visibility exactly:
-  # a run's precompute sees everything that ran before it, same as the
-  # unbatched per-id code would have. A lone delete between two non-deletes
-  # still runs the ORIGINAL single-id path unchanged (a run of 1 gains
-  # nothing from batching and this keeps that path's surface untouched).
-  #
-  # `referrers_for_ids/3`'s own moduledoc states the one deliberate
-  # behaviour refinement this introduces: two documents in the SAME run that
-  # reference each other no longer block one another (they vanish together
-  # regardless of order, since the whole mutate is one transaction) — the
-  # unbatched path was order-dependent for exactly that case.
+  # Scan referrers once per consecutive run of removals (task-6b5e4b3e572d38c9).
+  # A run starts after preceding mutations have landed, so their writes are
+  # visible. Documents removed together in that run do not block each other.
   defp apply_all(mutations, dataset, opts, caller) do
     {chunks_results, _cache} =
       mutations
       |> Enum.with_index()
-      |> Enum.chunk_by(fn {m, _index} -> delete_mutation?(m) end)
+      |> Enum.chunk_by(fn {m, _index} -> reference_removal_group(m) end)
       |> Enum.map_reduce(%{}, fn chunk, cache ->
         apply_chunk(chunk, dataset, opts, caller, cache)
       end)
@@ -427,8 +400,15 @@ defmodule Barkpark.Content.Mutations do
     List.flatten(chunks_results)
   end
 
-  defp delete_mutation?(%{"delete" => _}), do: true
-  defp delete_mutation?(_), do: false
+  defp reference_removal_group(%{"delete" => %{"id" => id}} = mutation)
+       when is_binary(id) and map_size(mutation) == 1,
+       do: {"delete", DraftId.draft?(id)}
+
+  defp reference_removal_group(%{"unpublish" => %{"id" => id}} = mutation)
+       when is_binary(id) and map_size(mutation) == 1,
+       do: {"unpublish", false}
+
+  defp reference_removal_group(_mutation), do: nil
 
   # task-a093bebe46ea3dbb: `createIfNotExists` + `publish` in one request on a
   # document that is already published with no draft. The create is a no-op, so
@@ -460,18 +440,15 @@ defmodule Barkpark.Content.Mutations do
   defp publish_opts(_, opts, _), do: opts
 
   defp apply_chunk([{first, _}, _ | _] = chunk, dataset, opts, caller, cache) do
-    if delete_mutation?(first) do
-      ids =
-        chunk
-        |> Enum.map(fn {%{"delete" => %{"id" => id}}, _index} -> DraftId.published_id(id) end)
-        |> Enum.uniq()
+    case reference_removal_group(first) do
+      {verb, _draft?} ->
+        ids = Enum.map(chunk, fn {%{^verb => %{"id" => id}}, _index} -> id end)
+        precomputed = ReferenceIntegrity.referrers_for_ids(ids, dataset, opts)
+        chunk_opts = Keyword.put(opts, :precomputed_referrers, precomputed)
+        apply_each(chunk, dataset, chunk_opts, caller, cache)
 
-      precomputed = ReferenceIntegrity.referrers_for_ids(ids, dataset, opts)
-      chunk_opts = Keyword.put(opts, :precomputed_referrers, precomputed)
-
-      apply_each(chunk, dataset, chunk_opts, caller, cache)
-    else
-      apply_each(chunk, dataset, opts, caller, cache)
+      nil ->
+        apply_each(chunk, dataset, opts, caller, cache)
     end
   end
 
@@ -619,7 +596,7 @@ defmodule Barkpark.Content.Mutations do
         {:ok, %{m | "delete" => Map.put(op, "type", type)}}
 
       row?(DraftId.draft_id(id), type, dataset, opts) ->
-        {:ok, %{"unpublish" => %{"id" => id, "type" => type}}}
+        {:ok, %{"unpublish" => Map.put(op, "type", type)}}
 
       true ->
         {:ok, %{m | "delete" => Map.put(op, "type", type)}}
@@ -1087,7 +1064,9 @@ defmodule Barkpark.Content.Mutations do
     end
   end
 
-  defp apply_one(%{"unpublish" => %{"id" => id, "type" => type}}, dataset, opts) do
+  defp apply_one(%{"unpublish" => %{"id" => id, "type" => type} = op}, dataset, opts) do
+    opts = Keyword.put(opts, :force, op["force"] == true)
+
     with {:ok, doc} <- Content.unpublish_document(id, type, dataset, opts),
          do: {:ok, doc, "unpublish"}
   end
@@ -1778,15 +1757,15 @@ defmodule Barkpark.Content.Mutations do
   # The create family passes its attrs as `op` and `incoming_content/1` as
   # `merged` (what the guards read today); `patch` passes the patch map and the
   # merged content it computed.
-  # ── readOnly schema fields (owner ruling #35, item 5) ──────────────────────
+  # ── readOnly fields (ruling #35 item 5), Portable Text strings (2026-12-06) ─
   #
   # The last step before the writer on every clause that stores content, so a
   # task's own guards keep refusing first. `existing` is the row the clause
   # resolved; a create (or a `createOrReplace` with no draft) compares against
   # the published row instead, read only when the check applies. Who is refused
-  # and what counts as a change: `Barkpark.Content.ReadOnlyFields`.
+  # and what counts as a change: `Barkpark.Content.ClientFieldChecks`.
   defp ensure_read_only_unchanged(type, %{content: _} = existing, merged, _id, dataset, opts),
-    do: ReadOnlyFields.check(type, existing, merged, dataset, opts)
+    do: ClientFieldChecks.check(type, existing, merged, dataset, opts)
 
   defp ensure_read_only_unchanged(type, _existing, merged, id, dataset, opts) do
     base = fn ->
@@ -1799,7 +1778,7 @@ defmodule Barkpark.Content.Mutations do
       end
     end
 
-    ReadOnlyFields.check(type, base, merged, dataset, opts)
+    ClientFieldChecks.check(type, base, merged, dataset, opts)
   end
 
   defp run_mutate_door_fences(phase, type, existing, attrs, dataset, opts),
@@ -1834,7 +1813,7 @@ defmodule Barkpark.Content.Mutations do
   can set any field a `patch` can. This runs, in the mutate door's order, the
   close fence (`ensure_task_close_is_cas`), the claim fence
   (`ensure_claim_not_dropped`), the `:after_claim` plugin fences and the
-  readOnly field check (`Barkpark.Content.ReadOnlyFields`) over the row the op read (`existing`) and the content it will store (`merged`), and
+  per-field checks (`Barkpark.Content.ClientFieldChecks`) over the row the op read (`existing`) and the content it will store (`merged`), and
   returns the same refusal the mutate door would.
 
   One difference, on purpose: the close fence is judged as a write WITHOUT a
@@ -2372,38 +2351,23 @@ defmodule Barkpark.Content.Mutations do
 
   defp apply_array_op(content, _fields, _protected, _position), do: content
 
-  # ── Reference integrity on delete (task-c8c22ee8076535fe) ─────────────────
-  #
-  # A delete of a document that other documents still reference is refused
-  # 409 `document_referenced`, listing the referrers, as Sanity's API does. The
-  # op's `"force": true` deletes anyway; that path writes a
-  # `document.delete_forced` audit event naming the referrers, in the same
-  # transaction, so an override is never silent. A target that does not exist
-  # is left to the delete itself to answer 404. Who counts as a referrer:
-  # `Barkpark.Content.ReferenceIntegrity`.
-  # task-6b5e4b3e572d38c9 — `opts[:precomputed_referrers]` is set ONLY by
-  # `apply_chunk/5` for a RUN of 2+ consecutive deletes, keyed by PUBLISHED
-  # id (the same key `ReferenceIntegrity.referrers_for_ids/3` returns, and
-  # the same resolution `referrers/3` performs internally on `id`). A lone
-  # delete in a mixed batch, or any caller of `delete_document`/`apply_one`
-  # outside `apply_mutations` entirely, carries no such opt and falls
-  # through to the ORIGINAL per-id query unchanged.
+  # The delete itself answers 404 for a missing target. A forced removal of
+  # an existing target records the referrers in the mutation transaction.
   defp ensure_unreferenced(id, type, op, dataset, opts) when is_binary(id) do
-    referrers =
-      case Keyword.get(opts, :precomputed_referrers) do
-        %{} = precomputed -> Map.get(precomputed, DraftId.published_id(id), [])
-        _ -> ReferenceIntegrity.referrers(id, dataset, opts)
-      end
-
-    case referrers do
-      [] ->
+    case ReferenceIntegrity.check_removal(id, dataset, opts) do
+      :ok ->
         :ok
 
-      found ->
-        case {delete_target(id, type, dataset, opts), Map.get(op, "force") == true} do
-          {nil, _} -> :ok
-          {doc, true} -> audit_forced_delete(doc, type, dataset, found, opts)
-          {_doc, false} -> {:error, {:document_referenced, DraftId.published_id(id), found}}
+      {:error, {:document_referenced, _id, referrers}} = error ->
+        case {delete_target(id, type, dataset, opts), op["force"] == true} do
+          {nil, _} ->
+            :ok
+
+          {doc, true} ->
+            ReferenceIntegrity.audit_override("delete", doc, dataset, referrers, opts)
+
+          {_doc, false} ->
+            error
         end
     end
   end
@@ -2426,32 +2390,6 @@ defmodule Barkpark.Content.Mutations do
         _ -> nil
       end
     end)
-  end
-
-  defp audit_forced_delete(doc, type, dataset, referrers, opts) do
-    user_id = Keyword.get(opts, :user_id)
-
-    result =
-      Barkpark.Audit.emit(%{
-        category: "content_mutation",
-        action: "document.delete_forced",
-        subject: DraftId.published_id(doc.doc_id),
-        actor_type: if(user_id, do: "user"),
-        actor_id: user_id,
-        workspace_id: doc.workspace_id,
-        project_id: doc.project_id,
-        metadata: %{
-          "type" => type,
-          "dataset" => dataset,
-          "referrer_count" => length(referrers),
-          "referrers" => Enum.map(referrers, &"#{&1.type}:#{&1.id}")
-        }
-      })
-
-    case result do
-      {:ok, _event} -> :ok
-      {:error, _} = error -> error
-    end
   end
 
   defp if_rev(%{} = attrs), do: attrs["ifRevisionID"] || attrs["ifMatch"]

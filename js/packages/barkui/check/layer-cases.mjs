@@ -234,19 +234,22 @@ const UNSEEN_ANY = UNSEEN_UNDER('\u0000').split('\u0000')[0]
 /** A capture skipped where the reading reads it is red by name, never green. The popover with no fill of its own,
     over the page: read as the check reads it, it takes the capture behind it and passes the reading's own rows; told
     that nothing in it stands on the page behind (seeThrough) it reads its ground all the same, and that is red by
-    name. Told that the stage holds no graphic, the reading of its icons stops, red by name. */
+    name. Told that the button stage holds no graphic or the checkbox stage holds no mark, the reading stops
+    and names the icon or tick. */
 async function wrongSkips() {
   const scratch = mkdtempSync(join(tmpdir(), 'barkui-selftest-'))
   const browser = await launch({ args: ['--disable-lcd-text'] })
   try {
     const dir = join(scratch, 'parts')
     cpSync(join(partsDir, 'button'), join(dir, 'button'), { recursive: true })
+    cpSync(join(partsDir, 'checkbox'), join(dir, 'checkbox'), { recursive: true })
     withPopover(join(dir, 'button'))
     named(join(dir, 'button'))
     const css = '#button-pop { position: absolute; inset: auto; left: 8px; top: 8px; margin: 0; padding: 8px 12px; border: 0; background-color: transparent; color: rgb(0, 0, 0); font: 16px/1.4 sans-serif; }'
     const built = await buildShowroom({ dir, out: join(scratch, 'out'), proof: join(scratch, 'proof.json'), quiet: true, plantCss: css })
+    const url = pathToFileURL(built.file).href
     const part = built.parts.find((x) => x.name === 'button')
-    const page = await open({ browser, url: pathToFileURL(built.file).href, part: part.name, errors: [] }, { scale: 2, height: 1600 })
+    const page = await open({ browser, url, part: part.name, errors: [] }, { scale: 2, height: 1600 })
     await clickOn(page, '#button-pop-open')
     const at = 'div#button-pop "Saved two minutes ago"'
     const rows = {}
@@ -264,7 +267,15 @@ async function wrongSkips() {
     })
     const icons = await readView(page, part).then(() => 'read', (e) => String(e.message))
     rows['the stage with its icons, the capture with every graphic unpainted skipped by a wrong count: red by name'] = icons.includes('the check took no capture with every graphic unpainted, as the reading held no graphic, yet it reads the graphic at ')
-    if (!Object.values(rows).every(Boolean)) console.log(`    with the capture: ${JSON.stringify(sound)}; told none stands on it: ${JSON.stringify(told)}; told no graphic: ${icons}`)
+    const checkbox = built.parts.find((x) => x.name === 'checkbox')
+    const checkboxPage = await open({ browser, url, part: checkbox.name, errors: [] }, { scale: 2, height: 1600 })
+    await checkboxPage.barkCheck(() => {
+      const things = window.__barkCheck.things
+      window.__barkCheck.things = (root) => ({ ...things(root), marks: false })
+    })
+    const mark = await readView(checkboxPage, checkbox).then(() => 'read', (e) => String(e.message))
+    rows['the checked checkbox, the capture with its tick unpainted skipped by a wrong answer: red by name'] = mark.includes('the check took no capture without the mark it reads at ui-checkbox#checkbox-terms "Accept the terms"')
+    if (!Object.values(rows).every(Boolean)) console.log(`    with the capture: ${JSON.stringify(sound)}; told none stands on it: ${JSON.stringify(told)}; told no graphic: ${icons}; told no mark: ${mark}`)
     return each(Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, () => v])))()
   } finally {
     await browser.close()
@@ -553,9 +564,12 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    skippedCapture: true,
     plant: skipsFrom,
     css: [
-      '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); }',
+      // An item is a knit box, whose cut lays out its own background layers (base.css); the plant names its own size and
+      // place so it covers the item whatever those are.
+      '#menu-page-rename { background-image: linear-gradient(currentColor, currentColor); background-size: 100% 100%; background-position: 0 0; }',
       `#menu-page-archive { background-image: ${BLACK}; background-size: 100% 100%; }`,
       `${MENU_BOX} { opacity: 0.9; }`,
       FAINT('menu-page-duplicate'),
@@ -567,6 +581,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    skippedCapture: true,
     plant: skipsFrom,
     css: [
       `html[data-color-scheme="light"] ${MENU_BOX} { background-color: transparent; }`,
@@ -580,6 +595,7 @@ export const LAYER_CASES = [
     part: 'menu',
     only: ['skins'],
     layers: true,
+    skippedCapture: true,
     plant: skipsFrom,
     css: [`html[data-skin="${CLEAR_SKIN}"] ${MENU_BOX} { background-color: transparent; }`, `html[data-skin="${CLEAR_SKIN}"] ${FAINT('menu-page-duplicate')}`].join('\n'),
     expect: (p, ...rest) => each(skipRows.oneSkin)(p, ...rest),

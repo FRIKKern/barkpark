@@ -58,9 +58,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   attr :href, :string, default: nil, doc: "where the count leads: the Comments inspector"
 
   @doc """
-  A field's comment button: "Add comment", or the count of its open
-  threads. One id for both, so the button a post turns into the count
-  keeps the focus.
+  A field's Add comment button and, when the inspector is available, its
+  open thread count. The count takes the original button's id after the
+  first post so focus can return to it.
   """
   def control(assigns) do
     assigns = assign(assigns, composer: @composer_id, keep: JS.ignore_attributes(["style"]))
@@ -68,19 +68,31 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     ~H"""
     <div class="field-comments" data-has={@count > 0}>
       <button
-        :if={@count > 0}
+        :if={@count > 0 and is_binary(@href)}
         type="button"
         id={"field-comments-#{@name}-button"}
         class="comment-count"
         aria-label={gettext("Open comments")}
         title={ngettext("View comment", "View comments", @count)}
-        phx-click={@href && "desk-comments-focus" |> JS.push(value: %{field: @name}) |> JS.patch(@href)}
+        phx-click={"desk-comments-focus" |> JS.push(value: %{field: @name}) |> JS.patch(@href)}
         data-desk-comment-field={@name}
       ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
       <button
-        :if={@count == 0}
+        :if={@count > 0 and is_nil(@href)}
         type="button"
         id={"field-comments-#{@name}-button"}
+        class="comment-count"
+        popovertarget={@composer}
+        aria-label={gettext("Add comment")}
+        title={gettext("Add comment")}
+        phx-mounted={@keep}
+        data-desk-comment-field={@name}
+        data-desk-comment-title={@title}
+      ><svg width="21" height="21" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 16.5H9.5V20.5L13.5 16.5H17.5C18.6046 16.5 19.5 15.6046 19.5 14.5V8.5C19.5 7.39543 18.6046 6.5 17.5 6.5H7.5C6.39543 6.5 5.5 7.39543 5.5 8.5V14.5C5.5 15.6046 6.39543 16.5 7.5 16.5Z" /></svg>{@count}</button>
+      <button
+        :if={@count == 0 or is_binary(@href)}
+        type="button"
+        id={if @count > 0, do: "field-comment-add-#{@name}", else: "field-comments-#{@name}-button"}
         class="icon-btn comment-add"
         popovertarget={@composer}
         aria-label={gettext("Add comment")}
@@ -113,14 +125,16 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
     ~H"""
     <div id={@id} popover class="dk-comment-popover" data-desk-comment-composer>
       <form phx-submit="desk-comment-post" class="dk-composer" data-desk-label={@label}>
-        <input type="hidden" name={@key} value={@identity} />
+        <input type="hidden" name={@key} value={@identity} data-desk-comment-identity />
         <input type="hidden" name="field" value="" phx-mounted={JS.ignore_attributes(["value"])} data-desk-comment-for />
         <textarea
+          id={"#{@id}-message"}
           name="message"
           rows="1"
           autofocus
+          readonly
           aria-label={gettext("Add comment")}
-          phx-mounted={JS.ignore_attributes(["aria-label", "placeholder"])}
+          phx-update="ignore"
         ></textarea>
         <button type="submit" class="icon-btn" aria-label={gettext("Send comment")} title={gettext("Send comment")}>
           <svg width="25" height="25" viewBox="0 0 25 25" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5l13 6-13 6 2-6zM8.5 12.5h11" /></svg>
@@ -293,9 +307,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
           {:noreply,
            socket
            |> refresh()
-           |> assign(:desk_comment_field, name)
+           |> assign(desk_comment_field: name, desk_comments_status: "open")
            |> open_panel()
-           |> push_event(@posted, %{field: name})}
+           |> push_event(@posted, %{field: name, identity: PostIdentity.of(socket), message: text})}
 
         _ ->
           {:noreply,
@@ -342,8 +356,9 @@ defmodule BarkparkWeb.Studio.Desk.FieldComments do
   @doc "The control's and the composer's look: TanStack's `.field-comments` and composer."
   def css do
     """
-    .dk .dk-edit .field > .field-comments { position: absolute; top: 1px; right: 0; z-index: 2; }
+    .dk .dk-edit .field > .field-comments { display: flex; position: absolute; top: 1px; right: 0; z-index: 2; }
     .dk .dk-edit .field:has(> .field-comments[data-has]) > .field-actions { right: 52px; }
+    .dk .dk-edit .field:has(> .field-comments[data-has] > .comment-add) > .field-actions { right: 77px; }
     .dk .dk-edit .field-comments > button { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; height: 25px; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; font: inherit; color: var(--dk-icon-muted); cursor: pointer; }
     .dk .dk-edit .field-comments > .comment-add { width: 25px; opacity: 0; }
     .dk .dk-edit .field:is(:hover, :focus-within):not(:has(.field:is(:hover, :focus-within))) > .field-comments > .comment-add, .dk .dk-edit .field-comments > .comment-add:focus-visible { opacity: 1; }

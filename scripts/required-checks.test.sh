@@ -5577,12 +5577,17 @@ fi
 # innocent edit. The live page's own extras are reported in the message.
 RC20_PROSE="$TMP/rc20-prose.md"
 cat > "$RC20_PROSE" <<'MD'
-## Security gates (Sobelow + mix_audit)
+## Supporting workflows (vendored assets + plugin builds)
 
-The `sobelow` job is Phoenix-aware static analysis and `mix-audit` runs
-`mix_audit` against a live advisory database. Neither is claimed here to be
-anything; this paragraph is prose ABOUT them.
+The `vendored-assets` workflow re-checks the vendored copies and `plugin-node`
+builds the plugin bundles. Neither is claimed here to be anything; this
+paragraph is prose ABOUT them.
 MD
+# (The specimen named security.yml's `sobelow` and `mix-audit` JOBS until the
+# CI fold, task-71872f03e2739f61, folded them into steps of `security-gate`;
+# a name the universe no longer holds cannot be reported by either scope.
+# `vendored-assets` and `plugin-node` are workflow-level names clause 1 pins as
+# present and non-blocking.)
 # The specimen carries no roster stem, so both runs also emit the UNRESOLVED
 # line for it; this clause is about the OVER rows and reads only those.
 RC20_PROSE_HEAD="$(rc20_overstatements "$RC20_PROSE" "$RC20_ALL" "$RC20_BLK" | grep '^OVER' || true)"
@@ -5590,8 +5595,8 @@ RC20_PROSE_BODY="$(rc20_overstatements "$RC20_PROSE" "$RC20_ALL" "$RC20_BLK" bod
 RC20_BODY_OUT="$(rc20_overstatements "$MERGE_GATES_DOC" "$RC20_ALL" "$RC20_BLK" body)"
 RC20_BODY_EXTRA="$(comm -13 <(cut -f2 <<<"$RC20_OUT" | sort -u) <(cut -f2 <<<"$RC20_BODY_OUT" | sort -u) | tr '\n' ' ')"
 if [ -z "$RC20_PROSE_HEAD" ] \
-   && grep -q '^OVER	sobelow	' <<<"$RC20_PROSE_BODY" && grep -q '^OVER	mix-audit	' <<<"$RC20_PROSE_BODY"; then
-  ok "…and on a specimen that only MENTIONS \`sobelow\` and \`mix-audit\` the body-scoped rival reports both while the shipped heading scope reports neither — the narrowing is measured, not preferred (on the live page the rival's extras today are:${RC20_BODY_EXTRA:- none})"
+   && grep -q '^OVER	vendored-assets	' <<<"$RC20_PROSE_BODY" && grep -q '^OVER	plugin-node	' <<<"$RC20_PROSE_BODY"; then
+  ok "…and on a specimen that only MENTIONS \`vendored-assets\` and \`plugin-node\` the body-scoped rival reports both while the shipped heading scope reports neither — the narrowing is measured, not preferred (on the live page the rival's extras today are:${RC20_BODY_EXTRA:- none})"
 else
   bad "the heading/body scope contrast did not reproduce on the fixed specimen — heading scope has widened to the body, or the rival is broken:"
   printf 'head: %s\nbody: %s\n' "$RC20_PROSE_HEAD" "$RC20_PROSE_BODY" | sed 's/^/       /' >&2

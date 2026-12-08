@@ -34,6 +34,7 @@ on:
       # JS block. The mirrors agreeing is not the renderer agreeing.
       - "api/lib/barkpark/portable_doc/**"
       - "api/priv/barkui/**"
+      - "design/barkui-tui.json"
       - "api/priv/portable_doc/**"
       - "api/test/support/fixtures/pd-parity/**"
       - "api/test/support/fixtures/nested-list-carriers.json"
@@ -91,6 +92,7 @@ on:
       # JS block. The mirrors agreeing is not the renderer agreeing.
       - "api/lib/barkpark/portable_doc/**"
       - "api/priv/barkui/**"
+      - "design/barkui-tui.json"
       - "api/priv/portable_doc/**"
       - "api/test/support/fixtures/pd-parity/**"
       - "api/test/support/fixtures/nested-list-carriers.json"
@@ -182,7 +184,7 @@ jobs:
       # js/packages/barkui/parts/*/part.json (gen.mjs). turbo's cache and the PR's package scope cannot
       # be trusted to re-run a test whose sources sit outside the package, so the drift check runs here,
       # every time, outside turbo. The api/priv/barkui/** path above dispatches this job on a token change.
-      - name: "tui-kit token drift (UNCACHED — gen.mjs --check reads api/priv/barkui and packages/barkui, outside turbo's view)"
+      - name: "tui-kit token drift (UNCACHED — gen.mjs --check reads api/priv/barkui, design/barkui-tui.json and packages/barkui, outside turbo's view)"
         run: node packages/tui-kit/gen.mjs --check
 
       # COVERAGE for the `size` and `test` steps below, in front of both

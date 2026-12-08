@@ -7,7 +7,12 @@ name: security
 # SQL-fragment injection, OR a dependency with a published CVE shipped — nothing
 # statically flagged the class Sobelow / mix_audit are built to catch.
 #
-# Jobs:
+# ONE JOB SINCE THE CI FOLD (task-71872f03e2739f61): everything below that
+# says "job" — the dispatcher, gate-shape, the four scans — is now a group of
+# STEPS inside the one `security-gate` job, which publishes `Security gate`.
+# The job's own header says what moved and what did not.
+#
+# Jobs (now step groups):
 #   1. sobelow    — Phoenix-aware static analysis. Surfaces NEW insecure
 #                   patterns: the pre-existing findings on main are captured
 #                   in api/.sobelow-skips (the reviewed baseline; the census is
@@ -55,7 +60,7 @@ name: security
 #   ── BASELINE CENSUS — DERIVED AND MACHINE-COMPARED ───────────────────────
 #   The rows below are re-derived from api/.sobelow-skips and compared against
 #   this table by `scripts/security-gate-shape.test.sh` (case 7), which the
-#   unfiltered `gate-shape` job below runs on every head. Edit the baseline, and
+#   unfiltered `gate-shape` step below runs on every head. Edit the baseline, and
 #   this table must move with it or that job reds and names the class that
 #   drifted. (`gate-shape` is not a required context — see the floor in
 #   .github/required-checks.json — so this is a ratchet a reviewer reads, not
@@ -148,7 +153,7 @@ name: security
 # DB is fetched FRESH at run time, so a disclosure tomorrow reds this gate with
 # no repo change at all. Registering `Security gate` is a policy call about who
 # owns that red, held on its own ledger row; the shape is ratcheted meanwhile by
-# scripts/security-gate-shape.test.sh, which the unfiltered `gate-shape` job
+# scripts/security-gate-shape.test.sh, which the unfiltered `gate-shape` step
 # below RUNS on every head (a harness nobody runs is not a ratchet — D26).
 
 on:
@@ -216,25 +221,147 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  changes:
-    # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
-    # event, always, so the jobs behind it always have a defined answer.
+  security-gate:
+    # ── ONE JOB, THE AGGREGATOR'S NAME (the CI fold, task-71872f03e2739f61) ──
     #
-    # It never emits `false` when it cannot tell. On an unresolvable base, a base
-    # with no common ancestor, or an uninterpretable verdict it FAILS; on an
-    # empty diff — rare but legal — it dispatches TRUE. That polarity is the
-    # whole point: a dispatcher that "couldn't tell" and emitted false would skip
-    # every security job and publish a green check run over nothing.
-    # Never a silent false: fail, or run everything.
+    # This workflow used to be seven jobs on an api/ PR and three on every
+    # other PR: the `changes` dispatcher, the `gate-shape` ratchet, four scans
+    # (sobelow, sobelow-inline-overlap, sobelow-baseline-fingerprint,
+    # mix-audit) and this `Security gate` aggregator. The repo runs on a fixed
+    # pool of hosted runner slots and a job waits 15-35 minutes for one, so
+    # every job is a slot and a queue wait of its own. They are now STEP
+    # GROUPS of this one job, which publishes the same `Security gate` name.
+    # Nothing stopped running, and nothing lost its verdict channel:
     #
-    # DEGENERATE ON PURPOSE. All three heavy jobs share ONE path set (`api/**`
-    # plus this workflow file), so there is exactly one output and the match is
-    # inline. Inventing a separate escape-check script for a single-set filter
-    # would be a second place for the same declaration to drift.
-    name: Dispatch (security paths)
+    #   * the DISPATCHER is the `sets` step, the body the `changes` job ran,
+    #     still against the PR HEAD (D34) from its own checkout in
+    #     `.dispatch/`, deleted before the merge-ref checkout the scans use;
+    #   * `gate-shape` is one step, unfiltered, run even when the dispatcher
+    #     failed;
+    #   * each SCAN keeps its steps, its main-red breaker and its run-instrument
+    #     verdict. Its gate steps are continue-on-error and gated on the
+    #     dispatcher (`api`, or `locks` for mix-audit); its breaker Decide owns
+    #     its verdict and is NOT continue-on-error. Each breaker asks main
+    #     about this job (`JOB_NAME: Security gate`) and about its own steps;
+    #   * the AGGREGATOR is the last step, `Decide (fail-closed …)`, the same
+    #     body over the same R_*/V_* names, now bound to step OUTCOMES and step
+    #     OUTPUTS instead of job results and job outputs.
+    #
+    # `outcome` is read, never `conclusion`: `outcome` is a step's own result
+    # before continue-on-error, the one value continue-on-error cannot launder.
+    # scripts/security-gate-shape.test.sh pins every link of that (case 2).
+    #
+      # ── THE AGGREGATOR — the one name that should carry branch protection ──
+      #
+      # Deliberate shape, every part of it load-bearing:
+      #
+      #   * NO `strategy.matrix`. The published check-run name is then exactly the
+      #     `name:` string below. A matrixed job's name either gains the full
+      #     matrix tuple (`… (27.0, 1.18.1)`, which BOTH heavy jobs here published
+      #     until they dropped their matrix) or, if it never STARTED, publishes the literal uninterpolated
+      #     `${{ matrix.x }}` — both unusable as a required context (D20).
+      #
+      #   * `if: always()`. Without it this job would itself be `skipped` whenever
+      #     an upstream failed — publishing a PASSING required context out of a
+      #     failed run.
+      #
+      #   * It ASSERTS on every upstream result instead of echoing them.
+      #     `if: always()` buys the right to decide; it does not decide.
+      #
+      # ── HOW `sobelow` IS JUDGED, AND WHY NOT ON ITS `result` ────────────────
+      #
+      # CORRECTED 2026-09-17 (dr-w25-bl-security-gate-cannot-see-sobelow). The
+      # block that stood here said `sobelow` "IS NOT IN `needs`, AND CANNOT BE",
+      # on this measurement, which still stands: a `continue-on-error: true` job
+      # that exits 1 CONCLUDES FAILURE and renders a RED check run, but
+      # `needs.<job>.result` reads `success` — byte-identical to a genuine pass.
+      # `failure` and `skipped` stay cleanly distinguishable; `success` is NOT
+      # decomposable.
+      #
+      # The measurement is about `.result`. The CONCLUSION drawn from it — that no
+      # aggregation of this job is possible — was WIDER THAN THE MEASUREMENT, and
+      # it was false. `continue-on-error` launders a job's RESULT; it does not
+      # touch a job's OUTPUTS. `needs.sobelow.outputs.verdict` is written by the
+      # job's own last step from $BP_STEP_VERDICT and arrives here intact. That is
+      # the SAME channel the three blocking jobs already publish on; `sobelow` was
+      # simply the one member of the family never wired to it.
+      #
+      # WHAT THAT COST, for as long as the wider conclusion stood: a fresh Sobelow
+      # finding reddened exactly ONE surface — the `Sobelow static analysis …`
+      # check run, which is `continue-on-error`, is not in any aggregate, and is
+      # not a required context. No rollup anywhere could distinguish "Sobelow
+      # looked and found nothing" from "Sobelow was never in the picture".
+      #
+      # THE RULE NOW, enforced by scripts/security-gate-shape.test.sh: a
+      # continue-on-error job MAY be in `needs`, and ONLY on these terms —
+      #   (1) it declares `outputs.verdict`;
+      #   (2) the aggregator binds `needs.<job>.outputs.verdict` to a V_* env var;
+      #   (3) the aggregator NEVER passes that job's `.result` to `decide`.
+      # A continue-on-error job in `needs` that misses any of the three is the
+      # original laundering hazard and the ratchet reds on it by name. When
+      # felix-w24-s7 flips Sobelow to blocking, it simply moves into the normal
+      # `decide` roster and (3) stops applying to it.
+      #
+      # 2026-09-25 (task-f248c4889c3322fd): the flag is gone, and `sobelow` did
+      # NOT move to `decide`. It stays on `decide_verdict`, because that judge is
+      # fail-closed on an EMPTY verdict from a dispatched job — a reading `.result`
+      # cannot give — and because the extracted-step harnesses (case 6b of
+      # scripts/security-gate-shape.test.sh, scripts/gate-announces-skips.test.sh)
+      # drive this step through V_SOBELOW. The shape ratchet's D36 arm accepts a
+      # job judged on its verdict only when `decide_verdict` actually consumes the
+      # bound V_* variable. With no continue-on-error job left in the file, rule
+      # (1)-(3) has no subject; the ratchet pins that zero instead of asserting
+      # over an empty set.
+      #
+      # `decide_verdict` below is fail-closed on the one thing the result channel
+      # could never say: an EMPTY verdict on a DISPATCHED job means the job did
+      # not reach a channelled step, which is CANNOT READ, and a gate that cannot
+      # read must refuse rather than report clean (the rule
+      # scripts/bp-merge.sh:116-118 states for holds: "a merge path that fails
+      # OPEN on a hold is strictly worse than no hold at all").
+      #
+      # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
+      # dispatcher output that gated that job was literally 'false'. Everything
+      # else — `failure`, `cancelled`, an unrecognised value, an empty string —
+      # is a FAILURE, including a failure of the dispatcher itself.
+    name: Security gate
     runs-on: ubuntu-latest
-    outputs:
-      api: ${{ steps.sets.outputs.api }}
+    steps:
+      - name: Check out the PR head for the dispatcher
+        uses: actions/checkout@v7
+        with:
+          path: .dispatch
+          # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
+          # `refs/pull/N/merge` — a commit that already contains main's advance
+          # — while `pull_request.base.sha` LAGS the base branch tip. The
+          # three-dot diff below then sweeps in every commit main gained since
+          # that stale base, and the skip never fires (charter D34).
+          #
+          # In `.dispatch/` and deleted after the verdict. The scans keep the
+          # merge ref: they must analyse the merged result, not the head in
+          # isolation.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Full history: the PR base sha must be resolvable locally for the
+          # three-dot diff below. A shallow checkout makes `git cat-file -e`
+          # miss it, which this step treats as a hard failure.
+          fetch-depth: 0
+          filter: blob:none  # task-d58797f4a9e0c1e2: commits/trees/tags only; no old blobs read
+
+      # THE DISPATCHER. No `if:`, no matrix, no path filter — it runs on every
+      # event, always, so the steps behind it always have a defined answer.
+      #
+      # It never emits `false` when it cannot tell. On an unresolvable base, a base
+      # with no common ancestor, or an uninterpretable verdict it FAILS; on an
+      # empty diff — rare but legal — it dispatches TRUE. That polarity is the
+      # whole point: a dispatcher that "couldn't tell" and emitted false would skip
+      # every security job and publish a green check run over nothing.
+      # Never a silent false: fail, or run everything.
+      #
+      # DEGENERATE ON PURPOSE. All three heavy jobs share ONE path set (`api/**`
+      # plus this workflow file), so there is exactly one output and the match is
+      # inline. Inventing a separate escape-check script for a single-set filter
+      # would be a second place for the same declaration to drift.
+      #
       # THE SECOND SET (2026-09-20, task-76e529e61d9e34d0). `api` gates the
       # three code-reading jobs; `locks` gates the ONE job that does not read
       # code at all. `mix-audit` asks a question about the DEPENDENCY TREE —
@@ -259,29 +386,9 @@ jobs:
       # published upstream and no PR on earth moves. That is a CLOCK, not a
       # diff, and the per-PR path never caught it either; the push:main arm
       # fires on the next api/ merge and main-red-owner.yml owns the red.
-      locks: ${{ steps.sets.outputs.locks }}
-      # The Sobelow gate's own inputs; see the set's comment in the loop below.
-      sobelow_gate: ${{ steps.sets.outputs.sobelow_gate }}
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          # THE PR HEAD, not the merge ref. With no `ref:`, checkout lands on
-          # `refs/pull/N/merge` — a commit that already contains main's advance
-          # — while `pull_request.base.sha` LAGS the base branch tip. The
-          # three-dot diff below then sweeps in every commit main gained since
-          # that stale base, and the skip never fires (charter D34).
-          #
-          # This job ONLY. The heavy jobs keep the merge ref: they must analyse
-          # the merged result, not the head in isolation.
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
-          # Full history: the PR base sha must be resolvable locally for the
-          # three-dot diff below. A shallow checkout makes `git cat-file -e`
-          # miss it, which this step treats as a hard failure.
-          fetch-depth: 0
-          filter: blob:none  # task-d58797f4a9e0c1e2: commits/trees/tags only; no old blobs read
-
       - id: sets
         name: Compute the changed-path set
+        working-directory: .dispatch
         run: |
           set -euo pipefail
 
@@ -481,287 +588,88 @@ jobs:
           echo "locks=${locks}" >> "$GITHUB_OUTPUT"
           echo "sobelow_gate=${sobelow_gate}" >> "$GITHUB_OUTPUT"
 
-  gate-shape:
-    # DELIBERATELY UNFILTERED — no `if:`, no dependency on the dispatcher, the
-    # same precedent as elixir.yml's `path-escape` job. This job proves the shim
-    # shape above still holds (no workflow-level paths key, the aggregator
-    # unmatrixed and `always()`, every continue-on-error job OUT of its `needs`
-    # and every blocking job IN, every needs entry actually judged by `decide`).
-    # Gating it on the dispatcher would let it go dark exactly when it matters,
-    # and a harness nobody runs is not a ratchet (charter D26). It costs a few
-    # seconds of python + bash.
-    name: Security gate shape ratchet
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - name: Harness (the ratchet must be able to fail)
+      # The verdict is in $GITHUB_OUTPUT; the head checkout has done its job.
+      # Deleted so nothing below can read the head where it means the merge
+      # result, and so the merge-ref checkout starts from an empty workspace.
+      - name: Drop the dispatcher checkout
+        if: always()
+        run: rm -rf .dispatch
+
+      # THE MERGE REF — every step below analyses the merged result.
+      - name: Checkout
+        id: setup
+        if: ${{ !cancelled() }}
+        uses: actions/checkout@v7
+
+      # ── gate-shape (was the `Security gate shape ratchet` job) ───────────
+      # DELIBERATELY UNFILTERED — no dispatcher gate, the same precedent as
+      # elixir.yml's `path-escape` job. This step proves the shim shape above
+      # still holds (no workflow-level pull_request paths key, this job
+      # unmatrixed with no `needs`, every channelled scan judged by Decide,
+      # every continue-on-error step owned by a breaker). Gating it on the
+      # dispatcher would let it go dark exactly when it matters, and a harness
+      # nobody runs is not a ratchet (charter D26). It costs a few seconds of
+      # python + bash, and it runs even when the dispatcher failed.
+      - name: Security gate shape ratchet (the ratchet must be able to fail)
+        id: shape
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: bash scripts/security-gate-shape.test.sh
 
-  sobelow:
-    name: Sobelow static analysis (regression gate, baseline .sobelow-skips)
-    needs: changes
-    if: needs.changes.outputs.api == 'true'
-    # NO job-level `continue-on-error` since 2026-09-25 (task-f248c4889c3322fd;
-    # the header says why the old "fingerprints drift across toolchains" ground
-    # was dropped): a new finding fails this job's own run. Reconciliation
-    # stays pinned to CI and produces a human-reviewed artifact, never a commit.
-    # scripts/security-gate-shape.test.sh pins "no job in this file carries
-    # job-level continue-on-error", so re-adding the flag reds that ratchet.
-    # ── THE VERDICT CHANNEL (built while the flag was on; kept) ─────────────
-    # While this job carried `continue-on-error: true`, that flag destroyed its
-    # RESULT for a consumer: `needs.sobelow.result` read `success` even when the
-    # job concluded FAILURE (measured; see the aggregator header). It never
-    # touched the OUTPUTS. The aggregator still judges this job on the verdict,
-    # because `decide_verdict` is fail-closed on an EMPTY verdict from a
-    # dispatched job, which `.result` cannot say. `outputs.verdict` is written by the `Publish` step at the
-    # bottom from `BP_STEP_VERDICT`, which scripts/run-instrument.sh combined
-    # worst-first across every channelled step — so the aggregator can judge
-    # Sobelow on a channel the laundering cannot reach. Before this block, a
-    # fresh Sobelow finding was visible on exactly ONE surface (this job's own
-    # red check run, which no aggregate reads and no protection requires).
-    outputs:
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - name: Cache deps + build
-        uses: actions/cache@v6
-        with:
-          path: |
-            api/deps
-            api/_build
-          key: ${{ runner.os }}-mix-sobelow-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-mix-sobelow-${{ hashFiles('.tool-versions') }}-
-
-      - name: Fetch deps
-        id: s1
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          mix deps.get
-
-      # NO apt libvips-dev HERE. Same mechanism cb298518f (#13083) established
-      # for the elixir.yml Test job, which compiles the whole app: the repo sets
-      # no VIX_COMPILATION_MODE, so vix runs in its default
-      # PRECOMPILED_NIF_AND_LIBVIPS mode and the NIF arrives prebuilt with
-      # libvips bundled. Nothing in this job links the system libvips-dev this
-      # step installed: a Sobelow job log (run job 100433615028) shows the apt
-      # taking 33 s (update 6 s + 70 MB install 27 s) and ZERO `Compiling N
-      # files` lines afterwards.
+      # ── sobelow-inline-overlap (was `Sobelow baseline does not swallow its
+      #    own inline waivers`) ────────────────────────────────────────────────
+      # BLOCKING on purpose. The sobelow job above was advisory until 2026-09-25
+      # on a toolchain-drift ground the header now corrects; this check reads only text —
+      # api/.sobelow-skips entries versus `# sobelow_skip` annotations in api/lib —
+      # so it is deterministic and toolchain-independent, and has no honest reason
+      # to be advisory. No BEAM, no deps, ~1s.
       #
-      # If system libvips is ever genuinely needed here, prefer caching the
-      # .deb over re-adding a cold `apt-get update && install`.
-
-      - name: Sobelow (--skip reads api/.sobelow-skips baseline; --exit Low reds on any NEW finding)
-        id: s2
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        # A newly introduced insecure pattern is not in the reviewed baseline and
-        # reds this job (via the Decide step below). Never regenerate/commit the baseline on a dev
-        # toolchain; the matched-toolchain artifact below is for human review.
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          mix sobelow --skip --exit Low
-
-      - name: Baseline setdiff can lose (selftest first, then the reconcile step runs it bare)
-        id: s7
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        # task-97a63315d004caea. The reconcile step below already runs
-        # scripts/sobelow-baseline-setdiff.sh BARE (it records, it does not
-        # enforce); this is its disarm proof, the selftest-first half the two
-        # siblings (sobelow-inline-overlap-check.sh, sobelow-baseline-staleness-
-        # check.sh) already have. It stays at api/scripts/ -- the job's
-        # working-directory is api/, like every other script this job runs, and
-        # moving it would break the reconcile wiring for nothing. 11 cases,
-        # including an ADDED row buried in a reshuffle and the reordering_only
-        # LABEL arms that an exit-code-only fixture cannot see. BARE, never
-        # piped: a BSD-sed fault in this script once lived in stderr only.
-        if: always()
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/sobelow-baseline-setdiff.sh --selftest
-
-      - name: Reconcile baseline on the pinned CI toolchain
-        id: s3
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        # Runs when the gate's inputs changed (the dispatcher's sobelow_gate
-        # set, true on every non-PR event), or when the Sobelow step failed and
-        # a reviewer needs the reconciled baseline. task-7d13174d1e8ef0a9.
-        if: always() && (needs.changes.outputs.sobelow_gate == 'true' || steps.s2.outcome == 'failure')
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/sobelow-baseline-reconcile.sh "${{ runner.temp }}/sobelow-baseline-reconcile"
-
-      - name: Fresh-finding guard can lose (selftest first, like its two siblings below)
-        id: s4
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        # The guard's --selftest plants both of its own disarm mutants (probe
-        # name grep neutered; transition assertion removed) and proves each
-        # reds the fixtures. sobelow-inline-overlap-check.sh and
-        # sobelow-baseline-staleness-check.sh already run selftest-then-bare
-        # in this file; this was the one family member wired bare only.
-        if: always()
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/sobelow-fresh-finding-guard.sh --selftest
-
-      - name: Prove a fresh String.to_atom finding still reds
-        id: s5
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        # Runs when the gate's inputs changed (the dispatcher's sobelow_gate
-        # set, true on every non-PR event). task-7d13174d1e8ef0a9.
-        if: always() && needs.changes.outputs.sobelow_gate == 'true'
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/sobelow-fresh-finding-guard.sh
-
-      - name: Anchor-token table still matches the Sobelow detector modules
-        id: s6
-        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
-        # The blocking staleness ratchet carries a GENERATED detector→token
-        # table so it can run with no deps. This is the only job with a real
-        # Sobelow checkout, so it is the only place the table can be proven
-        # against its source. Channelled like every gate step here: a failure
-        # reaches the Decide step below, which fails the job's run unless main
-        # already carries the same red.
-        if: always()
-        run: |
-          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
-          bash scripts/sobelow-baseline-staleness-check.sh --verify-tokens deps/sobelow
-
-      # A skipped proof is never silent: this names what was not re-run and why.
-      - name: Announce the gate-input skip (task-7d13174d1e8ef0a9)
-        if: always() && needs.changes.outputs.sobelow_gate != 'true'
-        run: |
-          echo "::notice title=Sobelow gate self-proofs skipped::SKIPPED: no Sobelow gate input changed, so the fresh-finding guard did not re-run and the baseline reconcile ran only if Sobelow failed (reconcile: ${{ steps.s3.outcome }}). Inputs: api/.sobelow-skips api/.sobelow-conf api/mix.exs api/mix.lock api/lib/barkpark/sobelow_fresh_finding_guard.ex api/scripts/sobelow-fresh-finding-guard.sh api/scripts/sobelow-baseline-reconcile.sh api/scripts/sobelow-baseline-setdiff.sh .github/workflows/security.yml scripts/breaker-capture.sh. Both run on every push to main that runs this job."
-
-      - name: Upload reconciled Sobelow baseline for human review
-        if: always() && steps.s3.outcome != 'skipped'
-        uses: actions/upload-artifact@v4
-        with:
-          name: sobelow-baseline
-          path: ${{ runner.temp }}/sobelow-baseline-reconcile
-          # The reconcile script writes the baseline as a dotfile (.sobelow-skips);
-          # upload-artifact@v4 excludes hidden files by default, which would ship
-          # only metadata.txt + sobelow-skips.diff and silently drop the baseline
-          # itself. include-hidden-files keeps the reconciled baseline in the artifact.
-          include-hidden-files: true
-          if-no-files-found: error
-
-      # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
-      # Every gate step above ran with continue-on-error; this step owns the
-      # job's verdict. A red that main's newest completed run already carries
-      # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
-      # red stands (exit 1). Never on push to main; never a required context.
-      - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
-        if: always()
-        env:
-          STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Fetch deps\", \"s2\": \"Sobelow (--skip reads api/.sobelow-skips baseline; --exit Low reds on any NEW finding)\", \"s3\": \"Reconcile baseline on the pinned CI toolchain\", \"s4\": \"Fresh-finding guard can lose (selftest first, like its two siblings below)\", \"s5\": \"Prove a fresh String.to_atom finding still reds\", \"s6\": \"Anchor-token table still matches the Sobelow detector modules\", \"s7\": \"Baseline setdiff can lose (selftest first, then the reconcile step runs it bare)\"}"
-          JOB_NAME: "Sobelow static analysis (regression gate, baseline .sobelow-skips)"
-          WORKFLOW_FILE: security.yml
-          GITHUB_TOKEN: ${{ github.token }}
-        # absolute path: jobs with defaults.run.working-directory (api/) ran the
-        # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
-        # WRAPPED in run-instrument.sh, exactly as the two blocking Sobelow jobs
-        # below are: the breaker's 0/1/2 becomes MEASURED-CLEAN /
-        # MEASURED-DEFECT / REFUSED on $BP_STEP_VERDICT. An inherited-from-main
-        # red is breaker exit 0 and stays MEASURED-CLEAN, so this channel does
-        # NOT re-red the fleet on main's standing findings; a NEW finding is
-        # breaker exit 1 and travels.
-        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-sobelow -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
-
-      # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when the Decide step above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. EMPTY is not MEASURED-CLEAN: it means the job never
-      # reached a channelled step, and `security-gate` reads it that way.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
-  # spec-authority: advisory-ok — the `(blocking)` token is inside the JOB name,
-  # which IS this job's rendered check-run context and IS a committed exclusion
-  # row (S6 LEAF OF AN EXCLUDED AGGREGATOR) in .github/required-checks.json.
-  # Renaming it would silently invalidate that row. The token means "blocking
-  # WITHIN this workflow, unlike the advisory sobelow job" — see the sentence
-  # below, which is the true and intended reading.
-  sobelow-inline-overlap:
-    name: Sobelow baseline does not swallow its own inline waivers (blocking)
-    # BLOCKING on purpose. The sobelow job above was advisory until 2026-09-25
-    # on a toolchain-drift ground the header now corrects; this check reads only text —
-    # api/.sobelow-skips entries versus `# sobelow_skip` annotations in api/lib —
-    # so it is deterministic and toolchain-independent, and has no honest reason
-    # to be advisory. No BEAM, no deps, ~1s.
-    #
-    # What it protects: an entry present in BOTH places makes the inline waiver
-    # unfalsifiable. Sobelow binds an annotation to its function by AST
-    # adjacency, so a refactor can silently detach it — the moment the gate is
-    # supposed to speak — and a baseline carrying the same finding swallows it.
-    # Honest Gates D29.
-    #
-    # This job carries THREE text-only ratchets (the job id/name is unchanged
-    # because it is referenced by name). They are mutually orthogonal — each
-    # PASSES on the shape the other two catch — so none of them is redundant:
-    #
-    #   1. OVERLAP    a baseline row and an inline annotation waiving the same
-    #                 finding. Span-based and baseline-driven, so it PASSES for
-    #                 a row that drifted out of its annotation span, for a moved
-    #                 file, and for a file with annotations and zero rows.
-    #   2. BINDING    an annotation that waives something other than what its
-    #                 author wrote it for — misspelled past parse.ex:61, bound
-    #                 to no def, left at the old indent, or parked on one clause
-    #                 of a group. Added by wave 24; it rides the SAME script and
-    #                 the SAME two steps below, because both ratchets run on the
-    #                 script's DEFAULT invocation. If those steps ever red with
-    #                 MISSPELL / DETACHED / INDENT / MULTICLAUSE, that is this
-    #                 ratchet, not the overlap one.
-    #   3. STALENESS  a baseline row whose file:line no longer holds a construct
-    #                 of its own detector type. Never looks at annotations at
-    #                 all. Its SELFTEST and its run against the real baseline
-    #                 are BOTH blocking as of wave 24 — the residue reached
-    #                 zero; see the measured numbers on that step.
-    #
-    # All three are ~1s, no BEAM, no deps.
-    needs: changes
-    if: needs.changes.outputs.api == 'true'
-    outputs:
-      # REFUSED when main-red-breaker.sh exited 2 — it could not DECIDE
-      # ownership, which is not a claim that this PR is clean. Read by
-      # `security-gate` as V_OVERLAP.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
+      # What it protects: an entry present in BOTH places makes the inline waiver
+      # unfalsifiable. Sobelow binds an annotation to its function by AST
+      # adjacency, so a refactor can silently detach it — the moment the gate is
+      # supposed to speak — and a baseline carrying the same finding swallows it.
+      # Honest Gates D29.
+      #
+      # This group carries THREE text-only ratchets. They are mutually orthogonal — each
+      # PASSES on the shape the other two catch — so none of them is redundant:
+      #
+      #   1. OVERLAP    a baseline row and an inline annotation waiving the same
+      #                 finding. Span-based and baseline-driven, so it PASSES for
+      #                 a row that drifted out of its annotation span, for a moved
+      #                 file, and for a file with annotations and zero rows.
+      #   2. BINDING    an annotation that waives something other than what its
+      #                 author wrote it for — misspelled past parse.ex:61, bound
+      #                 to no def, left at the old indent, or parked on one clause
+      #                 of a group. Added by wave 24; it rides the SAME script and
+      #                 the SAME two steps below, because both ratchets run on the
+      #                 script's DEFAULT invocation. If those steps ever red with
+      #                 MISSPELL / DETACHED / INDENT / MULTICLAUSE, that is this
+      #                 ratchet, not the overlap one.
+      #   3. STALENESS  a baseline row whose file:line no longer holds a construct
+      #                 of its own detector type. Never looks at annotations at
+      #                 all. Its SELFTEST and its run against the real baseline
+      #                 are BOTH blocking as of wave 24 — the residue reached
+      #                 zero; see the measured numbers on that step.
+      #
+      # All three are ~1s, no BEAM, no deps.
       - name: Selftest (the overlap + binding ratchets must be able to fail)
-        id: s1
+        id: ov1
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-inline-overlap-check.sh --selftest
 
       - name: No baseline entry duplicates an inline waiver, and every annotation is bound to its def
-        id: s2
+        id: ov2
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-inline-overlap-check.sh
 
       - name: Selftest (the staleness ratchet must be able to fail)
-        id: s3
+        id: ov3
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -804,11 +712,21 @@ jobs:
       # deleting ONE row proven live (DOS.StringToAtom, content/validation.ex:
       # 109) raises the count to 33, and restoring it returns it to 32.
       - name: Every baseline entry still points at a construct of its own type
-        id: s4
+        id: ov4
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-baseline-staleness-check.sh
+
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
 
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
@@ -816,127 +734,103 @@ jobs:
       # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
       # red stands (exit 1). Never on push to main; never a required context.
       - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
-        if: always()
+        id: brk_overlap
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Selftest (the overlap + binding ratchets must be able to fail)\", \"s2\": \"No baseline entry duplicates an inline waiver, and every annotation is bound to its def\", \"s3\": \"Selftest (the staleness ratchet must be able to fail)\", \"s4\": \"Every baseline entry still points at a construct of its own type\"}"
-          JOB_NAME: "Sobelow baseline does not swallow its own inline waivers (blocking)"
+          STEP_NAMES: "{\"ov1\": \"Selftest (the overlap + binding ratchets must be able to fail)\", \"ov2\": \"No baseline entry duplicates an inline waiver, and every annotation is bound to its def\", \"ov3\": \"Selftest (the staleness ratchet must be able to fail)\", \"ov4\": \"Every baseline entry still points at a construct of its own type\"}"
+          JOB_NAME: "Security gate"
           WORKFLOW_FILE: security.yml
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
         run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-inline-overlap -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
-      # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when the Decide step above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. `BP_STEP_VERDICT` is what every scripts/run-instrument.sh
-      # call in this job combined worst-first through $GITHUB_ENV.
-      # EMPTY is not MEASURED-CLEAN: it means the job never reached a
-      # channelled step, and `security-gate` reads it that way.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
-  # spec-authority: advisory-ok — same standing as the job above, for the same
-  # reason. The `(blocking)` token is inside the JOB name, which IS this job's
-  # rendered check-run context, and that context carries a committed exclusion
-  # row (S6 LEAF OF AN EXCLUDED AGGREGATOR) in .github/required-checks.json.
-  # The token means "blocking WITHIN this workflow, unlike the advisory sobelow
-  # job" — it does not claim branch protection, which `Security gate` does not
-  # carry. Renaming this job would silently invalidate that ledger row.
-  sobelow-baseline-fingerprint:
-    name: Sobelow baseline rows still hash to their own fingerprint (blocking)
-    # WHAT THIS JOB CAN AND CANNOT DO, stated exactly. It carries no
-    # `continue-on-error`, so a failure here fails its own check run AND the
-    # `Security gate` aggregator: it blocks within this workflow, exactly as
-    # the job above does. It does NOT carry merge authority. `Security gate`
-    # is an S7 exclusion in .github/required-checks.json and is not one of the
-    # four contexts branch protection requires, so nothing in this file can
-    # stop a merge on its own. Written out rather than shouted, because the
-    # shouted word would be a claim the committed spec does not back and
-    # scripts/merge-authority-claim-check.sh counts precisely that.
-    #
-    # It is in ITS OWN job for one reason: it needs the BEAM, and the job
-    # above is deliberately BEAM-free (~1s, no deps, no network) because that
-    # is what lets three text ratchets run cheaply. Adding setup-beam there
-    # would spend that property on every run of all three. So this job pays
-    # for the BEAM alone and leaves that one untouched.
-    #
-    # WHY NOT IN THE `sobelow` JOB, WHICH ALREADY HAS THE BEAM. Because, when
-    # this was written, that job was `continue-on-error: true` (dropped
-    # 2026-09-25). A check hosted there rendered a red check run
-    # that `needs.<job>.result` reports as `success` — the aggregator cannot see
-    # it, and by design it is excluded from `needs` entirely. A fingerprint check
-    # placed there CANNOT RED. That is exactly how this capability was reported
-    # built once before while the defect stayed live: the reconcile script sits
-    # in that job and only uploads an artifact. `felix-w24-bl-config-hash-line-
-    # consistency` was reopened for it.
-    #
-    # THE OLD ADVISORY RATIONALE WAS FALSE. `sobelow` was advisory on the claim
-    # that SOBELOW's fingerprints "come from compiled AST and drift across
-    # toolchains". They do not: finding.ex hashes phash2 over four plain terms
-    # (type, vuln_source, filename, vuln_line_no), and Sobelow parses source,
-    # it never compiles it (see the header). This job compiles nothing, fetches
-    # no deps, and runs no Sobelow code — it recomputes phash2 over
-    # [binary, atom|binary, binary, integer]. Measured while writing it: every
-    # hash in the committed baseline, generated by CI on OTP 27, reproduces
-    # byte-exactly on OTP 28 given the row's own inputs. That proves the HASH is
-    # toolchain-stable; whether a detector assigns the same LINE on another
-    # toolchain was measured only for the Config.* family. Toolchain-stable
-    # inputs in, therefore blocking.
-    #
-    # WHAT IT CATCHES THAT THE OTHER THREE CANNOT. `--skip` matches on the HASH
-    # ALONE (lib/sobelow.ex:531-546 discards the type and the file:line into
-    # underscored variables). So a row whose hash stops matching keeps LOOKING
-    # like a reviewed waiver while waiving nothing, and the finding it covered
-    # is reported again as if it were new.
-    #
-    # It IS reported — the sobelow job renders a RED check run and says so.
-    # What was missing (while that job was continue-on-error) was not
-    # visibility but CONSEQUENCE, and on main that job's run is usually evicted
-    # from the concurrency queue before it renders at all.
-    #
-    # Measured on the head this job was added to: #13886 inserted 23 lines
-    # above router.ex:131 and orphaned all six Config.CSRF rows at once, while
-    # the staleness and overlap ratchets both stayed green.
-    #
-    # NOT A WIDENING OF THE STALENESS RATCHET. That one checks rows carrying a
-    # per-line function token and reports Config.* as SKIPPED — 34 of 41. This
-    # one checks rows reconstructible from row data — the other 7, exactly.
-    # The populations partition the baseline; each still PASSES on the shape the
-    # other catches, and each exits 2 rather than 0 when handed only the other's
-    # rows.
-    needs: changes
-    if: needs.changes.outputs.api == 'true'
-    outputs:
-      # REFUSED when main-red-breaker.sh exited 2 — it could not DECIDE
-      # ownership, which is not a claim that this PR is clean. Read by
-      # `security-gate` as V_FINGERPRINT.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
+      # ONE BEAM for the three scans that need one (fingerprint, sobelow,
+      # mix-audit) — it was three setups on three runners. The text-only
+      # overlap group above runs before it and needs none.
       - name: Setup BEAM
+        if: ${{ !cancelled() && (steps.sets.outputs.api == 'true' || steps.sets.outputs.locks == 'true') }}
         uses: erlef/setup-beam@v1
         with:
-          # Same pin as the sobelow job and elixir.yml. Nothing is compiled
-          # here; this is only the runtime that provides :erlang.phash2.
+          # Same pin as elixir.yml. The fingerprint group compiles nothing; it
+          # only needs the runtime that provides :erlang.phash2.
           version-file: .tool-versions
           version-type: strict
 
+      # ── sobelow-baseline-fingerprint (was `Sobelow baseline rows still hash
+      #    to their own fingerprint`) ─────────────────────────────────────────
+      # WHAT THIS JOB CAN AND CANNOT DO, stated exactly. It carries no
+      # `continue-on-error`, so a failure here fails its own check run AND the
+      # `Security gate` aggregator: it blocks within this workflow, exactly as
+      # the job above does. It does NOT carry merge authority. `Security gate`
+      # is an S7 exclusion in .github/required-checks.json and is not one of the
+      # four contexts branch protection requires, so nothing in this file can
+      # stop a merge on its own. Written out rather than shouted, because the
+      # shouted word would be a claim the committed spec does not back and
+      # scripts/merge-authority-claim-check.sh counts precisely that.
+      #
+      # It is in ITS OWN job for one reason: it needs the BEAM, and the job
+      # above is deliberately BEAM-free (~1s, no deps, no network) because that
+      # is what lets three text ratchets run cheaply. Adding setup-beam there
+      # would spend that property on every run of all three. So this job pays
+      # for the BEAM alone and leaves that one untouched.
+      #
+      # WHY NOT IN THE `sobelow` JOB, WHICH ALREADY HAS THE BEAM. Because, when
+      # this was written, that job was `continue-on-error: true` (dropped
+      # 2026-09-25). A check hosted there rendered a red check run
+      # that `needs.<job>.result` reports as `success` — the aggregator cannot see
+      # it, and by design it is excluded from `needs` entirely. A fingerprint check
+      # placed there CANNOT RED. That is exactly how this capability was reported
+      # built once before while the defect stayed live: the reconcile script sits
+      # in that job and only uploads an artifact. `felix-w24-bl-config-hash-line-
+      # consistency` was reopened for it.
+      #
+      # THE OLD ADVISORY RATIONALE WAS FALSE. `sobelow` was advisory on the claim
+      # that SOBELOW's fingerprints "come from compiled AST and drift across
+      # toolchains". They do not: finding.ex hashes phash2 over four plain terms
+      # (type, vuln_source, filename, vuln_line_no), and Sobelow parses source,
+      # it never compiles it (see the header). This job compiles nothing, fetches
+      # no deps, and runs no Sobelow code — it recomputes phash2 over
+      # [binary, atom|binary, binary, integer]. Measured while writing it: every
+      # hash in the committed baseline, generated by CI on OTP 27, reproduces
+      # byte-exactly on OTP 28 given the row's own inputs. That proves the HASH is
+      # toolchain-stable; whether a detector assigns the same LINE on another
+      # toolchain was measured only for the Config.* family. Toolchain-stable
+      # inputs in, therefore blocking.
+      #
+      # WHAT IT CATCHES THAT THE OTHER THREE CANNOT. `--skip` matches on the HASH
+      # ALONE (lib/sobelow.ex:531-546 discards the type and the file:line into
+      # underscored variables). So a row whose hash stops matching keeps LOOKING
+      # like a reviewed waiver while waiving nothing, and the finding it covered
+      # is reported again as if it were new.
+      #
+      # It IS reported — the sobelow job renders a RED check run and says so.
+      # What was missing (while that job was continue-on-error) was not
+      # visibility but CONSEQUENCE, and on main that job's run is usually evicted
+      # from the concurrency queue before it renders at all.
+      #
+      # Measured on the head this job was added to: #13886 inserted 23 lines
+      # above router.ex:131 and orphaned all six Config.CSRF rows at once, while
+      # the staleness and overlap ratchets both stayed green.
+      #
+      # NOT A WIDENING OF THE STALENESS RATCHET. That one checks rows carrying a
+      # per-line function token and reports Config.* as SKIPPED — 34 of 41. This
+      # one checks rows reconstructible from row data — the other 7, exactly.
+      # The populations partition the baseline; each still PASSES on the shape the
+      # other catches, and each exits 2 rather than 0 when handed only the other's
+      # rows.
       - name: Selftest (the fingerprint ratchet must be able to fail)
-        id: s1
+        id: fp1
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-baseline-fingerprint-check.sh --selftest
 
       - name: Every reconstructible baseline row still hashes to its stored fingerprint
-        id: s2
+        id: fp2
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
@@ -965,101 +859,263 @@ jobs:
       # post-merge verdict stays where it already is, on this file's
       # `push: branches: [main]` arm.
       - name: Merge-time waiver ratchet can lose (the two- and three-way sum fixtures)
-        id: s3
+        id: fp3
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash api/scripts/sobelow-waiver-merge-time-check.sh --selftest
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
       # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
       # red stands (exit 1). Never on push to main; never a required context.
       - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
-        if: always()
+        id: brk_fingerprint
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Selftest (the fingerprint ratchet must be able to fail)\", \"s2\": \"Every reconstructible baseline row still hashes to its stored fingerprint\", \"s3\": \"Merge-time waiver ratchet can lose (the two- and three-way sum fixtures)\"}"
-          JOB_NAME: "Sobelow baseline rows still hash to their own fingerprint (blocking)"
+          STEP_NAMES: "{\"fp1\": \"Selftest (the fingerprint ratchet must be able to fail)\", \"fp2\": \"Every reconstructible baseline row still hashes to its stored fingerprint\", \"fp3\": \"Merge-time waiver ratchet can lose (the two- and three-way sum fixtures)\"}"
+          JOB_NAME: "Security gate"
           WORKFLOW_FILE: security.yml
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
         run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-baseline-fingerprint -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
-      # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when the Decide step above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. `BP_STEP_VERDICT` is what every scripts/run-instrument.sh
-      # call in this job combined worst-first through $GITHUB_ENV.
-      # EMPTY is not MEASURED-CLEAN: it means the job never reached a
-      # channelled step, and `security-gate` reads it that way.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
-
-  mix-audit:
-    name: Dependency CVE audit (mix_audit over mix.lock, non-blocking)
-    # No continue-on-error, so this job's red fails `Security gate` — which is
-    # NOT a required context, so no merge is blocked by it anywhere. See the
-    # header note above and the S6 row in .github/required-checks.json (this
-    # job is not on any merge path; nothing here is a merge gate).
-    # The 8 pre-existing CVEs were remediated by
-    # a dep bump (task-726cab56d9a84551): 7 cleared outright — mint 1.7.1→1.9.1,
-    # postgrex 0.22.0→0.22.3, phoenix 1.8.5→1.8.9, decimal 2.3.0→3.1.1 (the last
-    # via ecto 3.13.5→3.13.6 + ex_json_schema 0.11.2→0.11.5, which relaxed
-    # decimal to ~> 3.0). The 8th, esaml GHSA-4g2h-vm7x-747c (XXE), has NO
-    # upstream fix — every release ≤ 4.6.0 is affected — and is mitigated at
-    # runtime by OTP 27+ (xmerl disables external entities by default), which
-    # this job and prod both run (OTP 27, from .tool-versions). It is the single documented
-    # suppression below; revisit if esaml ships a patched release.
-    needs: changes
-    # GATED ON ITS OWN INPUTS, not on `api` (2026-09-20, task-76e529e61d9e34d0).
-    # A JOB-level `if:`, never a workflow-level `paths:` — the check run
-    # `Dependency CVE audit (mix_audit over mix.lock, non-blocking)` still
-    # RENDERS on every PR head, with conclusion `skipped`, so no context becomes
-    # ABSENT and nothing can deadlock. The rationale, the coverage that is
-    # preserved, and the measurement are on the dispatcher's `locks` output
-    # above. OWNER: lead-gates (honest-gates).
-    if: needs.changes.outputs.locks == 'true'
-    outputs:
-      # REFUSED when main-red-breaker.sh exited 2 — it could not DECIDE
-      # ownership, which is not a claim that this PR is clean. Read by
-      # `security-gate` as V_AUDIT.
-      verdict: ${{ steps.verdict.outputs.verdict }}
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: api
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup BEAM
-        uses: erlef/setup-beam@v1
-        with:
-          version-file: .tool-versions
-          version-type: strict
-
-      - name: Cache deps
+      # ── sobelow (was `Sobelow static analysis (regression gate, baseline
+      #    .sobelow-skips)`) ─────────────────────────────────────────────────
+      # NO job-level `continue-on-error` since 2026-09-25 (task-f248c4889c3322fd;
+      # the header says why the old "fingerprints drift across toolchains" ground
+      # was dropped): a new finding fails this job's own run. Reconciliation
+      # stays pinned to CI and produces a human-reviewed artifact, never a commit.
+      # scripts/security-gate-shape.test.sh pins "no job in this file carries
+      # job-level continue-on-error", so re-adding the flag reds that ratchet.
+      # ── THE VERDICT CHANNEL (built while the flag was on; kept) ─────────────
+      # While this job carried `continue-on-error: true`, that flag destroyed its
+      # RESULT for a consumer: `needs.sobelow.result` read `success` even when the
+      # job concluded FAILURE (measured; see the aggregator header). It never
+      # touched the OUTPUTS. The aggregator still judges this job on the verdict,
+      # because `decide_verdict` is fail-closed on an EMPTY verdict from a
+      # dispatched job, which `.result` cannot say. `outputs.verdict` is written by the `Publish` step at the
+      # bottom from `BP_STEP_VERDICT`, which scripts/run-instrument.sh combined
+      # worst-first across every channelled step — so the aggregator can judge
+      # Sobelow on a channel the laundering cannot reach. Before this block, a
+      # fresh Sobelow finding was visible on exactly ONE surface (this job's own
+      # red check run, which no aggregate reads and no protection requires).
+      # One cache for both deps-reading groups (sobelow and mix-audit); it was
+      # two keys on two runners.
+      - name: Cache deps + build
+        if: ${{ !cancelled() && (steps.sets.outputs.api == 'true' || steps.sets.outputs.locks == 'true') }}
         uses: actions/cache@v6
         with:
-          path: api/deps
-          key: ${{ runner.os }}-mix-audit-deps-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
+          path: |
+            api/deps
+            api/_build
+          key: ${{ runner.os }}-mix-sobelow-${{ hashFiles('.tool-versions') }}-${{ hashFiles('api/mix.lock') }}
           restore-keys: |
-            ${{ runner.os }}-mix-audit-deps-${{ hashFiles('.tool-versions') }}-
+            ${{ runner.os }}-mix-sobelow-${{ hashFiles('.tool-versions') }}-
 
-      - name: Fetch deps
-        id: s1
+      - name: Fetch deps (Sobelow)
+        id: sob1
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          mix deps.get
+
+      # NO apt libvips-dev HERE. Same mechanism cb298518f (#13083) established
+      # for the elixir.yml Test job, which compiles the whole app: the repo sets
+      # no VIX_COMPILATION_MODE, so vix runs in its default
+      # PRECOMPILED_NIF_AND_LIBVIPS mode and the NIF arrives prebuilt with
+      # libvips bundled. Nothing in this job links the system libvips-dev this
+      # step installed: a Sobelow job log (run job 100433615028) shows the apt
+      # taking 33 s (update 6 s + 70 MB install 27 s) and ZERO `Compiling N
+      # files` lines afterwards.
+      #
+      # If system libvips is ever genuinely needed here, prefer caching the
+      # .deb over re-adding a cold `apt-get update && install`.
+
+      - name: Sobelow (--skip reads api/.sobelow-skips baseline; --exit Low reds on any NEW finding)
+        id: sob2
+        if: ${{ !cancelled() && steps.sets.outputs.api == 'true' }}
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        # A newly introduced insecure pattern is not in the reviewed baseline and
+        # reds this job (via the Decide step below). Never regenerate/commit the baseline on a dev
+        # toolchain; the matched-toolchain artifact below is for human review.
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          mix sobelow --skip --exit Low
+
+      - name: Baseline setdiff can lose (selftest first, then the reconcile step runs it bare)
+        id: sob7
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        # task-97a63315d004caea. The reconcile step below already runs
+        # scripts/sobelow-baseline-setdiff.sh BARE (it records, it does not
+        # enforce); this is its disarm proof, the selftest-first half the two
+        # siblings (sobelow-inline-overlap-check.sh, sobelow-baseline-staleness-
+        # check.sh) already have. It stays at api/scripts/ -- the job's
+        # working-directory is api/, like every other script this job runs, and
+        # moving it would break the reconcile wiring for nothing. 11 cases,
+        # including an ADDED row buried in a reshuffle and the reordering_only
+        # LABEL arms that an exit-code-only fixture cannot see. BARE, never
+        # piped: a BSD-sed fault in this script once lived in stderr only.
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/sobelow-baseline-setdiff.sh --selftest
+
+      - name: Reconcile baseline on the pinned CI toolchain
+        id: sob3
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        # Runs when the gate's inputs changed (the dispatcher's sobelow_gate
+        # set, true on every non-PR event), or when the Sobelow step failed and
+        # a reviewer needs the reconciled baseline. task-7d13174d1e8ef0a9.
+        if: ${{ always() && steps.sets.outputs.api == 'true' && (steps.sets.outputs.sobelow_gate == 'true' || steps.sob2.outcome == 'failure') }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/sobelow-baseline-reconcile.sh "${{ runner.temp }}/sobelow-baseline-reconcile"
+
+      - name: Fresh-finding guard can lose (selftest first, like its two siblings below)
+        id: sob4
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        # The guard's --selftest plants both of its own disarm mutants (probe
+        # name grep neutered; transition assertion removed) and proves each
+        # reds the fixtures. sobelow-inline-overlap-check.sh and
+        # sobelow-baseline-staleness-check.sh already run selftest-then-bare
+        # in this file; this was the one family member wired bare only.
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/sobelow-fresh-finding-guard.sh --selftest
+
+      - name: Prove a fresh String.to_atom finding still reds
+        id: sob5
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        # Runs when the gate's inputs changed (the dispatcher's sobelow_gate
+        # set, true on every non-PR event). task-7d13174d1e8ef0a9.
+        if: ${{ always() && steps.sets.outputs.api == 'true' && steps.sets.outputs.sobelow_gate == 'true' }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/sobelow-fresh-finding-guard.sh
+
+      - name: Anchor-token table still matches the Sobelow detector modules
+        id: sob6
+        working-directory: api
+        continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
+        # The blocking staleness ratchet carries a GENERATED detector→token
+        # table so it can run with no deps. This is the only job with a real
+        # Sobelow checkout, so it is the only place the table can be proven
+        # against its source. Channelled like every gate step here: a failure
+        # reaches the Decide step below, which fails the job's run unless main
+        # already carries the same red.
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
+          bash scripts/sobelow-baseline-staleness-check.sh --verify-tokens deps/sobelow
+
+      # A skipped proof is never silent: this names what was not re-run and why.
+      - name: Announce the gate-input skip (task-7d13174d1e8ef0a9)
+        if: ${{ always() && steps.sets.outputs.api == 'true' && steps.sets.outputs.sobelow_gate != 'true' }}
+        run: |
+          echo "::notice title=Sobelow gate self-proofs skipped::SKIPPED: no Sobelow gate input changed, so the fresh-finding guard did not re-run and the baseline reconcile ran only if Sobelow failed (reconcile: ${{ steps.sob3.outcome }}). Inputs: api/.sobelow-skips api/.sobelow-conf api/mix.exs api/mix.lock api/lib/barkpark/sobelow_fresh_finding_guard.ex api/scripts/sobelow-fresh-finding-guard.sh api/scripts/sobelow-baseline-reconcile.sh api/scripts/sobelow-baseline-setdiff.sh .github/workflows/security.yml scripts/breaker-capture.sh. Both run on every push to main that runs this job."
+
+      - name: Upload reconciled Sobelow baseline for human review
+        if: ${{ always() && steps.sob3.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sobelow-baseline
+          path: ${{ runner.temp }}/sobelow-baseline-reconcile
+          # The reconcile script writes the baseline as a dotfile (.sobelow-skips);
+          # upload-artifact@v4 excludes hidden files by default, which would ship
+          # only metadata.txt + sobelow-skips.diff and silently drop the baseline
+          # itself. include-hidden-files keeps the reconciled baseline in the artifact.
+          include-hidden-files: true
+          if-no-files-found: error
+
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
+      # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
+      # Every gate step above ran with continue-on-error; this step owns the
+      # job's verdict. A red that main's newest completed run already carries
+      # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
+      # red stands (exit 1). Never on push to main; never a required context.
+      - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
+        id: brk_sobelow
+        if: ${{ always() && steps.sets.outputs.api == 'true' }}
+        env:
+          STEP_OUTCOMES: ${{ toJSON(steps) }}
+          STEP_NAMES: "{\"sob1\": \"Fetch deps (Sobelow)\", \"sob2\": \"Sobelow (--skip reads api/.sobelow-skips baseline; --exit Low reds on any NEW finding)\", \"sob3\": \"Reconcile baseline on the pinned CI toolchain\", \"sob4\": \"Fresh-finding guard can lose (selftest first, like its two siblings below)\", \"sob5\": \"Prove a fresh String.to_atom finding still reds\", \"sob6\": \"Anchor-token table still matches the Sobelow detector modules\", \"sob7\": \"Baseline setdiff can lose (selftest first, then the reconcile step runs it bare)\"}"
+          JOB_NAME: "Security gate"
+          WORKFLOW_FILE: security.yml
+          GITHUB_TOKEN: ${{ github.token }}
+        # absolute path: jobs with defaults.run.working-directory (api/) ran the
+        # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
+        # WRAPPED in run-instrument.sh, exactly as the two other Sobelow groups
+        # are: the breaker's 0/1/2 becomes MEASURED-CLEAN /
+        # MEASURED-DEFECT / REFUSED on $BP_STEP_VERDICT. An inherited-from-main
+        # red is breaker exit 0 and stays MEASURED-CLEAN, so this channel does
+        # NOT re-red the fleet on main's standing findings; a NEW finding is
+        # breaker exit 1 and travels.
+        run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-sobelow -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
+
+      # ── mix-audit (was `Dependency CVE audit (mix_audit over mix.lock,
+      #    non-blocking)`) ────────────────────────────────────────────────────
+      # No continue-on-error, so this job's red fails `Security gate` — which is
+      # NOT a required context, so no merge is blocked by it anywhere. See the
+      # header note above and the S6 row in .github/required-checks.json (this
+      # job is not on any merge path; nothing here is a merge gate).
+      # The 8 pre-existing CVEs were remediated by
+      # a dep bump (task-726cab56d9a84551): 7 cleared outright — mint 1.7.1→1.9.1,
+      # postgrex 0.22.0→0.22.3, phoenix 1.8.5→1.8.9, decimal 2.3.0→3.1.1 (the last
+      # via ecto 3.13.5→3.13.6 + ex_json_schema 0.11.2→0.11.5, which relaxed
+      # decimal to ~> 3.0). The 8th, esaml GHSA-4g2h-vm7x-747c (XXE), has NO
+      # upstream fix — every release ≤ 4.6.0 is affected — and is mitigated at
+      # runtime by OTP 27+ (xmerl disables external entities by default), which
+      # this job and prod both run (OTP 27, from .tool-versions). It is the single documented
+      # suppression below; revisit if esaml ships a patched release.
+      # GATED ON ITS OWN INPUTS, not on `api` (2026-09-20, task-76e529e61d9e34d0).
+      # A JOB-level `if:`, never a workflow-level `paths:` — the check run
+      # `Dependency CVE audit (mix_audit over mix.lock, non-blocking)` still
+      # RENDERS on every PR head, with conclusion `skipped`, so no context becomes
+      # ABSENT and nothing can deadlock. The rationale, the coverage that is
+      # preserved, and the measurement are on the dispatcher's `locks` output
+      # above. OWNER: lead-gates (honest-gates).
+      - name: Fetch deps (CVE audit)
+        id: aud1
+        if: ${{ !cancelled() && steps.sets.outputs.locks == 'true' }}
+        working-directory: api
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           mix deps.get
 
       - name: mix deps.audit (scans mix.lock against the advisory DB)
-        id: s2
+        id: aud2
+        if: ${{ !cancelled() && steps.sets.outputs.locks == 'true' }}
+        working-directory: api
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         # esaml GHSA-4g2h-vm7x-747c is the ONE suppressed advisory: no patched
         # release exists (all ≤ 4.6.0 affected) and the XXE is neutralised by
@@ -1106,12 +1162,14 @@ jobs:
       - name: Fetch cloud deps (hex.audit cannot load a lock whose deps are absent)
         # No id: a failure here leaves cloud/ unreadable, and the oracle step
         # then exits 3 (CANNOT READ), which counts.
+        if: ${{ !cancelled() && steps.sets.outputs.locks == 'true' }}
         continue-on-error: true
         working-directory: cloud
         run: mix deps.get
 
       - name: Second CVE oracle selftest (the parser + ratchet must be able to fail)
-        id: s3
+        id: aud3
+        if: ${{ !cancelled() && steps.sets.outputs.locks == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         working-directory: ${{ github.workspace }}
         run: |
@@ -1119,136 +1177,59 @@ jobs:
           bash scripts/hex-audit-oracle.sh --selftest
 
       - name: Second CVE oracle — mix hex.audit over BOTH locks (an unexcepted HIGH or worse reds this job)
-        id: s4
+        id: aud4
+        if: ${{ !cancelled() && steps.sets.outputs.locks == 'true' }}
         continue-on-error: true  # main-red breaker: the Decide step below owns the verdict
         working-directory: ${{ github.workspace }}
         run: |
           if [ -z "${BREAKER_CAPTURE_ARMED:-}" ] && [ -f "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" ]; then exec bash "$GITHUB_WORKSPACE/scripts/breaker-capture.sh" "$0"; fi  # main-red breaker: capture this step's error block
           bash scripts/hex-audit-oracle.sh --baseline .github/hex-audit-baseline.txt --red-at HIGH
+      # Each group's verdict starts empty: run-instrument.sh combines its
+      # verdict worst-first with BP_STEP_VERDICT from $GITHUB_ENV, so without
+      # this one group's red would be re-published as the next group's.
+      - name: Reset the run-instrument verdict for this group
+        if: ${{ always() && steps.sets.outputs.locks == 'true' }}
+        run: |
+          echo "BP_STEP_VERDICT=" >> "$GITHUB_ENV"
+          echo "BP_REFUSALS=" >> "$GITHUB_ENV"
+
       # ── main-red circuit breaker (task-e638b950726fea51) ─────────────────
       # Every gate step above ran with continue-on-error; this step owns the
       # job's verdict. A red that main's newest completed run already carries
       # on the SAME step is INHERITED-FROM-MAIN (exit 0 + notice); any other
       # red stands (exit 1). Never on push to main; never a required context.
       - name: Decide (main-red breaker — inherited reds are neutral, own reds fail)
-        if: always()
+        id: brk_audit
+        if: ${{ always() && steps.sets.outputs.locks == 'true' }}
         env:
           STEP_OUTCOMES: ${{ toJSON(steps) }}
-          STEP_NAMES: "{\"s1\": \"Fetch deps\", \"s2\": \"mix deps.audit (scans mix.lock against the advisory DB)\", \"s3\": \"Second CVE oracle selftest (the parser + ratchet must be able to fail)\", \"s4\": \"Second CVE oracle — mix hex.audit over BOTH locks (an unexcepted HIGH or worse reds this job)\"}"
-          JOB_NAME: "Dependency CVE audit (mix_audit over mix.lock, non-blocking)"
+          STEP_NAMES: "{\"aud1\": \"Fetch deps (CVE audit)\", \"aud2\": \"mix deps.audit (scans mix.lock against the advisory DB)\", \"aud3\": \"Second CVE oracle selftest (the parser + ratchet must be able to fail)\", \"aud4\": \"Second CVE oracle — mix hex.audit over BOTH locks (an unexcepted HIGH or worse reds this job)\"}"
+          JOB_NAME: "Security gate"
           WORKFLOW_FILE: security.yml
           GITHUB_TOKEN: ${{ github.token }}
         # absolute path: jobs with defaults.run.working-directory (api/) ran the
         # relative form from api/ and exited 127 on main 0f6c9937 (2026-09-03).
         run: bash "$GITHUB_WORKSPACE/scripts/run-instrument.sh" main-red-breaker-mix-audit -- bash "$GITHUB_WORKSPACE/scripts/main-red-breaker.sh"
 
-      # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ──────────────
-      # `if: always()` and LAST, so it runs even when the Decide step above it
-      # reddened the job — the refusal case is precisely the one whose verdict
-      # must survive. `BP_STEP_VERDICT` is what every scripts/run-instrument.sh
-      # call in this job combined worst-first through $GITHUB_ENV.
-      # EMPTY is not MEASURED-CLEAN: it means the job never reached a
-      # channelled step, and `security-gate` reads it that way.
-      - name: Publish this job's refusal verdict
-        id: verdict
-        if: always()
-        working-directory: ${{ github.workspace }}
-        run: echo "verdict=${BP_STEP_VERDICT:-}" >> "$GITHUB_OUTPUT"
-
-
-  security-gate:
-    # ── THE AGGREGATOR — the one name that should carry branch protection ──
-    #
-    # Deliberate shape, every part of it load-bearing:
-    #
-    #   * NO `strategy.matrix`. The published check-run name is then exactly the
-    #     `name:` string below. A matrixed job's name either gains the full
-    #     matrix tuple (`… (27.0, 1.18.1)`, which BOTH heavy jobs here published
-    #     until they dropped their matrix) or, if it never STARTED, publishes the literal uninterpolated
-    #     `${{ matrix.x }}` — both unusable as a required context (D20).
-    #
-    #   * `if: always()`. Without it this job would itself be `skipped` whenever
-    #     an upstream failed — publishing a PASSING required context out of a
-    #     failed run.
-    #
-    #   * It ASSERTS on every upstream result instead of echoing them.
-    #     `if: always()` buys the right to decide; it does not decide.
-    #
-    # ── HOW `sobelow` IS JUDGED, AND WHY NOT ON ITS `result` ────────────────
-    #
-    # CORRECTED 2026-09-17 (dr-w25-bl-security-gate-cannot-see-sobelow). The
-    # block that stood here said `sobelow` "IS NOT IN `needs`, AND CANNOT BE",
-    # on this measurement, which still stands: a `continue-on-error: true` job
-    # that exits 1 CONCLUDES FAILURE and renders a RED check run, but
-    # `needs.<job>.result` reads `success` — byte-identical to a genuine pass.
-    # `failure` and `skipped` stay cleanly distinguishable; `success` is NOT
-    # decomposable.
-    #
-    # The measurement is about `.result`. The CONCLUSION drawn from it — that no
-    # aggregation of this job is possible — was WIDER THAN THE MEASUREMENT, and
-    # it was false. `continue-on-error` launders a job's RESULT; it does not
-    # touch a job's OUTPUTS. `needs.sobelow.outputs.verdict` is written by the
-    # job's own last step from $BP_STEP_VERDICT and arrives here intact. That is
-    # the SAME channel the three blocking jobs already publish on; `sobelow` was
-    # simply the one member of the family never wired to it.
-    #
-    # WHAT THAT COST, for as long as the wider conclusion stood: a fresh Sobelow
-    # finding reddened exactly ONE surface — the `Sobelow static analysis …`
-    # check run, which is `continue-on-error`, is not in any aggregate, and is
-    # not a required context. No rollup anywhere could distinguish "Sobelow
-    # looked and found nothing" from "Sobelow was never in the picture".
-    #
-    # THE RULE NOW, enforced by scripts/security-gate-shape.test.sh: a
-    # continue-on-error job MAY be in `needs`, and ONLY on these terms —
-    #   (1) it declares `outputs.verdict`;
-    #   (2) the aggregator binds `needs.<job>.outputs.verdict` to a V_* env var;
-    #   (3) the aggregator NEVER passes that job's `.result` to `decide`.
-    # A continue-on-error job in `needs` that misses any of the three is the
-    # original laundering hazard and the ratchet reds on it by name. When
-    # felix-w24-s7 flips Sobelow to blocking, it simply moves into the normal
-    # `decide` roster and (3) stops applying to it.
-    #
-    # 2026-09-25 (task-f248c4889c3322fd): the flag is gone, and `sobelow` did
-    # NOT move to `decide`. It stays on `decide_verdict`, because that judge is
-    # fail-closed on an EMPTY verdict from a dispatched job — a reading `.result`
-    # cannot give — and because the extracted-step harnesses (case 6b of
-    # scripts/security-gate-shape.test.sh, scripts/gate-announces-skips.test.sh)
-    # drive this step through V_SOBELOW. The shape ratchet's D36 arm accepts a
-    # job judged on its verdict only when `decide_verdict` actually consumes the
-    # bound V_* variable. With no continue-on-error job left in the file, rule
-    # (1)-(3) has no subject; the ratchet pins that zero instead of asserting
-    # over an empty set.
-    #
-    # `decide_verdict` below is fail-closed on the one thing the result channel
-    # could never say: an EMPTY verdict on a DISPATCHED job means the job did
-    # not reach a channelled step, which is CANNOT READ, and a gate that cannot
-    # read must refuse rather than report clean (the rule
-    # scripts/bp-merge.sh:116-118 states for holds: "a merge path that fails
-    # OPEN on a hold is strictly worse than no hold at all").
-    #
-    # Allow-set, exhaustively: `success` always; `skipped` ONLY when the
-    # dispatcher output that gated that job was literally 'false'. Everything
-    # else — `failure`, `cancelled`, an unrecognised value, an empty string —
-    # is a FAILURE, including a failure of the dispatcher itself.
-    name: Security gate
-    if: always()
-    needs: [changes, gate-shape, sobelow, sobelow-inline-overlap, sobelow-baseline-fingerprint, mix-audit]
-    runs-on: ubuntu-latest
-    steps:
       - name: Decide (fail-closed over every upstream result)
+        id: decide
+        if: always()
         env:
-          R_CHANGES: ${{ needs.changes.result }}
-          R_SHAPE: ${{ needs.gate-shape.result }}
-          R_OVERLAP: ${{ needs.sobelow-inline-overlap.result }}
-          R_FINGERPRINT: ${{ needs.sobelow-baseline-fingerprint.result }}
-          R_AUDIT: ${{ needs.mix-audit.result }}
-          O_API: ${{ needs.changes.outputs.api }}
+          # A group's RESULT is the outcome of the step that owns its verdict:
+          # the dispatcher, the shape ratchet, and each group's breaker Decide.
+          # `outcome`, never `conclusion` — see the job header.
+          R_CHANGES: ${{ steps.sets.outcome }}
+          R_SHAPE: ${{ steps.shape.outcome }}
+          R_OVERLAP: ${{ steps.brk_overlap.outcome }}
+          R_FINGERPRINT: ${{ steps.brk_fingerprint.outcome }}
+          R_AUDIT: ${{ steps.brk_audit.outcome }}
+          O_API: ${{ steps.sets.outputs.api }}
           # mix-audit is gated on `locks`, so `locks` is the value `decide` must
           # judge its skip against. Passing O_API here would reject a skip the
           # dispatcher DID authorise: api=false skips everything, but
           # api=true + locks=false is a LEGITIMATE mix-audit skip that O_API
           # alone reads as 'skipped though its gate said true' and reds.
-          O_LOCKS: ${{ needs.changes.outputs.locks }}
+          O_LOCKS: ${{ steps.sets.outputs.locks }}
           # ── THE REFUSAL CHANNEL (cchi-w64-…-exit-2-vocabulary) ───────────
           # `R_*` is a RESULT — success/failure/skipped — and a failure on that
           # channel is ONE word over two utterly different facts: "I measured
@@ -1262,10 +1243,14 @@ jobs:
           # `needs.sobelow.result` was the laundering hazard itself (`success`
           # over a failed Sobelow). The flag is gone; the job is still judged on
           # the verdict alone, so it is not bound here (see the header above).
-          V_SOBELOW: ${{ needs.sobelow.outputs.verdict }}
-          V_OVERLAP: ${{ needs.sobelow-inline-overlap.outputs.verdict }}
-          V_FINGERPRINT: ${{ needs.sobelow-baseline-fingerprint.outputs.verdict }}
-          V_AUDIT: ${{ needs.mix-audit.outputs.verdict }}
+          # Each breaker Decide is wrapped in scripts/run-instrument.sh, which
+          # writes that call's verdict to the step's own `outputs.verdict`
+          # (the reset step ahead of each breaker keeps one group's verdict out
+          # of the next one's).
+          V_SOBELOW: ${{ steps.brk_sobelow.outputs.verdict }}
+          V_OVERLAP: ${{ steps.brk_overlap.outputs.verdict }}
+          V_FINGERPRINT: ${{ steps.brk_fingerprint.outputs.verdict }}
+          V_AUDIT: ${{ steps.brk_audit.outputs.verdict }}
         run: |
           set -euo pipefail
 
@@ -1589,10 +1574,10 @@ jobs:
             stale.)
 
             Read the aggregator's "Decide (fail-closed over every upstream
-            result)" step: it names which of `gate-shape`,
-            `sobelow-inline-overlap`, `sobelow-baseline-fingerprint`,
-            `mix-audit`, `sobelow` or the `changes` dispatcher is out of the
-            allow-set. `sobelow` is judged on its `outputs.verdict`
+            result)" step (the last step of the `Security gate` job): it names
+            which of `gate-shape`, `sobelow-inline-overlap`,
+            `sobelow-baseline-fingerprint`, `mix-audit`, `sobelow` or the
+            `changes` dispatcher is out of the allow-set. `sobelow` is judged on its `outputs.verdict`
             (MEASURED-DEFECT, REFUSED, or empty when dispatched all red it).
             This issue is idempotent per key: an ongoing failure appends a
             comment rather than opening a new issue. CLOSE IT once main is green

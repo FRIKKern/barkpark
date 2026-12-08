@@ -118,7 +118,7 @@
 #     go-format.yml                 header                     "gofmt drift ceiling (blocking)` is a"
 #     required-checks-drift.yml     header                     "the human gate `hg-…`. When that lands,"
 #     scaffy-catalog-drift.yml      header                     "gate a merge pre-merge: drift is a serve-side condition"
-#     security.yml                  job:sobelow-inline-overlap "BLOCKING as of wave 24" (excluded aggregator job)
+#     security.yml                  job:security-gate          "BLOCKING as of wave 24" (excluded aggregator job; was job:sobelow-inline-overlap until the CI fold)
 #     shell-harnesses.yml           header                     "the fleet's merge verb"
 #     shell-harnesses.yml           header                     MERGE-GATE AUTOSTAMP BRIDGE banner
 #     shell-harnesses.yml           job:doc-gates-paths-parity same bridge banner, second job
